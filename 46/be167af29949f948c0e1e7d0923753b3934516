@@ -1,0 +1,122 @@
+crates/always-on/src/http/handler.rs
+  s_3e9298b61816ee::t_1f574a269611f1 98-99,117-119,188-189,216,276-277,340,362
+crates/always-on/src/evals/silence.rs
+  s_3e9298b61816ee::t_1f574a269611f1 27,37,81
+.github/workflows/ci.yml
+  s_3e9298b61816ee::t_fe5d6d94a9fc6c 9-12
+  s_3e9298b61816ee::t_85ceb2aa04ec48 1-8,13-68
+crates/always-on/tests/architecture.rs
+  s_3e9298b61816ee::t_1f574a269611f1 9-11,90-105,108-111,309-311,318-319,515,630-633
+crates/always-on/src/worker/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 8
+  s_3e9298b61816ee::t_61e2fe9349688a 3
+crates/always-on/src/budgets.rs
+  s_3e9298b61816ee::t_1f574a269611f1 64
+crates/always-on/src/permissions/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 7
+crates/always-on/src/runtime.rs
+  s_3e9298b61816ee::t_40dc105314a571 190
+  s_3e9298b61816ee::t_1f574a269611f1 3,215
+crates/always-on/src/agent/gemini.rs
+  s_3e9298b61816ee::t_1f574a269611f1 1,262
+  s_3e9298b61816ee::t_ce5c8869df4a74 26
+crates/always-on/src/agent/openai_compat.rs
+  s_3e9298b61816ee::t_a8a600b28acb1e 26
+  s_3e9298b61816ee::t_1f574a269611f1 1,155-156,158,176,242
+crates/always-on/src/outbox/store.rs
+  s_3e9298b61816ee::t_1f574a269611f1 153-154,235
+crates/always-on/src/worker/wake.rs
+  s_3e9298b61816ee::t_ab6c0944384733 28-34,36-38
+  s_3e9298b61816ee::t_1f574a269611f1 2,24,41
+  s_3e9298b61816ee::t_68e8ae9246457d 4
+crates/always-on/src/inbox/store.rs
+  s_3e9298b61816ee::t_1f574a269611f1 83-85,150-151,216,223-225,254,282,339
+crates/always-on/src/http/ratelimit.rs
+  s_3e9298b61816ee::t_1f574a269611f1 56
+  s_3e9298b61816ee::t_328a3b6c18968b 11
+crates/always-on/src/ui/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 5
+crates/always-on/src/stop.rs
+  s_3e9298b61816ee::t_1f574a269611f1 6
+crates/always-on/src/http/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 9,36
+crates/always-on/src/agent/factory.rs
+  s_3e9298b61816ee::t_1f574a269611f1 141
+crates/always-on/src/evals/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 3
+crates/always-on/src/main.rs
+  s_3e9298b61816ee::t_1f574a269611f1 6-8,42,143-150,176,193-207,221
+crates/always-on/src/timers/scheduler.rs
+  s_3e9298b61816ee::t_1f574a269611f1 3,52
+crates/always-on/src/inbox/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 3
+crates/always-on/src/lib.rs
+  s_3e9298b61816ee::t_1f574a269611f1 25
+crates/always-on/src/permissions/defer.rs
+  s_3e9298b61816ee::t_1f574a269611f1 89,185,207
+crates/always-on/src/permissions/proxy.rs
+  s_3e9298b61816ee::t_1f574a269611f1 90,126
+crates/always-on/src/worker/lease.rs
+  s_3e9298b61816ee::t_1f574a269611f1 126,159
+crates/always-on/src/agent/mock.rs
+  s_3e9298b61816ee::t_1f574a269611f1 50-53,163
+crates/always-on/src/config.rs
+  s_3e9298b61816ee::t_1f574a269611f1 16,285
+  s_3e9298b61816ee::t_7cb4f64937ac3d 121,127
+crates/always-on/src/ops/metrics.rs
+  s_3e9298b61816ee::t_1f574a269611f1 24,90
+crates/always-on/src/agent/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 15
+crates/always-on/src/memory/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 5
+crates/always-on/src/agent/tools.rs
+  s_3e9298b61816ee::t_1f574a269611f1 348
+crates/always-on/src/timers/store.rs
+  s_3e9298b61816ee::t_1f574a269611f1 91,103,107,139,180,251
+crates/always-on/src/agent/injection.rs
+  s_3e9298b61816ee::t_1f574a269611f1 88
+crates/always-on/src/timers/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 5
+crates/always-on/src/agent/types.rs
+  s_3e9298b61816ee::t_1f574a269611f1 62-67,83-88,97-99,142
+crates/always-on/src/permissions/execute_approved.rs
+  s_3e9298b61816ee::t_1f574a269611f1 68-70,135,165
+crates/always-on/src/worker/worker.rs
+  s_3e9298b61816ee::t_1f574a269611f1 4,37-41,153-156
+crates/always-on/src/agent/loop_agent.rs
+  s_3e9298b61816ee::t_1f574a269611f1 3,50-53,99,407,411-412,585
+  s_3e9298b61816ee::t_0a89f7e917cc9c 345
+crates/always-on/src/memory/store.rs
+  s_3e9298b61816ee::t_1f574a269611f1 31,109-110,218,232
+crates/always-on/src/agent/anthropic.rs
+  s_3e9298b61816ee::t_185a4442f114d4 26
+  s_3e9298b61816ee::t_1f574a269611f1 1,49-51,144,236
+crates/always-on/src/outbox/dispatcher.rs
+  s_3e9298b61816ee::t_1f574a269611f1 7,26-27,59,108
+crates/always-on/src/memory/verify.rs
+  s_3e9298b61816ee::t_1f574a269611f1 40-41,64
+crates/always-on/src/ops/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 3
+crates/always-on/src/ui/snapshot.rs
+  s_3e9298b61816ee::t_1f574a269611f1 71-74,136-138,142
+crates/always-on/src/outbox/mod.rs
+  s_3e9298b61816ee::t_1f574a269611f1 5
+crates/always-on/src/db.rs
+  s_3e9298b61816ee::t_1f574a269611f1 199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "46be167af29949f948c0e1e7d0923753b3934516",
+  "prompts": {},
+  "sessions": {
+    "s_3e9298b61816ee": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "8c125171-f6ba-4a02-9bf0-21ed885846b8",
+        "model": "default"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
