@@ -1,0 +1,113 @@
+src/agent/gemini-brain.ts
+  s_9eeadafda6b6ba::t_923b50a608dc0f 54
+  s_9eeadafda6b6ba::t_3385b360e549f3 74-75,79
+src/permissions/execute-approved.ts
+  s_9eeadafda6b6ba::t_214b84374bf52e 55-59
+  s_9eeadafda6b6ba::t_923b50a608dc0f 18-21,26-29,34-35,52-54,60-61,63,68-71,76-77,83-84,86,90
+src/agent/types.ts
+  s_9eeadafda6b6ba::t_1fa54fd979ccaa 55
+  s_9eeadafda6b6ba::t_214b84374bf52e 35
+src/outbox/dispatcher.ts
+  s_9eeadafda6b6ba::t_af149e064e2eaa 1-2,6,8,10,14-40,49-50,56-62,64,67-78,81-86,88-95,98-103
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 51-54,87
+  s_9eeadafda6b6ba::t_bdc612522c05e7 79-80
+src/timers/store.ts
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 120-122,126,129-131
+  s_9eeadafda6b6ba::t_24093b666d73f7 75-78,144-147
+tests/architecture.test.ts
+  s_9eeadafda6b6ba::t_402d638b335cc6 192-223
+  s_9eeadafda6b6ba::t_cfe319f19eb5fd 5,29,96,107-110,292,383,457-461
+src/outbox/store.ts
+  s_9eeadafda6b6ba::t_af149e064e2eaa 33,42-46,57-59,85,92-98,105-106,108-109,111-117
+  s_9eeadafda6b6ba::t_523d8e308ad77a 99,101,103,107,110
+src/permissions/defer.ts
+  s_9eeadafda6b6ba::t_be24f9e45fef89 62-63,69-72,74-79
+src/http/handler.ts
+  s_9eeadafda6b6ba::t_be24f9e45fef89 6,8,48-50,56,91-92,99,101-103,107-110,115,137,144-147,150-159,174-176,180,189-197,204,220
+src/config.ts
+  s_9eeadafda6b6ba::t_af149e064e2eaa 1,46-48,86,98-101,151-163
+src/agent/mock-brain.ts
+  s_9eeadafda6b6ba::t_214b84374bf52e 14
+  s_9eeadafda6b6ba::t_1fa54fd979ccaa 15
+src/permissions/proxy.ts
+  s_9eeadafda6b6ba::t_214b84374bf52e 39
+  s_9eeadafda6b6ba::t_923b50a608dc0f 12,17,38,40-46,57,65-66,69-76,78-81,83-84,89-91
+src/timers/routines.ts
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 1-103
+src/abort.ts
+  s_9eeadafda6b6ba::t_ff6ecf00a20313 1-17
+src/ui/page.ts
+  s_9eeadafda6b6ba::t_be24f9e45fef89 291-292
+  s_9eeadafda6b6ba::t_eaeb79e2f52498 319,324-325,403,414
+tests/runtime-reliability.test.ts
+  s_9eeadafda6b6ba::t_6f0b625bfa8729 63-87,168-173
+  s_9eeadafda6b6ba::t_93d3873b449742 1-4,6-32,36-37,39,41-52,54-62,88-167,174-195
+  s_9eeadafda6b6ba::t_ff25353cff2964 5,33-35,38,40,53
+src/worker/worker.ts
+  s_9eeadafda6b6ba::t_ff6ecf00a20313 3,22,50-55,59-60,62-73,75,79-85,90,92,94-99,101,103-108,110-111,113-127,132-152,156,159-161,163-171
+  s_9eeadafda6b6ba::t_be24f9e45fef89 42,45,49
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 112,128-131,158,162
+  s_9eeadafda6b6ba::t_b67d9809b1f5d4 1,179-180
+src/cli.ts
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 1,4,19-20,84-109
+  s_9eeadafda6b6ba::t_3d7fa44c2ffae8 110-111
+src/db.ts
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 1,52-57,154,157-158
+  s_9eeadafda6b6ba::t_923b50a608dc0f 2,5,100-103,148,151,168
+src/agent/anthropic-brain.ts
+  s_9eeadafda6b6ba::t_923b50a608dc0f 23,48,56-57,60,90
+src/worker/lease.ts
+  s_9eeadafda6b6ba::t_ff6ecf00a20313 42,44-45,84,86,93,98-99
+  s_9eeadafda6b6ba::t_1fa54fd979ccaa 92
+src/agent/openai-brain.ts
+  s_9eeadafda6b6ba::t_923b50a608dc0f 23,50,59-61,65,95
+src/index.ts
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 25,32
+src/memory/store.ts
+  s_9eeadafda6b6ba::t_214b84374bf52e 1,9-11,20,124-125,127,130-132,134-140,178-187
+  s_9eeadafda6b6ba::t_f930a931099b7e 126
+src/agent/loop.ts
+  s_9eeadafda6b6ba::t_214b84374bf52e 11,52-53,69-74,104-109,114,219-222,255,257,260,262-263,265,271,294-295
+  s_9eeadafda6b6ba::t_1fa54fd979ccaa 6,39-40,43-48,54,56-60,62-68,112-113,117-120,142,146-147,149-157,163,167,189,218,223,238-241,243,304,311,319,322-323,327-330
+  s_9eeadafda6b6ba::t_9338e9b01cf4b4 1,37,85-89,93-95,242
+  s_9eeadafda6b6ba::t_066b3da35a5052 305-310,312-318,320-321,361,393
+src/agent/tools.ts
+  s_9eeadafda6b6ba::t_214b84374bf52e 107-108,203-207,256-271
+  s_9eeadafda6b6ba::t_be24f9e45fef89 212,236-240,243,246
+.env.example
+  s_9eeadafda6b6ba::t_46b368709f820b 34-39,72-75
+README.md
+  s_9eeadafda6b6ba::t_8b0001078089e8 21-22,24-26,28-29,36,44-45,48-64,67-70,74-75
+bun.lock
+  s_9eeadafda6b6ba::t_08a34622883c05 1-170
+package.json
+  s_9eeadafda6b6ba::t_3db45b2f21e9cb 8,15-19,22-24,26,28-30
+src/inbox/store.ts
+  s_9eeadafda6b6ba::t_4bae12f9748bcd 125,143
+src/runtime.ts
+  s_9eeadafda6b6ba::t_0ddea757a04391 1,11,32,36-38,62,70-75,77-80,82-97,105-110
+src/timers/scheduler.ts
+  s_9eeadafda6b6ba::t_ab334965a1db29 1,29-30
+tests/brains.test.ts
+  s_9eeadafda6b6ba::t_1662f3e818ef5d 4,72-73,76-77,194-195
+tsconfig.json
+  s_9eeadafda6b6ba::t_d1950f1473efe7 16
+tsconfig.test.json
+  s_9eeadafda6b6ba::t_0bc64bf24e4300 1-5,7-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7383bd46fbbf439b5ac7950bfd64371836113bf5",
+  "prompts": {},
+  "sessions": {
+    "s_9eeadafda6b6ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1ee7d-2dc9-7571-a553-b29cc73fdea9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
