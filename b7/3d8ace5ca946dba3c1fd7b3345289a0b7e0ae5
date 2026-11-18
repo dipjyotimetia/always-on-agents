@@ -1,0 +1,19 @@
+README.md
+  s_9eeadafda6b6ba::t_b370f45880c2c6 3,7,13-16,18-40,43-51,53,55-70,73-74,76-104,106-108,115,126-142,144,146-165,167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b73d8ace5ca946dba3c1fd7b3345289a0b7e0ae5",
+  "prompts": {},
+  "sessions": {
+    "s_9eeadafda6b6ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1ee7d-2dc9-7571-a553-b29cc73fdea9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
