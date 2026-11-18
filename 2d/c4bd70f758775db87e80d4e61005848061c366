@@ -1,0 +1,19 @@
+.github/workflows/ci.yml
+  s_9eeadafda6b6ba::t_8dcfd586efbb9d 1-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2dc4bd70f758775db87e80d4e61005848061c366",
+  "prompts": {},
+  "sessions": {
+    "s_9eeadafda6b6ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1ee7d-2dc9-7571-a553-b29cc73fdea9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
