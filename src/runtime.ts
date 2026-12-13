@@ -22,6 +22,8 @@ import { BrowserManager } from "./tools/browser.js";
 import { DEFAULT_POLICY, loadPolicy } from "./policy/policy.js";
 import { resolveSandbox } from "./tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { LiveBus } from "./ops/live.js";
+import { createTailscaleClient, type TailscaleClient } from "./tailscale/client.js";
 
 export type Runtime = {
   config: Config;
@@ -30,6 +32,10 @@ export type Runtime = {
   credentials: CredentialStore;
   wake: WakeBus;
   adapters: ChatAdapter[];
+  /** Live run progress, streamed to the control UI. */
+  live: LiveBus;
+  /** tailscaled LocalAPI client, when Tailscale access is configured. */
+  tailscale: TailscaleClient | undefined;
   services(): RunServices;
   startHttp(): Server;
   runOnce(): Promise<void>;
@@ -44,6 +50,7 @@ export function createRuntime(opts: {
   credentials?: CredentialStore;
   deliver?: DeliverFn;
   adapters?: ChatAdapter[];
+  tailscale?: TailscaleClient;
 } = {}): Runtime {
   const config = loadConfig(opts.config ?? {});
   ensureMemoryLayout(config.memoryDir);
@@ -61,6 +68,18 @@ export function createRuntime(opts: {
   const mcpConfig = loadMcpConfig(config.mcpConfigPath);
   const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
   const browser = config.browser ? new BrowserManager(config) : undefined;
+  const live = new LiveBus();
+  const usesTailscale = config.tailscaleUsers.length > 0 || Boolean(config.tailscaleHostname) ||
+    Boolean(config.tailscaleServeSocket) || config.host === "tailscale";
+  const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
+  const ingress = (serveListener = false) => createIngressServer({
+    db,
+    config,
+    onEvent: () => wake.signal(),
+    live,
+    serveListener,
+    ...(tailscale ? { tailscale } : {}),
+  });
   // Policy and agent files are re-read per batch, so edits apply without a restart.
   // A broken edit keeps the last good copy instead of stopping every run.
   let lastPolicy = DEFAULT_POLICY;
@@ -83,6 +102,7 @@ export function createRuntime(opts: {
       brainFor,
       ...(mcp ? { mcp } : {}),
       ...(browser ? { browser } : {}),
+      live,
     };
   };
   const runner = config.engine === "claude-agent-sdk" ? runSdkAgent : undefined;
@@ -96,13 +116,11 @@ export function createRuntime(opts: {
     credentials,
     wake,
     adapters,
+    live,
+    tailscale,
     services,
     startHttp() {
-      return createIngressServer({
-        db,
-        config,
-        onEvent: () => wake.signal(),
-      });
+      return ingress();
     },
     async runOnce() {
       expireDeferredCalls(db);
@@ -111,11 +129,8 @@ export function createRuntime(opts: {
       await runDispatcher({ db, config, deliver, once: true });
     },
     async startAll(signal) {
-      const server = createIngressServer({
-        db,
-        config,
-        onEvent: () => wake.signal(),
-      });
+      if (tailscale) await resolveTailnet(config, tailscale);
+      const server = ingress();
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
         const done = () => {
@@ -132,6 +147,20 @@ export function createRuntime(opts: {
           server.listen(config.port, config.host, done);
         }
       });
+      const serveServer = config.tailscaleServeSocket ? ingress(true) : undefined;
+      if (serveServer) {
+        const socket = config.tailscaleServeSocket!;
+        await new Promise<void>((resolve, reject) => {
+          serveServer.once("error", reject);
+          if (existsSync(socket)) unlinkSync(socket);
+          serveServer.listen(socket, () => {
+            // Only root (tailscaled) may connect: not the agent, its commands or MCP servers.
+            chmodSync(socket, 0o000);
+            serveServer.off("error", reject);
+            resolve();
+          });
+        });
+      }
       const sandbox = resolveSandbox(config);
       console.log(JSON.stringify({
         type: "runtime.listening",
@@ -139,6 +168,14 @@ export function createRuntime(opts: {
         engine: config.engine, brain: label.brain, model: label.model, sandbox,
         workspace: config.workspaceDir, chat: adapters.map((adapter) => adapter.name),
         mcp: mcp?.serverNames ?? [],
+        ...(tailscale ? {
+          tailscale: {
+            hostname: config.tailscaleHostname ?? null,
+            users: config.tailscaleUsers,
+            url: config.tailscaleHostname ? `https://${config.tailscaleHostname}/ui` : null,
+            serveSocket: config.tailscaleServeSocket ?? null,
+          },
+        } : {}),
       }));
       if (sandbox === "none") {
         console.warn(JSON.stringify({
@@ -160,9 +197,13 @@ export function createRuntime(opts: {
         await Promise.all(jobs);
       } finally {
         shutdown.abort();
-        const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-        server.closeAllConnections();
-        await Promise.allSettled([...jobs, closed]);
+        const closed = [server, serveServer].filter((item): item is Server => Boolean(item))
+          .map((item) => {
+            const done = new Promise<void>((resolve) => item.close(() => resolve()));
+            item.closeAllConnections();
+            return done;
+          });
+        await Promise.allSettled([...jobs, ...closed]);
       }
     },
     async close() {
@@ -177,5 +218,28 @@ async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Prom
     expireDeferredCalls(db);
     await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal })
       .catch((error: unknown) => { if (!signal.aborted) throw error; });
+  }
+}
+
+/**
+ * Fills in HOST=tailscale (this machine's tailnet IPv4) and TAILSCALE_HOSTNAME=auto
+ * (its MagicDNS name) from tailscaled, so the Host check accepts the tailnet name.
+ */
+export async function resolveTailnet(config: Config, tailscale: TailscaleClient): Promise<void> {
+  const wantsSelf = config.host === "tailscale" || config.tailscaleHostname === "auto";
+  if (!wantsSelf) return;
+  const self = await tailscale.self().catch((error: unknown) => {
+    throw new Error(`could not reach tailscaled at ${config.tailscaleSocket}: ${error instanceof Error ? error.message : String(error)}`);
+  });
+  if (!self) throw new Error("tailscaled did not report this machine; is it logged in?");
+  if (config.host === "tailscale") {
+    const ipv4 = self.ips.find((ip) => ip.includes("."));
+    if (!ipv4) throw new Error("this machine has no tailnet IPv4 address");
+    config.host = ipv4;
+    config.allowedHosts.push(ipv4, `${ipv4}:${config.port}`);
+  }
+  if (config.tailscaleHostname === "auto") {
+    if (!self.dnsName) throw new Error("tailscaled reported no MagicDNS name; enable MagicDNS or set TAILSCALE_HOSTNAME");
+    config.tailscaleHostname = self.dnsName;
   }
 }

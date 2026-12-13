@@ -149,13 +149,17 @@ async function processOnce(
           }
           return work();
         });
+        const liveRun = services?.live?.begin({ sessionKey, events: batch });
+        let committed: { type: string; [key: string]: unknown } | undefined;
         try {
           guard(() => incrementRunsToday(db, inboxId));
           await (opts.runner ?? runAgent)({
             db, config, brain: opts.brain, credentials: opts.credentials,
             inboxId, sessionKey, events: batch, signal: runSignal, guard,
             ...(services ? { services } : {}),
+            ...(liveRun ? { liveRun } : {}),
             onCommit: (outcome) => {
+              committed = outcome;
               if (outcome.type === "error") {
                 failed = true;
                 markEventsFailed(db, ids, outcome.error);
@@ -166,7 +170,11 @@ async function processOnce(
             onUsage: (usage) => fenced(() =>
               addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens)),
           });
+          liveRun?.end(committed ?? { type: "error", error: "run ended without an outcome" });
         } catch (error) {
+          liveRun?.end(runSignal.aborted
+            ? { type: "aborted", reason: isStopped(config) ? "runtime stopped" : "shutdown" }
+            : { type: "error", error: error instanceof Error ? error.message : String(error) });
           if (runSignal.aborted) return;
           failed = true;
           fenced(() => markEventsFailed(

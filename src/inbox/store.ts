@@ -186,13 +186,13 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
   }
 }
 
-export function reopenDead(db: Db, id: number): void {
-  db.prepare(
+export function reopenDead(db: Db, id: number): boolean {
+  return db.prepare(
     `UPDATE events
      SET status = 'pending', attempts = 0, next_attempt_at = NULL,
          last_error = NULL, updated_at = ?
      WHERE id = ? AND status = 'dead'`,
-  ).run(nowIso(), id);
+  ).run(nowIso(), id).changes > 0;
 }
 
 export function countByStatus(db: Db, inboxId: string): Record<string, number> {

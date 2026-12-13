@@ -27,10 +27,10 @@ function envBrain(): BrainKind {
   throw new Error(`Unknown BRAIN value: ${raw}`);
 }
 
-function envList(name: string, fallback: string[] = []): string[] {
+function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:]/): string[] {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
-  return raw.split(/[,:]/).map((item) => item.trim()).filter(Boolean);
+  return raw.split(separator).map((item) => item.trim()).filter(Boolean);
 }
 
 function envEngine(): EngineKind {
@@ -122,6 +122,21 @@ export type Config = {
   allowedHosts: string[];
   /** Listen on a Unix socket (mode 0600) instead of TCP. */
   socketPath?: string;
+  /**
+   * Tailscale logins (user@example.com) allowed to operate the UI without the
+   * operator secret. Empty disables Tailscale identity auth.
+   */
+  tailscaleUsers: string[];
+  /** MagicDNS name served on the tailnet (machine.tailnet.ts.net), or "auto" to ask tailscaled. */
+  tailscaleHostname?: string;
+  /** tailscaled LocalAPI socket. */
+  tailscaleSocket: string;
+  /**
+   * Unix socket for `tailscale serve unix:<path>`. Identity headers are trusted
+   * only on this socket; it is created with mode 0000 so that only root
+   * (tailscaled) can connect, never the agent or its tools.
+   */
+  tailscaleServeSocket?: string;
   /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
   engine: EngineKind;
   brainFallback: ResolvedBrain[];
@@ -240,8 +255,14 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     autoNotifyBareText:
       overrides.autoNotifyBareText ?? envBool("AUTO_NOTIFY_BARE_TEXT", false),
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
-    allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS"),
+    // Host values may carry a port, so this list splits on commas only.
+    allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
     socketPath: overrides.socketPath ?? process.env.SOCKET_PATH,
+    tailscaleUsers: (overrides.tailscaleUsers ?? envList("TAILSCALE_USERS", [], /,/))
+      .map((login) => login.toLowerCase()),
+    tailscaleHostname: overrides.tailscaleHostname ?? (process.env.TAILSCALE_HOSTNAME || undefined),
+    tailscaleSocket: overrides.tailscaleSocket ?? process.env.TAILSCALE_SOCKET ?? "/var/run/tailscale/tailscaled.sock",
+    tailscaleServeSocket: overrides.tailscaleServeSocket ?? (process.env.TAILSCALE_SERVE_SOCKET || undefined),
     engine: overrides.engine ?? envEngine(),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     workspaceDir,

@@ -28,6 +28,7 @@ import type { Db } from "../db.js";
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
 import type { Brain } from "./types.js";
+import type { LiveRun } from "../ops/live.js";
 
 /**
  * ENGINE=claude-agent-sdk: each run is a Claude Agent SDK query() that resumes
@@ -53,6 +54,8 @@ export type SdkRunOptions = {
   signal?: AbortSignal;
   guard?: <T>(work: () => T) => T;
   services?: RunServices;
+  /** Reports progress while the run works; the caller ends it. */
+  liveRun?: LiveRun;
   /** Injected for tests. */
   queryImpl?: typeof query;
 };
@@ -381,6 +384,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   };
 
   let sdkSessionId = sessionRow?.sdk_session_id ?? undefined;
+  const liveCalls = new Map<string, ToolCall>();
   let finalText = "";
   const previousCost = sessionRow?.sdk_cost_total ?? 0;
   let sdkCostTotal: number | undefined;
@@ -388,6 +392,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   try {
     for await (const message of (opts.queryImpl ?? query)({ prompt, options })) {
       if ("session_id" in message && typeof message.session_id === "string") sdkSessionId = message.session_id;
+      if (opts.liveRun) reportSdkProgress(opts.liveRun, message, liveCalls);
       if (message.type === "result") {
         sdkCostTotal = message.total_cost_usd;
         // modelUsage covers subagents and side calls too; usage is the main loop only.
@@ -403,6 +408,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         usage.inputTokens += turn.inputTokens;
         usage.outputTokens += turn.outputTokens;
         opts.onUsage?.(turn);
+        opts.liveRun?.turn(turn);
         if (message.subtype === "success") finalText = message.result;
         else if (!deferredId) error = message.subtype;
       }
@@ -465,5 +471,31 @@ function parse(raw: string): Record<string, unknown> | undefined {
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Mirrors SDK stream messages onto the control UI's live feed. */
+function reportSdkProgress(live: LiveRun, message: unknown, calls: Map<string, ToolCall>): void {
+  const record = message as { type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
+  const blocks = Array.isArray(record.message?.content) ? record.message.content as Array<Record<string, unknown>> : [];
+  const depth = record.parent_tool_use_id ? 1 : 0;
+  for (const block of blocks) {
+    if (record.type === "assistant" && block.type === "text" && typeof block.text === "string") {
+      live.text(block.text, depth);
+    } else if (record.type === "assistant" && block.type === "tool_use" && typeof block.id === "string") {
+      const call: ToolCall = {
+        id: block.id,
+        name: sdkToolName(String(block.name ?? "tool"), { name: "runtime", source: "sdk" }),
+        arguments: (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>,
+      };
+      calls.set(call.id, call);
+      live.toolStart(call, depth);
+    } else if (record.type === "user" && block.type === "tool_result" && typeof block.tool_use_id === "string") {
+      const call = calls.get(block.tool_use_id);
+      if (!call) continue;
+      calls.delete(block.tool_use_id);
+      const content = typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "");
+      live.toolEnd(call, { ok: block.is_error !== true, content }, depth);
+    }
   }
 }

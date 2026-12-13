@@ -123,6 +123,11 @@ CREATE TABLE IF NOT EXISTS run_log (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+-- The control UI looks runs, events and approvals up by session.
+CREATE INDEX IF NOT EXISTS idx_run_log_session ON run_log(session_key, id);
+CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_key, id);
+CREATE INDEX IF NOT EXISTS idx_deferred_session ON deferred_calls(session_key, status);
+
 CREATE TABLE IF NOT EXISTS daily_budget (
   day TEXT NOT NULL,
   inbox_id TEXT NOT NULL,

@@ -2,7 +2,8 @@
 # Install: see README "Run it on your Linux machine".
 [Unit]
 Description=always-on-agents runtime
-After=network-online.target
+# tailscaled is only an ordering hint: the unit starts without it.
+After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]
@@ -18,6 +19,9 @@ UMask=0077
 
 # The agent's tools can write only to its workspace; the runtime also needs DATA_DIR.
 ReadWritePaths=/var/lib/always-on-agents
+# /run/always-on-agents holds the private socket for `tailscale serve` (TAILSCALE_SERVE_SOCKET).
+RuntimeDirectory=always-on-agents
+RuntimeDirectoryMode=0700
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes

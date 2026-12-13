@@ -16,6 +16,7 @@ import { createFollowup, createSchedule } from "./timers/store.js";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
 import { listSilences, silenceStats } from "./evals/silence.js";
+import { trustsServeHeaders } from "./http/auth.js";
 
 function usage(): never {
   console.log(`always-on-agents
@@ -217,6 +218,7 @@ async function main(): Promise<void> {
           agents: [...loadAgents(runtime.config.agentsDir).keys()],
           skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
           runningAsRoot: process.getuid?.() === 0,
+          tailscale: await tailscaleDoctor(runtime),
         }, null, 2));
         break;
       }
@@ -252,6 +254,35 @@ async function main(): Promise<void> {
   } finally {
     await runtime.close();
   }
+}
+
+/** What the control UI looks like from the tailnet, and the command that publishes it. */
+async function tailscaleDoctor(runtime: ReturnType<typeof createRuntime>) {
+  const { config } = runtime;
+  if (!runtime.tailscale) return { configured: false };
+  const client = runtime.tailscale;
+  const self = await client.self().catch((error: unknown) => error instanceof Error ? error.message : String(error));
+  if (typeof self === "string" || !self) {
+    return { reachable: false, socket: config.tailscaleSocket, error: self ?? "not logged in" };
+  }
+  const loopback = ["127.0.0.1", "::1", "localhost"].includes(config.host);
+  return {
+    reachable: true,
+    node: self.dnsName,
+    ips: self.ips,
+    users: config.tailscaleUsers,
+    headerSignIn: trustsServeHeaders(config),
+    serve: config.tailscaleServeSocket
+      ? `sudo tailscale serve --bg unix:${config.tailscaleServeSocket}`
+      : loopback ? `sudo tailscale serve --bg ${config.port}` : null,
+    url: self.dnsName ? `https://${self.dnsName}/ui` : null,
+    warnings: [
+      ...(config.tailscaleUsers.length === 0 ? ["TAILSCALE_USERS is empty: the UI asks for APPROVAL_SECRET"] : []),
+      ...(config.tailscaleUsers.length > 0 && !trustsServeHeaders(config) && loopback
+        ? ["TAILSCALE_SERVE_SOCKET is unset: tailscale serve users must enter APPROVAL_SECRET"] : []),
+      ...(!config.tailscaleHostname ? ["set TAILSCALE_HOSTNAME=auto so the tailnet name passes the Host check"] : []),
+    ],
+  };
 }
 
 main().catch((err) => {

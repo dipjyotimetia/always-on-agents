@@ -149,7 +149,54 @@ Without a receiver, messages stay queued. Existing `sent` rows from earlier vers
 
 ## Operating the service
 
-The optional dashboard shows recent events, runs, timers, approvals, backlog counts, and outbox status. Set `APPROVAL_SECRET` before startup, or disable the dashboard with `ENABLE_UI=false`. A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret. Use an HTTPS reverse proxy for remote access.
+### Control UI
+
+Open `http://127.0.0.1:8787/ui`. The control UI is one self-contained page (no build step, no CDN) with:
+
+- **Overview**: what is running now, approvals waiting, inbox backlog, runs and spend, and a live activity feed.
+- **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
+- **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events).
+- **Approvals**: approve or deny deferred actions with their exact arguments.
+- **Schedules**: routines (run now, pause, resume) and pending timers.
+- **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject.
+- **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults) and **Logs** (inbox events with retry for dead ones, and the outbox).
+- A pause/resume switch for the whole agent (the STOP file).
+
+Sign in with `APPROVAL_SECRET` (kept in the tab's session storage), or with Tailscale as below. Set `APPROVAL_SECRET` before startup, since the default is random per process; disable the UI with `ENABLE_UI=false`. The page is served with a nonce-based Content-Security-Policy and refuses framing. The API under `/api/` needs the operator for every route except `/api/whoami`. A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret.
+
+### Reach it over Tailscale
+
+Keep the runtime on loopback and let [`tailscale serve`](https://tailscale.com/kb/1312/serve) publish it to your tailnet only, with HTTPS and your Tailscale identity. Once, in the admin console, enable MagicDNS and HTTPS certificates. Then add to the env file and restart:
+
+```bash
+TAILSCALE_USERS=you@example.com                           # tailnet logins allowed in without the secret
+TAILSCALE_HOSTNAME=auto                                   # accept <machine>.<tailnet>.ts.net as Host
+TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock      # private socket for serve (unit's RuntimeDirectory)
+```
+
+```bash
+sudo tailscale serve --bg unix:/run/always-on-agents/ui.sock
+tailscale serve status                   # `sudo tailscale serve reset` undoes it
+bun dist/cli.js doctor                   # prints the URL, the serve command and any warnings
+```
+
+Open `https://<machine>.<tailnet>.ts.net/ui` from your laptop or phone; you are signed in as your tailnet user.
+
+`serve` strips any `Tailscale-User-*` headers a client sends and adds its own, plus the client's tailnet address in `X-Forwarded-For`. The runtime believes them only when all of these hold:
+
+- the request arrived on `TAILSCALE_SERVE_SOCKET`, which is created with mode `0000`, so only root (`tailscaled`) can connect: not the agent, the commands it runs or MCP servers. Headers on TCP loopback are always ignored, because any local process could send them;
+- `tailscaled` (LocalAPI whois) says the forwarded address belongs to that same login;
+- the login is in `TAILSCALE_USERS`;
+- the device is not tagged and is not this machine (by node ID and by address);
+- the request is not Funnel traffic.
+
+Writes made with a Tailscale identity also need an `x-aoa-csrf` header, on top of the existing Host, Origin and JSON checks, so another website cannot ride on your sign-in. Failed sign-ins are rate-limited.
+
+`unix:` targets need a recent Tailscale release. On an older one, `sudo tailscale serve --bg 8787` still gives you HTTPS on the tailnet; the UI then asks for `APPROVAL_SECRET` once per tab.
+
+To skip `serve`, bind to the tailnet address instead. `HOST=tailscale` asks `tailscaled` for this machine's tailnet IPv4 at startup. Each connection is identified with whois on its real source address, and headers are ignored. This mode needs `WEBHOOK_SECRET` and a 24+ character `APPROVAL_SECRET`, serves plain HTTP inside WireGuard, and fails to start if `tailscaled` is not up (systemd retries). `/health`, `/metrics`, `/api/whoami` and the signed `/events` ingest are then reachable from every device on the tailnet; limit the port to your own devices with a [Tailscale access rule](https://tailscale.com/kb/1018/acls).
+
+Reading whois and status needs no Tailscale operator rights. If `tailscaled` uses a different socket, set `TAILSCALE_SOCKET`. Never publish the port with `tailscale funnel`: Funnel requests carry no identity.
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8787/health
@@ -258,6 +305,7 @@ Create a bot in the Discord Developer Portal, enable the **Message Content** int
 | Host access | [Policy](src/policy/policy.ts), [sandbox](src/tools/sandbox.ts), [files](src/tools/fs.ts), [web](src/tools/web.ts), [checkpoints](src/tools/checkpoint.ts), [MCP](src/mcp/client.ts) |
 | Agents and chat | [Agent files](src/agents/registry.ts), [skills](src/skills/store.ts), [Discord](src/gateway/discord.ts), [cron](src/timers/cron.ts) |
 | Durable state | [Schema](src/db.ts), [inbox](src/inbox/store.ts), [timers](src/timers/store.ts), [routines](src/timers/routines.ts), [memory](src/memory/store.ts) |
+| Control UI and Tailscale | [Page](src/ui/page.ts), [control API](src/http/control.ts), [read models](src/ui/api.ts), [live feed](src/ops/live.ts), [operator auth](src/http/auth.ts), [tailscaled client](src/tailscale/client.ts) |
 | Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [dispatcher](src/outbox/dispatcher.ts) |
 
 Run `bun run typecheck`, `bun run test`, and `bun run build` before contributing. [GitHub Actions](.github/workflows/ci.yml) runs the same checks on pull requests and pushes to `main`.

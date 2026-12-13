@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { abortable } from "../abort.js";
 import { wrapUntrusted } from "./injection.js";
 import type { BrainResolver } from "./factory.js";
+import type { LiveRun } from "../ops/live.js";
 import { TOOL_DEFS, executeTool, type ToolContext } from "./tools.js";
 import type { AgentMessage, TokenUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
 
@@ -41,6 +42,8 @@ export type DispatchContext = ToolContext & {
   browser?: BrowserManager | undefined;
   /** Which tab this run drives; defaults to the session key. */
   browserKey?: string;
+  /** Progress feed for the control UI; subagents report through their parent's. */
+  live?: LiveRun;
 };
 
 /** Tools that reach outside the runtime and run outside the database guard. */
@@ -308,12 +311,18 @@ export async function runSubagent(
       // Providers that omit usage still count against the run's budget.
       parent.onUsage?.(output.usage ?? { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: 200 });
       if (output.type === "message") {
+        parent.live?.text(output.content, child.depth, def.name);
         return { agent: def.name, status: "completed", report: output.content.slice(0, 20_000) };
       }
-      if (output.content) last = output.content;
+      if (output.content) {
+        last = output.content;
+        parent.live?.text(output.content, child.depth, def.name);
+      }
       messages.push({ role: "assistant", content: output.content ?? "", toolCalls: output.toolCalls });
       for (const call of output.toolCalls) {
+        parent.live?.toolStart(call, child.depth, def.name);
         const result = await dispatchTool(child, call);
+        parent.live?.toolEnd(call, result, child.depth, def.name);
         messages.push({ role: "tool", toolCallId: result.toolCallId, content: result.content });
       }
     }
