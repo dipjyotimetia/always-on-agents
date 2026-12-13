@@ -1,6 +1,6 @@
 # always-on-agents
 
-A Bun and TypeScript runtime for agents that react to webhooks, schedules, and human decisions. The service stays available while model calls happen in short, bounded runs. SQLite and a file-backed memory store preserve work across runs and process restarts. The design follows Anthropic’s [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
+A Bun and TypeScript runtime for a personal agent that lives on your Linux machine. It reacts to Discord messages, webhooks, schedules and your approvals; it can read and write files, run sandboxed commands, browse the web, call MCP servers, and fan work out to custom subagents. The service stays available while model calls happen in short, bounded runs. SQLite and a file-backed memory store preserve work across runs and process restarts. The design follows Anthropic’s [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
 
 ## Quick start
 
@@ -60,6 +60,10 @@ The default data directory is `./data`. Set `DATA_DIR` to a persistent local dir
 | `memory/` | `instructions.md`, memory index, notes, and progress files |
 | `transcripts/` | Per-run transcript snapshots |
 | `STOP` | Presence of this file pauses processing and signals active calls to stop |
+| `policy.json` | Operator tool policy (optional; defaults are built in) |
+| `agents/`, `skills/`, `skills-pending/` | Custom agent definitions, approved skills, skills the agent proposed |
+| `mcp.json` | MCP servers to connect |
+| `checkpoints/` | Shadow git store of workspace snapshots |
 
 `BRAIN=auto` selects Anthropic, OpenAI, or Gemini in that order when the corresponding API key is configured. It falls back to the mock model when no key is available. Set `BRAIN=mock|anthropic|openai|gemini` to select explicitly. A live provider requires its API key. Anthropic uses prompt caching for the stable memory prefix. See [`.env.example`](.env.example) for settings.
 
@@ -70,12 +74,13 @@ When upgrading from the earlier Node runtime, stop the old process and point Bun
 With `serve` running, send an event to the inbox over HTTP.
 
 ```bash
+body='{"source":"webhook","sourceId":"deliv-1","sessionKey":"thread-1","payload":{"text":"hello"}}'
+sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | sed 's/^.* //')
 curl --fail-with-body http://127.0.0.1:8787/events \
-  -H 'content-type: application/json' \
-  -d '{"source":"webhook","sourceId":"deliv-1","sessionKey":"thread-1","payload":{"text":"hello"}}'
+  -H 'content-type: application/json' -H "x-signature: $sig" -d "$body"
 ```
 
-This example assumes a local instance without `WEBHOOK_SECRET`. When a webhook secret is configured, send `x-signature` with a hex HMAC-SHA256 over the exact request bytes. The response reports whether the event was inserted. Processing and delivery happen independently after ingestion.
+Events must carry `x-signature`, a hex HMAC-SHA256 over the exact request bytes, or the operator's `x-approval-secret`. The endpoint also refuses non-JSON bodies, any cross-site `Origin`, and `Host` headers other than loopback or `ALLOWED_HOSTS`, so a web page open in your browser cannot post events to the agent. Webhook events are untrusted: in those runs, writes, commands and fetches need approval. The response reports whether the event was inserted. Processing and delivery happen independently after ingestion.
 
 When a run requests approval, it saves the proposed action, queues an approval notification, and ends. Other events can continue while the operator reviews the request.
 
@@ -112,10 +117,11 @@ curl --fail-with-body http://127.0.0.1:8787/events/approval \
 
 ## Routines and delivery
 
-Set `AGENT_NAME` to label the runtime. A named routine combines an operator-authored instruction with a fixed interval. Each routine has its own session and recent run history. Saving an existing name changes its instruction and interval and preserves its paused state. A test run queues an event immediately without changing the schedule.
+Set `AGENT_NAME` to label the runtime. A named routine combines an operator-authored instruction with a fixed interval in seconds or a cron expression (`cron:0 9 * * 1-5`, `@daily`, evaluated in the service's `TZ`), and optionally a custom agent. Each routine has its own session and recent run history. Saving an existing name changes its instruction and interval and preserves its paused state. A test run queues an event immediately without changing the schedule.
 
 ```bash
 bun run start routine save release-digest 3600 "Review release notes and report actionable changes."
+bun run start routine save --agent researcher weekday-brief "cron:30 8 * * 1-5" "Brief me on overnight changes."
 bun run start routine test release-digest
 bun run start routine history release-digest
 bun run start routine pause release-digest
@@ -155,12 +161,82 @@ bun run start silences
 
 For credentialed requests, configure `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>`, and `AOA_METHODS_<NAME>`. The proxy enforces the exact HTTPS endpoint and allowed methods, blocks redirects, and exposes only the response status. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt. Inbox payloads are wrapped as untrusted data and screened before they reach the model.
 
+## Run it on your Linux machine
+
+Host access is safe only with the agent separated from its own runtime data. Run the service as a dedicated user, give it a workspace it may write to, and install [bubblewrap](https://github.com/containers/bubblewrap) so commands run in a sandbox.
+
+```bash
+sudo apt install bubblewrap git ripgrep        # or dnf / pacman
+sudo useradd --system --create-home --home-dir /var/lib/always-on-agents aoa
+sudo install -d -o aoa -g aoa -m 700 /var/lib/always-on-agents/{data,workspace}
+sudo git clone https://github.com/dipjyotimetia/always-on-agents /opt/always-on-agents
+cd /opt/always-on-agents && sudo bun install --frozen-lockfile && sudo bun run build
+sudo install -d -m 700 /etc/always-on-agents
+sudo install -m 600 deploy/env.example /etc/always-on-agents/env   # then fill in keys
+sudo install -m 644 deploy/always-on-agents.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now always-on-agents
+sudo sh -c 'set -a; . /etc/always-on-agents/env; exec sudo -E -u aoa "$(command -v bun)" dist/cli.js doctor'
+```
+
+Point `ExecStart` in the unit at your `bun` binary if it is not `/usr/local/bin/bun`. `doctor` reports the sandbox mode and checks that the runtime database is hidden inside it. The unit applies `ProtectSystem=strict`, `ProtectHome=read-only`, `NoNewPrivileges` and an empty capability set; the agent user never needs `sudo`. To let the agent read your projects, add them to `FS_READ_ROOTS`; to let it change one, clone it into the workspace.
+
+### What the agent can do
+
+| Tool | What it does | Default policy |
+| --- | --- | --- |
+| `read_file`, `list_dir`, `search_files` | Read the workspace and `FS_READ_ROOTS` | allow |
+| `write_file`, `edit_file` | Change files in the workspace, after a checkpoint | allow (ask in untrusted runs) |
+| `run_command` | `/bin/sh -c` in bubblewrap: read-only host, writable workspace, no network, `DATA_DIR` and credential folders hidden, scrubbed environment | ask, except read-only commands such as `ls`, `git status` |
+| `web_fetch` | GET a public URL; private, loopback and metadata addresses are refused | allow (ask in untrusted runs) |
+| `mcp__<server>__<tool>` | Tools from MCP servers in `DATA_DIR/mcp.json` | ask |
+| `delegate` | Run up to 10 subagents in parallel inside this run | allow |
+| `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event | allow |
+| `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
+
+Every call goes through the operator policy in `DATA_DIR/policy.json` (see [`examples/policy.json`](examples/policy.json)). A rule matches a tool name or glob plus an optional command regex, path glob or host glob, and returns `allow`, `ask` or `deny`. `ask` stores the exact arguments, sends you an approval request, and ends the run; once you approve, the stored arguments run exactly once. A fixed blocklist (`rm -rf /`, `mkfs`, raw disk writes, `curl | sh`, `sudo`, power control) is refused whatever the policy says. Runs that read webhook payloads, web pages or MCP output are marked untrusted, and their writes, commands and fetches are raised to `ask`. Check a rule with `always-on policy check run_command '{"command":"df -h"}'`. The policy and agent files are re-read for every batch, so edits apply without a restart.
+
+### Custom agents and fan-out
+
+Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`](examples/agents)). The frontmatter names the agent and sets its `description`, `tools` (names or globs), `model` and `max_turns`; the body is its prompt.
+
+- **In-run fan-out:** the main agent calls `delegate` with several tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval or write memory; a call that needs approval is reported back to the parent. `SUBAGENT_MAX_DEPTH` (default 1) stops subagents from spawning their own.
+- **Durable fan-out:** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
+- **Parallel sessions:** the worker runs up to `WORKER_CONCURRENCY` sessions at once (default 3), so a long task does not block chat.
+- **Routines with agents:** `always-on routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
+
+### Discord
+
+Create a bot in the Discord Developer Portal, enable the **Message Content** intent, and DM it or invite it to a private server. Set `DISCORD_BOT_TOKEN` and `DISCORD_ALLOWED_USER_IDS` (your user id). The adapter connects out to the Discord Gateway, so no public endpoint is needed. Your messages become `chat` events in a session per channel, notifications are posted back to that channel (or a DM, or `DISCORD_CHANNEL_ID`), and approval requests arrive with **Approve** and **Deny** buttons that only allowed users can press. `!status`, `!stop` and `!resume` control the runtime. Approval messages include the stored arguments, so keep the bot in a DM or a private channel. Other platforms plug in through the `ChatAdapter` interface in [`src/gateway`](src/gateway).
+
+### Engines and models
+
+`ENGINE=native` (default) runs this repo's loop with Anthropic, OpenAI or Gemini, with optional `BRAIN_FALLBACK`. `ENGINE=claude-agent-sdk` runs each run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview): Claude Code's Bash, file, web and subagent tools, with the same operator policy applied through `canUseTool`, the SDK sandbox limited to the workspace, the SDK session resumed per inbox session, the runtime's memory, outbox and timers exposed as an in-process MCP server, your agent files passed as SDK agents, and `MAX_BUDGET_USD_PER_RUN` capping spend including subagents. An approved SDK call is granted once for the exact same input.
+
+### Memory, skills and checkpoints
+
+- Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
+- Long sessions are compacted with a model-written summary (`COMPACT_WITH_MODEL`), and the agent is told to save what it needs to memory first.
+- `always-on dream enable` adds a nightly routine that reviews recent sessions and curates notes.
+- Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`.
+- Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`.
+- `always-on usage 7` shows runs, tokens and estimated cost per day and agent.
+
+### Security model and limits
+
+- The agent never sees `DATA_DIR`: file tools refuse it, the sandbox hides it, and approvals, policy, instructions and secrets live there.
+- Without bubblewrap, commands are not isolated, so every `run_command` (and SDK `Bash`) requires approval. Install bubblewrap before relying on allow rules.
+- MCP servers run as the service user outside the sandbox and get only the environment variables listed in `mcp.json`. Only configure servers you trust; their tools default to `ask`.
+- `web_fetch` checks DNS before connecting, so a host that changes its DNS answer between the check and the request can still reach a private address. Keep `SANDBOX_NETWORK=false` and the default policy if that matters on your network.
+- Prompt-injection screening is a hint, not a boundary. The boundaries are the policy, the untrusted-run escalation, the sandbox and your approvals.
+
 ## Code map
 
 | Area | Entry points |
 | --- | --- |
 | Service and CLI | [Runtime](src/runtime.ts), [CLI](src/cli.ts), [HTTP handler](src/http/handler.ts) |
-| Agent execution | [Worker](src/worker/worker.ts), [agent loop](src/agent/loop.ts), [tools](src/agent/tools.ts) |
+| Agent execution | [Worker](src/worker/worker.ts), [agent loop](src/agent/loop.ts), [tools](src/agent/tools.ts), [dispatch and subagents](src/agent/dispatch.ts), [Agent SDK engine](src/agent/sdk-engine.ts) |
+| Host access | [Policy](src/policy/policy.ts), [sandbox](src/tools/sandbox.ts), [files](src/tools/fs.ts), [web](src/tools/web.ts), [checkpoints](src/tools/checkpoint.ts), [MCP](src/mcp/client.ts) |
+| Agents and chat | [Agent files](src/agents/registry.ts), [skills](src/skills/store.ts), [Discord](src/gateway/discord.ts), [cron](src/timers/cron.ts) |
 | Durable state | [Schema](src/db.ts), [inbox](src/inbox/store.ts), [timers](src/timers/store.ts), [routines](src/timers/routines.ts), [memory](src/memory/store.ts) |
 | Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [dispatcher](src/outbox/dispatcher.ts) |
 

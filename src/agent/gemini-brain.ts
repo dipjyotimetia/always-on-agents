@@ -53,15 +53,17 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
           ...(systemInstruction ? { systemInstruction } : {}),
           abortSignal: input.signal,
           automaticFunctionCalling: { disable: true },
-          tools: [
-            {
-              functionDeclarations: input.tools.map((tool) => ({
-                name: tool.name,
-                description: tool.description,
-                parametersJsonSchema: tool.inputSchema,
-              })),
-            },
-          ],
+          ...(input.tools.length > 0 ? {
+            tools: [
+              {
+                functionDeclarations: input.tools.map((tool) => ({
+                  name: tool.name,
+                  description: tool.description,
+                  parametersJsonSchema: tool.inputSchema,
+                })),
+              },
+            ],
+          } : {}),
         },
       });
 

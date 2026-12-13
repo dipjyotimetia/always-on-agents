@@ -145,13 +145,34 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 );
 `;
 
+/** Columns added after the first release. Each is applied once, if missing. */
+const MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
+  { table: "timers", column: "cron", ddl: "ALTER TABLE timers ADD COLUMN cron TEXT" },
+  { table: "routines", column: "agent", ddl: "ALTER TABLE routines ADD COLUMN agent TEXT" },
+  { table: "sessions", column: "sdk_session_id", ddl: "ALTER TABLE sessions ADD COLUMN sdk_session_id TEXT" },
+  { table: "run_log", column: "agent", ddl: "ALTER TABLE run_log ADD COLUMN agent TEXT" },
+  { table: "run_log", column: "cost_usd", ddl: "ALTER TABLE run_log ADD COLUMN cost_usd REAL" },
+];
+
+const SEARCH_SCHEMA = `
+CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(
+  session_key UNINDEXED, role UNINDEXED, content, at UNINDEXED,
+  tokenize = 'porter unicode61'
+);
+`;
+
 export type Db = Database;
 
 export function openDb(dbPath: string): Db {
   const db = new Database(dbPath, { strict: true });
   db.exec(SCHEMA);
+  for (const migration of MIGRATIONS) {
+    const columns = db.query<{ name: string }, []>(`PRAGMA table_info(${migration.table})`).all();
+    if (!columns.some((column) => column.name === migration.column)) db.exec(migration.ddl);
+  }
+  db.exec(SEARCH_SCHEMA);
   db.prepare(
-    `INSERT INTO schema_meta (key, value) VALUES ('version', '3')
+    `INSERT INTO schema_meta (key, value) VALUES ('version', '4')
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   ).run();
   db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")

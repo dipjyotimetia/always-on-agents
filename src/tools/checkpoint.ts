@@ -1,0 +1,85 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { Config } from "../config.js";
+
+/**
+ * Shadow-git checkpoints of the workspace, taken before the agent writes a file.
+ * The snapshots live in DATA_DIR/checkpoints, so the agent cannot rewrite them,
+ * and the workspace's own .git is never touched.
+ */
+function git(config: Config, args: string[]): { ok: boolean; out: string } {
+  const result = spawnSync("git", [
+    `--git-dir=${path.join(config.checkpointsDir, "store.git")}`,
+    `--work-tree=${config.workspaceDir}`,
+    ...args,
+  ], {
+    encoding: "utf8",
+    timeout: 60_000,
+    maxBuffer: 16_000_000,
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      GIT_AUTHOR_NAME: "always-on-agents",
+      GIT_AUTHOR_EMAIL: "checkpoints@localhost",
+      GIT_COMMITTER_NAME: "always-on-agents",
+      GIT_COMMITTER_EMAIL: "checkpoints@localhost",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HOME: config.checkpointsDir,
+    },
+  });
+  if (result.error) return { ok: false, out: result.error.message };
+  return { ok: result.status === 0, out: `${result.stdout}${result.stderr}`.trim() };
+}
+
+function ensureStore(config: Config): boolean {
+  mkdirSync(config.checkpointsDir, { recursive: true });
+  const probe = git(config, ["rev-parse", "--git-dir"]);
+  if (probe.ok) return true;
+  const init = spawnSync("git", ["init", "--bare", "--quiet", path.join(config.checkpointsDir, "store.git")], {
+    encoding: "utf8",
+  });
+  if (init.status !== 0) return false;
+  // Never descend into the workspace's own repositories or huge build folders.
+  git(config, ["config", "core.excludesFile", "/dev/null"]);
+  mkdirSync(path.join(config.checkpointsDir, "store.git", "info"), { recursive: true });
+  writeFileSync(path.join(config.checkpointsDir, "store.git", "info", "exclude"), ".git/\nnode_modules/\n");
+  return true;
+}
+
+/** Snapshot the workspace. Returns the commit id, or undefined when nothing changed or git is missing. */
+export function checkpoint(config: Config, label: string): string | undefined {
+  if (!config.checkpoints || !ensureStore(config)) return undefined;
+  if (!git(config, ["add", "--all", "--", "."]).ok) return undefined;
+  const commit = git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
+  if (!commit.ok) return undefined;
+  const head = git(config, ["rev-parse", "--short", "HEAD"]);
+  return head.ok ? head.out : undefined;
+}
+
+export function listCheckpoints(config: Config, limit = 20): Array<{ id: string; at: string; label: string }> {
+  if (!ensureStore(config)) return [];
+  const log = git(config, ["log", `-${limit}`, "--format=%h%x09%cI%x09%s"]);
+  if (!log.ok) return [];
+  return log.out.split("\n").filter(Boolean).map((line) => {
+    const [id = "", at = "", ...label] = line.split("\t");
+    return { id, at, label: label.join("\t") };
+  });
+}
+
+/** Restore the workspace (or one file) to a checkpoint. A new checkpoint is taken first. */
+export function rollback(config: Config, id: string, file?: string): string {
+  if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
+  if (!ensureStore(config)) throw new Error("checkpoint store unavailable (is git installed?)");
+  const safety = checkpoint(config, `before rollback to ${id}`);
+  const args = file ? ["checkout", id, "--", file] : ["checkout", id, "--", "."];
+  const result = git(config, args);
+  if (!result.ok) throw new Error(result.out || "rollback failed");
+  return `restored ${file ?? "workspace"} to ${id}${safety ? ` (previous state saved as ${safety})` : ""}`;
+}
+
+export function diffCheckpoint(config: Config, id: string): string {
+  if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
+  if (!ensureStore(config)) return "";
+  git(config, ["add", "--all", "--", "."]);
+  return git(config, ["diff", "--stat", id]).out;
+}

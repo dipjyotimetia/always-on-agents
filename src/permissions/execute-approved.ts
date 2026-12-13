@@ -8,6 +8,9 @@ import {
 } from "./defer.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createHash } from "node:crypto";
+import type { Config } from "../config.js";
+import type { McpManager } from "../mcp/client.js";
+import { executeSystemTool, SYSTEM_TOOLS } from "../agent/dispatch.js";
 
 /**
  * Execute an approved deferred call using the *stored* arguments only.
@@ -21,6 +24,8 @@ export async function executeApprovedCall(opts: {
   guard: <T>(work: () => T) => T;
   credentials: CredentialStore;
   deferredId: string;
+  config?: Config;
+  mcp?: McpManager;
 }): Promise<{ ok: boolean; result: unknown }> {
   const row = getDeferredCall(opts.db, opts.deferredId);
   if (!row || row.inbox_id !== opts.inboxId || row.session_key !== opts.sessionKey) throw new Error(`unknown deferred call: ${opts.deferredId}`);
@@ -80,8 +85,26 @@ export async function executeApprovedCall(opts: {
         result = response;
         break;
       }
-      default:
-        throw new Error("unsupported approved action");
+      default: {
+        const isMcp = row.tool_name.startsWith("mcp__");
+        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp) throw new Error("unsupported approved action");
+        if (!opts.config) throw new Error("runtime config unavailable for approved tool");
+        // Side effects run at most once: a crash mid-call needs a fresh decision.
+        const claim = opts.guard(() => opts.db.prepare(
+          "INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)",
+        ).run(row.id).changes);
+        if (!claim) throw new Error("previous attempt outcome unknown; check the workspace before approving again");
+        if (isMcp) {
+          if (!opts.mcp) throw new Error("no MCP servers are configured");
+          const output = await opts.mcp.callTool(row.tool_name, args, opts.signal);
+          if (!output.ok) throw new Error(output.content.slice(0, 2000));
+          result = { tool: row.tool_name, output: output.content.slice(0, 20_000) };
+        } else {
+          const output = await executeSystemTool(opts.config, row.tool_name, args, opts.signal);
+          result = { tool: row.tool_name, output: output.slice(0, 20_000) };
+        }
+        break;
+      }
     }
     opts.guard(() => markDeferredExecuted(opts.db, row.id, result));
     return { ok: true, result };

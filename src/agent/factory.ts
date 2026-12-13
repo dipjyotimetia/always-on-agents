@@ -51,33 +51,7 @@ export function brainLabel(config: Config): { brain: ResolvedBrain; model: strin
 }
 
 export function createBrain(config: Config): Brain {
-  const kind = resolveBrainKind(config);
-  switch (kind) {
-    case "mock":
-      return createMockBrain();
-    case "anthropic":
-      return createAnthropicBrain({
-        apiKey: config.anthropicApiKey,
-        model: config.anthropicModel,
-        baseUrl: config.anthropicBaseUrl,
-      });
-    case "openai":
-      return createOpenAiBrain({
-        apiKey: config.openaiApiKey,
-        model: config.openaiModel,
-        baseUrl: config.openaiBaseUrl,
-      });
-    case "gemini":
-      return createGeminiBrain({
-        apiKey: config.geminiApiKey,
-        model: config.geminiModel,
-        ...(config.geminiBaseUrl ? { baseUrl: config.geminiBaseUrl } : {}),
-      });
-    default: {
-      const unknown: never = kind;
-      throw new Error(`Unknown brain: ${String(unknown)}`);
-    }
-  }
+  return createBrainResolver(config)();
 }
 
 function requireKey(
@@ -88,4 +62,97 @@ function requireKey(
   if (!key) {
     throw new Error(`${envName} is required when BRAIN=${brain}`);
   }
+}
+
+/** A brain for one provider, with an optional model override. */
+export function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
+  switch (kind) {
+    case "mock":
+      return createMockBrain();
+    case "anthropic":
+      requireKey(config.anthropicApiKey, "ANTHROPIC_API_KEY", "anthropic");
+      return createAnthropicBrain({
+        apiKey: config.anthropicApiKey, model: model ?? config.anthropicModel, baseUrl: config.anthropicBaseUrl,
+      });
+    case "openai":
+      requireKey(config.openaiApiKey, "OPENAI_API_KEY", "openai");
+      return createOpenAiBrain({
+        apiKey: config.openaiApiKey, model: model ?? config.openaiModel, baseUrl: config.openaiBaseUrl,
+      });
+    case "gemini":
+      requireKey(config.geminiApiKey, "GEMINI_API_KEY", "gemini");
+      return createGeminiBrain({
+        apiKey: config.geminiApiKey,
+        model: model ?? config.geminiModel,
+        ...(config.geminiBaseUrl ? { baseUrl: config.geminiBaseUrl } : {}),
+      });
+    default: {
+      const unknown: never = kind;
+      throw new Error(`Unknown brain: ${String(unknown)}`);
+    }
+  }
+}
+
+/** Infer the provider from a model id, so an agent file can name a model from another provider. */
+export function providerForModel(model: string): ResolvedBrain | undefined {
+  if (/^claude/i.test(model)) return "anthropic";
+  if (/^(gpt|o\d|chatgpt)/i.test(model)) return "openai";
+  if (/^gemini/i.test(model)) return "gemini";
+  return undefined;
+}
+
+/**
+ * Try each brain in order. A provider error (not an abort) falls through to the next one.
+ * Used for BRAIN_FALLBACK, e.g. BRAIN=anthropic BRAIN_FALLBACK=openai,gemini.
+ */
+export function withFallback(brains: Brain[]): Brain {
+  if (brains.length === 1) return brains[0]!;
+  return {
+    async complete(input) {
+      let last: unknown;
+      for (const brain of brains) {
+        try {
+          return await brain.complete(input);
+        } catch (error) {
+          if (input.signal?.aborted) throw error;
+          last = error;
+          console.error(JSON.stringify({
+            type: "brain.fallback", error: error instanceof Error ? error.message : String(error),
+          }));
+        }
+      }
+      throw last instanceof Error ? last : new Error(String(last));
+    },
+  };
+}
+
+export type BrainResolver = (model?: string) => Brain;
+
+/**
+ * Returns a cached brain per model. An injected brain (tests) serves every model.
+ * Without a model, the configured primary provider and model are used, with fallbacks.
+ */
+export function createBrainResolver(config: Config, injected?: Brain): BrainResolver {
+  const cache = new Map<string, Brain>();
+  return (model) => {
+    if (injected) return injected;
+    const key = model ?? "";
+    let brain = cache.get(key);
+    if (!brain) {
+      const primary = resolveBrainKind(config);
+      const kind = model ? providerForModel(model) ?? primary : primary;
+      const chain = [createBrainOfKind(config, kind, model)];
+      for (const fallback of config.brainFallback) {
+        if (fallback === kind) continue;
+        try {
+          chain.push(createBrainOfKind(config, fallback));
+        } catch {
+          // A fallback without a key is skipped.
+        }
+      }
+      brain = withFallback(chain);
+      cache.set(key, brain);
+    }
+    return brain;
+  };
 }

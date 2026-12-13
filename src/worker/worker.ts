@@ -16,7 +16,8 @@ import {
 } from "../inbox/store.js";
 import { isStopped } from "../stop.js";
 import type { Brain } from "../agent/types.js";
-import { runAgent } from "../agent/loop.js";
+import { runAgent, type RunServices } from "../agent/loop.js";
+import { mapWithConcurrency } from "../agent/dispatch.js";
 import {
   acquireLease,
   assertFence,
@@ -35,6 +36,10 @@ export type WorkerOptions = {
   once?: boolean;
   signal?: AbortSignal;
   wake?: WakeBus;
+  /** Called before each batch so policy and agent files can change without a restart. */
+  services?: () => RunServices;
+  /** The run engine; defaults to the native loop. */
+  runner?: typeof runAgent;
 };
 
 export async function runWorker(opts: WorkerOptions): Promise<{ batches: number }> {
@@ -108,9 +113,11 @@ async function processOnce(
   }, 100);
 
   try {
-    for (const [sessionKey, events] of groupBySessionKey(pending)) {
+    const services = opts.services?.();
+    // Different sessions run in parallel; events within one session stay in order.
+    await mapWithConcurrency([...groupBySessionKey(pending)], config.workerConcurrency, async ([sessionKey, events]) => {
       for (const batch of splitControlEvents(events)) {
-        if (!canRun() || !withinBudget()) return true;
+        if (!canRun() || !withinBudget()) return;
         const ids = batch.map((event) => event.id);
         const guard = <T>(work: () => T) => fenced(() => {
           runSignal.throwIfAborted();
@@ -122,9 +129,10 @@ async function processOnce(
         });
         try {
           guard(() => incrementRunsToday(db, inboxId));
-          await runAgent({
+          await (opts.runner ?? runAgent)({
             db, config, brain: opts.brain, credentials: opts.credentials,
             inboxId, sessionKey, events: batch, signal: runSignal, guard,
+            ...(services ? { services } : {}),
             onCommit: (outcome) => {
               if (outcome.type === "error") markEventsFailed(db, ids, outcome.error);
               else markEventsDone(db, ids);
@@ -133,14 +141,14 @@ async function processOnce(
               addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens)),
           });
         } catch (error) {
-          if (runSignal.aborted) return true;
+          if (runSignal.aborted) return;
           fenced(() => markEventsFailed(
             db, ids, error instanceof Error ? error.message : String(error),
           ));
         }
         for (const id of ids) unprocessed.delete(id);
       }
-    }
+    });
     return true;
   } finally {
     clearInterval(watchStop);
@@ -159,7 +167,7 @@ function splitControlEvents(events: InboxEvent[]): InboxEvent[][] {
   const batches: InboxEvent[][] = [];
   let regular: InboxEvent[] = [];
   for (const event of events) {
-    if (event.source === "approval" || event.source === "routine") {
+    if (event.source === "approval" || event.source === "routine" || event.source === "task") {
       if (regular.length > 0) batches.push(regular);
       batches.push([event]);
       regular = [];

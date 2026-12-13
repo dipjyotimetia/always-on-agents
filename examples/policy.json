@@ -1,0 +1,14 @@
+{
+  "rules": [
+    { "tool": "run_command", "command": "^(df|free|uptime|systemctl (status|--failed|list-units)|journalctl)\\b", "decision": "allow", "reason": "read-only system inspection" },
+    { "tool": "run_command", "command": "^(npm|bun|pnpm|yarn) (test|run (test|lint|typecheck|build))\\b", "decision": "allow", "reason": "project checks" },
+    { "tool": "run_command", "command": "^git (push|reset --hard|clean)", "decision": "ask", "reason": "changes history or remotes" },
+    { "tool": "write_file", "path": "/var/lib/always-on-agents/workspace/**/.env*", "decision": "deny", "reason": "no secrets files" },
+    { "tool": "web_fetch", "host": "*.internal", "decision": "deny" },
+    { "tool": "mcp__github__*", "decision": "ask" }
+  ],
+  "defaults": {
+    "web_fetch": "allow",
+    "Bash": "ask"
+  }
+}

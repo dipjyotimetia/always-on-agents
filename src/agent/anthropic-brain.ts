@@ -12,6 +12,7 @@ export type AnthropicBrainOptions = {
   apiKey?: string;
   model: string;
   baseUrl?: string;
+  maxTokens?: number;
   /** Injected for tests. Production builds an official Anthropic client. */
   client?: AnthropicMessagesClient;
 };
@@ -37,14 +38,16 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
       const system = anthropicSystem(input);
       const response = await client.messages.create({
         model: opts.model,
-        max_tokens: 4096,
+        max_tokens: opts.maxTokens ?? 16_000,
         ...(system.length > 0 ? { system } : {}),
         messages: toAnthropicMessages(input.messages),
-        tools: input.tools.map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          input_schema: tool.inputSchema,
-        })),
+        ...(input.tools.length > 0 ? {
+          tools: input.tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            input_schema: tool.inputSchema,
+          })),
+        } : {}),
       }, input.signal ? { signal: input.signal } : undefined);
 
       const usage = anthropicUsage(response.usage);

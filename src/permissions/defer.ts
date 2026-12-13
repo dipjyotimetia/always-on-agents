@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db.js";
 import { nowIso } from "../db.js";
+import { insertEvent } from "../inbox/store.js";
 
 export type DeferredCall = {
   id: string;
@@ -147,4 +148,26 @@ export function classifyRisk(
     if (prov === "user" && !p.startsWith("notes/preferences")) return "defer";
   }
   return "allow";
+}
+
+/**
+ * Record an operator decision and queue the approval event that resumes the session,
+ * in one transaction. Shared by the HTTP endpoint and chat adapters.
+ */
+export function submitApproval(
+  db: Db,
+  deferredId: string,
+  decision: "approved" | "denied",
+): { deferred: DeferredCall; inserted: boolean; eventId: number | null } {
+  return db.transaction(() => {
+    const deferred = resolveDeferredCall(db, { id: deferredId, decision });
+    const result = insertEvent(db, {
+      inboxId: deferred.inbox_id,
+      source: "approval",
+      sourceId: `${deferredId}:${decision}`,
+      sessionKey: deferred.session_key,
+      payload: { type: "approval", deferredId, decision },
+    });
+    return { deferred, inserted: result.inserted, eventId: result.event?.id ?? null };
+  }).immediate();
 }

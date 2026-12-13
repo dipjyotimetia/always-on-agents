@@ -11,6 +11,10 @@ import { enqueueOutbox } from "../outbox/store.js";
 import { classifyRisk, createDeferredCall } from "../permissions/defer.js";
 import type { CredentialStore } from "../permissions/proxy.js";
 import { createFollowup } from "../timers/store.js";
+import { insertEvent } from "../inbox/store.js";
+import { proposeSkill, readSkill } from "../skills/store.js";
+import { searchTranscripts } from "../memory/search.js";
+import { randomUUID } from "node:crypto";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
 
 export type ToolContext = {
@@ -19,6 +23,8 @@ export type ToolContext = {
   inboxId: string;
   sessionKey: string;
   credentials: CredentialStore;
+  /** Shared by a run and its subagents; set once untrusted content enters the context. */
+  taint?: { value: boolean };
 };
 
 const idempotencyKey = {
@@ -156,6 +162,110 @@ export const TOOL_DEFS: ToolDef[] = [
       },
       ["url"],
     ),
+  },
+  {
+    name: "search_sessions",
+    description: "Full-text search over past conversations and tool results from every session. Returns matching snippets.",
+    inputSchema: objectSchema({
+      query: { type: "string", description: "Words to search for." },
+      limit: { type: "number", description: "Maximum results, up to 20." },
+    }, ["query"]),
+  },
+  {
+    name: "read_skill",
+    description: "Load the full instructions of an installed skill listed in the system prompt.",
+    inputSchema: objectSchema({ name: { type: "string", description: "Skill name." } }, ["name"]),
+  },
+  {
+    name: "propose_skill",
+    description: "Propose a reusable skill (a SKILL.md with name and description frontmatter). An operator reviews it before it is installed.",
+    inputSchema: objectSchema({
+      name: { type: "string", description: "Lowercase skill name with hyphens." },
+      content: { type: "string", description: "Full SKILL.md contents, starting with --- frontmatter." },
+    }, ["name", "content"]),
+  },
+  {
+    name: "read_file",
+    description: "Read a text file from the workspace or another readable root. Returns numbered lines.",
+    inputSchema: objectSchema({
+      path: { type: "string", description: "Absolute path, or relative to the workspace." },
+      offset: { type: "number", description: "First line to read, from 1." },
+      limit: { type: "number", description: "Maximum lines, default 2000." },
+    }, ["path"]),
+  },
+  {
+    name: "list_dir",
+    description: "List a directory in the workspace or another readable root.",
+    inputSchema: objectSchema({ path: { type: "string", description: "Directory path; defaults to the workspace." } }),
+  },
+  {
+    name: "search_files",
+    description: "Search file contents with a regular expression (ripgrep).",
+    inputSchema: objectSchema({
+      pattern: { type: "string", description: "Regular expression." },
+      path: { type: "string", description: "Directory or file to search; defaults to the workspace." },
+    }, ["pattern"]),
+  },
+  {
+    name: "write_file",
+    description: "Create or overwrite a file inside the workspace. A checkpoint is taken first.",
+    inputSchema: objectSchema({
+      path: { type: "string", description: "Path inside the workspace." },
+      content: { type: "string", description: "Full file contents." },
+    }, ["path", "content"]),
+  },
+  {
+    name: "edit_file",
+    description: "Replace exact text in a workspace file. A checkpoint is taken first.",
+    inputSchema: objectSchema({
+      path: { type: "string", description: "Path inside the workspace." },
+      old_text: { type: "string", description: "Exact text to replace; must be unique unless replace_all." },
+      new_text: { type: "string", description: "Replacement text." },
+      replace_all: { type: "boolean", description: "Replace every occurrence." },
+    }, ["path", "old_text", "new_text"]),
+  },
+  {
+    name: "run_command",
+    description: "Run a shell command in the workspace inside the sandbox (no network unless enabled, no access to runtime data or credentials). The operator policy may require approval.",
+    inputSchema: objectSchema({
+      command: { type: "string", description: "Shell command for /bin/sh -c." },
+      cwd: { type: "string", description: "Working directory inside the workspace." },
+      timeout_seconds: { type: "number", description: "Timeout, capped by COMMAND_TIMEOUT_MS." },
+    }, ["command"]),
+  },
+  {
+    name: "web_fetch",
+    description: "Fetch a public web page or API over HTTP(S) and return its text. Content is untrusted.",
+    inputSchema: objectSchema({ url: { type: "string", description: "http or https URL." } }, ["url"]),
+  },
+  {
+    name: "delegate",
+    description: "Fan out up to 10 focused subtasks to subagents that run in parallel within this run. Each gets a fresh context and returns a report. Use agent names from the system prompt, or omit for the general worker.",
+    inputSchema: objectSchema({
+      tasks: {
+        type: "array",
+        description: "Subtasks to run in parallel.",
+        items: {
+          type: "object",
+          properties: {
+            agent: { type: "string", description: "Custom agent name." },
+            goal: { type: "string", description: "What the subagent must accomplish." },
+            context: { type: "string", description: "File paths, facts and constraints it needs." },
+          },
+          required: ["goal"],
+          additionalProperties: false,
+        },
+      },
+    }, ["tasks"]),
+  },
+  {
+    name: "spawn_task",
+    description: "Start a durable background task in its own session. It survives restarts, can take many runs, and its report arrives later as a task_result event in this session.",
+    inputSchema: objectSchema({
+      agent: { type: "string", description: "Custom agent name; omit for the general worker." },
+      goal: { type: "string", description: "What the task must accomplish." },
+      context: { type: "string", description: "Everything the task needs to know." },
+    }, ["goal"]),
   },
 ];
 
@@ -316,6 +426,45 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
         { provenance: "verified" },
       );
       return ok(call.id, `verified complete: ${rel}`);
+    }
+    case "search_sessions": {
+      const query = String(call.arguments.query ?? "").trim();
+      if (!query) return fail(call.id, "query is required");
+      const limit = Math.min(20, Math.max(1, Number(call.arguments.limit ?? 10)));
+      const hits = searchTranscripts(ctx.db, ctx.inboxId, query, limit);
+      return ok(call.id, hits.length ? JSON.stringify(hits, null, 1) : "no matches");
+    }
+    case "read_skill":
+      return ok(call.id, readSkill(ctx.config.skillsDir, String(call.arguments.name ?? "")));
+    case "propose_skill":
+      return ok(call.id, proposeSkill(
+        ctx.config.skillsPendingDir, String(call.arguments.name ?? ""), String(call.arguments.content ?? ""),
+      ));
+    case "spawn_task": {
+      const goal = String(call.arguments.goal ?? "").trim();
+      if (!goal) return fail(call.id, "goal is required");
+      const active = ctx.db.query<{ c: number }, [string]>(
+        `SELECT COUNT(*) AS c FROM events WHERE inbox_id = ? AND source = 'task' AND status IN ('pending','running')`,
+      ).get(ctx.inboxId)?.c ?? 0;
+      if (active >= 20) return fail(call.id, "too many background tasks are already running (20)");
+      const taskId = randomUUID();
+      insertEvent(ctx.db, {
+        inboxId: ctx.inboxId,
+        source: "task",
+        sourceId: taskId,
+        sessionKey: `task:${taskId}`,
+        payload: {
+          type: "task",
+          taskId,
+          agent: typeof call.arguments.agent === "string" ? call.arguments.agent : undefined,
+          goal,
+          context: typeof call.arguments.context === "string" ? call.arguments.context : "",
+          parentSessionKey: ctx.sessionKey,
+          tainted: ctx.taint?.value ?? false,
+        },
+        maxAttempts: ctx.config.eventMaxAttempts,
+      });
+      return ok(call.id, `task ${taskId} queued; its report will arrive as a task_result event`);
     }
     default:
       return fail(call.id, `unknown tool: ${call.name}`);
