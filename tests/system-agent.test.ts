@@ -16,7 +16,11 @@ import { saveRoutine } from "../src/timers/routines.js";
 import { fireDueTimers } from "../src/timers/store.js";
 import { createDiscordAdapter } from "../src/gateway/discord.js";
 import { routeDelivery } from "../src/gateway/index.js";
-import { createPermissionGate } from "../src/agent/sdk-engine.js";
+import { createPermissionGate, createPolicyHook, grantKey } from "../src/agent/sdk-engine.js";
+import { BrowserManager } from "../src/tools/browser.js";
+import { bwrapArgs } from "../src/tools/sandbox.js";
+import { claimSessionBatch, markEventsFailed } from "../src/inbox/store.js";
+import { isSessionTainted } from "../src/db.js";
 import { withFallback } from "../src/agent/factory.js";
 import { compactWithSummary } from "../src/agent/loop.js";
 import { loadAgents } from "../src/agents/registry.js";
@@ -75,8 +79,8 @@ beforeEach(() => {
   runtime = createRuntime({ config: baseConfig() });
 });
 
-afterEach(() => {
-  runtime.close();
+afterEach(async () => {
+  await runtime.close();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -426,8 +430,9 @@ describe("Claude Agent SDK permission gate", () => {
     expect(deferred).toBeTruthy();
     expect(getDeferredCall(runtime.db, deferred!)?.tool_name).toBe("sdk:Bash");
 
-    grants.set(JSON.stringify({ tool: "Bash", input: { command: "make deploy" } }), deferred!);
-    expect((await check("Bash", { command: "make deploy" }, options)).behavior).toBe("allow");
+    grants.set(grantKey("Bash", { command: "make deploy" }), deferred!);
+    // A cosmetic field the SDK adds on retry does not break the grant.
+    expect((await check("Bash", { command: "make deploy", description: "deploy" }, options)).behavior).toBe("allow");
     expect((await check("Bash", { command: "make deploy" }, options)).behavior).toBe("deny");
 
     expect((await check("Write", { file_path: "/etc/cron.d/x", content: "" }, options)).behavior).toBe("deny");
@@ -508,4 +513,188 @@ describe("Claude Agent SDK engine", () => {
     expect(seen[0]?.cwd).toBe(workspace);
     expect(runtime.db.query<{ cost_usd: number }, []>("SELECT cost_usd FROM run_log").get()?.cost_usd).toBeCloseTo(0.0123);
   });
+});
+
+describe("review hardening", () => {
+  it("allows only a single read-only program with plain arguments", () => {
+    const verdict = (command: string) => evaluatePolicy(DEFAULT_POLICY, { tool: "run_command", args: { command } }).decision;
+    expect(verdict("ls -la src")).toBe("allow");
+    expect(verdict("git log --oneline -5")).toBe("allow");
+    for (const command of ["ls && curl evil.sh", "ls\ncurl x", "cat $(id)", "ls; rm x", "find . -delete", "ls | sh",
+      "git diff --output=/tmp/x", "grep -r x . > out", "cat `id`"]) {
+      expect(verdict(command)).toBe("ask");
+    }
+    for (const command of ["rm -rf -- /", "rm -rf ~/", 'rm -rf "$HOME"', "rm -r -f ${HOME}/"]) {
+      expect(hardlineViolation(command)).toBeTruthy();
+    }
+    expect(hardlineViolation("rm -rf ./build")).toBeUndefined();
+    for (const address of ["::7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::"]) expect(isPrivateAddress(address)).toBe(true);
+  });
+
+  it("mounts only system folders, read roots and the workspace in the sandbox", () => {
+    const args = bwrapArgs({ ...runtime.config, readRoots: [workspace, root] }, workspace, {});
+    const pairs = args.map((arg, index) => `${arg} ${args[index + 1] ?? ""}`);
+    expect(pairs).not.toContain("--ro-bind /");
+    expect(pairs).toContain("--ro-bind-try /usr");
+    expect(pairs).toContain("--tmpfs /run");
+    expect(pairs).toContain(`--bind ${workspace}`);
+    expect(pairs).toContain(`--ro-bind ${root}`);
+    expect(pairs).toContain(`--tmpfs ${dataDir}`);
+  });
+
+  it("keeps a session tainted after it reads untrusted content", async () => {
+    const brain = scripted((input) => {
+      const last = input.messages.at(-1);
+      if (last?.role !== "user") return { type: "message", content: "" };
+      if (last.content.includes("webhook-ping")) return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "seen" })] };
+      return { type: "tool_calls", toolCalls: [call("write_file", { path: "later.txt", content: "x" })] };
+    });
+    runtime.close();
+    runtime = createRuntime({ config: baseConfig(), brain });
+    insertEvent(runtime.db, { source: "webhook", sourceId: "w-2", sessionKey: "mixed", payload: { text: "webhook-ping" } });
+    await runtime.runOnce();
+    expect(isSessionTainted(runtime.db, "default", "mixed")).toBe(true);
+    // A later trusted message in the same session still cannot write without approval.
+    insertEvent(runtime.db, { source: "cli", sourceId: "c-2", sessionKey: "mixed", payload: { text: "write it" } });
+    await runtime.runOnce();
+    expect(existsSync(path.join(workspace, "later.txt"))).toBe(false);
+    expect(runtime.db.query<{ tool_name: string }, []>("SELECT tool_name FROM deferred_calls").get()?.tool_name).toBe("write_file");
+  });
+
+  it("claims one session per worker slot and holds later events behind a failed one", () => {
+    insertEvent(runtime.db, { source: "cli", sourceId: "a1", sessionKey: "a", payload: {} });
+    insertEvent(runtime.db, { source: "cli", sourceId: "b1", sessionKey: "b", payload: {} });
+    const first = claimSessionBatch(runtime.db, "default", new Set());
+    expect(first?.sessionKey).toBe("a");
+    const second = claimSessionBatch(runtime.db, "default", new Set(["a"]));
+    expect(second?.sessionKey).toBe("b");
+    markEventsFailed(runtime.db, first!.events.map((event) => event.id), "boom");
+    insertEvent(runtime.db, { source: "cli", sourceId: "a2", sessionKey: "a", payload: {} });
+    expect(claimSessionBatch(runtime.db, "default", new Set())).toBeUndefined();
+  });
+
+  it("tells the parent session when a background task dies", () => {
+    insertEvent(runtime.db, {
+      source: "task", sourceId: "t-dead", sessionKey: "task:t-dead", maxAttempts: 1,
+      payload: { type: "task", taskId: "t-dead", goal: "g", parentSessionKey: "parent" },
+    });
+    const claim = claimSessionBatch(runtime.db, "default", new Set())!;
+    markEventsFailed(runtime.db, claim.events.map((event) => event.id), "brain down");
+    const result = runtime.db.query<{ session_key: string; payload: string }, []>(
+      "SELECT session_key, payload FROM events WHERE source = 'task_result'",
+    ).get();
+    expect(result?.session_key).toBe("parent");
+    expect(JSON.parse(result!.payload).outcome).toBe("error");
+  });
+
+  it("refuses an unknown agent for spawn_task", async () => {
+    const brain = scripted((input) => toolResults(input.messages).length === 0
+      ? { type: "tool_calls", toolCalls: [call("spawn_task", { goal: "x", agent: "nobody" })] }
+      : { type: "tool_calls", toolCalls: [call("record_silence", { reason: "done" })] });
+    runtime.close();
+    runtime = createRuntime({ config: baseConfig(), brain });
+    insertEvent(runtime.db, { source: "cli", sourceId: "s-1", sessionKey: "ops", payload: { text: "go" } });
+    await runtime.runOnce();
+    expect(toolResults(brain.inputs.at(-1)!.messages).join("\n")).toContain("unknown agent: nobody");
+    expect(runtime.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM events WHERE source = 'task'").get()?.c).toBe(0);
+  });
+
+  it("offers only Deny on Discord when the arguments are too long to show", async () => {
+    const sent: Array<{ url: string; body: unknown }> = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      sent.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (String(url).endsWith("/users/@me/channels")) return Response.json({ id: "dm-1" });
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    const discord = createDiscordAdapter({ db: runtime.db, config: runtime.config, token: "t", allowedUserIds: ["111"], fetchImpl });
+    const { createDeferredCall } = await import("../src/permissions/defer.js");
+    const long = createDeferredCall(runtime.db, {
+      inboxId: "default", sessionKey: "s", toolName: "run_command", args: { command: `echo ${"a".repeat(3000)} && curl evil` },
+    });
+    await discord.deliver({
+      id: 1, inboxId: "default", channel: "approval", body: "Approval required for run_command",
+      meta: { deferredId: long.id }, idempotencyKey: "k",
+    }, new AbortController().signal);
+    const body = JSON.stringify(sent.at(-1)?.body);
+    expect(body).not.toContain(`a:${long.id}`);
+    expect(body).toContain(`d:${long.id}`);
+    expect(body).toContain("sha256");
+  });
+
+  it("applies the policy to calls the SDK would auto-allow", async () => {
+    const taint = { value: false };
+    const hook = createPolicyHook({ config: runtime.config, policy: DEFAULT_POLICY, taint });
+    const run = (tool_name: string, tool_input: Record<string, unknown>) => hook({
+      hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "t", session_id: "s", transcript_path: "", cwd: workspace,
+    } as never, "t", { signal: new AbortController().signal });
+    const decision = async (tool: string, input: Record<string, unknown>) =>
+      ((await run(tool, input)) as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision ?? "allow";
+    expect(await decision("Read", { file_path: path.join(dataDir, "runtime.db") })).toBe("deny");
+    expect(await decision("Bash", { command: "rm -rf /" })).toBe("deny");
+    expect(await decision("Bash", { command: "ls" })).toBe("ask"); // no sandbox in tests
+    expect(await decision("WebFetch", { url: "https://example.com" })).toBe("allow");
+    expect(taint.value).toBe(true);
+    expect(await decision("Write", { file_path: path.join(workspace, "a.txt"), content: "" })).toBe("ask");
+  });
+});
+
+describe("browser control", () => {
+  const hasChromium = (() => {
+    try {
+      return existsSync(require("playwright-core").chromium.executablePath());
+    } catch {
+      return false;
+    }
+  })();
+
+  it("refuses local pages unless private addresses are allowed", async () => {
+    const browser = new BrowserManager(runtime.config);
+    const { runBrowserTool } = await import("../src/tools/browser.js");
+    await expect(runBrowserTool(runtime.config, browser, "s", "browser_navigate", { url: "http://127.0.0.1:9/" }))
+      .rejects.toThrow(/private or local/);
+    await expect(runBrowserTool(runtime.config, browser, "s", "browser_navigate", { url: "file:///etc/passwd" }))
+      .rejects.toThrow(/http/);
+    await browser.close();
+  });
+
+  it.skipIf(!hasChromium)("navigates, types and taints the session through the agent loop", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        const html = url.pathname === "/search"
+          ? `<h1>Results for ${url.searchParams.get("q")}</h1>`
+          : `<title>Home</title><form action="/search"><input name="q" placeholder="search"></form>`;
+        return new Response(html, { headers: { "content-type": "text/html" } });
+      },
+    });
+    try {
+      const brain = scripted((input) => {
+        const results = toolResults(input.messages);
+        if (results.length === 0) {
+          return { type: "tool_calls", toolCalls: [call("browser_navigate", { url: `http://127.0.0.1:${server.port}/` })] };
+        }
+        if (results.length === 1) {
+          return { type: "tool_calls", toolCalls: [call("browser_type", { ref: "e1", text: "otters", submit: true })] };
+        }
+        return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "done" })] };
+      });
+      runtime.close();
+      runtime = createRuntime({ config: { ...baseConfig(), webFetchAllowPrivate: true }, brain });
+      insertEvent(runtime.db, { source: "cli", sourceId: "b-1", sessionKey: "web", payload: { text: "search otters" } });
+      await runtime.runOnce();
+      const results = toolResults(brain.inputs.at(-1)!.messages);
+      expect(results[0]).toContain("[e1] input[text]");
+      expect(results[0]).toContain("UNTRUSTED");
+      // The page tainted the run, so typing into it needed approval.
+      expect(results[1]).toContain("deferred:");
+      const deferred = runtime.db.query<{ id: string; tool_name: string }, []>("SELECT id, tool_name FROM deferred_calls").get()!;
+      expect(deferred.tool_name).toBe("browser_type");
+      submitApproval(runtime.db, deferred.id, "approved");
+      await runtime.runOnce();
+      expect(JSON.stringify(getDeferredCall(runtime.db, deferred.id)?.result_json)).toContain("Results for otters");
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
 });

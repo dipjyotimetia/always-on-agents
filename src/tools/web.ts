@@ -17,6 +17,9 @@ export function isPrivateAddress(address: string): boolean {
   if (version === 6) {
     const lower = address.toLowerCase();
     if (lower.startsWith("::ffff:")) return isPrivateAddress(lower.slice(7));
+    // IPv4-compatible (::/96), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) can all reach IPv4 space.
+    if (/^::[0-9a-f]{0,4}(:|\.|$)/.test(lower) && lower !== "::") return true;
+    if (lower.startsWith("64:ff9b:") || lower.startsWith("2002:")) return true;
     return lower === "::" || lower === "::1" || lower.startsWith("fc") || lower.startsWith("fd") ||
       lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") ||
       lower.startsWith("feb") || lower.startsWith("ff");
@@ -24,7 +27,7 @@ export function isPrivateAddress(address: string): boolean {
   return true;
 }
 
-async function assertPublic(url: URL, allowPrivate: boolean): Promise<void> {
+export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<void> {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("only http and https URLs");
   if (url.username || url.password) throw new Error("credentials in URLs are not allowed");
   const host = url.hostname.replace(/^\[|\]$/g, "");
@@ -62,7 +65,7 @@ export async function webFetch(
 ): Promise<{ url: string; status: number; contentType: string; text: string }> {
   let url = new URL(rawUrl);
   for (let hop = 0; hop < 6; hop++) {
-    await assertPublic(url, config.webFetchAllowPrivate);
+    await assertPublicUrl(url, config.webFetchAllowPrivate);
     const response = await fetch(url, {
       redirect: "manual",
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),

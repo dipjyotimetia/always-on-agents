@@ -11,7 +11,7 @@ function within(child: string, parent: string): boolean {
 }
 
 /** Resolve through symlinks as far as the path exists, so links cannot escape a root. */
-function realResolve(target: string): string {
+export function realResolve(target: string): string {
   let existing = target;
   const rest: string[] = [];
   while (!existsSync(existing)) {
@@ -105,7 +105,15 @@ export function searchFilesTool(config: Config, pattern: string, requested = "."
   if (rg.error) throw new Error("ripgrep (rg) is required for search_files");
   if (rg.status === 1) return "no matches";
   if (rg.status !== 0) throw new Error(rg.stderr.trim() || "search failed");
-  return truncate(rg.stdout, config.maxToolOutputBytes);
+  // rg's --glob excludes are relative to the search root, so filter hidden paths here too.
+  const blocked = [config.dataDir, ...config.sandboxHidePaths].map((item) => realResolve(item));
+  const lines = rg.stdout.split("\n").filter((line) => {
+    const file = line.split(":")[0] ?? "";
+    if (!file) return false;
+    const real = realResolve(path.resolve(file));
+    return !blocked.some((item) => within(real, item));
+  });
+  return lines.length ? truncate(lines.join("\n"), config.maxToolOutputBytes) : "no matches";
 }
 
 export function truncate(text: string, limit: number): string {

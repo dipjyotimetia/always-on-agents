@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { getDeferredCall, submitApproval } from "./permissions/defer.js";
 import { createRuntime } from "./runtime.js";
 import { insertEvent } from "./inbox/store.js";
 import {
@@ -30,6 +31,8 @@ Usage:
   always-on dream enable [cron]  Nightly memory curation routine (default 03:30)
   always-on agents             List custom agents from DATA_DIR/agents
   always-on skill list|pending|approve|reject [name]
+  always-on approval list|show|approve|deny [id]
+  always-on untaint <session-key>  Clear a session's untrusted-content mark
   always-on checkpoint list|diff|rollback [id] [file]
   always-on policy check <tool> [json-args]
   always-on doctor             Check sandbox, workspace and configuration
@@ -151,6 +154,28 @@ async function main(): Promise<void> {
         } else usage();
         break;
       }
+      case "approval": {
+        const [action, id] = args;
+        if (action === "list") {
+          console.log(JSON.stringify(runtime.db.query(
+            "SELECT id, session_key, tool_name, created_at, expires_at FROM deferred_calls WHERE status = 'pending' ORDER BY created_at",
+          ).all(), null, 2));
+        } else if (action === "show" && id) {
+          const row = getDeferredCall(runtime.db, id);
+          if (!row) throw new Error(`no deferred call ${id}`);
+          console.log(JSON.stringify({ ...row, arguments: JSON.parse(row.arguments_json) as unknown }, null, 2));
+        } else if ((action === "approve" || action === "deny") && id) {
+          console.log(JSON.stringify(submitApproval(runtime.db, id, action === "approve" ? "approved" : "denied")));
+        } else usage();
+        break;
+      }
+      case "untaint": {
+        const [key] = args;
+        if (!key) usage();
+        const changed = runtime.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(key!).changes;
+        console.log(JSON.stringify({ sessionKey: key, cleared: changed > 0 }));
+        break;
+      }
       case "checkpoint": {
         const [action, id, file] = args;
         if (action === "list") console.log(JSON.stringify(listCheckpoints(runtime.config), null, 2));
@@ -225,7 +250,7 @@ async function main(): Promise<void> {
         usage();
     }
   } finally {
-    runtime.close();
+    await runtime.close();
   }
 }
 

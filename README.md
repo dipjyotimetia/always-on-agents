@@ -186,14 +186,31 @@ Point `ExecStart` in the unit at your `bun` binary if it is not `/usr/local/bin/
 | --- | --- | --- |
 | `read_file`, `list_dir`, `search_files` | Read the workspace and `FS_READ_ROOTS` | allow |
 | `write_file`, `edit_file` | Change files in the workspace, after a checkpoint | allow (ask in untrusted runs) |
-| `run_command` | `/bin/sh -c` in bubblewrap: read-only host, writable workspace, no network, `DATA_DIR` and credential folders hidden, scrubbed environment | ask, except read-only commands such as `ls`, `git status` |
+| `run_command` | `/bin/sh -c` in bubblewrap: only `/usr`, `/etc`, `/opt` and the system library folders (read-only), your `FS_READ_ROOTS` (read-only) and the workspace (writable) exist; home, `/run`, `/var`, `DATA_DIR` and credential folders do not; no network; scrubbed environment | ask, except one read-only program with plain arguments (`ls`, `cat`, `grep`, `git status/log/diff/show/branch`; no `;`, `&&`, pipes, redirects or `$(...)`) |
 | `web_fetch` | GET a public URL; private, loopback and metadata addresses are refused | allow (ask in untrusted runs) |
+| `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_press`, `browser_back`, `browser_screenshot`, `browser_close` | Drive a real Chromium: one tab per session (and per subagent), a persistent profile in `DATA_DIR/browser-profile` so sites you log into stay logged in, pages returned as text plus numbered elements to click or type into | allow (navigate, click, type and press ask in untrusted runs) |
 | `mcp__<server>__<tool>` | Tools from MCP servers in `DATA_DIR/mcp.json` | ask |
 | `delegate` | Run up to 10 subagents in parallel inside this run | allow |
 | `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event | allow |
 | `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
 
-Every call goes through the operator policy in `DATA_DIR/policy.json` (see [`examples/policy.json`](examples/policy.json)). A rule matches a tool name or glob plus an optional command regex, path glob or host glob, and returns `allow`, `ask` or `deny`. `ask` stores the exact arguments, sends you an approval request, and ends the run; once you approve, the stored arguments run exactly once. A fixed blocklist (`rm -rf /`, `mkfs`, raw disk writes, `curl | sh`, `sudo`, power control) is refused whatever the policy says. Runs that read webhook payloads, web pages or MCP output are marked untrusted, and their writes, commands and fetches are raised to `ask`. Check a rule with `always-on policy check run_command '{"command":"df -h"}'`. The policy and agent files are re-read for every batch, so edits apply without a restart.
+Every call goes through the operator policy in `DATA_DIR/policy.json` (see [`examples/policy.json`](examples/policy.json)). A rule matches a tool name or glob plus an optional command regex, path glob or host glob, and returns `allow`, `ask` or `deny`. `ask` stores the exact arguments, sends you an approval request, and ends the run; once you approve, the stored arguments run exactly once. A fixed blocklist (`rm -rf /`, `mkfs`, raw disk writes, `curl | sh`, `sudo`, power control) is refused whatever the policy says. Sessions that read webhook payloads, web pages, browser pages or MCP output are marked untrusted, and their writes, commands, fetches and browser actions are raised to `ask`. The mark stays on the session, because the injected text stays in its transcript; once you have checked it, clear it with `always-on untaint <session-key>` or `!untaint` in Discord. Review any pending request with `always-on approval list`, `approval show <id>` and `approval approve|deny <id>`. Check a rule with `always-on policy check run_command '{"command":"df -h"}'`. The policy and agent files are re-read for every batch, so edits apply without a restart.
+
+### Browser control
+
+The browser tools use Playwright with Chromium. Install the browser once as the service user (the `--with-deps` step needs root for system libraries):
+
+```sh
+sudo -u aoa env PLAYWRIGHT_BROWSERS_PATH=/var/lib/always-on-agents/ms-playwright bunx playwright-core install chromium
+sudo bunx playwright-core install-deps chromium
+```
+
+Set `PLAYWRIGHT_BROWSERS_PATH` to the same folder in the service's env file, or point `BROWSER_EXECUTABLE` at an existing Chrome or Chromium. `BROWSER=false` removes the tools.
+
+- Every request a page makes (not only the address you navigate to) passes the same private-address check as `web_fetch`; service workers and downloads are off, and a redirect that lands on a private address is refused.
+- Page content is untrusted and taints the session unless the page's host matches `BROWSER_TRUSTED_HOSTS` (globs, such as `*.mycompany.com`).
+- To use sites that need a login, sign in once with a headed browser (`BROWSER_HEADLESS=false`, run as the service user with a display), or keep those sites behind `ask` rules. Cookies stay in `DATA_DIR/browser-profile`, which the agent's file tools and commands cannot read.
+- Screenshots go to `workspace/screenshots/`.
 
 ### Custom agents and fan-out
 
@@ -201,16 +218,16 @@ Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`]
 
 - **In-run fan-out:** the main agent calls `delegate` with several tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval or write memory; a call that needs approval is reported back to the parent. `SUBAGENT_MAX_DEPTH` (default 1) stops subagents from spawning their own.
 - **Durable fan-out:** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
-- **Parallel sessions:** the worker runs up to `WORKER_CONCURRENCY` sessions at once (default 3), so a long task does not block chat.
+- **Parallel sessions:** the worker keeps up to `WORKER_CONCURRENCY` sessions running at once (default 3). A slot that finishes takes the next waiting session right away, so a long task does not block chat. Events within a session run in order, and a failed event holds back the later ones in its session until it is retried.
 - **Routines with agents:** `always-on routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
 
 ### Discord
 
-Create a bot in the Discord Developer Portal, enable the **Message Content** intent, and DM it or invite it to a private server. Set `DISCORD_BOT_TOKEN` and `DISCORD_ALLOWED_USER_IDS` (your user id). The adapter connects out to the Discord Gateway, so no public endpoint is needed. Your messages become `chat` events in a session per channel, notifications are posted back to that channel (or a DM, or `DISCORD_CHANNEL_ID`), and approval requests arrive with **Approve** and **Deny** buttons that only allowed users can press. `!status`, `!stop` and `!resume` control the runtime. Approval messages include the stored arguments, so keep the bot in a DM or a private channel. Other platforms plug in through the `ChatAdapter` interface in [`src/gateway`](src/gateway).
+Create a bot in the Discord Developer Portal, enable the **Message Content** intent, and DM it or invite it to a private server. Set `DISCORD_BOT_TOKEN` and `DISCORD_ALLOWED_USER_IDS` (your user id). The adapter connects out to the Discord Gateway, so no public endpoint is needed. Your messages become `chat` events in a session per channel, notifications are posted back to that channel (or a DM, or `DISCORD_CHANNEL_ID`), and approval requests arrive with **Approve** and **Deny** buttons that only allowed users can press. `!status`, `!stop`, `!resume` and `!untaint` control the runtime. Approval messages include the full stored arguments, so keep the bot in a DM or a private channel; when the arguments are too long for one Discord message, only **Deny** is offered and you approve with `always-on approval show <id>` and `approval approve <id>`. Without `DISCORD_CHANNEL_ID` the bot listens to DMs only; set it to use a server channel, which also needs the Message Content intent. The bot uses the Gateway, so leave the Interactions Endpoint URL in the Developer Portal empty, or button presses go there instead. Other platforms plug in through the `ChatAdapter` interface in [`src/gateway`](src/gateway).
 
 ### Engines and models
 
-`ENGINE=native` (default) runs this repo's loop with Anthropic, OpenAI or Gemini, with optional `BRAIN_FALLBACK`. `ENGINE=claude-agent-sdk` runs each run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview): Claude Code's Bash, file, web and subagent tools, with the same operator policy applied through `canUseTool`, the SDK sandbox limited to the workspace, the SDK session resumed per inbox session, the runtime's memory, outbox and timers exposed as an in-process MCP server, your agent files passed as SDK agents, and `MAX_BUDGET_USD_PER_RUN` capping spend including subagents. An approved SDK call is granted once for the exact same input.
+`ENGINE=native` (default) runs this repo's loop with Anthropic, OpenAI or Gemini, with optional `BRAIN_FALLBACK`. `ENGINE=claude-agent-sdk` runs each run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview): Claude Code's Bash, file, web and subagent tools, with the same operator policy applied through a `PreToolUse` hook (so calls the SDK would allow on its own are still checked) and `canUseTool` for approvals, the SDK sandbox limited to the workspace, the SDK session resumed per inbox session, the runtime's memory, outbox and timers exposed as an in-process MCP server, your agent files passed as SDK agents, and `MAX_BUDGET_USD_PER_RUN` capping spend including subagents. An approved SDK call is granted once for the same command, file and content. `ANTHROPIC_API_KEY` is hidden from commands the SDK runs, and the browser tools are offered as `mcp__runtime__browser_*`.
 
 ### Memory, skills and checkpoints
 
@@ -224,8 +241,11 @@ Create a bot in the Discord Developer Portal, enable the **Message Content** int
 ### Security model and limits
 
 - The agent never sees `DATA_DIR`: file tools refuse it, the sandbox hides it, and approvals, policy, instructions and secrets live there.
+- Commands see only system folders and the paths you list in `FS_READ_ROOTS`. To let a sysadmin agent read logs, add them there, for example `FS_READ_ROOTS=/var/log`. Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox; use an MCP server or a proxied request for those.
+- Allow rules for `run_command` should match the whole command and refuse shell operators, as the default rule and [`examples/policy.json`](examples/policy.json) do. A rule like `^ls` also matches `ls && curl ...`.
 - Without bubblewrap, commands are not isolated, so every `run_command` (and SDK `Bash`) requires approval. Install bubblewrap before relying on allow rules.
-- MCP servers run as the service user outside the sandbox and get only the environment variables listed in `mcp.json`. Only configure servers you trust; their tools default to `ask`.
+- MCP servers run as the service user outside the sandbox. They get the variables listed in `mcp.json` plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys. Only configure servers you trust; their tools default to `ask`.
+- File tools and commands share a lock, so a command cannot swap a symlink while a file tool is between its path check and its write. Policy path rules match the real path after symlinks.
 - `web_fetch` checks DNS before connecting, so a host that changes its DNS answer between the check and the request can still reach a private address. Keep `SANDBOX_NETWORK=false` and the default policy if that matters on your network.
 - Prompt-injection screening is a hint, not a boundary. The boundaries are the policy, the untrusted-run escalation, the sandbox and your approvals.
 

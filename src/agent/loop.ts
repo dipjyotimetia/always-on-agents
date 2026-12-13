@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { abortable } from "../abort.js";
-import { nowIso } from "../db.js";
+import { isSessionTainted, markSessionTainted, nowIso } from "../db.js";
 import type { InboxEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
@@ -28,7 +28,8 @@ import { GENERAL_AGENT } from "../agents/registry.js";
 import type { BrainResolver } from "./factory.js";
 import { listSkills } from "../skills/store.js";
 import { indexMessages } from "../memory/search.js";
-import { insertEvent } from "../inbox/store.js";
+import { findTaskEvent, insertEvent } from "../inbox/store.js";
+import type { BrowserManager } from "../tools/browser.js";
 
 /** Shared services for runs. All optional so tests can run the bare loop. */
 export type RunServices = {
@@ -36,6 +37,7 @@ export type RunServices = {
   mcp?: McpManager;
   agents?: Map<string, AgentDefinition>;
   brainFor?: BrainResolver;
+  browser?: BrowserManager;
 };
 
 /** Event sources written by the operator or the runtime itself. Everything else is untrusted. */
@@ -91,6 +93,7 @@ export async function runAgent(opts: {
       const execution = await executeApprovedCall({
         db, credentials, deferredId, inboxId, sessionKey, signal, guard, config,
         ...(services.mcp ? { mcp: services.mcp } : {}),
+        ...(services.browser ? { browser: services.browser } : {}),
       });
       approval.result = execution.result;
       approval.ok = execution.ok;
@@ -114,24 +117,22 @@ export async function runAgent(opts: {
   const routineInstruction = routinePayload && typeof routinePayload === "object" &&
     "instruction" in routinePayload && typeof routinePayload.instruction === "string"
     ? routinePayload.instruction : undefined;
-  const task = events.find((event) => event.source === "task");
+  // A task resumed after an approval has no task event in this batch; look up the original.
+  const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
   const taskPayload = task ? asRecord(safeJson(task.payload)) : undefined;
   const agentName = [routinePayload, taskPayload]
     .map((payload) => asRecord(payload)?.agent)
     .find((value): value is string => typeof value === "string" && value.length > 0);
   if (agentName && !agents.has(agentName)) throw new Error(`unknown agent: ${agentName}`);
   const agent = agentName ? agents.get(agentName) : task ? GENERAL_AGENT : undefined;
+  // Taint is sticky per session: injected text stays in the transcript after the run that read it.
   const taint = {
-    value: events.some((event) => {
-      if (event.source === "task" || event.source === "task_result") {
-        return asRecord(safeJson(event.payload))?.tainted === true;
-      }
-      return !TRUSTED_SOURCES.has(event.source);
-    }),
+    value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) ||
+      (approval?.decision === "approved" && asRecord(approval.result)?.untrusted === true),
   };
   const skills = listSkills(config.skillsDir);
   const mcpTools = services.mcp ? await services.mcp.listTools() : [];
-  const tools = agentToolDefs(agent, mcpTools)
+  const tools = agentToolDefs(agent, mcpTools, { browser: Boolean(services.browser) })
     .filter((tool) => !(task && tool.name === "notify_user"));
   const agentCatalog = [...agents.values()].map((item) => `- ${item.name}: ${item.description}`).join("\n");
   const skillCatalog = skills.map((item) => `- ${item.name}: ${item.description}`).join("\n");
@@ -193,6 +194,7 @@ export async function runAgent(opts: {
     credentials,
     policy: services.policy ?? DEFAULT_POLICY,
     mcp: services.mcp,
+    browser: services.browser,
     agents,
     brainFor,
     depth: 0,
@@ -205,7 +207,9 @@ export async function runAgent(opts: {
       usage.outputTokens += turnUsage.outputTokens;
       opts.onUsage?.(turnUsage);
     },
+    budgetExceeded: () => usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun,
     taint,
+    eventIds: events.map((event) => event.id),
   };
   const runBrain = brainFor(agent?.model);
 
@@ -316,6 +320,7 @@ export async function runAgent(opts: {
     );
     guard(() => {
       saveSession(db, inboxId, sessionKey, compacted, config);
+      if (taint.value) markSessionTainted(db, inboxId, sessionKey);
       indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, runStart)));
       persistTranscriptFile(config, sessionKey, events, compacted, outcome);
       logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name, config);
@@ -369,6 +374,16 @@ function loadSession(
   } catch {
     return { messages: [] };
   }
+}
+
+/** True when any event came from an untrusted source or carries untrusted content. */
+export function eventsTainted(events: InboxEvent[]): boolean {
+  return events.some((event) => {
+    if (event.source === "task" || event.source === "task_result") {
+      return asRecord(safeJson(event.payload))?.tainted === true;
+    }
+    return !TRUSTED_SOURCES.has(event.source);
+  });
 }
 
 function saveSession(

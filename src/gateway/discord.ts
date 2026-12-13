@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
@@ -18,8 +19,15 @@ import type { ChatAdapter } from "./types.js";
  * the bot with the Send Messages and Read Message History permissions, or just DM it.
  */
 const API = "https://discord.com/api/v10";
-// GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
-const INTENTS = (1 << 9) | (1 << 12) | (1 << 15);
+const DIRECT_MESSAGES = 1 << 12;
+// GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT (privileged; enable it in the Developer Portal)
+const GUILD_INTENTS = (1 << 9) | DIRECT_MESSAGES | (1 << 15);
+/** Close codes after which reconnecting cannot help: bad token, intents or shard settings. */
+const FATAL_CLOSE = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
+/** Close codes that invalidate the session, so the next connection must identify again. */
+const RESET_CLOSE = new Set([4007, 4009]);
+/** Approval requests whose full arguments do not fit in one message cannot be approved from Discord. */
+const APPROVAL_DETAIL_LIMIT = 1600;
 
 type DiscordUser = { id: string; username?: string; bot?: boolean };
 type MessageCreate = {
@@ -110,6 +118,11 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         opts.onEvent?.();
         await send(channelId, "Resumed.");
         return true;
+      case "untaint":
+        // Clears the untrusted-content mark on this chat's session once you have checked it.
+        opts.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(`chat:discord:${channelId}`);
+        await send(channelId, "Cleared the untrusted-content mark for this conversation.");
+        return true;
       case "status": {
         const metrics = getBacklogMetrics(opts.db, opts.config);
         await send(channelId, [
@@ -129,7 +142,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (message.author.bot || !allowed.has(message.author.id)) return;
     const text = message.content ?? "";
     if (!text.trim()) return;
-    if (/^[!/](stop|resume|status)\b/i.test(text.trim()) && await handleCommand(message.channel_id, text)) return;
+    if (/^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) && await handleCommand(message.channel_id, text)) return;
     insertEvent(opts.db, {
       source: "chat",
       sourceId: `discord:${message.id}`,
@@ -156,7 +169,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       return;
     }
     const match = interaction.data?.custom_id?.match(/^(a|d):([0-9a-f-]{36})$/);
-    if (!match) return;
+    if (!match) {
+      await callback({ type: 6 }); // acknowledge so the client does not show an error
+      return;
+    }
     const decision = match[1] === "a" ? "approved" : "denied";
     let note: string;
     try {
@@ -169,7 +185,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     await callback({
       type: 7, // update the message: show the decision and remove the buttons
       data: {
-        content: `${interaction.message?.content ?? ""}\n\n**${note}** by <@${user.id}>`.slice(0, 1990),
+        content: `${(interaction.message?.content ?? "").slice(0, 1900)}\n\n**${note}** by <@${user.id}>`,
         components: [],
         allowed_mentions: { parse: [] },
       },
@@ -187,26 +203,32 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   }
 
   /** One gateway connection; resolves when it closes. Resumes when it can. */
-  async function connect(signal: AbortSignal, state: GatewayState): Promise<void> {
+  async function connect(signal: AbortSignal, state: GatewayState): Promise<number | undefined> {
     const url = state.resumeUrl && state.sessionId ? state.resumeUrl
       : (await rest<{ url: string }>("GET", "/gateway/bot", undefined, signal)).url;
     const Socket = opts.webSocketImpl ?? WebSocket;
     const ws = new Socket(`${url}/?v=10&encoding=json`);
     let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let firstBeat: ReturnType<typeof setTimeout> | undefined;
     let acked = true;
-    await new Promise<void>((resolve) => {
-      const close = () => {
+    return await new Promise<number | undefined>((resolve) => {
+      let closeCode: number | undefined;
+      // 4000 keeps the session resumable; a normal 1000 close would end it.
+      const close = (code = 4000) => {
         if (heartbeat) clearInterval(heartbeat);
+        if (firstBeat) clearTimeout(firstBeat);
         try {
-          ws.close();
+          ws.close(code);
         } catch {
           // already closed
         }
-        resolve();
+        resolve(closeCode);
       };
-      signal.addEventListener("abort", close, { once: true });
-      ws.addEventListener("close", () => {
-        signal.removeEventListener("abort", close);
+      const onAbort = () => close(1000);
+      signal.addEventListener("abort", onAbort, { once: true });
+      ws.addEventListener("close", (event: CloseEvent) => {
+        closeCode = event.code;
+        signal.removeEventListener("abort", onAbort);
         close();
       });
       ws.addEventListener("error", () => close());
@@ -216,17 +238,22 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         switch (packet.op) {
           case 10: { // hello
             const interval = (packet.d as { heartbeat_interval: number }).heartbeat_interval;
-            heartbeat = setInterval(() => {
+            const beat = () => {
               if (!acked) return close(); // zombie connection: reconnect
               acked = false;
               ws.send(JSON.stringify({ op: 1, d: state.seq ?? null }));
-            }, interval);
+            };
+            // Discord asks for the first heartbeat after a random fraction of the interval.
+            firstBeat = setTimeout(() => {
+              beat();
+              heartbeat = setInterval(beat, interval);
+            }, Math.floor(interval * Math.random()));
             if (state.sessionId && state.resumeUrl) {
               ws.send(JSON.stringify({ op: 6, d: { token: opts.token, session_id: state.sessionId, seq: state.seq } }));
             } else {
               ws.send(JSON.stringify({
                 op: 2,
-                d: { token: opts.token, intents: INTENTS, properties: { os: "linux", browser: "always-on-agents", device: "always-on-agents" } },
+                d: { token: opts.token, intents: opts.defaultChannelId ? GUILD_INTENTS : DIRECT_MESSAGES, properties: { os: "linux", browser: "always-on-agents", device: "always-on-agents" } },
               }));
             }
             break;
@@ -244,6 +271,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
             if (packet.d !== true) {
               state.sessionId = undefined;
               state.resumeUrl = undefined;
+              // Discord asks clients to wait 1-5 seconds before identifying again.
+              state.delayMs = 1_000 + Math.floor(Math.random() * 4_000);
             }
             close();
             break;
@@ -276,7 +305,18 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       while (!signal.aborted) {
         const started = Date.now();
         try {
-          await connect(signal, state);
+          const code = await connect(signal, state);
+          if (code !== undefined && FATAL_CLOSE.has(code)) {
+            console.error(JSON.stringify({
+              type: "discord.gateway_fatal", code,
+              hint: code === 4004 ? "check DISCORD_BOT_TOKEN" : "check the bot's intents (Message Content) in the Developer Portal",
+            }));
+            return;
+          }
+          if (code !== undefined && RESET_CLOSE.has(code)) {
+            state.sessionId = undefined;
+            state.resumeUrl = undefined;
+          }
         } catch (error) {
           if (signal.aborted) break;
           console.error(JSON.stringify({
@@ -285,23 +325,31 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         }
         if (signal.aborted) break;
         backoff = Date.now() - started > 60_000 ? 1_000 : Math.min(backoff * 2, 60_000);
-        await new Promise((resolve) => setTimeout(resolve, backoff));
+        const wait = Math.max(backoff, state.delayMs ?? 0);
+        state.delayMs = undefined;
+        await new Promise((resolve) => setTimeout(resolve, wait));
       }
     },
     async deliver(message, signal) {
       const channelId = targetChannel(message) ?? await defaultChannel(signal);
       if (message.channel === "approval" && typeof message.meta.deferredId === "string") {
         const deferred = getDeferredCall(opts.db, message.meta.deferredId);
-        const detail = deferred ? `\n\`\`\`json\n${deferred.arguments_json.slice(0, 1200).replaceAll("```", "'''")}\n\`\`\`` : "";
-        await send(channelId, `${message.body.slice(0, 700)}${detail}`, {
-          components: [{
-            type: 1,
-            components: [
-              { type: 2, style: 3, label: "Approve", custom_id: `a:${message.meta.deferredId}` },
-              { type: 2, style: 4, label: "Deny", custom_id: `d:${message.meta.deferredId}` },
-            ],
-          }],
-        }, signal);
+        const header = (message.body.split("\n")[0] ?? "").slice(0, 300);
+        const args = deferred ? JSON.stringify(JSON.parse(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
+        // The operator must see everything they approve. When the arguments do not
+        // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
+        const fits = args.length <= APPROVAL_DETAIL_LIMIT;
+        const fingerprint = createHash("sha256").update(args).digest("hex").slice(0, 16);
+        const fence = "```";
+        const detail = fits
+          ? `\n${fence}json\n${args}\n${fence}`
+          : `\n${fence}json\n${args.slice(0, 900)}\n… [truncated: ${args.length} chars, sha256 ${fingerprint}]\n${fence}\n` +
+            `Too long to approve here. Review it with \`always-on approval show ${message.meta.deferredId}\` and approve there.`;
+        const buttons = [
+          ...(fits ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${message.meta.deferredId}` }] : []),
+          { type: 2, style: 4, label: "Deny", custom_id: `d:${message.meta.deferredId}` },
+        ];
+        await send(channelId, `${header}${detail}`, { components: [{ type: 1, components: buttons }] }, signal);
         return;
       }
       const prefix = message.channel === "external"
@@ -315,4 +363,6 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   };
 }
 
-type GatewayState = { seq?: number | null; sessionId?: string | undefined; resumeUrl?: string | undefined };
+type GatewayState = {
+  seq?: number | null; sessionId?: string | undefined; resumeUrl?: string | undefined; delayMs?: number | undefined;
+};

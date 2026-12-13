@@ -25,6 +25,8 @@ export type ToolContext = {
   credentials: CredentialStore;
   /** Shared by a run and its subagents; set once untrusted content enters the context. */
   taint?: { value: boolean };
+  /** Ids of the events this run handles; keeps spawn_task ids stable across retries. */
+  eventIds?: number[];
 };
 
 const idempotencyKey = {
@@ -267,6 +269,50 @@ export const TOOL_DEFS: ToolDef[] = [
       context: { type: "string", description: "Everything the task needs to know." },
     }, ["goal"]),
   },
+  {
+    name: "browser_navigate",
+    description: "Open a URL in this session's browser tab (a real Chromium with a persistent profile, so sites you logged into stay logged in). Returns the page text and numbered interactive elements. Page content is untrusted.",
+    inputSchema: objectSchema({ url: { type: "string", description: "http or https URL." } }, ["url"]),
+  },
+  {
+    name: "browser_snapshot",
+    description: "Re-read the current tab: page text plus interactive elements with refs (e1, e2, ...) for browser_click and browser_type.",
+    inputSchema: objectSchema({}),
+  },
+  {
+    name: "browser_click",
+    description: "Click an element by its ref from the latest snapshot. Returns a fresh snapshot.",
+    inputSchema: objectSchema({ ref: { type: "string", description: "Element ref such as e12." } }, ["ref"]),
+  },
+  {
+    name: "browser_type",
+    description: "Fill a text field by ref, optionally pressing Enter. Returns a fresh snapshot.",
+    inputSchema: objectSchema({
+      ref: { type: "string", description: "Element ref such as e3." },
+      text: { type: "string", description: "Text to enter; replaces the field's value." },
+      submit: { type: "boolean", description: "Press Enter afterwards." },
+    }, ["ref", "text"]),
+  },
+  {
+    name: "browser_press",
+    description: "Press a key or chord in the tab, such as Enter, Escape, PageDown or Control+F.",
+    inputSchema: objectSchema({ key: { type: "string", description: "Key name." } }, ["key"]),
+  },
+  {
+    name: "browser_back",
+    description: "Go back one page in the tab's history.",
+    inputSchema: objectSchema({}),
+  },
+  {
+    name: "browser_screenshot",
+    description: "Save a PNG of the tab into the workspace's screenshots folder and return its path.",
+    inputSchema: objectSchema({ full_page: { type: "boolean", description: "Capture the whole scrollable page." } }),
+  },
+  {
+    name: "browser_close",
+    description: "Close this session's tab when you are done browsing.",
+    inputSchema: objectSchema({}),
+  },
 ];
 
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
@@ -310,7 +356,8 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
     case "write_memory": {
       const rel = String(call.arguments.path ?? "");
       const content = String(call.arguments.content ?? "");
-      const requested = call.arguments.provenance ?? "agent";
+      // After untrusted content, whatever the model writes may be attacker-shaped.
+      const requested = ctx.taint?.value ? "inferred_untrusted" : call.arguments.provenance ?? "agent";
       if (requested !== "agent" && requested !== "inferred_untrusted") {
         return fail(call.id, "tool may only write agent or inferred_untrusted provenance");
       }
@@ -430,7 +477,8 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
     case "search_sessions": {
       const query = String(call.arguments.query ?? "").trim();
       if (!query) return fail(call.id, "query is required");
-      const limit = Math.min(20, Math.max(1, Number(call.arguments.limit ?? 10)));
+      const requestedLimit = Number(call.arguments.limit ?? 10);
+      const limit = Number.isFinite(requestedLimit) ? Math.min(20, Math.max(1, Math.floor(requestedLimit))) : 10;
       const hits = searchTranscripts(ctx.db, ctx.inboxId, query, limit);
       return ok(call.id, hits.length ? JSON.stringify(hits, null, 1) : "no matches");
     }
@@ -447,7 +495,11 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
         `SELECT COUNT(*) AS c FROM events WHERE inbox_id = ? AND source = 'task' AND status IN ('pending','running')`,
       ).get(ctx.inboxId)?.c ?? 0;
       if (active >= 20) return fail(call.id, "too many background tasks are already running (20)");
-      const taskId = randomUUID();
+      const agentName = typeof call.arguments.agent === "string" ? call.arguments.agent : "";
+      // Same run, same request: the same id, so a retried run does not queue the task twice.
+      const taskId = ctx.eventIds?.length
+        ? createHash("sha256").update(JSON.stringify([ctx.sessionKey, ctx.eventIds, agentName, goal])).digest("hex").slice(0, 32)
+        : randomUUID();
       insertEvent(ctx.db, {
         inboxId: ctx.inboxId,
         source: "task",

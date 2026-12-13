@@ -15,10 +15,11 @@ import { WakeBus } from "./worker/wake.js";
 import { createBrainResolver } from "./agent/factory.js";
 import type { RunServices } from "./agent/loop.js";
 import { runSdkAgent } from "./agent/sdk-engine.js";
-import { loadAgents } from "./agents/registry.js";
+import { loadAgents, type AgentDefinition } from "./agents/registry.js";
 import { createChatAdapters, routeDelivery, type ChatAdapter } from "./gateway/index.js";
 import { loadMcpConfig, McpManager } from "./mcp/client.js";
-import { loadPolicy } from "./policy/policy.js";
+import { BrowserManager } from "./tools/browser.js";
+import { DEFAULT_POLICY, loadPolicy } from "./policy/policy.js";
 import { resolveSandbox } from "./tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 
@@ -33,7 +34,8 @@ export type Runtime = {
   startHttp(): Server;
   runOnce(): Promise<void>;
   startAll(signal?: AbortSignal): Promise<void>;
-  close(): void;
+  /** Closes the database at once; the promise settles when MCP servers and the browser have shut down. */
+  close(): Promise<void>;
 };
 
 export function createRuntime(opts: {
@@ -58,13 +60,31 @@ export function createRuntime(opts: {
   const brainFor = createBrainResolver(config, opts.brain);
   const mcpConfig = loadMcpConfig(config.mcpConfigPath);
   const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
+  const browser = config.browser ? new BrowserManager(config) : undefined;
   // Policy and agent files are re-read per batch, so edits apply without a restart.
-  const services = (): RunServices => ({
-    policy: loadPolicy(config.policyPath),
-    agents: loadAgents(config.agentsDir),
-    brainFor,
-    ...(mcp ? { mcp } : {}),
-  });
+  // A broken edit keeps the last good copy instead of stopping every run.
+  let lastPolicy = DEFAULT_POLICY;
+  let lastAgents = new Map<string, AgentDefinition>();
+  const reload = <T>(label: string, load: () => T, fallback: T): T => {
+    try {
+      return load();
+    } catch (error) {
+      console.error(`[runtime] ${label} could not be loaded; keeping the previous copy:`,
+        error instanceof Error ? error.message : error);
+      return fallback;
+    }
+  };
+  const services = (): RunServices => {
+    lastPolicy = reload("policy.json", () => loadPolicy(config.policyPath), lastPolicy);
+    lastAgents = reload("agents", () => loadAgents(config.agentsDir), lastAgents);
+    return {
+      policy: lastPolicy,
+      agents: lastAgents,
+      brainFor,
+      ...(mcp ? { mcp } : {}),
+      ...(browser ? { browser } : {}),
+    };
+  };
   const runner = config.engine === "claude-agent-sdk" ? runSdkAgent : undefined;
 
   const label = brainLabel(config);
@@ -145,9 +165,9 @@ export function createRuntime(opts: {
         await Promise.allSettled([...jobs, closed]);
       }
     },
-    close() {
-      void mcp?.close();
+    async close() {
       db.close();
+      await Promise.allSettled([mcp?.close(), browser?.close()]);
     },
   };
 }

@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import type { Config } from "../config.js";
 import type { McpManager } from "../mcp/client.js";
 import { executeSystemTool, SYSTEM_TOOLS } from "../agent/dispatch.js";
+import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
 
 /**
  * Execute an approved deferred call using the *stored* arguments only.
@@ -26,6 +27,7 @@ export async function executeApprovedCall(opts: {
   deferredId: string;
   config?: Config;
   mcp?: McpManager;
+  browser?: BrowserManager;
 }): Promise<{ ok: boolean; result: unknown }> {
   const row = getDeferredCall(opts.db, opts.deferredId);
   if (!row || row.inbox_id !== opts.inboxId || row.session_key !== opts.sessionKey) throw new Error(`unknown deferred call: ${opts.deferredId}`);
@@ -87,7 +89,8 @@ export async function executeApprovedCall(opts: {
       }
       default: {
         const isMcp = row.tool_name.startsWith("mcp__");
-        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp) throw new Error("unsupported approved action");
+        const isBrowser = BROWSER_TOOLS.has(row.tool_name);
+        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp && !isBrowser) throw new Error("unsupported approved action");
         if (!opts.config) throw new Error("runtime config unavailable for approved tool");
         // Side effects run at most once: a crash mid-call needs a fresh decision.
         const claim = opts.guard(() => opts.db.prepare(
@@ -98,10 +101,14 @@ export async function executeApprovedCall(opts: {
           if (!opts.mcp) throw new Error("no MCP servers are configured");
           const output = await opts.mcp.callTool(row.tool_name, args, opts.signal);
           if (!output.ok) throw new Error(output.content.slice(0, 2000));
-          result = { tool: row.tool_name, output: output.content.slice(0, 20_000) };
+          result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: true };
+        } else if (isBrowser) {
+          if (!opts.browser) throw new Error("browser control is turned off");
+          const output = await runBrowserTool(opts.config, opts.browser, row.session_key, row.tool_name, args);
+          result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: output.untrusted };
         } else {
           const output = await executeSystemTool(opts.config, row.tool_name, args, opts.signal);
-          result = { tool: row.tool_name, output: output.slice(0, 20_000) };
+          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" };
         }
         break;
       }

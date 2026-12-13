@@ -85,12 +85,14 @@ export function nextCronTime(expression: string | CronSpec, after: Date): Date {
       date.setHours(0, 0, 0, 0);
       continue;
     }
+    // Hours and minutes step in absolute time, so a DST change can neither
+    // skip a valid time nor send the search backwards.
     if (!spec.hours.has(date.getHours())) {
-      date.setHours(date.getHours() + 1, 0, 0, 0);
+      date.setTime(date.getTime() + (60 - date.getMinutes()) * 60_000);
       continue;
     }
     if (!spec.minutes.has(date.getMinutes())) {
-      date.setMinutes(date.getMinutes() + 1, 0, 0);
+      date.setTime(date.getTime() + 60_000);
       continue;
     }
     return date;

@@ -40,7 +40,10 @@ export type PolicyVerdict = { decision: Decision; reason: string };
 
 /** Commands refused no matter what the policy file says. */
 const HARDLINE: Array<{ re: RegExp; label: string }> = [
-  { re: /\brm\s+(-[a-z]*[rf][a-z]*\s+)+(--no-preserve-root\s+)?(\/|~|\$HOME)(\s|$|\*)/i, label: "recursive delete of / or home" },
+  {
+    re: /\brm\s+((-[a-z]*|--[a-z-]+)\s+)*(--\s+)?["']?(\/|~\/?|\$\{?HOME\}?\/?)["']?(\s|$|\*|;|&|\|)/i,
+    label: "recursive delete of / or home",
+  },
   { re: /\bmkfs(\.\w+)?\b/i, label: "filesystem format" },
   { re: /\bdd\b[^\n]*\bof=\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
   { re: />\s*\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
@@ -51,9 +54,21 @@ const HARDLINE: Array<{ re: RegExp; label: string }> = [
   { re: /\bsudo\b/i, label: "sudo" },
 ];
 
+/** One read-only program and plain arguments, matched against the whole command. */
+export const READ_ONLY_COMMAND =
+  "^(?!.*\\s--?(output|ext-diff|textconv|exec|open-files-in-pager)\\b)(ls|pwd|cat|head|tail|wc|grep|git (status|log|diff|show|branch))( [^;&|<>`$\\\\(){}\\n\\r]*)?$";
+
 export const DEFAULT_POLICY: Policy = {
   rules: [
-    { tool: "run_command", command: "^(ls|pwd|cat|head|tail|wc|grep|rg|find|git (status|log|diff|show|branch))(\\s|$)", decision: "allow", reason: "read-only command" },
+    {
+      tool: "run_command",
+      // The whole command must be one read-only program with plain arguments: no shell
+      // metacharacters, so "ls && curl ..." or "cat x; rm y" never match. find and rg are
+      // left out because -exec, -delete and --pre run other programs.
+      command: READ_ONLY_COMMAND,
+      decision: "allow",
+      reason: "read-only command",
+    },
   ],
   defaults: {
     read_memory: "allow",
@@ -76,6 +91,14 @@ export const DEFAULT_POLICY: Policy = {
     web_fetch: "allow",
     delegate: "allow",
     spawn_task: "allow",
+    browser_navigate: "allow",
+    browser_snapshot: "allow",
+    browser_screenshot: "allow",
+    browser_back: "allow",
+    browser_close: "allow",
+    browser_click: "allow",
+    browser_type: "allow",
+    browser_press: "allow",
     "mcp__*": "ask",
     // Claude Agent SDK built-in tools
     Read: "allow",
@@ -94,7 +117,8 @@ export const DEFAULT_POLICY: Policy = {
   },
   escalateWhenTainted: [
     "write_file", "edit_file", "run_command", "web_fetch", "spawn_task", "proxied_request",
-    "Edit", "Write", "Bash", "WebFetch", "WebSearch", "mcp__*",
+    "browser_navigate", "browser_click", "browser_type", "browser_press",
+    "Edit", "Write", "Bash", "WebFetch", "WebSearch", "mcp__*", "mcp__runtime__browser_*",
   ],
 };
 

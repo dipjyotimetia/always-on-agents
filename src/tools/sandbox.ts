@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../config.js";
 
@@ -37,29 +37,51 @@ export function scrubbedEnv(config: Config, extra: Record<string, string> = {}):
   return { ...env, ...extra };
 }
 
+/** System folders a command needs to run. Home, /run, /var and /srv are not among them. */
+const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/snap"];
+
 /**
- * Build the bubblewrap argument list. The host filesystem is mounted read-only,
- * the workspace is the only writable path, DATA_DIR and credential folders are
- * hidden behind empty tmpfs mounts, and the network is unshared unless enabled.
+ * Build the bubblewrap argument list. Only system folders, the configured read
+ * roots (read-only) and the workspace (read-write) are mounted, so the rest of
+ * home, /run (systemd and docker sockets), /var and DATA_DIR do not exist inside
+ * the sandbox. Credential folders are hidden even when a read root contains them,
+ * and the network is unshared unless enabled.
  */
 export function bwrapArgs(config: Config, cwd: string, env: Record<string, string>): string[] {
-  const args = [
-    "--die-with-parent", "--new-session",
-    "--ro-bind", "/", "/",
+  const args = ["--die-with-parent", "--new-session"];
+  for (const dir of SYSTEM_DIRS) args.push("--ro-bind-try", dir, dir);
+  args.push(
     "--dev", "/dev",
     "--proc", "/proc",
     "--tmpfs", "/tmp",
-    "--bind", config.workspaceDir, config.workspaceDir,
-    "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
-  ];
+    "--tmpfs", "/run",
+    "--tmpfs", "/var",
+    "--dir", "/var/tmp",
+  );
+  // /etc may hold the runtime's env file; hide the usual places it lives.
+  for (const secret of ["/etc/always-on-agents", "/etc/shadow", "/etc/gshadow", "/etc/sudoers.d", "/etc/ssh"]) {
+    hide(args, secret);
+  }
+  for (const root of config.readRoots) {
+    if (root !== config.workspaceDir && existsSync(root)) args.push("--ro-bind", root, root);
+  }
+  args.push("--bind", config.workspaceDir, config.workspaceDir);
+  args.push("--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try");
   if (!config.sandboxNetwork) args.push("--unshare-net");
   for (const hidden of [config.dataDir, ...config.sandboxHidePaths]) {
-    if (existsSync(hidden)) args.push("--tmpfs", hidden);
+    hide(args, hidden);
   }
   args.push("--clearenv");
   for (const [key, value] of Object.entries(env)) args.push("--setenv", key, value);
   args.push("--chdir", cwd);
   return args;
+}
+
+/** Cover a folder with an empty tmpfs, or a file with /dev/null. */
+function hide(args: string[], target: string): void {
+  if (!existsSync(target)) return;
+  if (statSync(target).isDirectory()) args.push("--tmpfs", target);
+  else args.push("--ro-bind", "/dev/null", target);
 }
 
 export function resolveSandbox(config: Config): "bwrap" | "none" {

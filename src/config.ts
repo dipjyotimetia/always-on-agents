@@ -156,6 +156,13 @@ export type Config = {
   discordChannelId?: string;
   costPerMTokIn: number;
   costPerMTokOut: number;
+  /** Turn the browser_* tools on. */
+  browser: boolean;
+  browserHeadless: boolean;
+  /** Chromium/Chrome binary; empty uses Playwright's own download. */
+  browserExecutable?: string;
+  /** Host globs whose page content is treated as trusted (no taint). */
+  browserTrustedHosts: string[];
 };
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
@@ -263,6 +270,10 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     discordChannelId: overrides.discordChannelId ?? process.env.DISCORD_CHANNEL_ID,
     costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
     costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
+    browser: overrides.browser ?? envBool("BROWSER", true),
+    browserHeadless: overrides.browserHeadless ?? envBool("BROWSER_HEADLESS", true),
+    browserExecutable: overrides.browserExecutable ?? (process.env.BROWSER_EXECUTABLE || undefined),
+    browserTrustedHosts: overrides.browserTrustedHosts ?? envList("BROWSER_TRUSTED_HOSTS"),
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
   const inside = (child: string, parent: string) =>

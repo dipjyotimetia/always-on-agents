@@ -88,6 +88,7 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
                updated_at = ?
            WHERE id = ?`,
         ).run(now, event.id);
+        reportDeadTask(db, event, "exceeded max attempts");
       } else {
         // Crash reclaim is immediate; soft-fail backoff is applied in markEventsFailed.
         db.prepare(
@@ -169,6 +170,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
          SET status = 'dead', last_error = ?, updated_at = ?, next_attempt_at = NULL
          WHERE id = ?`,
       ).run(error, now, id);
+      reportDeadTask(db, row, error);
     } else {
       const backoffSec = Math.min(300, 2 ** row.attempts);
       const next = new Date(Date.now() + backoffSec * 1000).toISOString();
@@ -213,4 +215,74 @@ export function groupBySessionKey(events: InboxEvent[]): Map<string, InboxEvent[
     groups.set(key, list);
   }
   return groups;
+}
+
+/**
+ * When a background task's event dies, tell the parent session so it does not
+ * wait forever for a report.
+ */
+function reportDeadTask(db: Db, event: InboxEvent, error: string): void {
+  if (event.source !== "task") return;
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(event.payload) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  if (typeof payload.parentSessionKey !== "string") return;
+  insertEvent(db, {
+    inboxId: event.inbox_id,
+    source: "task_result",
+    sourceId: String(payload.taskId ?? event.id),
+    sessionKey: payload.parentSessionKey,
+    payload: {
+      type: "task_result", taskId: payload.taskId, agent: payload.agent ?? "general", goal: payload.goal,
+      outcome: "error", report: `the task failed and was dead-lettered: ${error.slice(0, 2000)}`,
+      tainted: payload.tainted === true,
+    },
+  });
+}
+
+/** The event that started a background task session, for runs resumed after an approval. */
+export function findTaskEvent(db: Db, inboxId: string, sessionKey: string): InboxEvent | undefined {
+  if (!sessionKey.startsWith("task:")) return undefined;
+  return db.query<InboxEvent, [string, string]>(
+    "SELECT * FROM events WHERE inbox_id = ? AND session_key = ? AND source = 'task' ORDER BY id LIMIT 1",
+  ).get(inboxId, sessionKey) ?? undefined;
+}
+
+/**
+ * Claim the ready events of one session that no worker slot is running. A
+ * session with an event waiting out a retry backoff is skipped, so its later
+ * events never overtake the failed one.
+ */
+export function claimSessionBatch(
+  db: Db, inboxId: string, busy: ReadonlySet<string>, limit = 50,
+): { sessionKey: string; events: InboxEvent[] } | undefined {
+  return withTransaction(db, () => {
+    const now = nowIso();
+    const candidates = db.query<InboxEvent, [string, string]>(
+      `SELECT * FROM events e
+       WHERE inbox_id = ?1 AND status = 'pending'
+         AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
+         AND (session_key IS NULL OR NOT EXISTS (
+           SELECT 1 FROM events b WHERE b.inbox_id = e.inbox_id AND b.session_key = e.session_key
+             AND b.status = 'pending' AND b.next_attempt_at > ?2 AND b.id < e.id))
+       ORDER BY created_at ASC, id ASC LIMIT 200`,
+    ).all(inboxId, now);
+    const first = candidates.find((event) => !busy.has(event.session_key ?? `ephemeral:${event.id}`));
+    if (!first) return undefined;
+    const sessionKey = first.session_key ?? `ephemeral:${first.id}`;
+    const events = first.session_key === null ? [first] : db.query<InboxEvent, [string, string, string, number]>(
+      `SELECT * FROM events WHERE inbox_id = ? AND session_key = ? AND status = 'pending'
+         AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+       ORDER BY created_at ASC, id ASC LIMIT ?`,
+    ).all(inboxId, first.session_key, now, limit);
+    const mark = db.prepare("UPDATE events SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?");
+    for (const event of events) mark.run(now, event.id);
+    return {
+      sessionKey,
+      events: events.map((event) => ({ ...event, status: "running" as const, attempts: event.attempts + 1 })),
+    };
+  });
 }

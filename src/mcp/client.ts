@@ -9,8 +9,10 @@ import type { ToolDef, ToolInputSchema } from "../agent/types.js";
  *   { "servers": { "github": { "command": "github-mcp", "args": ["stdio"],
  *                              "env": { "GITHUB_TOKEN": "${GITHUB_TOKEN}" } } } }
  *
- * Each server gets only the variables listed in its env block (with ${VAR}
- * expanded from the runtime environment) plus PATH, never the runtime's keys.
+ * Each server gets the variables listed in its env block (with ${VAR}
+ * expanded from the runtime environment), PATH, and the MCP SDK's defaults
+ * (HOME, USER, LOGNAME, SHELL, TERM), never the runtime's API keys. Servers run
+ * as the runtime's user outside the sandbox, so only configure ones you trust.
  * Tools are exposed as mcp__<server>__<tool>; the policy default for them is ask.
  */
 export type McpServerSpec = {
@@ -43,6 +45,21 @@ export function expandEnv(env: Record<string, string> = {}): Record<string, stri
 
 type Connected = { client: Client; tools: ToolDef[] };
 
+const MCP_CALL_TIMEOUT_MS = 120_000;
+
+/** Every tool a server offers, following nextCursor pages. */
+async function listAllTools(client: Client) {
+  const tools: Awaited<ReturnType<Client["listTools"]>>["tools"] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const listed = await client.listTools(cursor ? { cursor } : undefined);
+    tools.push(...listed.tools);
+    cursor = listed.nextCursor;
+    if (!cursor) break;
+  }
+  return tools;
+}
+
 export class McpManager {
   private connected = new Map<string, Promise<Connected | undefined>>();
 
@@ -67,8 +84,8 @@ export class McpManager {
           });
           const client = new Client({ name: "always-on-agents", version: "0.2.0" });
           await client.connect(transport);
-          const listed = await client.listTools();
-          const tools: ToolDef[] = listed.tools.map((tool) => ({
+          const listed = await listAllTools(client);
+          const tools: ToolDef[] = listed.map((tool) => ({
             name: `mcp__${name}__${tool.name}`.slice(0, 64),
             description: `[MCP ${name}] ${tool.description ?? tool.name}`.slice(0, 1024),
             inputSchema: normalizeSchema(tool.inputSchema),
@@ -100,14 +117,14 @@ export class McpManager {
     const [, server, toolPrefix] = match;
     const connected = await this.connect(server!);
     if (!connected) throw new Error(`MCP server ${server} is unavailable`);
-    const listed = await connected.client.listTools();
-    const tool = listed.tools.find((item) => `mcp__${server}__${item.name}`.slice(0, 64) === fullName) ??
-      listed.tools.find((item) => item.name === toolPrefix);
+    const listed = await listAllTools(connected.client);
+    const tool = listed.find((item) => `mcp__${server}__${item.name}`.slice(0, 64) === fullName) ??
+      listed.find((item) => item.name === toolPrefix);
     if (!tool) throw new Error(`unknown MCP tool: ${fullName}`);
     const result = await connected.client.callTool(
       { name: tool.name, arguments: args },
       undefined,
-      signal ? { signal } : undefined,
+      { timeout: MCP_CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
     );
     const content = Array.isArray(result.content)
       ? result.content.map((block: { type: string; text?: string }) =>

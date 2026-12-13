@@ -8,10 +8,13 @@ import type { McpManager } from "../mcp/client.js";
 import type { Config } from "../config.js";
 import { checkpoint } from "../tools/checkpoint.js";
 import {
-  editFileTool, listDirTool, readFileTool, searchFilesTool, writeFileTool,
+  editFileTool, listDirTool, readFileTool, realResolve, searchFilesTool, writeFileTool,
 } from "../tools/fs.js";
+import { RwLock } from "../util/rwlock.js";
 import { formatCommandResult, resolveSandbox, runCommand } from "../tools/sandbox.js";
 import { webFetch } from "../tools/web.js";
+import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
+import { randomUUID } from "node:crypto";
 import { abortable } from "../abort.js";
 import { wrapUntrusted } from "./injection.js";
 import type { BrainResolver } from "./factory.js";
@@ -31,7 +34,13 @@ export type DispatchContext = ToolContext & {
   signal: AbortSignal;
   guard: <T>(work: () => T) => T;
   onUsage?: (usage: TokenUsage) => void;
+  /** True once the run's token budget is spent; subagents check it before every turn. */
+  budgetExceeded?: () => boolean;
   taint: { value: boolean };
+  /** Shared Chromium; browser_* tools are offered only when it is set. */
+  browser?: BrowserManager | undefined;
+  /** Which tab this run drives; defaults to the session key. */
+  browserKey?: string;
 };
 
 /** Tools that reach outside the runtime and run outside the database guard. */
@@ -57,7 +66,8 @@ export const CORE_TOOLS = new Set([
 export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint">, call: ToolCall): PolicyVerdict {
   const args = { ...call.arguments };
   if (typeof args.path === "string" && SYSTEM_TOOLS.has(call.name)) {
-    args.resolvedPath = path.resolve(ctx.config.workspaceDir, args.path);
+    // Match path rules against the real target, so a symlink cannot dodge them.
+    args.resolvedPath = realResolve(path.resolve(ctx.config.workspaceDir, args.path));
   }
   const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args, tainted: ctx.taint.value });
   if (call.name === "run_command" && verdict.decision === "allow" && resolveSandbox(ctx.config) === "none") {
@@ -69,6 +79,10 @@ export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "
 export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
   if (ctx.allowedTools && !ctx.allowedTools.has(call.name)) {
     return fail(call.id, `tool ${call.name} is not available to this agent`);
+  }
+  if (call.name === "spawn_task" && typeof call.arguments.agent === "string" && call.arguments.agent &&
+      !ctx.agents.has(call.arguments.agent)) {
+    return fail(call.id, `unknown agent: ${call.arguments.agent}`);
   }
   if (!POLICY_EXEMPT.has(call.name)) {
     const verdict = policyVerdict(ctx, call);
@@ -95,6 +109,15 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
       }
       return { toolCallId: call.id, ok: true, content };
     }
+    if (BROWSER_TOOLS.has(call.name)) {
+      if (!ctx.browser) return fail(call.id, "browser control is turned off (BROWSER=false)");
+      const { content, untrusted } = await runBrowserTool(
+        ctx.config, ctx.browser, ctx.browserKey ?? ctx.sessionKey, call.name, stripIdempotency(call.arguments),
+      );
+      if (!untrusted) return { toolCallId: call.id, ok: true, content };
+      ctx.taint.value = true;
+      return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
+    }
     if (call.name === "delegate") return await runDelegation(ctx, call);
     return ctx.guard(() => executeTool(ctx, call));
   } catch (error) {
@@ -103,8 +126,23 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
   }
 }
 
+/**
+ * Commands share the lock and file tools take it alone, so a command running in
+ * another session or subagent cannot swap a symlink between a file tool's path
+ * check and its read or write.
+ */
+const workspaceLock = new RwLock();
+
 /** Execute a system tool with the given arguments. Also used to run approved deferred calls. */
 export async function executeSystemTool(
+  config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal,
+): Promise<string> {
+  if (name === "web_fetch") return runSystemTool(config, name, args, signal);
+  return workspaceLock.run(name === "run_command" ? "shared" : "exclusive",
+    () => runSystemTool(config, name, args, signal));
+}
+
+async function runSystemTool(
   config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<string> {
   const str = (key: string) => (typeof args[key] === "string" ? args[key] as string : "");
@@ -187,11 +225,12 @@ function stripIdempotency(args: Record<string, unknown>): Record<string, unknown
 
 /** The tools a subagent may use: its definition's list, minus parent-only tools. */
 export function subagentToolDefs(
-  ctx: Pick<DispatchContext, "config" | "depth">, def: AgentDefinition, mcpTools: ToolDef[],
+  ctx: Pick<DispatchContext, "config" | "depth" | "browser">, def: AgentDefinition, mcpTools: ToolDef[],
 ): ToolDef[] {
   const canDelegate = ctx.depth + 1 < ctx.config.subagentMaxDepth;
   return [...TOOL_DEFS, ...mcpTools].filter((tool) => {
     if (PARENT_ONLY.has(tool.name)) return false;
+    if (BROWSER_TOOLS.has(tool.name) && !ctx.browser) return false;
     if (tool.name === "delegate" && !canDelegate) return false;
     if (!def.tools) return true;
     return def.tools.some((pattern) => globMatch(pattern, tool.name));
@@ -199,8 +238,10 @@ export function subagentToolDefs(
 }
 
 /** The tools a main run with a custom agent may use. */
-export function agentToolDefs(def: AgentDefinition | undefined, mcpTools: ToolDef[]): ToolDef[] {
-  const all = [...TOOL_DEFS, ...mcpTools];
+export function agentToolDefs(
+  def: AgentDefinition | undefined, mcpTools: ToolDef[], opts: { browser?: boolean } = {},
+): ToolDef[] {
+  const all = [...TOOL_DEFS, ...mcpTools].filter((tool) => opts.browser || !BROWSER_TOOLS.has(tool.name));
   if (!def?.tools) return all;
   return all.filter((tool) => CORE_TOOLS.has(tool.name) ||
     def.tools!.some((pattern) => globMatch(pattern, tool.name)));
@@ -240,6 +281,8 @@ export async function runSubagent(
     depth: parent.depth + 1,
     subagent: true,
     allowedTools: new Set(tools.map((tool) => tool.name)),
+    // Each subagent drives its own tab so parallel browsing does not collide.
+    browserKey: `${parent.sessionKey}#sub-${randomUUID()}`,
   };
   const brain = parent.brainFor(def.model);
   const messages: AgentMessage[] = [
@@ -258,8 +301,12 @@ export async function runSubagent(
   try {
     for (let turn = 0; turn < maxTurns; turn++) {
       parent.signal.throwIfAborted();
+      if (parent.budgetExceeded?.()) {
+        return { agent: def.name, status: "error", report: `token budget exceeded${last ? `; last progress: ${last}` : ""}` };
+      }
       const output = await abortable(parent.signal, () => brain.complete({ messages, tools, signal: parent.signal }));
-      if (output.usage) parent.onUsage?.(output.usage);
+      // Providers that omit usage still count against the run's budget.
+      parent.onUsage?.(output.usage ?? { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: 200 });
       if (output.type === "message") {
         return { agent: def.name, status: "completed", report: output.content.slice(0, 20_000) };
       }
@@ -274,6 +321,8 @@ export async function runSubagent(
   } catch (error) {
     if (parent.signal.aborted) throw error;
     return { agent: def.name, status: "error", report: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (child.browser && child.browserKey) await child.browser.closePage(child.browserKey);
   }
 }
 

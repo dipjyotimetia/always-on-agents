@@ -3,15 +3,15 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import {
   createSdkMcpServer, query, tool,
-  type CanUseTool, type McpServerConfig, type Options, type PermissionResult,
+  type CanUseTool, type HookCallback, type McpServerConfig, type Options, type PermissionResult,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { Config } from "../config.js";
-import { nowIso } from "../db.js";
+import { isSessionTainted, markSessionTainted, nowIso } from "../db.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import { indexMessages } from "../memory/search.js";
 import { enqueueOutbox } from "../outbox/store.js";
-import { createDeferredCall, getDeferredCall, markDeferredExecuted } from "../permissions/defer.js";
+import { createDeferredCall, getDeferredCall, markDeferredExecuted, markDeferredFailed } from "../permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy, type Policy } from "../policy/policy.js";
 import { loadMcpConfig, expandEnv } from "../mcp/client.js";
 import { listSkills } from "../skills/store.js";
@@ -20,11 +20,12 @@ import { resolveForRead, resolveForWrite } from "../tools/fs.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { wrapUntrusted } from "./injection.js";
 import { summarizeArgs } from "./dispatch.js";
-import type { RunResult, RunServices } from "./loop.js";
+import { eventsTainted, type RunResult, type RunServices } from "./loop.js";
+import { BROWSER_TOOLS, runBrowserTool } from "../tools/browser.js";
 import { executeTool, type ToolContext } from "./tools.js";
 import type { AgentMessage, RunOutcome, TokenUsage, ToolCall } from "./types.js";
 import type { Db } from "../db.js";
-import type { InboxEvent } from "../inbox/store.js";
+import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
 import type { Brain } from "./types.js";
 
@@ -36,7 +37,6 @@ import type { Brain } from "./types.js";
  * policy. A call the policy marks "ask" ends the run and becomes a deferred
  * call; once approved, the next run may make exactly that call once.
  */
-const TRUSTED_SOURCES = new Set(["cli", "routine", "timer", "approval", "chat", "operator"]);
 const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
@@ -62,8 +62,83 @@ export function sdkToolName(toolName: string, server?: { name: string; source: s
   return toolName;
 }
 
-function grantKey(tool: string, input: Record<string, unknown>): string {
-  return JSON.stringify({ tool, input });
+/**
+ * The parts of a call that decide what it does. The SDK may add or reorder
+ * cosmetic fields (description, timeout) between the deferred call and the
+ * approved retry, so those are left out of the key.
+ */
+export function grantKey(tool: string, input: Record<string, unknown>): string {
+  const pick = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, input[key] ?? null]));
+  let essential: Record<string, unknown>;
+  if (tool === "Bash") essential = pick("command");
+  else if (tool === "Write") essential = pick("file_path", "content");
+  else if (tool === "Edit") essential = pick("file_path", "old_string", "new_string", "replace_all");
+  else {
+    essential = Object.fromEntries(Object.keys(input).filter((key) => key !== "description" && key !== "timeout")
+      .sort().map((key) => [key, input[key]]));
+  }
+  return JSON.stringify({ tool, input: essential });
+}
+
+type Precheck = { decision: "allow" | "deny" | "ask"; reason: string };
+
+/** Path rules and the operator policy for one SDK tool call. Shared by the hook and canUseTool. */
+function precheck(
+  opts: { config: Config; policy: Policy; taint: { value: boolean } },
+  name: string, input: Record<string, unknown>,
+): Precheck {
+  try {
+    const target = typeof input.file_path === "string" ? input.file_path
+      : typeof input.notebook_path === "string" ? input.notebook_path
+        : typeof input.path === "string" ? input.path : undefined;
+    if (WRITE_TOOLS.has(name)) {
+      if (!target) return { decision: "deny", reason: "missing file path" };
+      resolveForWrite(opts.config, target);
+    } else if (READ_TOOLS.has(name) && target) {
+      resolveForRead(opts.config, target);
+    }
+  } catch (error) {
+    return { decision: "deny", reason: error instanceof Error ? error.message : String(error) };
+  }
+  const verdict = evaluatePolicy(opts.policy, { tool: name, args: input, tainted: opts.taint.value });
+  if (name === "Bash" && verdict.decision === "allow" && resolveSandbox(opts.config) === "none") {
+    return { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox is available` };
+  }
+  return verdict;
+}
+
+/** Tools whose output is untrusted content. */
+function readsUntrusted(name: string): boolean {
+  return name.startsWith("mcp__") || name === "WebFetch" || name === "WebSearch" ||
+    name === "browser_navigate" || name === "browser_snapshot" || name === "browser_click" ||
+    name === "browser_type" || name === "browser_press" || name === "browser_back";
+}
+
+/**
+ * PreToolUse hook. The SDK skips canUseTool for calls it already allows (read
+ * tools, sandboxed commands), so the policy is applied here first: deny blocks
+ * the call and ask forces it through canUseTool, which defers it.
+ */
+export function createPolicyHook(opts: {
+  config: Config; policy: Policy; taint: { value: boolean };
+}): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const args = (input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {}) as Record<string, unknown>;
+    const name = sdkToolName(input.tool_name, input.mcp_server);
+    const verdict = precheck(opts, name, args);
+    if (verdict.decision === "allow") {
+      if (readsUntrusted(name)) opts.taint.value = true;
+      return {};
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: verdict.decision,
+        permissionDecisionReason: verdict.decision === "deny" ? `denied by policy: ${verdict.reason}` : verdict.reason,
+      },
+    };
+  };
 }
 
 /** Map one SDK permission request onto the operator policy and the deferred-call store. */
@@ -80,19 +155,9 @@ export function createPermissionGate(opts: {
 }): CanUseTool {
   return async (toolName, input, options): Promise<PermissionResult> => {
     const name = sdkToolName(toolName, options.mcpServer);
-    try {
-      const target = typeof input.file_path === "string" ? input.file_path
-        : typeof input.notebook_path === "string" ? input.notebook_path
-          : typeof input.path === "string" ? input.path : undefined;
-      if (WRITE_TOOLS.has(name)) {
-        if (!target) return { behavior: "deny", message: "missing file path" };
-        resolveForWrite(opts.config, target);
-      } else if (READ_TOOLS.has(name) && target) {
-        resolveForRead(opts.config, target);
-      }
-    } catch (error) {
-      return { behavior: "deny", message: error instanceof Error ? error.message : String(error) };
-    }
+    const checked = precheck(opts, name, input);
+    // Deny (path rules, hardline, policy) wins even over an operator grant.
+    if (checked.decision === "deny") return { behavior: "deny", message: `denied: ${checked.reason}` };
 
     const key = grantKey(name, input);
     const granted = opts.grants.get(key);
@@ -100,14 +165,11 @@ export function createPermissionGate(opts: {
       opts.grants.delete(key);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
       if (WRITE_TOOLS.has(name)) checkpoint(opts.config, `before ${name} ${String(input.file_path ?? "")}`);
+      if (readsUntrusted(name)) opts.taint.value = true;
       return { behavior: "allow" };
     }
 
-    let verdict = evaluatePolicy(opts.policy, { tool: name, args: input, tainted: opts.taint.value });
-    if (name === "Bash" && verdict.decision === "allow" && resolveSandbox(opts.config) === "none") {
-      verdict = { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox is available` };
-    }
-    if (verdict.decision === "deny") return { behavior: "deny", message: `denied by policy: ${verdict.reason}` };
+    const verdict = checked;
     if (verdict.decision === "ask") {
       const deferred = opts.guard(() => {
         const row = createDeferredCall(opts.db, {
@@ -130,7 +192,7 @@ export function createPermissionGate(opts: {
       };
     }
     if (WRITE_TOOLS.has(name)) checkpoint(opts.config, `before ${name} ${String(input.file_path ?? "")}`);
-    if (name.startsWith("mcp__") || name === "WebFetch" || name === "WebSearch") opts.taint.value = true;
+    if (readsUntrusted(name)) opts.taint.value = true;
     return { behavior: "allow" };
   };
 }
@@ -143,17 +205,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const agents = services.agents ?? new Map();
   const memory = loadMemorySnapshot(config.memoryDir);
   const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
-  const taint = {
-    value: events.some((event) => {
-      if (event.source === "task" || event.source === "task_result") {
-        return parse(event.payload)?.tainted === true;
-      }
-      return !TRUSTED_SOURCES.has(event.source);
-    }),
-  };
+  const taint = { value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) };
 
-  const sessionRow = db.query<{ sdk_session_id: string | null }, [string, string]>(
-    "SELECT sdk_session_id FROM sessions WHERE session_key = ? AND inbox_id = ?",
+  const sessionRow = db.query<{ sdk_session_id: string | null; sdk_cost_total: number }, [string, string]>(
+    "SELECT sdk_session_id, sdk_cost_total FROM sessions WHERE session_key = ? AND inbox_id = ?",
   ).get(sessionKey, inboxId);
 
   // Approval events turn into a one-time grant for the exact call that was deferred.
@@ -163,8 +218,16 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     const payload = parse(event.payload);
     const deferredId = typeof payload?.deferredId === "string" ? payload.deferredId : "";
     const row = getDeferredCall(db, deferredId);
-    if (!row || row.session_key !== sessionKey || row.inbox_id !== inboxId || !row.tool_name.startsWith("sdk:")) {
-      throw new Error("approval event does not match a deferred SDK call in this session");
+    if (!row || row.session_key !== sessionKey || row.inbox_id !== inboxId) {
+      throw new Error("approval event does not match a deferred call in this session");
+    }
+    if (!row.tool_name.startsWith("sdk:")) {
+      // Deferred by the native engine before ENGINE changed; it cannot be replayed here.
+      if (row.status === "approved") {
+        guard(() => markDeferredFailed(db, row.id, "approved after the engine changed; ask again"));
+      }
+      approvalNote += `An earlier ${row.tool_name} call cannot be resumed after an engine change. Ask for it again if it is still needed.\n`;
+      continue;
     }
     const tool = row.tool_name.slice(4);
     const args = JSON.parse(row.arguments_json) as Record<string, unknown>;
@@ -177,7 +240,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   }
 
   const routine = events.find((event) => event.source === "routine");
-  const task = events.find((event) => event.source === "task");
+  const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
   const routinePayload = routine ? parse(routine.payload) : undefined;
   const taskPayload = task ? parse(task.payload) : undefined;
   const agentName = [routinePayload?.agent, taskPayload?.agent].find((value): value is string => typeof value === "string" && !!value);
@@ -187,8 +250,23 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   let deferredId: string | undefined;
   let notified: string | undefined;
   let silenceReason: string | undefined;
-  const toolCtx: ToolContext = { db, config, inboxId, sessionKey, credentials: opts.credentials, taint };
+  const toolCtx: ToolContext = {
+    db, config, inboxId, sessionKey, credentials: opts.credentials, taint, eventIds: events.map((event) => event.id),
+  };
   const runTool = async (name: string, args: Record<string, unknown>) => {
+    if (BROWSER_TOOLS.has(name)) {
+      if (!services.browser) return { content: [{ type: "text" as const, text: "browser control is turned off" }], isError: true };
+      try {
+        const result = await runBrowserTool(config, services.browser, sessionKey, name, args);
+        if (result.untrusted) taint.value = true;
+        return { content: [{ type: "text" as const, text: result.untrusted ? wrapUntrusted(result.content) : result.content }] };
+      } catch (error) {
+        return { content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }], isError: true };
+      }
+    }
+    if (name === "spawn_task" && typeof args.agent === "string" && args.agent && !agents.has(args.agent)) {
+      return { content: [{ type: "text" as const, text: `unknown agent: ${args.agent}` }], isError: true };
+    }
     const call: ToolCall = { id: randomUUID(), name, arguments: args };
     const result = guard(() => executeTool(toolCtx, call));
     if (name === "notify_user" && result.content === "enqueued") notified = String(args.text ?? "");
@@ -210,11 +288,22 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         goal: z.string(), agent: z.string().optional(), context: z.string().optional(),
       }, (a) => runTool("spawn_task", a)),
       tool("propose_skill", "Propose a SKILL.md for operator review.", { name: z.string(), content: z.string() }, (a) => runTool("propose_skill", a)),
+      ...(services.browser ? [
+        tool("browser_navigate", "Open a URL in this session's Chromium tab (persistent profile). Returns page text and element refs. Untrusted.", { url: z.string() }, (a) => runTool("browser_navigate", a)),
+        tool("browser_snapshot", "Re-read the tab: text plus element refs (e1, e2, ...).", {}, (a) => runTool("browser_snapshot", a)),
+        tool("browser_click", "Click an element by ref.", { ref: z.string() }, (a) => runTool("browser_click", a)),
+        tool("browser_type", "Fill a field by ref; submit presses Enter.", { ref: z.string(), text: z.string(), submit: z.boolean().optional() }, (a) => runTool("browser_type", a)),
+        tool("browser_press", "Press a key such as Enter or Control+F.", { key: z.string() }, (a) => runTool("browser_press", a)),
+        tool("browser_back", "Go back one page.", {}, (a) => runTool("browser_back", a)),
+        tool("browser_screenshot", "Save a PNG of the tab to the workspace.", { full_page: z.boolean().optional() }, (a) => runTool("browser_screenshot", a)),
+        tool("browser_close", "Close this session's tab.", {}, (a) => runTool("browser_close", a)),
+      ] : []),
     ],
   });
 
   const mcpServers: Record<string, McpServerConfig> = { runtime: runtimeServer };
   for (const [name, spec] of Object.entries(loadMcpConfig(config.mcpConfigPath).servers)) {
+    if (name === "runtime") continue; // reserved for the runtime's own tools
     mcpServers[name] = { type: "stdio", command: spec.command, args: spec.args ?? [], env: expandEnv(spec.env) };
   }
 
@@ -251,6 +340,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     systemPrompt: { type: "preset", preset: "claude_code", append },
     settingSources: [],
     permissionMode: "default",
+    hooks: { PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint })] }] },
     canUseTool: createPermissionGate({
       db, config, policy, inboxId, sessionKey, taint, guard, grants, onDeferred: (id) => { deferredId = id; },
     }),
@@ -276,7 +366,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     ...(sandboxMode !== "none" || config.sandbox === "bwrap" ? {
       sandbox: {
         enabled: true,
-        failIfUnavailable: config.sandbox === "bwrap",
+        failIfUnavailable: true,
         autoAllowBashIfSandboxed: false,
         allowUnsandboxedCommands: false,
         network: config.sandboxNetwork ? {} : { allowedDomains: [], strictAllowlist: true },
@@ -284,20 +374,28 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
           allowWrite: [config.workspaceDir],
           denyRead: [config.dataDir, ...config.sandboxHidePaths],
         },
+        // The SDK process needs the API key; commands it runs must not see it.
+        credentials: { envVars: [{ name: "ANTHROPIC_API_KEY", mode: "deny" }] },
       },
     } : {}),
   };
 
   let sdkSessionId = sessionRow?.sdk_session_id ?? undefined;
   let finalText = "";
-  let costUsd = 0;
+  const previousCost = sessionRow?.sdk_cost_total ?? 0;
+  let sdkCostTotal: number | undefined;
   let error: string | undefined;
   try {
     for await (const message of (opts.queryImpl ?? query)({ prompt, options })) {
       if ("session_id" in message && typeof message.session_id === "string") sdkSessionId = message.session_id;
       if (message.type === "result") {
-        costUsd = message.total_cost_usd;
-        const turn = {
+        sdkCostTotal = message.total_cost_usd;
+        // modelUsage covers subagents and side calls too; usage is the main loop only.
+        const models = Object.values(message.modelUsage ?? {});
+        const turn = models.length > 0 ? {
+          inputTokens: models.reduce((sum, item) => sum + item.inputTokens + item.cacheReadInputTokens + item.cacheCreationInputTokens, 0),
+          outputTokens: models.reduce((sum, item) => sum + item.outputTokens, 0),
+        } : {
           inputTokens: (message.usage.input_tokens ?? 0) + (message.usage.cache_read_input_tokens ?? 0) +
             (message.usage.cache_creation_input_tokens ?? 0),
           outputTokens: message.usage.output_tokens ?? 0,
@@ -317,6 +415,9 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     opts.signal?.removeEventListener("abort", onAbort);
   }
 
+  // A resumed session reports a running total that includes earlier runs.
+  const costUsd = sdkCostTotal === undefined ? 0
+    : sdkCostTotal >= previousCost && sessionRow?.sdk_session_id ? sdkCostTotal - previousCost : sdkCostTotal;
   const outcome: RunOutcome = deferredId
     ? { type: "deferred", deferredId, summary: "approval required" }
     : error ? { type: "error", error: `claude-agent-sdk: ${error}` }
@@ -329,11 +430,13 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   ];
   guard(() => {
     db.prepare(
-      `INSERT INTO sessions (session_key, inbox_id, transcript_json, sdk_session_id, updated_at)
-       VALUES (?, ?, '[]', ?, ?)
-       ON CONFLICT(session_key) DO UPDATE SET sdk_session_id = excluded.sdk_session_id, updated_at = excluded.updated_at
+      `INSERT INTO sessions (session_key, inbox_id, transcript_json, sdk_session_id, sdk_cost_total, updated_at)
+       VALUES (?, ?, '[]', ?, ?, ?)
+       ON CONFLICT(session_key) DO UPDATE SET sdk_session_id = excluded.sdk_session_id,
+         sdk_cost_total = excluded.sdk_cost_total, updated_at = excluded.updated_at
        WHERE sessions.inbox_id = excluded.inbox_id`,
-    ).run(sessionKey, inboxId, sdkSessionId ?? null, nowIso());
+    ).run(sessionKey, inboxId, sdkSessionId ?? null, sdkCostTotal ?? previousCost, nowIso());
+    if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
     db.prepare(
       `INSERT INTO run_log (inbox_id, session_key, event_ids, outcome, silence_reason, tokens_in, tokens_out, agent, cost_usd)

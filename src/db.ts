@@ -152,7 +152,24 @@ const MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   { table: "sessions", column: "sdk_session_id", ddl: "ALTER TABLE sessions ADD COLUMN sdk_session_id TEXT" },
   { table: "run_log", column: "agent", ddl: "ALTER TABLE run_log ADD COLUMN agent TEXT" },
   { table: "run_log", column: "cost_usd", ddl: "ALTER TABLE run_log ADD COLUMN cost_usd REAL" },
+  { table: "sessions", column: "tainted", ddl: "ALTER TABLE sessions ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0" },
+  { table: "sessions", column: "sdk_cost_total", ddl: "ALTER TABLE sessions ADD COLUMN sdk_cost_total REAL NOT NULL DEFAULT 0" },
 ];
+
+/** True once a session has read untrusted content; it stays set for the life of the session. */
+export function isSessionTainted(db: Db, inboxId: string, sessionKey: string): boolean {
+  return db.query<{ tainted: number }, [string, string]>(
+    "SELECT tainted FROM sessions WHERE session_key = ? AND inbox_id = ?",
+  ).get(sessionKey, inboxId)?.tainted === 1;
+}
+
+export function markSessionTainted(db: Db, inboxId: string, sessionKey: string): void {
+  db.prepare(
+    `INSERT INTO sessions (session_key, inbox_id, transcript_json, tainted, updated_at)
+     VALUES (?, ?, '[]', 1, ?)
+     ON CONFLICT(session_key) DO UPDATE SET tainted = 1 WHERE sessions.inbox_id = excluded.inbox_id`,
+  ).run(sessionKey, inboxId, new Date().toISOString());
+}
 
 const SEARCH_SCHEMA = `
 CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(
@@ -172,7 +189,7 @@ export function openDb(dbPath: string): Db {
   }
   db.exec(SEARCH_SCHEMA);
   db.prepare(
-    `INSERT INTO schema_meta (key, value) VALUES ('version', '4')
+    `INSERT INTO schema_meta (key, value) VALUES ('version', '5')
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   ).run();
   db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")

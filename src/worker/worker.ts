@@ -7,8 +7,7 @@ import {
   addTokensToday,
 } from "../budgets.js";
 import {
-  claimPendingBatch,
-  groupBySessionKey,
+  claimSessionBatch,
   markEventsDone,
   markEventsFailed,
   reclaimStaleRunning,
@@ -17,7 +16,6 @@ import {
 import { isStopped } from "../stop.js";
 import type { Brain } from "../agent/types.js";
 import { runAgent, type RunServices } from "../agent/loop.js";
-import { mapWithConcurrency } from "../agent/dispatch.js";
 import {
   acquireLease,
   assertFence,
@@ -91,6 +89,12 @@ export async function runWorker(opts: WorkerOptions): Promise<{ batches: number 
   return { batches };
 }
 
+/**
+ * Run sessions through a pool of WORKER_CONCURRENCY slots. Each slot claims the
+ * ready events of one session no other slot holds, so a slow session never
+ * holds up the rest, and events within a session stay in order. Returns once
+ * nothing is claimable and every slot is idle.
+ */
 async function processOnce(
   opts: WorkerOptions & { signal: AbortSignal },
   inboxId: string,
@@ -103,22 +107,40 @@ async function processOnce(
   );
   if (!canRun() || !withinBudget()) return false;
 
-  const pending = fenced(() => claimPendingBatch(db, inboxId));
-  if (pending.length === 0) return false;
-  const unprocessed = new Set(pending.map((event) => event.id));
   const stop = new AbortController();
   const runSignal = AbortSignal.any([signal, stop.signal]);
   const watchStop = setInterval(() => {
     if (isStopped(config)) stop.abort(new Error("runtime stopped"));
   }, 100);
+  const busy = new Set<string>();
+  const services = opts.services?.();
+  let did = false;
 
-  try {
-    const services = opts.services?.();
-    // Different sessions run in parallel; events within one session stay in order.
-    await mapWithConcurrency([...groupBySessionKey(pending)], config.workerConcurrency, async ([sessionKey, events]) => {
+  const slot = async (): Promise<void> => {
+    while (canRun() && withinBudget()) {
+      const claim = fenced(() => claimSessionBatch(db, inboxId, busy));
+      if (!claim) return;
+      did = true;
+      busy.add(claim.sessionKey);
+      try {
+        await runSession(claim.sessionKey, claim.events);
+      } catch (error) {
+        // A lost lease or a stop ends the whole pass; any other failure stays with its session.
+        if (runSignal.aborted || (error instanceof Error && /lease/.test(error.message))) throw error;
+        console.error(`[worker] session ${claim.sessionKey}:`, error instanceof Error ? error.message : error);
+      } finally {
+        busy.delete(claim.sessionKey);
+      }
+    }
+  };
+
+  const runSession = async (sessionKey: string, events: InboxEvent[]): Promise<void> => {
+    const unprocessed = new Set(events.map((event) => event.id));
+    try {
       for (const batch of splitControlEvents(events)) {
         if (!canRun() || !withinBudget()) return;
         const ids = batch.map((event) => event.id);
+        let failed = false;
         const guard = <T>(work: () => T) => fenced(() => {
           runSignal.throwIfAborted();
           if (isStopped(config)) {
@@ -134,32 +156,44 @@ async function processOnce(
             inboxId, sessionKey, events: batch, signal: runSignal, guard,
             ...(services ? { services } : {}),
             onCommit: (outcome) => {
-              if (outcome.type === "error") markEventsFailed(db, ids, outcome.error);
-              else markEventsDone(db, ids);
+              if (outcome.type === "error") {
+                failed = true;
+                markEventsFailed(db, ids, outcome.error);
+              } else {
+                markEventsDone(db, ids);
+              }
             },
             onUsage: (usage) => fenced(() =>
               addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens)),
           });
         } catch (error) {
           if (runSignal.aborted) return;
+          failed = true;
           fenced(() => markEventsFailed(
             db, ids, error instanceof Error ? error.message : String(error),
           ));
         }
         for (const id of ids) unprocessed.delete(id);
+        // Later events wait for the failed one's retry, so they never run out of order.
+        if (failed) return;
       }
-    });
-    return true;
+    } finally {
+      if (unprocessed.size > 0) {
+        fenced(() => {
+          const reset = db.prepare(
+            "UPDATE events SET status = 'pending', attempts = attempts - 1 WHERE id = ? AND status = 'running'",
+          );
+          for (const id of unprocessed) reset.run(id);
+        });
+      }
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: config.workerConcurrency }, slot));
+    return did;
   } finally {
     clearInterval(watchStop);
-    if (unprocessed.size > 0) {
-      fenced(() => {
-        const reset = db.prepare(
-          "UPDATE events SET status = 'pending', attempts = attempts - 1 WHERE id = ? AND status = 'running'",
-        );
-        for (const id of unprocessed) reset.run(id);
-      });
-    }
   }
 }
 
