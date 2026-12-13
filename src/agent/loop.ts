@@ -23,6 +23,7 @@ import type {
 import { asRecord, isRecord, parseJson, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../util/json.js";
 import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
+import { StallDetector } from "./stall.js";
 import {
   agentToolDefs, dispatchTool, type DispatchContext,
 } from "./dispatch.js";
@@ -308,6 +309,8 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
   let deferredId: string | undefined;
   let deferredSummary: string | undefined;
   let turns = 0;
+  let stalled: string | undefined;
+  const stall = new StallDetector(config.stallRepeatLimit);
 
   while (turns < config.maxTurnsPerRun) {
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
@@ -370,10 +373,12 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
       opts.liveRun?.toolStart(call);
       const result = await dispatchTool(toolCtx, call);
       opts.liveRun?.toolEnd(call, result);
+      const verdict = stall.record(call, result.content);
+      if (verdict.kind === "stop") stalled = verdict.reason;
       transcript.push({
         role: "tool",
         toolCallId: result.toolCallId,
-        content: result.content,
+        content: verdict.kind === "warn" ? `${result.content}\n\n${verdict.note}` : result.content,
       });
 
       if (call.name === "record_silence" && result.ok) {
@@ -389,6 +394,22 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
 
     if (deferredId || silenceReason || notified) break;
+    if (stalled) {
+      finalText = `Stopped: this run was going in circles (${stalled}).`;
+      opts.liveRun?.text(finalText);
+      if (taskPayload) {
+        silenceReason = stalled;
+      } else {
+        const result = guard(() => executeTool(toolCtx, {
+          id: `stall-${turns}`,
+          name: "notify_user",
+          arguments: { text: finalText ?? stalled },
+        }));
+        if (result.content === "enqueued") notified = finalText;
+        else silenceReason = stalled;
+      }
+      break;
+    }
   }
 
   if (deferredId) {

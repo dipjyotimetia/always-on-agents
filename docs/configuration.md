@@ -95,6 +95,8 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `WORKER_CONCURRENCY` | `3` | Sessions processed at once (1 to 64). |
 | `SUBAGENT_CONCURRENCY` | `5` | Subagents run in parallel by `delegate` (1 to 64). |
 | `SUBAGENT_MAX_DEPTH` | `1` | How deep subagents may nest. The default stops subagents from spawning their own. |
+| `VERIFY_REPAIR_ROUNDS` | `2` | Extra attempts a subagent gets when its agent's `verify` check fails (0 to 10). |
+| `STALL_REPEAT_LIMIT` | `3` | Identical tool calls with identical results before a run is warned; it is stopped two repeats later. `0` turns this off. Native engine only. |
 | `SCHEDULER_INTERVAL_MS` | `5000` | How often due timers are checked. |
 | `DISPATCHER_INTERVAL_MS` | `2000` | How often the outbox is drained. |
 | `WORKER_IDLE_MS` | `1500` | Worker sleep when idle (an ingest wakes it early). |
@@ -263,14 +265,16 @@ Custom agents are Markdown files in `DATA_DIR/agents/<name>.md`. See [`examples/
 ---
 name: researcher
 description: Reads web pages and local files to answer a focused question, with sources.
-tools: web_fetch, read_file, list_dir, search_files, search_sessions
+tools: web_fetch, read_file, outline_file, list_dir, search_files, search_sessions
 model: claude-haiku-5-5
 max_turns: 20
 ---
 You are a careful researcher. ...
 ```
 
-The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a comma-separated list of tool names or globs; omit it for the full tool set. `model` and `max_turns` are optional. The body is the agent's prompt. `always-on agents` lists what was loaded.
+The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a comma-separated list of tool names or globs; omit it for the full tool set. `model`, `max_turns` and `verify` are optional. The body is the agent's prompt. `always-on agents` lists what was loaded.
+
+`verify` is a shell command, such as `bun run check` or `pytest -q`, that decides whether a delegated subagent's work is done. See [Verified completion](tools-and-agents.md#verified-completion).
 
 ## skills/
 

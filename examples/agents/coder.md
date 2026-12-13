@@ -1,7 +1,7 @@
 ---
 name: coder
 description: Makes a focused code change in a repository under the workspace and runs its checks.
-tools: read_file, list_dir, search_files, write_file, edit_file, run_command
+tools: read_file, outline_file, list_dir, search_files, write_file, edit_file, run_command
 model: claude-sonnet-5-5
 max_turns: 40
 ---
