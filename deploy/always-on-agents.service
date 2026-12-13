@@ -12,6 +12,12 @@ User=aoa
 Group=aoa
 WorkingDirectory=/opt/always-on-agents
 EnvironmentFile=/etc/always-on-agents/env
+# 1Password service account token, readable only by this service under
+# $CREDENTIALS_DIRECTORY. Create it with:
+#   sudo install -m 600 -o root /dev/stdin /etc/always-on-agents/op-token   (paste, then Ctrl-D)
+# or encrypt it: systemd-creds encrypt --name=op_service_account_token - /etc/always-on-agents/op-token.cred
+# and use LoadCredentialEncrypted= instead.
+#LoadCredential=op_service_account_token:/etc/always-on-agents/op-token
 ExecStart=/usr/local/bin/bun dist/cli.js serve
 Restart=on-failure
 RestartSec=5

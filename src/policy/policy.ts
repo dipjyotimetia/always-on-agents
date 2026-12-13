@@ -78,7 +78,11 @@ export const DEFAULT_POLICY: Policy = {
     record_silence: "allow",
     mark_progress_complete: "allow",
     request_approval: "allow",
-    proxied_request: "ask",
+    // Secret tools: DATA_DIR/secrets.json decides whether a use waits for approval.
+    // A policy rule here can still raise a use to ask or deny it.
+    proxied_request: "allow",
+    run_with_secret: "allow",
+    list_secrets: "allow",
     search_sessions: "allow",
     read_skill: "allow",
     propose_skill: "allow",
@@ -183,7 +187,7 @@ function specificity(pattern: string): number {
 }
 
 function commandOf(input: PolicyInput): string | undefined {
-  if (input.tool !== "run_command" && input.tool !== "Bash") return undefined;
+  if (input.tool !== "run_command" && input.tool !== "Bash" && input.tool !== "run_with_secret") return undefined;
   return typeof input.args.command === "string" ? input.args.command : "";
 }
 

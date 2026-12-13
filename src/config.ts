@@ -65,7 +65,7 @@ function envNumber(name: string, fallback: number): number {
 
 function defaultHiddenPaths(): string[] {
   const home = homedir();
-  return [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".config/gcloud", ".config/gh", ".password-store"]
+  return [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".config/gcloud", ".config/gh", ".config/op", ".op", ".password-store"]
     .map((item) => path.join(home, item));
 }
 
@@ -153,6 +153,10 @@ export type Config = {
   webFetchMaxBytes: number;
   webFetchAllowPrivate: boolean;
   policyPath: string;
+  /** Operator catalog of secrets the agent may use (DATA_DIR/secrets.json). */
+  secretsPath: string;
+  /** How long a fetched secret value is kept in memory before 1Password is asked again. */
+  secretsCacheSeconds: number;
   agentsDir: string;
   skillsDir: string;
   skillsPendingDir: string;
@@ -275,6 +279,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     webFetchMaxBytes: overrides.webFetchMaxBytes ?? envInt("WEB_FETCH_MAX_BYTES", 400_000),
     webFetchAllowPrivate: overrides.webFetchAllowPrivate ?? envBool("WEB_FETCH_ALLOW_PRIVATE", false),
     policyPath: path.join(dataDir, "policy.json"),
+    secretsPath: path.join(dataDir, "secrets.json"),
+    secretsCacheSeconds: overrides.secretsCacheSeconds ?? envInt("SECRETS_CACHE_SECONDS", 300),
     agentsDir: path.join(dataDir, "agents"),
     skillsDir: path.join(dataDir, "skills"),
     skillsPendingDir: path.join(dataDir, "skills-pending"),

@@ -24,6 +24,9 @@ import { resolveSandbox } from "./tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import { LiveBus } from "./ops/live.js";
 import { createTailscaleClient, type TailscaleClient } from "./tailscale/client.js";
+import { SecretBroker } from "./secrets/broker.js";
+import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "./secrets/catalog.js";
+import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "./secrets/onepassword.js";
 
 export type Runtime = {
   config: Config;
@@ -36,6 +39,8 @@ export type Runtime = {
   live: LiveBus;
   /** tailscaled LocalAPI client, when Tailscale access is configured. */
   tailscale: TailscaleClient | undefined;
+  /** Secrets from DATA_DIR/secrets.json, used for the agent without showing it the values. */
+  secrets: SecretBroker;
   services(): RunServices;
   startHttp(): Server;
   runOnce(): Promise<void>;
@@ -51,6 +56,8 @@ export function createRuntime(opts: {
   deliver?: DeliverFn;
   adapters?: ChatAdapter[];
   tailscale?: TailscaleClient;
+  /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
+  resolveSecret?: SecretResolver;
 } = {}): Runtime {
   const config = loadConfig(opts.config ?? {});
   ensureMemoryLayout(config.memoryDir);
@@ -58,6 +65,13 @@ export function createRuntime(opts: {
   const db = openDb(config.dbPath);
   const credentials = opts.credentials ?? createCredentialStore();
   const wake = new WakeBus();
+  // Taken before anything starts a child process, so none can inherit the token.
+  const opToken = takeServiceAccountToken();
+  const resolveOp = opts.resolveSecret ?? (opToken ? createOnePasswordResolver(opToken) : undefined);
+  const secrets = new SecretBroker({
+    ...(resolveOp ? { resolveOp } : {}),
+    cacheMs: config.secretsCacheSeconds * 1000,
+  });
   const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
   const deliver = opts.deliver ?? routeDelivery({
@@ -78,12 +92,23 @@ export function createRuntime(opts: {
     onEvent: () => wake.signal(),
     live,
     serveListener,
+    secrets,
     ...(tailscale ? { tailscale } : {}),
   });
   // Policy and agent files are re-read per batch, so edits apply without a restart.
   // A broken edit keeps the last good copy instead of stopping every run.
   let lastPolicy = DEFAULT_POLICY;
   let lastAgents = new Map<string, AgentDefinition>();
+  let lastSecrets: SecretCatalog = new Map();
+  const loadSecrets = (): SecretCatalog => {
+    lastSecrets = reload("secrets.json", () => {
+      const catalog = loadSecretCatalog(config.secretsPath);
+      for (const spec of legacyEnvSpecs()) if (!catalog.has(spec.name)) catalog.set(spec.name, spec);
+      return catalog;
+    }, lastSecrets);
+    secrets.setCatalog(lastSecrets);
+    return lastSecrets;
+  };
   const reload = <T>(label: string, load: () => T, fallback: T): T => {
     try {
       return load();
@@ -96,6 +121,7 @@ export function createRuntime(opts: {
   const services = (): RunServices => {
     lastPolicy = reload("policy.json", () => loadPolicy(config.policyPath), lastPolicy);
     lastAgents = reload("agents", () => loadAgents(config.agentsDir), lastAgents);
+    loadSecrets();
     return {
       policy: lastPolicy,
       agents: lastAgents,
@@ -103,6 +129,7 @@ export function createRuntime(opts: {
       ...(mcp ? { mcp } : {}),
       ...(browser ? { browser } : {}),
       live,
+      secrets,
     };
   };
   const runner = config.engine === "claude-agent-sdk" ? runSdkAgent : undefined;
@@ -118,6 +145,7 @@ export function createRuntime(opts: {
     adapters,
     live,
     tailscale,
+    secrets,
     services,
     startHttp() {
       return ingress();
@@ -182,6 +210,16 @@ export function createRuntime(opts: {
           type: "runtime.warning",
           message: "bubblewrap not found: run_command and Bash always require approval. Install bubblewrap to sandbox commands.",
         }));
+      }
+
+      // Fetch every secret once so output redaction knows the values from the start.
+      if (loadSecrets().size > 0) {
+        void secrets.warm().then((errors) => {
+          console.log(JSON.stringify({
+            type: "secrets.ready", count: secrets.size, onePassword: secrets.onePassword,
+            ...(errors.length ? { unavailable: errors.map((error) => error.slice(0, 200)) } : {}),
+          }));
+        });
       }
 
       const shutdown = new AbortController();

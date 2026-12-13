@@ -12,6 +12,9 @@ import type { Config } from "../config.js";
 import type { McpManager } from "../mcp/client.js";
 import { executeSystemTool, SYSTEM_TOOLS } from "../agent/dispatch.js";
 import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
+import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
+import { performSecretUse } from "../secrets/use.js";
+import { isSessionTainted } from "../db.js";
 
 /**
  * Execute an approved deferred call using the *stored* arguments only.
@@ -28,6 +31,7 @@ export async function executeApprovedCall(opts: {
   config?: Config;
   mcp?: McpManager;
   browser?: BrowserManager;
+  secrets?: SecretBroker;
 }): Promise<{ ok: boolean; result: unknown }> {
   const row = getDeferredCall(opts.db, opts.deferredId);
   if (!row || row.inbox_id !== opts.inboxId || row.session_key !== opts.sessionKey) throw new Error(`unknown deferred call: ${opts.deferredId}`);
@@ -47,6 +51,15 @@ export async function executeApprovedCall(opts: {
     .update(`${row.id}:${row.tool_name}:${row.arguments_json}`)
     .digest("hex")
     .slice(0, 24);
+
+  const secrets = opts.secrets;
+  const brokered = secrets && (row.tool_name === "run_with_secret" ||
+    (row.tool_name === "proxied_request" && secrets.spec(String(args.credential ?? "api"))));
+  if (brokered) return await executeSecretUse({ ...opts, secrets, row, args, idemKey });
+  if (row.tool_name === "run_with_secret") {
+    opts.guard(() => markDeferredFailed(opts.db, row.id, "no secrets are configured"));
+    return { ok: false, result: { error: "no secrets are configured" } };
+  }
 
   try {
     let result: unknown;
@@ -113,11 +126,66 @@ export async function executeApprovedCall(opts: {
         break;
       }
     }
+    if (secrets) result = secrets.redactValue(result);
     opts.guard(() => markDeferredExecuted(opts.db, row.id, result));
     return { ok: true, result };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    const message = secrets ? secrets.redact(raw) : raw;
     opts.guard(() => markDeferredFailed(opts.db, row.id, message));
     return { ok: false, result: { error: message } };
+  }
+}
+
+/**
+ * Run an approved secret use. The catalog is checked again, since it may have changed
+ * since the request, and the session must still be free of untrusted content.
+ */
+async function executeSecretUse(opts: {
+  db: Db;
+  signal: AbortSignal;
+  guard: <T>(work: () => T) => T;
+  config?: Config;
+  secrets: SecretBroker;
+  row: NonNullable<ReturnType<typeof getDeferredCall>>;
+  args: Record<string, unknown>;
+  idemKey: string;
+}): Promise<{ ok: boolean; result: unknown }> {
+  const { db, row, secrets } = opts;
+  const use = parseSecretUse(row.tool_name, opts.args);
+  const audit = (outcome: "used" | "failed" | "denied", detail?: string) => {
+    if (typeof use === "string") return;
+    opts.guard(() => recordSecretAccess(db, {
+      secret: use.secret, inboxId: row.inbox_id, sessionKey: row.session_key, tool: row.tool_name,
+      target: describeUse(use), outcome, deferredId: row.id, ...(detail ? { detail } : {}),
+    }));
+  };
+  const failWith = (message: string, outcome: "failed" | "denied" = "failed") => {
+    audit(outcome, message);
+    opts.guard(() => markDeferredFailed(db, row.id, message));
+    return { ok: false, result: { error: message } };
+  };
+  if (typeof use === "string") return failWith(use);
+  if (!opts.config) return failWith("runtime config unavailable for approved tool");
+  if (isSessionTainted(db, row.inbox_id, row.session_key)) {
+    return failWith("secrets are off for this session because it has read untrusted content", "denied");
+  }
+  const problem = secrets.check(use);
+  if (problem) return failWith(problem, "denied");
+  // Side effects run at most once: a crash mid-call needs a fresh decision.
+  const claim = opts.guard(() => db.prepare(
+    "INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)",
+  ).run(row.id).changes);
+  if (!claim) return failWith("previous attempt outcome unknown; check the service or workspace before approving again");
+  try {
+    const out = await performSecretUse({
+      config: opts.config, broker: secrets, use, signal: opts.signal, idempotencyKey: opts.idemKey,
+    });
+    const result = { tool: row.tool_name, secret: use.secret, output: out.content.slice(0, 20_000), untrusted: out.untrusted };
+    audit("used", out.status !== undefined ? `HTTP ${out.status}` : undefined);
+    opts.guard(() => markDeferredExecuted(db, row.id, result));
+    return { ok: true, result };
+  } catch (err) {
+    return failWith(secrets.redact(err instanceof Error ? err.message : String(err)));
   }
 }

@@ -14,6 +14,9 @@ export {
   createCredentialStore,
   type CredentialStore,
 } from "./permissions/proxy.js";
+export { SecretBroker, type SecretUse } from "./secrets/broker.js";
+export { loadSecretCatalog, type SecretSpec } from "./secrets/catalog.js";
+export { createOnePasswordResolver, type SecretResolver } from "./secrets/onepassword.js";
 export { createMockBrain } from "./agent/mock-brain.js";
 export { createAnthropicBrain } from "./agent/anthropic-brain.js";
 export { createOpenAiBrain } from "./agent/openai-brain.js";

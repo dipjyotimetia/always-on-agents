@@ -10,6 +10,7 @@ import { verifyProgressFile } from "../memory/verify.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { classifyRisk, createDeferredCall } from "../permissions/defer.js";
 import type { CredentialStore } from "../permissions/proxy.js";
+import type { SecretBroker } from "../secrets/broker.js";
 import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
 import { proposeSkill, readSkill } from "../skills/store.js";
@@ -23,6 +24,8 @@ export type ToolContext = {
   inboxId: string;
   sessionKey: string;
   credentials: CredentialStore;
+  /** Secrets from DATA_DIR/secrets.json (1Password or env); values never reach the model. */
+  secrets?: SecretBroker;
   /** Shared by a run and its subagents; set once untrusted content enters the context. */
   taint?: { value: boolean };
   /** Ids of the events this run handles; keeps spawn_task ids stable across retries. */
@@ -148,7 +151,7 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: "proxied_request",
     description:
-      "Request an outbound HTTPS call via credential proxy (always deferred for approval).",
+      "Make an HTTPS call with a named secret that the runtime adds as a header; you never see the value. Use list_secrets for names and allowed URLs. Usually waits for operator approval; secrets are refused once this session has read untrusted content.",
     inputSchema: objectSchema(
       {
         url: {
@@ -158,11 +161,31 @@ export const TOOL_DEFS: ToolDef[] = [
         method: { type: "string", description: "HTTP method. Defaults to POST." },
         credential: {
           type: "string",
-          description: "Named credential the proxy injects. Defaults to api.",
+          description: "Secret name from list_secrets. Defaults to api.",
         },
         body: { type: "string", description: "Optional request body." },
       },
       ["url"],
+    ),
+  },
+  {
+    name: "list_secrets",
+    description:
+      "List the secrets you may use (names, descriptions, allowed URLs and command patterns). Values are never shown.",
+    inputSchema: objectSchema({}),
+  },
+  {
+    name: "run_with_secret",
+    description:
+      "Run one shell command in the sandbox with a named secret in an environment variable (for example GH_TOKEN for gh). The command must match the secret's pattern from list_secrets. Output is redacted. Usually waits for operator approval; secrets are refused once this session has read untrusted content.",
+    inputSchema: objectSchema(
+      {
+        secret: { type: "string", description: "Secret name from list_secrets." },
+        command: { type: "string", description: "The whole command; it must match the secret's pattern." },
+        cwd: { type: "string", description: "Working directory inside the workspace." },
+        reason: { type: "string", description: "Why the secret is needed, shown to the operator." },
+      },
+      ["secret", "command", "reason"],
     ),
   },
   {
@@ -473,6 +496,16 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
         { provenance: "verified" },
       );
       return ok(call.id, `verified complete: ${rel}`);
+    }
+    case "list_secrets": {
+      const secrets = ctx.secrets?.describe() ?? [];
+      if (secrets.length === 0) return ok(call.id, "No secrets are configured.");
+      return ok(call.id, JSON.stringify({
+        secrets,
+        note: ctx.taint?.value
+          ? "This session has read untrusted content, so secrets cannot be used in it."
+          : "Use them with proxied_request (http) or run_with_secret (command).",
+      }, null, 1));
     }
     case "search_sessions": {
       const query = String(call.arguments.query ?? "").trim();

@@ -14,7 +14,9 @@ import { RwLock } from "../util/rwlock.js";
 import { formatCommandResult, resolveSandbox, runCommand } from "../tools/sandbox.js";
 import { webFetch } from "../tools/web.js";
 import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { describeUse, parseSecretUse, recordSecretAccess, type SecretUse } from "../secrets/broker.js";
+import { performSecretUse } from "../secrets/use.js";
 import { abortable } from "../abort.js";
 import { wrapUntrusted } from "./injection.js";
 import type { BrainResolver } from "./factory.js";
@@ -54,10 +56,14 @@ export const SYSTEM_TOOLS = new Set([
 /** These tools defer by design, so the policy layer does not wrap them again. */
 const POLICY_EXEMPT = new Set(["request_approval", "proxied_request"]);
 
+/** Tools that use a secret; the secret broker checks and runs them. */
+export const SECRET_TOOLS = new Set(["proxied_request", "run_with_secret"]);
+
 /** Tools a subagent never gets: it reports to its parent instead of acting on the user's behalf. */
 const PARENT_ONLY = new Set([
   "notify_user", "request_approval", "proxied_request", "set_followup", "record_silence",
   "mark_progress_complete", "write_memory", "spawn_task", "propose_skill",
+  "run_with_secret", "list_secrets",
 ]);
 
 /** Core tools every main run keeps, even when a custom agent narrows its tool list. */
@@ -79,7 +85,13 @@ export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "
   return verdict;
 }
 
+/** Run one tool call. Any secret value in the result is replaced before the model sees it. */
 export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
+  const result = await dispatchUnredacted(ctx, call);
+  return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
+}
+
+async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
   if (ctx.allowedTools && !ctx.allowedTools.has(call.name)) {
     return fail(call.id, `tool ${call.name} is not available to this agent`);
   }
@@ -87,6 +99,11 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
       !ctx.agents.has(call.arguments.agent)) {
     return fail(call.id, `unknown agent: ${call.arguments.agent}`);
   }
+  if (SECRET_TOOLS.has(call.name) && ctx.secrets &&
+      (call.name === "run_with_secret" || ctx.secrets.spec(String(call.arguments.credential ?? "api")))) {
+    return await dispatchSecretUse(ctx, call);
+  }
+  if (call.name === "run_with_secret") return fail(call.id, "no secrets are configured");
   if (!POLICY_EXEMPT.has(call.name)) {
     const verdict = policyVerdict(ctx, call);
     if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
@@ -127,6 +144,85 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
     if (ctx.signal.aborted) throw error;
     return fail(call.id, error instanceof Error ? error.message : String(error));
   }
+}
+
+/**
+ * Use a secret for the model without showing it the value. Refused outright in subagents
+ * and in sessions that have read untrusted content, whatever the policy says; otherwise
+ * the catalog must allow the exact URL or command, the policy must not deny it, and it
+ * waits for approval unless both the policy and the secret's entry allow it.
+ */
+async function dispatchSecretUse(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
+  const broker = ctx.secrets!;
+  const args = stripIdempotency(call.arguments);
+  const use = parseSecretUse(call.name, args);
+  if (typeof use === "string") return fail(call.id, use);
+  const audit = (outcome: "requested" | "denied" | "used" | "failed", detail?: string, deferredId?: string) =>
+    ctx.guard(() => recordSecretAccess(ctx.db, {
+      secret: use.secret, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, tool: call.name,
+      target: describeUse(use), outcome, ...(detail ? { detail } : {}), ...(deferredId ? { deferredId } : {}),
+    }));
+  const refuse = (why: string) => {
+    audit("denied", why);
+    return fail(call.id, why);
+  };
+  if (ctx.subagent) return refuse("subagents cannot use secrets; report the need to the parent agent");
+  if (ctx.taint.value) {
+    return refuse("secrets are off for this session because it has read untrusted content. Tell the operator what you need; they can start a fresh session.");
+  }
+  const problem = broker.check(use);
+  if (problem) return refuse(problem);
+  const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args: policyArgs(use) });
+  if (verdict.decision === "deny") return refuse(`denied by policy: ${verdict.reason}`);
+  const spec = broker.spec(use.secret)!;
+  if (verdict.decision === "ask" || spec.approval === "ask") {
+    const reason = String(call.arguments.reason ?? "").slice(0, 300);
+    return ctx.guard(() => {
+      const deferred = createDeferredCall(ctx.db, {
+        inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, toolName: call.name, args,
+      });
+      enqueueOutbox(ctx.db, {
+        inboxId: ctx.inboxId,
+        channel: "approval",
+        body: `Approval required to use secret "${spec.name}" (${deferred.id})${reason ? `: ${reason}` : ""}
+` +
+          `${describeUse(use).slice(0, 1500)}
+from ${spec.ref}`,
+        meta: { deferredId: deferred.id, toolName: call.name, arguments: args, sessionKey: ctx.sessionKey, secret: spec.name },
+        idempotencyKey: `approval:${deferred.id}`,
+      });
+      recordSecretAccess(ctx.db, {
+        secret: use.secret, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, tool: call.name,
+        target: describeUse(use), outcome: "requested", deferredId: deferred.id, ...(reason ? { detail: reason } : {}),
+      });
+      return {
+        toolCallId: call.id, ok: true, deferred: true, deferredId: deferred.id,
+        content: `deferred:${deferred.id} (waiting for operator approval; end this run)`,
+      };
+    });
+  }
+  try {
+    const out = await performSecretUse({
+      config: ctx.config, broker, use, signal: ctx.signal,
+      idempotencyKey: createHash("sha256").update(`${ctx.sessionKey}:${call.id}`).digest("hex").slice(0, 24),
+    });
+    audit("used", out.status !== undefined ? `HTTP ${out.status}` : undefined);
+    if (!out.untrusted) return { toolCallId: call.id, ok: true, content: out.content };
+    ctx.taint.value = true;
+    return { toolCallId: call.id, ok: true, content: wrapUntrusted(out.content) };
+  } catch (error) {
+    if (ctx.signal.aborted) throw error;
+    const message = broker.redact(error instanceof Error ? error.message : String(error));
+    audit("failed", message);
+    return fail(call.id, message);
+  }
+}
+
+/** The arguments policy rules see: command for command rules, url for host rules. */
+function policyArgs(use: SecretUse): Record<string, unknown> {
+  return use.kind === "http"
+    ? { secret: use.secret, url: use.url, method: use.method }
+    : { secret: use.secret, command: use.command };
 }
 
 /**
@@ -242,9 +338,10 @@ export function subagentToolDefs(
 
 /** The tools a main run with a custom agent may use. */
 export function agentToolDefs(
-  def: AgentDefinition | undefined, mcpTools: ToolDef[], opts: { browser?: boolean } = {},
+  def: AgentDefinition | undefined, mcpTools: ToolDef[], opts: { browser?: boolean; secrets?: boolean } = {},
 ): ToolDef[] {
-  const all = [...TOOL_DEFS, ...mcpTools].filter((tool) => opts.browser || !BROWSER_TOOLS.has(tool.name));
+  const all = [...TOOL_DEFS, ...mcpTools].filter((tool) => (opts.browser || !BROWSER_TOOLS.has(tool.name)) &&
+    (opts.secrets || (tool.name !== "list_secrets" && tool.name !== "run_with_secret")));
   if (!def?.tools) return all;
   return all.filter((tool) => CORE_TOOLS.has(tool.name) ||
     def.tools!.some((pattern) => globMatch(pattern, tool.name)));

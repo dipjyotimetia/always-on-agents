@@ -172,6 +172,7 @@ const VIEWS = [
   ['memory', 'Memory', '❖', 'What the agent remembers'],
   ['usage', 'Usage', '$', 'Tokens and estimated spend'],
   ['policy', 'Policy', '⛨', 'What tools may do without asking'],
+  ['secrets', 'Secrets', '⚿', 'Secrets the agent may use, and every use'],
   ['logs', 'Logs', '≡', 'Inbox events and outbound messages'],
 ];
 const state = {
@@ -678,6 +679,29 @@ const RENDER = {
       h('div', { class: 'grid cols-even' },
         panel('Defaults per tool', null, h('div', { class: 'body flush' }, table([{ label: 'Tool', cls: 'mono', key: 'tool' }, { label: 'Decision', render: r => badge(r.decision) }], defaults))),
         panel('Ask again in tainted sessions', null, h('div', { class: 'body chips' }, p.policy.escalateWhenTainted.map(t => tag(t, 'warn'))))));
+  },
+  async secrets() {
+    const s = await api('/api/secrets');
+    const uses = r => h('div', { class: 'chips' },
+      r.http ? tag((r.http.methods || []).join(',') + ' ' + r.http.urls.join(' '), 'info') : null,
+      r.command ? tag(r.command.env + ' for ' + r.command.pattern + (r.command.network ? ' (network)' : ''), 'info') : null);
+    const outcome = o => badge(o, o === 'used' ? 'ok' : o === 'requested' ? 'warn' : 'bad');
+    return h('div', { class: 'grid' },
+      panel('Source', null, h('div', { class: 'body' }, h('dl', { class: 'kv' },
+        h('dt', { text: 'Catalog' }), h('dd', { class: 'mono', text: s.path }),
+        h('dt', { text: '1Password' }), h('dd', { text: s.onePassword ? 'service account configured' : 'not configured (op:// secrets will fail)' })),
+        s.error ? h('pre', { text: s.error }) : null)),
+      panel('Catalog', h('span', { class: 'muted small', text: 'Values are never shown here or to the agent' }), h('div', { class: 'body flush' }, table([
+        { label: 'Name', cls: 'mono', key: 'name' }, { label: 'Reference', cls: 'mono wrap', key: 'ref' },
+        { label: 'Allowed use', render: uses }, { label: 'Approval', render: r => badge(r.approval, r.approval === 'ask' ? 'ok' : 'warn') },
+        { label: 'Description', render: r => r.description || '' },
+      ], s.catalog, 'No secrets. Add DATA_DIR/secrets.json.'))),
+      panel('Access log', null, h('div', { class: 'body flush' }, table([
+        { label: 'When', cls: 'nowrap', render: r => fmt.ago(r.at) }, { label: 'Secret', cls: 'mono', key: 'secret' },
+        { label: 'Outcome', render: r => outcome(r.outcome) }, { label: 'Target', cls: 'mono wrap', key: 'target' },
+        { label: 'Session', render: r => h('a', { href: '#/sessions/' + encodeURIComponent(r.sessionKey), text: r.sessionKey }) },
+        { label: 'Detail', cls: 'small wrap', render: r => r.detail || '' },
+      ], s.audit, 'No secret has been requested yet.'))));
   },
   async logs() {
     const q = state.eventFilter ? '?status=' + state.eventFilter : '';
