@@ -12,12 +12,14 @@ export type SilenceEvalRow = {
 /**
  * Export recent silence outcomes for offline labeling / attention tuning.
  */
+type OutcomeCountRow = { outcome: string; c: number };
+
 export function listSilences(
   db: Db,
   opts: { limit?: number; inboxId?: string } = {},
 ): SilenceEvalRow[] {
   return db
-    .prepare(
+    .prepare<SilenceEvalRow, [string | null, string | null, number]>(
       `SELECT id, session_key, silence_reason, created_at
        FROM run_log
        WHERE outcome = 'silence'
@@ -25,7 +27,7 @@ export function listSilences(
        ORDER BY id DESC
        LIMIT ?`,
     )
-    .all(opts.inboxId ?? null, opts.inboxId ?? null, opts.limit ?? 50) as SilenceEvalRow[];
+    .all(opts.inboxId ?? null, opts.inboxId ?? null, opts.limit ?? 50);
 }
 
 export function silenceStats(db: Db, inboxId = "default"): {
@@ -36,19 +38,19 @@ export function silenceStats(db: Db, inboxId = "default"): {
   silenceRate: number;
 } {
   const rows = db
-    .prepare(
+    .prepare<OutcomeCountRow, [string]>(
       `SELECT outcome, COUNT(*) AS c FROM run_log WHERE inbox_id = ? GROUP BY outcome`,
     )
-    .all(inboxId) as Array<{ outcome: string; c: number }>;
-  const counts: Record<string, number> = {};
-  for (const r of rows) counts[r.outcome] = Number(r.c);
-  const totalRuns = Object.values(counts).reduce((a, b) => a + b, 0);
-  const silences = counts.silence ?? 0;
+    .all(inboxId);
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.outcome, Number(r.c));
+  const totalRuns = [...counts.values()].reduce((a, b) => a + b, 0);
+  const silences = counts.get("silence") ?? 0;
   return {
     totalRuns,
     silences,
-    notifies: counts.notified ?? 0,
-    deferred: counts.deferred ?? 0,
+    notifies: counts.get("notified") ?? 0,
+    deferred: counts.get("deferred") ?? 0,
     silenceRate: totalRuns === 0 ? 0 : silences / totalRuns,
   };
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { parseJson } from "../../util/json.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 
 /**
@@ -27,9 +28,10 @@ export function createMockBrain(): Brain {
       const followupMatch = text.match(
         /check back in (\d+)\s*(seconds?|minutes?|hours?)/i,
       );
-      if (followupMatch) {
-        const n = Number(followupMatch[1]);
-        const unit = followupMatch[2]!.toLowerCase();
+      const [, count, rawUnit] = followupMatch ?? [];
+      if (followupMatch && rawUnit !== undefined) {
+        const n = Number(count);
+        const unit = rawUnit.toLowerCase();
         const seconds = unit.startsWith("hour")
           ? n * 3600
           : unit.startsWith("min")
@@ -105,9 +107,9 @@ function tool(name: ToolCall["name"], args: Record<string, unknown>): ToolCall {
 
 function summarize(text: string): string {
   try {
-    const parsed = JSON.parse(
+    const parsed = parseJson(
       text.replace(/^[\s\S]*<<<UNTRUSTED_EVENT_DATA>>>\n?/, "").replace(/\n?<<<END_UNTRUSTED_EVENT_DATA>>>[\s\S]*$/, ""),
-    ) as unknown;
+    );
     return JSON.stringify(parsed).slice(0, 200);
   } catch {
     return text.slice(0, 200);

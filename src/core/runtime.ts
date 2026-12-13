@@ -168,19 +168,21 @@ export function createRuntime(opts: {
           server.off("error", reject);
           resolve();
         };
-        if (config.socketPath) {
-          if (existsSync(config.socketPath)) unlinkSync(config.socketPath);
-          server.listen(config.socketPath, () => {
-            chmodSync(config.socketPath!, 0o600);
+        const socketPath = config.socketPath;
+        if (socketPath) {
+          if (existsSync(socketPath)) unlinkSync(socketPath);
+          server.listen(socketPath, () => {
+            chmodSync(socketPath, 0o600);
             done();
           });
         } else {
           server.listen(config.port, config.host, done);
         }
       });
-      const serveServer = config.tailscaleServeSocket ? ingress(true) : undefined;
-      if (serveServer) {
-        const socket = config.tailscaleServeSocket!;
+      const serveSocket = config.tailscaleServeSocket;
+      const serveServer = serveSocket ? ingress(true) : undefined;
+      if (serveServer && serveSocket) {
+        const socket = serveSocket;
         await new Promise<void>((resolve, reject) => {
           serveServer.once("error", reject);
           if (existsSync(socket)) unlinkSync(socket);

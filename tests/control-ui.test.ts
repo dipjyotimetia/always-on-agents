@@ -1,8 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import { IncomingMessage } from "node:http";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { z } from "zod";
 import { createRuntime, resolveTailnet, type Runtime } from "../src/core/runtime.js";
 import type { Config } from "../src/core/config.js";
 import { loadConfig } from "../src/core/config.js";
@@ -105,12 +107,13 @@ describe("control API", () => {
     try {
       const who = await fetch(`${base}/api/whoami`);
       expect(who.status).toBe(200);
-      expect(((await who.json()) as { operator: unknown }).operator).toBeNull();
+      expect(z.object({ operator: z.null() }).parse(await who.json()).operator).toBeNull();
       for (const route of ["sessions", "approvals", "schedules", "catalog", "memory", "usage", "policy", "secrets", "events", "outbox", "live"]) {
         expect((await fetch(`${base}/api/${route}`)).status).toBe(401);
         expect((await fetch(`${base}/api/${route}`, { headers: operator })).status).toBe(200);
       }
-      const me = (await (await fetch(`${base}/api/whoami`, { headers: operator })).json()) as { operator: { via: string } };
+      const me = z.object({ operator: z.object({ via: z.string() }) })
+        .parse(await (await fetch(`${base}/api/whoami`, { headers: operator })).json());
       expect(me.operator.via).toBe("secret");
     } finally {
       await close();
@@ -122,7 +125,8 @@ describe("control API", () => {
     const other = createDeferredCall(runtime.db, { sessionKey: "ui:test", toolName: "send_external", args: { text: "no" } });
     const { base, close } = await serve(runtime);
     try {
-      const list = (await (await fetch(`${base}/api/approvals`, { headers: operator })).json()) as { approvals: Array<{ id: string; status: string }> };
+      const list = z.object({ approvals: z.array(z.object({ id: z.string(), status: z.string() })) })
+        .parse(await (await fetch(`${base}/api/approvals`, { headers: operator })).json());
       expect(list.approvals.filter((item) => item.status === "pending").length).toBe(2);
       const approve = await fetch(`${base}/api/approvals/${pending.id}`, {
         method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "approved" }),
@@ -154,7 +158,7 @@ describe("control API", () => {
         method: "POST", headers: jsonHeaders, body: JSON.stringify({ text: "check the disk" }),
       });
       expect(sent.status).toBe(200);
-      const body = (await sent.json()) as { sessionKey: string; eventId: number };
+      const body = z.object({ sessionKey: z.string(), eventId: z.number() }).parse(await sent.json());
       expect(body.sessionKey).toMatch(/^ui:/);
       const row = runtime.db.query<{ source: string; payload: string }, [number]>(
         "SELECT source, payload FROM events WHERE id = ?",
@@ -199,22 +203,22 @@ describe("control API", () => {
     expect(seen.map((event) => event.type)).toEqual([
       "run.start", "turn", "text", "tool.start", "tool.end", "turn", "tool.start", "tool.end", "run.end",
     ]);
-    expect(seen.at(-1)?.data.outcome).toBe("notified");
+    const { outcome } = seen.at(-1)?.data ?? {};
+    expect(outcome).toBe("notified");
     expect(runtime.live.active()).toEqual([]);
     // A client from before a restart asks for a later sequence and gets a full replay.
     expect(runtime.live.recent(10_000).length).toBe(seen.length);
 
     const { base, close } = await serve(runtime);
     try {
-      const detail = (await (await fetch(`${base}/api/session?key=ui%3Aops`, { headers: operator })).json()) as {
-        transcript: Array<{ role: string }>; runs: Array<{ outcome: string }>;
-      };
+      const detail = z.object({
+        transcript: z.array(z.object({ role: z.string() })), runs: z.array(z.object({ outcome: z.string() })),
+      }).parse(await (await fetch(`${base}/api/session?key=ui%3Aops`, { headers: operator })).json());
       expect(detail.transcript.some((message) => message.role === "system")).toBe(false);
       expect(detail.transcript.map((message) => message.role)).toContain("tool");
       expect(detail.runs[0]?.outcome).toBe("notified");
-      const sessions = (await (await fetch(`${base}/api/sessions`, { headers: operator })).json()) as {
-        sessions: Array<{ sessionKey: string }>;
-      };
+      const sessions = z.object({ sessions: z.array(z.object({ sessionKey: z.string() })) })
+        .parse(await (await fetch(`${base}/api/sessions`, { headers: operator })).json());
       expect(sessions.sessions.map((item) => item.sessionKey)).toContain("ui:ops");
 
       // The stream replays recent events, then stays open.
@@ -240,7 +244,7 @@ describe("control API", () => {
     const { base, close } = await serve(runtime);
     try {
       const pause = await fetch(`${base}/api/routines/brief/pause`, { method: "POST", headers: jsonHeaders, body: "{}" });
-      expect(((await pause.json()) as { routine: { status: string } }).routine.status).toBe("cancelled");
+      expect(z.object({ routine: z.object({ status: z.string() }) }).parse(await pause.json()).routine.status).toBe("cancelled");
       const run = await fetch(`${base}/api/routines/brief/run`, { method: "POST", headers: jsonHeaders, body: "{}" });
       expect(run.status).toBe(200);
       const unknown = await fetch(`${base}/api/routines/nope/run`, { method: "POST", headers: jsonHeaders, body: "{}" });
@@ -258,12 +262,13 @@ describe("control API", () => {
       const skill = await fetch(`${base}/api/skills/missing/approve`, { method: "POST", headers: jsonHeaders, body: "{}" });
       expect(skill.status).toBe(400);
 
-      const files = (await (await fetch(`${base}/api/memory`, { headers: operator })).json()) as { files: Array<{ path: string }> };
+      const files = z.object({ files: z.array(z.object({ path: z.string() })) })
+        .parse(await (await fetch(`${base}/api/memory`, { headers: operator })).json());
       expect(files.files.map((file) => file.path)).toContain("index.md");
       const ok = await fetch(`${base}/api/memory/file?path=index.md`, { headers: operator });
       expect(ok.status).toBe(200);
-      const escape = await fetch(`${base}/api/memory/file?path=../runtime.db`, { headers: operator });
-      expect(escape.status).toBe(400);
+      const escaped = await fetch(`${base}/api/memory/file?path=../runtime.db`, { headers: operator });
+      expect(escaped.status).toBe(400);
     } finally {
       await close();
     }
@@ -288,7 +293,7 @@ describe("Tailscale access", () => {
     try {
       const res = await fetch(`${base}/api/whoami`, { headers: served("me@example.com", "100.101.2.3") });
       expect(res.status).toBe(200);
-      const body = (await res.json()) as { operator: { via: string; login: string; node: string } };
+      const body = z.object({ operator: z.object({ via: z.string(), login: z.string(), node: z.string() }) }).parse(await res.json());
       expect(body.operator).toMatchObject({ via: "tailscale", login: "me@example.com", node: "laptop.tail1234.ts.net" });
       const dash = await fetch(`${base}/api/dashboard`, { headers: served("me@example.com", "100.101.2.3") });
       expect(dash.status).toBe(200);
@@ -368,8 +373,13 @@ describe("Tailscale access", () => {
 
   it("authenticates direct tailnet connections with whois and ignores headers there", async () => {
     const cfg = { ...runtime.config, ...tailnet };
-    const req = (remoteAddress: string, headers: Record<string, string> = {}) =>
-      ({ headers, socket: { remoteAddress } }) as unknown as IncomingMessage;
+    const req = (remoteAddress: string, headers: Record<string, string> = {}) => {
+      const socket = new Socket();
+      Object.defineProperty(socket, "remoteAddress", { value: remoteAddress });
+      const message = new IncomingMessage(socket);
+      message.headers = headers;
+      return message;
+    };
     expect(await authenticateOperator(cfg, req("100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale", login: "me@example.com" });
     expect(await authenticateOperator(cfg, req("::ffff:100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale" });
     expect(await authenticateOperator(cfg, req("100.101.2.4", { "tailscale-user-login": "me@example.com" }), fakeTailscale)).toBeUndefined();
@@ -421,16 +431,21 @@ describe("Tailscale access", () => {
   });
 
   it("keeps ports in ALLOWED_HOSTS and lowercases TAILSCALE_USERS", () => {
-    const saved = { hosts: process.env.ALLOWED_HOSTS, users: process.env.TAILSCALE_USERS };
-    process.env.ALLOWED_HOSTS = "agent.example.com:8443, other.example";
-    process.env.TAILSCALE_USERS = "Me@Example.com,you@example.com";
+    const keys = ["ALLOWED_HOSTS", "TAILSCALE_USERS"];
+    const saved = keys.map((key) => [key, process.env[key]] as const);
+    Object.assign(process.env, {
+      ALLOWED_HOSTS: "agent.example.com:8443, other.example",
+      TAILSCALE_USERS: "Me@Example.com,you@example.com",
+    });
     try {
       const cfg = loadConfig(config());
       expect(cfg.allowedHosts).toEqual(["agent.example.com:8443", "other.example"]);
       expect(cfg.tailscaleUsers).toEqual(["me@example.com", "you@example.com"]);
     } finally {
-      if (saved.hosts === undefined) delete process.env.ALLOWED_HOSTS; else process.env.ALLOWED_HOSTS = saved.hosts;
-      if (saved.users === undefined) delete process.env.TAILSCALE_USERS; else process.env.TAILSCALE_USERS = saved.users;
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
   });
 });

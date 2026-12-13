@@ -15,15 +15,18 @@ import { formatCommandResult, resolveSandbox, runCommand } from "../tools/sandbo
 import { webFetch } from "../tools/web.js";
 import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
 import { createHash, randomUUID } from "node:crypto";
-import { describeUse, parseSecretUse, recordSecretAccess, type SecretUse } from "../secrets/broker.js";
+import {
+  describeUse, parseSecretUse, recordSecretAccess, type SecretBroker, type SecretUse,
+} from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
 import { abortable } from "../util/abort.js";
 import { wrapUntrusted } from "./injection.js";
 import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
-import { TOOL_DEFS, executeTool, type ToolContext } from "./tool-registry.js";
+import { TOOL_DEFS, argText, executeTool, type ToolContext } from "./tool-registry.js";
 import type { AgentMessage, TokenUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
 import { errorMessage } from "../util/errors.js";
+import { asRecord, numberField, stringField } from "../util/json.js";
 
 export type DispatchContext = ToolContext & {
   policy: Policy;
@@ -74,11 +77,11 @@ export const CORE_TOOLS = new Set([
 ]);
 
 export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint">, call: ToolCall): PolicyVerdict {
-  const args = { ...call.arguments };
-  if (typeof args.path === "string" && SYSTEM_TOOLS.has(call.name)) {
-    // Match path rules against the real target, so a symlink cannot dodge them.
-    args.resolvedPath = realResolve(path.resolve(ctx.config.workspaceDir, args.path));
-  }
+  const target = stringField(call.arguments, "path");
+  // Match path rules against the real target, so a symlink cannot dodge them.
+  const args = target !== undefined && SYSTEM_TOOLS.has(call.name)
+    ? { ...call.arguments, resolvedPath: realResolve(path.resolve(ctx.config.workspaceDir, target)) }
+    : { ...call.arguments };
   const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args, tainted: ctx.taint.value });
   if (call.name === "run_command" && verdict.decision === "allow" && resolveSandbox(ctx.config) === "none") {
     return { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox (bubblewrap) is available` };
@@ -96,13 +99,13 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall): Promise
   if (ctx.allowedTools && !ctx.allowedTools.has(call.name)) {
     return fail(call.id, `tool ${call.name} is not available to this agent`);
   }
-  if (call.name === "spawn_task" && typeof call.arguments.agent === "string" && call.arguments.agent &&
-      !ctx.agents.has(call.arguments.agent)) {
-    return fail(call.id, `unknown agent: ${call.arguments.agent}`);
+  const spawnAgent = call.name === "spawn_task" ? stringField(call.arguments, "agent") : undefined;
+  if (spawnAgent && !ctx.agents.has(spawnAgent)) {
+    return fail(call.id, `unknown agent: ${spawnAgent}`);
   }
   if (SECRET_TOOLS.has(call.name) && ctx.secrets &&
-      (call.name === "run_with_secret" || ctx.secrets.spec(String(call.arguments.credential ?? "api")))) {
-    return await dispatchSecretUse(ctx, call);
+      (call.name === "run_with_secret" || ctx.secrets.spec(argText(call.arguments, "credential", "api")))) {
+    return await dispatchSecretUse(ctx, ctx.secrets, call);
   }
   if (call.name === "run_with_secret") return fail(call.id, "no secrets are configured");
   if (!POLICY_EXEMPT.has(call.name)) {
@@ -153,8 +156,7 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall): Promise
  * the catalog must allow the exact URL or command, the policy must not deny it, and it
  * waits for approval unless both the policy and the secret's entry allow it.
  */
-async function dispatchSecretUse(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
-  const broker = ctx.secrets!;
+async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, call: ToolCall): Promise<ToolResult> {
   const args = stripIdempotency(call.arguments);
   const use = parseSecretUse(call.name, args);
   if (typeof use === "string") return fail(call.id, use);
@@ -175,9 +177,10 @@ async function dispatchSecretUse(ctx: DispatchContext, call: ToolCall): Promise<
   if (problem) return refuse(problem);
   const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args: policyArgs(use) });
   if (verdict.decision === "deny") return refuse(`denied by policy: ${verdict.reason}`);
-  const spec = broker.spec(use.secret)!;
+  const spec = broker.spec(use.secret);
+  if (!spec) return refuse(`unknown secret: ${use.secret}`);
   if (verdict.decision === "ask" || spec.approval === "ask") {
-    const reason = String(call.arguments.reason ?? "").slice(0, 300);
+    const reason = argText(call.arguments, "reason").slice(0, 300);
     return ctx.guard(() => {
       const deferred = createDeferredCall(ctx.db, {
         inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, toolName: call.name, args,
@@ -245,13 +248,16 @@ export async function executeSystemTool(
 async function runSystemTool(
   config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<string> {
-  const str = (key: string) => (typeof args[key] === "string" ? args[key] as string : "");
+  const str = (key: string) => stringField(args, key) ?? "";
   switch (name) {
-    case "read_file":
+    case "read_file": {
+      const offset = numberField(args, "offset");
+      const limit = numberField(args, "limit");
       return readFileTool(config, str("path"), {
-        ...(typeof args.offset === "number" ? { offset: args.offset } : {}),
-        ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+        ...(offset !== undefined ? { offset } : {}),
+        ...(limit !== undefined ? { limit } : {}),
       });
+    }
     case "list_dir":
       return listDirTool(config, str("path") || ".");
     case "search_files":
@@ -261,18 +267,20 @@ async function runSystemTool(
       return `${writeFileTool(config, str("path"), str("content"))}${id ? ` (checkpoint ${id})` : ""}`;
     }
     case "edit_file": {
+      const { replace_all: replaceAll } = args;
       const id = checkpoint(config, `before edit_file ${str("path")}`);
-      return `${editFileTool(config, str("path"), str("old_text"), str("new_text"), args.replace_all === true)}${id ? ` (checkpoint ${id})` : ""}`;
+      return `${editFileTool(config, str("path"), str("old_text"), str("new_text"), replaceAll === true)}${id ? ` (checkpoint ${id})` : ""}`;
     }
     case "run_command": {
       const command = str("command");
       if (!command.trim()) throw new Error("command is required");
       const writes = /(^|[;&|]\s*)(rm|mv|cp|git\s+(checkout|reset|clean|restore)|sed\s+-i)\b|>/.test(command);
       const id = writes ? checkpoint(config, `before run_command ${command.slice(0, 120)}`) : undefined;
+      const timeoutSeconds = numberField(args, "timeout_seconds");
       const result = await runCommand(config, {
         command,
         ...(str("cwd") ? { cwd: str("cwd") } : {}),
-        ...(typeof args.timeout_seconds === "number" ? { timeoutMs: args.timeout_seconds * 1000 } : {}),
+        ...(timeoutSeconds !== undefined ? { timeoutMs: timeoutSeconds * 1000 } : {}),
         ...(signal ? { signal } : {}),
       });
       return `${formatCommandResult(result)}${id ? `\n(checkpoint ${id})` : ""}`;
@@ -311,10 +319,10 @@ function deferToolCall(ctx: DispatchContext, call: ToolCall, reason: string): To
 }
 
 export function summarizeArgs(name: string, args: Record<string, unknown>): string {
-  if (name === "run_command") return `$ ${String(args.command ?? "")}`.slice(0, 1500);
-  if (name === "write_file") return `write ${String(args.path ?? "")} (${String(args.content ?? "").length} chars)`;
-  if (name === "edit_file") return `edit ${String(args.path ?? "")}`;
-  if (name === "web_fetch") return `GET ${String(args.url ?? "")}`;
+  if (name === "run_command") return `$ ${argText(args, "command")}`.slice(0, 1500);
+  if (name === "write_file") return `write ${argText(args, "path")} (${argText(args, "content").length} chars)`;
+  if (name === "edit_file") return `edit ${argText(args, "path")}`;
+  if (name === "web_fetch") return `GET ${argText(args, "url")}`;
   return JSON.stringify(args).slice(0, 1500);
 }
 
@@ -343,9 +351,10 @@ export function agentToolDefs(
 ): ToolDef[] {
   const all = [...TOOL_DEFS, ...mcpTools].filter((tool) => (opts.browser || !BROWSER_TOOLS.has(tool.name)) &&
     (opts.secrets || (tool.name !== "list_secrets" && tool.name !== "run_with_secret")));
-  if (!def?.tools) return all;
+  const patterns = def?.tools;
+  if (!patterns) return all;
   return all.filter((tool) => CORE_TOOLS.has(tool.name) ||
-    def.tools!.some((pattern) => globMatch(pattern, tool.name)));
+    patterns.some((pattern) => globMatch(pattern, tool.name)));
 }
 
 type DelegateTask = { agent?: string; goal: string; context?: string };
@@ -355,21 +364,27 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
   if (ctx.depth >= ctx.config.subagentMaxDepth) {
     return fail(call.id, "subagents at this depth cannot delegate further");
   }
-  const raw = call.arguments.tasks;
+  const { tasks: raw } = call.arguments;
   if (!Array.isArray(raw) || raw.length === 0) return fail(call.id, "tasks must be a non-empty array");
   if (raw.length > 10) return fail(call.id, "at most 10 tasks per delegate call");
   const tasks: DelegateTask[] = [];
   for (const item of raw) {
-    if (!item || typeof item !== "object" || typeof (item as DelegateTask).goal !== "string") {
-      return fail(call.id, "each task needs a goal");
+    const record = asRecord(item);
+    const goal = record ? stringField(record, "goal") : undefined;
+    if (!record || goal === undefined) return fail(call.id, "each task needs a goal");
+    const { agent, context } = record;
+    if (agent && (typeof agent !== "string" || !ctx.agents.has(agent))) {
+      return fail(call.id, `unknown agent: ${String(agent)}`);
     }
-    const task = item as DelegateTask;
-    if (task.agent && !ctx.agents.has(task.agent)) return fail(call.id, `unknown agent: ${task.agent}`);
-    tasks.push(task);
+    tasks.push({
+      goal,
+      ...(typeof agent === "string" && agent ? { agent } : {}),
+      ...(context ? { context: String(context) } : {}),
+    });
   }
   const mcpTools = ctx.mcp ? await ctx.mcp.listTools() : [];
   const reports = await mapWithConcurrency(tasks, ctx.config.subagentConcurrency, (task) =>
-    runSubagent(ctx, task.agent ? ctx.agents.get(task.agent)! : GENERAL_AGENT, task, mcpTools));
+    runSubagent(ctx, (task.agent && ctx.agents.get(task.agent)) || GENERAL_AGENT, task, mcpTools));
   return { toolCallId: call.id, ok: true, content: JSON.stringify(reports, null, 1) };
 }
 
@@ -437,11 +452,10 @@ export async function mapWithConcurrency<T, R>(
   items: T[], limit: number, work: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
-  let next = 0;
+  const queue = items.entries();
   const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await work(items[index]!, index);
+    for (const [index, item] of queue) {
+      results[index] = await work(item, index);
     }
   });
   await Promise.all(runners);

@@ -4,6 +4,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
 
+function envString(name: string): string | undefined {
+  return process.env[name];
+}
+
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -21,12 +25,17 @@ export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): s
   return env[name] || undefined;
 }
 
+/** True when the value is one of the given string literals. */
+function isOneOf<const T extends string>(values: readonly T[], value: string): value is T {
+  return values.some((item) => item === value);
+}
+
 /** Parse an environment variable as one of a fixed set of lower-case values. */
 function envEnum<const T extends string>(name: string, values: readonly T[], fallback: T): T {
   const raw = process.env[name];
   if (!raw) return fallback;
   const value = raw.toLowerCase();
-  if ((values as readonly string[]).includes(value)) return value as T;
+  if (isOneOf(values, value)) return value;
   throw new Error(`Unknown ${name} value: ${raw}`);
 }
 
@@ -44,7 +53,7 @@ const SANDBOX_MODES = ["auto", "bwrap", "none"] as const;
 function envBrainList(name: string): ResolvedBrain[] {
   return envList(name).map((value) => {
     const kind = value.toLowerCase();
-    if ((RESOLVED_BRAINS as readonly string[]).includes(kind)) return kind as ResolvedBrain;
+    if (isOneOf(RESOLVED_BRAINS, kind)) return kind;
     throw new Error(`Unknown brain in ${name}: ${value}`);
   });
 }
@@ -192,13 +201,13 @@ export type Config = {
 };
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
-  const dataDir = path.resolve(overrides.dataDir ?? process.env.DATA_DIR ?? "./data");
+  const dataDir = path.resolve(overrides.dataDir ?? envString("DATA_DIR") ?? "./data");
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(path.join(dataDir, "memory"), { recursive: true });
   mkdirSync(path.join(dataDir, "transcripts"), { recursive: true });
 
   const workspaceDir = path.resolve(
-    overrides.workspaceDir ?? process.env.WORKSPACE_DIR ?? path.join(path.dirname(dataDir), "workspace"),
+    overrides.workspaceDir ?? envString("WORKSPACE_DIR") ?? path.join(path.dirname(dataDir), "workspace"),
   );
   mkdirSync(workspaceDir, { recursive: true });
 
@@ -208,37 +217,37 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     memoryDir: path.join(dataDir, "memory"),
     transcriptsDir: path.join(dataDir, "transcripts"),
     stopPath: path.join(dataDir, "STOP"),
-    host: overrides.host ?? process.env.HOST ?? "127.0.0.1",
+    host: overrides.host ?? envString("HOST") ?? "127.0.0.1",
     port: overrides.port ?? envInt("PORT", 8787),
     webhookSecret: overrides.webhookSecret ?? envSecret("WEBHOOK_SECRET") ?? "",
     requireWebhookSecret:
       overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
     approvalSecret:
       overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
-    deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? process.env.DELIVERY_WEBHOOK_URL,
+    deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? envString("DELIVERY_WEBHOOK_URL"),
     deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
-    agentName: overrides.agentName ?? process.env.AGENT_NAME ?? "Personal agent",
+    agentName: overrides.agentName ?? envString("AGENT_NAME") ?? "Personal agent",
     brain: overrides.brain ?? envEnum("BRAIN", BRAINS, "auto"),
     anthropicApiKey: overrides.anthropicApiKey ?? envSecret("ANTHROPIC_API_KEY"),
     anthropicModel:
-      overrides.anthropicModel ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
+      overrides.anthropicModel ?? envString("ANTHROPIC_MODEL") ?? "claude-sonnet-5-5",
     anthropicBaseUrl:
       overrides.anthropicBaseUrl ??
-      process.env.ANTHROPIC_BASE_URL ??
+      envString("ANTHROPIC_BASE_URL") ??
       "https://api.anthropic.com",
     openaiApiKey: overrides.openaiApiKey ?? envSecret("OPENAI_API_KEY"),
-    openaiModel: overrides.openaiModel ?? process.env.OPENAI_MODEL ?? "gpt-5.5",
+    openaiModel: overrides.openaiModel ?? envString("OPENAI_MODEL") ?? "gpt-5.5",
     openaiBaseUrl:
       overrides.openaiBaseUrl ??
-      process.env.OPENAI_BASE_URL ??
+      envString("OPENAI_BASE_URL") ??
       "https://api.openai.com/v1",
     geminiApiKey:
       overrides.geminiApiKey ??
       envSecret("GEMINI_API_KEY") ??
-      process.env.GOOGLE_API_KEY,
+      envString("GOOGLE_API_KEY"),
     geminiModel:
-      overrides.geminiModel ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
-    geminiBaseUrl: overrides.geminiBaseUrl ?? process.env.GEMINI_BASE_URL,
+      overrides.geminiModel ?? envString("GEMINI_MODEL") ?? "gemini-3.8-flash",
+    geminiBaseUrl: overrides.geminiBaseUrl ?? envString("GEMINI_BASE_URL"),
     maxTurnsPerRun: overrides.maxTurnsPerRun ?? envInt("MAX_TURNS_PER_RUN", 40),
     maxTokensPerRun: overrides.maxTokensPerRun ?? envInt("MAX_TOKENS_PER_RUN", 400_000),
     maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000),
@@ -268,12 +277,12 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
     // Host values may carry a port, so this list splits on commas only.
     allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
-    socketPath: overrides.socketPath ?? process.env.SOCKET_PATH,
+    socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
     tailscaleUsers: (overrides.tailscaleUsers ?? envList("TAILSCALE_USERS", [], /,/))
       .map((login) => login.toLowerCase()),
-    tailscaleHostname: overrides.tailscaleHostname ?? (process.env.TAILSCALE_HOSTNAME || undefined),
-    tailscaleSocket: overrides.tailscaleSocket ?? process.env.TAILSCALE_SOCKET ?? "/var/run/tailscale/tailscaled.sock",
-    tailscaleServeSocket: overrides.tailscaleServeSocket ?? (process.env.TAILSCALE_SERVE_SOCKET || undefined),
+    tailscaleHostname: overrides.tailscaleHostname ?? (envString("TAILSCALE_HOSTNAME") || undefined),
+    tailscaleSocket: overrides.tailscaleSocket ?? envString("TAILSCALE_SOCKET") ?? "/var/run/tailscale/tailscaled.sock",
+    tailscaleServeSocket: overrides.tailscaleServeSocket ?? (envString("TAILSCALE_SERVE_SOCKET") || undefined),
     engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     workspaceDir,
@@ -301,13 +310,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
     discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
     discordAllowedUserIds: overrides.discordAllowedUserIds ?? envList("DISCORD_ALLOWED_USER_IDS"),
-    discordChannelId: overrides.discordChannelId ?? process.env.DISCORD_CHANNEL_ID,
+    discordChannelId: overrides.discordChannelId ?? envString("DISCORD_CHANNEL_ID"),
     agentmailApiKey: overrides.agentmailApiKey ?? envSecret("AGENTMAIL_API_KEY"),
-    agentmailInboxId: overrides.agentmailInboxId ?? (process.env.AGENTMAIL_INBOX_ID || undefined),
-    agentmailBaseUrl: overrides.agentmailBaseUrl ?? process.env.AGENTMAIL_BASE_URL ?? "https://api.agentmail.to",
+    agentmailInboxId: overrides.agentmailInboxId ?? (envString("AGENTMAIL_INBOX_ID") || undefined),
+    agentmailBaseUrl: overrides.agentmailBaseUrl ?? envString("AGENTMAIL_BASE_URL") ?? "https://api.agentmail.to",
     agentmailWebsocketUrl: "agentmailWebsocketUrl" in overrides ? overrides.agentmailWebsocketUrl
-      : process.env.AGENTMAIL_WEBSOCKET_URL === undefined ? "wss://ws.agentmail.to"
-      : process.env.AGENTMAIL_WEBSOCKET_URL || undefined,
+      : envString("AGENTMAIL_WEBSOCKET_URL") === undefined ? "wss://ws.agentmail.to"
+      : envString("AGENTMAIL_WEBSOCKET_URL") || undefined,
     agentmailPollSeconds: overrides.agentmailPollSeconds ?? envInt("AGENTMAIL_POLL_SECONDS", 60),
     agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envList("AGENTMAIL_ALLOWED_SENDERS", [], /,/))
       .map((sender) => sender.toLowerCase()),
@@ -315,7 +324,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
     browser: overrides.browser ?? envBool("BROWSER", true),
     browserHeadless: overrides.browserHeadless ?? envBool("BROWSER_HEADLESS", true),
-    browserExecutable: overrides.browserExecutable ?? (process.env.BROWSER_EXECUTABLE || undefined),
+    browserExecutable: overrides.browserExecutable ?? (envString("BROWSER_EXECUTABLE") || undefined),
     browserTrustedHosts: overrides.browserTrustedHosts ?? envList("BROWSER_TRUSTED_HOSTS"),
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);

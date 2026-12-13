@@ -6,6 +6,7 @@ import type {
   BrainOutput,
   ToolCall,
 } from "../types.js";
+import { parseJsonObject } from "../../util/json.js";
 
 export type OpenAiBrainOptions = {
   apiKey?: string | undefined;
@@ -65,7 +66,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           {
             id: call.id || randomUUID(),
             name: tool.name,
-            arguments: parseArgs(call.function.arguments),
+            arguments: parseJsonObject(call.function.arguments),
           },
         ];
       });
@@ -140,16 +141,4 @@ function toOpenAiMessages(
   }
 
   return out;
-}
-
-function parseArgs(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Model returned non-JSON arguments; the tool executor reports the failure.
-  }
-  return {};
 }

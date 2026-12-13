@@ -1,5 +1,6 @@
 import type { Db } from "../core/db.js";
 import { nowIso, withTransaction } from "../core/db.js";
+import { asRecord, stringField, tryParseJson } from "../util/json.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 
@@ -53,18 +54,18 @@ export function insertEvent(
 
   if (result.changes === 0) {
     const existing = db
-      .prepare(
+      .prepare<InboxEvent, [string, string, string]>(
         `SELECT * FROM events WHERE inbox_id = ? AND source = ? AND source_id = ?`,
       )
-      .get(inboxId, input.source, input.sourceId) as InboxEvent | undefined;
-    return { inserted: false, event: existing ?? null };
+      .get(inboxId, input.source, input.sourceId);
+    return { inserted: false, event: existing };
   }
 
   const event = db
-    .prepare(
+    .prepare<InboxEvent, [string, string, string]>(
       `SELECT * FROM events WHERE inbox_id = ? AND source = ? AND source_id = ?`,
     )
-    .get(inboxId, input.source, input.sourceId) as InboxEvent;
+    .get(inboxId, input.source, input.sourceId);
   return { inserted: true, event };
 }
 
@@ -73,10 +74,10 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
   return withTransaction(db, () => {
     const now = nowIso();
     const stale = db
-      .prepare(
+      .prepare<InboxEvent, [string]>(
         `SELECT * FROM events WHERE inbox_id = ? AND status = 'running'`,
       )
-      .all(inboxId) as InboxEvent[];
+      .all(inboxId);
 
     let n = 0;
     for (const event of stale) {
@@ -118,7 +119,7 @@ export function claimPendingBatch(
   return withTransaction(db, () => {
     const now = nowIso();
     const pending = db
-      .prepare(
+      .prepare<InboxEvent, [string, string, number]>(
         `SELECT * FROM events
          WHERE inbox_id = ?
            AND status = 'pending'
@@ -126,7 +127,7 @@ export function claimPendingBatch(
          ORDER BY created_at ASC, id ASC
          LIMIT ?`,
       )
-      .all(inboxId, now, limit) as InboxEvent[];
+      .all(inboxId, now, limit);
 
     if (pending.length === 0) return [];
 
@@ -141,8 +142,8 @@ export function claimPendingBatch(
     ).run(now, ...ids);
 
     return db
-      .prepare(`SELECT * FROM events WHERE id IN (${placeholders}) ORDER BY created_at ASC, id ASC`)
-      .all(...ids) as InboxEvent[];
+      .prepare<InboxEvent, number[]>(`SELECT * FROM events WHERE id IN (${placeholders}) ORDER BY created_at ASC, id ASC`)
+      .all(...ids);
   });
 }
 
@@ -160,9 +161,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
   if (ids.length === 0) return;
   const now = nowIso();
   for (const id of ids) {
-    const row = db.prepare(`SELECT * FROM events WHERE id = ?`).get(id) as
-      | InboxEvent
-      | undefined;
+    const row = db.prepare<InboxEvent, [number]>(`SELECT * FROM events WHERE id = ?`).get(id);
     if (!row) continue;
     if (row.attempts >= row.max_attempts) {
       db.prepare(
@@ -197,10 +196,10 @@ export function reopenDead(db: Db, id: number): boolean {
 
 export function countByStatus(db: Db, inboxId: string): Record<string, number> {
   const rows = db
-    .prepare(
+    .prepare<{ status: string; c: number }, [string]>(
       `SELECT status, COUNT(*) AS c FROM events WHERE inbox_id = ? GROUP BY status`,
     )
-    .all(inboxId) as Array<{ status: string; c: number }>;
+    .all(inboxId);
   const out: Record<string, number> = {};
   for (const r of rows) out[r.status] = Number(r.c);
   return out;
@@ -223,22 +222,20 @@ export function groupBySessionKey(events: InboxEvent[]): Map<string, InboxEvent[
  */
 function reportDeadTask(db: Db, event: InboxEvent, error: string): void {
   if (event.source !== "task") return;
-  let payload: Record<string, unknown>;
-  try {
-    payload = JSON.parse(event.payload) as Record<string, unknown>;
-  } catch {
-    return;
-  }
-  if (typeof payload.parentSessionKey !== "string") return;
+  const payload = asRecord(tryParseJson(event.payload));
+  if (!payload) return;
+  const parentSessionKey = stringField(payload, "parentSessionKey");
+  if (parentSessionKey === undefined) return;
+  const { taskId, agent, goal, tainted } = payload;
   insertEvent(db, {
     inboxId: event.inbox_id,
     source: "task_result",
-    sourceId: String(payload.taskId ?? event.id),
-    sessionKey: payload.parentSessionKey,
+    sourceId: String(taskId ?? event.id),
+    sessionKey: parentSessionKey,
     payload: {
-      type: "task_result", taskId: payload.taskId, agent: payload.agent ?? "general", goal: payload.goal,
+      type: "task_result", taskId, agent: agent ?? "general", goal,
       outcome: "error", report: `the task failed and was dead-lettered: ${error.slice(0, 2000)}`,
-      tainted: payload.tainted === true,
+      tainted: tainted === true,
     },
   });
 }

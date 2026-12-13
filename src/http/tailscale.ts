@@ -1,5 +1,6 @@
 import { request } from "node:http";
 import { isIP } from "node:net";
+import { parseJson, recordOrEmpty, stringField } from "../util/json.js";
 
 /** Who is on the other end of a tailnet connection, as tailscaled reports it. */
 export type TailnetIdentity = {
@@ -27,7 +28,7 @@ export function isTailnetAddress(address: string): boolean {
   const value = address.toLowerCase().replace(/^::ffff:/, "");
   if (isIP(value) === 4) {
     const [a, b] = value.split(".").map(Number);
-    return a === 100 && b! >= 64 && b! <= 127;
+    return a === 100 && b !== undefined && b >= 64 && b <= 127;
   }
   if (isIP(value) === 6) return /^fd7a:115c:a1e0:/.test(value);
   return false;
@@ -43,29 +44,19 @@ export function isLoopbackAddress(address: string): boolean {
  * no operator rights. Answers are cached briefly so a page load costs one lookup.
  */
 export function createTailscaleClient(socketPath: string, ttlMs = 30_000): TailscaleClient {
-  const cache = new Map<string, { at: number; value: Promise<unknown> }>();
-  const cached = <T>(key: string, load: () => Promise<T>): Promise<T> => {
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < ttlMs) return hit.value as Promise<T>;
-    const value = load().catch((error: unknown) => {
-      cache.delete(key);
-      throw error;
-    });
-    cache.set(key, { at: Date.now(), value });
-    if (cache.size > 512) cache.delete(cache.keys().next().value!);
-    return value;
-  };
+  const whoisCache = ttlCache<TailnetIdentity | undefined>(ttlMs);
+  const selfCache = ttlCache<TailnetSelf | undefined>(ttlMs);
   const get = (pathname: string) => localApi(socketPath, pathname);
   return {
     whois(address) {
       const ip = address.replace(/^::ffff:/, "");
-      return cached(`whois:${ip}`, async () => {
+      return whoisCache(`whois:${ip}`, async () => {
         const body = await get(`/localapi/v0/whois?addr=${encodeURIComponent(ip)}`);
         return body ? parseWhois(body) : undefined;
       });
     },
     self() {
-      return cached("self", async () => {
+      return selfCache("self", async () => {
         const body = await get("/localapi/v0/status?peers=false");
         return body ? parseSelf(body) : undefined;
       });
@@ -73,31 +64,53 @@ export function createTailscaleClient(socketPath: string, ttlMs = 30_000): Tails
   };
 }
 
-export function parseWhois(body: unknown): TailnetIdentity | undefined {
-  const record = body as {
-    Node?: { ID?: unknown; StableID?: unknown; Name?: unknown; Tags?: unknown };
-    UserProfile?: { LoginName?: unknown; DisplayName?: unknown };
-  };
-  const login = record.UserProfile?.LoginName;
-  if (typeof login !== "string" || !login) return undefined;
-  const tags = Array.isArray(record.Node?.Tags) ? record.Node.Tags : [];
-  return {
-    login: login.toLowerCase(),
-    displayName: typeof record.UserProfile?.DisplayName === "string" ? record.UserProfile.DisplayName : login,
-    node: typeof record.Node?.Name === "string" ? record.Node.Name.replace(/\.$/, "") : "",
-    // Status.Self.ID is a StableNodeID; Node.ID here is a different (numeric) id.
-    nodeId: typeof record.Node?.StableID === "string" ? record.Node.StableID : "",
-    tagged: tags.length > 0,
+/** A key-value cache whose entries expire after ttlMs; a failed load is not kept. */
+function ttlCache<T>(ttlMs: number): (key: string, load: () => Promise<T>) => Promise<T> {
+  const cache = new Map<string, { at: number; value: Promise<T> }>();
+  return (key, load) => {
+    const hit = cache.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+    const value = load().catch((error: unknown) => {
+      cache.delete(key);
+      throw error;
+    });
+    cache.set(key, { at: Date.now(), value });
+    if (cache.size > 512) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
+    return value;
   };
 }
 
-export function parseSelf(body: unknown): TailnetSelf | undefined {
-  const self = (body as { Self?: { ID?: unknown; DNSName?: unknown; TailscaleIPs?: unknown } }).Self;
-  if (!self) return undefined;
+/** Read the WhoIsResponse fields this runtime uses: Node and UserProfile. */
+export function parseWhois(body: unknown): TailnetIdentity | undefined {
+  const { Node: rawNode, UserProfile: rawProfile } = recordOrEmpty(body);
+  const node = recordOrEmpty(rawNode);
+  const profile = recordOrEmpty(rawProfile);
+  const login = stringField(profile, "LoginName");
+  if (!login) return undefined;
+  const { Tags: tags } = node;
   return {
-    nodeId: String(self.ID ?? ""),
-    dnsName: typeof self.DNSName === "string" ? self.DNSName.replace(/\.$/, "").toLowerCase() : "",
-    ips: Array.isArray(self.TailscaleIPs) ? self.TailscaleIPs.filter((ip): ip is string => typeof ip === "string") : [],
+    login: login.toLowerCase(),
+    displayName: stringField(profile, "DisplayName") ?? login,
+    node: stringField(node, "Name")?.replace(/\.$/, "") ?? "",
+    // Status.Self.ID is a StableNodeID; Node.ID here is a different (numeric) id.
+    nodeId: stringField(node, "StableID") ?? "",
+    tagged: Array.isArray(tags) && tags.length > 0,
+  };
+}
+
+/** Read the Status.Self fields this runtime uses. */
+export function parseSelf(body: unknown): TailnetSelf | undefined {
+  const { Self: self } = recordOrEmpty(body);
+  if (!self) return undefined;
+  const fields = recordOrEmpty(self);
+  const { ID: id, TailscaleIPs: ips } = fields;
+  return {
+    nodeId: String(id ?? ""),
+    dnsName: stringField(fields, "DNSName")?.replace(/\.$/, "").toLowerCase() ?? "",
+    ips: Array.isArray(ips) ? ips.filter((ip): ip is string => typeof ip === "string") : [],
   };
 }
 
@@ -111,7 +124,7 @@ function localApi(socketPath: string, pathname: string): Promise<unknown> {
         if (res.statusCode === 404) return resolve(undefined);
         if (res.statusCode !== 200) return reject(new Error(`tailscaled answered ${res.statusCode}`));
         try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          resolve(parseJson(Buffer.concat(chunks).toString("utf8")));
         } catch (error) {
           reject(error);
         }

@@ -107,7 +107,8 @@ export function providerForModel(model: string): ResolvedBrain | undefined {
  * Used for BRAIN_FALLBACK, e.g. BRAIN=anthropic BRAIN_FALLBACK=openai,gemini.
  */
 export function withFallback(brains: Brain[]): Brain {
-  if (brains.length === 1) return brains[0]!;
+  const [only] = brains;
+  if (only && brains.length === 1) return only;
   return {
     async complete(input) {
       let last: unknown;

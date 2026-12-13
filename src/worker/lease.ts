@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "../core/db.js";
 import { nowIso, withTransaction } from "../core/db.js";
 
+type LeaseRow = {
+  inbox_id: string;
+  owner: string;
+  fence: number;
+  heartbeat_at: string;
+  expires_at: string;
+};
+
 export type Lease = {
   inboxId: string;
   owner: string;
@@ -26,10 +34,8 @@ export function acquireLease(
     const nowIsoStr = new Date(now).toISOString();
 
     const existing = db
-      .prepare(`SELECT * FROM leases WHERE inbox_id = ?`)
-      .get(inboxId) as
-      | { inbox_id: string; owner: string; fence: number; expires_at: string }
-      | undefined;
+      .prepare<LeaseRow, [string]>(`SELECT * FROM leases WHERE inbox_id = ?`)
+      .get(inboxId);
 
     if (!existing) {
       db.prepare(
@@ -95,8 +101,10 @@ export function releaseLease(db: Db, lease: Lease): void {
 
 export function assertFence(db: Db, lease: Lease): void {
   const row = db
-    .prepare(`SELECT owner, fence FROM leases WHERE inbox_id = ? AND expires_at > ?`)
-    .get(lease.inboxId, nowIso()) as { owner: string; fence: number } | undefined;
+    .prepare<Pick<LeaseRow, "owner" | "fence">, [string, string]>(
+      `SELECT owner, fence FROM leases WHERE inbox_id = ? AND expires_at > ?`,
+    )
+    .get(lease.inboxId, nowIso());
   if (!row || row.owner !== lease.owner || row.fence !== lease.fence) {
     throw new Error(`stale lease fence for inbox ${lease.inboxId}`);
   }

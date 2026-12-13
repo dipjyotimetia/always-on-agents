@@ -18,6 +18,7 @@ import { searchTranscripts } from "../memory/search.js";
 import { randomUUID } from "node:crypto";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
 import { errorMessage } from "../util/errors.js";
+import { asRecord, parseJson, stringField } from "../util/json.js";
 import { parseExternalArgs } from "../outbox/external.js";
 
 export type ToolContext = {
@@ -343,18 +344,14 @@ export const TOOL_DEFS: ToolDef[] = [
 
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
   try {
-    const idempotencyKey =
-      typeof call.arguments.idempotencyKey === "string"
-        ? call.arguments.idempotencyKey
-        : undefined;
+    const idempotencyKey = stringField(call.arguments, "idempotencyKey");
 
     if (idempotencyKey) {
       const cached = ctx.db
-        .prepare(`SELECT result_json FROM tool_idempotency WHERE key = ?`)
-        .get(idempotencyKey) as { result_json: string } | undefined;
-      if (cached) {
-        return JSON.parse(cached.result_json) as ToolResult;
-      }
+        .prepare<{ result_json: string }, [string]>(`SELECT result_json FROM tool_idempotency WHERE key = ?`)
+        .get(idempotencyKey);
+      const stored = cached ? parseStoredResult(cached.result_json) : undefined;
+      if (stored) return stored;
     }
 
     const result = executeToolInner(ctx, call);
@@ -375,15 +372,16 @@ export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
 function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
   switch (call.name) {
     case "read_memory": {
-      const rel = String(call.arguments.path ?? "");
+      const rel = argText(call.arguments, "path");
       const content = readMemoryFile(ctx.config.memoryDir, rel);
       return ok(call.id, content);
     }
     case "write_memory": {
-      const rel = String(call.arguments.path ?? "");
-      const content = String(call.arguments.content ?? "");
+      const rel = argText(call.arguments, "path");
+      const content = argText(call.arguments, "content");
       // After untrusted content, whatever the model writes may be attacker-shaped.
-      const requested = ctx.taint?.value ? "inferred_untrusted" : call.arguments.provenance ?? "agent";
+      const { provenance: claimed } = call.arguments;
+      const requested = ctx.taint?.value ? "inferred_untrusted" : claimed ?? "agent";
       if (requested !== "agent" && requested !== "inferred_untrusted") {
         return fail(call.id, "tool may only write agent or inferred_untrusted provenance");
       }
@@ -397,10 +395,9 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
       return ok(call.id, `wrote ${rel} (provenance=${provenance})`);
     }
     case "set_followup": {
-      const inSeconds = Number(
-        call.arguments.inSeconds ?? call.arguments.in_seconds ?? 300,
-      );
-      const note = String(call.arguments.note ?? "follow-up");
+      const { inSeconds: camel, in_seconds: snake } = call.arguments;
+      const inSeconds = Number(camel ?? snake ?? 300);
+      const note = argText(call.arguments, "note", "follow-up");
       const dueAt = new Date(Date.now() + Math.max(0, inSeconds) * 1000);
       const timer = createFollowup(ctx.db, {
         inboxId: ctx.inboxId,
@@ -413,11 +410,11 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
       return ok(call.id, `follow-up ${timer.id} due ${timer.due_at}`);
     }
     case "notify_user": {
-      const text = String(call.arguments.text ?? "").trim();
+      const text = argText(call.arguments, "text").trim();
       if (!text) return fail(call.id, "empty notification");
       const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
       const key = `notify:${ctx.sessionKey}:${hash}`;
-      const existing = ctx.db.prepare(
+      const existing = ctx.db.prepare<{ status: string }, [string, string]>(
         "SELECT status FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
       ).get(ctx.inboxId, key);
       if (existing) return ok(call.id, "suppressed: already in outbox");
@@ -435,22 +432,21 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
       const action =
         call.name === "proxied_request"
           ? "proxied_request"
-          : String(call.arguments.action ?? "send_external");
+          : argText(call.arguments, "action", "send_external");
       if (action !== "send_external" && action !== "proxied_request") {
         return fail(call.id, "unsupported approval action");
       }
-      const supplied = call.name === "proxied_request" ? call.arguments : call.arguments.args;
-      if (!supplied || typeof supplied !== "object" || Array.isArray(supplied)) {
-        return fail(call.id, "approval arguments must be an object");
-      }
-      const args = supplied as Record<string, unknown>;
+      const { args: nested } = call.arguments;
+      const args = call.name === "proxied_request" ? call.arguments : asRecord(nested);
+      if (!args) return fail(call.id, "approval arguments must be an object");
       if (action === "send_external") {
         const problem = parseExternalArgs(args);
         if (typeof problem === "string") return fail(call.id, problem);
       }
+      const { url, method, credential } = args;
       if (action === "proxied_request" &&
-          (typeof args.url !== "string" || typeof (args.method ?? "POST") !== "string" ||
-           typeof (args.credential ?? "api") !== "string")) {
+          (typeof url !== "string" || typeof (method ?? "POST") !== "string" ||
+           typeof (credential ?? "api") !== "string")) {
         return fail(call.id, "proxy requires URL, method and credential name");
       }
       const deferred = createDeferredCall(ctx.db, {
@@ -462,7 +458,7 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
       enqueueOutbox(ctx.db, {
         inboxId: ctx.inboxId,
         channel: "approval",
-        body: `Approval required for ${action} (${deferred.id}): ${String(call.arguments.reason ?? "")}`,
+        body: `Approval required for ${action} (${deferred.id}): ${argText(call.arguments, "reason")}`,
         meta: {
           deferredId: deferred.id,
           toolName: action,
@@ -479,11 +475,11 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
       };
     }
     case "record_silence": {
-      const reason = String(call.arguments.reason ?? "unspecified");
+      const reason = argText(call.arguments, "reason", "unspecified");
       return ok(call.id, `silence:${reason}`);
     }
     case "mark_progress_complete": {
-      const rel = String(call.arguments.path ?? "");
+      const rel = argText(call.arguments, "path");
       const verified = verifyProgressFile(ctx.config.memoryDir, rel);
       if (!verified.ok) {
         return fail(
@@ -511,27 +507,29 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
       }, null, 1));
     }
     case "search_sessions": {
-      const query = String(call.arguments.query ?? "").trim();
+      const query = argText(call.arguments, "query").trim();
       if (!query) return fail(call.id, "query is required");
-      const requestedLimit = Number(call.arguments.limit ?? 10);
+      const { limit: rawLimit } = call.arguments;
+      const requestedLimit = Number(rawLimit ?? 10);
       const limit = Number.isFinite(requestedLimit) ? Math.min(20, Math.max(1, Math.floor(requestedLimit))) : 10;
       const hits = searchTranscripts(ctx.db, ctx.inboxId, query, limit);
       return ok(call.id, hits.length ? JSON.stringify(hits, null, 1) : "no matches");
     }
     case "read_skill":
-      return ok(call.id, readSkill(ctx.config.skillsDir, String(call.arguments.name ?? "")));
+      return ok(call.id, readSkill(ctx.config.skillsDir, argText(call.arguments, "name")));
     case "propose_skill":
       return ok(call.id, proposeSkill(
-        ctx.config.skillsPendingDir, String(call.arguments.name ?? ""), String(call.arguments.content ?? ""),
+        ctx.config.skillsPendingDir, argText(call.arguments, "name"), argText(call.arguments, "content"),
       ));
     case "spawn_task": {
-      const goal = String(call.arguments.goal ?? "").trim();
+      const goal = argText(call.arguments, "goal").trim();
       if (!goal) return fail(call.id, "goal is required");
       const active = ctx.db.query<{ c: number }, [string]>(
         `SELECT COUNT(*) AS c FROM events WHERE inbox_id = ? AND source = 'task' AND status IN ('pending','running')`,
       ).get(ctx.inboxId)?.c ?? 0;
       if (active >= 20) return fail(call.id, "too many background tasks are already running (20)");
-      const agentName = typeof call.arguments.agent === "string" ? call.arguments.agent : "";
+      const agent = stringField(call.arguments, "agent");
+      const agentName = agent ?? "";
       // Same run, same request: the same id, so a retried run does not queue the task twice.
       const taskId = ctx.eventIds?.length
         ? createHash("sha256").update(JSON.stringify([ctx.sessionKey, ctx.eventIds, agentName, goal])).digest("hex").slice(0, 32)
@@ -544,9 +542,9 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
         payload: {
           type: "task",
           taskId,
-          agent: typeof call.arguments.agent === "string" ? call.arguments.agent : undefined,
+          agent,
           goal,
-          context: typeof call.arguments.context === "string" ? call.arguments.context : "",
+          context: stringField(call.arguments, "context") ?? "",
           parentSessionKey: ctx.sessionKey,
           tainted: ctx.taint?.value ?? false,
         },
@@ -557,6 +555,28 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
     default:
       return fail(call.id, `unknown tool: ${call.name}`);
   }
+}
+
+/** A tool result stored in tool_idempotency, or `undefined` when the row does not hold one. */
+function parseStoredResult(text: string): ToolResult | undefined {
+  const value = asRecord(parseJson(text));
+  if (!value) return undefined;
+  const { toolCallId, ok: succeeded, content, deferred, deferredId } = value;
+  if (typeof toolCallId !== "string" || typeof succeeded !== "boolean" || typeof content !== "string") {
+    return undefined;
+  }
+  return {
+    toolCallId,
+    ok: succeeded,
+    content,
+    ...(typeof deferred === "boolean" ? { deferred } : {}),
+    ...(typeof deferredId === "string" ? { deferredId } : {}),
+  };
+}
+
+/** A tool argument as text: `String(value)`, or the fallback when it is missing or null. */
+export function argText(args: Record<string, unknown>, key: string, fallback = ""): string {
+  return String(args[key] ?? fallback);
 }
 
 function ok(toolCallId: string, content: string): ToolResult {

@@ -19,13 +19,15 @@ export async function performSecretUse(opts: {
   const { broker, use, config } = opts;
   const problem = broker.check(use);
   if (problem) throw new Error(problem);
-  const spec = broker.spec(use.secret)!;
+  const spec = broker.spec(use.secret);
+  if (!spec) throw new Error(`unknown secret: ${use.secret}`);
   if (use.kind === "command" && resolveSandbox(config) !== "bwrap") {
     throw new Error("run_with_secret needs the bubblewrap sandbox");
   }
   const value = await broker.value(use.secret);
   if (use.kind === "http") {
-    const http = spec.http!;
+    const http = spec.http;
+    if (!http) throw new Error(`secret ${spec.name} cannot be used for HTTP requests`);
     const headers: Record<string, string> = {
       [http.header]: http.scheme ? `${http.scheme} ${value}` : value,
     };
@@ -50,7 +52,8 @@ export async function performSecretUse(opts: {
       status: res.status,
     };
   }
-  const command = spec.command!;
+  const command = spec.command;
+  if (!command) throw new Error(`secret ${spec.name} cannot be used in commands`);
   const result = await runCommand(config, {
     command: use.command,
     ...(use.cwd ? { cwd: use.cwd } : {}),

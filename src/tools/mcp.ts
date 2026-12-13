@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { z } from "zod";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
 import { errorMessage } from "../util/errors.js";
+import { isRecord, isStringArray, parseJson, stringField } from "../util/json.js";
 
 /**
  * MCP servers configured in DATA_DIR/mcp.json:
@@ -18,26 +20,41 @@ import { errorMessage } from "../util/errors.js";
  */
 export type McpServerSpec = {
   command: string;
-  args?: string[];
-  env?: Record<string, string>;
-  cwd?: string;
+  args?: string[] | undefined;
+  env?: Record<string, string> | undefined;
+  cwd?: string | undefined;
 };
 
 export type McpConfig = { servers: Record<string, McpServerSpec> };
 
+const mcpServerSpecSchema = z.object({
+  command: z.string(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  cwd: z.string().optional(),
+}) satisfies z.ZodType<McpServerSpec>;
+
 export function loadMcpConfig(file: string): McpConfig {
   if (!existsSync(file)) return { servers: {} };
-  const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<McpConfig> & { mcpServers?: McpConfig["servers"] };
-  const servers = raw.servers ?? raw.mcpServers ?? {};
-  for (const [name, spec] of Object.entries(servers)) {
+  const raw = parseJson(readFileSync(file, "utf8"));
+  if (!isRecord(raw)) throw new Error(`${file} must hold a JSON object`);
+  const { servers: listed, mcpServers } = raw;
+  const entries = listed ?? mcpServers ?? {};
+  if (!isRecord(entries)) throw new Error(`${file}: servers must be an object`);
+  const servers: Record<string, McpServerSpec> = {};
+  for (const [name, spec] of Object.entries(entries)) {
     if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) throw new Error(`invalid MCP server name: ${name}`);
-    if (!spec || typeof spec.command !== "string") throw new Error(`MCP server ${name} needs a command`);
+    if (!isRecord(spec) || stringField(spec, "command") === undefined) throw new Error(`MCP server ${name} needs a command`);
+    const parsed = mcpServerSpecSchema.safeParse(spec);
+    if (!parsed.success) throw new Error(`invalid MCP server ${name}: ${parsed.error.message.slice(0, 200)}`);
+    servers[name] = parsed.data;
   }
   return { servers };
 }
 
 export function expandEnv(env: Record<string, string> = {}): Record<string, string> {
-  const out: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+  const { PATH: systemPath = "/usr/bin:/bin" } = process.env;
+  const out: Record<string, string> = { PATH: systemPath };
   for (const [key, value] of Object.entries(env)) {
     out[key] = value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name: string) => process.env[name] ?? "");
   }
@@ -76,9 +93,10 @@ export class McpManager {
 
   private connect(name: string): Promise<Connected | undefined> {
     let pending = this.connected.get(name);
+    const spec = this.#config.servers[name];
+    if (!spec) return Promise.resolve(undefined);
     if (!pending) {
       pending = (async () => {
-        const spec = this.#config.servers[name]!;
         try {
           const transport = new StdioClientTransport({
             command: spec.command,
@@ -120,7 +138,8 @@ export class McpManager {
     const match = fullName.match(/^mcp__([a-zA-Z0-9_-]+)__(.+)$/);
     if (!match) throw new Error(`not an MCP tool: ${fullName}`);
     const [, server, toolPrefix] = match;
-    const connected = await this.connect(server!);
+    if (server === undefined || toolPrefix === undefined) throw new Error(`not an MCP tool: ${fullName}`);
+    const connected = await this.connect(server);
     if (!connected) throw new Error(`MCP server ${server} is unavailable`);
     const listed = await listAllTools(connected.client);
     const tool = listed.find((item) => `mcp__${server}__${item.name}`.slice(0, 64) === fullName) ??
@@ -147,9 +166,15 @@ export class McpManager {
 }
 
 function normalizeSchema(schema: unknown): ToolInputSchema {
-  if (schema && typeof schema === "object" && (schema as { type?: unknown }).type === "object") {
-    const value = schema as ToolInputSchema;
-    return { type: "object", properties: value.properties ?? {}, ...(value.required ? { required: value.required } : {}) };
+  if (isRecord(schema)) {
+    const { type, properties, required } = schema;
+    if (type === "object") {
+      return {
+        type: "object",
+        properties: isRecord(properties) ? properties : {},
+        ...(isStringArray(required) ? { required } : {}),
+      };
+    }
   }
   return { type: "object", properties: {} };
 }

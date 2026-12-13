@@ -1,3 +1,4 @@
+import { asRecord } from "../util/json.js";
 import type { Delivery } from "./dispatcher.js";
 
 /**
@@ -36,13 +37,14 @@ function recipients(value: unknown): string[] {
 
 /** Parse send_external arguments, or return why they are not usable. */
 export function parseExternalArgs(args: Readonly<Record<string, unknown>>): ExternalMessage | string {
-  const to = recipients(args.to);
-  const cc = recipients(args.cc);
-  const body = typeof args.body === "string" ? args.body : typeof args.text === "string" ? args.text : "";
-  const subject = typeof args.subject === "string" ? args.subject.trim() : "";
+  const { to: rawTo, cc: rawCc, body: rawBody, text: rawText, subject: rawSubject, inReplyTo } = args;
+  const to = recipients(rawTo);
+  const cc = recipients(rawCc);
+  const body = typeof rawBody === "string" ? rawBody : typeof rawText === "string" ? rawText : "";
+  const subject = typeof rawSubject === "string" ? rawSubject.trim() : "";
   if (to.length === 0 || !body.trim()) return "send_external requires recipient and body";
   if (to.length + cc.length > MAX_RECIPIENTS) return `send_external allows at most ${MAX_RECIPIENTS} recipients`;
-  if (args.inReplyTo !== undefined && (typeof args.inReplyTo !== "string" || !args.inReplyTo.trim())) {
+  if (inReplyTo !== undefined && (typeof inReplyTo !== "string" || !inReplyTo.trim())) {
     return "inReplyTo must be the id of the message being answered";
   }
   return {
@@ -50,7 +52,7 @@ export function parseExternalArgs(args: Readonly<Record<string, unknown>>): Exte
     cc,
     subject,
     body,
-    ...(typeof args.inReplyTo === "string" ? { inReplyTo: args.inReplyTo.trim() } : {}),
+    ...(typeof inReplyTo === "string" ? { inReplyTo: inReplyTo.trim() } : {}),
   };
 }
 
@@ -69,8 +71,9 @@ export function formatExternal(message: ExternalMessage): string {
 /** The structured message stored in outbox meta, when the row is a send_external. */
 export function externalFromDelivery(delivery: Pick<Delivery, "channel" | "meta">): ExternalMessage | undefined {
   if (delivery.channel !== "external") return undefined;
-  const stored = delivery.meta.external;
-  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return undefined;
-  const parsed = parseExternalArgs(stored as Record<string, unknown>);
+  const { external } = delivery.meta;
+  const stored = asRecord(external);
+  if (!stored) return undefined;
+  const parsed = parseExternalArgs(stored);
   return typeof parsed === "string" ? undefined : parsed;
 }

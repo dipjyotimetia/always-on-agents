@@ -18,8 +18,8 @@ export function listSkills(dir: string): Skill[] {
     .flatMap((entry) => {
       const file = path.join(dir, entry.name, "SKILL.md");
       if (!existsSync(file)) return [];
-      const { meta } = parseFrontmatter(readFileSync(file, "utf8"));
-      return [{ name: entry.name, description: meta.description ?? "", dir: path.join(dir, entry.name) }];
+      const { meta: { description } } = parseFrontmatter(readFileSync(file, "utf8"));
+      return [{ name: entry.name, description: description ?? "", dir: path.join(dir, entry.name) }];
     });
 }
 
@@ -33,8 +33,8 @@ export function readSkill(dir: string, name: string): string {
 export function proposeSkill(pendingDir: string, name: string, content: string): string {
   if (!NAME.test(name)) throw new Error("skill name must be lowercase letters, digits and hyphens");
   if (content.length > 40_000) throw new Error("skill is larger than 40,000 characters");
-  const { meta } = parseFrontmatter(content);
-  if (!meta.description) throw new Error("SKILL.md needs frontmatter with a description");
+  const { meta: { description } } = parseFrontmatter(content);
+  if (!description) throw new Error("SKILL.md needs frontmatter with a description");
   const dir = path.join(pendingDir, name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, "SKILL.md"), content, "utf8");

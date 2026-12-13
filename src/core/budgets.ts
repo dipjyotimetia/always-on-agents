@@ -6,15 +6,15 @@ export function dayKey(d = new Date()): string {
 
 export function getRunsToday(db: Db, inboxId: string): number {
   const row = db
-    .prepare(`SELECT runs FROM daily_budget WHERE day = ? AND inbox_id = ?`)
-    .get(dayKey(), inboxId) as { runs: number } | undefined;
+    .prepare<{ runs: number }, [string, string]>(`SELECT runs FROM daily_budget WHERE day = ? AND inbox_id = ?`)
+    .get(dayKey(), inboxId);
   return row?.runs ?? 0;
 }
 
 export function getTokensToday(db: Db, inboxId: string): number {
   const row = db
-    .prepare(`SELECT tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`)
-    .get(dayKey(), inboxId) as { tokens: number } | undefined;
+    .prepare<{ tokens: number }, [string, string]>(`SELECT tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`)
+    .get(dayKey(), inboxId);
   return row?.tokens ?? 0;
 }
 

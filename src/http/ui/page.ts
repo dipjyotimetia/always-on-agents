@@ -57,7 +57,7 @@ export function renderDashboardPage(opts: { nonce: string; agentName?: string } 
 </html>`;
 }
 
-const STYLES = String.raw`
+const STYLES = `
 :root{color-scheme:dark;--bg:#121415;--rail:#17191a;--panel:#1b1e1f;--panel2:#202425;--inset:#141617;--line:#2c3132;--line2:#3a4041;
 --ink:#f1f1ed;--muted:#9aa4a2;--soft:#c9cecc;--accent:#ddf69b;--accent-ink:#1b2410;--ok:#9cddb7;--warn:#ffce85;--danger:#ffa4a0;--info:#a9c8ff;
 --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--r:12px}

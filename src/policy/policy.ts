@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import { z } from "zod";
+import { isRecord, parseJson } from "../util/json.js";
 
 /**
  * Operator-owned tool policy. Every tool call is checked here before it runs:
@@ -7,19 +9,33 @@ import { existsSync, readFileSync } from "node:fs";
  */
 export type Decision = "allow" | "ask" | "deny";
 
+const decisionSchema = z.enum(["allow", "ask", "deny"]);
+
 export type PolicyRule = {
   /** Tool name, or a glob such as "mcp__github__*". */
   tool: string;
   /** Regex tested against the command for run_command (and Bash in the SDK engine). */
-  command?: string;
+  command?: string | undefined;
   /** Glob tested against the resolved path for file tools. */
-  path?: string;
+  path?: string | undefined;
   /** Hostname glob for web_fetch and proxied requests. */
-  host?: string;
+  host?: string | undefined;
   decision: Decision;
   /** Optional note shown in approval requests and logs. */
-  reason?: string;
+  reason?: string | undefined;
 };
+
+/** A rule as written in policy.json; keys this runtime does not know are kept. */
+const policyRuleSchema = z.looseObject({
+  tool: z.string(),
+  command: z.string().optional(),
+  path: z.string().optional(),
+  host: z.string().optional(),
+  decision: decisionSchema,
+  reason: z.string().optional(),
+}) satisfies z.ZodType<PolicyRule>;
+const policyDefaultsSchema = z.record(z.string(), decisionSchema);
+const escalateSchema = z.array(z.string());
 
 export type Policy = {
   rules: PolicyRule[];
@@ -39,7 +55,7 @@ export type PolicyInput = {
 export type PolicyVerdict = { decision: Decision; reason: string };
 
 /** Commands refused no matter what the policy file says. */
-const HARDLINE: Array<{ re: RegExp; label: string }> = [
+const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
   {
     re: /\brm\s+((-[a-z]*|--[a-z-]+)\s+)*(--\s+)?["']?(\/|~\/?|\$\{?HOME\}?\/?)["']?(\s|$|\*|;|&|\|)/i,
     label: "recursive delete of / or home",
@@ -128,19 +144,29 @@ export const DEFAULT_POLICY: Policy = {
 
 export function loadPolicy(policyPath: string): Policy {
   if (!existsSync(policyPath)) return DEFAULT_POLICY;
-  const raw = JSON.parse(readFileSync(policyPath, "utf8")) as Partial<Policy>;
-  const rules = Array.isArray(raw.rules) ? raw.rules : [];
-  for (const rule of rules) {
-    if (!rule || typeof rule.tool !== "string" ||
-        !["allow", "ask", "deny"].includes(String(rule.decision))) {
-      throw new Error(`invalid policy rule in ${policyPath}: ${JSON.stringify(rule)}`);
+  const raw = parseJson(readFileSync(policyPath, "utf8"));
+  if (!isRecord(raw)) throw new Error(`${policyPath} must hold a JSON object`);
+  const { rules: rawRules, defaults: rawDefaults, escalateWhenTainted: rawEscalate } = raw;
+  const rules: PolicyRule[] = [];
+  for (const item of Array.isArray(rawRules) ? rawRules : []) {
+    const parsed = policyRuleSchema.safeParse(item);
+    if (!parsed.success) {
+      throw new Error(`invalid policy rule in ${policyPath}: ${JSON.stringify(item)}`);
     }
+    const rule = parsed.data;
     if (rule.command) new RegExp(rule.command);
+    rules.push(rule);
+  }
+  const defaults = policyDefaultsSchema.safeParse(rawDefaults ?? {});
+  if (!defaults.success) throw new Error(`invalid policy defaults in ${policyPath}: ${JSON.stringify(rawDefaults)}`);
+  const escalate = escalateSchema.safeParse(rawEscalate ?? DEFAULT_POLICY.escalateWhenTainted);
+  if (!escalate.success) {
+    throw new Error(`invalid policy escalateWhenTainted in ${policyPath}: ${JSON.stringify(rawEscalate)}`);
   }
   return {
     rules,
-    defaults: { ...DEFAULT_POLICY.defaults, ...(raw.defaults ?? {}) },
-    escalateWhenTainted: raw.escalateWhenTainted ?? DEFAULT_POLICY.escalateWhenTainted,
+    defaults: { ...DEFAULT_POLICY.defaults, ...defaults.data },
+    escalateWhenTainted: escalate.data,
   };
 }
 
@@ -173,7 +199,7 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
     const key = Object.keys(policy.defaults)
       .filter((pattern) => globMatch(pattern, input.tool))
       .sort((a, b) => specificity(b) - specificity(a))[0];
-    verdict = { decision: key ? policy.defaults[key]! : "ask", reason: `default for ${key ?? "unknown tool"}` };
+    verdict = { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
   }
   if (input.tainted && verdict.decision === "allow" &&
       policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {
@@ -188,18 +214,20 @@ function specificity(pattern: string): number {
 
 function commandOf(input: PolicyInput): string | undefined {
   if (input.tool !== "run_command" && input.tool !== "Bash" && input.tool !== "run_with_secret") return undefined;
-  return typeof input.args.command === "string" ? input.args.command : "";
+  const { command } = input.args;
+  return typeof command === "string" ? command : "";
 }
 
 function pathOf(input: PolicyInput): string | undefined {
   for (const key of ["resolvedPath", "path", "file_path", "notebook_path"]) {
-    if (typeof input.args[key] === "string") return input.args[key] as string;
+    const value = input.args[key];
+    if (typeof value === "string") return value;
   }
   return undefined;
 }
 
 function hostOf(input: PolicyInput): string | undefined {
-  const url = input.args.url;
+  const { url } = input.args;
   if (typeof url !== "string") return undefined;
   try {
     return new URL(url).hostname;
@@ -213,7 +241,7 @@ export function globMatch(pattern: string, value: string): boolean {
   if (pattern === "*") return true;
   let re = "";
   for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]!;
+    const ch = pattern.charAt(i);
     if (ch === "*") {
       if (pattern[i + 1] === "*") {
         re += ".*";

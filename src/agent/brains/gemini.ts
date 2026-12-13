@@ -12,6 +12,7 @@ import type {
   BrainOutput,
   ToolCall,
 } from "../types.js";
+import { recordOrEmpty } from "../../util/json.js";
 
 export type GeminiBrainOptions = {
   apiKey?: string | undefined;
@@ -79,7 +80,7 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
           {
             id: call.id || randomUUID(),
             name: tool.name,
-            arguments: asRecord(call.args),
+            arguments: recordOrEmpty(call.args),
           },
         ];
       });
@@ -182,11 +183,4 @@ function geminiText(
     .map((part) => part.text ?? "")
     .filter(Boolean)
     .join("\n");
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return {};
 }

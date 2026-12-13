@@ -7,6 +7,7 @@ import type {
   TokenUsage,
   ToolCall,
 } from "../types.js";
+import { recordOrEmpty } from "../../util/json.js";
 
 export type AnthropicBrainOptions = {
   apiKey?: string | undefined;
@@ -61,7 +62,7 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
           toolCalls.push({
             id: block.id || randomUUID(),
             name: tool.name,
-            arguments: asRecord(block.input),
+            arguments: recordOrEmpty(block.input),
           });
         }
       }
@@ -174,11 +175,4 @@ function toAnthropicMessages(
   }
 
   return out;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return {};
 }

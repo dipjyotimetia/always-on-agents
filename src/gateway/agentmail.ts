@@ -1,10 +1,12 @@
+import { z } from "zod";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import type { Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";
 import { errorMessage } from "../util/errors.js";
-import type { Connector } from "./types.js";
+import { asRecord, parseJson, stringField, tryParseJson } from "../util/json.js";
+import type { Connector, GatewaySocketFactory } from "./types.js";
 
 /**
  * Email through an AgentMail inbox (https://agentmail.to).
@@ -22,30 +24,45 @@ import type { Connector } from "./types.js";
  */
 
 /** The fields of an AgentMail message this connector reads (the API uses snake_case). */
-type AgentMailMessage = {
-  inbox_id: string;
-  thread_id: string;
-  message_id: string;
-  labels?: string[];
-  timestamp: string;
-  from: string;
-  to?: string[];
-  cc?: string[];
-  subject?: string;
-  preview?: string;
-  text?: string;
-  html?: string;
-  extracted_text?: string;
-  in_reply_to?: string;
-  attachments?: Array<{ attachment_id: string; filename?: string; size?: number; content_type?: string }>;
-};
+const agentMailMessageSchema = z.object({
+  inbox_id: z.string(),
+  thread_id: z.string(),
+  message_id: z.string(),
+  labels: z.array(z.string()).nullish(),
+  timestamp: z.string(),
+  from: z.string(),
+  to: z.array(z.string()).nullish(),
+  cc: z.array(z.string()).nullish(),
+  subject: z.string().nullish(),
+  preview: z.string().nullish(),
+  text: z.string().nullish(),
+  html: z.string().nullish(),
+  extracted_text: z.string().nullish(),
+  in_reply_to: z.string().nullish(),
+  attachments: z.array(z.object({
+    filename: z.string().nullish(),
+    size: z.number().nullish(),
+    content_type: z.string().nullish(),
+  })).nullish(),
+});
+type AgentMailMessage = z.infer<typeof agentMailMessageSchema>;
 
-type ListMessagesResponse = {
-  messages: AgentMailMessage[];
-  next_page_token?: string;
-};
+/** A page of the message listing; items carry a preview only, not the body. */
+const listMessagesResponseSchema = z.object({
+  messages: z.array(z.object({
+    message_id: z.string(),
+    timestamp: z.string(),
+    labels: z.array(z.string()).nullish(),
+  })).nullish(),
+  next_page_token: z.string().nullish(),
+});
 
-type SocketEvent = { type?: string; event_type?: string };
+/** Validate an API response, failing the request when AgentMail sends something unexpected. */
+function expectShape<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error(`unexpected agentmail ${what}: ${parsed.error.message.slice(0, 200)}`);
+  return parsed.data;
+}
 
 export type AgentMailOptions = {
   db: Db;
@@ -55,7 +72,7 @@ export type AgentMailOptions = {
   onEvent?: () => void;
   /** Overrides for tests. */
   fetchImpl?: typeof fetch;
-  webSocketImpl?: typeof WebSocket;
+  webSocketImpl?: GatewaySocketFactory;
 };
 
 export type AgentMailConnector = Connector & {
@@ -83,12 +100,13 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     wake?.();
   };
 
-  async function api<T>(method: "GET" | "POST", route: string, init: {
+  /** Call the REST API; the parsed JSON body is returned unvalidated, so callers check its shape. */
+  async function api(method: "GET" | "POST", route: string, init: {
     query?: Record<string, string | undefined>;
     body?: unknown;
     headers?: Record<string, string>;
     signal?: AbortSignal | undefined;
-  } = {}): Promise<T> {
+  } = {}): Promise<unknown> {
     const url = new URL(`${base}${route}`);
     for (const [key, value] of Object.entries(init.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, value);
@@ -108,7 +126,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     });
     const text = await response.text();
     if (!response.ok) throw new Error(`agentmail ${method} ${route} returned ${response.status}: ${text.slice(0, 200)}`);
-    return (text ? JSON.parse(text) : undefined) as T;
+    return text ? parseJson(text) : undefined;
   }
 
   const readCursor = () => db.query<{ value: string }, [string]>(
@@ -172,20 +190,20 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     let added = 0;
     let pageToken: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
-      const list = await api<ListMessagesResponse>("GET", `${inboxPath}/messages`, {
+      const list = expectShape(listMessagesResponseSchema, await api("GET", `${inboxPath}/messages`, {
         query: { after: cursor, ascending: "true", limit: String(PAGE_SIZE), page_token: pageToken },
         signal,
-      });
+      }), "message list");
       for (const item of list.messages ?? []) {
         if (item.timestamp > newest) newest = item.timestamp;
         if (seen(item.message_id) || item.labels?.includes("sent")) continue;
         // Listings carry a preview only; fetch the message for its body.
-        const full = await api<AgentMailMessage>(
+        const full = expectShape(agentMailMessageSchema, await api(
           "GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal },
-        );
+        ), "message");
         if (ingest(full)) added++;
       }
-      pageToken = list.next_page_token;
+      pageToken = list.next_page_token ?? undefined;
       if (!pageToken) break;
     }
     writeCursor(newest);
@@ -195,7 +213,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
 
   /** One websocket session; resolves when it closes. New mail only triggers a poll. */
   async function listen(url: string, signal: AbortSignal): Promise<void> {
-    const Socket = opts.webSocketImpl ?? WebSocket;
+    const Socket: GatewaySocketFactory = opts.webSocketImpl ?? WebSocket;
     // Bun's WebSocket takes headers, which keeps the key out of the URL.
     const ws = new Socket(`${url.replace(/\/+$/, "")}/v0`, {
       headers: { authorization: `Bearer ${opts.apiKey}` },
@@ -215,14 +233,11 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         nudge(); // catch up on anything sent while disconnected
       });
       ws.addEventListener("message", (raw: MessageEvent) => {
-        let event: SocketEvent;
-        try {
-          event = JSON.parse(String(raw.data)) as SocketEvent;
-        } catch {
-          return;
-        }
-        if (event.type === "event" && event.event_type === "message.received") nudge();
-        if (event.type === "error") {
+        const event = asRecord(tryParseJson(String(raw.data)));
+        if (!event) return;
+        const type = stringField(event, "type");
+        if (type === "event" && stringField(event, "event_type") === "message.received") nudge();
+        if (type === "error") {
           console.error(JSON.stringify({ type: "agentmail.websocket_error", detail: String(raw.data).slice(0, 200) }));
         }
       });
@@ -265,7 +280,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     deliver,
     accepts(message) {
       const email = externalFromDelivery(message);
-      return Boolean(email) && [...email!.to, ...email!.cc].every(isEmailAddress);
+      return email !== undefined && [...email.to, ...email.cc].every(isEmailAddress);
     },
     async start(signal) {
       const listener = config.agentmailWebsocketUrl ? listenForever(config.agentmailWebsocketUrl, signal) : undefined;

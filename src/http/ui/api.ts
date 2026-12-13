@@ -10,13 +10,124 @@ import { loadPolicy } from "../../policy/policy.js";
 import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { listRoutines } from "../../timers/routines.js";
-import type { AgentMessage } from "../../agent/types.js";
 import { errorMessage } from "../../util/errors.js";
+import { asRecord, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
 
 /** Read models for the control UI. Everything here is a query; nothing writes. */
 
-export function listSessions(db: Db, limit = 200) {
-  return db.query<Record<string, unknown>, [number]>(
+export type SessionListRow = {
+  sessionKey: string;
+  inboxId: string;
+  status: string;
+  tainted: number;
+  updatedAt: string;
+  summary: string;
+  messages: number;
+  runs: number;
+  costUsd: number;
+  lastOutcome: string | null;
+  pendingApprovals: number;
+};
+
+type SessionRow = {
+  session_key: string;
+  inbox_id: string;
+  status: string;
+  tainted: number;
+  updated_at: string;
+  compact_summary: string | null;
+  transcript_json: string;
+  sdk_session_id: string | null;
+};
+
+export type SessionRunRow = {
+  id: number;
+  outcome: string;
+  silenceReason: string | null;
+  tokensIn: number | null;
+  tokensOut: number | null;
+  costUsd: number | null;
+  agent: string | null;
+  createdAt: string;
+};
+
+export type SessionEventRow = {
+  id: number;
+  source: string;
+  status: string;
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+  payload: string;
+};
+
+export type ApprovalRow = {
+  id: string;
+  sessionKey: string;
+  toolName: string;
+  arguments: string;
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt: string | null;
+  executedAt: string | null;
+  result: string;
+};
+
+export type TimerRow = {
+  id: number;
+  kind: string;
+  dueAt: string;
+  everySeconds: number | null;
+  cron: string | null;
+  status: string;
+  sessionKey: string | null;
+  payload: string;
+  updatedAt: string;
+};
+
+export type EventRow = {
+  id: number;
+  source: string;
+  sourceId: string;
+  sessionKey: string | null;
+  status: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  payload: string;
+};
+
+export type OutboxRow = {
+  id: number;
+  channel: string;
+  status: string;
+  attempts: number;
+  body: string;
+  createdAt: string;
+  sentAt: string | null;
+};
+
+/** A transcript entry as the UI shows it: the stored message with its content clipped. */
+export type TranscriptEntry = JsonObject & { content: string };
+
+/** The stored transcript without system prompts; entries that are not messages are skipped. */
+function readTranscript(json: string): TranscriptEntry[] {
+  const parsed = tryParseJson(json);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item: unknown): TranscriptEntry[] => {
+    const message = asRecord(item);
+    const content = message ? stringField(message, "content") : undefined;
+    if (!message || content === undefined) return [];
+    const { role } = message;
+    return role === "system" ? [] : [{ ...message, content: clip(content, 20_000) }];
+  });
+}
+
+export function listSessions(db: Db, limit = 200): SessionListRow[] {
+  return db.query<SessionListRow, [number]>(
     `SELECT s.session_key AS sessionKey, s.inbox_id AS inboxId, s.status, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
             CASE WHEN json_valid(s.transcript_json) THEN json_array_length(s.transcript_json) ELSE 0 END AS messages,
@@ -31,30 +142,21 @@ export function listSessions(db: Db, limit = 200) {
 }
 
 export function getSessionDetail(db: Db, sessionKey: string) {
-  const row = db.query<{
-    session_key: string; inbox_id: string; status: string; tainted: number; updated_at: string;
-    compact_summary: string | null; transcript_json: string; sdk_session_id: string | null;
-  }, [string]>(
+  const row = db.query<SessionRow, [string]>(
     `SELECT session_key, inbox_id, status, tainted, updated_at, compact_summary, transcript_json, sdk_session_id
      FROM sessions WHERE session_key = ? ORDER BY updated_at DESC LIMIT 1`,
   ).get(sessionKey);
-  const runs = db.query<Record<string, unknown>, [string]>(
+  const runs = db.query<SessionRunRow, [string]>(
     `SELECT id, outcome, silence_reason AS silenceReason, tokens_in AS tokensIn, tokens_out AS tokensOut,
             cost_usd AS costUsd, agent, created_at AS createdAt
      FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 30`,
   ).all(sessionKey);
-  const events = db.query<Record<string, unknown>, [string]>(
+  const events = db.query<SessionEventRow, [string]>(
     `SELECT id, source, status, attempts, last_error AS lastError, created_at AS createdAt,
             substr(payload, 1, 2000) AS payload
      FROM events WHERE session_key = ? ORDER BY id DESC LIMIT 30`,
   ).all(sessionKey);
   if (!row && runs.length === 0 && events.length === 0) return undefined;
-  let transcript: AgentMessage[] = [];
-  try {
-    transcript = row ? JSON.parse(row.transcript_json) as AgentMessage[] : [];
-  } catch {
-    transcript = [];
-  }
   return {
     sessionKey,
     inboxId: row?.inbox_id ?? "default",
@@ -64,19 +166,14 @@ export function getSessionDetail(db: Db, sessionKey: string) {
     summary: row?.compact_summary ?? null,
     engine: row?.sdk_session_id ? "claude-agent-sdk" : "native",
     // The system prompt is rebuilt every run and is long; the UI does not need it.
-    transcript: transcript
-      .filter((message) => message.role !== "system")
-      .map((message) => ({
-        ...message,
-        content: clip(message.content, 20_000),
-      })),
+    transcript: row ? readTranscript(row.transcript_json) : [],
     runs,
     events,
   };
 }
 
-export function listApprovals(db: Db, limit = 100) {
-  return db.query<Record<string, unknown>, [number]>(
+export function listApprovals(db: Db, limit = 100): ApprovalRow[] {
+  return db.query<ApprovalRow, [number]>(
     `SELECT id, session_key AS sessionKey, tool_name AS toolName, arguments_json AS arguments, status,
             created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt,
             executed_at AS executedAt, substr(COALESCE(result_json, ''), 1, 2000) AS result
@@ -86,7 +183,7 @@ export function listApprovals(db: Db, limit = 100) {
 }
 
 export function listSchedules(db: Db) {
-  const timers = db.query<Record<string, unknown>, []>(
+  const timers = db.query<TimerRow, []>(
     `SELECT t.id, t.kind, t.due_at AS dueAt, t.every_s AS everySeconds, t.cron, t.status,
             t.session_key AS sessionKey, substr(t.payload, 1, 600) AS payload, t.updated_at AS updatedAt
      FROM timers t LEFT JOIN routines r ON r.timer_id = t.id
@@ -179,7 +276,7 @@ export function getPolicyView(config: Config) {
 
 export function getSecretsView(config: Config, db: Db, broker?: SecretBroker) {
   let error: string | null = null;
-  let catalog: Array<Record<string, unknown>> = [];
+  let catalog: JsonObject[] = [];
   try {
     catalog = [...loadSecretCatalog(config.secretsPath).values()].map((spec) => ({
       name: spec.name, ref: spec.ref, description: spec.description, approval: spec.approval,
@@ -199,10 +296,10 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker) {
   };
 }
 
-export function listEvents(db: Db, status: string | undefined, limit = 100) {
-  const statuses = ["pending", "running", "done", "failed", "dead"];
+export function listEvents(db: Db, status: string | undefined, limit = 100): EventRow[] {
+  const statuses: readonly string[] = ["pending", "running", "done", "failed", "dead"];
   const filter = status && statuses.includes(status) ? status : undefined;
-  return db.query<Record<string, unknown>, (string | number)[]>(
+  return db.query<EventRow, (string | number)[]>(
     `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts,
             max_attempts AS maxAttempts, last_error AS lastError, created_at AS createdAt,
             updated_at AS updatedAt, substr(payload, 1, 1200) AS payload
@@ -210,8 +307,8 @@ export function listEvents(db: Db, status: string | undefined, limit = 100) {
   ).all(...(filter ? [filter, limit] : [limit]));
 }
 
-export function listOutbox(db: Db, limit = 100) {
-  return db.query<Record<string, unknown>, [number]>(
+export function listOutbox(db: Db, limit = 100): OutboxRow[] {
+  return db.query<OutboxRow, [number]>(
     `SELECT id, channel, status, attempts, substr(body, 1, 2000) AS body, created_at AS createdAt, sent_at AS sentAt
      FROM outbox ORDER BY id DESC LIMIT ?`,
   ).all(limit);

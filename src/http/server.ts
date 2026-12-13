@@ -29,6 +29,7 @@ export type HandlerDeps = {
 
 import type { SecretBroker } from "../secrets/broker.js";
 import { errorMessage } from "../util/errors.js";
+import { isRecord, parseJson } from "../util/json.js";
 
 export function createIngressServer(deps: HandlerDeps): Server {
   return createServer((req, res) => {
@@ -78,7 +79,7 @@ async function handle(
       );
       // Older clients send the secret in the body of POST /api/control/stop.
       if (!operator && req.method === "POST" && url.pathname === "/api/control/stop") {
-        const secret = (await body()).secret;
+        const { secret } = await body();
         if (typeof secret === "string" && secretsEqual(secret, deps.config.approvalSecret)) operator = { via: "secret" };
       }
       if (req.method === "GET" && url.pathname === "/api/whoami") {
@@ -141,23 +142,24 @@ async function handle(
       }
 
       const body = parseBody(raw);
-      const source = String(body.source ?? "webhook");
+      const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
+      const source = String(rawSource ?? "webhook");
       if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator"].includes(source)) {
         return json(res, 400, { error: "reserved event source" });
       }
-      const sourceId = String(body.sourceId ?? body.id ?? "");
+      const sourceId = String(rawSourceId ?? rawId ?? "");
       if (!sourceId) return json(res, 400, { error: "sourceId required" });
 
-      const sessionKey = typeof body.sessionKey === "string" && body.sessionKey ? body.sessionKey : null;
+      const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
       if (sessionKey && /^(routine|ephemeral|task|chat):/.test(sessionKey)) {
         return json(res, 400, { error: "reserved session key" });
       }
       const result = insertEvent(deps.db, {
-        inboxId: String(body.inboxId ?? "default"),
+        inboxId: String(inboxId ?? "default"),
         source,
         sourceId,
         sessionKey,
-        payload: body.payload ?? body,
+        payload: payload ?? body,
         maxAttempts: deps.config.eventMaxAttempts,
       });
 
@@ -178,14 +180,13 @@ async function handle(
       if (!rl.allowed) return json(res, 429, { error: "rate limit exceeded" });
 
       const raw = await readRawBody(req, deps.config.maxBodyBytes);
-      const body = parseBody(raw);
-      const secret = String(body.secret ?? req.headers["x-approval-secret"] ?? "");
+      const { secret: bodySecret, deferredId: rawDeferredId, decision } = parseBody(raw);
+      const secret = String(bodySecret ?? req.headers["x-approval-secret"] ?? "");
       if (!secretsEqual(secret, deps.config.approvalSecret)) {
         return json(res, 401, { error: "invalid approval secret" });
       }
 
-      const deferredId = String(body.deferredId ?? "");
-      const decision = body.decision;
+      const deferredId = String(rawDeferredId ?? "");
       if (decision !== "approved" && decision !== "denied") {
         return json(res, 400, { error: "decision must be approved or denied" });
       }
@@ -224,11 +225,11 @@ async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buff
 }
 
 function parseBody(raw: Buffer): Record<string, unknown> {
-  const parsed: unknown = raw.length ? JSON.parse(raw.toString("utf8")) : {};
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  const parsed = raw.length ? parseJson(raw.toString("utf8")) : {};
+  if (!isRecord(parsed)) {
     throw new SyntaxError("expected a JSON object");
   }
-  return parsed as Record<string, unknown>;
+  return parsed;
 }
 
 const CONTROL_INPUT_ERRORS = new RegExp([

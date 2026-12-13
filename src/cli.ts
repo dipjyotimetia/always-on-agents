@@ -19,6 +19,7 @@ import { listSilences, silenceStats } from "./ops/silence.js";
 import { trustsServeHeaders } from "./http/auth.js";
 import { listSecretAccess } from "./secrets/broker.js";
 import { errorMessage } from "./util/errors.js";
+import { parseJson, recordOrEmpty } from "./util/json.js";
 
 function usage(): never {
   console.log(`always-on-agents
@@ -71,12 +72,13 @@ async function main(): Promise<void> {
         break;
       case "ingest": {
         const raw = args[0] ?? "{}";
-        const body = JSON.parse(raw) as Record<string, unknown>;
+        const parsed = parseJson(raw);
+        const { source, sourceId, id: eventId, sessionKey, payload } = recordOrEmpty(parsed);
         const result = insertEvent(runtime.db, {
-          source: String(body.source ?? "cli"),
-          sourceId: String(body.sourceId ?? body.id ?? `cli-${Date.now()}`),
-          sessionKey: body.sessionKey ? String(body.sessionKey) : null,
-          payload: body.payload ?? body,
+          source: String(source ?? "cli"),
+          sourceId: String(sourceId ?? eventId ?? `cli-${Date.now()}`),
+          sessionKey: sessionKey ? String(sessionKey) : null,
+          payload: payload ?? parsed,
         });
         runtime.wake.signal();
         console.log(JSON.stringify({ inserted: result.inserted, event: result.event }));
@@ -167,7 +169,7 @@ async function main(): Promise<void> {
         } else if (action === "show" && id) {
           const row = getDeferredCall(runtime.db, id);
           if (!row) throw new Error(`no deferred call ${id}`);
-          console.log(JSON.stringify({ ...row, arguments: JSON.parse(row.arguments_json) as unknown }, null, 2));
+          console.log(JSON.stringify({ ...row, arguments: parseJson(row.arguments_json) }, null, 2));
         } else if ((action === "approve" || action === "deny") && id) {
           console.log(JSON.stringify(submitApproval(runtime.db, id, action === "approve" ? "approved" : "denied")));
         } else usage();
@@ -176,7 +178,7 @@ async function main(): Promise<void> {
       case "untaint": {
         const [key] = args;
         if (!key) usage();
-        const changed = runtime.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(key!).changes;
+        const changed = runtime.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(key).changes;
         console.log(JSON.stringify({ sessionKey: key, cleared: changed > 0 }));
         break;
       }
@@ -192,7 +194,7 @@ async function main(): Promise<void> {
         const [action, tool, json] = args;
         if (action !== "check" || !tool) usage();
         const policy = loadPolicy(runtime.config.policyPath);
-        const parsed = json ? JSON.parse(json) as Record<string, unknown> : {};
+        const parsed = json ? recordOrEmpty(parseJson(json)) : {};
         console.log(JSON.stringify({
           untainted: evaluatePolicy(policy, { tool, args: parsed }),
           tainted: evaluatePolicy(policy, { tool, args: parsed, tainted: true }),
@@ -222,6 +224,7 @@ async function main(): Promise<void> {
           });
           probe = `data dir ${result.stdout.trim() || result.stderr.trim()} inside the sandbox`;
         }
+        runtime.services();
         console.log(JSON.stringify({
           engine: runtime.config.engine,
           sandbox,
@@ -231,7 +234,7 @@ async function main(): Promise<void> {
           readRoots: runtime.config.readRoots,
           dataDir: runtime.config.dataDir,
           webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
-          secrets: (runtime.services(), { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword }),
+          secrets: { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword },
           chat: runtime.adapters.map((adapter) => adapter.name),
           connectors: runtime.connectors.map((connector) => connector.name),
           ...(runtime.config.agentmailInboxId ? {

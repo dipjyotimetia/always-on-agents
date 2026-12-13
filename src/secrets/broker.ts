@@ -3,6 +3,7 @@ import { hardlineViolation } from "../policy/policy.js";
 import { isOpRef, urlAllowed, type SecretCatalog, type SecretSpec } from "./catalog.js";
 import type { SecretResolver } from "./onepassword.js";
 import { errorMessage } from "../util/errors.js";
+import { parseJson, stringField } from "../util/json.js";
 
 /** A request to use one secret, exactly as stored for approval. */
 export type SecretUse =
@@ -150,11 +151,11 @@ export class SecretBroker {
   }
 
   /** Redact any JSON-serialisable value. */
-  redactValue<T>(value: T): T {
+  redactValue(value: unknown): unknown {
     if (this.known.size === 0 || value === undefined) return value;
     const text = JSON.stringify(value);
     const clean = this.redact(text);
-    return clean === text ? value : JSON.parse(clean) as T;
+    return clean === text ? value : parseJson(clean);
   }
 }
 
@@ -177,8 +178,21 @@ export function recordSecretAccess(db: Db, entry: {
     entry.outcome, entry.deferredId ?? null, entry.detail?.slice(0, 500) ?? null);
 }
 
-export function listSecretAccess(db: Db, limit = 100): Array<Record<string, unknown>> {
-  return db.query<Record<string, unknown>, [number]>(
+/** One row of the secret audit log, as listed for the operator. */
+export type SecretAccessRow = {
+  id: number;
+  at: string;
+  secret: string;
+  sessionKey: string;
+  tool: string;
+  target: string;
+  outcome: SecretAuditOutcome;
+  deferredId: string | null;
+  detail: string | null;
+};
+
+export function listSecretAccess(db: Db, limit = 100): SecretAccessRow[] {
+  return db.query<SecretAccessRow, [number]>(
     `SELECT id, at, secret, session_key AS sessionKey, tool, target, outcome, deferred_id AS deferredId, detail
      FROM secret_access ORDER BY id DESC LIMIT ?`,
   ).all(limit);
@@ -187,21 +201,27 @@ export function listSecretAccess(db: Db, limit = 100): Array<Record<string, unkn
 /** The use a tool call asks for, or an error. */
 export function parseSecretUse(tool: string, args: Record<string, unknown>): SecretUse | string {
   if (tool === "run_with_secret") {
-    if (typeof args.secret !== "string" || typeof args.command !== "string" || !args.command.trim()) {
+    const secret = stringField(args, "secret");
+    const command = stringField(args, "command");
+    if (secret === undefined || command === undefined || !command.trim()) {
       return "run_with_secret needs secret and command";
     }
+    const cwd = stringField(args, "cwd");
     return {
-      kind: "command", secret: args.secret, command: args.command,
-      ...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
+      kind: "command", secret, command,
+      ...(cwd !== undefined ? { cwd } : {}),
     };
   }
-  if (typeof args.url !== "string") return "proxied_request needs url";
+  const url = stringField(args, "url");
+  if (url === undefined) return "proxied_request needs url";
+  const method = stringField(args, "method");
+  const body = stringField(args, "body");
   return {
     kind: "http",
-    secret: typeof args.credential === "string" ? args.credential : "api",
-    url: args.url,
-    method: typeof args.method === "string" ? args.method.toUpperCase() : "POST",
-    ...(typeof args.body === "string" ? { body: args.body } : {}),
+    secret: stringField(args, "credential") ?? "api",
+    url,
+    method: method !== undefined ? method.toUpperCase() : "POST",
+    ...(body !== undefined ? { body } : {}),
   };
 }
 

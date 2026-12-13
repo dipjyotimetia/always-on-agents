@@ -37,8 +37,8 @@ export class RwLock {
   private release(mode: "shared" | "exclusive"): void {
     if (mode === "shared") this.shared -= 1;
     else this.exclusive = false;
-    while (this.queue.length > 0 && this.canGrant(this.queue[0]!.mode)) {
-      const next = this.queue.shift()!;
+    for (let next = this.queue[0]; next && this.canGrant(next.mode); next = this.queue[0]) {
+      this.queue.shift();
       this.grant(next.mode);
       next.resolve();
       if (next.mode === "exclusive") break;

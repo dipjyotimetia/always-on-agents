@@ -27,13 +27,14 @@ export type AgentDefinition = {
 
 export function parseFrontmatter(raw: string): { meta: Record<string, string>; body: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!match) return { meta: {}, body: raw.trim() };
+  const [, header, rest] = match ?? [];
+  if (header === undefined || rest === undefined) return { meta: {}, body: raw.trim() };
   const meta: Record<string, string> = {};
-  for (const line of match[1]!.split(/\r?\n/)) {
-    const kv = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
-    if (kv) meta[kv[1]!.toLowerCase()] = kv[2]!.trim().replace(/^["']|["']$/g, "");
+  for (const line of header.split(/\r?\n/)) {
+    const [, key, value] = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/) ?? [];
+    if (key !== undefined && value !== undefined) meta[key.toLowerCase()] = value.trim().replace(/^["']|["']$/g, "");
   }
-  return { meta, body: match[2]!.trim() };
+  return { meta, body: rest.trim() };
 }
 
 function parseList(value: string | undefined): string[] | undefined {
@@ -47,16 +48,17 @@ export function loadAgents(dir: string): Map<string, AgentDefinition> {
   if (!existsSync(dir)) return agents;
   for (const file of readdirSync(dir).filter((item) => item.endsWith(".md")).sort()) {
     const { meta, body } = parseFrontmatter(readFileSync(path.join(dir, file), "utf8"));
-    const name = meta.name ?? file.replace(/\.md$/, "");
+    const { name: metaName, description, model, max_turns: rawMaxTurns, tools: rawTools } = meta;
+    const name = metaName ?? file.replace(/\.md$/, "");
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) continue;
-    const maxTurns = meta.max_turns ? Number(meta.max_turns) : undefined;
-    const tools = parseList(meta.tools);
+    const maxTurns = rawMaxTurns ? Number(rawMaxTurns) : undefined;
+    const tools = parseList(rawTools);
     agents.set(name, {
       name,
-      description: meta.description ?? `Custom agent ${name}`,
+      description: description ?? `Custom agent ${name}`,
       prompt: body || `You are the ${name} agent.`,
       ...(tools ? { tools } : {}),
-      ...(meta.model ? { model: meta.model } : {}),
+      ...(model ? { model } : {}),
       ...(maxTurns && Number.isSafeInteger(maxTurns) && maxTurns > 0 ? { maxTurns } : {}),
     });
   }

@@ -17,6 +17,12 @@ import { createIngressServer } from "../src/http/server.js";
 import { silenceStats } from "../src/ops/silence.js";
 import { getBacklogMetrics } from "../src/ops/metrics.js";
 import type { AgentMessage } from "../src/agent/types.js";
+import { z } from "zod";
+
+const dashboardSchema = z.object({
+  metrics: z.object({ events: z.record(z.string(), z.number()) }),
+  events: z.array(z.object({ source_id: z.string() })),
+});
 
 let dir: string;
 let runtime: Runtime;
@@ -75,8 +81,8 @@ describe("always-on architecture acceptance", () => {
     await runtime.runOnce();
 
     const row = runtime.db
-      .prepare(`SELECT status, attempts FROM events WHERE id = ?`)
-      .get(event!.id) as { status: string; attempts: number };
+      .prepare<{ status: string; attempts: number }, [number]>(`SELECT status, attempts FROM events WHERE id = ?`)
+      .get(event!.id)!;
     expect(row.status).toBe("done");
     expect(row.attempts).toBeGreaterThanOrEqual(1);
   });
@@ -94,8 +100,8 @@ describe("always-on architecture acceptance", () => {
       .run(event!.id);
     markEventsFailed(runtime.db, [event!.id], "boom");
     const row = runtime.db
-      .prepare(`SELECT status, attempts FROM events WHERE id = ?`)
-      .get(event!.id) as { status: string; attempts: number };
+      .prepare<{ status: string; attempts: number }, [number]>(`SELECT status, attempts FROM events WHERE id = ?`)
+      .get(event!.id)!;
     expect(row.status).toBe("pending");
 
     runtime.db
@@ -123,8 +129,8 @@ describe("always-on architecture acceptance", () => {
     expect(fired).toBe(1);
     await runtime.runOnce();
     const done = runtime.db
-      .prepare(`SELECT status FROM events WHERE source = 'timer'`)
-      .get() as { status: string };
+      .prepare<{ status: string }, []>(`SELECT status FROM events WHERE source = 'timer'`)
+      .get()!;
     expect(done.status).toBe("done");
   });
 
@@ -139,8 +145,8 @@ describe("always-on architecture acceptance", () => {
     }
     await runtime.runOnce();
     const runs = runtime.db
-      .prepare(`SELECT * FROM run_log WHERE session_key = 'thread-1'`)
-      .all() as Array<{ event_ids: string }>;
+      .prepare<{ event_ids: string }, []>(`SELECT * FROM run_log WHERE session_key = 'thread-1'`)
+      .all();
     expect(runs.length).toBe(1);
     expect(JSON.parse(runs[0]!.event_ids)).toEqual([1, 2, 3]);
   });
@@ -155,8 +161,8 @@ describe("always-on architecture acceptance", () => {
     await runtime.runOnce();
 
     const deferred = runtime.db
-      .prepare(`SELECT * FROM deferred_calls`)
-      .get() as { id: string; status: string; arguments_json: string };
+      .prepare<{ id: string; status: string; arguments_json: string }, []>(`SELECT * FROM deferred_calls`)
+      .get()!;
     expect(deferred.status).toBe("pending");
     expect(JSON.parse(deferred.arguments_json)).toMatchObject({
       to: "other@example.com",
@@ -176,16 +182,16 @@ describe("always-on architecture acceptance", () => {
     expect(after.status).toBe("executed");
 
     const external = runtime.db
-      .prepare(`SELECT body, status FROM outbox WHERE channel = 'external'`)
-      .all() as Array<{ body: string; status: string }>;
+      .prepare<{ body: string; status: string }, []>(`SELECT body, status FROM outbox WHERE channel = 'external'`)
+      .all();
     expect(external.some((m) => /other@example.com/.test(m.body))).toBe(true);
     expect(external.every((m) => m.status === "sent" || m.status === "pending")).toBe(
       true,
     );
 
     const outcome = runtime.db
-      .prepare(`SELECT outcome FROM run_log ORDER BY id DESC LIMIT 1`)
-      .get() as { outcome: string };
+      .prepare<{ outcome: string }, []>(`SELECT outcome FROM run_log ORDER BY id DESC LIMIT 1`)
+      .get()!;
     expect(outcome.outcome).toBe("executed_approval");
   });
 
@@ -194,15 +200,16 @@ describe("always-on architecture acceptance", () => {
     insertEvent(runtime.db, { source: "user", sourceId: "request", sessionKey,
       payload: { text: "please email anyone" } });
     await runtime.runOnce();
-    const call = runtime.db.prepare("SELECT id FROM deferred_calls").get() as { id: string };
+    const call = runtime.db.prepare<{ id: string }, []>("SELECT id FROM deferred_calls").get()!;
     resolveDeferredCall(runtime.db, { id: call.id, decision: "approved" });
     insertEvent(runtime.db, { source: "approval", sourceId: "decision", sessionKey,
       payload: { decision: "approved", deferredId: call.id } });
     insertEvent(runtime.db, { source: "user", sourceId: "next", sessionKey,
       payload: { text: "independent message" } });
     await runtime.runOnce();
-    const session = runtime.db.prepare("SELECT transcript_json FROM sessions WHERE session_key = ?")
-      .get(sessionKey) as { transcript_json: string };
+    const session = runtime.db
+      .prepare<{ transcript_json: string }, [string]>("SELECT transcript_json FROM sessions WHERE session_key = ?")
+      .get(sessionKey)!;
     expect(session.transcript_json).toContain("please email anyone");
     expect(session.transcript_json).toContain("independent message");
   });
@@ -230,8 +237,10 @@ describe("always-on architecture acceptance", () => {
     });
     await runtime.runOnce();
     const run = runtime.db
-      .prepare(`SELECT outcome, silence_reason FROM run_log ORDER BY id DESC LIMIT 1`)
-      .get() as { outcome: string; silence_reason: string };
+      .prepare<{ outcome: string; silence_reason: string }, []>(
+        `SELECT outcome, silence_reason FROM run_log ORDER BY id DESC LIMIT 1`,
+      )
+      .get()!;
     expect(run.outcome).toBe("silence");
     expect(run.silence_reason.length).toBeGreaterThan(0);
     expect(silenceStats(runtime.db).silences).toBeGreaterThan(0);
@@ -253,13 +262,14 @@ describe("always-on architecture acceptance", () => {
     await runtime.runOnce();
 
     const event = runtime.db
-      .prepare(`SELECT status FROM events WHERE source_id = 'stopped-1'`)
-      .get() as { status: string };
+      .prepare<{ status: string }, []>(`SELECT status FROM events WHERE source_id = 'stopped-1'`)
+      .get()!;
     expect(event.status).toBe("pending");
 
     const metrics = getBacklogMetrics(runtime.db, runtime.config);
     expect(metrics.stopped).toBe(true);
-    expect(metrics.events.pending).toBeGreaterThanOrEqual(1);
+    const { pending } = metrics.events;
+    expect(pending).toBeGreaterThanOrEqual(1);
   });
 
   it("allows only one active worker lease per inbox with fence CAS", () => {
@@ -398,8 +408,10 @@ describe("always-on architecture acceptance", () => {
     });
     await runtime.runOnce();
     const run = runtime.db
-      .prepare(`SELECT outcome, silence_reason FROM run_log ORDER BY id DESC LIMIT 1`)
-      .get() as { outcome: string; silence_reason: string };
+      .prepare<{ outcome: string; silence_reason: string }, []>(
+        `SELECT outcome, silence_reason FROM run_log ORDER BY id DESC LIMIT 1`,
+      )
+      .get()!;
     expect(run.outcome).toBe("silence");
     expect(run.silence_reason).toMatch(/not auto-notified/i);
   });
@@ -460,10 +472,7 @@ describe("always-on architecture acceptance", () => {
       headers: { "x-approval-secret": runtime.config.approvalSecret },
     });
     expect(dash.status).toBe(200);
-    const body = (await dash.json()) as {
-      metrics: { events: Record<string, number> };
-      events: Array<{ source_id: string }>;
-    };
+    const body = dashboardSchema.parse(await dash.json());
     expect(body.events.some((e) => e.source_id === "dash-1")).toBe(true);
 
     const stop = await fetch(`${base}/api/control/stop`, {

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { isRecord, parseJson } from "../util/json.js";
 
 /**
  * The operator's list of secrets the agent may use. It lives in DATA_DIR/secrets.json,
@@ -51,9 +52,9 @@ const RESERVED_ENV = new Set(["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TERM", "U
 export function loadSecretCatalog(file: string): SecretCatalog {
   const catalog: SecretCatalog = new Map();
   if (!existsSync(file)) return catalog;
-  const raw = JSON.parse(readFileSync(file, "utf8")) as { secrets?: Record<string, unknown> };
-  const entries = raw.secrets;
-  if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
+  const raw = parseJson(readFileSync(file, "utf8"));
+  const { secrets: entries } = isRecord(raw) ? raw : {};
+  if (!isRecord(entries)) {
     throw new Error(`${file} must have a "secrets" object`);
   }
   for (const [name, value] of Object.entries(entries)) {
@@ -89,54 +90,56 @@ function parseSpec(name: string, value: unknown): SecretSpec {
     throw new Error(`secret ${name}: ${why}`);
   };
   if (!NAME.test(name)) fail("name must be lowercase letters, digits and _");
-  if (!value || typeof value !== "object" || Array.isArray(value)) fail("must be an object");
-  const v = value as Record<string, unknown>;
-  const ref = typeof v.ref === "string" ? v.ref.trim() : "";
+  if (!isRecord(value)) return fail("must be an object");
+  const { ref: rawRef, approval: rawApproval, description, trustOutput, http, command } = value;
+  const ref = typeof rawRef === "string" ? rawRef.trim() : "";
   if (!isOpRef(ref) && !/^env:[A-Z_][A-Z0-9_]*$/.test(ref)) {
     fail("ref must be op://vault/item/field or env:NAME");
   }
-  const approval = v.approval ?? "ask";
-  if (approval !== "ask" && approval !== "allow") fail('approval must be "ask" or "allow"');
+  const approval = rawApproval ?? "ask";
+  if (approval !== "ask" && approval !== "allow") return fail('approval must be "ask" or "allow"');
   const spec: SecretSpec = {
     name,
     ref,
-    description: typeof v.description === "string" ? v.description.slice(0, 300) : "",
-    approval: approval as "ask" | "allow",
-    trustOutput: v.trustOutput === true,
+    description: typeof description === "string" ? description.slice(0, 300) : "",
+    approval,
+    trustOutput: trustOutput === true,
   };
-  if (v.http !== undefined) {
-    const http = v.http as Record<string, unknown>;
+  if (http !== undefined) {
     if (!http || typeof http !== "object") fail("http must be an object");
-    const urls = Array.isArray(http.urls) ? http.urls : [];
-    if (urls.length === 0) fail("http.urls needs at least one URL");
-    for (const url of urls) {
-      if (typeof url !== "string") fail("http.urls must be strings");
-      const parsed = new URL(url as string);
+    const { urls: rawUrls, methods: rawMethods, header: rawHeader, scheme, returnBody } = isRecord(http) ? http : {};
+    const listed: readonly unknown[] = Array.isArray(rawUrls) ? rawUrls : [];
+    if (listed.length === 0) fail("http.urls needs at least one URL");
+    const urls: string[] = [];
+    for (const url of listed) {
+      if (typeof url !== "string") return fail("http.urls must be strings");
+      const parsed = new URL(url);
       if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash || parsed.search) {
-        fail(`http.urls entry ${String(url)} must be a plain https URL`);
+        fail(`http.urls entry ${url} must be a plain https URL`);
       }
+      urls.push(url);
     }
-    const methods = (Array.isArray(http.methods) ? http.methods : ["GET"]).map((m) => String(m).trim().toUpperCase());
+    const methods = (Array.isArray(rawMethods) ? rawMethods : ["GET"]).map((m) => String(m).trim().toUpperCase());
     if (methods.some((m) => !/^[A-Z]{3,7}$/.test(m))) fail("http.methods must be HTTP verbs");
-    const header = typeof http.header === "string" ? http.header : "Authorization";
+    const header = typeof rawHeader === "string" ? rawHeader : "Authorization";
     if (!HEADER.test(header)) fail("http.header is not a valid header name");
     spec.http = {
-      urls: urls as string[],
+      urls,
       methods,
       header,
-      scheme: typeof http.scheme === "string" ? http.scheme.trim() : "Bearer",
-      returnBody: http.returnBody === true,
+      scheme: typeof scheme === "string" ? scheme.trim() : "Bearer",
+      returnBody: returnBody === true,
     };
   }
-  if (v.command !== undefined) {
-    const command = v.command as Record<string, unknown>;
+  if (command !== undefined) {
     if (!command || typeof command !== "object") fail("command must be an object");
-    const env = typeof command.env === "string" ? command.env : "";
+    const { env: rawEnv, pattern: rawPattern, network } = isRecord(command) ? command : {};
+    const env = typeof rawEnv === "string" ? rawEnv : "";
     if (!ENV_NAME.test(env) || RESERVED_ENV.has(env)) fail("command.env must be an uppercase variable name the sandbox does not set");
-    const pattern = typeof command.pattern === "string" ? command.pattern : "";
+    const pattern = typeof rawPattern === "string" ? rawPattern : "";
     if (!pattern.startsWith("^") || !pattern.endsWith("$")) fail("command.pattern must be anchored with ^ and $");
     new RegExp(pattern);
-    spec.command = { env, pattern, network: command.network !== false };
+    spec.command = { env, pattern, network: network !== false };
   }
   if (!spec.http && !spec.command) fail("needs http or command (or both)");
   return spec;
