@@ -1,0 +1,451 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { IncomingMessage } from "node:http";
+import { Socket } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { z } from "zod";
+import { createRuntime, resolveTailnet, type Runtime } from "../src/core/runtime.js";
+import type { Config } from "../src/core/config.js";
+import { loadConfig } from "../src/core/config.js";
+import { createIngressServer } from "../src/http/server.js";
+import { authenticateOperator } from "../src/http/auth.js";
+import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
+import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
+import { saveRoutine } from "../src/timers/routines.js";
+import { isTailnetAddress, parseSelf, parseWhois, type TailnetIdentity, type TailscaleClient } from "../src/http/tailscale.js";
+import type { LiveEvent } from "../src/ops/live.js";
+import type { Brain, BrainOutput } from "../src/agent/types.js";
+
+const SECRET = "test-operator-secret-0123456789";
+let root: string;
+let runtime: Runtime;
+
+function config(extra: Partial<Config> = {}): Partial<Config> {
+  return {
+    dataDir: path.join(root, "data"),
+    workspaceDir: path.join(root, "workspace"),
+    brain: "mock",
+    sandbox: "none",
+    compactWithModel: false,
+    browser: false,
+    approvalSecret: SECRET,
+    ...extra,
+  };
+}
+
+const SELF = { nodeId: "self-node", dnsName: "atlas.tail1234.ts.net", ips: ["100.100.1.1", "fd7a:115c:a1e0::1"] };
+const PEERS: Record<string, TailnetIdentity> = {
+  "100.101.2.3": { login: "me@example.com", displayName: "Me", node: "laptop.tail1234.ts.net", nodeId: "laptop", tagged: false },
+  "100.101.2.4": { login: "friend@example.com", displayName: "Friend", node: "phone.tail1234.ts.net", nodeId: "phone", tagged: false },
+  "100.101.2.5": { login: "me@example.com", displayName: "Me", node: "server.tail1234.ts.net", nodeId: "tagged", tagged: true },
+  "100.100.1.1": { login: "me@example.com", displayName: "Me", node: "atlas.tail1234.ts.net", nodeId: "self-node", tagged: false },
+};
+const fakeTailscale: TailscaleClient = {
+  async whois(address) {
+    return PEERS[address.replace(/:\d+$/, "")];
+  },
+  async self() {
+    return SELF;
+  },
+};
+
+async function serve(rt: Runtime, overrides: Partial<Config> = {}, tailscale?: TailscaleClient, serveListener = false) {
+  const server = createIngressServer({
+    db: rt.db,
+    config: { ...rt.config, ...overrides },
+    live: rt.live,
+    serveListener,
+    ...(tailscale ? { tailscale } : {}),
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no address");
+  return {
+    base: `http://127.0.0.1:${address.port}`,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+const operator = { "x-approval-secret": SECRET };
+const jsonHeaders = { ...operator, "content-type": "application/json" };
+
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), "aoa-ui-"));
+  mkdirSync(path.join(root, "data"), { recursive: true });
+  runtime = createRuntime({ config: config() });
+});
+
+afterEach(async () => {
+  await runtime.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("control API", () => {
+  it("serves the page with a nonce-based CSP and anti-framing headers", async () => {
+    const { base, close } = await serve(runtime);
+    try {
+      const res = await fetch(`${base}/ui`);
+      const csp = res.headers.get("content-security-policy") ?? "";
+      const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
+      expect(nonce).toBeTruthy();
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(res.headers.get("x-frame-options")).toBe("DENY");
+      const html = await res.text();
+      expect(html).toContain(`<script nonce="${nonce}">`);
+      expect(html).not.toMatch(/\son(click|load|error)=/);
+    } finally {
+      await close();
+    }
+  });
+
+  it("requires the operator for every API route but whoami", async () => {
+    const { base, close } = await serve(runtime);
+    try {
+      const who = await fetch(`${base}/api/whoami`);
+      expect(who.status).toBe(200);
+      expect(z.object({ operator: z.null() }).parse(await who.json()).operator).toBeNull();
+      for (const route of ["sessions", "approvals", "schedules", "catalog", "memory", "usage", "policy", "secrets", "events", "outbox", "live"]) {
+        expect((await fetch(`${base}/api/${route}`)).status).toBe(401);
+        expect((await fetch(`${base}/api/${route}`, { headers: operator })).status).toBe(200);
+      }
+      const me = z.object({ operator: z.object({ via: z.string() }) })
+        .parse(await (await fetch(`${base}/api/whoami`, { headers: operator })).json());
+      expect(me.operator.via).toBe("secret");
+    } finally {
+      await close();
+    }
+  });
+
+  it("approves and denies deferred calls", async () => {
+    const pending = createDeferredCall(runtime.db, { sessionKey: "ui:test", toolName: "send_external", args: { text: "hi" } });
+    const other = createDeferredCall(runtime.db, { sessionKey: "ui:test", toolName: "send_external", args: { text: "no" } });
+    const { base, close } = await serve(runtime);
+    try {
+      const list = z.object({ approvals: z.array(z.object({ id: z.string(), status: z.string() })) })
+        .parse(await (await fetch(`${base}/api/approvals`, { headers: operator })).json());
+      expect(list.approvals.filter((item) => item.status === "pending").length).toBe(2);
+      const approve = await fetch(`${base}/api/approvals/${pending.id}`, {
+        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "approved" }),
+      });
+      expect(approve.status).toBe(200);
+      expect(getDeferredCall(runtime.db, pending.id)?.status).toBe("approved");
+      const again = await fetch(`${base}/api/approvals/${pending.id}`, {
+        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "denied" }),
+      });
+      expect(again.status).toBe(409);
+      const deny = await fetch(`${base}/api/approvals/${other.id}`, {
+        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "denied" }),
+      });
+      expect(deny.status).toBe(200);
+      expect(getDeferredCall(runtime.db, other.id)?.status).toBe("denied");
+      const bad = await fetch(`${base}/api/approvals/${other.id}`, {
+        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "maybe" }),
+      });
+      expect(bad.status).toBe(400);
+    } finally {
+      await close();
+    }
+  });
+
+  it("queues operator messages and refuses runtime-owned session keys", async () => {
+    const { base, close } = await serve(runtime);
+    try {
+      const sent = await fetch(`${base}/api/messages`, {
+        method: "POST", headers: jsonHeaders, body: JSON.stringify({ text: "check the disk" }),
+      });
+      expect(sent.status).toBe(200);
+      const body = z.object({ sessionKey: z.string(), eventId: z.number() }).parse(await sent.json());
+      expect(body.sessionKey).toMatch(/^ui:/);
+      const row = runtime.db.query<{ source: string; payload: string }, [number]>(
+        "SELECT source, payload FROM events WHERE id = ?",
+      ).get(body.eventId);
+      expect(row?.source).toBe("operator");
+      expect(JSON.parse(row!.payload).text).toBe("check the disk");
+      for (const sessionKey of ["task:abc", "ephemeral:1", "../x", ""]) {
+        const res = await fetch(`${base}/api/messages`, {
+          method: "POST", headers: jsonHeaders, body: JSON.stringify({ text: "x", sessionKey: sessionKey || " " }),
+        });
+        expect(res.status).toBe(400);
+      }
+      const form = await fetch(`${base}/api/messages`, {
+        method: "POST", headers: { ...operator, "content-type": "text/plain" }, body: "text=hi",
+      });
+      expect(form.status).toBe(415);
+    } finally {
+      await close();
+    }
+  });
+
+  it("shows a session transcript after a run and streams its progress", async () => {
+    let turn = 0;
+    const brain: Brain = {
+      async complete(): Promise<BrainOutput> {
+        turn += 1;
+        if (turn === 1) {
+          return { type: "tool_calls", content: "Checking memory.", toolCalls: [{ id: "c1", name: "read_memory", arguments: { path: "index.md" } }] };
+        }
+        return { type: "tool_calls", content: "", toolCalls: [{ id: "c2", name: "notify_user", arguments: { text: "All good." } }] };
+      },
+    };
+    await runtime.close();
+    runtime = createRuntime({ config: config(), brain });
+    const seen: LiveEvent[] = [];
+    runtime.live.subscribe((event) => seen.push(event));
+    insertEvent(runtime.db, {
+      source: "operator", sourceId: "m1", sessionKey: "ui:ops",
+      payload: { type: "operator_message", text: "how are things?" },
+    });
+    await runtime.runOnce();
+    expect(seen.map((event) => event.type)).toEqual([
+      "run.start", "turn", "text", "tool.start", "tool.end", "turn", "tool.start", "tool.end", "run.end",
+    ]);
+    const { outcome } = seen.at(-1)?.data ?? {};
+    expect(outcome).toBe("notified");
+    expect(runtime.live.active()).toEqual([]);
+    // A client from before a restart asks for a later sequence and gets a full replay.
+    expect(runtime.live.recent(10_000).length).toBe(seen.length);
+
+    const { base, close } = await serve(runtime);
+    try {
+      const detail = z.object({
+        transcript: z.array(z.object({ role: z.string() })), runs: z.array(z.object({ outcome: z.string() })),
+      }).parse(await (await fetch(`${base}/api/session?key=ui%3Aops`, { headers: operator })).json());
+      expect(detail.transcript.some((message) => message.role === "system")).toBe(false);
+      expect(detail.transcript.map((message) => message.role)).toContain("tool");
+      expect(detail.runs[0]?.outcome).toBe("notified");
+      const sessions = z.object({ sessions: z.array(z.object({ sessionKey: z.string() })) })
+        .parse(await (await fetch(`${base}/api/sessions`, { headers: operator })).json());
+      expect(sessions.sessions.map((item) => item.sessionKey)).toContain("ui:ops");
+
+      // The stream replays recent events, then stays open.
+      const controller = new AbortController();
+      const res = await fetch(`${base}/api/stream?since=0`, { headers: operator, signal: controller.signal });
+      expect(res.headers.get("content-type")).toMatch(/text\/event-stream/);
+      const reader = res.body!.getReader();
+      let text = "";
+      while (!text.includes("run.end")) text += new TextDecoder().decode((await reader.read()).value);
+      expect(text).toContain("event: hello");
+      expect(text).toContain("\"tool.start\"");
+      controller.abort();
+    } finally {
+      await close();
+    }
+  });
+
+  it("controls routines, dead events, skills and memory safely", async () => {
+    saveRoutine(runtime.db, { name: "brief", instruction: "summarise", everySeconds: 3600 });
+    const dead = insertEvent(runtime.db, { source: "hook", sourceId: "d1", payload: {}, maxAttempts: 1 }).event!;
+    runtime.db.prepare("UPDATE events SET status = 'running', attempts = 1 WHERE id = ?").run(dead.id);
+    markEventsFailed(runtime.db, [dead.id], "boom");
+    const { base, close } = await serve(runtime);
+    try {
+      const pause = await fetch(`${base}/api/routines/brief/pause`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      expect(z.object({ routine: z.object({ status: z.string() }) }).parse(await pause.json()).routine.status).toBe("cancelled");
+      const run = await fetch(`${base}/api/routines/brief/run`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      expect(run.status).toBe(200);
+      const unknown = await fetch(`${base}/api/routines/nope/run`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      expect(unknown.status).toBe(400);
+
+      expect(runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status).toBe("dead");
+      await fetch(`${base}/api/events/${dead.id}/retry`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      const twice = await fetch(`${base}/api/events/${dead.id}/retry`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      expect(twice.status).toBe(409);
+      expect((await fetch(`${base}/api/%zz`, { headers: operator })).status).toBe(400);
+      const ghost = await fetch(`${base}/api/approvals/nope`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "approved" }) });
+      expect(ghost.status).toBe(404);
+      expect(runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status).toBe("pending");
+
+      const skill = await fetch(`${base}/api/skills/missing/approve`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      expect(skill.status).toBe(400);
+
+      const files = z.object({ files: z.array(z.object({ path: z.string() })) })
+        .parse(await (await fetch(`${base}/api/memory`, { headers: operator })).json());
+      expect(files.files.map((file) => file.path)).toContain("index.md");
+      const ok = await fetch(`${base}/api/memory/file?path=index.md`, { headers: operator });
+      expect(ok.status).toBe(200);
+      const escaped = await fetch(`${base}/api/memory/file?path=../runtime.db`, { headers: operator });
+      expect(escaped.status).toBe(400);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("Tailscale access", () => {
+  const tailnet = {
+    tailscaleUsers: ["me@example.com"], tailscaleHostname: "atlas.tail1234.ts.net", tailscaleServeSocket: "/run/aoa/ui.sock",
+  };
+  // Stands in for the private socket that `tailscale serve unix:` connects to.
+  const serveSocket = (rt: Runtime, overrides: Partial<Config> = tailnet) => serve(rt, overrides, fakeTailscale, true);
+  const served = (login: string, from: string, extra: Record<string, string> = {}) => ({
+    host: "atlas.tail1234.ts.net",
+    "tailscale-user-login": login,
+    "x-forwarded-for": from,
+    ...extra,
+  });
+
+  it("accepts a listed user proxied by tailscale serve and pins the tailnet host", async () => {
+    const { base, close } = await serveSocket(runtime);
+    try {
+      const res = await fetch(`${base}/api/whoami`, { headers: served("me@example.com", "100.101.2.3") });
+      expect(res.status).toBe(200);
+      const body = z.object({ operator: z.object({ via: z.string(), login: z.string(), node: z.string() }) }).parse(await res.json());
+      expect(body.operator).toMatchObject({ via: "tailscale", login: "me@example.com", node: "laptop.tail1234.ts.net" });
+      const dash = await fetch(`${base}/api/dashboard`, { headers: served("me@example.com", "100.101.2.3") });
+      expect(dash.status).toBe(200);
+      const evil = await fetch(`${base}/api/dashboard`, { headers: { ...served("me@example.com", "100.101.2.3"), host: "evil.example" } });
+      expect(evil.status).toBe(403);
+    } finally {
+      await close();
+    }
+  });
+
+  it("refuses forged, unlisted, tagged, funnel and self identities", async () => {
+    const { base, close } = await serveSocket(runtime);
+    try {
+      const cases: Array<Record<string, string>> = [
+        served("me@example.com", "100.101.2.4"), // header disagrees with tailscaled
+        served("friend@example.com", "100.101.2.4"), // not in TAILSCALE_USERS
+        served("me@example.com", "100.101.2.5"), // tagged device
+        served("me@example.com", "100.100.1.1"), // this machine, e.g. the agent itself
+        served("me@example.com", "100.101.2.3", { "tailscale-funnel-request": "?1" }),
+        served("me@example.com", "8.8.8.8"),
+        { host: "atlas.tail1234.ts.net", "tailscale-user-login": "me@example.com" },
+      ];
+      for (const headers of cases) {
+        const res = await fetch(`${base}/api/dashboard`, { headers });
+        expect(res.status).toBe(401);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("ignores serve headers on TCP loopback, where any local process could send them", async () => {
+    for (const [overrides, viaServe] of [[tailnet, false], [{ ...tailnet, tailscaleServeSocket: undefined }, true]] as const) {
+      const { base, close } = await serve(runtime, overrides, fakeTailscale, viaServe);
+      try {
+        const res = await fetch(`${base}/api/dashboard`, { headers: served("me@example.com", "100.101.2.3") });
+        expect(res.status).toBe(401);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  it("rate-limits failed sign-ins", async () => {
+    const { base, close } = await serve(runtime, { rateLimitPerMinute: 3 });
+    try {
+      const codes = [];
+      for (let i = 0; i < 5; i++) codes.push((await fetch(`${base}/api/dashboard`, { headers: { "x-approval-secret": "wrong" } })).status);
+      expect(codes).toEqual([401, 401, 401, 429, 429]);
+      expect((await fetch(`${base}/api/dashboard`, { headers: operator })).status).toBe(200);
+    } finally {
+      await close();
+    }
+  });
+
+  it("needs the CSRF header for writes made with a Tailscale identity", async () => {
+    const { base, close } = await serveSocket(runtime);
+    try {
+      const headers = { ...served("me@example.com", "100.101.2.3"), "content-type": "application/json" };
+      const body = JSON.stringify({ text: "hello" });
+      const bare = await fetch(`${base}/api/messages`, { method: "POST", headers, body });
+      expect(bare.status).toBe(403);
+      const ok = await fetch(`${base}/api/messages`, { method: "POST", headers: { ...headers, "x-aoa-csrf": "1" }, body });
+      expect(ok.status).toBe(200);
+      const crossSite = await fetch(`${base}/api/messages`, {
+        method: "POST", headers: { ...headers, "x-aoa-csrf": "1", origin: "https://evil.example" }, body,
+      });
+      expect(crossSite.status).toBe(403);
+      const sameOrigin = await fetch(`${base}/api/messages`, {
+        method: "POST", headers: { ...headers, "x-aoa-csrf": "1", origin: "https://atlas.tail1234.ts.net" }, body,
+      });
+      expect(sameOrigin.status).toBe(200);
+    } finally {
+      await close();
+    }
+  });
+
+  it("authenticates direct tailnet connections with whois and ignores headers there", async () => {
+    const cfg = { ...runtime.config, ...tailnet };
+    const req = (remoteAddress: string, headers: Record<string, string> = {}) => {
+      const socket = new Socket();
+      Object.defineProperty(socket, "remoteAddress", { value: remoteAddress });
+      const message = new IncomingMessage(socket);
+      message.headers = headers;
+      return message;
+    };
+    expect(await authenticateOperator(cfg, req("100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale", login: "me@example.com" });
+    expect(await authenticateOperator(cfg, req("::ffff:100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale" });
+    expect(await authenticateOperator(cfg, req("100.101.2.4", { "tailscale-user-login": "me@example.com" }), fakeTailscale)).toBeUndefined();
+    expect(await authenticateOperator(cfg, req("100.100.1.1"), fakeTailscale)).toBeUndefined();
+    // Headers on a direct connection are never read, even with the serve flag off.
+    expect(await authenticateOperator(cfg, req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
+    // This machine is refused by address even when tailscaled's ids would not match.
+    const oddIds: TailscaleClient = {
+      whois: async () => ({ login: "me@example.com", displayName: "Me", node: "atlas", nodeId: "other-id", tagged: false }),
+      self: async () => SELF,
+    };
+    expect(await authenticateOperator(cfg, req("100.100.1.1"), oddIds)).toBeUndefined();
+    expect(await authenticateOperator(cfg, req("fd7a:115c:a1e0::1"), oddIds)).toBeUndefined();
+    expect(await authenticateOperator(cfg, req("192.168.1.9", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
+    expect(await authenticateOperator({ ...cfg, tailscaleUsers: [] }, req("100.101.2.3"), fakeTailscale)).toBeUndefined();
+    const broken: TailscaleClient = { whois: () => Promise.reject(new Error("down")), self: async () => SELF };
+    expect(await authenticateOperator(cfg, req("100.101.2.3"), broken)).toBeUndefined();
+  });
+
+  it("resolves HOST=tailscale and TAILSCALE_HOSTNAME=auto from tailscaled", async () => {
+    const cfg = loadConfig({ ...config(), host: "tailscale", tailscaleHostname: "auto", webhookSecret: "hook-secret" });
+    await resolveTailnet(cfg, fakeTailscale);
+    expect(cfg.host).toBe("100.100.1.1");
+    expect(cfg.tailscaleHostname).toBe("atlas.tail1234.ts.net");
+    expect(cfg.allowedHosts).toContain("100.100.1.1:8787");
+    const offline: TailscaleClient = { whois: async () => undefined, self: () => Promise.reject(new Error("ENOENT")) };
+    const cfg2 = loadConfig({ ...config(), host: "tailscale", webhookSecret: "hook-secret" });
+    await expect(resolveTailnet(cfg2, offline)).rejects.toThrow(/tailscaled/);
+  });
+
+  it("parses LocalAPI answers and tailnet ranges", () => {
+    expect(isTailnetAddress("100.64.0.1")).toBe(true);
+    expect(isTailnetAddress("100.127.255.255")).toBe(true);
+    expect(isTailnetAddress("100.128.0.1")).toBe(false);
+    expect(isTailnetAddress("::ffff:100.100.3.4")).toBe(true);
+    expect(isTailnetAddress("fd7a:115c:a1e0::5")).toBe(true);
+    expect(isTailnetAddress("10.0.0.1")).toBe(false);
+    // Real shapes: Node.ID is numeric, Node.StableID and Status.Self.ID are the stable string.
+    const realWhois = parseWhois({ Node: { ID: 123, StableID: "nABC", Name: "atlas.tail.ts.net." }, UserProfile: { LoginName: "me@example.com" } });
+    expect(realWhois?.nodeId).toBe(parseSelf({ Self: { ID: "nABC", TailscaleIPs: [] } })?.nodeId);
+    expect(parseWhois({ Node: { ID: 123 }, UserProfile: { LoginName: "me@example.com" } })?.nodeId).toBe("");
+    expect(parseWhois({
+      Node: { StableID: "n1", Name: "phone.tail.ts.net.", Tags: [] },
+      UserProfile: { LoginName: "Me@Example.com", DisplayName: "Me" },
+    })).toEqual({ login: "me@example.com", displayName: "Me", node: "phone.tail.ts.net", nodeId: "n1", tagged: false });
+    expect(parseWhois({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: "tagged-devices" } })?.tagged).toBe(true);
+    expect(parseSelf({ Self: { ID: "x", DNSName: "Atlas.tail.ts.net.", TailscaleIPs: ["100.1.2.3"] } }))
+      .toEqual({ nodeId: "x", dnsName: "atlas.tail.ts.net", ips: ["100.1.2.3"] });
+  });
+
+  it("keeps ports in ALLOWED_HOSTS and lowercases TAILSCALE_USERS", () => {
+    const keys = ["ALLOWED_HOSTS", "TAILSCALE_USERS"];
+    const saved = keys.map((key) => [key, process.env[key]] as const);
+    Object.assign(process.env, {
+      ALLOWED_HOSTS: "agent.example.com:8443, other.example",
+      TAILSCALE_USERS: "Me@Example.com,you@example.com",
+    });
+    try {
+      const cfg = loadConfig(config());
+      expect(cfg.allowedHosts).toEqual(["agent.example.com:8443", "other.example"]);
+      expect(cfg.tailscaleUsers).toEqual(["me@example.com", "you@example.com"]);
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});

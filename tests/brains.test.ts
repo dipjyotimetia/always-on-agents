@@ -5,16 +5,16 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type OpenAI from "openai";
 import type { GenerateContentParameters } from "@google/genai";
-import { createAnthropicBrain } from "../src/agent/anthropic-brain.js";
-import { createGeminiBrain } from "../src/agent/gemini-brain.js";
-import { createOpenAiBrain } from "../src/agent/openai-brain.js";
-import { resolveBrainKind } from "../src/agent/factory.js";
-import { TOOL_DEFS } from "../src/agent/tools.js";
+import { createAnthropicBrain } from "../src/agent/brains/anthropic.js";
+import { createGeminiBrain } from "../src/agent/brains/gemini.js";
+import { createOpenAiBrain } from "../src/agent/brains/openai.js";
+import { resolveBrainKind } from "../src/agent/brains/factory.js";
+import { TOOL_DEFS } from "../src/agent/tool-registry.js";
 import type { AgentMessage } from "../src/agent/types.js";
-import { loadConfig } from "../src/config.js";
-import { getTokensToday } from "../src/budgets.js";
+import { loadConfig } from "../src/core/config.js";
+import { getTokensToday } from "../src/core/budgets.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { createRuntime } from "../src/runtime.js";
+import { createRuntime } from "../src/core/runtime.js";
 
 const PREFIX = "# Agent instructions\n\nlayout stable";
 const messages: AgentMessage[] = [
@@ -48,16 +48,25 @@ describe("official SDK brains", () => {
               model: "claude-sonnet-4-5",
               stop_reason: "tool_use",
               stop_sequence: null,
+              stop_details: null,
+              container: null,
+              diagnostics: null,
               content: [
-                { type: "tool_use", id: "toolu_1", name: "notify_user", input: { text: "hi" } },
+                { type: "tool_use", id: "toolu_1", caller: { type: "direct" }, name: "notify_user", input: { text: "hi" } },
               ],
               usage: {
                 input_tokens: 3,
                 cache_creation_input_tokens: 2,
                 cache_read_input_tokens: 10,
                 output_tokens: 4,
+                cache_creation: null,
+                inference_geo: null,
+                output_tokens_details: null,
+                server_tool_use: null,
+                service_tier: null,
+                speed: null,
               },
-            } as Anthropic.Message;
+            };
           },
         },
       },
@@ -122,11 +131,12 @@ describe("official SDK brains", () => {
                   {
                     index: 0,
                     finish_reason: "stop",
+                    logprobs: null,
                     message: { role: "assistant", content: "quiet", refusal: null },
                   },
                 ],
                 usage: { prompt_tokens: 9, completion_tokens: 2, total_tokens: 11 },
-              } as OpenAI.Chat.ChatCompletion;
+              };
             },
           },
         },
@@ -146,7 +156,7 @@ describe("official SDK brains", () => {
     });
     const assistant = body?.messages[3];
     expect(assistant).toMatchObject({ role: "assistant" });
-    if (!assistant || assistant.role !== "assistant") throw new Error("missing assistant");
+    if (assistant?.role !== "assistant") throw new Error("missing assistant");
     expect(assistant.tool_calls).toHaveLength(2);
     expect(body?.messages[4]).toMatchObject({ role: "tool", tool_call_id: "c1" });
     expect(body?.messages[5]).toMatchObject({ role: "tool", tool_call_id: "c2" });
@@ -294,12 +304,12 @@ describe("provider usage", () => {
       });
       await runtime.runOnce();
       const run = runtime.db
-        .prepare(`SELECT tokens_in, tokens_out FROM run_log ORDER BY id DESC LIMIT 1`)
-        .get() as { tokens_in: number; tokens_out: number };
+        .prepare<{ tokens_in: number; tokens_out: number }, []>(`SELECT tokens_in, tokens_out FROM run_log ORDER BY id DESC LIMIT 1`)
+        .get();
       expect(run).toEqual({ tokens_in: 11, tokens_out: 7 });
       expect(getTokensToday(runtime.db, "default")).toBe(18);
     } finally {
-      runtime.close();
+      await runtime.close();
     }
   });
 });

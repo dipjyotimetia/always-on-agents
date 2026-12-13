@@ -1,5 +1,6 @@
-import type { Db } from "../db.js";
-import { nowIso, withTransaction } from "../db.js";
+import type { Db } from "../core/db.js";
+import { nowIso, withTransaction } from "../core/db.js";
+import { asRecord, stringField, tryParseJson } from "../util/json.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 
@@ -53,18 +54,18 @@ export function insertEvent(
 
   if (result.changes === 0) {
     const existing = db
-      .prepare(
+      .prepare<InboxEvent, [string, string, string]>(
         `SELECT * FROM events WHERE inbox_id = ? AND source = ? AND source_id = ?`,
       )
-      .get(inboxId, input.source, input.sourceId) as InboxEvent | undefined;
-    return { inserted: false, event: existing ?? null };
+      .get(inboxId, input.source, input.sourceId);
+    return { inserted: false, event: existing };
   }
 
   const event = db
-    .prepare(
+    .prepare<InboxEvent, [string, string, string]>(
       `SELECT * FROM events WHERE inbox_id = ? AND source = ? AND source_id = ?`,
     )
-    .get(inboxId, input.source, input.sourceId) as InboxEvent;
+    .get(inboxId, input.source, input.sourceId);
   return { inserted: true, event };
 }
 
@@ -73,10 +74,10 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
   return withTransaction(db, () => {
     const now = nowIso();
     const stale = db
-      .prepare(
+      .prepare<InboxEvent, [string]>(
         `SELECT * FROM events WHERE inbox_id = ? AND status = 'running'`,
       )
-      .all(inboxId) as InboxEvent[];
+      .all(inboxId);
 
     let n = 0;
     for (const event of stale) {
@@ -88,6 +89,7 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
                updated_at = ?
            WHERE id = ?`,
         ).run(now, event.id);
+        reportDeadTask(db, event, "exceeded max attempts");
       } else {
         // Crash reclaim is immediate; soft-fail backoff is applied in markEventsFailed.
         db.prepare(
@@ -117,7 +119,7 @@ export function claimPendingBatch(
   return withTransaction(db, () => {
     const now = nowIso();
     const pending = db
-      .prepare(
+      .prepare<InboxEvent, [string, string, number]>(
         `SELECT * FROM events
          WHERE inbox_id = ?
            AND status = 'pending'
@@ -125,7 +127,7 @@ export function claimPendingBatch(
          ORDER BY created_at ASC, id ASC
          LIMIT ?`,
       )
-      .all(inboxId, now, limit) as InboxEvent[];
+      .all(inboxId, now, limit);
 
     if (pending.length === 0) return [];
 
@@ -140,8 +142,8 @@ export function claimPendingBatch(
     ).run(now, ...ids);
 
     return db
-      .prepare(`SELECT * FROM events WHERE id IN (${placeholders}) ORDER BY created_at ASC, id ASC`)
-      .all(...ids) as InboxEvent[];
+      .prepare<InboxEvent, number[]>(`SELECT * FROM events WHERE id IN (${placeholders}) ORDER BY created_at ASC, id ASC`)
+      .all(...ids);
   });
 }
 
@@ -159,9 +161,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
   if (ids.length === 0) return;
   const now = nowIso();
   for (const id of ids) {
-    const row = db.prepare(`SELECT * FROM events WHERE id = ?`).get(id) as
-      | InboxEvent
-      | undefined;
+    const row = db.prepare<InboxEvent, [number]>(`SELECT * FROM events WHERE id = ?`).get(id);
     if (!row) continue;
     if (row.attempts >= row.max_attempts) {
       db.prepare(
@@ -169,6 +169,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
          SET status = 'dead', last_error = ?, updated_at = ?, next_attempt_at = NULL
          WHERE id = ?`,
       ).run(error, now, id);
+      reportDeadTask(db, row, error);
     } else {
       const backoffSec = Math.min(300, 2 ** row.attempts);
       const next = new Date(Date.now() + backoffSec * 1000).toISOString();
@@ -184,21 +185,21 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
   }
 }
 
-export function reopenDead(db: Db, id: number): void {
-  db.prepare(
+export function reopenDead(db: Db, id: number): boolean {
+  return db.prepare(
     `UPDATE events
      SET status = 'pending', attempts = 0, next_attempt_at = NULL,
          last_error = NULL, updated_at = ?
      WHERE id = ? AND status = 'dead'`,
-  ).run(nowIso(), id);
+  ).run(nowIso(), id).changes > 0;
 }
 
 export function countByStatus(db: Db, inboxId: string): Record<string, number> {
   const rows = db
-    .prepare(
+    .prepare<{ status: string; c: number }, [string]>(
       `SELECT status, COUNT(*) AS c FROM events WHERE inbox_id = ? GROUP BY status`,
     )
-    .all(inboxId) as Array<{ status: string; c: number }>;
+    .all(inboxId);
   const out: Record<string, number> = {};
   for (const r of rows) out[r.status] = Number(r.c);
   return out;
@@ -213,4 +214,72 @@ export function groupBySessionKey(events: InboxEvent[]): Map<string, InboxEvent[
     groups.set(key, list);
   }
   return groups;
+}
+
+/**
+ * When a background task's event dies, tell the parent session so it does not
+ * wait forever for a report.
+ */
+function reportDeadTask(db: Db, event: InboxEvent, error: string): void {
+  if (event.source !== "task") return;
+  const payload = asRecord(tryParseJson(event.payload));
+  if (!payload) return;
+  const parentSessionKey = stringField(payload, "parentSessionKey");
+  if (parentSessionKey === undefined) return;
+  const { taskId, agent, goal, tainted } = payload;
+  insertEvent(db, {
+    inboxId: event.inbox_id,
+    source: "task_result",
+    sourceId: String(taskId ?? event.id),
+    sessionKey: parentSessionKey,
+    payload: {
+      type: "task_result", taskId, agent: agent ?? "general", goal,
+      outcome: "error", report: `the task failed and was dead-lettered: ${error.slice(0, 2000)}`,
+      tainted: tainted === true,
+    },
+  });
+}
+
+/** The event that started a background task session, for runs resumed after an approval. */
+export function findTaskEvent(db: Db, inboxId: string, sessionKey: string): InboxEvent | undefined {
+  if (!sessionKey.startsWith("task:")) return undefined;
+  return db.query<InboxEvent, [string, string]>(
+    "SELECT * FROM events WHERE inbox_id = ? AND session_key = ? AND source = 'task' ORDER BY id LIMIT 1",
+  ).get(inboxId, sessionKey) ?? undefined;
+}
+
+/**
+ * Claim the ready events of one session that no worker slot is running. A
+ * session with an event waiting out a retry backoff is skipped, so its later
+ * events never overtake the failed one.
+ */
+export function claimSessionBatch(
+  db: Db, inboxId: string, busy: ReadonlySet<string>, limit = 50,
+): { sessionKey: string; events: InboxEvent[] } | undefined {
+  return withTransaction(db, () => {
+    const now = nowIso();
+    const candidates = db.query<InboxEvent, [string, string]>(
+      `SELECT * FROM events e
+       WHERE inbox_id = ?1 AND status = 'pending'
+         AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
+         AND (session_key IS NULL OR NOT EXISTS (
+           SELECT 1 FROM events b WHERE b.inbox_id = e.inbox_id AND b.session_key = e.session_key
+             AND b.status = 'pending' AND b.next_attempt_at > ?2 AND b.id < e.id))
+       ORDER BY created_at ASC, id ASC LIMIT 200`,
+    ).all(inboxId, now);
+    const first = candidates.find((event) => !busy.has(event.session_key ?? `ephemeral:${event.id}`));
+    if (!first) return undefined;
+    const sessionKey = first.session_key ?? `ephemeral:${first.id}`;
+    const events = first.session_key === null ? [first] : db.query<InboxEvent, [string, string, string, number]>(
+      `SELECT * FROM events WHERE inbox_id = ? AND session_key = ? AND status = 'pending'
+         AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+       ORDER BY created_at ASC, id ASC LIMIT ?`,
+    ).all(inboxId, first.session_key, now, limit);
+    const mark = db.prepare("UPDATE events SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?");
+    for (const event of events) mark.run(now, event.id);
+    return {
+      sessionKey,
+      events: events.map((event) => ({ ...event, status: "running" as const, attempts: event.attempts + 1 })),
+    };
+  });
 }

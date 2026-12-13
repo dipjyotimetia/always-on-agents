@@ -1,0 +1,22 @@
+# Let bubblewrap sandbox the agent's commands inside the container.
+#
+#   docker compose -f compose.yaml -f compose.sandbox.yaml up -d
+#
+# bubblewrap needs to create user, PID and network namespaces and mount a fresh
+# /proc. Docker's default seccomp and AppArmor profiles and its masked /proc
+# paths forbid all three, so this override lifts them for this container only.
+# Capabilities stay dropped and no-new-privileges stays on; the trade-off is a
+# wider kernel syscall surface for the container. Read docs/setup/docker.md.
+#
+# On hosts that restrict unprivileged user namespaces (Ubuntu 23.10 and later),
+# also allow them: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+# SANDBOX=bwrap makes the agent refuse to start if the sandbox still cannot run.
+services:
+  agent:
+    environment:
+      SANDBOX: bwrap
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined

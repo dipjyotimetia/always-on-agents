@@ -1,7 +1,8 @@
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
-import { isStopped } from "../stop.js";
+import { isStopped } from "../core/stop.js";
+import { inboxAccount, microsToUsd, walletTotals } from "../wallet/ledger.js";
 
 export type BacklogMetrics = {
   stopped: boolean;
@@ -14,7 +15,16 @@ export type BacklogMetrics = {
   activeFollowups: number;
   runsToday: number;
   tokensToday: number;
+  /** False until the operator funds a wallet. Daily caps still apply either way. */
+  walletOpen: boolean;
+  walletAvailableUsd: number;
+  walletHeldUsd: number;
 };
+
+/** Run a parameterless `SELECT COUNT(*) AS c` query. */
+function count(db: Db, sql: string): number {
+  return db.prepare<{ c: number }, []>(sql).get()?.c ?? 0;
+}
 
 export function getBacklogMetrics(
   db: Db,
@@ -22,41 +32,27 @@ export function getBacklogMetrics(
   inboxId = "default",
 ): BacklogMetrics {
   const events = countByStatus(db, inboxId);
-  const outboxPending = (
-    db
-      .prepare(`SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'`)
-      .get() as { c: number }
-  ).c;
-  const outboxSending = (
-    db
-      .prepare(`SELECT COUNT(*) AS c FROM outbox WHERE status = 'sending'`)
-      .get() as { c: number }
-  ).c;
-  const deferredPending = (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'pending'`,
-      )
-      .get() as { c: number }
-  ).c;
-  const deferredExpired = (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'expired'`,
-      )
-      .get() as { c: number }
-  ).c;
-  const activeFollowups = (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS c FROM timers WHERE kind = 'followup' AND status = 'active'`,
-      )
-      .get() as { c: number }
-  ).c;
+  const outboxPending = count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'`);
+  const outboxSending = count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'sending'`);
+  const deferredPending = count(
+    db,
+    `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'pending'`,
+  );
+  const deferredExpired = count(
+    db,
+    `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'expired'`,
+  );
+  const activeFollowups = count(
+    db,
+    `SELECT COUNT(*) AS c FROM timers WHERE kind = 'followup' AND status = 'active'`,
+  );
   const day = new Date().toISOString().slice(0, 10);
   const budget = db
-    .prepare(`SELECT runs, tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`)
-    .get(day, inboxId) as { runs: number; tokens: number } | undefined;
+    .prepare<{ runs: number; tokens: number }, [string, string]>(
+      `SELECT runs, tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`,
+    )
+    .get(day, inboxId);
+  const wallet = walletTotals(db, inboxAccount(inboxId));
 
   return {
     stopped: isStopped(config),
@@ -69,5 +65,34 @@ export function getBacklogMetrics(
     activeFollowups: Number(activeFollowups),
     runsToday: budget?.runs ?? 0,
     tokensToday: budget?.tokens ?? 0,
+    walletOpen: wallet.open,
+    walletAvailableUsd: microsToUsd(wallet.availableMicros),
+    walletHeldUsd: microsToUsd(wallet.heldMicros),
   };
+}
+
+export type UsageRow = {
+  day: string;
+  agent: string;
+  runs: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+};
+
+/** Tokens and estimated cost per day and agent (routines count under routine:<name>). */
+export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[] {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  return db.query<UsageRow, [string, string]>(
+    `SELECT substr(created_at, 1, 10) AS day,
+            COALESCE(agent, CASE WHEN session_key LIKE 'routine:%' THEN session_key
+                                 WHEN session_key LIKE 'task:%' THEN 'task'
+                                 WHEN session_key LIKE 'chat:%' THEN 'chat' ELSE 'default' END) AS agent,
+            COUNT(*) AS runs,
+            COALESCE(SUM(tokens_in), 0) AS tokensIn,
+            COALESCE(SUM(tokens_out), 0) AS tokensOut,
+            ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
+     FROM run_log WHERE inbox_id = ? AND created_at >= ?
+     GROUP BY day, agent ORDER BY day DESC, costUsd DESC`,
+  ).all(inboxId, since);
 }

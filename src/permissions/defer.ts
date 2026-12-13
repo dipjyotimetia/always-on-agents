@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "../db.js";
-import { nowIso } from "../db.js";
+import type { Db } from "../core/db.js";
+import { nowIso } from "../core/db.js";
+import { insertEvent } from "../inbox/store.js";
 
 export type DeferredCall = {
   id: string;
@@ -48,15 +49,13 @@ export function createDeferredCall(
     JSON.stringify(opts.args),
     expires,
   );
-  return db.prepare(`SELECT * FROM deferred_calls WHERE id = ?`).get(id) as DeferredCall;
+  const created = getDeferredCall(db, id);
+  if (!created) throw new Error(`deferred call ${id} missing after insert`);
+  return created;
 }
 
 export function getDeferredCall(db: Db, id: string): DeferredCall | null {
-  return (
-    (db.prepare(`SELECT * FROM deferred_calls WHERE id = ?`).get(id) as
-      | DeferredCall
-      | undefined) ?? null
-  );
+  return db.prepare<DeferredCall, [string]>(`SELECT * FROM deferred_calls WHERE id = ?`).get(id);
 }
 
 export class ApprovalConflict extends Error {}
@@ -77,7 +76,9 @@ export function resolveDeferredCall(
      WHERE id = ? AND status = 'pending' AND expires_at > ?`,
   ).run(opts.decision, now, opts.id, now);
   if (result.changes !== 1) throw new ApprovalConflict("deferred call is no longer pending");
-  return getDeferredCall(db, opts.id)!;
+  const resolved = getDeferredCall(db, opts.id);
+  if (!resolved) throw new ApprovalConflict("unknown deferred call");
+  return resolved;
 }
 
 export function markDeferredExecuted(
@@ -128,7 +129,8 @@ export function classifyRisk(
     return "allow";
   }
   if (toolName === "shell" || toolName === "bash") {
-    const cmd = String(args.command ?? "");
+    const { command } = args;
+    const cmd = String(command ?? "");
     if (
       /\b(rm\s+-rf|mkfs|dd\s+if=|curl\s+[^\n]*\|\s*(ba)?sh|wget\s+[^\n]*\|\s*(ba)?sh|chmod\s+777)\b/i.test(
         cmd,
@@ -141,10 +143,33 @@ export function classifyRisk(
     }
   }
   if (toolName === "write_memory") {
-    const prov = String(args.provenance ?? "");
-    const p = String(args.path ?? "");
+    const { provenance, path } = args;
+    const prov = String(provenance ?? "");
+    const p = String(path ?? "");
     if (p === "instructions.md") return "block";
     if (prov === "user" && !p.startsWith("notes/preferences")) return "defer";
   }
   return "allow";
+}
+
+/**
+ * Record an operator decision and queue the approval event that resumes the session,
+ * in one transaction. Shared by the HTTP endpoint and chat adapters.
+ */
+export function submitApproval(
+  db: Db,
+  deferredId: string,
+  decision: "approved" | "denied",
+): { deferred: DeferredCall; inserted: boolean; eventId: number | null } {
+  return db.transaction(() => {
+    const deferred = resolveDeferredCall(db, { id: deferredId, decision });
+    const result = insertEvent(db, {
+      inboxId: deferred.inbox_id,
+      source: "approval",
+      sourceId: `${deferredId}:${decision}`,
+      sessionKey: deferred.session_key,
+      payload: { type: "approval", deferredId, decision },
+    });
+    return { deferred, inserted: result.inserted, eventId: result.event?.id ?? null };
+  }).immediate();
 }

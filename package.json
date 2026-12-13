@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "bin": {
     "always-on": "./dist/cli.js"
@@ -16,18 +16,26 @@
     "dev": "bun src/cli.ts",
     "test": "bun test",
     "test:watch": "bun test --watch",
-    "typecheck": "tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "lint": "biome lint",
+    "check": "bun run typecheck && bun run lint && bun run test"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "typescript": "^7.0.2",
-    "@types/bun": "^1.4.4"
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.10.0",
-    "@google/genai": "^3.6.0",
+    "@1password/sdk": "^0.6.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@google/genai": "^3.9.0",
     "@modelcontextprotocol/client": "^2.5.0",
-    "openai": "^7.59.0"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "openai": "^7.74.0",
+    "playwright-core": "1.66.0",
+    "zod": "^4.6.7"
   }
 }

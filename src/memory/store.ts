@@ -49,7 +49,13 @@ provenance: inferred_untrusted
 (none yet)
 `;
 
-export type MemoryProvenance = "user" | "agent" | "inferred_untrusted" | "verified";
+const PROVENANCES = ["user", "agent", "inferred_untrusted", "verified"] as const;
+
+export type MemoryProvenance = (typeof PROVENANCES)[number];
+
+function isMemoryProvenance(value: string): value is MemoryProvenance {
+  return PROVENANCES.some((item) => item === value);
+}
 
 export type MemorySnapshot = {
   instructions: string;
@@ -164,9 +170,8 @@ export function listProgressFiles(memoryDir: string): string[] {
 }
 
 export function readProvenance(content: string): MemoryProvenance | null {
-  const m = content.match(/^provenance:\s*(\S+)/m);
-  if (!m) return null;
-  return m[1] as MemoryProvenance;
+  const value = content.match(/^provenance:\s*(\S+)/m)?.[1];
+  return value !== undefined && isMemoryProvenance(value) ? value : null;
 }
 
 function resolveSafe(root: string, relPath: string): string {

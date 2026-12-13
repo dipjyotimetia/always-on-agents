@@ -31,7 +31,48 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Type-check
         run: bun run typecheck
+      - name: Lint
+        run: bun run lint
       - name: Run tests
         run: bun run test
       - name: Build
         run: bun run build
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HARDENED: >-
+        --read-only --tmpfs /tmp --tmpfs /home/aoa:uid=10001,gid=10001,mode=0700
+        --cap-drop ALL --security-opt no-new-privileges:true --shm-size 1g
+      RUNTIME_ENV: >-
+        -e BRAIN=mock -e APPROVAL_SECRET=ci-approval-secret-0123456789abcdef -e WEBHOOK_SECRET=ci-webhook-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build -t always-on-agents:ci .
+      - name: Start with the default (hardened) settings
+        run: |
+          docker run -d --name aoa $HARDENED $RUNTIME_ENV -p 127.0.0.1:8787:8787 always-on-agents:ci
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8787/health
+      - name: Check the runtime, user and browser inside the container
+        run: |
+          docker exec aoa bun dist/cli.js doctor
+          test "$(docker exec aoa id -u)" = 10001
+          docker exec aoa bun -e "require('playwright-core').chromium.launch().then((b) => b.close()).then(() => console.log('chromium ok'))"
+      - name: Show logs
+        if: always()
+        run: docker logs aoa; docker rm -f aoa
+      - name: Run commands in the bubblewrap sandbox (compose.sandbox.yaml settings)
+        run: |
+          # GitHub's Ubuntu runners restrict unprivileged user namespaces through AppArmor.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          docker run --rm $HARDENED $RUNTIME_ENV -e SANDBOX=bwrap \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+            always-on-agents:ci doctor | tee doctor.json
+          grep -q '"sandbox": "bwrap"' doctor.json
+          grep -q 'data dir hidden inside the sandbox' doctor.json

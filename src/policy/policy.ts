@@ -1,0 +1,260 @@
+import { existsSync, readFileSync } from "node:fs";
+import { z } from "zod";
+import { isRecord, parseJson } from "../util/json.js";
+
+/**
+ * Operator-owned tool policy. Every tool call is checked here before it runs:
+ * allow runs it, ask turns it into a deferred call that waits for approval,
+ * deny refuses it. The file lives in DATA_DIR, which tools can never read or write.
+ */
+export type Decision = "allow" | "ask" | "deny";
+
+const decisionSchema = z.enum(["allow", "ask", "deny"]);
+
+export type PolicyRule = {
+  /** Tool name, or a glob such as "mcp__github__*". */
+  tool: string;
+  /** Regex tested against the command for run_command (and Bash in the SDK engine). */
+  command?: string | undefined;
+  /** Glob tested against the resolved path for file tools. */
+  path?: string | undefined;
+  /** Hostname glob for web_fetch and proxied requests. */
+  host?: string | undefined;
+  decision: Decision;
+  /** Optional note shown in approval requests and logs. */
+  reason?: string | undefined;
+};
+
+/** A rule as written in policy.json; keys this runtime does not know are kept. */
+const policyRuleSchema = z.looseObject({
+  tool: z.string(),
+  command: z.string().optional(),
+  path: z.string().optional(),
+  host: z.string().optional(),
+  decision: decisionSchema,
+  reason: z.string().optional(),
+}) satisfies z.ZodType<PolicyRule>;
+const policyDefaultsSchema = z.record(z.string(), decisionSchema);
+const escalateSchema = z.array(z.string());
+
+export type Policy = {
+  rules: PolicyRule[];
+  /** Decision for tools no rule matches. */
+  defaults: Record<string, Decision>;
+  /** When a run has read untrusted content, these decisions are raised from allow to ask. */
+  escalateWhenTainted: string[];
+};
+
+export type PolicyInput = {
+  tool: string;
+  args: Record<string, unknown>;
+  /** Set when the run handles webhook payloads or fetched web content. */
+  tainted?: boolean;
+};
+
+export type PolicyVerdict = { decision: Decision; reason: string };
+
+/** Commands refused no matter what the policy file says. */
+const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
+  {
+    re: /\brm\s+((-[a-z]*|--[a-z-]+)\s+)*(--\s+)?["']?(\/|~\/?|\$\{?HOME\}?\/?)["']?(\s|$|\*|;|&|\|)/i,
+    label: "recursive delete of / or home",
+  },
+  { re: /\bmkfs(\.\w+)?\b/i, label: "filesystem format" },
+  { re: /\bdd\b[^\n]*\bof=\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
+  { re: />\s*\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
+  { re: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, label: "fork bomb" },
+  { re: /\b(shutdown|reboot|halt|poweroff)\b/i, label: "power control" },
+  { re: /\bchmod\s+(-R\s+)?[0-7]*777\s+\/(\s|$)/i, label: "chmod 777 /" },
+  { re: /\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/i, label: "pipe download to shell" },
+  { re: /\bsudo\b/i, label: "sudo" },
+];
+
+/** One read-only program and plain arguments, matched against the whole command. */
+export const READ_ONLY_COMMAND =
+  "^(?!.*\\s--?(output|ext-diff|textconv|exec|open-files-in-pager)\\b)(ls|pwd|cat|head|tail|wc|grep|git (status|log|diff|show|branch))( [^;&|<>`$\\\\(){}\\n\\r]*)?$";
+
+export const DEFAULT_POLICY: Policy = {
+  rules: [
+    {
+      tool: "run_command",
+      // The whole command must be one read-only program with plain arguments: no shell
+      // metacharacters, so "ls && curl ..." or "cat x; rm y" never match. find and rg are
+      // left out because -exec, -delete and --pre run other programs.
+      command: READ_ONLY_COMMAND,
+      decision: "allow",
+      reason: "read-only command",
+    },
+  ],
+  defaults: {
+    read_memory: "allow",
+    write_memory: "allow",
+    set_followup: "allow",
+    notify_user: "allow",
+    record_silence: "allow",
+    mark_progress_complete: "allow",
+    request_approval: "allow",
+    // Secret tools: DATA_DIR/secrets.json decides whether a use waits for approval.
+    // A policy rule here can still raise a use to ask or deny it.
+    proxied_request: "allow",
+    run_with_secret: "allow",
+    list_secrets: "allow",
+    wallet_balance: "allow",
+    search_sessions: "allow",
+    read_skill: "allow",
+    propose_skill: "allow",
+    read_file: "allow",
+    list_dir: "allow",
+    search_files: "allow",
+    write_file: "allow",
+    edit_file: "allow",
+    run_command: "ask",
+    web_fetch: "allow",
+    delegate: "allow",
+    spawn_task: "allow",
+    browser_navigate: "allow",
+    browser_snapshot: "allow",
+    browser_screenshot: "allow",
+    browser_back: "allow",
+    browser_close: "allow",
+    browser_click: "allow",
+    browser_type: "allow",
+    browser_press: "allow",
+    "mcp__*": "ask",
+    // Claude Agent SDK built-in tools
+    Read: "allow",
+    Glob: "allow",
+    Grep: "allow",
+    Edit: "allow",
+    Write: "allow",
+    Bash: "ask",
+    WebFetch: "allow",
+    WebSearch: "allow",
+    Agent: "allow",
+    Task: "allow",
+    TodoWrite: "allow",
+    Skill: "allow",
+    "*": "ask",
+  },
+  escalateWhenTainted: [
+    "write_file", "edit_file", "run_command", "web_fetch", "spawn_task", "proxied_request",
+    "browser_navigate", "browser_click", "browser_type", "browser_press",
+    "Edit", "Write", "Bash", "WebFetch", "WebSearch", "mcp__*", "mcp__runtime__browser_*",
+  ],
+};
+
+export function loadPolicy(policyPath: string): Policy {
+  if (!existsSync(policyPath)) return DEFAULT_POLICY;
+  const raw = parseJson(readFileSync(policyPath, "utf8"));
+  if (!isRecord(raw)) throw new Error(`${policyPath} must hold a JSON object`);
+  const { rules: rawRules, defaults: rawDefaults, escalateWhenTainted: rawEscalate } = raw;
+  const rules: PolicyRule[] = [];
+  for (const item of Array.isArray(rawRules) ? rawRules : []) {
+    const parsed = policyRuleSchema.safeParse(item);
+    if (!parsed.success) {
+      throw new Error(`invalid policy rule in ${policyPath}: ${JSON.stringify(item)}`);
+    }
+    const rule = parsed.data;
+    if (rule.command) new RegExp(rule.command);
+    rules.push(rule);
+  }
+  const defaults = policyDefaultsSchema.safeParse(rawDefaults ?? {});
+  if (!defaults.success) throw new Error(`invalid policy defaults in ${policyPath}: ${JSON.stringify(rawDefaults)}`);
+  const escalate = escalateSchema.safeParse(rawEscalate ?? DEFAULT_POLICY.escalateWhenTainted);
+  if (!escalate.success) {
+    throw new Error(`invalid policy escalateWhenTainted in ${policyPath}: ${JSON.stringify(rawEscalate)}`);
+  }
+  return {
+    rules,
+    defaults: { ...DEFAULT_POLICY.defaults, ...defaults.data },
+    escalateWhenTainted: escalate.data,
+  };
+}
+
+export function hardlineViolation(command: string): string | undefined {
+  return HARDLINE.find((item) => item.re.test(command))?.label;
+}
+
+export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdict {
+  const command = commandOf(input);
+  if (command !== undefined) {
+    const hard = hardlineViolation(command);
+    if (hard) return { decision: "deny", reason: `hardline block: ${hard}` };
+  }
+  let verdict: PolicyVerdict | undefined;
+  for (const rule of policy.rules) {
+    if (!globMatch(rule.tool, input.tool)) continue;
+    if (rule.command !== undefined && (command === undefined || !new RegExp(rule.command).test(command))) continue;
+    if (rule.path !== undefined) {
+      const target = pathOf(input);
+      if (target === undefined || !globMatch(rule.path, target)) continue;
+    }
+    if (rule.host !== undefined) {
+      const host = hostOf(input);
+      if (host === undefined || !globMatch(rule.host, host)) continue;
+    }
+    verdict = { decision: rule.decision, reason: rule.reason ?? `policy rule for ${rule.tool}` };
+    break;
+  }
+  if (!verdict) {
+    const key = Object.keys(policy.defaults)
+      .filter((pattern) => globMatch(pattern, input.tool))
+      .sort((a, b) => specificity(b) - specificity(a))[0];
+    verdict = { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
+  }
+  if (input.tainted && verdict.decision === "allow" &&
+      policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {
+    return { decision: "ask", reason: `${verdict.reason}; raised to ask because this run read untrusted content` };
+  }
+  return verdict;
+}
+
+function specificity(pattern: string): number {
+  return pattern.replaceAll("*", "").length + (pattern.includes("*") ? 0 : 1000);
+}
+
+function commandOf(input: PolicyInput): string | undefined {
+  if (input.tool !== "run_command" && input.tool !== "Bash" && input.tool !== "run_with_secret") return undefined;
+  const { command } = input.args;
+  return typeof command === "string" ? command : "";
+}
+
+function pathOf(input: PolicyInput): string | undefined {
+  for (const key of ["resolvedPath", "path", "file_path", "notebook_path"]) {
+    const value = input.args[key];
+    if (typeof value === "string") return value;
+  }
+  return undefined;
+}
+
+function hostOf(input: PolicyInput): string | undefined {
+  const { url } = input.args;
+  if (typeof url !== "string") return undefined;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Glob with * (no slash) and ** (anything). Patterns without wildcards match exactly. */
+export function globMatch(pattern: string, value: string): boolean {
+  if (pattern === "*") return true;
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern.charAt(i);
+    if (ch === "*") {
+      if (pattern[i + 1] === "*") {
+        re += ".*";
+        i++;
+      } else {
+        re += "[^/]*";
+      }
+    } else if (ch === "?") {
+      re += "[^/]";
+    } else {
+      re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return new RegExp(`^${re}$`).test(value);
+}

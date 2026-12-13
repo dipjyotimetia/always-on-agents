@@ -1,7 +1,9 @@
+// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: request bodies are untyped JSON
+// biome-ignore-all lint/complexity/useLiteralKeys: index signatures cannot use dot access
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { checkRateLimit } from "../http/ratelimit.js";
 import { McpConfigError } from "./protocol.js";
 import { safeMcpMessage } from "./sdk.js";
@@ -63,20 +65,20 @@ export async function handleMcpHttp(opts: {
     }
     if (req.method === "POST" && path === "/api/mcp/servers/delete") {
       const body = await opts.readJson();
-      deleteMcpServer(deps.db, String(body.id ?? ""));
+      deleteMcpServer(deps.db, String(body["id"] ?? ""));
       json(res, 200, { ok: true });
       return true;
     }
     if (req.method === "POST" && path === "/api/mcp/servers/test") {
       const body = await opts.readJson();
-      const discovered = await testMcpServer(deps.db, String(body.id ?? ""), AbortSignal.timeout(20_000));
+      const discovered = await testMcpServer(deps.db, String(body["id"] ?? ""), AbortSignal.timeout(20_000));
       json(res, 200, { ok: true, discovered });
       return true;
     }
     if (req.method === "POST" && path === "/api/mcp/oauth/start") {
       const body = await opts.readJson();
       const redirectUri = `${url.origin}/mcp/oauth/callback`;
-      const started = await beginOauth(deps.db, String(body.id ?? ""), redirectUri, AbortSignal.timeout(20_000));
+      const started = await beginOauth(deps.db, String(body["id"] ?? ""), redirectUri, AbortSignal.timeout(20_000));
       json(res, 200, { ok: true, url: started.url, redirectUri });
       return true;
     }
@@ -84,8 +86,8 @@ export async function handleMcpHttp(opts: {
       const body = await opts.readJson();
       const result = await submitElicitation(
         deps.db,
-        String(body.id ?? ""),
-        body.answers,
+        String(body["id"] ?? ""),
+        body["answers"],
         AbortSignal.timeout(20_000),
       );
       deps.onEvent?.();

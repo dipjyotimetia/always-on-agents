@@ -1,6 +1,8 @@
+// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: sqlite rows and stored JSON cross a typed boundary
+// biome-ignore-all lint/complexity/useLiteralKeys: index signatures cannot use dot access
 import { randomUUID } from "node:crypto";
-import type { Db } from "../db.js";
-import { nowIso } from "../db.js";
+import type { Db } from "../core/db.js";
+import { nowIso } from "../core/db.js";
 import {
   APPROVAL_MODES,
   AUTH_TYPES,
@@ -523,8 +525,8 @@ export function buildInputResponses(manual: Record<string, unknown>, answers: un
     const answerRecord = answer && typeof answer === "object" && !Array.isArray(answer)
       ? answer as Record<string, unknown>
       : {};
-    if (request.method === "elicitation/create" && params.mode === "url") {
-      const action = answerRecord.action;
+    if (request.method === "elicitation/create" && params["mode"] === "url") {
+      const action = answerRecord["action"];
       if (action !== "accept" && action !== "decline" && action !== "cancel") {
         throw new McpConfigError("URL elicitation needs accept, decline, or cancel");
       }
@@ -532,12 +534,12 @@ export function buildInputResponses(manual: Record<string, unknown>, answers: un
       continue;
     }
     if (request.method === "elicitation/create") {
-      if (answerRecord.action === "decline") {
+      if (answerRecord["action"] === "decline") {
         responses[key] = { action: "decline" };
         continue;
       }
       const content: Record<string, unknown> = {};
-      for (const field of fieldsFor(params.requestedSchema)) {
+      for (const field of fieldsFor(params["requestedSchema"])) {
         const fieldValue = answerRecord[field.name];
         if (fieldValue === undefined || fieldValue === "") {
           if (field.required && field.type !== "boolean") throw new McpConfigError(`${field.name} is required`);
@@ -549,7 +551,7 @@ export function buildInputResponses(manual: Record<string, unknown>, answers: un
       continue;
     }
     if (request.method === "sampling/createMessage") {
-      const text = answerRecord.text;
+      const text = answerRecord["text"];
       if (typeof text !== "string" || !text.trim()) throw new McpConfigError("sampling response is required");
       responses[key] = {
         role: "assistant",
@@ -641,9 +643,9 @@ function readSecrets(db: Db, id: string): McpSecrets {
   const row = db.prepare("SELECT secrets_json FROM mcp_secrets WHERE server_id = ?").get(id) as { secrets_json: string } | undefined;
   const parsed = row ? parseObject(row.secrets_json) : {};
   return {
-    token: typeof parsed.token === "string" ? parsed.token : "",
-    clientSecret: typeof parsed.clientSecret === "string" ? parsed.clientSecret : "",
-    privateKeyPem: typeof parsed.privateKeyPem === "string" ? parsed.privateKeyPem : "",
+    token: typeof parsed["token"] === "string" ? parsed["token"] : "",
+    clientSecret: typeof parsed["clientSecret"] === "string" ? parsed["clientSecret"] : "",
+    privateKeyPem: typeof parsed["privateKeyPem"] === "string" ? parsed["privateKeyPem"] : "",
   };
 }
 
@@ -677,11 +679,11 @@ function viewsFor(manual: Record<string, unknown>): ElicitationRequestView[] {
       : {};
     const method = typeof request.method === "string" ? request.method : "unknown";
     const view: ElicitationRequestView = { key, method };
-    if (typeof params.message === "string") view.message = params.message.slice(0, 1000);
-    if (typeof params.mode === "string") view.mode = params.mode;
-    if (typeof params.url === "string") view.url = params.url.slice(0, 2000);
-    if (method === "elicitation/create" && params.mode !== "url") {
-      view.fields = fieldsFor(params.requestedSchema);
+    if (typeof params["message"] === "string") view.message = params["message"].slice(0, 1000);
+    if (typeof params["mode"] === "string") view.mode = params["mode"];
+    if (typeof params["url"] === "string") view.url = params["url"].slice(0, 2000);
+    if (method === "elicitation/create" && params["mode"] !== "url") {
+      view.fields = fieldsFor(params["requestedSchema"]);
     }
     if (method === "sampling/createMessage") view.prompt = samplingPrompt(params).slice(0, 2000);
     views.push(view);
@@ -702,12 +704,12 @@ function fieldsFor(schema: unknown): ElicitationField[] {
     const property = value as Record<string, unknown>;
     const field: ElicitationField = {
       name,
-      type: typeof property.type === "string" ? property.type : "string",
+      type: typeof property["type"] === "string" ? property["type"] : "string",
       required: required.has(name),
     };
-    if (typeof property.title === "string") field.title = property.title.slice(0, 120);
-    if (Array.isArray(property.enum)) {
-      field.enumValues = property.enum.filter((item): item is string => typeof item === "string").slice(0, 40);
+    if (typeof property["title"] === "string") field.title = property["title"].slice(0, 120);
+    if (Array.isArray(property["enum"])) {
+      field.enumValues = property["enum"].filter((item): item is string => typeof item === "string").slice(0, 40);
     }
     fields.push(field);
   }
@@ -715,7 +717,7 @@ function fieldsFor(schema: unknown): ElicitationField[] {
 }
 
 function samplingPrompt(params: Record<string, unknown>): string {
-  const messages = Array.isArray(params.messages) ? params.messages : [];
+  const messages = Array.isArray(params["messages"]) ? params["messages"] : [];
   const bits: string[] = [];
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
@@ -768,9 +770,9 @@ function mergeFeatures(value: unknown): McpFeatures {
   if (value === undefined) return features;
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new McpConfigError("features are invalid");
   const record = value as Record<string, unknown>;
-  if ("tools" in record) features.tools = record.tools === true;
-  if ("resources" in record) features.resources = record.resources === true;
-  if ("prompts" in record) features.prompts = record.prompts === true;
+  if ("tools" in record) features.tools = record["tools"] === true;
+  if ("resources" in record) features.resources = record["resources"] === true;
+  if ("prompts" in record) features.prompts = record["prompts"] === true;
   return features;
 }
 

@@ -1,21 +1,31 @@
+// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: the fake server parses untyped JSON-RPC
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/runtime.js";
-import { createIngressServer } from "../src/http/handler.js";
+import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createIngressServer } from "../src/http/server.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { resolveDeferredCall } from "../src/permissions/defer.js";
 import { createCredentialStore } from "../src/permissions/proxy.js";
-import { renderDashboardPage } from "../src/ui/page.js";
 import {
   clearMcpCache,
   executeMcpTool,
   mcpToolDefinitions,
 } from "../src/mcp/bridge.js";
 import { saveMcpServer } from "../src/mcp/store.js";
+
+type RpcParams = {
+  name?: string;
+  inputResponses?: {
+    roots?: { roots: Array<{ uri: string; name?: string }> };
+    who?: { content?: { name?: string } };
+  };
+  _meta?: { [key: string]: unknown };
+};
+type RpcBody = { id: string; method: string; params: RpcParams };
 
 let dir: string;
 let runtime: Runtime;
@@ -31,17 +41,12 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(closers.splice(0).map((close) => close()));
-  runtime.close();
+  await runtime.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
 describe("MCP servers", () => {
   it("configures auth and capabilities from the dashboard without returning secrets", async () => {
-    const page = renderDashboardPage();
-    expect(page).toContain("2026-07-28");
-    expect(page).toContain("OAuth client credentials");
-    expect(page).toContain("private_key_jwt");
-
     const base = await dashboard();
     const token = "bearer-secret-value-9f3a";
     const saved = await post(base, "/api/mcp/servers", {
@@ -51,10 +56,14 @@ describe("MCP servers", () => {
       token,
       capabilities: { elicitationForm: true, roots: false, sampling: false },
     });
-    expect(saved.server.secrets.bearer).toBe(true);
+    expect(saved.server?.secrets.bearer).toBe(true);
     expect(JSON.stringify(saved)).not.toContain(token);
 
-    const denied = await fetch(`${base}/api/mcp/servers`, { method: "POST", body: "{}" });
+    const denied = await fetch(`${base}/api/mcp/servers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
     expect(denied.status).toBe(401);
     const snapshot = await fetch(`${base}/api/dashboard`, {
       headers: { "x-approval-secret": runtime.config.approvalSecret },
@@ -65,9 +74,9 @@ describe("MCP servers", () => {
   });
 
   it("speaks stateless Streamable HTTP and executes read-only tools", async () => {
-    const seen: Array<{ headers: IncomingMessage["headers"]; body: Record<string, unknown> }> = [];
+    const seen: Array<{ headers: IncomingMessage["headers"]; body: RpcBody }> = [];
     const fake = await fakeMcp(async (req, res, raw) => {
-      const body = JSON.parse(raw) as { id: string; method: string; params: Record<string, unknown> };
+      const body = JSON.parse(raw) as RpcBody;
       seen.push({ headers: req.headers, body });
       if (body.method === "server/discover") return rpc(res, body.id, discoverResult());
       if (body.method === "tools/list") {
@@ -99,7 +108,7 @@ describe("MCP servers", () => {
     expect(listed?.headers["mcp-protocol-version"]).toBe("2026-07-28");
     expect(listed?.headers["mcp-method"]).toBe("tools/list");
     expect(listed?.headers.authorization).toBe("Bearer static-token");
-    const meta = (listed?.body.params as { _meta: Record<string, unknown> })._meta;
+    const meta = listed?.body.params._meta ?? {};
     expect(meta["io.modelcontextprotocol/protocolVersion"]).toBe("2026-07-28");
     expect(meta["io.modelcontextprotocol/clientCapabilities"]).toMatchObject({ elicitation: { form: {} } });
 
@@ -115,10 +124,10 @@ describe("MCP servers", () => {
   });
 
   it("defers a write until approval and mirrors x-mcp-header", async () => {
-    const calls: Array<Record<string, unknown>> = [];
+    const calls: Array<{ headers: IncomingMessage["headers"] }> = [];
     const fake = await fakeMcp(async (_req, res, raw) => {
-      const body = JSON.parse(raw) as { id: string; method: string; params: Record<string, unknown> };
-      if (body.method === "tools/call") calls.push({ headers: _req.headers, params: body.params });
+      const body = JSON.parse(raw) as RpcBody;
+      if (body.method === "tools/call") calls.push({ headers: _req.headers });
       if (body.method === "server/discover") return rpc(res, body.id, discoverResult());
       if (body.method === "tools/list") return rpc(res, body.id, toolsResult());
       return rpc(res, body.id, { resultType: "complete", content: [{ type: "text", text: "ran" }] });
@@ -155,15 +164,15 @@ describe("MCP servers", () => {
     });
     expect(executed.ok).toBe(true);
     expect(calls).toHaveLength(1);
-    const headers = calls[0]!.headers as IncomingMessage["headers"];
+    const headers = calls[0]!.headers;
     expect(headers["mcp-name"]).toBe("execute_sql");
     expect(headers["mcp-param-region"]).toBe("us-west1");
   });
 
   it("answers roots and pauses elicitation for the operator", async () => {
-    const calls: Array<Record<string, unknown>> = [];
+    const calls: RpcParams[] = [];
     const fake = await fakeMcp(async (_req, res, raw) => {
-      const body = JSON.parse(raw) as { id: string; method: string; params: Record<string, unknown> };
+      const body = JSON.parse(raw) as RpcBody;
       if (body.method === "server/discover") return rpc(res, body.id, discoverResult());
       if (body.method === "tools/list") return rpc(res, body.id, {
         ...toolsResult(),
@@ -194,8 +203,8 @@ describe("MCP servers", () => {
           },
         });
       }
-      const responses = body.params.inputResponses as Record<string, { content?: { name?: string }; roots?: unknown }>;
-      const text = body.params.name === "needs_root" ? "rooted" : `hello ${responses.who?.content?.name}`;
+      const responses = body.params.inputResponses;
+      const text = body.params.name === "needs_root" ? "rooted" : `hello ${responses?.who?.content?.name}`;
       return rpc(res, body.id, { resultType: "complete", content: [{ type: "text", text }] });
     });
     saveMcpServer(runtime.db, {
@@ -287,7 +296,7 @@ describe("MCP servers", () => {
       issuer: fake.url,
     });
     const discovered = await testServer(server.id);
-    expect(discovered.server).toMatchObject({ name: "Weather" });
+    expect(discovered?.server).toMatchObject({ name: "Weather" });
     expect(tokenHits).toBe(1);
     const base = await dashboard();
     const snapshot = await (await fetch(`${base}/api/dashboard`, {
@@ -298,11 +307,11 @@ describe("MCP servers", () => {
   });
 
   it("completes authorization code with PKCE and rejects an issuer mix-up", async () => {
-    const tokens: Array<Record<string, string>> = [];
+    const tokens: Array<{ code_verifier?: string }> = [];
     const fake = await fakeMcp(async (req, res, raw) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/token") {
-        tokens.push(Object.fromEntries(new URLSearchParams(raw)));
+        tokens.push(Object.fromEntries(new URLSearchParams(raw)) as { code_verifier?: string });
         return json(res, { access_token: "oauth-access-token-xyz", refresh_token: "refresh-1", token_type: "bearer", expires_in: 120 });
       }
       if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
@@ -330,7 +339,7 @@ describe("MCP servers", () => {
     });
     const base = await dashboard();
     const started = await post(base, "/api/mcp/oauth/start", { id: server.id });
-    const authorize = new URL(started.url);
+    const authorize = new URL(started.url ?? "");
     expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
     expect(authorize.searchParams.get("resource")).toBe(`${fake.url}/mcp`);
     const state = authorize.searchParams.get("state")!;
@@ -341,7 +350,7 @@ describe("MCP servers", () => {
     expect(tokens).toHaveLength(0);
 
     const again = await post(base, "/api/mcp/oauth/start", { id: server.id });
-    const second = new URL(again.url);
+    const second = new URL(again.url ?? "");
     const ok = await fetch(`${base}/mcp/oauth/callback?${new URLSearchParams({
       code: "c2",
       state: second.searchParams.get("state")!,
@@ -402,7 +411,15 @@ async function dashboard(): Promise<string> {
   return `http://127.0.0.1:${addr.port}`;
 }
 
-async function post(base: string, path: string, body: unknown): Promise<Record<string, any>> {
+type ApiJson = {
+  error?: string;
+  server?: { secrets: { bearer: boolean } };
+  url?: string;
+  pending?: boolean;
+  discovered?: { supportedVersions?: string[]; server?: { name?: string } };
+};
+
+async function post(base: string, path: string, body: unknown): Promise<ApiJson> {
   const response = await fetch(`${base}${path}`, {
     method: "POST",
     headers: {
@@ -411,8 +428,8 @@ async function post(base: string, path: string, body: unknown): Promise<Record<s
     },
     body: JSON.stringify(body),
   });
-  const parsed = await response.json() as Record<string, any>;
-  if (!response.ok) throw new Error(String(parsed.error ?? response.status));
+  const parsed = await response.json() as ApiJson;
+  if (!response.ok) throw new Error(parsed.error ?? String(response.status));
   return parsed;
 }
 

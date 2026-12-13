@@ -1,6 +1,6 @@
-export { loadConfig, type Config } from "./config.js";
-export { openDb, type Db } from "./db.js";
-export { createRuntime, type Runtime } from "./runtime.js";
+export { loadConfig, type Config } from "./core/config.js";
+export { openDb, type Db } from "./core/db.js";
+export { createRuntime, type Runtime } from "./core/runtime.js";
 export { insertEvent, claimPendingBatch, type InboxEvent } from "./inbox/store.js";
 export { createFollowup, createSchedule, fireDueTimers } from "./timers/store.js";
 export { enqueueOutbox, claimPendingOutbox } from "./outbox/store.js";
@@ -14,21 +14,28 @@ export {
   createCredentialStore,
   type CredentialStore,
 } from "./permissions/proxy.js";
-export { createMockBrain } from "./agent/mock-brain.js";
-export { createAnthropicBrain } from "./agent/anthropic-brain.js";
-export { createOpenAiBrain } from "./agent/openai-brain.js";
-export { createGeminiBrain } from "./agent/gemini-brain.js";
-export { createBrain, resolveBrainKind, brainLabel } from "./agent/factory.js";
+export { SecretBroker, type SecretUse } from "./secrets/broker.js";
+export { loadSecretCatalog, isVaultRef, type SecretSpec } from "./secrets/catalog.js";
+export { listVault, putVault, revealVault, retireVault, type VaultInfo } from "./vault/store.js";
+export {
+  fundAccount, inboxAccount, parseUsd, transfer, walletView, type WalletView,
+} from "./wallet/ledger.js";
+export { createOnePasswordResolver, type SecretResolver } from "./secrets/onepassword.js";
+export { createMockBrain } from "./agent/brains/mock.js";
+export { createAnthropicBrain } from "./agent/brains/anthropic.js";
+export { createOpenAiBrain } from "./agent/brains/openai.js";
+export { createGeminiBrain } from "./agent/brains/gemini.js";
+export { createBrain, resolveBrainKind, brainLabel } from "./agent/brains/factory.js";
 export { compactMessages } from "./agent/loop.js";
 export { runWorker } from "./worker/worker.js";
 export { runScheduler } from "./timers/scheduler.js";
 export { runDispatcher, createWebhookDelivery, type Delivery, type DeliverFn } from "./outbox/dispatcher.js";
-export { isStopped } from "./stop.js";
+export { isStopped } from "./core/stop.js";
 export { getBacklogMetrics } from "./ops/metrics.js";
-export { listSilences, silenceStats } from "./evals/silence.js";
+export { listSilences, silenceStats } from "./ops/silence.js";
 export { verifyProgressFile } from "./memory/verify.js";
 export { screenForInjection, wrapUntrusted } from "./agent/injection.js";
-export { getDashboardSnapshot } from "./ui/snapshot.js";
+export { getDashboardSnapshot } from "./http/ui/snapshot.js";
 export { listMcpServers, saveMcpServer, deleteMcpServer } from "./mcp/store.js";
 export { MCP_PROTOCOL_VERSION } from "./mcp/protocol.js";
 export { mcpToolDefinitions } from "./mcp/bridge.js";

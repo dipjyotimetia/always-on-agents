@@ -1,10 +1,12 @@
+// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: JSON-RPC and sqlite rows cross a typed boundary
+// biome-ignore-all lint/complexity/useLiteralKeys: index signatures cannot use dot access
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../agent/types.js";
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
 import { MCP_PROTOCOL_VERSION, McpConfigError, localToolName, parseLocalToolName, stripHeaderAnnotations } from "./protocol.js";
+import type { Client } from "./sdk.js";
 import {
-  Client,
   UnauthorizedError,
   createMcpClient,
   finishInteractiveAuth,
@@ -27,9 +29,9 @@ import {
 
 type RemoteTool = {
   name: string;
-  description?: string;
+  description?: string | undefined;
   inputSchema?: unknown;
-  annotations?: { readOnlyHint?: boolean };
+  annotations?: { readOnlyHint?: boolean } | undefined;
 };
 
 type PreparedCall = {
@@ -77,7 +79,7 @@ export async function executeMcpTool(opts: {
   if (!parsed) return null;
   try {
     const server = loadMcpRuntimeByName(opts.db, parsed.serverName);
-    if (!server || !server.enabled) return fail(opts.call.id, "MCP server is disabled");
+    if (!server?.enabled) return fail(opts.call.id, "MCP server is disabled");
     const prepared = await prepare(opts.db, server, parsed.remoteName, opts.call.arguments, opts.signal);
     if (needsApproval(server, prepared.readOnly)) {
       const deferred = opts.guard(() => deferCall(opts.db, server, prepared, opts.inboxId, opts.sessionKey));
@@ -104,11 +106,11 @@ export async function executeApprovedMcp(opts: {
   sessionKey: string;
   signal: AbortSignal;
 }): Promise<unknown> {
-  const serverId = typeof opts.args.serverId === "string" ? opts.args.serverId : "";
-  const prepared = opts.args.prepared;
+  const serverId = typeof opts.args["serverId"] === "string" ? opts.args["serverId"] : "";
+  const prepared = opts.args["prepared"];
   if (!serverId || !prepared || typeof prepared !== "object") throw new McpConfigError("stored MCP call is invalid");
   const server = loadMcpRuntime(opts.db, serverId);
-  if (!server || !server.enabled) throw new McpConfigError("MCP server is disabled");
+  if (!server?.enabled) throw new McpConfigError("MCP server is disabled");
   const text = await invoke(opts.db, server, prepared as PreparedCall, opts.signal, opts.inboxId, opts.sessionKey);
   return { status: "ok", result: text.slice(0, 4000) };
 }
@@ -138,7 +140,7 @@ export async function beginOauth(
   signal: AbortSignal,
 ): Promise<{ url: string }> {
   const server = loadMcpRuntime(db, id);
-  if (!server || server.authType !== "oauth") throw new McpConfigError("server does not use OAuth");
+  if (server?.authType !== "oauth") throw new McpConfigError("server does not use OAuth");
   if (!server.clientId) throw new McpConfigError("client id is required");
   let authorizationUrl: URL | undefined;
   const client = createMcpClient(server);
@@ -254,16 +256,17 @@ async function prepare(
 ): Promise<PreparedCall> {
   if (remoteName === "aoa_read_resource") {
     if (!server.features.resources) throw new McpConfigError("resources are disabled for this server");
-    const uri = typeof args.uri === "string" ? args.uri : "";
+    const uri = typeof args["uri"] === "string" ? args["uri"] : "";
     if (!uri) throw new McpConfigError("uri is required");
     return { method: "resources/read", params: { uri }, label: uri, readOnly: true };
   }
   if (remoteName === "aoa_get_prompt") {
     if (!server.features.prompts) throw new McpConfigError("prompts are disabled for this server");
-    const name = typeof args.name === "string" ? args.name : "";
+    const name = typeof args["name"] === "string" ? args["name"] : "";
     if (!name) throw new McpConfigError("name is required");
-    const promptArgs = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
-      ? Object.fromEntries(Object.entries(args.arguments).map(([key, value]) => [key, String(value)]))
+    const promptArguments = args["arguments"];
+    const promptArgs = promptArguments && typeof promptArguments === "object" && !Array.isArray(promptArguments)
+      ? Object.fromEntries(Object.entries(promptArguments).map(([key, value]) => [key, String(value)]))
       : undefined;
     return {
       method: "prompts/get",
@@ -276,12 +279,17 @@ async function prepare(
   const tool = await usingClient(db, server, signal, async (client) =>
     (await client.listTools()).tools.find((item: { name: string }) => item.name === remoteName));
   if (!tool) throw new McpConfigError("MCP tool is not available");
+  const description = typeof tool.description === "string" ? tool.description : undefined;
   return {
     method: "tools/call",
     params: { name: remoteName, arguments: args },
     label: remoteName,
     readOnly: tool.annotations?.readOnlyHint === true,
-    tool,
+    tool: {
+      name: tool.name,
+      ...(description !== undefined ? { description } : {}),
+      inputSchema: tool.inputSchema,
+    },
   };
 }
 
@@ -298,19 +306,19 @@ async function invoke(
   }
   return usingClient(db, server, signal, async (client) => {
     if (prepared.method === "resources/read") {
-      const uri = String(prepared.params.uri ?? "");
+      const uri = String(prepared.params["uri"] ?? "");
       const result = await client.readResource({ uri }, { signal });
       return textOf(result).slice(0, 16_000);
     }
     if (prepared.method === "prompts/get") {
-      const name = String(prepared.params.name ?? "");
-      const args = prepared.params.arguments as Record<string, string> | undefined;
+      const name = String(prepared.params["name"] ?? "");
+      const args = prepared.params["arguments"] as Record<string, string> | undefined;
       const result = await client.getPrompt({ name, ...(args ? { arguments: args } : {}) }, { signal });
       return textOf(result).slice(0, 16_000);
     }
     await client.listTools();
     const result = await client.callTool(
-      { name: String(prepared.params.name), arguments: argsOf(prepared.params.arguments) },
+      { name: String(prepared.params["name"]), arguments: argsOf(prepared.params["arguments"]) },
       { signal },
     );
     const text = textOf(result);
@@ -404,12 +412,13 @@ function describe(client: Client): DiscoveredServer {
   const discovered = client.getDiscoverResult();
   const info = client.getServerVersion();
   const capabilities = client.getServerCapabilities();
+  const instructions = client.getInstructions();
   return {
     protocolVersion: client.getNegotiatedProtocolVersion() ?? MCP_PROTOCOL_VERSION,
     supportedVersions: discovered?.supportedVersions ?? [],
     ...(info ? { server: { name: info.name, version: info.version } } : {}),
     capabilities: capabilities ? Object.keys(capabilities).filter((key) => key !== "experimental") : [],
-    ...(client.getInstructions() ? { instructions: client.getInstructions()?.slice(0, 500) } : {}),
+    ...(typeof instructions === "string" ? { instructions: instructions.slice(0, 500) } : {}),
   };
 }
 
@@ -440,14 +449,16 @@ function toolSchema(schema: unknown): ToolInputSchema {
   const raw = schema && typeof schema === "object" && !Array.isArray(schema)
     ? schema as Record<string, unknown>
     : {};
-  const properties = raw.properties && typeof raw.properties === "object" && !Array.isArray(raw.properties)
-    ? raw.properties as Record<string, unknown>
-    : {};
+  const properties = raw["properties"];
+  const required = raw["required"];
+  const additional = raw["additionalProperties"];
   return {
     type: "object",
-    properties,
-    ...(Array.isArray(raw.required) ? { required: raw.required.filter((item): item is string => typeof item === "string") } : {}),
-    ...(typeof raw.additionalProperties === "boolean" ? { additionalProperties: raw.additionalProperties } : {}),
+    properties: properties && typeof properties === "object" && !Array.isArray(properties)
+      ? properties as Record<string, unknown>
+      : {},
+    ...(Array.isArray(required) ? { required: required.filter((item): item is string => typeof item === "string") } : {}),
+    ...(typeof additional === "boolean" ? { additionalProperties: additional } : {}),
   };
 }
 

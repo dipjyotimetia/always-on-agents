@@ -1,0 +1,7 @@
+# Only what the image build needs.
+*
+!package.json
+!bun.lock
+!tsconfig.json
+!src/
+!examples/

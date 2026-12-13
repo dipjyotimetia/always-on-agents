@@ -1,11 +1,27 @@
 #!/usr/bin/env bun
-import { createRuntime } from "./runtime.js";
+import { getDeferredCall, submitApproval } from "./permissions/defer.js";
+import { createRuntime } from "./core/runtime.js";
 import { insertEvent } from "./inbox/store.js";
-import { listRoutineHistory, listRoutines, saveRoutine, setRoutinePaused, testRoutine } from "./timers/routines.js";
+import {
+  listRoutineHistory, listRoutines, parseRoutineSchedule, saveRoutine, setRoutinePaused, testRoutine,
+} from "./timers/routines.js";
+import { approveSkill, listSkills, rejectSkill } from "./memory/skills.js";
+import { diffCheckpoint, listCheckpoints, rollback } from "./tools/checkpoint.js";
+import { loadAgents } from "./agent/custom-agents.js";
+import { evaluatePolicy, loadPolicy } from "./policy/policy.js";
+import { probeBwrap, resolveSandbox, runCommand } from "./tools/sandbox.js";
+import { getUsageReport } from "./ops/metrics.js";
+import { DREAM_INSTRUCTION } from "./memory/dream.js";
 import { createFollowup, createSchedule } from "./timers/store.js";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
-import { listSilences, silenceStats } from "./evals/silence.js";
+import { listSilences, silenceStats } from "./ops/silence.js";
+import { trustsServeHeaders } from "./http/auth.js";
+import { listSecretAccess } from "./secrets/broker.js";
+import { listVault, putVault, retireVault, revealVault, vaultKeyPath } from "./vault/store.js";
+import { fundAccount, inboxAccount, parseUsd, transfer, walletView } from "./wallet/ledger.js";
+import { errorMessage } from "./util/errors.js";
+import { parseJson, recordOrEmpty } from "./util/json.js";
 
 function usage(): never {
   console.log(`always-on-agents
@@ -16,8 +32,25 @@ Usage:
   always-on ingest <json>      Insert an inbox event (JSON object)
   always-on followup <secs> [note]
   always-on schedule <secs>    Create recurring schedule every <secs>
-  always-on routine save <name> <secs> <instruction>
+  always-on routine save [--agent <name>] <name> <secs|cron:EXPR|@daily> <instruction>
   always-on routine list|pause|resume|test|history [name]
+  always-on dream enable [cron]  Nightly memory curation routine (default 03:30)
+  always-on agents             List custom agents from DATA_DIR/agents
+  always-on skill list|pending|approve|reject [name]
+  always-on approval list|show|approve|deny [id]
+  always-on untaint <session-key>  Clear a session's untrusted-content mark
+  always-on checkpoint list|diff|rollback [id] [file]
+  always-on policy check <tool> [json-args]
+  always-on secrets list|check|audit [limit]  Secret catalog, a fetch test (no values), access log
+  always-on vault put <name> <secret|note> <label>
+                               Seal a value from stdin (not argv). Reference it as vault:<name>
+  always-on vault list|retire|reveal [name]
+  always-on wallet balance [account]
+  always-on wallet ledger [account]
+  always-on wallet fund <account> <usd> <idempotencyKey> [note]
+  always-on wallet transfer <from> <to> <usd> <idempotencyKey> [note]
+  always-on doctor             Check sandbox, workspace and configuration
+  always-on usage [days]       Tokens and estimated cost by day and agent
   always-on stop               Create STOP kill switch
   always-on resume             Remove STOP kill switch
   always-on metrics            Print backlog / STOP / budget metrics
@@ -48,12 +81,13 @@ async function main(): Promise<void> {
         break;
       case "ingest": {
         const raw = args[0] ?? "{}";
-        const body = JSON.parse(raw) as Record<string, unknown>;
+        const parsed = parseJson(raw);
+        const { source, sourceId, id: eventId, sessionKey, payload } = recordOrEmpty(parsed);
         const result = insertEvent(runtime.db, {
-          source: String(body.source ?? "cli"),
-          sourceId: String(body.sourceId ?? body.id ?? `cli-${Date.now()}`),
-          sessionKey: body.sessionKey ? String(body.sessionKey) : null,
-          payload: body.payload ?? body,
+          source: String(source ?? "cli"),
+          sourceId: String(sourceId ?? eventId ?? `cli-${Date.now()}`),
+          sessionKey: sessionKey ? String(sessionKey) : null,
+          payload: payload ?? parsed,
         });
         runtime.wake.signal();
         console.log(JSON.stringify({ inserted: result.inserted, event: result.event }));
@@ -82,6 +116,9 @@ async function main(): Promise<void> {
         break;
       }
       case "routine": {
+        const agentFlag = args.indexOf("--agent");
+        const agent = agentFlag >= 0 ? args[agentFlag + 1] : undefined;
+        if (agentFlag >= 0) args.splice(agentFlag, 2);
         const [action, name, every, ...instruction] = args;
         if (action === "list") {
           console.log(JSON.stringify({ agent: runtime.config.agentName, routines: listRoutines(runtime.db) }, null, 2));
@@ -91,7 +128,8 @@ async function main(): Promise<void> {
         switch (action) {
           case "save":
             console.log(JSON.stringify(saveRoutine(runtime.db, {
-              name, everySeconds: Number(every), instruction: instruction.join(" "),
+              name, ...parseRoutineSchedule(every ?? ""), instruction: instruction.join(" "),
+              ...(agent ? { agent } : {}),
             })));
             break;
           case "pause":
@@ -109,6 +147,175 @@ async function main(): Promise<void> {
         }
         break;
       }
+      case "dream": {
+        if (args[0] !== "enable") usage();
+        const cron = args.slice(1).join(" ") || "30 3 * * *";
+        console.log(JSON.stringify(saveRoutine(runtime.db, { name: "dream", cron, instruction: DREAM_INSTRUCTION })));
+        break;
+      }
+      case "agents":
+        console.log(JSON.stringify([...loadAgents(runtime.config.agentsDir).values()], null, 2));
+        break;
+      case "skill": {
+        const [action, name] = args;
+        if (action === "list") console.log(JSON.stringify(listSkills(runtime.config.skillsDir), null, 2));
+        else if (action === "pending") console.log(JSON.stringify(listSkills(runtime.config.skillsPendingDir), null, 2));
+        else if (action === "approve" && name) {
+          approveSkill(runtime.config.skillsDir, runtime.config.skillsPendingDir, name);
+          console.log(JSON.stringify({ approved: name }));
+        } else if (action === "reject" && name) {
+          rejectSkill(runtime.config.skillsPendingDir, name);
+          console.log(JSON.stringify({ rejected: name }));
+        } else usage();
+        break;
+      }
+      case "approval": {
+        const [action, id] = args;
+        if (action === "list") {
+          console.log(JSON.stringify(runtime.db.query(
+            "SELECT id, session_key, tool_name, created_at, expires_at FROM deferred_calls WHERE status = 'pending' ORDER BY created_at",
+          ).all(), null, 2));
+        } else if (action === "show" && id) {
+          const row = getDeferredCall(runtime.db, id);
+          if (!row) throw new Error(`no deferred call ${id}`);
+          console.log(JSON.stringify({ ...row, arguments: parseJson(row.arguments_json) }, null, 2));
+        } else if ((action === "approve" || action === "deny") && id) {
+          console.log(JSON.stringify(submitApproval(runtime.db, id, action === "approve" ? "approved" : "denied")));
+        } else usage();
+        break;
+      }
+      case "untaint": {
+        const [key] = args;
+        if (!key) usage();
+        const changed = runtime.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(key).changes;
+        console.log(JSON.stringify({ sessionKey: key, cleared: changed > 0 }));
+        break;
+      }
+      case "checkpoint": {
+        const [action, id, file] = args;
+        if (action === "list") console.log(JSON.stringify(listCheckpoints(runtime.config), null, 2));
+        else if (action === "diff" && id) console.log(diffCheckpoint(runtime.config, id));
+        else if (action === "rollback" && id) console.log(rollback(runtime.config, id, file));
+        else usage();
+        break;
+      }
+      case "policy": {
+        const [action, tool, json] = args;
+        if (action !== "check" || !tool) usage();
+        const policy = loadPolicy(runtime.config.policyPath);
+        const parsed = json ? recordOrEmpty(parseJson(json)) : {};
+        console.log(JSON.stringify({
+          untainted: evaluatePolicy(policy, { tool, args: parsed }),
+          tainted: evaluatePolicy(policy, { tool, args: parsed, tainted: true }),
+        }, null, 2));
+        break;
+      }
+      case "secrets": {
+        const [action, limit] = args;
+        runtime.services();
+        if (action === "list") {
+          console.log(JSON.stringify({ onePassword: runtime.secrets.onePassword, secrets: runtime.secrets.describe() }, null, 2));
+        } else if (action === "check") {
+          const errors = await runtime.secrets.warm();
+          console.log(JSON.stringify({ count: runtime.secrets.size, onePassword: runtime.secrets.onePassword, ok: errors.length === 0, errors }, null, 2));
+        } else if (action === "audit") {
+          console.log(JSON.stringify(listSecretAccess(runtime.db, Math.min(Number(limit ?? 50) || 50, 1000)), null, 2));
+        } else usage();
+        break;
+      }
+      case "vault": {
+        const [action, name, kind, ...labelParts] = args;
+        if (action === "list") {
+          console.log(JSON.stringify(listVault(runtime.db), null, 2));
+        } else if (!name || (action !== "retire" && action !== "reveal" && action !== "put")) {
+          usage();
+        } else if (action === "retire") {
+          console.log(JSON.stringify(retireVault(runtime.db, name)));
+        } else if (action === "reveal") {
+          process.stdout.write(`${revealVault(runtime.db, runtime.config, name)}\n`);
+        } else {
+          if (!kind) usage();
+          const secret = await readSecretStdin();
+          console.log(JSON.stringify(putVault(runtime.db, runtime.config, {
+            name, kind, label: labelParts.join(" "), secret,
+          })));
+        }
+        break;
+      }
+      case "wallet": {
+        const [action, ...rest] = args;
+        if (action === "balance" || action === "ledger") {
+          console.log(JSON.stringify(walletView(runtime.db, rest[0] ?? inboxAccount("default")), null, 2));
+        } else if (action === "fund") {
+          const [fundAccountId, usd, key, ...note] = rest;
+          if (!fundAccountId || !usd || !key) usage();
+          const entry = fundAccount(runtime.db, {
+            accountId: fundAccountId, amount: parseUsd(usd), idempotencyKey: key,
+            reason: note.join(" "), actor: "operator",
+          });
+          console.log(JSON.stringify({ id: entry.id, account: entry.account_id, wallet: walletView(runtime.db, fundAccountId) }));
+        } else if (action === "transfer") {
+          const [from, to, usd, key, ...note] = rest;
+          if (!from || !to || !usd || !key) usage();
+          const moved = transfer(runtime.db, {
+            from, to, amount: parseUsd(usd), idempotencyKey: key, reason: note.join(" "), actor: "operator",
+          });
+          console.log(JSON.stringify({
+            from: walletView(runtime.db, from),
+            to: walletView(runtime.db, to),
+            outId: moved.out.id,
+            inId: moved.in.id,
+          }));
+        } else usage();
+        break;
+      }
+      case "doctor": {
+        const sandbox = resolveSandbox(runtime.config);
+        const bwrap = probeBwrap();
+        let probe = bwrap.ok ? "skipped" : bwrap.reason;
+        if (sandbox === "bwrap") {
+          const result = await runCommand(runtime.config, {
+            command: `test -e "${runtime.config.dbPath}" && echo visible || echo hidden`,
+          });
+          probe = `data dir ${result.stdout.trim() || result.stderr.trim()} inside the sandbox`;
+        }
+        runtime.services();
+        console.log(JSON.stringify({
+          engine: runtime.config.engine,
+          sandbox,
+          sandboxProbe: probe,
+          sandboxNetwork: runtime.config.sandboxNetwork,
+          workspace: runtime.config.workspaceDir,
+          readRoots: runtime.config.readRoots,
+          dataDir: runtime.config.dataDir,
+          webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
+          secrets: { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword },
+          vault: {
+            entries: listVault(runtime.db).length,
+            key: runtime.config.vaultKey ? "VAULT_KEY" : existsSync(vaultKeyPath(runtime.config)) ? "DATA_DIR/vault.key" : "not created",
+          },
+          wallet: walletView(runtime.db, inboxAccount("default")),
+          chat: runtime.adapters.map((adapter) => adapter.name),
+          connectors: runtime.connectors.map((connector) => connector.name),
+          ...(runtime.config.agentmailInboxId ? {
+            email: {
+              inbox: runtime.config.agentmailInboxId,
+              websocket: Boolean(runtime.config.agentmailWebsocketUrl),
+              pollSeconds: runtime.config.agentmailPollSeconds,
+              allowedSenders: runtime.config.agentmailAllowedSenders.length ? runtime.config.agentmailAllowedSenders : "any (all tainted)",
+            },
+          } : {}),
+          inContainer: existsSync("/.dockerenv") || existsSync("/run/.containerenv"),
+          agents: [...loadAgents(runtime.config.agentsDir).keys()],
+          skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
+          runningAsRoot: process.getuid?.() === 0,
+          tailscale: await tailscaleDoctor(runtime),
+        }, null, 2));
+        break;
+      }
+      case "usage":
+        console.log(JSON.stringify(getUsageReport(runtime.db, Number(args[0] ?? 7)), null, 2));
+        break;
       case "stop":
         writeFileSync(runtime.config.stopPath, `stopped at ${new Date().toISOString()}\n`);
         console.log(JSON.stringify({ stop: true, path: runtime.config.stopPath }));
@@ -136,8 +343,47 @@ async function main(): Promise<void> {
         usage();
     }
   } finally {
-    runtime.close();
+    await runtime.close();
   }
+}
+
+/** One secret from stdin. A trailing newline is stripped; the value is never taken from argv. */
+async function readSecretStdin(): Promise<string> {
+  if (process.stdin.isTTY) throw new Error("vault secret must be passed on stdin");
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  let text = Buffer.concat(chunks).toString("utf8");
+  if (text.endsWith("\n")) text = text.slice(0, -1);
+  return text;
+}
+
+/** What the control UI looks like from the tailnet, and the command that publishes it. */
+async function tailscaleDoctor(runtime: ReturnType<typeof createRuntime>) {
+  const { config } = runtime;
+  if (!runtime.tailscale) return { configured: false };
+  const client = runtime.tailscale;
+  const self = await client.self().catch((error: unknown) => errorMessage(error));
+  if (typeof self === "string" || !self) {
+    return { reachable: false, socket: config.tailscaleSocket, error: self ?? "not logged in" };
+  }
+  const loopback = ["127.0.0.1", "::1", "localhost"].includes(config.host);
+  return {
+    reachable: true,
+    node: self.dnsName,
+    ips: self.ips,
+    users: config.tailscaleUsers,
+    headerSignIn: trustsServeHeaders(config),
+    serve: config.tailscaleServeSocket
+      ? `sudo tailscale serve --bg unix:${config.tailscaleServeSocket}`
+      : loopback ? `sudo tailscale serve --bg ${config.port}` : null,
+    url: self.dnsName ? `https://${self.dnsName}/ui` : null,
+    warnings: [
+      ...(config.tailscaleUsers.length === 0 ? ["TAILSCALE_USERS is empty: the UI asks for APPROVAL_SECRET"] : []),
+      ...(config.tailscaleUsers.length > 0 && !trustsServeHeaders(config) && loopback
+        ? ["TAILSCALE_SERVE_SOCKET is unset: tailscale serve users must enter APPROVAL_SECRET"] : []),
+      ...(!config.tailscaleHostname ? ["set TAILSCALE_HOSTNAME=auto so the tailnet name passes the Host check"] : []),
+    ],
+  };
 }
 
 main().catch((err) => {

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: persisted OAuth state is stored as JSON
 import {
   AuthorizationServerMismatchError,
   Client,
@@ -14,7 +15,7 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
 import { randomUUID } from "node:crypto";
 import {
   CLIENT_NAME,
@@ -155,127 +156,129 @@ function authProvider(
 }
 
 class RememberingCredentials extends ClientCredentialsProvider {
-  constructor(
-    private readonly db: Db,
-    private readonly serverId: string,
-    options: ConstructorParameters<typeof ClientCredentialsProvider>[0],
-  ) {
+  readonly #db: Db;
+  readonly #serverId: string;
+
+  constructor(db: Db, serverId: string, options: ConstructorParameters<typeof ClientCredentialsProvider>[0]) {
     super(options);
+    this.#db = db;
+    this.#serverId = serverId;
   }
 
   override tokens(): StoredOAuthTokens | undefined {
-    return super.tokens() ?? readTokens(this.db, this.serverId);
+    return super.tokens() ?? readTokens(this.#db, this.#serverId);
   }
 
   override saveTokens(tokens: StoredOAuthTokens): void {
     super.saveTokens(tokens);
-    rememberTokens(this.db, this.serverId, tokens);
+    rememberTokens(this.#db, this.#serverId, tokens);
   }
 }
 
 class RememberingPrivateKey extends PrivateKeyJwtProvider {
-  constructor(
-    private readonly db: Db,
-    private readonly serverId: string,
-    options: ConstructorParameters<typeof PrivateKeyJwtProvider>[0],
-  ) {
+  readonly #db: Db;
+  readonly #serverId: string;
+
+  constructor(db: Db, serverId: string, options: ConstructorParameters<typeof PrivateKeyJwtProvider>[0]) {
     super(options);
+    this.#db = db;
+    this.#serverId = serverId;
   }
 
   override tokens(): StoredOAuthTokens | undefined {
-    return super.tokens() ?? readTokens(this.db, this.serverId);
+    return super.tokens() ?? readTokens(this.#db, this.#serverId);
   }
 
   override saveTokens(tokens: StoredOAuthTokens): void {
     super.saveTokens(tokens);
-    rememberTokens(this.db, this.serverId, tokens);
+    rememberTokens(this.#db, this.#serverId, tokens);
   }
 }
 
 class InteractiveOAuthProvider implements OAuthClientProvider {
   readonly sdkLogger = quiet;
-  private discovery?: OAuthDiscoveryState;
+  readonly #db: Db;
+  readonly #server: RuntimeMcpServer;
+  readonly #redirect: string;
+  readonly #onRedirect: ((url: URL) => void) | undefined;
+  #discovery: OAuthDiscoveryState | undefined;
 
-  constructor(
-    private readonly db: Db,
-    private readonly server: RuntimeMcpServer,
-    redirect: string,
-    private readonly onRedirect?: (url: URL) => void,
-  ) {
+  constructor(db: Db, server: RuntimeMcpServer, redirect: string, onRedirect?: (url: URL) => void) {
+    this.#db = db;
+    this.#server = server;
+    this.#onRedirect = onRedirect;
     const saved = readPersistedAuth(db, server.id);
-    this.redirect = redirect || saved.redirectUri || "";
+    this.#redirect = redirect || saved.redirectUri || "";
     if (redirect) writePersistedAuth(db, server.id, { redirectUri: redirect });
     if (saved.discovery && typeof saved.discovery === "object") {
-      this.discovery = saved.discovery as OAuthDiscoveryState;
+      this.#discovery = saved.discovery as OAuthDiscoveryState;
     }
   }
 
-  private readonly redirect: string;
-
   get redirectUrl(): string {
-    return this.redirect;
+    return this.#redirect;
   }
 
   get clientMetadata() {
     return {
       client_name: CLIENT_NAME,
-      redirect_uris: [this.redirect],
+      redirect_uris: [this.#redirect],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
-      token_endpoint_auth_method: this.server.secretsMaterial.clientSecret
+      token_endpoint_auth_method: this.#server.secretsMaterial.clientSecret
         ? "client_secret_basic" as const
         : "none" as const,
-      ...(this.server.scopes ? { scope: this.server.scopes } : {}),
+      ...(this.#server.scopes ? { scope: this.#server.scopes } : {}),
     };
   }
 
   state(): string {
     const value = randomUUID();
-    writePersistedAuth(this.db, this.server.id, { oauthState: value });
+    writePersistedAuth(this.#db, this.#server.id, { oauthState: value });
     return value;
   }
 
   clientInformation(ctx?: { issuer: string }): StoredOAuthClientInformation | undefined {
-    if (!this.server.clientId) return undefined;
-    const issuer = ctx?.issuer || this.server.issuer;
+    if (!this.#server.clientId) return undefined;
+    const issuer = ctx?.issuer || this.#server.issuer;
     return {
-      client_id: this.server.clientId,
-      ...(this.server.secretsMaterial.clientSecret
-        ? { client_secret: this.server.secretsMaterial.clientSecret }
+      client_id: this.#server.clientId,
+      ...(this.#server.secretsMaterial.clientSecret
+        ? { client_secret: this.#server.secretsMaterial.clientSecret }
         : {}),
       ...(issuer ? { issuer } : {}),
     };
   }
 
   tokens(): StoredOAuthTokens | undefined {
-    return readTokens(this.db, this.server.id);
+    return readTokens(this.#db, this.#server.id);
   }
 
   saveTokens(tokens: StoredOAuthTokens): void {
-    rememberTokens(this.db, this.server.id, tokens);
+    rememberTokens(this.#db, this.#server.id, tokens);
   }
 
   redirectToAuthorization(url: URL): void {
-    this.onRedirect?.(url);
+    this.#onRedirect?.(url);
   }
 
   saveCodeVerifier(codeVerifier: string): void {
-    writePersistedAuth(this.db, this.server.id, { verifier: codeVerifier });
+    writePersistedAuth(this.#db, this.#server.id, { verifier: codeVerifier });
   }
 
   codeVerifier(): string {
-    const verifier = readPersistedAuth(this.db, this.server.id).verifier;
+    const verifier = readPersistedAuth(this.#db, this.#server.id).verifier;
     if (!verifier) throw new McpConfigError("authorization session expired");
     return verifier;
   }
 
   saveDiscoveryState(state: OAuthDiscoveryState): void {
-    this.discovery = state;
-    writePersistedAuth(this.db, this.server.id, { discovery: state });
+    this.#discovery = state;
+    writePersistedAuth(this.#db, this.#server.id, { discovery: state });
   }
 
   discoveryState(): OAuthDiscoveryState | undefined {
-    return this.discovery;
+    return this.#discovery;
   }
 }
 

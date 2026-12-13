@@ -1,0 +1,332 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer, type Server } from "node:http";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { insertEvent } from "../inbox/store.js";
+import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
+import { renderDashboardPage } from "./ui/page.js";
+import type { LiveBus } from "../ops/live.js";
+import type { TailscaleClient } from "./tailscale.js";
+import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
+import { handleControl, HttpError } from "./control.js";
+import { checkRateLimit } from "./ratelimit.js";
+import { handleMcpHttp } from "../mcp/http.js";
+
+export type HandlerDeps = {
+  db: Db;
+  config: Config;
+  /** Optional wake hook after ingest */
+  onEvent?: () => void;
+  /** Live run progress for the control UI. */
+  live?: LiveBus;
+  /** tailscaled LocalAPI, for Tailscale identity auth. */
+  tailscale?: TailscaleClient;
+  /** True for the private socket `tailscale serve` proxies to; only there are identity headers read. */
+  serveListener?: boolean;
+  /** Secret broker, for the Secrets view. */
+  secrets?: SecretBroker;
+};
+
+import type { SecretBroker } from "../secrets/broker.js";
+import { errorMessage } from "../util/errors.js";
+import { isRecord, parseJson } from "../util/json.js";
+
+export function createIngressServer(deps: HandlerDeps): Server {
+  return createServer((req, res) => {
+    void handle(deps, req, res);
+  });
+}
+
+async function handle(
+  deps: HandlerDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  try {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const client = String(req.socket.remoteAddress ?? "unknown");
+
+    // Browsers on this machine can reach loopback. Pin the Host header against DNS
+    // rebinding, refuse cross-site requests, and accept only JSON bodies so a web
+    // page cannot post a "simple" request without a CORS preflight.
+    const rejection = checkRequestOrigin(deps.config, req);
+    if (rejection) return json(res, 403, { error: rejection });
+    if (req.method === "POST" && !/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
+      return json(res, 415, { error: "content-type must be application/json" });
+    }
+
+    if (req.method === "GET" && url.pathname === "/health") {
+      return json(res, 200, { ok: true });
+    }
+
+    if (deps.config.enableUi && await handleMcpHttp({
+      deps, req, res, url,
+      readJson: async () => {
+        const raw = await readRawBody(req, deps.config.maxBodyBytes);
+        return parseBody(raw);
+      },
+    })) return;
+
+    if (
+      deps.config.enableUi &&
+      req.method === "GET" &&
+      (url.pathname === "/" || url.pathname === "/ui")
+    ) {
+      const nonce = randomBytes(16).toString("base64");
+      return html(res, 200, renderDashboardPage({ nonce, agentName: deps.config.agentName }), nonce);
+    }
+
+    if (deps.config.enableUi && url.pathname.startsWith("/api/")) {
+      let rawBody: Buffer | undefined;
+      const body = async () => {
+        rawBody ??= await readRawBody(req, deps.config.maxBodyBytes);
+        return parseBody(rawBody);
+      };
+      let operator: Operator | undefined = await authenticateOperator(
+        deps.config, req, deps.tailscale, deps.serveListener === true,
+      );
+      // Older clients send the secret in the body of POST /api/control/stop.
+      if (!operator && req.method === "POST" && url.pathname === "/api/control/stop") {
+        const { secret } = await body();
+        if (typeof secret === "string" && secretsEqual(secret, deps.config.approvalSecret)) operator = { via: "secret" };
+      }
+      if (req.method === "GET" && url.pathname === "/api/whoami") {
+        return json(res, 200, {
+          operator: operator ?? null,
+          agentName: deps.config.agentName,
+          tailscale: { enabled: deps.config.tailscaleUsers.length > 0, hostname: deps.config.tailscaleHostname ?? null },
+        });
+      }
+      if (!operator) {
+        const limited = !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed;
+        return json(res, limited ? 429 : 401, { error: limited ? "too many failed sign-ins" : "operator authentication required" });
+      }
+      // Tailscale identity is ambient like a cookie, so writes also need a header
+      // that a cross-site form or a simple request cannot carry.
+      if (req.method === "POST" && operator.via === "tailscale" && req.headers["x-aoa-csrf"] !== "1") {
+        return json(res, 403, { error: "missing x-aoa-csrf header" });
+      }
+      try {
+        const handled = await handleControl(
+          deps, req, res, url, operator, body, (status, payload) => json(res, status, payload),
+        );
+        if (handled) return;
+      } catch (error) {
+        if (error instanceof ApprovalConflict && /^unknown deferred call/.test(error.message)) {
+          throw new HttpError(404, error.message);
+        }
+        if (error instanceof HttpError || error instanceof ApprovalConflict || error instanceof SyntaxError) throw error;
+        // Known validation messages from the skill, memory and routine stores.
+        const message = errorMessage(error);
+        if (CONTROL_INPUT_ERRORS.test(message)) throw new HttpError(400, message.slice(0, 200));
+        throw error;
+      }
+      return json(res, 404, { error: "not found" });
+    }
+
+    if (req.method === "GET" && url.pathname === "/metrics") {
+      const { getBacklogMetrics } = await import("../ops/metrics.js");
+      return json(res, 200, getBacklogMetrics(deps.db, deps.config));
+    }
+
+    if (req.method === "POST" && url.pathname === "/events") {
+      const rl = checkRateLimit(
+        deps.db,
+        `events:${client}`,
+        deps.config.rateLimitPerMinute,
+      );
+      if (!rl.allowed) return json(res, 429, { error: "rate limit exceeded" });
+
+      const raw = await readRawBody(req, deps.config.maxBodyBytes);
+      const operator = secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
+      if (deps.config.requireWebhookSecret && !deps.config.webhookSecret && !operator) {
+        return json(res, 401, { error: "set WEBHOOK_SECRET and sign events, or send x-approval-secret" });
+      }
+      if (deps.config.webhookSecret && !operator) {
+        const sig = String(req.headers["x-signature"] ?? "");
+        if (!verifySignature(deps.config.webhookSecret, raw, sig)) {
+          return json(res, 401, { error: "invalid signature" });
+        }
+      }
+
+      const body = parseBody(raw);
+      const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
+      const source = String(rawSource ?? "webhook");
+      if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator"].includes(source)) {
+        return json(res, 400, { error: "reserved event source" });
+      }
+      const sourceId = String(rawSourceId ?? rawId ?? "");
+      if (!sourceId) return json(res, 400, { error: "sourceId required" });
+
+      const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
+      if (sessionKey && /^(routine|ephemeral|task|chat):/.test(sessionKey)) {
+        return json(res, 400, { error: "reserved session key" });
+      }
+      const result = insertEvent(deps.db, {
+        inboxId: String(inboxId ?? "default"),
+        source,
+        sourceId,
+        sessionKey,
+        payload: payload ?? body,
+        maxAttempts: deps.config.eventMaxAttempts,
+      });
+
+      deps.onEvent?.();
+      return json(res, 200, {
+        ok: true,
+        inserted: result.inserted,
+        eventId: result.event?.id ?? null,
+      });
+    }
+
+    if (req.method === "POST" && url.pathname === "/events/approval") {
+      const rl = checkRateLimit(
+        deps.db,
+        `approval:${client}`,
+        deps.config.rateLimitPerMinute,
+      );
+      if (!rl.allowed) return json(res, 429, { error: "rate limit exceeded" });
+
+      const raw = await readRawBody(req, deps.config.maxBodyBytes);
+      const { secret: bodySecret, deferredId: rawDeferredId, decision } = parseBody(raw);
+      const secret = String(bodySecret ?? req.headers["x-approval-secret"] ?? "");
+      if (!secretsEqual(secret, deps.config.approvalSecret)) {
+        return json(res, 401, { error: "invalid approval secret" });
+      }
+
+      const deferredId = String(rawDeferredId ?? "");
+      if (decision !== "approved" && decision !== "denied") {
+        return json(res, 400, { error: "decision must be approved or denied" });
+      }
+      if (!deferredId) return json(res, 400, { error: "deferredId required" });
+
+      const result = submitApproval(deps.db, deferredId, decision);
+
+      deps.onEvent?.();
+      return json(res, 200, {
+        ok: true,
+        inserted: result.inserted,
+        status: result.deferred.status,
+        eventId: result.eventId,
+      });
+    }
+
+    json(res, 404, { error: "not found" });
+  } catch (err) {
+    const message = errorMessage(err);
+    const status = err instanceof HttpError ? err.status : err instanceof SyntaxError ? 400
+      : message === "body too large" ? 413 : err instanceof ApprovalConflict ? 409 : 500;
+    json(res, status, { error: status === 500 ? "internal server error" : message });
+  }
+}
+
+async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > maxBytes) throw new Error("body too large");
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
+function parseBody(raw: Buffer): Record<string, unknown> {
+  const parsed = raw.length ? parseJson(raw.toString("utf8")) : {};
+  if (!isRecord(parsed)) {
+    throw new SyntaxError("expected a JSON object");
+  }
+  return parsed;
+}
+
+const CONTROL_INPUT_ERRORS = new RegExp([
+  "^invalid skill name$", "^unknown skill: ", "^no pending skill named ",
+  "^memory file not found: ", "^path escapes memory directory$", "^memory path", "^memory paths cannot",
+  "^Unknown routine: ",
+].join("|"));
+
+/** Sent on every response: no framing (clickjacking), no sniffing, no referrer leaks. */
+const BASE_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+} as const;
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    ...BASE_HEADERS,
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+function html(res: ServerResponse, status: number, body: string, nonce: string): void {
+  res.writeHead(status, {
+    ...BASE_HEADERS,
+    "content-security-policy": [
+      "default-src 'none'",
+      `script-src 'nonce-${nonce}'`,
+      `style-src 'nonce-${nonce}'`,
+      "img-src 'self' data:",
+      "connect-src 'self'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ].join("; "),
+    "content-type": "text/html; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+  });
+  res.end(body);
+}
+
+export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {
+  const hosts = new Set<string>(["localhost", "127.0.0.1", "[::1]"].flatMap((host) => [host, `${host}:${port}`]));
+  for (const host of config.allowedHosts) hosts.add(host.toLowerCase());
+  const tailnetName = config.tailscaleHostname?.toLowerCase();
+  if (tailnetName && tailnetName !== "auto") {
+    hosts.add(tailnetName);
+    hosts.add(`${tailnetName}:${port}`);
+  }
+  return hosts;
+}
+
+/** Returns a reason to refuse the request, or undefined when its Host and Origin are acceptable. */
+export function checkRequestOrigin(config: Config, req: IncomingMessage): string | undefined {
+  const allowed = allowedHostValues(config, req.socket.localPort ?? config.port);
+  const host = String(req.headers.host ?? "").toLowerCase();
+  if (!config.socketPath && !allowed.has(host)) return "unexpected Host header";
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    let originHost: string;
+    try {
+      originHost = new URL(String(origin)).host.toLowerCase();
+    } catch {
+      return "invalid Origin header";
+    }
+    if (originHost !== host || !allowed.has(originHost)) return "cross-origin requests are not allowed";
+  }
+  const site = req.headers["sec-fetch-site"];
+  if (site !== undefined && site !== "same-origin" && site !== "none") return "cross-site requests are not allowed";
+  return undefined;
+}
+
+/** HMAC over the raw request body (not re-serialized JSON). */
+function verifySignature(secret: string, rawBody: Buffer, header: string): boolean {
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+  const provided = header.replace(/^sha256=/, "");
+  try {
+    return timingSafeEqual(Buffer.from(expected), Buffer.from(provided));
+  } catch {
+    return false;
+  }
+}
