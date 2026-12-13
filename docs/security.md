@@ -17,6 +17,8 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - **`DATA_DIR`.** File tools refuse it, the sandbox hides it, and startup fails if `WORKSPACE_DIR` or a read root would contain it. Approvals, policy, instructions, the secret catalog, the browser profile and the database live there.
 - **Credential folders.** `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, `~/.op` and `~/.password-store` are hidden from file tools and commands by default, even when a read root contains them (`SANDBOX_HIDE_PATHS`).
 - **API keys and tokens.** Sandboxed commands get a scrubbed environment. MCP servers get only the variables listed for them. The 1Password token is removed from the process environment at startup. Under the Claude Agent SDK engine, `ANTHROPIC_API_KEY` is hidden from the commands it runs.
+- **The local vault.** Sealed values live in the database as ciphertext. The key is `VAULT_KEY` or `DATA_DIR/vault.key`. File tools and the sandbox cannot read `DATA_DIR`. The catalog still decides where a `vault:` secret may be sent, and the model never receives the value.
+- **The spend wallet.** The agent can read the balance. Only an operator can fund it or move credits. A funded wallet refuses a run that cannot reserve `MAX_BUDGET_USD_PER_RUN`.
 - **The STOP switch.** Agent tools can never create or remove it.
 - **Its own approvals.** The approval endpoint and control API need the operator secret or a Tailscale identity from another device; requests from this machine never count as a Tailscale operator.
 

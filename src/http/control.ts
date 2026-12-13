@@ -9,12 +9,13 @@ import { submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
-  getPolicyView, getSecretsView, getSessionDetail, getUsage, listApprovals, listCatalog, listEvents,
+  getPolicyView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals, listCatalog, listEvents,
   listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
 import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
+import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
 
 export type ControlDeps = {
   db: Db;
@@ -97,6 +98,16 @@ export async function handleControl(
       case "usage":
         reply(200, getUsage(db, clampInt(url.searchParams.get("days"), 1, 90, 14)));
         return true;
+      case "wallet": {
+        const account = url.searchParams.get("account");
+        try {
+          reply(200, account ? getWalletView(db, account) : getWalletView(db));
+        } catch (error) {
+          if (error instanceof LedgerError) throw new HttpError(error.status, error.message);
+          throw error;
+        }
+        return true;
+      }
       case "policy":
         reply(200, getPolicyView(config));
         return true;
@@ -196,6 +207,27 @@ export async function handleControl(
     if (!reopenDead(db, id)) throw new HttpError(409, "only dead events can be retried");
     deps.onEvent?.();
     reply(200, { ok: true });
+    return true;
+  }
+
+  if (route === "wallet/fund") {
+    const { amount, note, idempotencyKey, account } = await body();
+    const usd = typeof amount === "string" || typeof amount === "number" ? String(amount) : "";
+    const key = typeof idempotencyKey === "string" && idempotencyKey ? idempotencyKey : randomUUID();
+    const accountId = typeof account === "string" && account ? account : "inbox:default";
+    try {
+      fundAccount(db, {
+        accountId,
+        amount: parseUsd(usd),
+        idempotencyKey: key,
+        reason: typeof note === "string" ? note : "",
+        actor: "operator",
+      });
+      reply(200, { ok: true, wallet: getWalletView(db, accountId) });
+    } catch (error) {
+      if (error instanceof LedgerError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
     return true;
   }
 

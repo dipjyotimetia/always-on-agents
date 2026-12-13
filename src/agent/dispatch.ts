@@ -74,6 +74,7 @@ const PARENT_ONLY = new Set([
 export const CORE_TOOLS = new Set([
   "read_memory", "write_memory", "set_followup", "notify_user", "request_approval",
   "record_silence", "mark_progress_complete", "search_sessions", "read_skill",
+  "wallet_balance",
 ]);
 
 export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint">, call: ToolCall): PolicyVerdict {

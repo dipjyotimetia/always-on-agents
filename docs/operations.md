@@ -38,6 +38,13 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | `checkpoint rollback <id> [file]` | Restore the workspace, or one file, from a snapshot. |
 | `policy check <tool> [json-args]` | Show how the policy decides a call, trusted and untrusted. |
 | `secrets list` | Show the secret catalog (names and targets, never values). |
+| `vault put <name> <secret\|note> <label>` | Seal a value read from stdin. Reference it from the catalog as `vault:<name>`. |
+| `vault list` | List sealed entries (names, kinds, versions). Values are not shown. |
+| `vault reveal <name>` | Print one value to stdout. |
+| `vault retire <name>` | Stop using an entry. The ciphertext stays for the record. |
+| `wallet balance [account]` | Available, held and spent USD. The default account is `inbox:default`. |
+| `wallet fund <account> <usd> <idempotencyKey> [note]` | Add credits. The same key does not add them twice. |
+| `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
 | `doctor` | Check sandbox, workspace, connectors, Tailscale and configuration. |
@@ -58,6 +65,8 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
 | `GET /api/whoami` | none | Who is signed in, if anyone. |
 | `/api/*` | operator | Control API used by the UI. |
+| `GET /api/wallet` | operator | Wallet balance and recent ledger entries. |
+| `POST /api/wallet/fund` | operator | Add credits. JSON body: `amount`, `note`, `idempotencyKey`, `account`. |
 
 Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
 

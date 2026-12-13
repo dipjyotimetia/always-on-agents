@@ -18,6 +18,7 @@ import { searchTranscripts } from "../memory/search.js";
 import { randomUUID } from "node:crypto";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
 import { errorMessage } from "../util/errors.js";
+import { inboxAccount, walletView } from "../wallet/ledger.js";
 import { asRecord, parseJson, stringField } from "../util/json.js";
 import { parseExternalArgs } from "../outbox/external.js";
 
@@ -176,6 +177,12 @@ export const TOOL_DEFS: ToolDef[] = [
     name: "list_secrets",
     description:
       "List the secrets you may use (names, descriptions, allowed URLs and command patterns). Values are never shown.",
+    inputSchema: objectSchema({}),
+  },
+  {
+    name: "wallet_balance",
+    description:
+      "Read the spend wallet for this inbox: available, held and spent USD. You cannot add credits. When no wallet has been funded, daily run and token caps still apply and this reports the wallet as closed.",
     inputSchema: objectSchema({}),
   },
   {
@@ -495,6 +502,16 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
         { provenance: "verified" },
       );
       return ok(call.id, `verified complete: ${rel}`);
+    }
+    case "wallet_balance": {
+      const view = walletView(ctx.db, inboxAccount(ctx.inboxId));
+      return ok(call.id, JSON.stringify({
+        open: view.open,
+        availableUsd: view.availableUsd,
+        heldUsd: view.heldUsd,
+        spentUsd: view.spentUsd,
+        creditedUsd: view.creditedUsd,
+      }));
     }
     case "list_secrets": {
       const secrets = ctx.secrets?.describe() ?? [];
