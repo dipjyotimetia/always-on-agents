@@ -1,4 +1,4 @@
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
 import type { CredentialStore } from "./proxy.js";
 import { proxiedFetch } from "./proxy.js";
 import {
@@ -9,13 +9,13 @@ import {
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
 import { createHash } from "node:crypto";
-import type { Config } from "../config.js";
-import type { McpManager } from "../mcp/client.js";
+import type { Config } from "../core/config.js";
+import type { McpManager } from "../tools/mcp.js";
 import { executeSystemTool, SYSTEM_TOOLS } from "../agent/dispatch.js";
 import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
 import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
-import { isSessionTainted } from "../db.js";
+import { isSessionTainted } from "../core/db.js";
 import { errorMessage } from "../util/errors.js";
 
 /**

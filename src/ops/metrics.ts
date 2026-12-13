@@ -1,7 +1,7 @@
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
-import { isStopped } from "../stop.js";
+import { isStopped } from "../core/stop.js";
 
 export type BacklogMetrics = {
   stopped: boolean;

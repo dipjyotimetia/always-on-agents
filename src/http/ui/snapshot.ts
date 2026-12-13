@@ -1,9 +1,9 @@
-import { brainLabel } from "../agent/factory.js";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
-import { getBacklogMetrics } from "../ops/metrics.js";
-import { listSilences, silenceStats } from "../evals/silence.js";
-import type { LiveBus } from "../ops/live.js";
+import { brainLabel } from "../../agent/brains/factory.js";
+import type { Config } from "../../core/config.js";
+import type { Db } from "../../core/db.js";
+import { getBacklogMetrics } from "../../ops/metrics.js";
+import { listSilences, silenceStats } from "../../ops/silence.js";
+import type { LiveBus } from "../../ops/live.js";
 import { getUsage } from "./api.js";
 
 export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus) {

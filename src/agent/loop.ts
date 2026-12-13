@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
-import { abortable } from "../abort.js";
-import { isSessionTainted, markSessionTainted, nowIso } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { abortable } from "../util/abort.js";
+import { isSessionTainted, markSessionTainted, nowIso } from "../core/db.js";
 import type { InboxEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
@@ -18,17 +18,17 @@ import type {
   RunOutcome,
   TokenUsage,
 } from "./types.js";
-import { executeTool } from "./tools.js";
+import { executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import {
   agentToolDefs, dispatchTool, type DispatchContext,
 } from "./dispatch.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
-import type { McpManager } from "../mcp/client.js";
-import type { AgentDefinition } from "../agents/registry.js";
-import { GENERAL_AGENT } from "../agents/registry.js";
-import type { BrainResolver } from "./factory.js";
-import { listSkills } from "../skills/store.js";
+import type { McpManager } from "../tools/mcp.js";
+import type { AgentDefinition } from "./custom-agents.js";
+import { GENERAL_AGENT } from "./custom-agents.js";
+import type { BrainResolver } from "./brains/factory.js";
+import { listSkills } from "../memory/skills.js";
 import { indexMessages } from "../memory/search.js";
 import { findTaskEvent, insertEvent } from "../inbox/store.js";
 import type { BrowserManager } from "../tools/browser.js";

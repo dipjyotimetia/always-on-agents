@@ -5,16 +5,16 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type OpenAI from "openai";
 import type { GenerateContentParameters } from "@google/genai";
-import { createAnthropicBrain } from "../src/agent/anthropic-brain.js";
-import { createGeminiBrain } from "../src/agent/gemini-brain.js";
-import { createOpenAiBrain } from "../src/agent/openai-brain.js";
-import { resolveBrainKind } from "../src/agent/factory.js";
-import { TOOL_DEFS } from "../src/agent/tools.js";
+import { createAnthropicBrain } from "../src/agent/brains/anthropic.js";
+import { createGeminiBrain } from "../src/agent/brains/gemini.js";
+import { createOpenAiBrain } from "../src/agent/brains/openai.js";
+import { resolveBrainKind } from "../src/agent/brains/factory.js";
+import { TOOL_DEFS } from "../src/agent/tool-registry.js";
 import type { AgentMessage } from "../src/agent/types.js";
-import { loadConfig } from "../src/config.js";
-import { getTokensToday } from "../src/budgets.js";
+import { loadConfig } from "../src/core/config.js";
+import { getTokensToday } from "../src/core/budgets.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { createRuntime } from "../src/runtime.js";
+import { createRuntime } from "../src/core/runtime.js";
 
 const PREFIX = "# Agent instructions\n\nlayout stable";
 const messages: AgentMessage[] = [

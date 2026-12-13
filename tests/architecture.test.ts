@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/runtime.js";
+import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { insertEvent, claimPendingBatch, markEventsFailed } from "../src/inbox/store.js";
 import { createFollowup, fireDueTimers } from "../src/timers/store.js";
 import { resolveDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
@@ -13,8 +13,8 @@ import { compactMessages } from "../src/agent/loop.js";
 import { screenForInjection, wrapUntrusted } from "../src/agent/injection.js";
 import { verifyProgressFile } from "../src/memory/verify.js";
 import { writeMemoryFile } from "../src/memory/store.js";
-import { createIngressServer } from "../src/http/handler.js";
-import { silenceStats } from "../src/evals/silence.js";
+import { createIngressServer } from "../src/http/server.js";
+import { silenceStats } from "../src/ops/silence.js";
 import { getBacklogMetrics } from "../src/ops/metrics.js";
 import type { AgentMessage } from "../src/agent/types.js";
 
@@ -375,7 +375,7 @@ describe("always-on architecture acceptance", () => {
 
   it("does not auto-notify bare assistant text by default", async () => {
     // Force a bare-message brain
-    const { createRuntime: cr } = await import("../src/runtime.js");
+    const { createRuntime: cr } = await import("../src/core/runtime.js");
     runtime.close();
     runtime = cr({
       config: {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "../db.js";
-import { nowIso } from "../db.js";
+import type { Db } from "../core/db.js";
+import { nowIso } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 
 export type DeferredCall = {

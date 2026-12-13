@@ -1,5 +1,5 @@
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import type { Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";

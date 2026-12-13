@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 import { getDeferredCall, submitApproval } from "./permissions/defer.js";
-import { createRuntime } from "./runtime.js";
+import { createRuntime } from "./core/runtime.js";
 import { insertEvent } from "./inbox/store.js";
 import {
   listRoutineHistory, listRoutines, parseRoutineSchedule, saveRoutine, setRoutinePaused, testRoutine,
 } from "./timers/routines.js";
-import { approveSkill, listSkills, rejectSkill } from "./skills/store.js";
+import { approveSkill, listSkills, rejectSkill } from "./memory/skills.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "./tools/checkpoint.js";
-import { loadAgents } from "./agents/registry.js";
+import { loadAgents } from "./agent/custom-agents.js";
 import { evaluatePolicy, loadPolicy } from "./policy/policy.js";
 import { probeBwrap, resolveSandbox, runCommand } from "./tools/sandbox.js";
 import { getUsageReport } from "./ops/metrics.js";
@@ -15,7 +15,7 @@ import { DREAM_INSTRUCTION } from "./memory/dream.js";
 import { createFollowup, createSchedule } from "./timers/store.js";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
-import { listSilences, silenceStats } from "./evals/silence.js";
+import { listSilences, silenceStats } from "./ops/silence.js";
 import { trustsServeHeaders } from "./http/auth.js";
 import { listSecretAccess } from "./secrets/broker.js";
 import { errorMessage } from "./util/errors.js";

@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 import { globMatch } from "../policy/policy.js";
 import { assertPublicUrl } from "./web.js";
 import { resolveForWrite } from "./fs.js";

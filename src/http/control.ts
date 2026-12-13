@@ -1,18 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
 import { submitApproval } from "../permissions/defer.js";
-import { approveSkill, rejectSkill } from "../skills/store.js";
+import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
   getPolicyView, getSecretsView, getSessionDetail, getUsage, listApprovals, listCatalog, listEvents,
   listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
-} from "../ui/api.js";
-import { getDashboardSnapshot } from "../ui/snapshot.js";
+} from "./ui/api.js";
+import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
 

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseFrontmatter } from "../agents/registry.js";
+import { parseFrontmatter } from "../agent/custom-agents.js";
 
 /**
  * Skills are folders holding a SKILL.md with name and description frontmatter.

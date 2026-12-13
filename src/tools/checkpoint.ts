@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 
 /**
  * Shadow-git checkpoints of the workspace, taken before the agent writes a file.

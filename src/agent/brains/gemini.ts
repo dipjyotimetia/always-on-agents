@@ -11,7 +11,7 @@ import type {
   BrainInput,
   BrainOutput,
   ToolCall,
-} from "./types.js";
+} from "../types.js";
 
 export type GeminiBrainOptions = {
   apiKey?: string | undefined;

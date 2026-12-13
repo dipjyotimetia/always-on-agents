@@ -1,4 +1,4 @@
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
 
 export type SilenceEvalRow = {
   id: number;

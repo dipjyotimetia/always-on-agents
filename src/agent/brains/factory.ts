@@ -1,10 +1,10 @@
-import type { Config } from "../config.js";
-import { createAnthropicBrain } from "./anthropic-brain.js";
-import { createGeminiBrain } from "./gemini-brain.js";
-import { createMockBrain } from "./mock-brain.js";
-import { createOpenAiBrain } from "./openai-brain.js";
-import type { Brain } from "./types.js";
-import { errorMessage } from "../util/errors.js";
+import type { Config } from "../../core/config.js";
+import { createAnthropicBrain } from "./anthropic.js";
+import { createGeminiBrain } from "./gemini.js";
+import { createMockBrain } from "./mock.js";
+import { createOpenAiBrain } from "./openai.js";
+import type { Brain } from "../types.js";
+import { errorMessage } from "../../util/errors.js";
 
 export type BrainKind = "auto" | "mock" | "anthropic" | "openai" | "gemini";
 export type ResolvedBrain = Exclude<BrainKind, "auto">;

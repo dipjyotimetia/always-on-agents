@@ -1,8 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { abortable } from "../abort.js";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
-import { isStopped } from "../stop.js";
+import { abortable } from "../util/abort.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { isStopped } from "../core/stop.js";
 import { claimPendingOutbox, finishOutboxAttempt, reclaimStaleSending } from "./store.js";
 
 export type Delivery = {

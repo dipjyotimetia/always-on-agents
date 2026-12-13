@@ -7,7 +7,7 @@ import type { Brain } from "../src/agent/types.js";
 import { insertEvent } from "../src/inbox/store.js";
 import type { Delivery } from "../src/outbox/dispatcher.js";
 import { createCredentialStore } from "../src/permissions/proxy.js";
-import { createRuntime, type Runtime } from "../src/runtime.js";
+import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { fireDueTimers } from "../src/timers/store.js";
 import { listRoutineHistory, saveRoutine, setRoutinePaused, testRoutine } from "../src/timers/routines.js";
 import { acquireLease } from "../src/worker/lease.js";

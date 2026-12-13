@@ -5,7 +5,7 @@ import type {
   BrainInput,
   BrainOutput,
   ToolCall,
-} from "./types.js";
+} from "../types.js";
 
 export type OpenAiBrainOptions = {
   apiKey?: string | undefined;

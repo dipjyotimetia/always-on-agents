@@ -1,4 +1,4 @@
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
 
 /** Fixed-window rate limiter stored in SQLite. */
 export function checkRateLimit(

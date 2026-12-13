@@ -1,13 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:http";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
-import { renderDashboardPage } from "../ui/page.js";
+import { renderDashboardPage } from "./ui/page.js";
 import type { LiveBus } from "../ops/live.js";
-import type { TailscaleClient } from "../tailscale/client.js";
+import type { TailscaleClient } from "./tailscale.js";
 import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";

@@ -6,7 +6,7 @@ import type {
   BrainOutput,
   TokenUsage,
   ToolCall,
-} from "./types.js";
+} from "../types.js";
 
 export type AnthropicBrainOptions = {
   apiKey?: string | undefined;

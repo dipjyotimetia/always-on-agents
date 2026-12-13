@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import type { Config } from "../config.js";
-import { isTailnetAddress, type TailnetIdentity, type TailscaleClient } from "../tailscale/client.js";
+import type { Config } from "../core/config.js";
+import { isTailnetAddress, type TailnetIdentity, type TailscaleClient } from "./tailscale.js";
 
 export type Operator =
   | { via: "secret" }

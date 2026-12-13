@@ -1,4 +1,4 @@
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 import { formatCommandResult, resolveSandbox, runCommand } from "../tools/sandbox.js";
 import type { SecretBroker, SecretUse } from "./broker.js";
 

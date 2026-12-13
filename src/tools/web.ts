@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 
 /** True for loopback, private, link-local, CGNAT, multicast, metadata and other non-public addresses. */
 export function isPrivateAddress(address: string): boolean {

@@ -1,11 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { Config } from "../config.js";
-import { withTransaction, type Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import { withTransaction, type Db } from "../core/db.js";
 import {
   underDailyBudget,
   incrementRunsToday,
   addTokensToday,
-} from "../budgets.js";
+} from "../core/budgets.js";
 import {
   claimSessionBatch,
   markEventsDone,
@@ -13,7 +13,7 @@ import {
   reclaimStaleRunning,
   type InboxEvent,
 } from "../inbox/store.js";
-import { isStopped } from "../stop.js";
+import { isStopped } from "../core/stop.js";
 import type { Brain } from "../agent/types.js";
 import { runAgent, type RunServices } from "../agent/loop.js";
 import {

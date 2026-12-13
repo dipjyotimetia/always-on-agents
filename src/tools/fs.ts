@@ -4,7 +4,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 
 function within(child: string, parent: string): boolean {
   return child === parent || child.startsWith(parent + path.sep);

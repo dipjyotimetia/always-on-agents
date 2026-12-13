@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import {
   readMemoryFile,
   writeMemoryFile,
@@ -13,7 +13,7 @@ import type { CredentialStore } from "../permissions/proxy.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
-import { proposeSkill, readSkill } from "../skills/store.js";
+import { proposeSkill, readSkill } from "../memory/skills.js";
 import { searchTranscripts } from "../memory/search.js";
 import { randomUUID } from "node:crypto";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";

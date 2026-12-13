@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 
 export type CommandResult = {
   exitCode: number | null;

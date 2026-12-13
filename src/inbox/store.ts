@@ -1,5 +1,5 @@
-import type { Db } from "../db.js";
-import { nowIso, withTransaction } from "../db.js";
+import type { Db } from "../core/db.js";
+import { nowIso, withTransaction } from "../core/db.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 

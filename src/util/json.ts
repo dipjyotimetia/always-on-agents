@@ -1,0 +1,59 @@
+/**
+ * Helpers for values whose shape is only known at run time: parsed JSON,
+ * provider payloads and rows read back from SQLite text columns.
+ */
+
+/** A plain JSON object, as opposed to an array or a primitive. */
+export type JsonObject = Record<string, unknown>;
+
+/** Narrow an unknown value to a plain object, without a cast at the call site. */
+export function isRecord(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The value itself when it is a plain object, otherwise `undefined`. */
+export function asRecord(value: unknown): JsonObject | undefined {
+  return isRecord(value) ? value : undefined;
+}
+
+/** The value itself when it is a plain object, otherwise an empty object. */
+export function recordOrEmpty(value: unknown): JsonObject {
+  return isRecord(value) ? value : {};
+}
+
+/** Parse JSON text into `unknown`, so callers must narrow before use. */
+export function parseJson(text: string): unknown {
+  const value: unknown = JSON.parse(text);
+  return value;
+}
+
+/** Parse JSON text, returning `undefined` instead of throwing on bad input. */
+export function tryParseJson(text: string): unknown {
+  try {
+    return parseJson(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Parse JSON text that must hold an object; anything else becomes `{}`. */
+export function parseJsonObject(text: string): JsonObject {
+  return recordOrEmpty(tryParseJson(text));
+}
+
+/** A string field of an object, or `undefined` when missing or of another type. */
+export function stringField(record: JsonObject, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+/** A number field of an object, or `undefined` when missing or not a finite number. */
+export function numberField(record: JsonObject, key: string): number | undefined {
+  const value = record[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** True when every element of the value is a string. */
+export function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}

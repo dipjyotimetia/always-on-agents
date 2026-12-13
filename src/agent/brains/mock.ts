@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Brain, BrainInput, BrainOutput, ToolCall } from "./types.js";
+import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 
 /**
  * Deterministic brain for tests and offline runs.

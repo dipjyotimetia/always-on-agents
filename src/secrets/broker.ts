@@ -1,4 +1,4 @@
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
 import { hardlineViolation } from "../policy/policy.js";
 import { isOpRef, urlAllowed, type SecretCatalog, type SecretSpec } from "./catalog.js";
 import type { SecretResolver } from "./onepassword.js";

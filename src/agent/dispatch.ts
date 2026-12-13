@@ -2,10 +2,10 @@ import path from "node:path";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
 import { evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
-import type { AgentDefinition } from "../agents/registry.js";
-import { GENERAL_AGENT } from "../agents/registry.js";
-import type { McpManager } from "../mcp/client.js";
-import type { Config } from "../config.js";
+import type { AgentDefinition } from "./custom-agents.js";
+import { GENERAL_AGENT } from "./custom-agents.js";
+import type { McpManager } from "../tools/mcp.js";
+import type { Config } from "../core/config.js";
 import { checkpoint } from "../tools/checkpoint.js";
 import {
   editFileTool, listDirTool, readFileTool, realResolve, searchFilesTool, writeFileTool,
@@ -17,11 +17,11 @@ import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/bro
 import { createHash, randomUUID } from "node:crypto";
 import { describeUse, parseSecretUse, recordSecretAccess, type SecretUse } from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
-import { abortable } from "../abort.js";
+import { abortable } from "../util/abort.js";
 import { wrapUntrusted } from "./injection.js";
-import type { BrainResolver } from "./factory.js";
+import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
-import { TOOL_DEFS, executeTool, type ToolContext } from "./tools.js";
+import { TOOL_DEFS, executeTool, type ToolContext } from "./tool-registry.js";
 import type { AgentMessage, TokenUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
 import { errorMessage } from "../util/errors.js";
 

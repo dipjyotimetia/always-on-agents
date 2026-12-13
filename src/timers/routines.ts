@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { nowIso, withTransaction, type Db } from "../db.js";
+import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, type InboxEvent } from "../inbox/store.js";
 import { createSchedule } from "./store.js";
 import { nextCronTime } from "./cron.js";

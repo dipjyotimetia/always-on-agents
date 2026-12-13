@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { BrainKind, ResolvedBrain } from "./agent/factory.js";
+import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
 
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
