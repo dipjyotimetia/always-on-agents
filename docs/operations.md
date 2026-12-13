@@ -1,0 +1,152 @@
+# Operating the service
+
+This page covers the day-to-day interface: the CLI, the HTTP endpoints, the control UI, approvals, routines and delivery. For installation see the [setup guides](README.md#set-it-up).
+
+## Running
+
+```bash
+bun run start serve     # HTTP, worker, scheduler, dispatcher, chat and email, until stopped
+bun run start once      # one scheduler, worker and dispatcher pass, then exit
+```
+
+`bun run start` runs `bun dist/cli.js`; after `bun run build` you can also call `bun dist/cli.js`, or `always-on` when the package is linked. The examples below use `always-on`.
+
+`serve` listens on `127.0.0.1:8787` by default. Stop a running service before running `once` against the same database, since both commands acquire the worker lease.
+
+## CLI reference
+
+| Command | What it does |
+| --- | --- |
+| `serve` | Start HTTP, worker, scheduler, dispatcher and any chat adapters and connectors. |
+| `once` | Fire due timers, process one worker batch, drain the outbox. |
+| `ingest <json>` | Insert an inbox event. Fields: `source` (default `cli`), `sourceId` (or `id`), `sessionKey`, `payload`. |
+| `followup <secs> [note]` | Create a one-shot follow-up timer. |
+| `schedule <secs>` | Create a recurring timer every `<secs>` seconds. |
+| `routine save [--agent <name>] <name> <secs\|cron:EXPR\|@daily> <instruction>` | Create or update a named routine. |
+| `routine list` | List routines. |
+| `routine pause\|resume\|test\|history <name>` | Pause, resume, queue a run now, or show recent runs. |
+| `dream enable [cron]` | Add the nightly memory curation routine (default `30 3 * * *`). |
+| `agents` | List custom agents from `DATA_DIR/agents`. |
+| `skill list\|pending` | List approved or proposed skills. |
+| `skill approve\|reject <name>` | Install or discard a proposed skill. |
+| `approval list` | List pending approvals. |
+| `approval show <id>` | Show one approval with its full stored arguments. |
+| `approval approve\|deny <id>` | Decide an approval. |
+| `untaint <session-key>` | Clear a session's untrusted-content mark. |
+| `checkpoint list` | List workspace snapshots. |
+| `checkpoint diff <id>` | Show what changed since a snapshot. |
+| `checkpoint rollback <id> [file]` | Restore the workspace, or one file, from a snapshot. |
+| `policy check <tool> [json-args]` | Show how the policy decides a call, trusted and untrusted. |
+| `secrets list` | Show the secret catalog (names and targets, never values). |
+| `secrets check` | Fetch every secret once and report errors, never values. |
+| `secrets audit [limit]` | Show the secret access log (default 50 entries). |
+| `doctor` | Check sandbox, workspace, connectors, Tailscale and configuration. |
+| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). |
+| `stop` | Create the STOP file: pause processing and stop active calls. |
+| `resume` | Remove the STOP file. |
+| `metrics` | Backlog, STOP state and today's budget use. |
+| `silences` | Export recent quiet outcomes for evaluation labeling. |
+
+## HTTP endpoints
+
+| Method and path | Auth | Purpose |
+| --- | --- | --- |
+| `GET /health` | none | Liveness check. |
+| `GET /metrics` | none | The same backlog metrics as `always-on metrics`. |
+| `POST /events` | `x-signature` or `x-approval-secret` | Ingest an event. |
+| `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. |
+| `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
+| `GET /api/whoami` | none | Who is signed in, if anyone. |
+| `/api/*` | operator | Control API used by the UI. |
+
+Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
+
+## Ingest events
+
+With `serve` running, send an event to the inbox over HTTP.
+
+```bash
+body='{"source":"webhook","sourceId":"deliv-1","sessionKey":"thread-1","payload":{"text":"hello"}}'
+sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | sed 's/^.* //')
+curl --fail-with-body http://127.0.0.1:8787/events \
+  -H 'content-type: application/json' -H "x-signature: $sig" -d "$body"
+```
+
+- `x-signature` is a hex HMAC-SHA256 over the exact request bytes, optionally prefixed with `sha256=`. The operator's `x-approval-secret` is accepted instead.
+- `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli` and `operator` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:` or `chat:`.
+- `sourceId` (or `id`) is required. A repeated `source` and `sourceId` is deduplicated.
+- `payload` is what the agent sees; without it the whole body is used.
+
+The response reports whether the event was inserted. Processing and delivery happen independently after ingestion. Webhook events are untrusted: in those sessions, writes, commands and fetches need approval (see [Trust and taint](architecture.md#trust-and-taint)).
+
+## Approvals
+
+When a run asks for approval, it stores the exact action and arguments, queues an approval request and ends. Review it in any of these places:
+
+- the control UI, under **Approvals**;
+- Discord, with **Approve** and **Deny** buttons (see [Discord](setup/discord.md));
+- the CLI: `always-on approval list`, `approval show <id>`, `approval approve|deny <id>`;
+- HTTP:
+
+```bash
+curl --fail-with-body http://127.0.0.1:8787/events/approval \
+  -H 'content-type: application/json' \
+  -H "x-approval-secret: ${APPROVAL_SECRET}" \
+  -d '{"deferredId":"<uuid>","decision":"approved"}'
+```
+
+Once approved, the stored arguments run exactly once. Approval notifications sent to the delivery webhook omit the stored arguments, which are available in the authenticated UI.
+
+## Routines and timers
+
+A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
+
+```bash
+always-on routine save release-digest 3600 "Review release notes and report actionable changes."
+always-on routine save --agent researcher weekday-brief "cron:30 8 * * 1-5" "Brief me on overnight changes."
+always-on routine test release-digest
+always-on routine history release-digest
+always-on routine pause release-digest
+always-on routine resume release-digest
+always-on routine list
+```
+
+Use `serve` to process routine events continuously, or run `always-on once` after queuing a test when the service is stopped.
+
+The agent can schedule its own one-shot follow-ups with `set_followup`, within `MIN_FOLLOWUP_SECONDS` and `MAX_ACTIVE_FOLLOWUPS`.
+
+## Webhook delivery
+
+Set `DELIVERY_WEBHOOK_URL` to a trusted HTTPS receiver. Loopback HTTP endpoints are supported for local development. The runtime POSTs JSON containing the message ID, inbox ID, channel, body, metadata and idempotency key. Return a 2xx response after accepting the message, and deduplicate retries using the `Idempotency-Key` header. Approved sends arrive on the `external` channel, and the receiver owns final delivery to the destination.
+
+When Discord is configured, notifications and approval requests go there instead, and the webhook receives only approved external sends that no connector handles. Without any receiver, messages stay queued.
+
+## Control UI
+
+Open `http://127.0.0.1:8787/ui`. The control UI is one self-contained page (no build step, no CDN) with:
+
+- **Overview**: what is running now, approvals waiting, inbox backlog, runs and spend, and a live activity feed.
+- **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
+- **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). Untrusted sessions can be cleared here.
+- **Approvals**: approve or deny deferred actions with their exact arguments.
+- **Schedules**: routines (run now, pause, resume) and pending timers.
+- **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject.
+- **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults), **Secrets** (catalog and access log) and **Logs** (inbox events with retry for dead ones, and the outbox).
+- A pause and resume switch for the whole agent (the STOP file).
+
+Sign in with `APPROVAL_SECRET` (kept in the tab's session storage), or with your Tailscale identity (see [Tailscale](setup/tailscale.md)). Set `APPROVAL_SECRET` before startup, since the default is random per process. The page is served with a nonce-based Content-Security-Policy and refuses framing. Every route under `/api/` except `/api/whoami` needs the operator, and failed sign-ins are rate-limited.
+
+## Health, metrics and the kill switch
+
+```bash
+curl --fail-with-body http://127.0.0.1:8787/health
+curl --fail-with-body http://127.0.0.1:8787/metrics
+always-on stop          # pause: no new runs, active calls are told to stop
+always-on resume
+always-on silences      # quiet outcomes, for checking the agent stays quiet for the right reasons
+always-on usage 7
+```
+
+`stop` and `resume` are also available as `!stop` and `!resume` in Discord and as the switch in the control UI. The agent's own tools can never create or remove the STOP file.
+
+`always-on doctor` prints the engine, sandbox mode (and whether `DATA_DIR` is hidden inside it), workspace and read roots, whether the webhook secret is set, secrets, chat adapters and connectors, custom agents and skills, whether it runs as root or in a container, and the Tailscale URL and serve command.

@@ -6,7 +6,7 @@
 # /proc. Docker's default seccomp and AppArmor profiles and its masked /proc
 # paths forbid all three, so this override lifts them for this container only.
 # Capabilities stay dropped and no-new-privileges stays on; the trade-off is a
-# wider kernel syscall surface for the container. Read README "Run it in Docker".
+# wider kernel syscall surface for the container. Read docs/setup/docker.md.
 #
 # On hosts that restrict unprivileged user namespaces (Ubuntu 23.10 and later),
 # also allow them: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0

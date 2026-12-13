@@ -1,5 +1,5 @@
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import type { DeliverFn } from "../outbox/dispatcher.js";
 import { createAgentMailConnector } from "./agentmail.js";
 import { createDiscordAdapter } from "./discord.js";

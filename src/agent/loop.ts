@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
-import { abortable } from "../abort.js";
-import { isSessionTainted, markSessionTainted, nowIso } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { abortable } from "../util/abort.js";
+import { isSessionTainted, markSessionTainted, nowIso } from "../core/db.js";
 import type { InboxEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
@@ -17,18 +17,20 @@ import type {
   AgentMessage,
   RunOutcome,
   TokenUsage,
+  ToolCall,
 } from "./types.js";
-import { executeTool } from "./tools.js";
+import { asRecord, isRecord, parseJson, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import {
   agentToolDefs, dispatchTool, type DispatchContext,
 } from "./dispatch.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
-import type { McpManager } from "../mcp/client.js";
-import type { AgentDefinition } from "../agents/registry.js";
-import { GENERAL_AGENT } from "../agents/registry.js";
-import type { BrainResolver } from "./factory.js";
-import { listSkills } from "../skills/store.js";
+import type { McpManager } from "../tools/mcp.js";
+import type { AgentDefinition } from "./custom-agents.js";
+import { GENERAL_AGENT } from "./custom-agents.js";
+import type { BrainResolver } from "./brains/factory.js";
+import { listSkills } from "../memory/skills.js";
 import { indexMessages } from "../memory/search.js";
 import { findTaskEvent, insertEvent } from "../inbox/store.js";
 import type { BrowserManager } from "../tools/browser.js";
@@ -124,22 +126,23 @@ export async function runAgent(opts: {
 
   const routine = events.find((event) => event.source === "routine");
   const routinePayload = routine ? safeJson(routine.payload) : undefined;
-  const routineInstruction = routinePayload && typeof routinePayload === "object" &&
-    "instruction" in routinePayload && typeof routinePayload.instruction === "string"
-    ? routinePayload.instruction : undefined;
+  const routineRecord = asRecord(routinePayload);
+  const routineInstruction = routineRecord ? stringField(routineRecord, "instruction") : undefined;
   // A task resumed after an approval has no task event in this batch; look up the original.
   const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
   const taskPayload = task ? asRecord(safeJson(task.payload)) : undefined;
+  const { taskId: parentTaskId, goal: taskGoal, parentSessionKey: taskParent } = recordOrEmpty(taskPayload);
   const agentName = [routinePayload, taskPayload]
-    .map((payload) => asRecord(payload)?.agent)
+    .map((payload) => stringField(recordOrEmpty(payload), "agent"))
     .find((value): value is string => typeof value === "string" && value.length > 0);
   if (agentName && !agents.has(agentName)) throw new Error(`unknown agent: ${agentName}`);
   const agent = agentName ? agents.get(agentName) : task ? GENERAL_AGENT : undefined;
   if (agent) opts.liveRun?.agent(agent.name);
   // Taint is sticky per session: injected text stays in the transcript after the run that read it.
+  const { untrusted: approvalUntrusted } = recordOrEmpty(approval?.result);
   const taint = {
     value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) ||
-      (approval?.decision === "approved" && asRecord(approval.result)?.untrusted === true),
+      (approval?.decision === "approved" && approvalUntrusted === true),
   };
   const skills = listSkills(config.skillsDir);
   const mcpTools = services.mcp ? await services.mcp.listTools() : [];
@@ -160,7 +163,7 @@ export async function runAgent(opts: {
       `You are ${config.agentName}, an always-on agent running on the operator's Linux machine. Work briefly, persist important facts to memory, prefer silence.`,
       agent ? `Active agent profile: ${agent.name}\n${agent.prompt}` : "",
       routineInstruction ? `Operator-configured routine instruction:\n${routineInstruction}` : "",
-      taskPayload ? `You are running a background task for session ${String(taskPayload.parentSessionKey ?? "")}. When finished, reply with a final report (no tool call); it is delivered to that session.` : "",
+      taskPayload ? `You are running a background task for session ${String(taskParent ?? "")}. When finished, reply with a final report (no tool call); it is delivered to that session.` : "",
       approval ? "An operator decision and action result are present. Continue the task using that result without repeating the action." : "",
       `Workspace (writable): ${config.workspaceDir}. Readable roots: ${config.readRoots.join(", ")}.`,
       "Use tools. Do not claim work is done without evidence — use mark_progress_complete.",
@@ -301,7 +304,7 @@ export async function runAgent(opts: {
         silenceReason = result.content.replace(/^silence:/, "");
       }
       if (call.name === "notify_user" && result.content === "enqueued") {
-        notified = String(call.arguments.text ?? "");
+        notified = argText(call.arguments, "text");
       }
       if (result.deferred && result.deferredId) {
         deferredId = result.deferredId;
@@ -346,17 +349,17 @@ export async function runAgent(opts: {
       persistTranscriptFile(config, sessionKey, events, compacted, outcome);
       logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name, config);
       if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
-          typeof taskPayload.parentSessionKey === "string") {
+          typeof taskParent === "string") {
         insertEvent(db, {
           inboxId,
           source: "task_result",
-          sourceId: String(taskPayload.taskId ?? task.id),
-          sessionKey: taskPayload.parentSessionKey,
+          sourceId: String(parentTaskId ?? task.id),
+          sessionKey: taskParent,
           payload: {
             type: "task_result",
-            taskId: taskPayload.taskId,
+            taskId: parentTaskId,
             agent: agent?.name ?? "general",
-            goal: taskPayload.goal,
+            goal: taskGoal,
             outcome: outcome.type,
             report: (finalText ?? "").slice(0, 20_000),
             tainted: taint.value,
@@ -381,19 +384,38 @@ function loadSession(
   sessionKey: string,
 ): { messages: AgentMessage[] } {
   const row = db
-    .prepare(
+    .prepare<{ transcript_json: string }, [string, string]>(
       `SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?`,
     )
-    .get(sessionKey, inboxId) as
-    | { transcript_json: string; }
-    | undefined;
+    .get(sessionKey, inboxId);
   if (!row) return { messages: [] };
-  try {
-    return {
-      messages: JSON.parse(row.transcript_json) as AgentMessage[],
-    };
-  } catch {
-    return { messages: [] };
+  const parsed = tryParseJson(row.transcript_json);
+  return { messages: Array.isArray(parsed) ? parsed.filter(isAgentMessage) : [] };
+}
+
+function isToolCall(value: unknown): value is ToolCall {
+  const record = asRecord(value);
+  if (!record) return false;
+  const { id, name, arguments: args } = record;
+  return typeof id === "string" && typeof name === "string" && isRecord(args);
+}
+
+/** A transcript entry read back from sessions.transcript_json. */
+function isAgentMessage(value: unknown): value is AgentMessage {
+  const record = asRecord(value);
+  if (!record) return false;
+  const { role, content, toolCalls, toolCallId } = record;
+  switch (role) {
+    case "system":
+    case "user":
+      return typeof content === "string";
+    case "assistant":
+      return typeof content === "string" &&
+        (toolCalls === undefined || (Array.isArray(toolCalls) && toolCalls.every(isToolCall)));
+    case "tool":
+      return typeof content === "string" && typeof toolCallId === "string";
+    default:
+      return false;
   }
 }
 
@@ -401,7 +423,8 @@ function loadSession(
 export function eventsTainted(events: InboxEvent[]): boolean {
   return events.some((event) => {
     if (event.source === "task" || event.source === "task_result") {
-      return asRecord(safeJson(event.payload))?.tainted === true;
+      const { tainted } = recordOrEmpty(safeJson(event.payload));
+      return tainted === true;
     }
     return !TRUSTED_SOURCES.has(event.source);
   });
@@ -500,10 +523,9 @@ export function compactMessages(
     if (expected.size === 0) valid.push(message, ...results);
     else if (message.content) valid.push({ role: "assistant", content: message.content });
   }
-  messages = valid;
-  if (messages.length <= maxMessages) return messages;
-  const system = messages.filter((m) => m.role === "system");
-  const rest = messages.filter((m) => m.role !== "system");
+  if (valid.length <= maxMessages) return valid;
+  const system = valid.filter((m) => m.role === "system");
+  const rest = valid.filter((m) => m.role !== "system");
   let start = Math.max(0, rest.length - Math.max(1, Math.min(keepRecent, maxMessages - system.length - 1)));
   while (rest[start]?.role === "tool") start++;
   const recent = rest.slice(start);
@@ -591,13 +613,9 @@ function logRun(
   );
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
 function safeJson(raw: string): unknown {
   try {
-    return JSON.parse(raw);
+    return parseJson(raw);
   } catch {
     return raw;
   }

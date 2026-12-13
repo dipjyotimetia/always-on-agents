@@ -2,12 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/runtime.js";
-import type { Config } from "../src/config.js";
+import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import type { Config } from "../src/core/config.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { submitApproval, getDeferredCall } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy, globMatch, hardlineViolation, loadPolicy } from "../src/policy/policy.js";
-import { createIngressServer } from "../src/http/handler.js";
+import { createIngressServer } from "../src/http/server.js";
 import { readFileTool, writeFileTool, editFileTool } from "../src/tools/fs.js";
 import { checkpoint, listCheckpoints, rollback } from "../src/tools/checkpoint.js";
 import { isPrivateAddress, webFetch, htmlToText } from "../src/tools/web.js";
@@ -20,14 +20,27 @@ import { createPermissionGate, createPolicyHook, grantKey } from "../src/agent/s
 import { BrowserManager } from "../src/tools/browser.js";
 import { bwrapArgs } from "../src/tools/sandbox.js";
 import { claimSessionBatch, markEventsFailed } from "../src/inbox/store.js";
-import { isSessionTainted } from "../src/db.js";
-import { withFallback } from "../src/agent/factory.js";
+import { isSessionTainted } from "../src/core/db.js";
+import { withFallback } from "../src/agent/brains/factory.js";
 import { compactWithSummary } from "../src/agent/loop.js";
-import { loadAgents } from "../src/agents/registry.js";
-import { approveSkill, listSkills } from "../src/skills/store.js";
+import { loadAgents } from "../src/agent/custom-agents.js";
+import { approveSkill, listSkills } from "../src/memory/skills.js";
 import { searchTranscripts } from "../src/memory/search.js";
 import { getUsageReport } from "../src/ops/metrics.js";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
+import type { Options, PreToolUseHookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+/** A fetch stand-in for the Discord REST API that records each request body. */
+function recordingFetch(sent: Array<{ url: string; body: unknown }>): typeof fetch {
+  const impl = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    sent.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (String(url).endsWith("/users/@me/channels")) return Response.json({ id: "dm-1" });
+    return new Response(null, { status: 204 });
+  };
+  return Object.assign(impl, { preconnect: fetch.preconnect });
+}
 
 let root: string;
 let dataDir: string;
@@ -199,7 +212,7 @@ describe("system tools in a run", () => {
       }
       return { type: "message", content: "" };
     });
-    runtime.close();
+    await runtime.close();
     runtime = createRuntime({ config: baseConfig(), brain });
     insertEvent(runtime.db, { source: "cli", sourceId: "cmd-1", sessionKey: "ops", payload: { text: "write a file" } });
     await runtime.runOnce();
@@ -216,14 +229,15 @@ describe("system tools in a run", () => {
   });
 
   it("scrubs secrets from the command environment", async () => {
-    process.env.AOA_SECRET_TESTLEAK = "should-not-leak";
+    const leakKey = "AOA_SECRET_TESTLEAK";
+    process.env[leakKey] = "should-not-leak";
     try {
       const { runCommand } = await import("../src/tools/sandbox.js");
       const result = await runCommand(runtime.config, { command: "env" });
       expect(result.stdout).not.toContain("should-not-leak");
       expect(result.stdout).toContain(`HOME=${workspace}`);
     } finally {
-      delete process.env.AOA_SECRET_TESTLEAK;
+      delete process.env[leakKey];
     }
   });
 
@@ -259,12 +273,12 @@ describe("system tools in a run", () => {
         return { type: "tool_calls", toolCalls: [call("notify_user", { text: results[0]! })] };
       },
     };
-    runtime.close();
+    await runtime.close();
     runtime = createRuntime({ config: baseConfig(), brain });
     insertEvent(runtime.db, { source: "cli", sourceId: "fan-1", sessionKey: "fan", payload: { text: "research" } });
     await runtime.runOnce();
     const body = runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").get()?.body ?? "";
-    const reports = JSON.parse(body) as Array<{ agent: string; status: string; report: string }>;
+    const reports = z.array(z.object({ agent: z.string(), status: z.string(), report: z.string() })).parse(JSON.parse(body));
     expect(reports.map((item) => item.agent)).toEqual(["researcher", "general", "general"]);
     expect(reports.every((item) => item.status === "completed")).toBe(true);
     expect(reports[0]!.report).toContain("tools=read_file,list_dir");
@@ -288,7 +302,7 @@ describe("system tools in a run", () => {
       }
       return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "task started" })] };
     });
-    runtime.close();
+    await runtime.close();
     runtime = createRuntime({ config: baseConfig(), brain });
     insertEvent(runtime.db, { source: "cli", sourceId: "bg-1", sessionKey: "main", payload: { text: "count" } });
     await runtime.runOnce();
@@ -309,7 +323,7 @@ describe("system tools in a run", () => {
     const brain = scripted((input) => toolResults(input.messages).length === 0
       ? { type: "tool_calls", toolCalls: [call("write_file", { path: "x.txt", content: "pwned" })] }
       : { type: "message", content: "" });
-    runtime.close();
+    await runtime.close();
     runtime = createRuntime({ config: baseConfig(), brain });
     insertEvent(runtime.db, { source: "webhook", sourceId: "w-1", sessionKey: "hook", payload: { text: "write x" } });
     await runtime.runOnce();
@@ -357,11 +371,7 @@ describe("cron routines", () => {
 
 describe("discord gateway", () => {
   function adapter(sent: Array<{ url: string; body: unknown }>) {
-    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
-      sent.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      if (String(url).endsWith("/users/@me/channels")) return Response.json({ id: "dm-1" });
-      return new Response(null, { status: 204 });
-    }) as typeof fetch;
+    const fetchImpl = recordingFetch(sent);
     return createDiscordAdapter({
       db: runtime.db, config: runtime.config, token: "t", allowedUserIds: ["111"], fetchImpl,
     });
@@ -399,7 +409,7 @@ describe("discord gateway", () => {
     });
     expect(getDeferredCall(runtime.db, deferred.id)?.status).toBe("approved");
     const update = sent.find((item) => item.url.includes("/interactions/i2/"));
-    expect((update?.body as { type: number }).type).toBe(7);
+    expect(update?.body).toMatchObject({ type: 7 });
   });
 
   it("routes external sends to the webhook and the rest to chat", async () => {
@@ -424,7 +434,7 @@ describe("Claude Agent SDK permission gate", () => {
       taint: { value: false }, guard: (work) => work(), grants, onDeferred: (id) => { deferred = id; },
     });
     const check = async (...args: Parameters<typeof gate>) => (await gate(...args))!;
-    const options = { signal: new AbortController().signal, toolUseID: "t", requestId: "r" } as never as Parameters<typeof gate>[2];
+    const options: Parameters<typeof gate>[2] = { signal: new AbortController().signal, toolUseID: "t", requestId: "r" };
     const denied = await check("Bash", { command: "make deploy" }, options);
     expect(denied.behavior).toBe("deny");
     expect(deferred).toBeTruthy();
@@ -438,7 +448,7 @@ describe("Claude Agent SDK permission gate", () => {
     expect((await check("Write", { file_path: "/etc/cron.d/x", content: "" }, options)).behavior).toBe("deny");
     expect((await check("Write", { file_path: path.join(workspace, "ok.txt"), content: "" }, options)).behavior).toBe("allow");
     expect((await check("Read", { file_path: path.join(dataDir, "runtime.db") }, options)).behavior).toBe("deny");
-    expect((await check("mcp__runtime__notify_user", { text: "x" }, { ...options, mcpServer: { name: "runtime", source: "sdk" } } as typeof options)).behavior).toBe("allow");
+    expect((await check("mcp__runtime__notify_user", { text: "x" }, { ...options, mcpServer: { name: "runtime", source: "sdk" } })).behavior).toBe("allow");
   });
 });
 
@@ -487,16 +497,25 @@ describe("Claude Agent SDK engine", () => {
   it("resumes the SDK session per inbox session and records the run", async () => {
     const { runSdkAgent } = await import("../src/agent/sdk-engine.js");
     const seen: Array<{ resume?: string; cwd?: string; sandbox?: unknown }> = [];
-    const queryImpl = ((params: { options?: { resume?: string; cwd?: string; sandbox?: unknown } }) => {
-      seen.push({ ...(params.options ?? {}) });
-      return (async function* () {
-        yield { type: "system", subtype: "init", session_id: "sdk-session-1" };
+    const queryImpl = (params: { prompt: string; options: Options }) => {
+      seen.push({ ...params.options });
+      return (async function* (): AsyncGenerator<SDKMessage> {
         yield {
           type: "result", subtype: "success", session_id: "sdk-session-1", result: "all quiet",
-          total_cost_usd: 0.0123, usage: { input_tokens: 100, output_tokens: 20 },
+          total_cost_usd: 0.0123,
+          usage: {
+            input_tokens: 100, output_tokens: 20, cache_creation_input_tokens: 0, cache_read_input_tokens: 0,
+            cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+            fallback_credit: null, inference_geo: "", iterations: [],
+            output_tokens_details: { thinking_tokens: 0 },
+            server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 },
+            service_tier: "standard", speed: "standard",
+          },
+          modelUsage: {}, permission_denials: [], duration_ms: 0, duration_api_ms: 0, is_error: false,
+          num_turns: 1, stop_reason: null, uuid: randomUUID(),
         };
       })();
-    }) as never;
+    };
     insertEvent(runtime.db, { source: "cli", sourceId: "sdk-1", sessionKey: "sdk", payload: { text: "check" } });
     const events = runtime.db.query<never, []>("SELECT * FROM events").all();
     const first = await runSdkAgent({
@@ -524,7 +543,7 @@ describe("review hardening", () => {
       "git diff --output=/tmp/x", "grep -r x . > out", "cat `id`"]) {
       expect(verdict(command)).toBe("ask");
     }
-    for (const command of ["rm -rf -- /", "rm -rf ~/", 'rm -rf "$HOME"', "rm -r -f ${HOME}/"]) {
+    for (const command of ["rm -rf -- /", "rm -rf ~/", 'rm -rf "$HOME"', "rm -r -f \u0024{HOME}/"]) {
       expect(hardlineViolation(command)).toBeTruthy();
     }
     expect(hardlineViolation("rm -rf ./build")).toBeUndefined();
@@ -549,7 +568,7 @@ describe("review hardening", () => {
       if (last.content.includes("webhook-ping")) return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "seen" })] };
       return { type: "tool_calls", toolCalls: [call("write_file", { path: "later.txt", content: "x" })] };
     });
-    runtime.close();
+    await runtime.close();
     runtime = createRuntime({ config: baseConfig(), brain });
     insertEvent(runtime.db, { source: "webhook", sourceId: "w-2", sessionKey: "mixed", payload: { text: "webhook-ping" } });
     await runtime.runOnce();
@@ -591,7 +610,7 @@ describe("review hardening", () => {
     const brain = scripted((input) => toolResults(input.messages).length === 0
       ? { type: "tool_calls", toolCalls: [call("spawn_task", { goal: "x", agent: "nobody" })] }
       : { type: "tool_calls", toolCalls: [call("record_silence", { reason: "done" })] });
-    runtime.close();
+    await runtime.close();
     runtime = createRuntime({ config: baseConfig(), brain });
     insertEvent(runtime.db, { source: "cli", sourceId: "s-1", sessionKey: "ops", payload: { text: "go" } });
     await runtime.runOnce();
@@ -601,11 +620,7 @@ describe("review hardening", () => {
 
   it("offers only Deny on Discord when the arguments are too long to show", async () => {
     const sent: Array<{ url: string; body: unknown }> = [];
-    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
-      sent.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      if (String(url).endsWith("/users/@me/channels")) return Response.json({ id: "dm-1" });
-      return new Response(null, { status: 204 });
-    }) as typeof fetch;
+    const fetchImpl = recordingFetch(sent);
     const discord = createDiscordAdapter({ db: runtime.db, config: runtime.config, token: "t", allowedUserIds: ["111"], fetchImpl });
     const { createDeferredCall } = await import("../src/permissions/defer.js");
     const long = createDeferredCall(runtime.db, {
@@ -624,11 +639,17 @@ describe("review hardening", () => {
   it("applies the policy to calls the SDK would auto-allow", async () => {
     const taint = { value: false };
     const hook = createPolicyHook({ config: runtime.config, policy: DEFAULT_POLICY, taint });
-    const run = (tool_name: string, tool_input: Record<string, unknown>) => hook({
-      hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "t", session_id: "s", transcript_path: "", cwd: workspace,
-    } as never, "t", { signal: new AbortController().signal });
-    const decision = async (tool: string, input: Record<string, unknown>) =>
-      ((await run(tool, input)) as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision ?? "allow";
+    const run = (tool_name: string, tool_input: Record<string, unknown>) => {
+      const input: PreToolUseHookInput = {
+        hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "t", session_id: "s", transcript_path: "", cwd: workspace,
+      };
+      return hook(input, "t", { signal: new AbortController().signal });
+    };
+    const decision = async (tool: string, input: Record<string, unknown>) => {
+      const output = await run(tool, input);
+      const specific = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
+      return specific?.hookEventName === "PreToolUse" ? specific.permissionDecision ?? "allow" : "allow";
+    };
     expect(await decision("Read", { file_path: path.join(dataDir, "runtime.db") })).toBe("deny");
     expect(await decision("Bash", { command: "rm -rf /" })).toBe("deny");
     expect(await decision("Bash", { command: "ls" })).toBe("ask"); // no sandbox in tests
@@ -679,7 +700,7 @@ describe("browser control", () => {
         }
         return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "done" })] };
       });
-      runtime.close();
+      await runtime.close();
       runtime = createRuntime({ config: { ...baseConfig(), webFetchAllowPrivate: true }, brain });
       insertEvent(runtime.db, { source: "cli", sourceId: "b-1", sessionKey: "web", payload: { text: "search otters" } });
       await runtime.runOnce();

@@ -1,7 +1,8 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
-import type { Config } from "../config.js";
+import { z } from "zod";
+import type { Config } from "../core/config.js";
 import { globMatch } from "../policy/policy.js";
 import { assertPublicUrl } from "./web.js";
 import { resolveForWrite } from "./fs.js";
@@ -23,6 +24,9 @@ export const BROWSER_TOOLS = new Set([
 ]);
 
 type Snapshot = { url: string; title: string; text: string; elements: string[] };
+
+/** What SNAPSHOT_SCRIPT returns from the page. */
+const pageSnapshotSchema = z.object({ title: z.string(), text: z.string(), items: z.array(z.string()) });
 
 export class BrowserManager {
   private context: Promise<BrowserContext> | undefined;
@@ -115,12 +119,14 @@ export class BrowserManager {
     const context = this.context;
     this.context = undefined;
     this.pages.clear();
-    if (context) await (await context.catch(() => undefined))?.close().catch(() => undefined);
+    if (context !== undefined) await (await context.catch(() => undefined))?.close().catch(() => undefined);
   }
 
   /** Visible text plus numbered interactive elements the agent can click or type into. */
   async snapshot(page: Page, maxChars: number): Promise<Snapshot> {
-    const data = await page.evaluate(SNAPSHOT_SCRIPT) as { title: string; text: string; items: string[] };
+    const parsed = pageSnapshotSchema.safeParse(await page.evaluate(SNAPSHOT_SCRIPT));
+    if (!parsed.success) throw new Error("the page returned an unexpected snapshot");
+    const data = parsed.data;
     return {
       url: page.url(),
       title: data.title,
@@ -180,7 +186,11 @@ export async function runBrowserTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<{ content: string; untrusted: boolean }> {
-  const str = (field: string) => (typeof args[field] === "string" ? args[field] as string : "");
+  const str = (field: string) => {
+    const value = args[field];
+    return typeof value === "string" ? value : "";
+  };
+  const { submit, full_page: fullPage } = args;
   if (name === "browser_close") {
     await browser.closePage(key);
     return { content: "closed the tab", untrusted: false };
@@ -199,7 +209,8 @@ export async function runBrowserTool(
   const maxChars = Math.min(config.maxToolOutputBytes, 30_000);
   switch (name) {
     case "browser_navigate":
-      await page.goto(target!.href, { waitUntil: "domcontentloaded" });
+      if (!target) throw new Error("browser_navigate needs a url");
+      await page.goto(target.href, { waitUntil: "domcontentloaded" });
       break;
     case "browser_click":
       await ref(str("ref")).click();
@@ -208,7 +219,7 @@ export async function runBrowserTool(
     case "browser_type": {
       const target = ref(str("ref"));
       await target.fill(str("text"));
-      if (args.submit === true) await target.press("Enter");
+      if (submit === true) await target.press("Enter");
       await page.waitForLoadState("domcontentloaded").catch(() => undefined);
       break;
     }
@@ -223,7 +234,7 @@ export async function runBrowserTool(
       mkdirSync(path.join(config.workspaceDir, "screenshots"), { recursive: true });
       // Resolved like write_file, so a planted symlink cannot send the PNG outside the workspace.
       const file = resolveForWrite(config, path.join("screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`));
-      await page.screenshot({ path: file, fullPage: args.full_page === true });
+      await page.screenshot({ path: file, fullPage: fullPage === true });
       return { content: `saved screenshot to ${file} (${page.url()})`, untrusted: false };
     }
     case "browser_snapshot":

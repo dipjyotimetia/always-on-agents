@@ -1,0 +1,44 @@
+# Security model and limits
+
+The agent acts on your machine with your data, and it reads content written by other people. The runtime assumes the model can be talked into anything by text it reads, and puts the boundaries outside the model.
+
+## The boundaries
+
+1. **The operator policy** decides every tool call: `allow`, `ask` or `deny` (see [policy.json](configuration.md#policyjson)). A fixed blocklist of destructive commands is refused whatever the policy says.
+2. **Approvals.** An `ask` stores the exact arguments and ends the run. Only the stored arguments run, exactly once, after you approve.
+3. **Untrusted-session escalation.** Once a session reads webhook payloads, email, web pages, browser pages or MCP output, its writes, commands, fetches, background tasks and browser actions are raised to `ask`, and secrets are refused. See [Trust and taint](architecture.md#trust-and-taint).
+4. **The sandbox.** Commands run in bubblewrap with no network by default, a scrubbed environment, and only system folders, read roots and the workspace mounted.
+5. **Separation of runtime data.** Everything that controls the agent lives in `DATA_DIR`, which the agent can never reach.
+
+Prompt-injection screening is a hint, not a boundary. It labels suspicious text and wraps untrusted content as data, but it cannot be relied on.
+
+## What the agent cannot reach
+
+- **`DATA_DIR`.** File tools refuse it, the sandbox hides it, and startup fails if `WORKSPACE_DIR` or a read root would contain it. Approvals, policy, instructions, the secret catalog, the browser profile and the database live there.
+- **Credential folders.** `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, `~/.op` and `~/.password-store` are hidden from file tools and commands by default, even when a read root contains them (`SANDBOX_HIDE_PATHS`).
+- **API keys and tokens.** Sandboxed commands get a scrubbed environment. MCP servers get only the variables listed for them. The 1Password token is removed from the process environment at startup. Under the Claude Agent SDK engine, `ANTHROPIC_API_KEY` is hidden from the commands it runs.
+- **The STOP switch.** Agent tools can never create or remove it.
+- **Its own approvals.** The approval endpoint and control API need the operator secret or a Tailscale identity from another device; requests from this machine never count as a Tailscale operator.
+
+## HTTP hardening
+
+- The `Host` header is pinned to loopback, `ALLOWED_HOSTS` and the Tailscale name, against DNS rebinding.
+- Cross-site `Origin` and `Sec-Fetch-Site` values are refused, and every `POST` must be JSON, so a web page cannot post a simple request without a CORS preflight.
+- `/events` needs an HMAC signature or the operator secret. Approvals need the operator secret.
+- Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The UI uses a nonce-based Content-Security-Policy.
+- A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret.
+- `/events`, `/events/approval` and failed sign-ins are rate-limited per client (`RATE_LIMIT_PER_MINUTE`).
+
+## Known limits
+
+- Commands see only system folders and the paths you list in `FS_READ_ROOTS`. To let a sysadmin agent read logs, add them there, for example `FS_READ_ROOTS=/var/log`. Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox; use an MCP server or a proxied request for those.
+- Allow rules for `run_command` should match the whole command and refuse shell operators, as the default rule and [`examples/policy.json`](../examples/policy.json) do. A rule like `^ls` also matches `ls && curl ...`.
+- Without bubblewrap, commands are not isolated, so every `run_command` (and SDK `Bash`) requires approval. Install bubblewrap before relying on allow rules. Under Docker this needs [`compose.sandbox.yaml`](setup/docker.md#command-sandbox).
+- MCP servers run as the service user outside the sandbox. They get the variables listed in `mcp.json` plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys. Only configure servers you trust; their tools default to `ask`.
+- File tools and commands share a lock, so a command cannot swap a symlink while a file tool is between its path check and its write. Policy path rules match the real path after symlinks.
+- `web_fetch` checks DNS before connecting, so a host that changes its DNS answer between the check and the request can still reach a private address. Keep `SANDBOX_NETWORK=false` and the default policy if that matters on your network.
+- Secret redaction is a safety net: a command that transforms a value (reversing it, for example) would get around it. Commands that use secrets are pinned to a pattern and approved for that reason.
+- Without the bubblewrap sandbox, an approved command runs as the service user and could read files that user can read, such as a Docker secret under `/run/secrets`.
+- Approval messages in Discord include the full stored arguments. Keep the bot in a DM or a private channel.
+- If a receiver or service accepts a request just before STOP or a network failure, it can still complete the action. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt.
+- Never publish the port with `tailscale funnel`. See [Tailscale](setup/tailscale.md).

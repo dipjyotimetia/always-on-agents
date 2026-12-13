@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { nowIso, withTransaction, type Db } from "../db.js";
+import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, type InboxEvent } from "../inbox/store.js";
 import { createSchedule } from "./store.js";
 import { nextCronTime } from "./cron.js";
@@ -52,25 +52,31 @@ export function saveRoutine(db: Db, opts: {
   if (!instruction || instruction.length > 8_000) {
     throw new Error("Routine instruction must contain 1–8,000 characters");
   }
+  let schedule: { cron: string } | { everyS: number };
   if (cron) {
     nextCronTime(cron, new Date());
+    schedule = { cron };
   } else if (everySeconds === undefined || !Number.isSafeInteger(everySeconds) || everySeconds < 1 ||
       everySeconds > 31_536_000) {
     throw new Error("Routine interval must be from 1 second to 1 year");
+  } else {
+    schedule = { everyS: everySeconds };
   }
   if (agent && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(agent)) throw new Error("invalid agent name");
   return withTransaction(db, () => {
     const existing = db.query<{ timer_id: number }, [string]>(
       "SELECT timer_id FROM routines WHERE name = ?",
     ).get(name);
-    const dueAt = cron ? nextCronTime(cron, new Date()) : new Date(Date.now() + everySeconds! * 1000);
+    const dueAt = "cron" in schedule
+      ? nextCronTime(schedule.cron, new Date())
+      : new Date(Date.now() + schedule.everyS * 1000);
     if (existing) {
       db.prepare("UPDATE routines SET instruction = ?, agent = ? WHERE name = ?").run(instruction, agent, name);
       db.prepare("UPDATE timers SET due_at = ?, every_s = ?, cron = ?, updated_at = ? WHERE id = ?")
-        .run(dueAt.toISOString(), cron ? null : everySeconds!, cron ?? null, nowIso(), existing.timer_id);
+        .run(dueAt.toISOString(), "cron" in schedule ? null : schedule.everyS, cron ?? null, nowIso(), existing.timer_id);
     } else {
       const timer = createSchedule(db, {
-        dueAt, ...(cron ? { cron } : { everyS: everySeconds! }), sessionKey: `routine:${name}`, payload: { name },
+        dueAt, ...schedule, sessionKey: `routine:${name}`, payload: { name },
       });
       db.prepare("INSERT INTO routines (name, instruction, timer_id, agent) VALUES (?, ?, ?, ?)")
         .run(name, instruction, timer.id, agent);

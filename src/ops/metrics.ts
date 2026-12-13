@@ -1,7 +1,7 @@
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
-import { isStopped } from "../stop.js";
+import { isStopped } from "../core/stop.js";
 
 export type BacklogMetrics = {
   stopped: boolean;
@@ -16,47 +16,37 @@ export type BacklogMetrics = {
   tokensToday: number;
 };
 
+/** Run a parameterless `SELECT COUNT(*) AS c` query. */
+function count(db: Db, sql: string): number {
+  return db.prepare<{ c: number }, []>(sql).get()?.c ?? 0;
+}
+
 export function getBacklogMetrics(
   db: Db,
   config: Config,
   inboxId = "default",
 ): BacklogMetrics {
   const events = countByStatus(db, inboxId);
-  const outboxPending = (
-    db
-      .prepare(`SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'`)
-      .get() as { c: number }
-  ).c;
-  const outboxSending = (
-    db
-      .prepare(`SELECT COUNT(*) AS c FROM outbox WHERE status = 'sending'`)
-      .get() as { c: number }
-  ).c;
-  const deferredPending = (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'pending'`,
-      )
-      .get() as { c: number }
-  ).c;
-  const deferredExpired = (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'expired'`,
-      )
-      .get() as { c: number }
-  ).c;
-  const activeFollowups = (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS c FROM timers WHERE kind = 'followup' AND status = 'active'`,
-      )
-      .get() as { c: number }
-  ).c;
+  const outboxPending = count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'`);
+  const outboxSending = count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'sending'`);
+  const deferredPending = count(
+    db,
+    `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'pending'`,
+  );
+  const deferredExpired = count(
+    db,
+    `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'expired'`,
+  );
+  const activeFollowups = count(
+    db,
+    `SELECT COUNT(*) AS c FROM timers WHERE kind = 'followup' AND status = 'active'`,
+  );
   const day = new Date().toISOString().slice(0, 10);
   const budget = db
-    .prepare(`SELECT runs, tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`)
-    .get(day, inboxId) as { runs: number; tokens: number } | undefined;
+    .prepare<{ runs: number; tokens: number }, [string, string]>(
+      `SELECT runs, tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`,
+    )
+    .get(day, inboxId);
 
   return {
     stopped: isStopped(config),

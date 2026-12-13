@@ -1,4 +1,6 @@
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
+
+type RateLimitRow = { window_start: number; count: number };
 
 /** Fixed-window rate limiter stored in SQLite. */
 export function checkRateLimit(
@@ -8,8 +10,8 @@ export function checkRateLimit(
 ): { allowed: boolean; remaining: number } {
   const window = Math.floor(Date.now() / 60_000);
   const row = db
-    .prepare(`SELECT window_start, count FROM rate_limits WHERE bucket = ?`)
-    .get(bucket) as { window_start: number; count: number } | undefined;
+    .prepare<RateLimitRow, [string]>(`SELECT window_start, count FROM rate_limits WHERE bucket = ?`)
+    .get(bucket);
 
   if (!row || row.window_start !== window) {
     db.prepare(

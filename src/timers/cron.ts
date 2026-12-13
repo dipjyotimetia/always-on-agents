@@ -42,9 +42,11 @@ function parseField(field: string, min: number, max: number): Set<number> {
 
 export function parseCron(expression: string): CronSpec {
   const normalized = ALIASES[expression.trim().toLowerCase()] ?? expression.trim();
-  const fields = normalized.split(/\s+/);
-  if (fields.length !== 5) throw new Error("cron expression needs 5 fields: minute hour day month weekday");
-  const [minute, hour, day, month, weekday] = fields as [string, string, string, string, string];
+  const [minute, hour, day, month, weekday, ...extra] = normalized.split(/\s+/);
+  if (minute === undefined || hour === undefined || day === undefined || month === undefined ||
+      weekday === undefined || extra.length > 0) {
+    throw new Error("cron expression needs 5 fields: minute hour day month weekday");
+  }
   const weekdays = parseField(weekday, 0, 7);
   if (weekdays.has(7)) weekdays.add(0);
   return {

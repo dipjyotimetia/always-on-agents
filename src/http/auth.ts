@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import type { Config } from "../config.js";
-import { isTailnetAddress, type TailnetIdentity, type TailscaleClient } from "../tailscale/client.js";
+import type { Config } from "../core/config.js";
+import { isTailnetAddress, type TailnetIdentity, type TailscaleClient } from "./tailscale.js";
 
 export type Operator =
   | { via: "secret" }
@@ -64,7 +64,7 @@ async function accept(
   if (!identity || identity.tagged || !config.tailscaleUsers.includes(identity.login)) return undefined;
   // Requests from this machine (the agent, its tools, MCP servers) carry the owner's login.
   const self = await tailscale.self();
-  if (!self || !self.nodeId || !identity.nodeId || identity.nodeId === self.nodeId) return undefined;
+  if (!self?.nodeId || !identity.nodeId || identity.nodeId === self.nodeId) return undefined;
   const bare = address.toLowerCase().replace(/^::ffff:/, "");
   if (self.ips.some((ip) => ip.toLowerCase() === bare)) return undefined;
   return { via: "tailscale", login: identity.login, name: identity.displayName, node: identity.node };

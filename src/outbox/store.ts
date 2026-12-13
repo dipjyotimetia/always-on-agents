@@ -1,5 +1,6 @@
-import type { Db } from "../db.js";
-import { nowIso, withTransaction } from "../db.js";
+import type { Db } from "../core/db.js";
+import { nowIso, withTransaction } from "../core/db.js";
+import { recordOrEmpty, tryParseJson } from "../util/json.js";
 
 export type OutboxMessage = {
   id: number;
@@ -39,26 +40,27 @@ export function enqueueOutbox(
       JSON.stringify(opts.meta ?? {}),
       key,
     );
-  if (result.changes === 0) {
-    return db.query<OutboxMessage, [string, string | null]>(
+  const row = result.changes === 0
+    ? db.query<OutboxMessage, [string, string | null]>(
       "SELECT * FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
-    ).get(inboxId, key)!;
-  }
-  return db
-    .prepare(`SELECT * FROM outbox WHERE id = ?`)
-    .get(Number(result.lastInsertRowid)) as OutboxMessage;
+    ).get(inboxId, key)
+    : db
+      .prepare<OutboxMessage, [number]>(`SELECT * FROM outbox WHERE id = ?`)
+      .get(Number(result.lastInsertRowid));
+  if (!row) throw new Error("outbox message missing after insert");
+  return row;
 }
 
 /** Atomically claim pending messages by moving them to `sending`. */
 export function claimPendingOutbox(db: Db, limit = 20): OutboxMessage[] {
   return withTransaction(db, () => {
     const pending = db
-      .prepare(
+      .prepare<OutboxMessage, [number]>(
         `SELECT * FROM outbox WHERE status = 'pending'
          AND (attempts = 0 OR julianday(updated_at) + (1 << MIN(attempts, 8)) / 86400.0 <= julianday('now'))
          ORDER BY id ASC LIMIT ?`,
       )
-      .all(limit) as OutboxMessage[];
+      .all(limit);
     if (pending.length === 0) return [];
 
     const ids = pending.map((m) => m.id);
@@ -71,8 +73,8 @@ export function claimPendingOutbox(db: Db, limit = 20): OutboxMessage[] {
     ).run(now, ...ids);
 
     return db
-      .prepare(`SELECT * FROM outbox WHERE id IN (${placeholders})`)
-      .all(...ids) as OutboxMessage[];
+      .prepare<OutboxMessage, number[]>(`SELECT * FROM outbox WHERE id IN (${placeholders})`)
+      .all(...ids);
   });
 }
 
@@ -96,23 +98,12 @@ export function finishOutboxAttempt(
 ): boolean {
   const now = nowIso();
   const status = result.type === "failed" && row.attempts < 5 ? "pending" : result.type;
-  let meta: unknown;
-  try {
-    meta = JSON.parse(row.meta);
-  } catch {
-    meta = {};
-  }
+  const meta = recordOrEmpty(tryParseJson(row.meta));
   const updated = db.prepare(
     `UPDATE outbox SET status = ?, updated_at = ?, sent_at = ?, meta = ?
      WHERE id = ? AND status = 'sending' AND attempts = ? AND updated_at = ?`,
   ).run(status, now, result.type === "sent" ? now : null,
-    result.type === "sent" ? row.meta : JSON.stringify({ ...asObject(meta), error: result.reason }),
+    result.type === "sent" ? row.meta : JSON.stringify({ ...meta, error: result.reason }),
     row.id, row.attempts, row.updated_at);
   return updated.changes === 1;
-}
-
-function asObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
 }

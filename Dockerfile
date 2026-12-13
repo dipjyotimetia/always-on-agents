@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# always-on-agents container image. See README "Run it in Docker" and compose.yaml.
+# always-on-agents container image. See docs/setup/docker.md and compose.yaml.
 ARG BUN_VERSION=1.4.5
 
 # --- Production dependencies only -------------------------------------------------

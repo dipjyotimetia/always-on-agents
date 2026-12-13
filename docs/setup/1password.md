@@ -1,0 +1,79 @@
+# Secrets from 1Password
+
+The agent can use passwords and tokens without ever seeing them. You list each usable secret in `DATA_DIR/secrets.json`. When a use is approved, the runtime fetches the value from 1Password, puts it into an HTTPS header or one command's environment, and scrubs it from everything that comes back.
+
+Secret tools are offered by the native engine only (`ENGINE=native`).
+
+## Set up
+
+1. In 1Password, create a vault just for the agent (for example `Agent`) and put only what it may use in it.
+2. Create a [service account](https://developer.1password.com/docs/service-accounts/) with **read-only** access to that vault and nothing else.
+3. Give the runtime the token. The runtime looks in this order and uses the first it finds:
+   - **systemd credential** (preferred): uncomment `LoadCredential=op_service_account_token:/etc/always-on-agents/op-token` in the unit and store the token in that root-only file, for example with `sudo install -m 600 -o root /dev/stdin /etc/always-on-agents/op-token` (paste, then Ctrl-D). You can encrypt it with `systemd-creds encrypt --name=op_service_account_token - /etc/always-on-agents/op-token.cred` and use `LoadCredentialEncrypted=` instead.
+   - **Docker secret**: `OP_SERVICE_ACCOUNT_TOKEN_FILE` pointing at a file. Compose sets this up from `OP_TOKEN_FILE`; see [Docker](docker.md#1password).
+   - **Environment**: `OP_SERVICE_ACCOUNT_TOKEN` in the env file.
+
+   Either way the runtime reads it once at startup and removes both variables from its own environment, so MCP servers (including `${VAR}` expansion in `mcp.json`), the browser and sandboxed commands never inherit it.
+4. Write `DATA_DIR/secrets.json` (format below; see [`examples/secrets.json`](../../examples/secrets.json)).
+5. Run `always-on secrets check` to fetch each secret once. It prints names and errors, never values.
+
+## secrets.json
+
+```json
+{
+  "secrets": {
+    "github": {
+      "ref": "op://Agent/GitHub agent token/credential",
+      "description": "Fine-grained GitHub token for my own repositories",
+      "http": {
+        "urls": ["https://api.github.com/repos/YOUR_LOGIN/"],
+        "methods": ["GET", "POST", "PATCH"],
+        "scheme": "Bearer",
+        "returnBody": true
+      },
+      "command": {
+        "env": "GH_TOKEN",
+        "pattern": "^gh (pr|issue) (list|view|create|comment)( [^;&|<>`$\\\\(){}\\n\\r]*)?$",
+        "network": true
+      },
+      "approval": "ask"
+    }
+  }
+}
+```
+
+Each entry's name is lowercase letters, digits and `_`, starting with a letter. An entry has:
+
+- `ref`: where the value lives, `op://vault/item/[section/]field` or `env:NAME` for an environment variable.
+- `description`: what the agent sees, so it knows when to use the secret.
+- `http` (optional), for `proxied_request`:
+  - `urls`: allowed HTTPS URLs. A URL ending in `/` covers everything below it; otherwise the match is exact.
+  - `methods`: allowed HTTP methods.
+  - `header`: the header to set (default `Authorization`), and `scheme`: the prefix before the value (default `Bearer`; empty sends the value alone).
+  - `returnBody`: whether the response body comes back to the agent, redacted (default off: status only).
+- `command` (optional), for `run_with_secret`:
+  - `env`: the variable name the command receives, such as `GH_TOKEN`. Variables the sandbox sets itself (such as `PATH` and `HOME`) are refused.
+  - `pattern`: a regex the whole command must match.
+  - `network`: whether the sandbox gets network for this command (default on).
+- `approval`: `ask` (default) or `allow`.
+- `trustOutput`: treat the output of this secret's uses as trusted (default false).
+
+### Older style credentials
+
+The older `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>` and `AOA_METHODS_<NAME>` environment variables still work. Each pair becomes a catalog entry named `<name>` (lowercased) that asks for approval, is bound to that exact endpoint and methods (default `GET`), and returns only the response status. An entry with the same name in `secrets.json` takes precedence.
+
+## How it is kept safe
+
+- **The model sees names, never values or references.** `list_secrets` shows names, descriptions and allowed targets. The token, `secrets.json` and the cache live outside anything a tool can read.
+- **Approval by default.** A use with `approval: "ask"` stores the exact URL or command and sends you an approval card that names the secret, its `op://` reference and the target; the stored request runs once after you approve. `approval: "allow"` skips the card, but only for the pinned URLs or command pattern. A policy rule for `proxied_request` or `run_with_secret` can still raise a use to `ask` or deny it (command and host rules apply).
+- **No secrets in untrusted sessions.** A session that has read webhook payloads, email, web pages, browser pages or MCP output cannot use secrets at all, even with approval. Subagents cannot use them either.
+- **Output is untrusted.** A response body or the output of a networked command is treated as untrusted content, so after it the session cannot use secrets again. Set `trustOutput: true` for services you trust.
+- **Redaction.** Every value the runtime has fetched, plus its base64, URL-encoded, JSON-escaped and hex forms, is replaced with `[secret:<name>]` in every tool result, approval result and stored transcript. All secrets are fetched at startup so redaction covers files written before a restart. Redaction is a safety net: a command that transforms the value (reversing it, for example) would get around it, which is why commands are pinned to a pattern and approved.
+- **Commands.** `run_with_secret` only runs inside bubblewrap. The value is passed through the environment, never on the command line, where other processes could read it.
+- **No redirects.** Credentialed requests refuse redirects. If a request is interrupted after it starts, verify the result at the service before approving another attempt.
+- **Audit log.** Every request, refusal, use and failure is recorded with the session, target and outcome, never the value. View it in the control UI under **Secrets** or with `always-on secrets audit`.
+- **Caching.** Values are cached in memory for `SECRETS_CACHE_SECONDS` (default 300) to stay within 1Password's rate limits. Rotating a secret in 1Password takes effect after that.
+
+## Why this design
+
+1Password recommends injecting credentials for an agent rather than handing them over, and keeping them out of the model's context ([Where MCP fits](https://1password.com/blog/where-mcp-fits-and-where-it-doesnt)). A service account with the [1Password SDK](https://developer.1password.com/docs/sdks/) needs no extra server (unlike Connect), no unlocked desktop app, and no `op` CLI process holding the token.

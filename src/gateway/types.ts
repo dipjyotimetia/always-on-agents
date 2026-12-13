@@ -28,3 +28,12 @@ export type Connector = {
   /** Deliver one approved external message. Throw to retry. */
   deliver: DeliverFn;
 };
+
+/** The parts of a WebSocket the gateways use, so tests can pass a stand-in. */
+export type GatewaySocket = Pick<WebSocket, "send" | "close" | "addEventListener" | "removeEventListener">;
+
+/** Opens a GatewaySocket; the global WebSocket is the default. */
+export type GatewaySocketFactory = new (
+  url: string,
+  options?: { headers?: Record<string, string> },
+) => GatewaySocket;

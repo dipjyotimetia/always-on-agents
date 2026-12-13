@@ -16,16 +16,18 @@ export const OP_CREDENTIAL_NAME = "op_service_account_token";
  * then the environment variable.
  */
 export function takeServiceAccountToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const {
+    CREDENTIALS_DIRECTORY: dir,
+    OP_SERVICE_ACCOUNT_TOKEN_FILE: secretFile,
+    OP_SERVICE_ACCOUNT_TOKEN: envToken,
+  } = env;
   let token: string | undefined;
-  const dir = env.CREDENTIALS_DIRECTORY;
   const file = dir ? path.join(dir, OP_CREDENTIAL_NAME) : undefined;
   if (file && existsSync(file)) token = readFileSync(file, "utf8").trim();
   // Docker and Compose secrets: OP_SERVICE_ACCOUNT_TOKEN_FILE=/run/secrets/op_service_account_token
-  const secretFile = env.OP_SERVICE_ACCOUNT_TOKEN_FILE;
   if (!token && secretFile && existsSync(secretFile)) token = readFileSync(secretFile, "utf8").trim();
-  token ||= env.OP_SERVICE_ACCOUNT_TOKEN?.trim();
-  delete env.OP_SERVICE_ACCOUNT_TOKEN;
-  delete env.OP_SERVICE_ACCOUNT_TOKEN_FILE;
+  token ||= envToken?.trim();
+  for (const key of ["OP_SERVICE_ACCOUNT_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN_FILE"]) delete env[key];
   return token || undefined;
 }
 

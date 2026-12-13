@@ -1,7 +1,8 @@
-import type { Db } from "../db.js";
+import type { Db } from "../core/db.js";
 import type { CredentialStore } from "./proxy.js";
 import { proxiedFetch } from "./proxy.js";
 import {
+  type DeferredCall,
   getDeferredCall,
   markDeferredExecuted,
   markDeferredFailed,
@@ -9,14 +10,23 @@ import {
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
 import { createHash } from "node:crypto";
-import type { Config } from "../config.js";
-import type { McpManager } from "../mcp/client.js";
+import type { Config } from "../core/config.js";
+import type { McpManager } from "../tools/mcp.js";
 import { executeSystemTool, SYSTEM_TOOLS } from "../agent/dispatch.js";
 import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
 import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
-import { isSessionTainted } from "../db.js";
+import { isSessionTainted } from "../core/db.js";
 import { errorMessage } from "../util/errors.js";
+import { parseJson, recordOrEmpty } from "../util/json.js";
+
+/** Stored tool arguments; the fields proxied_request reads are named. */
+type ProxiedRequestArgs = Record<string, unknown> & {
+  credential?: unknown;
+  url?: unknown;
+  method?: unknown;
+  body?: unknown;
+};
 
 /**
  * Execute an approved deferred call using the *stored* arguments only.
@@ -38,7 +48,7 @@ export async function executeApprovedCall(opts: {
   const row = getDeferredCall(opts.db, opts.deferredId);
   if (!row || row.inbox_id !== opts.inboxId || row.session_key !== opts.sessionKey) throw new Error(`unknown deferred call: ${opts.deferredId}`);
   if (row.status === "executed" || row.status === "failed") {
-    return { ok: row.status === "executed", result: JSON.parse(row.result_json ?? "null") as unknown };
+    return { ok: row.status === "executed", result: parseJson(row.result_json ?? "null") };
   }
   if (row.status !== "approved") {
     throw new Error(`deferred call ${opts.deferredId} is ${row.status}, not approved`);
@@ -48,7 +58,7 @@ export async function executeApprovedCall(opts: {
     return { ok: false, result: { error: "expired before execution" } };
   }
 
-  const args = JSON.parse(row.arguments_json) as Record<string, unknown>;
+  const args: ProxiedRequestArgs = recordOrEmpty(parseJson(row.arguments_json));
   const idemKey = createHash("sha256")
     .update(`${row.id}:${row.tool_name}:${row.arguments_json}`)
     .digest("hex")
@@ -149,7 +159,7 @@ async function executeSecretUse(opts: {
   guard: <T>(work: () => T) => T;
   config?: Config;
   secrets: SecretBroker;
-  row: NonNullable<ReturnType<typeof getDeferredCall>>;
+  row: DeferredCall;
   args: Record<string, unknown>;
   idemKey: string;
 }): Promise<{ ok: boolean; result: unknown }> {

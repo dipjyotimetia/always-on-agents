@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 
 /** True for loopback, private, link-local, CGNAT, multicast, metadata and other non-public addresses. */
 export function isPrivateAddress(address: string): boolean {
@@ -71,9 +71,10 @@ export async function webFetch(
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
       headers: { "user-agent": "always-on-agents/0.2 (+web_fetch)", accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.5" },
     });
-    if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
+    const location = response.headers.get("location");
+    if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel();
-      url = new URL(response.headers.get("location")!, url);
+      url = new URL(location, url);
       continue;
     }
     const contentType = response.headers.get("content-type") ?? "";

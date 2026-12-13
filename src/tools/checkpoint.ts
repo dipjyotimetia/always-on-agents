@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 
 /**
  * Shadow-git checkpoints of the workspace, taken before the agent writes a file.
@@ -9,6 +9,7 @@ import type { Config } from "../config.js";
  * and the workspace's own .git is never touched.
  */
 function git(config: Config, args: string[]): { ok: boolean; out: string } {
+  const { PATH: systemPath = "/usr/bin:/bin" } = process.env;
   const result = spawnSync("git", [
     `--git-dir=${path.join(config.checkpointsDir, "store.git")}`,
     `--work-tree=${config.workspaceDir}`,
@@ -18,7 +19,7 @@ function git(config: Config, args: string[]): { ok: boolean; out: string } {
     timeout: 60_000,
     maxBuffer: 16_000_000,
     env: {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      PATH: systemPath,
       GIT_AUTHOR_NAME: "always-on-agents",
       GIT_AUTHOR_EMAIL: "checkpoints@localhost",
       GIT_COMMITTER_NAME: "always-on-agents",

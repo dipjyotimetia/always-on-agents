@@ -1,8 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { abortable } from "../abort.js";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
-import { isStopped } from "../stop.js";
+import { abortable } from "../util/abort.js";
+import { parseJson, recordOrEmpty } from "../util/json.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { isStopped } from "../core/stop.js";
 import { claimPendingOutbox, finishOutboxAttempt, reclaimStaleSending } from "./store.js";
 
 export type Delivery = {
@@ -72,12 +73,10 @@ export async function runDispatcher(opts: {
           if (isStopped(config)) stop.abort(new Error("runtime stopped"));
         }, 100);
         try {
-          const parsed: unknown = JSON.parse(row.meta);
-          const meta = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-            ? parsed as Record<string, unknown> : {};
+          const meta = recordOrEmpty(parseJson(row.meta));
           // The detailed approval remains in the authenticated operator UI.
           const deliveryMeta = { ...meta };
-          if (row.channel === "approval") delete deliveryMeta.arguments;
+          if (row.channel === "approval") Reflect.deleteProperty(deliveryMeta, "arguments");
           await abortable(deliverySignal, async () => deliver({
             id: row.id,
             inboxId: row.inbox_id,

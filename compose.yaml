@@ -1,8 +1,8 @@
-# always-on-agents with Docker Compose. See README "Run it in Docker".
+# always-on-agents with Docker Compose. See docs/setup/docker.md.
 #
 #   cp .env.example .env            # set APPROVAL_SECRET, WEBHOOK_SECRET and a model key
 #   docker compose up -d --build
-#   docker compose exec agent bun dist/cli.js status
+#   docker compose exec agent bun dist/cli.js doctor
 #
 # Optional layers:
 #   docker compose -f compose.yaml -f compose.sandbox.yaml up -d      bubblewrap sandbox for commands

@@ -1,0 +1,296 @@
+import { setTimeout as delay } from "node:timers/promises";
+import type { Server } from "node:http";
+import { loadConfig, type Config } from "./config.js";
+import { openDb, type Db } from "./db.js";
+import { ensureMemoryLayout } from "../memory/store.js";
+import { brainLabel, createBrain } from "../agent/brains/factory.js";
+import type { Brain } from "../agent/types.js";
+import { createIngressServer } from "../http/server.js";
+import { runWorker } from "../worker/worker.js";
+import { runScheduler } from "../timers/scheduler.js";
+import { createWebhookDelivery, runDispatcher, type DeliverFn } from "../outbox/dispatcher.js";
+import { createCredentialStore, type CredentialStore } from "../permissions/proxy.js";
+import { expireDeferredCalls } from "../permissions/defer.js";
+import { WakeBus } from "../worker/wake.js";
+import { createBrainResolver } from "../agent/brains/factory.js";
+import type { RunServices } from "../agent/loop.js";
+import { runSdkAgent } from "../agent/sdk-engine.js";
+import { loadAgents, type AgentDefinition } from "../agent/custom-agents.js";
+import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, type Connector } from "../gateway/index.js";
+import { loadMcpConfig, McpManager } from "../tools/mcp.js";
+import { BrowserManager } from "../tools/browser.js";
+import { DEFAULT_POLICY, loadPolicy } from "../policy/policy.js";
+import { probeBwrap, resolveSandbox } from "../tools/sandbox.js";
+import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { LiveBus } from "../ops/live.js";
+import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.js";
+import { SecretBroker } from "../secrets/broker.js";
+import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "../secrets/catalog.js";
+import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "../secrets/onepassword.js";
+import { errorMessage } from "../util/errors.js";
+
+export type Runtime = {
+  config: Config;
+  db: Db;
+  brain: Brain;
+  credentials: CredentialStore;
+  wake: WakeBus;
+  adapters: ChatAdapter[];
+  /** Third-party connectors such as email: untrusted inbound, approved sends outbound. */
+  connectors: Connector[];
+  /** Live run progress, streamed to the control UI. */
+  live: LiveBus;
+  /** tailscaled LocalAPI client, when Tailscale access is configured. */
+  tailscale: TailscaleClient | undefined;
+  /** Secrets from DATA_DIR/secrets.json, used for the agent without showing it the values. */
+  secrets: SecretBroker;
+  services(): RunServices;
+  startHttp(): Server;
+  runOnce(): Promise<void>;
+  startAll(signal?: AbortSignal): Promise<void>;
+  /** Closes the database at once; the promise settles when MCP servers and the browser have shut down. */
+  close(): Promise<void>;
+};
+
+export function createRuntime(opts: {
+  config?: Partial<Config>;
+  brain?: Brain;
+  credentials?: CredentialStore;
+  deliver?: DeliverFn;
+  adapters?: ChatAdapter[];
+  connectors?: Connector[];
+  tailscale?: TailscaleClient;
+  /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
+  resolveSecret?: SecretResolver;
+} = {}): Runtime {
+  const config = loadConfig(opts.config ?? {});
+  ensureMemoryLayout(config.memoryDir);
+  const brain = opts.brain ?? createBrain(config);
+  const db = openDb(config.dbPath);
+  const credentials = opts.credentials ?? createCredentialStore();
+  const wake = new WakeBus();
+  // Taken before anything starts a child process, so none can inherit the token.
+  const opToken = takeServiceAccountToken();
+  const resolveOp = opts.resolveSecret ?? (opToken ? createOnePasswordResolver(opToken) : undefined);
+  const secrets = new SecretBroker({
+    ...(resolveOp ? { resolveOp } : {}),
+    cacheMs: config.secretsCacheSeconds * 1000,
+  });
+  const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
+  const connectors = opts.connectors ?? createConnectors({ db, config, onEvent: () => wake.signal() });
+  const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
+  const deliver = opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors });
+  const brainFor = createBrainResolver(config, opts.brain);
+  const mcpConfig = loadMcpConfig(config.mcpConfigPath);
+  const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
+  const browser = config.browser ? new BrowserManager(config) : undefined;
+  const live = new LiveBus();
+  const usesTailscale = config.tailscaleUsers.length > 0 || Boolean(config.tailscaleHostname) ||
+    Boolean(config.tailscaleServeSocket) || config.host === "tailscale";
+  const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
+  const ingress = (serveListener = false) => createIngressServer({
+    db,
+    config,
+    onEvent: () => wake.signal(),
+    live,
+    serveListener,
+    secrets,
+    ...(tailscale ? { tailscale } : {}),
+  });
+  // Policy and agent files are re-read per batch, so edits apply without a restart.
+  // A broken edit keeps the last good copy instead of stopping every run.
+  let lastPolicy = DEFAULT_POLICY;
+  let lastAgents = new Map<string, AgentDefinition>();
+  let lastSecrets: SecretCatalog = new Map();
+  const loadSecrets = (): SecretCatalog => {
+    lastSecrets = reload("secrets.json", () => {
+      const catalog = loadSecretCatalog(config.secretsPath);
+      for (const spec of legacyEnvSpecs()) if (!catalog.has(spec.name)) catalog.set(spec.name, spec);
+      return catalog;
+    }, lastSecrets);
+    secrets.setCatalog(lastSecrets);
+    return lastSecrets;
+  };
+  const reload = <T>(label: string, load: () => T, fallback: T): T => {
+    try {
+      return load();
+    } catch (error) {
+      console.error(`[runtime] ${label} could not be loaded; keeping the previous copy:`,
+        error instanceof Error ? error.message : error);
+      return fallback;
+    }
+  };
+  const services = (): RunServices => {
+    lastPolicy = reload("policy.json", () => loadPolicy(config.policyPath), lastPolicy);
+    lastAgents = reload("agents", () => loadAgents(config.agentsDir), lastAgents);
+    loadSecrets();
+    return {
+      policy: lastPolicy,
+      agents: lastAgents,
+      brainFor,
+      ...(mcp ? { mcp } : {}),
+      ...(browser ? { browser } : {}),
+      live,
+      secrets,
+    };
+  };
+  const runner = config.engine === "claude-agent-sdk" ? runSdkAgent : undefined;
+
+  const label = brainLabel(config);
+
+  return {
+    config,
+    db,
+    brain,
+    credentials,
+    wake,
+    adapters,
+    connectors,
+    live,
+    tailscale,
+    secrets,
+    services,
+    startHttp() {
+      return ingress();
+    },
+    async runOnce() {
+      expireDeferredCalls(db);
+      await runScheduler({ db, config, once: true });
+      await runWorker({ db, config, brain, credentials, once: true, wake, services, ...(runner ? { runner } : {}) });
+      await runDispatcher({ db, config, deliver, once: true });
+    },
+    async startAll(signal) {
+      if (tailscale) await resolveTailnet(config, tailscale);
+      const server = ingress();
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        const done = () => {
+          server.off("error", reject);
+          resolve();
+        };
+        const socketPath = config.socketPath;
+        if (socketPath) {
+          if (existsSync(socketPath)) unlinkSync(socketPath);
+          server.listen(socketPath, () => {
+            chmodSync(socketPath, 0o600);
+            done();
+          });
+        } else {
+          server.listen(config.port, config.host, done);
+        }
+      });
+      const serveSocket = config.tailscaleServeSocket;
+      const serveServer = serveSocket ? ingress(true) : undefined;
+      if (serveServer && serveSocket) {
+        const socket = serveSocket;
+        await new Promise<void>((resolve, reject) => {
+          serveServer.once("error", reject);
+          if (existsSync(socket)) unlinkSync(socket);
+          serveServer.listen(socket, () => {
+            // Only root (tailscaled) may connect: not the agent, its commands or MCP servers.
+            chmodSync(socket, 0o000);
+            serveServer.off("error", reject);
+            resolve();
+          });
+        });
+      }
+      const sandbox = resolveSandbox(config);
+      console.log(JSON.stringify({
+        type: "runtime.listening",
+        ...(config.socketPath ? { socket: config.socketPath } : { host: config.host, port: config.port }),
+        engine: config.engine, brain: label.brain, model: label.model, sandbox,
+        workspace: config.workspaceDir, chat: adapters.map((adapter) => adapter.name),
+        connectors: connectors.map((connector) => connector.name),
+        mcp: mcp?.serverNames ?? [],
+        ...(tailscale ? {
+          tailscale: {
+            hostname: config.tailscaleHostname ?? null,
+            users: config.tailscaleUsers,
+            url: config.tailscaleHostname ? `https://${config.tailscaleHostname}/ui` : null,
+            serveSocket: config.tailscaleServeSocket ?? null,
+          },
+        } : {}),
+      }));
+      if (sandbox === "none") {
+        console.warn(JSON.stringify({
+          type: "runtime.warning",
+          message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
+            "Install bubblewrap to sandbox commands; under Docker see docs/setup/docker.md.",
+        }));
+      }
+
+      // Fetch every secret once so output redaction knows the values from the start.
+      if (loadSecrets().size > 0) {
+        void secrets.warm().then((errors) => {
+          console.log(JSON.stringify({
+            type: "secrets.ready", count: secrets.size, onePassword: secrets.onePassword,
+            ...(errors.length ? { unavailable: errors.map((error) => error.slice(0, 200)) } : {}),
+          }));
+        });
+      }
+
+      const shutdown = new AbortController();
+      const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
+      const jobs = [
+        runWorker({ db, config, brain, credentials, signal: serviceSignal, wake, services, ...(runner ? { runner } : {}) }),
+        ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
+        runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal() }),
+        runDispatcher({ db, config, deliver, signal: serviceSignal }),
+        sweepApprovals(db, config, serviceSignal),
+      ];
+      try {
+        await Promise.all(jobs);
+      } finally {
+        shutdown.abort();
+        const closed = [server, serveServer].filter((item): item is Server => Boolean(item))
+          .map((item) => {
+            const done = new Promise<void>((resolve) => item.close(() => resolve()));
+            item.closeAllConnections();
+            return done;
+          });
+        await Promise.allSettled([...jobs, ...closed]);
+      }
+    },
+    async close() {
+      db.close();
+      await Promise.allSettled([mcp?.close(), browser?.close()]);
+    },
+  };
+}
+
+function sandboxOffReason(config: Config): string {
+  if (config.sandbox === "none") return "SANDBOX=none";
+  const probe = probeBwrap();
+  return probe.ok ? "sandbox off" : probe.reason;
+}
+
+async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    expireDeferredCalls(db);
+    await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal })
+      .catch((error: unknown) => { if (!signal.aborted) throw error; });
+  }
+}
+
+/**
+ * Fills in HOST=tailscale (this machine's tailnet IPv4) and TAILSCALE_HOSTNAME=auto
+ * (its MagicDNS name) from tailscaled, so the Host check accepts the tailnet name.
+ */
+export async function resolveTailnet(config: Config, tailscale: TailscaleClient): Promise<void> {
+  const wantsSelf = config.host === "tailscale" || config.tailscaleHostname === "auto";
+  if (!wantsSelf) return;
+  const self = await tailscale.self().catch((error: unknown) => {
+    throw new Error(`could not reach tailscaled at ${config.tailscaleSocket}: ${errorMessage(error)}`);
+  });
+  if (!self) throw new Error("tailscaled did not report this machine; is it logged in?");
+  if (config.host === "tailscale") {
+    const ipv4 = self.ips.find((ip) => ip.includes("."));
+    if (!ipv4) throw new Error("this machine has no tailnet IPv4 address");
+    config.host = ipv4;
+    config.allowedHosts.push(ipv4, `${ipv4}:${config.port}`);
+  }
+  if (config.tailscaleHostname === "auto") {
+    if (!self.dnsName) throw new Error("tailscaled reported no MagicDNS name; enable MagicDNS or set TAILSCALE_HOSTNAME");
+    config.tailscaleHostname = self.dnsName;
+  }
+}

@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "../config.js";
+import type { Config } from "../core/config.js";
 
 export type CommandResult = {
   exitCode: number | null;
@@ -44,7 +44,7 @@ export function hasBwrap(): boolean {
 }
 
 /** Variables a sandboxed command may inherit. Everything else, including API keys, is dropped. */
-const ENV_ALLOWLIST = ["PATH", "LANG", "LC_ALL", "TZ", "TERM", "USER", "LOGNAME", "SHELL"];
+const ENV_ALLOWLIST: readonly string[] = ["PATH", "LANG", "LC_ALL", "TZ", "TERM", "USER", "LOGNAME", "SHELL"];
 
 export function scrubbedEnv(config: Config, extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {};
@@ -52,9 +52,8 @@ export function scrubbedEnv(config: Config, extra: Record<string, string> = {}):
     const value = process.env[key];
     if (value) env[key] = value;
   }
-  env.PATH ??= "/usr/local/bin:/usr/bin:/bin";
-  env.HOME = config.workspaceDir;
-  return { ...env, ...extra };
+  const { PATH = "/usr/local/bin:/usr/bin:/bin" } = env;
+  return { ...env, PATH, HOME: config.workspaceDir, ...extra };
 }
 
 /** System folders a command needs to run. Home, /run, /var and /srv are not among them. */

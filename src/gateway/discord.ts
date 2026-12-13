@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
 import type { Delivery } from "../outbox/dispatcher.js";
-import type { ChatAdapter } from "./types.js";
+import { z } from "zod";
+import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
+import { parseJson, stringField, tryParseJson } from "../util/json.js";
 
 /**
  * Discord adapter. Inbound messages arrive over the Discord Gateway websocket
@@ -30,24 +32,47 @@ const RESET_CLOSE = new Set([4007, 4009]);
 /** Approval requests whose full arguments do not fit in one message cannot be approved from Discord. */
 const APPROVAL_DETAIL_LIMIT = 1600;
 
-type DiscordUser = { id: string; username?: string; bot?: boolean };
-type MessageCreate = {
-  id: string;
-  channel_id: string;
-  guild_id?: string;
-  content: string;
-  author: DiscordUser;
-};
-type InteractionCreate = {
-  id: string;
-  token: string;
-  type: number;
-  channel_id?: string;
-  data?: { custom_id?: string };
-  member?: { user: DiscordUser };
-  user?: DiscordUser;
-  message?: { id: string; content: string };
-};
+/** The fields of Discord payloads this adapter reads; everything else is dropped. */
+const discordUserSchema = z.object({
+  id: z.string(),
+  username: z.string().nullish(),
+  bot: z.boolean().nullish(),
+});
+const messageCreateSchema = z.object({
+  id: z.string(),
+  channel_id: z.string(),
+  content: z.string().nullish(),
+  author: discordUserSchema,
+});
+const interactionCreateSchema = z.object({
+  id: z.string(),
+  token: z.string(),
+  type: z.number(),
+  data: z.object({ custom_id: z.string().nullish() }).nullish(),
+  member: z.object({ user: discordUserSchema }).nullish(),
+  user: discordUserSchema.nullish(),
+  message: z.object({ content: z.string().nullish() }).nullish(),
+});
+const gatewayPacketSchema = z.object({
+  op: z.number(),
+  d: z.unknown(),
+  s: z.number().nullish(),
+  t: z.string().nullish(),
+});
+const helloSchema = z.object({ heartbeat_interval: z.number() });
+const readySchema = z.object({ session_id: z.string(), resume_gateway_url: z.string() });
+const channelSchema = z.object({ id: z.string() });
+const gatewayBotSchema = z.object({ url: z.string() });
+
+type MessageCreate = z.infer<typeof messageCreateSchema>;
+type InteractionCreate = z.infer<typeof interactionCreateSchema>;
+
+/** Validate a REST response or dispatch payload, failing loudly when Discord sends something unexpected. */
+function expectShape<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error(`unexpected discord ${what}: ${parsed.error.message.slice(0, 200)}`);
+  return parsed.data;
+}
 
 export type DiscordOptions = {
   db: Db;
@@ -59,7 +84,7 @@ export type DiscordOptions = {
   /** Overrides for tests. */
   apiBase?: string;
   fetchImpl?: typeof fetch;
-  webSocketImpl?: typeof WebSocket;
+  webSocketImpl?: GatewaySocketFactory;
 };
 
 export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
@@ -70,7 +95,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   const allowed = new Set(opts.allowedUserIds.map(String));
   let dmChannel: string | undefined;
 
-  async function rest<T>(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  /** Call the REST API; the parsed JSON body is returned unvalidated, so callers check its shape. */
+  async function rest(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     const response = await doFetch(`${apiBase}${route}`, {
       method,
       headers: {
@@ -82,10 +108,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       redirect: "error",
       ...(signal ? { signal } : {}),
     });
-    if (response.status === 204) return undefined as T;
+    if (response.status === 204) return undefined;
     const text = await response.text();
     if (!response.ok) throw new Error(`discord ${method} ${route.replace(/\/[^/]*token[^/]*$/i, "")} returned ${response.status}: ${text.slice(0, 200)}`);
-    return (text ? JSON.parse(text) : undefined) as T;
+    return text ? parseJson(text) : undefined;
   }
 
   async function send(channelId: string, content: string, extra: Record<string, unknown> = {}, signal?: AbortSignal) {
@@ -101,7 +127,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (!dmChannel) {
       const owner = opts.allowedUserIds[0];
       if (!owner) throw new Error("no Discord user to message");
-      const channel = await rest<{ id: string }>("POST", "/users/@me/channels", { recipient_id: owner }, signal);
+      const channel = expectShape(
+        channelSchema, await rest("POST", "/users/@me/channels", { recipient_id: owner }, signal), "DM channel",
+      );
       dmChannel = channel.id;
     }
     return dmChannel;
@@ -170,14 +198,15 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       return;
     }
     const match = interaction.data?.custom_id?.match(/^(a|d):([0-9a-f-]{36})$/);
-    if (!match) {
+    const deferredId = match?.[2];
+    if (!match || deferredId === undefined) {
       await callback({ type: 6 }); // acknowledge so the client does not show an error
       return;
     }
     const decision = match[1] === "a" ? "approved" : "denied";
     let note: string;
     try {
-      submitApproval(opts.db, match[2]!, decision);
+      submitApproval(opts.db, deferredId, decision);
       opts.onEvent?.();
       note = decision === "approved" ? "Approved" : "Denied";
     } catch (error) {
@@ -194,20 +223,20 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   }
 
   async function handleDispatch(type: string, data: unknown): Promise<void> {
-    if (type === "MESSAGE_CREATE") await onMessage(data as MessageCreate);
-    else if (type === "INTERACTION_CREATE") await onInteraction(data as InteractionCreate);
+    if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageCreateSchema, data, "MESSAGE_CREATE"));
+    else if (type === "INTERACTION_CREATE") await onInteraction(expectShape(interactionCreateSchema, data, "INTERACTION_CREATE"));
   }
 
   function targetChannel(message: Delivery): string | undefined {
-    const sessionKey = typeof message.meta.sessionKey === "string" ? message.meta.sessionKey : "";
+    const sessionKey = stringField(message.meta, "sessionKey") ?? "";
     return sessionKey.match(/^chat:discord:(\d+)$/)?.[1];
   }
 
   /** One gateway connection; resolves when it closes. Resumes when it can. */
   async function connect(signal: AbortSignal, state: GatewayState): Promise<number | undefined> {
     const url = state.resumeUrl && state.sessionId ? state.resumeUrl
-      : (await rest<{ url: string }>("GET", "/gateway/bot", undefined, signal)).url;
-    const Socket = opts.webSocketImpl ?? WebSocket;
+      : expectShape(gatewayBotSchema, await rest("GET", "/gateway/bot", undefined, signal), "gateway response").url;
+    const Socket: GatewaySocketFactory = opts.webSocketImpl ?? WebSocket;
     const ws = new Socket(`${url}/?v=10&encoding=json`);
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let firstBeat: ReturnType<typeof setTimeout> | undefined;
@@ -234,11 +263,18 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       });
       ws.addEventListener("error", () => close());
       ws.addEventListener("message", (raw: MessageEvent) => {
-        const packet = JSON.parse(String(raw.data)) as { op: number; d: unknown; s: number | null; t: string | null };
+        const parsedPacket = gatewayPacketSchema.safeParse(tryParseJson(String(raw.data)));
+        if (!parsedPacket.success) return;
+        const packet = parsedPacket.data;
         if (packet.s !== null && packet.s !== undefined) state.seq = packet.s;
         switch (packet.op) {
           case 10: { // hello
-            const interval = (packet.d as { heartbeat_interval: number }).heartbeat_interval;
+            const hello = helloSchema.safeParse(packet.d);
+            if (!hello.success) {
+              close();
+              break;
+            }
+            const interval = hello.data.heartbeat_interval;
             const beat = () => {
               if (!acked) return close(); // zombie connection: reconnect
               acked = false;
@@ -279,9 +315,11 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
             break;
           case 0:
             if (packet.t === "READY") {
-              const ready = packet.d as { session_id: string; resume_gateway_url: string };
-              state.sessionId = ready.session_id;
-              state.resumeUrl = ready.resume_gateway_url;
+              const ready = readySchema.safeParse(packet.d);
+              if (ready.success) {
+                state.sessionId = ready.data.session_id;
+                state.resumeUrl = ready.data.resume_gateway_url;
+              }
             }
             void handleDispatch(packet.t ?? "", packet.d).catch((error: unknown) => {
               console.error(JSON.stringify({
@@ -333,10 +371,11 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     },
     async deliver(message, signal) {
       const channelId = targetChannel(message) ?? await defaultChannel(signal);
-      if (message.channel === "approval" && typeof message.meta.deferredId === "string") {
-        const deferred = getDeferredCall(opts.db, message.meta.deferredId);
+      const deferredId = stringField(message.meta, "deferredId");
+      if (message.channel === "approval" && deferredId !== undefined) {
+        const deferred = getDeferredCall(opts.db, deferredId);
         const header = (message.body.split("\n")[0] ?? "").slice(0, 300);
-        const args = deferred ? JSON.stringify(JSON.parse(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
+        const args = deferred ? JSON.stringify(parseJson(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
         // The operator must see everything they approve. When the arguments do not
         // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
         const fits = args.length <= APPROVAL_DETAIL_LIMIT;
@@ -345,10 +384,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         const detail = fits
           ? `\n${fence}json\n${args}\n${fence}`
           : `\n${fence}json\n${args.slice(0, 900)}\n… [truncated: ${args.length} chars, sha256 ${fingerprint}]\n${fence}\n` +
-            `Too long to approve here. Review it with \`always-on approval show ${message.meta.deferredId}\` and approve there.`;
+            `Too long to approve here. Review it with \`always-on approval show ${deferredId}\` and approve there.`;
         const buttons = [
-          ...(fits ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${message.meta.deferredId}` }] : []),
-          { type: 2, style: 4, label: "Deny", custom_id: `d:${message.meta.deferredId}` },
+          ...(fits ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${deferredId}` }] : []),
+          { type: 2, style: 4, label: "Deny", custom_id: `d:${deferredId}` },
         ];
         await send(channelId, `${header}${detail}`, { components: [{ type: 1, components: buttons }] }, signal);
         return;

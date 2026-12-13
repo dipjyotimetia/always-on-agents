@@ -1,6 +1,7 @@
-import type { Db } from "../db.js";
-import { nowIso, withTransaction } from "../db.js";
+import type { Db } from "../core/db.js";
+import { nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
+import { parseJson } from "../util/json.js";
 import { nextCronTime } from "./cron.js";
 
 export type TimerKind = "followup" | "schedule";
@@ -21,12 +22,22 @@ export type TimerRow = {
 
 export function countActiveFollowups(db: Db, inboxId: string): number {
   const row = db
-    .prepare(
+    .prepare<{ c: number }, [string]>(
       `SELECT COUNT(*) AS c FROM timers
        WHERE inbox_id = ? AND kind = 'followup' AND status = 'active'`,
     )
-    .get(inboxId) as { c: number };
-  return Number(row.c);
+    .get(inboxId);
+  return Number(row?.c ?? 0);
+}
+
+function getTimer(db: Db, id: number): TimerRow | null {
+  return db.prepare<TimerRow, [number]>(`SELECT * FROM timers WHERE id = ?`).get(id);
+}
+
+function insertedTimer(db: Db, id: number): TimerRow {
+  const timer = getTimer(db, id);
+  if (!timer) throw new Error(`timer ${id} missing after insert`);
+  return timer;
 }
 
 export function createFollowup(
@@ -59,9 +70,7 @@ export function createFollowup(
       JSON.stringify({ note: opts.note }),
     );
 
-  return db
-    .prepare(`SELECT * FROM timers WHERE id = ?`)
-    .get(Number(result.lastInsertRowid)) as TimerRow;
+  return insertedTimer(db, Number(result.lastInsertRowid));
 }
 
 export function createSchedule(
@@ -97,9 +106,7 @@ export function createSchedule(
       opts.sessionKey ?? null,
       JSON.stringify(opts.payload),
     );
-  return db
-    .prepare(`SELECT * FROM timers WHERE id = ?`)
-    .get(Number(result.lastInsertRowid)) as TimerRow;
+  return insertedTimer(db, Number(result.lastInsertRowid));
 }
 
 /**
@@ -108,22 +115,20 @@ export function createSchedule(
  */
 export function fireDueTimers(db: Db, now = new Date()): number {
   const due = db
-    .prepare(
+    .prepare<TimerRow, [string]>(
       `SELECT * FROM timers
        WHERE status = 'active' AND due_at <= ?
        ORDER BY due_at ASC
        LIMIT 100`,
     )
-    .all(now.toISOString()) as TimerRow[];
+    .all(now.toISOString());
 
   let fired = 0;
   for (const timer of due) {
     withTransaction(db, () => {
       // Re-read under lock to avoid double-fire
-      const fresh = db
-        .prepare(`SELECT * FROM timers WHERE id = ?`)
-        .get(timer.id) as TimerRow | undefined;
-      if (!fresh || fresh.status !== "active") return;
+      const fresh = getTimer(db, timer.id);
+      if (fresh?.status !== "active") return;
       if (new Date(fresh.due_at).getTime() > now.getTime()) return;
 
       const routineRow = db.query<{ name: string; instruction: string; agent: string | null }, [number]>(
@@ -144,7 +149,7 @@ export function fireDueTimers(db: Db, now = new Date()): number {
           timerId: fresh.id,
           kind: fresh.kind,
           dueAt: fresh.due_at,
-          body: JSON.parse(fresh.payload),
+          body: parseJson(fresh.payload),
         },
       });
 

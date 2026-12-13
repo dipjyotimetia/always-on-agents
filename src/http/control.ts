@@ -1,18 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Config } from "../config.js";
-import type { Db } from "../db.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
 import { submitApproval } from "../permissions/defer.js";
-import { approveSkill, rejectSkill } from "../skills/store.js";
+import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
   getPolicyView, getSecretsView, getSessionDetail, getUsage, listApprovals, listCatalog, listEvents,
   listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
-} from "../ui/api.js";
-import { getDashboardSnapshot } from "../ui/snapshot.js";
+} from "./ui/api.js";
+import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
 
@@ -62,6 +62,7 @@ export async function handleControl(
   } catch {
     throw new HttpError(400, "malformed path");
   }
+  const [section, target, action] = parts;
   const actor = operator.via === "tailscale" ? `tailscale:${operator.login}` : "operator-secret";
 
   if (method === "GET") {
@@ -125,8 +126,8 @@ export async function handleControl(
   if (method !== "POST") return false;
 
   if (route === "control/stop") {
-    const input = await body();
-    const stop = input.stop !== false && input.stop !== "false";
+    const { stop: requested } = await body();
+    const stop = requested !== false && requested !== "false";
     if (stop) writeFileSync(config.stopPath, `stopped via ui by ${actor} at ${new Date().toISOString()}\n`);
     else if (existsSync(config.stopPath)) unlinkSync(config.stopPath);
     deps.onEvent?.();
@@ -135,11 +136,11 @@ export async function handleControl(
   }
 
   if (route === "messages") {
-    const input = await body();
-    const text = typeof input.text === "string" ? input.text.trim() : "";
+    const { text: rawText, sessionKey: requestedKey } = await body();
+    const text = typeof rawText === "string" ? rawText.trim() : "";
     if (!text) throw new HttpError(400, "text required");
     if (text.length > 20_000) throw new HttpError(400, "text too long");
-    const sessionKey = typeof input.sessionKey === "string" && input.sessionKey ? input.sessionKey : `ui:${randomUUID().slice(0, 8)}`;
+    const sessionKey = typeof requestedKey === "string" && requestedKey ? requestedKey : `ui:${randomUUID().slice(0, 8)}`;
     if (!SESSION_KEY.test(sessionKey) || /^(task|ephemeral):/.test(sessionKey)) {
       throw new HttpError(400, "invalid session key");
     }
@@ -155,24 +156,23 @@ export async function handleControl(
     return true;
   }
 
-  if (parts[0] === "approvals" && parts.length === 2) {
-    const input = await body();
-    const decision = input.decision;
+  if (section === "approvals" && parts.length === 2 && target !== undefined) {
+    const { decision } = await body();
     if (decision !== "approved" && decision !== "denied") {
       throw new HttpError(400, "decision must be approved or denied");
     }
-    const result = submitApproval(db, parts[1]!, decision);
+    const result = submitApproval(db, target, decision);
     deps.onEvent?.();
     reply(200, { ok: true, status: result.deferred.status, eventId: result.eventId });
     return true;
   }
 
-  if (parts[0] === "routines" && parts.length === 3) {
-    const name = parts[1]!;
-    switch (parts[2]) {
+  if (section === "routines" && parts.length === 3 && target !== undefined) {
+    const name = target;
+    switch (action) {
       case "pause":
       case "resume":
-        reply(200, { ok: true, routine: setRoutinePaused(db, name, parts[2] === "pause") });
+        reply(200, { ok: true, routine: setRoutinePaused(db, name, action === "pause") });
         return true;
       case "run": {
         const event = testRoutine(db, name);
@@ -183,15 +183,15 @@ export async function handleControl(
     }
   }
 
-  if (parts[0] === "skills" && parts.length === 3 && (parts[2] === "approve" || parts[2] === "reject")) {
-    if (parts[2] === "approve") approveSkill(config.skillsDir, config.skillsPendingDir, parts[1]!);
-    else rejectSkill(config.skillsPendingDir, parts[1]!);
+  if (section === "skills" && parts.length === 3 && target !== undefined && (action === "approve" || action === "reject")) {
+    if (action === "approve") approveSkill(config.skillsDir, config.skillsPendingDir, target);
+    else rejectSkill(config.skillsPendingDir, target);
     reply(200, { ok: true });
     return true;
   }
 
-  if (parts[0] === "events" && parts.length === 3 && parts[2] === "retry") {
-    const id = Number.parseInt(parts[1]!, 10);
+  if (section === "events" && parts.length === 3 && target !== undefined && action === "retry") {
+    const id = Number.parseInt(target, 10);
     if (!Number.isSafeInteger(id)) throw new HttpError(400, "invalid event id");
     if (!reopenDead(db, id)) throw new HttpError(409, "only dead events can be retried");
     deps.onEvent?.();
@@ -200,8 +200,8 @@ export async function handleControl(
   }
 
   if (route === "sessions/untaint") {
-    const input = await body();
-    const sessionKey = typeof input.sessionKey === "string" ? input.sessionKey : "";
+    const { sessionKey: requestedKey } = await body();
+    const sessionKey = typeof requestedKey === "string" ? requestedKey : "";
     const changed = db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(sessionKey).changes;
     if (!changed) throw new HttpError(404, "unknown session");
     reply(200, { ok: true });
