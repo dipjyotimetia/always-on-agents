@@ -17,6 +17,7 @@ import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
 import { listSilences, silenceStats } from "./evals/silence.js";
 import { trustsServeHeaders } from "./http/auth.js";
+import { listSecretAccess } from "./secrets/broker.js";
 
 function usage(): never {
   console.log(`always-on-agents
@@ -36,6 +37,7 @@ Usage:
   always-on untaint <session-key>  Clear a session's untrusted-content mark
   always-on checkpoint list|diff|rollback [id] [file]
   always-on policy check <tool> [json-args]
+  always-on secrets list|check|audit [limit]  Secret catalog, a fetch test (no values), access log
   always-on doctor             Check sandbox, workspace and configuration
   always-on usage [days]       Tokens and estimated cost by day and agent
   always-on stop               Create STOP kill switch
@@ -196,6 +198,19 @@ async function main(): Promise<void> {
         }, null, 2));
         break;
       }
+      case "secrets": {
+        const [action, limit] = args;
+        runtime.services();
+        if (action === "list") {
+          console.log(JSON.stringify({ onePassword: runtime.secrets.onePassword, secrets: runtime.secrets.describe() }, null, 2));
+        } else if (action === "check") {
+          const errors = await runtime.secrets.warm();
+          console.log(JSON.stringify({ count: runtime.secrets.size, onePassword: runtime.secrets.onePassword, ok: errors.length === 0, errors }, null, 2));
+        } else if (action === "audit") {
+          console.log(JSON.stringify(listSecretAccess(runtime.db, Math.min(Number(limit ?? 50) || 50, 1000)), null, 2));
+        } else usage();
+        break;
+      }
       case "doctor": {
         const sandbox = resolveSandbox(runtime.config);
         let probe = "skipped";
@@ -214,6 +229,7 @@ async function main(): Promise<void> {
           readRoots: runtime.config.readRoots,
           dataDir: runtime.config.dataDir,
           webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
+          secrets: (runtime.services(), { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword }),
           chat: runtime.adapters.map((adapter) => adapter.name),
           agents: [...loadAgents(runtime.config.agentsDir).keys()],
           skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),

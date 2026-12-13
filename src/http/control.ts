@@ -9,17 +9,19 @@ import { submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../skills/store.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
-  getPolicyView, getSessionDetail, getUsage, listApprovals, listCatalog, listEvents,
+  getPolicyView, getSecretsView, getSessionDetail, getUsage, listApprovals, listCatalog, listEvents,
   listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "../ui/api.js";
 import { getDashboardSnapshot } from "../ui/snapshot.js";
 import type { Operator } from "./auth.js";
+import type { SecretBroker } from "../secrets/broker.js";
 
 export type ControlDeps = {
   db: Db;
   config: Config;
   live?: LiveBus | undefined;
   onEvent?: (() => void) | undefined;
+  secrets?: SecretBroker | undefined;
 };
 
 type Reply = (status: number, body: unknown) => void;
@@ -92,6 +94,9 @@ export async function handleControl(
         return true;
       case "policy":
         reply(200, getPolicyView(config));
+        return true;
+      case "secrets":
+        reply(200, getSecretsView(config, db, deps.secrets));
         return true;
       case "events":
         reply(200, { events: listEvents(db, url.searchParams.get("status") ?? undefined) });

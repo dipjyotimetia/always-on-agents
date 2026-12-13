@@ -47,7 +47,9 @@ const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx
  * the sandbox. Credential folders are hidden even when a read root contains them,
  * and the network is unshared unless enabled.
  */
-export function bwrapArgs(config: Config, cwd: string, env: Record<string, string>): string[] {
+export function bwrapArgs(
+  config: Config, cwd: string, env: Record<string, string> | undefined, network = config.sandboxNetwork,
+): string[] {
   const args = ["--die-with-parent", "--new-session"];
   for (const dir of SYSTEM_DIRS) args.push("--ro-bind-try", dir, dir);
   args.push(
@@ -67,12 +69,21 @@ export function bwrapArgs(config: Config, cwd: string, env: Record<string, strin
   }
   args.push("--bind", config.workspaceDir, config.workspaceDir);
   args.push("--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try");
-  if (!config.sandboxNetwork) args.push("--unshare-net");
+  if (network) {
+    // /etc/resolv.conf often links into /run, which is empty here; keep DNS working.
+    args.push("--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve");
+  } else {
+    args.push("--unshare-net");
+  }
   for (const hidden of [config.dataDir, ...config.sandboxHidePaths]) {
     hide(args, hidden);
   }
-  args.push("--clearenv");
-  for (const [key, value] of Object.entries(env)) args.push("--setenv", key, value);
+  // With no env, bwrap passes on its own environment, which the caller sets when spawning.
+  // That keeps secret values off the command line, which other processes can read.
+  if (env) {
+    args.push("--clearenv");
+    for (const [key, value] of Object.entries(env)) args.push("--setenv", key, value);
+  }
   args.push("--chdir", cwd);
   return args;
 }
@@ -102,20 +113,30 @@ export function workspaceCwd(config: Config, requested?: string): string {
 
 export async function runCommand(
   config: Config,
-  opts: { command: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal },
+  opts: {
+    command: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal;
+    /** Extra variables, such as one brokered secret. */
+    env?: Record<string, string>;
+    /** Override SANDBOX_NETWORK for this command. */
+    network?: boolean;
+    /** Refuse to run without bubblewrap. */
+    requireSandbox?: boolean;
+  },
 ): Promise<CommandResult> {
   const cwd = workspaceCwd(config, opts.cwd);
-  const env = scrubbedEnv(config);
+  const env = scrubbedEnv(config, opts.env);
   const mode = resolveSandbox(config);
+  if (opts.requireSandbox && mode !== "bwrap") throw new Error("this command needs the bubblewrap sandbox");
   const timeoutMs = Math.min(opts.timeoutMs ?? config.commandTimeoutMs, config.commandTimeoutMs);
+  const viaSpawn = Boolean(opts.env && Object.keys(opts.env).length > 0);
   const [file, argv] = mode === "bwrap"
-    ? ["bwrap", [...bwrapArgs(config, cwd, env), "/bin/sh", "-c", opts.command]] as const
+    ? ["bwrap", [...bwrapArgs(config, cwd, viaSpawn ? undefined : env, opts.network ?? config.sandboxNetwork), "/bin/sh", "-c", opts.command]] as const
     : ["/bin/sh", ["-c", opts.command]] as const;
 
   return await new Promise<CommandResult>((resolve, reject) => {
     const child = spawn(file, argv, {
       cwd,
-      env: mode === "bwrap" ? {} : env,
+      env: mode === "bwrap" && !viaSpawn ? {} : env,
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });

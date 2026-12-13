@@ -206,7 +206,7 @@ bun run start resume
 bun run start silences
 ```
 
-For credentialed requests, configure `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>`, and `AOA_METHODS_<NAME>`. The proxy enforces the exact HTTPS endpoint and allowed methods, blocks redirects, and exposes only the response status. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt. Inbox payloads are wrapped as untrusted data and screened before they reach the model.
+For credentialed requests, use the secret catalog described in [Secrets from 1Password](#secrets-from-1password). The older `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>` and `AOA_METHODS_<NAME>` variables still work: each becomes a catalog entry that asks for approval, is bound to that exact endpoint and methods, and returns only the response status. Redirects are refused. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt. Inbox payloads are wrapped as untrusted data and screened before they reach the model.
 
 ## Run it on your Linux machine
 
@@ -240,6 +240,7 @@ Point `ExecStart` in the unit at your `bun` binary if it is not `/usr/local/bin/
 | `delegate` | Run up to 10 subagents in parallel inside this run | allow |
 | `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event | allow |
 | `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
+| `list_secrets`, `proxied_request`, `run_with_secret` | Use a secret from 1Password (or the environment) in an HTTPS header or one sandboxed command's environment, without the model seeing it; see [Secrets from 1Password](#secrets-from-1password) | ask, set per secret; refused in untrusted sessions and subagents |
 
 Every call goes through the operator policy in `DATA_DIR/policy.json` (see [`examples/policy.json`](examples/policy.json)). A rule matches a tool name or glob plus an optional command regex, path glob or host glob, and returns `allow`, `ask` or `deny`. `ask` stores the exact arguments, sends you an approval request, and ends the run; once you approve, the stored arguments run exactly once. A fixed blocklist (`rm -rf /`, `mkfs`, raw disk writes, `curl | sh`, `sudo`, power control) is refused whatever the policy says. Sessions that read webhook payloads, web pages, browser pages or MCP output are marked untrusted, and their writes, commands, fetches and browser actions are raised to `ask`. The mark stays on the session, because the injected text stays in its transcript; once you have checked it, clear it with `always-on untaint <session-key>` or `!untaint` in Discord. Review any pending request with `always-on approval list`, `approval show <id>` and `approval approve|deny <id>`. Check a rule with `always-on policy check run_command '{"command":"df -h"}'`. The policy and agent files are re-read for every batch, so edits apply without a restart.
 
@@ -258,6 +259,32 @@ Set `PLAYWRIGHT_BROWSERS_PATH` to the same folder in the service's env file, or 
 - Page content is untrusted and taints the session unless the page's host matches `BROWSER_TRUSTED_HOSTS` (globs, such as `*.mycompany.com`).
 - To use sites that need a login, sign in once with a headed browser (`BROWSER_HEADLESS=false`, run as the service user with a display), or keep those sites behind `ask` rules. Cookies stay in `DATA_DIR/browser-profile`, which the agent's file tools and commands cannot read.
 - Screenshots go to `workspace/screenshots/`.
+
+### Secrets from 1Password
+
+The agent can use passwords and tokens without ever seeing them. You list each usable secret in `DATA_DIR/secrets.json`, the runtime fetches the value from 1Password when a use is approved, puts it into an HTTPS header or one command's environment, and scrubs it from everything that comes back.
+
+1. In 1Password, create a vault just for the agent (for example `Agent`) and put only what it may use in it.
+2. Create a [service account](https://developer.1password.com/docs/service-accounts/) with **read-only** access to that vault and nothing else.
+3. Give the runtime the token. With systemd, store it as a credential (`LoadCredential=op_service_account_token:/etc/always-on-agents/op-token` in the unit; the file is root-only). Otherwise set `OP_SERVICE_ACCOUNT_TOKEN` in the env file. Either way the runtime reads it once at startup and removes it from its own environment, so MCP servers, the browser and sandboxed commands never inherit it.
+4. Write `DATA_DIR/secrets.json` (see [`examples/secrets.json`](examples/secrets.json)). Each entry has an `op://vault/item/field` reference (or `env:NAME`), a description the agent sees, and where it may be used:
+   - `http`: HTTPS URLs (a URL ending in `/` covers everything below it; otherwise exact), methods, the header (default `Authorization: Bearer …`), and whether the response body comes back (`returnBody`, default off).
+   - `command`: the variable name (such as `GH_TOKEN`), a regex the whole command must match, and whether the sandbox gets network (default on).
+   - `approval`: `ask` (default) or `allow`.
+5. Run `always-on secrets check` to fetch each secret once (it prints names and errors, never values).
+
+How it is kept safe:
+
+- **The model sees names, never values or references.** `list_secrets` shows names, descriptions and allowed targets. The token, `secrets.json` and the cache live outside anything a tool can read.
+- **Approval by default.** A use with `approval: "ask"` stores the exact URL or command and sends you an approval card that names the secret, its `op://` reference and the target; the stored request runs once after you approve. `approval: "allow"` skips the card, but only for the pinned URLs or command pattern. A policy rule for `proxied_request` or `run_with_secret` can still raise a use to `ask` or deny it (command and host rules apply).
+- **No secrets in untrusted sessions.** A session that has read webhook payloads, web pages, browser pages or MCP output cannot use secrets at all, even with approval. Subagents cannot use them either.
+- **Output is untrusted.** A response body or the output of a networked command is treated as untrusted content, so after it the session cannot use secrets again. Set `trustOutput: true` for services you trust.
+- **Redaction.** Every value the runtime has fetched, plus its base64, URL-encoded, JSON-escaped and hex forms, is replaced with `[secret:<name>]` in every tool result, approval result and stored transcript. All secrets are fetched at startup so redaction covers files written before a restart. Redaction is a safety net: a command that transforms the value (reversing it, for example) would get around it, which is why commands are pinned to a pattern and approved.
+- **Commands.** `run_with_secret` only runs inside bubblewrap. The value is passed through the environment, never on the command line, where other processes could read it.
+- **Audit log.** Every request, refusal, use and failure is recorded with the session, target and outcome, never the value. View it in the control UI under **Secrets** or with `always-on secrets audit`.
+- Values are cached in memory for `SECRETS_CACHE_SECONDS` (default 300) to stay within 1Password's rate limits. Rotating a secret in 1Password takes effect after that.
+
+Secret tools are offered by the native engine only (`ENGINE=native`). Why this design: 1Password recommends injecting credentials for an agent rather than handing them over, and keeping them out of the model's context ([Where MCP fits](https://1password.com/blog/where-mcp-fits-and-where-it-doesnt)). A service account with the [1Password SDK](https://developer.1password.com/docs/sdks/) needs no extra server (unlike Connect), no unlocked desktop app, and no `op` CLI process holding the token.
 
 ### Custom agents and fan-out
 
@@ -287,7 +314,7 @@ Create a bot in the Discord Developer Portal, enable the **Message Content** int
 
 ### Security model and limits
 
-- The agent never sees `DATA_DIR`: file tools refuse it, the sandbox hides it, and approvals, policy, instructions and secrets live there.
+- The agent never sees `DATA_DIR`: file tools refuse it, the sandbox hides it, and approvals, policy, instructions and the secret catalog live there. The sandbox also hides `~/.config/op` and `~/.op`.
 - Commands see only system folders and the paths you list in `FS_READ_ROOTS`. To let a sysadmin agent read logs, add them there, for example `FS_READ_ROOTS=/var/log`. Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox; use an MCP server or a proxied request for those.
 - Allow rules for `run_command` should match the whole command and refuse shell operators, as the default rule and [`examples/policy.json`](examples/policy.json) do. A rule like `^ls` also matches `ls && curl ...`.
 - Without bubblewrap, commands are not isolated, so every `run_command` (and SDK `Bash`) requires approval. Install bubblewrap before relying on allow rules.
@@ -306,7 +333,7 @@ Create a bot in the Discord Developer Portal, enable the **Message Content** int
 | Agents and chat | [Agent files](src/agents/registry.ts), [skills](src/skills/store.ts), [Discord](src/gateway/discord.ts), [cron](src/timers/cron.ts) |
 | Durable state | [Schema](src/db.ts), [inbox](src/inbox/store.ts), [timers](src/timers/store.ts), [routines](src/timers/routines.ts), [memory](src/memory/store.ts) |
 | Control UI and Tailscale | [Page](src/ui/page.ts), [control API](src/http/control.ts), [read models](src/ui/api.ts), [live feed](src/ops/live.ts), [operator auth](src/http/auth.ts), [tailscaled client](src/tailscale/client.ts) |
-| Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [dispatcher](src/outbox/dispatcher.ts) |
+| Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [secret broker](src/secrets/broker.ts), [dispatcher](src/outbox/dispatcher.ts) |
 
 Run `bun run typecheck`, `bun run test`, and `bun run build` before contributing. [GitHub Actions](.github/workflows/ci.yml) runs the same checks on pull requests and pushes to `main`.
 

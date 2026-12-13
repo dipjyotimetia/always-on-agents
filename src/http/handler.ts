@@ -23,7 +23,11 @@ export type HandlerDeps = {
   tailscale?: TailscaleClient;
   /** True for the private socket `tailscale serve` proxies to; only there are identity headers read. */
   serveListener?: boolean;
+  /** Secret broker, for the Secrets view. */
+  secrets?: SecretBroker;
 };
+
+import type { SecretBroker } from "../secrets/broker.js";
 
 export function createIngressServer(deps: HandlerDeps): Server {
   return createServer((req, res) => {

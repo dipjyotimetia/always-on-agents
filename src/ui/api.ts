@@ -7,6 +7,8 @@ import { listSkills } from "../skills/store.js";
 import { readMemoryFile } from "../memory/store.js";
 import { getUsageReport } from "../ops/metrics.js";
 import { loadPolicy } from "../policy/policy.js";
+import { listSecretAccess, type SecretBroker } from "../secrets/broker.js";
+import { loadSecretCatalog } from "../secrets/catalog.js";
 import { listRoutines } from "../timers/routines.js";
 import type { AgentMessage } from "../agent/types.js";
 
@@ -172,6 +174,28 @@ export function getPolicyView(config: Config) {
   } catch (error) {
     return { path: config.policyPath, custom, policy: null, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+export function getSecretsView(config: Config, db: Db, broker?: SecretBroker) {
+  let error: string | null = null;
+  let catalog: Array<Record<string, unknown>> = [];
+  try {
+    catalog = [...loadSecretCatalog(config.secretsPath).values()].map((spec) => ({
+      name: spec.name, ref: spec.ref, description: spec.description, approval: spec.approval,
+      trustOutput: spec.trustOutput,
+      http: spec.http ? { urls: spec.http.urls, methods: spec.http.methods, header: spec.http.header, returnBody: spec.http.returnBody } : null,
+      command: spec.command ?? null,
+    }));
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  }
+  return {
+    path: config.secretsPath,
+    onePassword: broker?.onePassword ?? false,
+    catalog,
+    error,
+    audit: listSecretAccess(db, 100),
+  };
 }
 
 export function listEvents(db: Db, status: string | undefined, limit = 100) {

@@ -18,6 +18,7 @@ import type {
   TokenUsage,
 } from "./types.js";
 import { executeTool } from "./tools.js";
+import type { SecretBroker } from "../secrets/broker.js";
 import {
   agentToolDefs, dispatchTool, type DispatchContext,
 } from "./dispatch.js";
@@ -41,6 +42,8 @@ export type RunServices = {
   browser?: BrowserManager;
   /** Progress feed for the control UI. */
   live?: LiveBus;
+  /** Secrets the agent may use without seeing them. */
+  secrets?: SecretBroker;
 };
 
 /** Event sources written by the operator or the runtime itself. Everything else is untrusted. */
@@ -99,6 +102,7 @@ export async function runAgent(opts: {
         db, credentials, deferredId, inboxId, sessionKey, signal, guard, config,
         ...(services.mcp ? { mcp: services.mcp } : {}),
         ...(services.browser ? { browser: services.browser } : {}),
+        ...(services.secrets ? { secrets: services.secrets } : {}),
       });
       approval.result = execution.result;
       approval.ok = execution.ok;
@@ -138,7 +142,9 @@ export async function runAgent(opts: {
   };
   const skills = listSkills(config.skillsDir);
   const mcpTools = services.mcp ? await services.mcp.listTools() : [];
-  const tools = agentToolDefs(agent, mcpTools, { browser: Boolean(services.browser) })
+  const tools = agentToolDefs(agent, mcpTools, {
+    browser: Boolean(services.browser), secrets: Boolean(services.secrets?.size),
+  })
     .filter((tool) => !(task && tool.name === "notify_user"));
   const agentCatalog = [...agents.values()].map((item) => `- ${item.name}: ${item.description}`).join("\n");
   const skillCatalog = skills.map((item) => `- ${item.name}: ${item.description}`).join("\n");
@@ -201,6 +207,7 @@ export async function runAgent(opts: {
     policy: services.policy ?? DEFAULT_POLICY,
     mcp: services.mcp,
     browser: services.browser,
+    ...(services.secrets ? { secrets: services.secrets } : {}),
     agents,
     brainFor,
     depth: 0,

@@ -143,6 +143,20 @@ CREATE TABLE IF NOT EXISTS tool_idempotency (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+-- Every request to use a secret and what came of it. Values are never stored.
+CREATE TABLE IF NOT EXISTS secret_access (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  secret TEXT NOT NULL,
+  inbox_id TEXT NOT NULL,
+  session_key TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  target TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('requested','denied','used','failed')),
+  deferred_id TEXT,
+  detail TEXT
+);
+
 CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT PRIMARY KEY,
   window_start INTEGER NOT NULL,

@@ -106,7 +106,7 @@ describe("control API", () => {
       const who = await fetch(`${base}/api/whoami`);
       expect(who.status).toBe(200);
       expect(((await who.json()) as { operator: unknown }).operator).toBeNull();
-      for (const route of ["sessions", "approvals", "schedules", "catalog", "memory", "usage", "policy", "events", "outbox", "live"]) {
+      for (const route of ["sessions", "approvals", "schedules", "catalog", "memory", "usage", "policy", "secrets", "events", "outbox", "live"]) {
         expect((await fetch(`${base}/api/${route}`)).status).toBe(401);
         expect((await fetch(`${base}/api/${route}`, { headers: operator })).status).toBe(200);
       }
