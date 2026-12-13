@@ -31,7 +31,7 @@ import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "../secret
 import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "../secrets/onepassword.js";
 import { errorMessage } from "../util/errors.js";
 
-export type Runtime = {
+export interface Runtime {
   config: Config;
   db: Db;
   brain: Brain;
@@ -52,7 +52,7 @@ export type Runtime = {
   startAll(signal?: AbortSignal): Promise<void>;
   /** Closes the database at once; the promise settles when MCP servers and the browser have shut down. */
   close(): Promise<void>;
-};
+}
 
 export function createRuntime(opts: {
   config?: Partial<Config>;

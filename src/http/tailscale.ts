@@ -18,10 +18,10 @@ export type TailnetSelf = {
 };
 
 /** The parts of the tailscaled LocalAPI this runtime uses. Tests pass a fake. */
-export type TailscaleClient = {
+export interface TailscaleClient {
   whois(address: string): Promise<TailnetIdentity | undefined>;
   self(): Promise<TailnetSelf | undefined>;
-};
+}
 
 /** True for addresses tailscale hands out: 100.64.0.0/10 and fd7a:115c:a1e0::/48. */
 export function isTailnetAddress(address: string): boolean {

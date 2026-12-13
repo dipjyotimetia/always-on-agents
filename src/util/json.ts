@@ -1,3 +1,5 @@
+import type { ZodType } from "zod";
+
 /**
  * Helpers for values whose shape is only known at run time: parsed JSON,
  * provider payloads and rows read back from SQLite text columns.
@@ -56,4 +58,14 @@ export function numberField(record: JsonObject, key: string): number | undefined
 /** True when every element of the value is a string. */
 export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/**
+ * Parse an unknown payload with a zod schema. `label` is the whole phrase after
+ * "unexpected", so callers keep their source name in the error text.
+ */
+export function expectShape<T>(schema: ZodType<T>, value: unknown, label: string): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error(`unexpected ${label}: ${parsed.error.message.slice(0, 200)}`);
+  return parsed.data;
 }

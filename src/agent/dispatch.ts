@@ -29,7 +29,7 @@ import { errorMessage } from "../util/errors.js";
 import { executeMcpTool } from "../mcp/bridge.js";
 import { asRecord, numberField, stringField } from "../util/json.js";
 
-export type DispatchContext = ToolContext & {
+export interface DispatchContext extends ToolContext {
   policy: Policy;
   mcp: McpManager | undefined;
   agents: Map<string, AgentDefinition>;
@@ -51,12 +51,20 @@ export type DispatchContext = ToolContext & {
   browserKey?: string;
   /** Progress feed for the control UI; subagents report through their parent's. */
   live?: LiveRun;
-};
+}
 
 /** Tools that reach outside the runtime and run outside the database guard. */
-export const SYSTEM_TOOLS = new Set([
+const SYSTEM_TOOL_NAMES = [
   "read_file", "list_dir", "search_files", "write_file", "edit_file", "run_command", "web_fetch",
-]);
+] as const;
+
+export type SystemToolName = (typeof SYSTEM_TOOL_NAMES)[number];
+
+export const SYSTEM_TOOLS: ReadonlySet<string> = new Set(SYSTEM_TOOL_NAMES);
+
+function isSystemTool(name: string): name is SystemToolName {
+  return SYSTEM_TOOLS.has(name);
+}
 
 /** These tools defer by design, so the policy layer does not wrap them again. */
 const POLICY_EXEMPT = new Set(["request_approval", "proxied_request"]);
@@ -250,13 +258,14 @@ const workspaceLock = new RwLock();
 export async function executeSystemTool(
   config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<string> {
+  if (!isSystemTool(name)) throw new Error(`not a system tool: ${name}`);
   if (name === "web_fetch") return runSystemTool(config, name, args, signal);
   return workspaceLock.run(name === "run_command" ? "shared" : "exclusive",
     () => runSystemTool(config, name, args, signal));
 }
 
 async function runSystemTool(
-  config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal,
+  config: Config, name: SystemToolName, args: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<string> {
   const str = (key: string) => stringField(args, key) ?? "";
   switch (name) {
@@ -299,8 +308,6 @@ async function runSystemTool(
       const page = await webFetch(config, str("url"), signal);
       return JSON.stringify({ url: page.url, status: page.status, contentType: page.contentType, text: page.text });
     }
-    default:
-      throw new Error(`not a system tool: ${name}`);
   }
 }
 

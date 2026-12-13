@@ -3,14 +3,14 @@
  * Callers register named credentials; outbound helpers inject them outside the agent.
  */
 
-export type CredentialStore = {
+export interface CredentialStore {
   has(name: string): boolean;
   /** Returns a redacted label only — never the secret — for agent-visible logs. */
   label(name: string): string;
   /** Inject secret into a request builder; agent code must not call this. */
   withSecret<T>(name: string, fn: (secret: string) => T): T;
   allows(name: string, url: URL, method: string): boolean;
-};
+}
 
 export function createCredentialStore(
   initial: Record<string, string> = {},

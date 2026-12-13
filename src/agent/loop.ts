@@ -13,13 +13,14 @@ import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
-  Brain,
   AgentMessage,
+  Brain,
   RunOutcome,
   TokenUsage,
   ToolCall,
+  ToolDef,
 } from "./types.js";
-import { asRecord, isRecord, parseJson, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { asRecord, isRecord, parseJson, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../util/json.js";
 import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import {
@@ -38,7 +39,7 @@ import type { BrowserManager } from "../tools/browser.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 
 /** Shared services for runs. All optional so tests can run the bare loop. */
-export type RunServices = {
+export interface RunServices {
   policy?: Policy;
   mcp?: McpManager;
   agents?: Map<string, AgentDefinition>;
@@ -48,19 +49,19 @@ export type RunServices = {
   live?: LiveBus;
   /** Secrets the agent may use without seeing them. */
   secrets?: SecretBroker;
-};
+}
 
 /** Event sources written by the operator or the runtime itself. Everything else is untrusted. */
 const TRUSTED_SOURCES = new Set(["cli", "routine", "timer", "approval", "chat", "operator"]);
 
-export type RunResult = {
+export interface RunResult {
   outcome: RunOutcome;
   transcript: AgentMessage[];
   eventIds: number[];
   usage: TokenUsage;
-};
+}
 
-export async function runAgent(opts: {
+export interface RunAgentOptions {
   db: Db;
   config: Config;
   brain: Brain;
@@ -69,13 +70,59 @@ export async function runAgent(opts: {
   sessionKey: string;
   events: InboxEvent[];
   onCommit?: (outcome: RunOutcome) => void;
-  onUsage?: (u: TokenUsage) => void;
+  onUsage?: (usage: TokenUsage) => void;
   signal?: AbortSignal;
   guard?: <T>(work: () => T) => T;
   services?: RunServices;
   /** Reports progress while the run works; the caller ends it. */
   liveRun?: LiveRun;
-}): Promise<RunResult> {
+}
+
+interface ApprovalState {
+  deferredId: string;
+  decision: "approved" | "denied";
+  ok?: boolean;
+  result?: unknown;
+}
+
+interface PreparedRun {
+  opts: RunAgentOptions;
+  db: Db;
+  config: Config;
+  inboxId: string;
+  sessionKey: string;
+  events: InboxEvent[];
+  signal: AbortSignal;
+  guard: <T>(work: () => T) => T;
+  usage: TokenUsage;
+  approval?: ApprovalState;
+  task: InboxEvent | undefined;
+  taskPayload: JsonObject | undefined;
+  parentTaskId: unknown;
+  taskGoal: unknown;
+  taskParent: unknown;
+  agent: AgentDefinition | undefined;
+  taint: { value: boolean };
+  tools: ToolDef[];
+  cacheablePrefix: string;
+  transcript: AgentMessage[];
+  runStart: number;
+  toolCtx: DispatchContext;
+  runBrain: Brain;
+}
+
+interface TurnResult {
+  outcome: RunOutcome;
+  finalText: string | undefined;
+}
+
+export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
+  const prepared = await prepareRun(opts);
+  const { outcome, finalText } = await runTurns(prepared);
+  return commitRun(prepared, outcome, finalText);
+}
+
+async function prepareRun(opts: RunAgentOptions): Promise<PreparedRun> {
   const { db, config, brain, credentials, inboxId, sessionKey, events } = opts;
   const deadline = AbortSignal.timeout(config.maxWallMsPerRun);
   const signal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
@@ -90,7 +137,7 @@ export async function runAgent(opts: {
   const brainFor: BrainResolver = services.brainFor ?? (() => brain);
 
   const prior = loadSession(db, inboxId, sessionKey);
-  let approval: { deferredId: string; decision: "approved" | "denied"; ok?: boolean; result?: unknown } | undefined;
+  let approval: ApprovalState | undefined;
   const approvalEvent = events.find((event) => event.source === "approval");
   if (approvalEvent) {
     const payload = safeJson(approvalEvent.payload);
@@ -198,15 +245,6 @@ export async function runAgent(opts: {
     [system, ...prior.messages.filter((message) => message.role !== "system"), user],
     config, config.compactWithModel ? brainFor() : undefined, signal,
   );
-  const runStart = transcript.length - 1;
-  let finalText: string | undefined;
-
-  let silenceReason: string | undefined;
-  let notified: string | undefined;
-  let deferredId: string | undefined;
-  let deferredSummary: string | undefined;
-  let turns = 0;
-
   const toolCtx: DispatchContext = {
     db,
     config,
@@ -234,11 +272,46 @@ export async function runAgent(opts: {
     eventIds: events.map((event) => event.id),
     ...(opts.liveRun ? { live: opts.liveRun } : {}),
   };
-  const runBrain = brainFor(agent?.model);
+
+  return {
+    opts,
+    db,
+    config,
+    inboxId,
+    sessionKey,
+    events,
+    signal,
+    guard,
+    usage,
+    ...(approval ? { approval } : {}),
+    task,
+    taskPayload,
+    parentTaskId,
+    taskGoal,
+    taskParent,
+    agent,
+    taint,
+    tools,
+    cacheablePrefix,
+    transcript,
+    runStart: transcript.length - 1,
+    toolCtx,
+    runBrain: brainFor(agent?.model),
+  };
+}
+
+async function runTurns(run: PreparedRun): Promise<TurnResult> {
+  const { config, opts, signal, guard, usage, tools, cacheablePrefix, transcript, toolCtx, runBrain, taskPayload } = run;
+  let finalText: string | undefined;
+  let silenceReason: string | undefined;
+  let notified: string | undefined;
+  let deferredId: string | undefined;
+  let deferredSummary: string | undefined;
+  let turns = 0;
 
   while (turns < config.maxTurnsPerRun) {
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
-      return finish({ type: "error", error: "token budget exceeded" });
+      return { outcome: { type: "error", error: "token budget exceeded" }, finalText };
     }
     turns += 1;
 
@@ -259,7 +332,7 @@ export async function runAgent(opts: {
     opts.liveRun?.turn(turnUsage);
     if (output.content) opts.liveRun?.text(output.content);
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
-      return finish({ type: "error", error: "token budget exceeded" });
+      return { outcome: { type: "error", error: "token budget exceeded" }, finalText };
     }
 
     if (output.type === "message") {
@@ -319,66 +392,61 @@ export async function runAgent(opts: {
   }
 
   if (deferredId) {
-    return finish({
-      type: "deferred",
-      deferredId,
-      summary: deferredSummary ?? "approval required",
-    });
-  }
-  if (approval?.decision === "approved") {
-    return finish({
-      type: approval.ok ? "executed_approval" : "failed_approval",
-      deferredId: approval.deferredId, result: approval.result,
-    });
-  }
-  if (notified) {
-    return finish({ type: "notified", body: notified });
-  }
-  return finish({
-    type: "silence",
-    reason: silenceReason ?? "no message produced",
-  });
-
-  function finish(outcome: RunOutcome): RunResult {
-    const compacted = compactMessages(
-      transcript,
-      config.sessionMaxMessages,
-      config.sessionKeepRecent,
-    );
-    guard(() => {
-      saveSession(db, inboxId, sessionKey, compacted, config);
-      if (taint.value) markSessionTainted(db, inboxId, sessionKey);
-      indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, runStart)));
-      persistTranscriptFile(config, sessionKey, events, compacted, outcome);
-      logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name, config);
-      if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
-          typeof taskParent === "string") {
-        insertEvent(db, {
-          inboxId,
-          source: "task_result",
-          sourceId: String(parentTaskId ?? task.id),
-          sessionKey: taskParent,
-          payload: {
-            type: "task_result",
-            taskId: parentTaskId,
-            agent: agent?.name ?? "general",
-            goal: taskGoal,
-            outcome: outcome.type,
-            report: (finalText ?? "").slice(0, 20_000),
-            tainted: taint.value,
-          },
-          maxAttempts: config.eventMaxAttempts,
-        });
-      }
-      opts.onCommit?.(outcome);
-    });
     return {
-      outcome,
-      transcript: compacted,
-      eventIds: events.map((e) => e.id),
-      usage,
+      outcome: { type: "deferred", deferredId, summary: deferredSummary ?? "approval required" },
+      finalText,
     };
   }
+  if (run.approval?.decision === "approved") {
+    return {
+      outcome: {
+        type: run.approval.ok ? "executed_approval" : "failed_approval",
+        deferredId: run.approval.deferredId,
+        result: run.approval.result,
+      },
+      finalText,
+    };
+  }
+  if (notified) return { outcome: { type: "notified", body: notified }, finalText };
+  return { outcome: { type: "silence", reason: silenceReason ?? "no message produced" }, finalText };
+}
+
+function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | undefined): RunResult {
+  const { opts, db, config, inboxId, sessionKey, events, guard, usage, taint, transcript, agent, task, taskPayload, parentTaskId, taskGoal, taskParent } = run;
+  const compacted = compactMessages(transcript, config.sessionMaxMessages, config.sessionKeepRecent);
+  guard(() => {
+    saveSession(db, inboxId, sessionKey, compacted, config);
+    if (taint.value) markSessionTainted(db, inboxId, sessionKey);
+    indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, run.runStart)));
+    persistTranscriptFile(config, sessionKey, events, compacted, outcome);
+    logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name, config);
+    if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
+        typeof taskParent === "string") {
+      insertEvent(db, {
+        inboxId,
+        source: "task_result",
+        sourceId: String(parentTaskId ?? task.id),
+        sessionKey: taskParent,
+        payload: {
+          type: "task_result",
+          taskId: parentTaskId,
+          agent: agent?.name ?? "general",
+          goal: taskGoal,
+          outcome: outcome.type,
+          report: (finalText ?? "").slice(0, 20_000),
+          tainted: taint.value,
+        },
+        maxAttempts: config.eventMaxAttempts,
+      });
+    }
+    opts.onCommit?.(outcome);
+  });
+  return {
+    outcome,
+    transcript: compacted,
+    eventIds: events.map((event) => event.id),
+    usage,
+  };
 }
 
 function loadSession(

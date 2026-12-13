@@ -5,7 +5,7 @@ import { insertEvent } from "../inbox/store.js";
 import type { Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";
 import { errorMessage } from "../util/errors.js";
-import { asRecord, parseJson, stringField, tryParseJson } from "../util/json.js";
+import { asRecord, expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
 import type { Connector, GatewaySocketFactory } from "./types.js";
 
 /**
@@ -56,13 +56,6 @@ const listMessagesResponseSchema = z.object({
   })).nullish(),
   next_page_token: z.string().nullish(),
 });
-
-/** Validate an API response, failing the request when AgentMail sends something unexpected. */
-function expectShape<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new Error(`unexpected agentmail ${what}: ${parsed.error.message.slice(0, 200)}`);
-  return parsed.data;
-}
 
 export type AgentMailOptions = {
   db: Db;
@@ -193,14 +186,14 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       const list = expectShape(listMessagesResponseSchema, await api("GET", `${inboxPath}/messages`, {
         query: { after: cursor, ascending: "true", limit: String(PAGE_SIZE), page_token: pageToken },
         signal,
-      }), "message list");
+      }), "agentmail message list");
       for (const item of list.messages ?? []) {
         if (item.timestamp > newest) newest = item.timestamp;
         if (seen(item.message_id) || item.labels?.includes("sent")) continue;
         // Listings carry a preview only; fetch the message for its body.
         const full = expectShape(agentMailMessageSchema, await api(
           "GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal },
-        ), "message");
+        ), "agentmail message");
         if (ingest(full)) added++;
       }
       pageToken = list.next_page_token ?? undefined;

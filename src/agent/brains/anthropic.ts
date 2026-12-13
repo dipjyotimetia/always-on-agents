@@ -18,14 +18,14 @@ export type AnthropicBrainOptions = {
   client?: AnthropicMessagesClient;
 };
 
-export type AnthropicMessagesClient = {
+export interface AnthropicMessagesClient {
   messages: {
     create: (
       body: Anthropic.MessageCreateParamsNonStreaming,
       options?: { signal?: AbortSignal },
     ) => Promise<Anthropic.Message>;
   };
-};
+}
 
 /**
  * Brain backed by the official Anthropic TypeScript SDK.

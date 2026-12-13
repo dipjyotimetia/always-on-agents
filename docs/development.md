@@ -45,6 +45,8 @@ The code targets ES2024 with `strict` plus:
 - `noPropertyAccessFromIndexSignature`: read index-signature keys with brackets or destructuring, not dots;
 - `verbatimModuleSyntax`: type-only imports must use `import type`;
 - `erasableSyntaxOnly`: the code runs unchanged under Bun's type stripping, so no enums, namespaces or constructor parameter properties;
+
+Object contracts that code or tests implement, and context or config objects that extend another contract, are `interface`s (`Brain`, `ChatAdapter`, `Connector`, `Config` and its slices). Unions, function signatures, constructors and plain data records stay `type` aliases. `Config` stays a flat object: slices such as `HttpConfig` and `ModelConfig` are extended, not nested, so call sites keep reading `config.port`.
 - `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, `noImplicitOverride` and `noFallthroughCasesInSwitch`.
 
 Imports use `.js` extensions (`NodeNext` resolution).
@@ -84,15 +86,15 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 
 ## Add a model provider
 
-1. Implement the `Brain` type from [`src/agent/types.ts`](../src/agent/types.ts) (`complete(input): Promise<BrainOutput>`) in `src/agent/brains/<provider>.ts`, using the provider's official SDK. [`anthropic.ts`](../src/agent/brains/anthropic.ts) is a good reference.
+1. Implement the `Brain` interface from [`src/agent/types.ts`](../src/agent/types.ts) (`complete(input): Promise<BrainOutput>`) in `src/agent/brains/<provider>.ts`, using the provider's official SDK. [`anthropic.ts`](../src/agent/brains/anthropic.ts) is a good reference.
 2. Add the kind to `BrainKind` and wire it into `resolveBrainKind`, `brainLabel`, `createBrainOfKind` and `providerForModel` in [`factory.ts`](../src/agent/brains/factory.ts).
 3. Add its key, model and base URL to `Config` and `loadConfig` in [`src/core/config.ts`](../src/core/config.ts), and to the `BRAINS` and `RESOLVED_BRAINS` lists.
 4. Document the variables in [Configuration](configuration.md) and `.env.example`, and add mapping tests to `tests/brains.test.ts`.
 
 ## Add a chat adapter or connector
 
-- A **chat adapter** talks to you: inbound messages become trusted `chat` events, and it delivers notifications and approval requests. Implement `ChatAdapter` from [`src/gateway/types.ts`](../src/gateway/types.ts).
-- A **connector** talks to third parties: what it receives becomes untrusted, tainted events, and it delivers only approved `send_external` messages (it decides which with `accepts`). Implement `Connector`.
+- A **chat adapter** talks to you: inbound messages become trusted `chat` events, and it delivers notifications and approval requests. Implement the `ChatAdapter` interface from [`src/gateway/types.ts`](../src/gateway/types.ts).
+- A **connector** talks to third parties: what it receives becomes untrusted, tainted events, and it delivers only approved `send_external` messages (it decides which with `accepts`). Implement the `Connector` interface.
 
 Register it in `createChatAdapters` or `createConnectors` in [`src/gateway/index.ts`](../src/gateway/index.ts), gated on its configuration, and add that configuration to `src/core/config.ts`. Use outbound connections where you can, so no public endpoint is needed. [`discord.ts`](../src/gateway/discord.ts) and [`agentmail.ts`](../src/gateway/agentmail.ts) are the references, and both accept a fake socket for tests.
 

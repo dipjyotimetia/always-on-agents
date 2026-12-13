@@ -6,20 +6,20 @@ import type { Delivery, DeliverFn } from "../outbox/dispatcher.js";
  * approval requests) are delivered back to the operator. Add a platform by
  * implementing this interface and registering it in gateway/index.ts.
  */
-export type ChatAdapter = {
+export interface ChatAdapter {
   readonly name: string;
   /** Receive messages until the signal aborts. */
   start(signal: AbortSignal): Promise<void>;
   /** Deliver one outbox message. Throw to retry. */
   deliver: DeliverFn;
-};
+}
 
 /**
  * A connector talks to third parties rather than the operator, such as an email
  * inbox. What it receives is untrusted and becomes tainted inbox events; it sends
  * only approved external messages (send_external), never notifications or approvals.
  */
-export type Connector = {
+export interface Connector {
   readonly name: string;
   /** Receive until the signal aborts. */
   start(signal: AbortSignal): Promise<void>;
@@ -27,7 +27,7 @@ export type Connector = {
   accepts(message: Delivery): boolean;
   /** Deliver one approved external message. Throw to retry. */
   deliver: DeliverFn;
-};
+}
 
 /** The parts of a WebSocket the gateways use, so tests can pass a stand-in. */
 export type GatewaySocket = Pick<WebSocket, "send" | "close" | "addEventListener" | "removeEventListener">;
