@@ -12,15 +12,20 @@ export const OP_CREDENTIAL_NAME = "op_service_account_token";
  * Read the 1Password service account token once, at startup, and drop it from the
  * process environment so child processes (MCP servers, the browser, sandboxed
  * commands) and ${VAR} expansion in mcp.json can never receive it.
- * A systemd credential (LoadCredential=) is preferred over the env file.
+ * A systemd credential (LoadCredential=) is preferred, then a Docker secret file,
+ * then the environment variable.
  */
 export function takeServiceAccountToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
   let token: string | undefined;
   const dir = env.CREDENTIALS_DIRECTORY;
   const file = dir ? path.join(dir, OP_CREDENTIAL_NAME) : undefined;
   if (file && existsSync(file)) token = readFileSync(file, "utf8").trim();
+  // Docker and Compose secrets: OP_SERVICE_ACCOUNT_TOKEN_FILE=/run/secrets/op_service_account_token
+  const secretFile = env.OP_SERVICE_ACCOUNT_TOKEN_FILE;
+  if (!token && secretFile && existsSync(secretFile)) token = readFileSync(secretFile, "utf8").trim();
   token ||= env.OP_SERVICE_ACCOUNT_TOKEN?.trim();
   delete env.OP_SERVICE_ACCOUNT_TOKEN;
+  delete env.OP_SERVICE_ACCOUNT_TOKEN_FILE;
   return token || undefined;
 }
 

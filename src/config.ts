@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "./agent/factory.js";
@@ -9,6 +9,16 @@ function envInt(name: string, fallback: number): number {
   if (!raw) return fallback;
   const n = Number.parseInt(raw, 10);
   return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * A secret from NAME, or from the file named by NAME_FILE (Docker and Compose
+ * secrets mount files under /run/secrets). The file wins when both are set.
+ */
+export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const file = env[`${name}_FILE`];
+  if (file) return readFileSync(file, "utf8").trim() || undefined;
+  return env[name] || undefined;
 }
 
 function envBrain(): BrainKind {
@@ -173,6 +183,17 @@ export type Config = {
   discordAllowedUserIds: string[];
   /** Channel for notifications; defaults to a DM with the first allowed user. */
   discordChannelId: string | undefined;
+  /** AgentMail API key; with agentmailInboxId it turns the email connector on. */
+  agentmailApiKey: string | undefined;
+  /** The AgentMail inbox the agent reads and sends from, e.g. agent@agentmail.to. */
+  agentmailInboxId: string | undefined;
+  agentmailBaseUrl: string;
+  /** Realtime websocket for new mail; empty polls only. */
+  agentmailWebsocketUrl: string | undefined;
+  /** How often the inbox is checked for mail the websocket missed. */
+  agentmailPollSeconds: number;
+  /** Senders (user@example.com or @example.com) whose mail becomes events. Empty accepts all. */
+  agentmailAllowedSenders: string[];
   costPerMTokIn: number;
   costPerMTokOut: number;
   /** Turn the browser_* tools on. */
@@ -203,23 +224,23 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     stopPath: path.join(dataDir, "STOP"),
     host: overrides.host ?? process.env.HOST ?? "127.0.0.1",
     port: overrides.port ?? envInt("PORT", 8787),
-    webhookSecret: overrides.webhookSecret ?? process.env.WEBHOOK_SECRET ?? "",
+    webhookSecret: overrides.webhookSecret ?? envSecret("WEBHOOK_SECRET") ?? "",
     requireWebhookSecret:
       overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
     approvalSecret:
-      overrides.approvalSecret ?? process.env.APPROVAL_SECRET ?? randomBytes(32).toString("hex"),
+      overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
     deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? process.env.DELIVERY_WEBHOOK_URL,
     deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
     agentName: overrides.agentName ?? process.env.AGENT_NAME ?? "Personal agent",
     brain: overrides.brain ?? envBrain(),
-    anthropicApiKey: overrides.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY,
+    anthropicApiKey: overrides.anthropicApiKey ?? envSecret("ANTHROPIC_API_KEY"),
     anthropicModel:
       overrides.anthropicModel ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
     anthropicBaseUrl:
       overrides.anthropicBaseUrl ??
       process.env.ANTHROPIC_BASE_URL ??
       "https://api.anthropic.com",
-    openaiApiKey: overrides.openaiApiKey ?? process.env.OPENAI_API_KEY,
+    openaiApiKey: overrides.openaiApiKey ?? envSecret("OPENAI_API_KEY"),
     openaiModel: overrides.openaiModel ?? process.env.OPENAI_MODEL ?? "gpt-5.5",
     openaiBaseUrl:
       overrides.openaiBaseUrl ??
@@ -227,7 +248,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       "https://api.openai.com/v1",
     geminiApiKey:
       overrides.geminiApiKey ??
-      process.env.GEMINI_API_KEY ??
+      envSecret("GEMINI_API_KEY") ??
       process.env.GOOGLE_API_KEY,
     geminiModel:
       overrides.geminiModel ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
@@ -292,9 +313,18 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     subagentMaxDepth: overrides.subagentMaxDepth ?? envInt("SUBAGENT_MAX_DEPTH", 1),
     maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envNumber("MAX_BUDGET_USD_PER_RUN", 2),
     compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
-    discordBotToken: overrides.discordBotToken ?? process.env.DISCORD_BOT_TOKEN,
+    discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
     discordAllowedUserIds: overrides.discordAllowedUserIds ?? envList("DISCORD_ALLOWED_USER_IDS"),
     discordChannelId: overrides.discordChannelId ?? process.env.DISCORD_CHANNEL_ID,
+    agentmailApiKey: overrides.agentmailApiKey ?? envSecret("AGENTMAIL_API_KEY"),
+    agentmailInboxId: overrides.agentmailInboxId ?? (process.env.AGENTMAIL_INBOX_ID || undefined),
+    agentmailBaseUrl: overrides.agentmailBaseUrl ?? process.env.AGENTMAIL_BASE_URL ?? "https://api.agentmail.to",
+    agentmailWebsocketUrl: "agentmailWebsocketUrl" in overrides ? overrides.agentmailWebsocketUrl
+      : process.env.AGENTMAIL_WEBSOCKET_URL === undefined ? "wss://ws.agentmail.to"
+      : process.env.AGENTMAIL_WEBSOCKET_URL || undefined,
+    agentmailPollSeconds: overrides.agentmailPollSeconds ?? envInt("AGENTMAIL_POLL_SECONDS", 60),
+    agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envList("AGENTMAIL_ALLOWED_SENDERS", [], /,/))
+      .map((sender) => sender.toLowerCase()),
     costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
     costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
     browser: overrides.browser ?? envBool("BROWSER", true),
@@ -313,6 +343,12 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       throw new Error(`FS_READ_ROOTS entry ${root} would expose DATA_DIR to the agent`);
     }
   }
+  if (Boolean(config.agentmailApiKey) !== Boolean(config.agentmailInboxId)) {
+    throw new Error("Set both AGENTMAIL_API_KEY and AGENTMAIL_INBOX_ID to use email, or neither");
+  }
+  if (!Number.isSafeInteger(config.agentmailPollSeconds) || config.agentmailPollSeconds < 10) {
+    throw new Error("AGENTMAIL_POLL_SECONDS must be at least 10");
+  }
   if (config.discordBotToken && config.discordAllowedUserIds.length === 0) {
     throw new Error("DISCORD_ALLOWED_USER_IDS is required when DISCORD_BOT_TOKEN is set");
   }
@@ -323,7 +359,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   }
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (!["127.0.0.1", "::1", "localhost"].includes(config.host) &&
-      ((!overrides.approvalSecret && !process.env.APPROVAL_SECRET) ||
+      ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
        config.approvalSecret.length < 24 || !config.webhookSecret)) {
     throw new Error("Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET");
   }

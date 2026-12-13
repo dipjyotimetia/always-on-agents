@@ -7,6 +7,7 @@ import {
   markDeferredFailed,
 } from "./defer.js";
 import { enqueueOutbox } from "../outbox/store.js";
+import { formatExternal, parseExternalArgs } from "../outbox/external.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../config.js";
 import type { McpManager } from "../mcp/client.js";
@@ -66,17 +67,17 @@ export async function executeApprovedCall(opts: {
     let result: unknown;
     switch (row.tool_name) {
       case "send_external": {
-        const to = String(args.to ?? "");
-        const subject = String(args.subject ?? "");
-        const body = String(args.body ?? args.text ?? subject);
-        // Deliver via outbox — credentials injected only if channel needs them later
-        result = { queued: true, to, subject };
+        const message = parseExternalArgs(args);
+        if (typeof message === "string") throw new Error(message);
+        const to = message.to.join(", ");
+        // The outbox routes it: an email connector, the delivery webhook, or the chat.
+        result = { queued: true, to, subject: message.subject };
         opts.guard(() => {
           enqueueOutbox(opts.db, {
             inboxId: row.inbox_id,
             channel: "external",
-            body: `To: ${to}\nSubject: ${subject}\n\n${body}`,
-            meta: { deferredId: row.id, to, subject },
+            body: formatExternal(message),
+            meta: { deferredId: row.id, to, subject: message.subject, external: message },
             idempotencyKey: `exec:${idemKey}`,
           });
           markDeferredExecuted(opts.db, row.id, result);
