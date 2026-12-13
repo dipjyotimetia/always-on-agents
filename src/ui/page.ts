@@ -99,7 +99,9 @@ export function renderDashboardPage(): string {
   button.primary:hover { background: #edffbb; }
   button.danger { color: var(--danger); }
   button:disabled { opacity: .5; cursor: not-allowed; }
-  input, textarea { background: var(--inset); color: var(--ink); border: 1px solid #384141; border-radius: 7px; width: 100%; min-width: 0; padding: 9px 10px; font: 12px/1.5 var(--mono); }
+  input, textarea, select { background: var(--inset); color: var(--ink); border: 1px solid #384141; border-radius: 7px; width: 100%; min-width: 0; padding: 9px 10px; font: 12px/1.5 var(--mono); }
+  input[type="checkbox"] { width: auto; min-height: 0; padding: 0; accent-color: var(--accent); }
+  select { font-family: var(--sans); }
   input::placeholder { color: #969e9c; }
   textarea { min-height: 137px; resize: vertical; }
   .secret-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
@@ -108,6 +110,16 @@ export function renderDashboardPage(): string {
   .panel-body .empty { padding: 12px; border: 1px dashed var(--line); border-radius: 7px; }
   .flash { position: fixed; z-index: 2; right: 20px; bottom: 20px; max-width: min(420px, calc(100vw - 40px)); padding: 11px 14px; border: 1px solid #46604c; border-radius: 9px; background: #222d25; color: var(--ink); box-shadow: 0 12px 28px #0006; overflow-wrap: anywhere; }
   .flash.error { border-color: #894947; background: #3a2727; }
+  .fields { display: grid; gap: 8px; }
+  .mcp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; }
+  .span-2 { grid-column: 1 / -1; }
+  .field { display: grid; gap: 4px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+  .check { display: flex; align-items: center; gap: 6px; color: var(--soft); font-size: 12px; }
+  .group-label { margin: 8px 0 4px; color: var(--soft); font-size: 12px; font-weight: 620; }
+  .mcp-card { padding: 12px; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; }
+  .mcp-list { display: grid; gap: 9px; padding: 0 17px 16px; }
+  .danger-text { color: var(--danger); font-size: 12px; }
   @media (max-width: 1100px) {
     .shell { grid-template-columns: 174px minmax(0, 1fr); }
     .workspace { padding-inline: 24px; }
@@ -128,6 +140,7 @@ export function renderDashboardPage(): string {
     .stack { display: contents; }
     #operator-panel { order: -2; }
     #approval-panel { order: -1; }
+    .mcp-grid { grid-template-columns: 1fr; }
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .stat { padding: 12px; }
     .topbar { min-height: 56px; }
@@ -148,6 +161,7 @@ export function renderDashboardPage(): string {
         <a href="#run-panel"><span class="nav-icon" aria-hidden="true">↯</span>Runs</a>
         <a href="#delivery-panel"><span class="nav-icon" aria-hidden="true">↗</span>Outbox</a>
         <a href="#timer-panel"><span class="nav-icon" aria-hidden="true">◷</span>Timers</a>
+        <a href="#mcp-panel"><span class="nav-icon" aria-hidden="true">⧉</span>MCP</a>
       </nav>
     </div>
   </aside>
@@ -191,6 +205,78 @@ export function renderDashboardPage(): string {
           <div class="panel-head"><h2 id="run-title">Recent runs</h2></div>
           <div id="runs"><p class="empty">Unlock to view run history.</p></div>
         </section>
+        <section class="panel" id="mcp-panel" aria-labelledby="mcp-title">
+          <div class="panel-head"><h2 id="mcp-title">MCP servers</h2><span id="mcpCount" class="count" hidden></span></div>
+          <p class="panel-note" style="padding: 0 17px">Protocol 2026-07-28 over Streamable HTTP. Auth and client capabilities are sent on every request. Secrets stay in the runtime database and are not returned to this page.</p>
+          <div id="mcpServers"><p class="empty">Unlock to configure MCP servers.</p></div>
+          <div id="mcpElicitations"></div>
+          <form id="mcpForm" class="panel-body fields" hidden>
+            <input id="mcpId" type="hidden">
+            <div class="mcp-grid">
+              <div class="field"><label class="panel-note" for="mcpName">Name</label><input id="mcpName" maxlength="32" pattern="[A-Za-z][A-Za-z0-9\\-]{0,31}" placeholder="weather" required></div>
+              <div class="field"><label class="panel-note" for="mcpUrl">Endpoint URL</label><input id="mcpUrl" type="url" placeholder="https://mcp.example.com/mcp" required></div>
+            </div>
+            <label class="check"><input id="mcpEnabled" type="checkbox" checked> Enabled</label>
+            <div class="mcp-grid">
+              <div class="field"><label class="panel-note" for="mcpAuth">Authentication</label>
+                <select id="mcpAuth">
+                  <option value="none">None</option>
+                  <option value="bearer">Bearer token</option>
+                  <option value="oauth">OAuth 2.1 authorization code + PKCE</option>
+                  <option value="client_credentials">OAuth client credentials</option>
+                  <option value="private_key_jwt">OAuth private key JWT</option>
+                </select>
+              </div>
+              <div class="field"><label class="panel-note" for="mcpApproval">Tool approval</label>
+                <select id="mcpApproval">
+                  <option value="writes">Approve calls that are not read-only</option>
+                  <option value="always">Approve every call</option>
+                  <option value="never">Run calls without approval</option>
+                </select>
+              </div>
+            </div>
+            <div class="mcp-grid">
+              <div class="field" data-auth="oauth client_credentials private_key_jwt"><label class="panel-note" for="mcpClientId">Client ID</label><input id="mcpClientId" autocomplete="off"></div>
+              <div class="field" data-auth="oauth client_credentials private_key_jwt"><label class="panel-note" for="mcpIssuer">Issuer</label><input id="mcpIssuer" placeholder="Required for machine credentials" autocomplete="off"></div>
+              <div class="field" data-auth="oauth client_credentials private_key_jwt"><label class="panel-note" for="mcpScopes">Scopes</label><input id="mcpScopes" placeholder="files:read" autocomplete="off"></div>
+              <div class="field" data-auth="private_key_jwt"><label class="panel-note" for="mcpAlgorithm">JWT algorithm</label>
+                <select id="mcpAlgorithm"><option>RS256</option><option>PS256</option><option>ES256</option></select>
+              </div>
+            </div>
+            <div class="field" data-auth="bearer"><label class="panel-note" for="mcpToken">Bearer token</label><input id="mcpToken" type="password" autocomplete="off" placeholder="Access token"></div>
+            <div class="field" data-auth="oauth client_credentials"><label class="panel-note" for="mcpClientSecret">Client secret</label><input id="mcpClientSecret" type="password" autocomplete="off" placeholder="Leave blank to keep the saved secret"></div>
+            <div class="field" data-auth="private_key_jwt"><label class="panel-note" for="mcpPrivateKey">Private key PEM</label><textarea id="mcpPrivateKey" spellcheck="false" placeholder="Leave blank to keep the saved key"></textarea></div>
+            <p class="group-label">Use from the server</p>
+            <div class="checks">
+              <label class="check"><input id="mcpFeatTools" type="checkbox" checked> Tools</label>
+              <label class="check"><input id="mcpFeatResources" type="checkbox"> Resources</label>
+              <label class="check"><input id="mcpFeatPrompts" type="checkbox"> Prompts</label>
+            </div>
+            <p class="group-label">Advertise to the server</p>
+            <div class="checks">
+              <label class="check"><input id="mcpCapForm" type="checkbox" checked> Elicitation forms</label>
+              <label class="check"><input id="mcpCapUrl" type="checkbox"> Elicitation URLs</label>
+              <label class="check"><input id="mcpCapRoots" type="checkbox"> Roots</label>
+              <label class="check"><input id="mcpCapSampling" type="checkbox"> Sampling</label>
+              <label class="check"><input id="mcpCapSamplingTools" type="checkbox"> Sampling tools</label>
+            </div>
+            <div class="mcp-grid">
+              <div class="field"><label class="panel-note" for="mcpLogLevel">Log level</label>
+                <select id="mcpLogLevel">
+                  <option value="">Off</option>
+                  <option>debug</option><option>info</option><option>notice</option><option>warning</option>
+                  <option>error</option><option>critical</option><option>alert</option><option>emergency</option>
+                </select>
+              </div>
+              <div class="field"><label class="panel-note" for="mcpRoots">Roots</label><textarea id="mcpRoots" placeholder="file:///projects/app  App"></textarea></div>
+            </div>
+            <p class="panel-note" id="mcpOauthHint">OAuth redirect URI: this origin + /mcp/oauth/callback. Client credentials and private-key JWT pin the issuer and advertise the oauth-client-credentials extension. Roots, sampling, and logging are deprecated in this protocol revision.</p>
+            <div class="row form-actions">
+              <button id="mcpSave" class="primary" type="submit">Save server</button>
+              <button id="mcpReset" type="button">Clear form</button>
+            </div>
+          </form>
+        </section>
       </div>
       <div class="stack">
         <section class="panel" id="operator-panel" aria-labelledby="operator-title">
@@ -233,7 +319,7 @@ export function renderDashboardPage(): string {
 <script>
 const byId = id => document.getElementById(id);
 const secretInput = byId('secret');
-const panels = ['approvals', 'events', 'runs', 'outbox', 'timers'];
+const panels = ['approvals', 'events', 'runs', 'outbox', 'timers', 'mcpServers', 'mcpElicitations'];
 const initialPanels = new Map(panels.map(id => [id, byId(id).innerHTML]));
 const renderedPanels = new Map();
 const metricIds = ['pendingEvents', 'pendingApprovals', 'outboxPending', 'runsToday', 'eventDetail', 'outboxDetail', 'runDetail'];
@@ -244,6 +330,8 @@ let flashTimeout;
 let runtimeStopped = false;
 let controlPending = false;
 let approvalSignature;
+let mcpServersState = [];
+let mcpElicitationSignature;
 
 function flash(message, ok = true) {
   const notice = byId('flash');
@@ -264,7 +352,7 @@ function escapeHtml(value) {
 
 function pill(value) {
   const status = String(value || '');
-  const tone = ['done', 'sent', 'executed_approval', 'active', 'notified'].includes(status) ? 'ok'
+  const tone = ['done', 'sent', 'executed_approval', 'active', 'notified', 'enabled'].includes(status) ? 'ok'
     : ['pending', 'running', 'sending', 'deferred', 'approved'].includes(status) ? 'warn'
     : ['failed', 'failed_approval', 'dead', 'denied', 'expired', 'error'].includes(status) ? 'danger' : '';
   return '<span class="pill ' + tone + '">' + escapeHtml(status.replaceAll('_', ' ')) + '</span>';
@@ -310,6 +398,7 @@ function setAccess(unlocked) {
   byId('stopBtn').disabled = !unlocked || controlPending;
   byId('resumeBtn').hidden = !unlocked || !runtimeStopped;
   byId('resumeBtn').disabled = controlPending;
+  byId('mcpForm').hidden = !unlocked;
 }
 
 function lock() {
@@ -326,6 +415,10 @@ function lock() {
   byId('approvalStat').classList.remove('attention');
   for (const [id, value] of initialPanels) updatePanel(id, value);
   for (const [id, value] of initialMetrics) byId(id).textContent = value;
+  mcpServersState = [];
+  mcpElicitationSignature = undefined;
+  resetMcpForm();
+  byId('mcpCount').hidden = true;
 }
 
 function renderApprovals(requests) {
@@ -393,6 +486,7 @@ function render(data) {
     (data.timers || []).map(item => [
       pill(item.kind), dateCell(item.due_at), '<span class="mono">' + escapeHtml(item.session_key) + '</span>',
     ]), 'No timers scheduled.');
+  renderMcp(data.mcp || {});
 }
 
 async function load({ notify = false } = {}) {
@@ -508,6 +602,255 @@ byId('ingestForm').onsubmit = event => {
     await load();
   });
 };
+
+function syncMcpAuth() {
+  const auth = byId('mcpAuth').value;
+  for (const field of document.querySelectorAll('[data-auth]')) {
+    field.hidden = !field.dataset.auth.split(' ').includes(auth);
+  }
+}
+
+function resetMcpForm() {
+  byId('mcpForm').reset();
+  byId('mcpId').value = '';
+  byId('mcpEnabled').checked = true;
+  byId('mcpFeatTools').checked = true;
+  byId('mcpCapForm').checked = true;
+  byId('mcpApproval').value = 'writes';
+  byId('mcpAuth').value = 'none';
+  syncMcpAuth();
+}
+
+function rootsFromText(value) {
+  return value.split('\\n').map(line => line.trim()).filter(Boolean).map(line => {
+    const parts = line.split(/\\s+/);
+    const uri = parts.shift();
+    const name = parts.join(' ');
+    return name ? { uri, name } : { uri };
+  });
+}
+
+function fillMcpForm(server) {
+  byId('mcpId').value = server.id;
+  byId('mcpName').value = server.name;
+  byId('mcpUrl').value = server.url;
+  byId('mcpEnabled').checked = server.enabled;
+  byId('mcpAuth').value = server.authType;
+  byId('mcpClientId').value = server.clientId || '';
+  byId('mcpIssuer').value = server.issuer || '';
+  byId('mcpScopes').value = server.scopes || '';
+  byId('mcpAlgorithm').value = server.algorithm || 'RS256';
+  byId('mcpApproval').value = server.approval || 'writes';
+  byId('mcpLogLevel').value = server.logLevel || '';
+  byId('mcpFeatTools').checked = !!server.features.tools;
+  byId('mcpFeatResources').checked = !!server.features.resources;
+  byId('mcpFeatPrompts').checked = !!server.features.prompts;
+  byId('mcpCapForm').checked = !!server.capabilities.elicitationForm;
+  byId('mcpCapUrl').checked = !!server.capabilities.elicitationUrl;
+  byId('mcpCapRoots').checked = !!server.capabilities.roots;
+  byId('mcpCapSampling').checked = !!server.capabilities.sampling;
+  byId('mcpCapSamplingTools').checked = !!server.capabilities.samplingTools;
+  byId('mcpRoots').value = (server.roots || []).map(root => root.name ? root.uri + ' ' + root.name : root.uri).join('\\n');
+  byId('mcpToken').value = '';
+  byId('mcpClientSecret').value = '';
+  byId('mcpPrivateKey').value = '';
+  syncMcpAuth();
+  byId('mcpForm').scrollIntoView({ block: 'nearest' });
+}
+
+function renderMcp(mcp) {
+  mcpServersState = mcp.servers || [];
+  const count = byId('mcpCount');
+  count.textContent = mcpServersState.length;
+  count.hidden = mcpServersState.length === 0;
+  const markup = mcpServersState.length ? '<div class="mcp-list">' + mcpServersState.map(server => {
+    const discovered = server.discovered;
+    const caps = discovered && discovered.capabilities ? discovered.capabilities.join(', ') : '';
+    const serverInfo = discovered && discovered.server && discovered.server.name
+      ? discovered.server.name + (discovered.server.version ? ' ' + discovered.server.version : '') : '';
+    return '<article class="mcp-card"><div class="approval-top"><div><div class="approval-name">' +
+      escapeHtml(server.name) + '</div><div class="approval-meta mono">' + escapeHtml(server.url) +
+      '</div></div><div class="row">' + pill(server.enabled ? 'enabled' : 'disabled') + pill(server.authType) +
+      (server.hasToken ? pill('token') : '') + '</div></div>' +
+      (serverInfo || caps ? '<p class="panel-note">' + escapeHtml(serverInfo + (caps ? ' · ' + caps : '')) + '</p>' : '') +
+      (server.lastError ? '<p class="danger-text">' + escapeHtml(server.lastError) + '</p>' : '') +
+      '<div class="row"><button type="button" data-mcp-edit="' + escapeHtml(server.id) + '">Edit</button>' +
+      '<button type="button" data-mcp-test="' + escapeHtml(server.id) + '">Test</button>' +
+      (server.authType === 'oauth' ? '<button type="button" class="primary" data-mcp-connect="' + escapeHtml(server.id) + '">Connect</button>' : '') +
+      '<button type="button" class="danger" data-mcp-delete="' + escapeHtml(server.id) + '">Delete</button></div></article>';
+  }).join('') + '</div>' : '<p class="empty">No MCP servers configured.</p>';
+  updatePanel('mcpServers', markup);
+  renderElicitations(mcp.elicitations || []);
+}
+
+function renderElicitations(items) {
+  const container = byId('mcpElicitations');
+  if (container.contains(document.activeElement)) return;
+  const signature = JSON.stringify(items);
+  if (signature === mcpElicitationSignature) return;
+  mcpElicitationSignature = signature;
+  if (!items.length) {
+    updatePanel('mcpElicitations', '');
+    return;
+  }
+  const markup = '<div class="mcp-list"><h3 class="group-label">Input requested</h3>' + items.map(item => {
+    const requests = (item.requests || []).map(request => {
+      if (request.method === 'sampling/createMessage') {
+        return '<p>' + escapeHtml(request.prompt || request.message || 'Sampling request') + '</p>' +
+          '<textarea data-elicit-text="' + escapeHtml(request.key) + '" placeholder="Operator response"></textarea>';
+      }
+      if (request.mode === 'url') {
+        const safeUrl = /^https?:\\/\\//.test(request.url || '') ? request.url : '';
+        return '<p>' + escapeHtml(request.message || 'Open the URL, then accept or decline.') + '</p>' +
+          (safeUrl ? '<p><a href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(safeUrl) + '</a></p>' : '') +
+          '<div class="row"><button type="button" data-url-action="decline" data-url-key="' + escapeHtml(request.key) + '">Decline</button>' +
+          '<button type="button" class="primary" data-url-action="accept" data-url-key="' + escapeHtml(request.key) + '">Accept</button></div>';
+      }
+      const fields = (request.fields || []).map(field => {
+        const label = escapeHtml(field.title || field.name);
+        if (field.enumValues && field.enumValues.length) {
+          return '<label class="field"><span class="panel-note">' + label + '</span><select data-field="' + escapeHtml(field.name) + '" data-request="' + escapeHtml(request.key) + '">' +
+            field.enumValues.map(value => '<option>' + escapeHtml(value) + '</option>').join('') + '</select></label>';
+        }
+        if (field.type === 'boolean') {
+          return '<label class="check"><input type="checkbox" data-field="' + escapeHtml(field.name) + '" data-request="' + escapeHtml(request.key) + '">' + label + '</label>';
+        }
+        const inputType = field.type === 'number' || field.type === 'integer' ? 'number' : 'text';
+        return '<label class="field"><span class="panel-note">' + label + (field.required ? ' *' : '') + '</span><input type="' + inputType + '" data-field="' +
+          escapeHtml(field.name) + '" data-request="' + escapeHtml(request.key) + '"></label>';
+      }).join('');
+      return '<p>' + escapeHtml(request.message || 'The server needs more input.') + '</p>' + fields +
+        '<button type="submit" data-decline="' + escapeHtml(request.key) + '">Decline</button>';
+    }).join('');
+    return '<form class="mcp-card" data-elicitation="' + escapeHtml(item.id) + '"><div class="approval-name">' +
+      escapeHtml(item.serverName) + '</div><p class="approval-meta mono">' + escapeHtml(item.sessionKey) + '</p>' +
+      (item.error ? '<p class="danger-text">' + escapeHtml(item.error) + '</p>' : '') +
+      requests + '<div class="form-actions"><button class="primary" type="submit">Send input</button></div></form>';
+  }).join('') + '</div>';
+  updatePanel('mcpElicitations', markup);
+}
+
+function mcpPayload() {
+  return {
+    id: byId('mcpId').value || undefined,
+    name: byId('mcpName').value.trim(),
+    url: byId('mcpUrl').value.trim(),
+    enabled: byId('mcpEnabled').checked,
+    authType: byId('mcpAuth').value,
+    clientId: byId('mcpClientId').value.trim(),
+    issuer: byId('mcpIssuer').value.trim(),
+    scopes: byId('mcpScopes').value.trim(),
+    algorithm: byId('mcpAlgorithm').value,
+    approval: byId('mcpApproval').value,
+    logLevel: byId('mcpLogLevel').value,
+    token: byId('mcpToken').value,
+    clientSecret: byId('mcpClientSecret').value,
+    privateKeyPem: byId('mcpPrivateKey').value,
+    features: {
+      tools: byId('mcpFeatTools').checked,
+      resources: byId('mcpFeatResources').checked,
+      prompts: byId('mcpFeatPrompts').checked,
+    },
+    capabilities: {
+      elicitationForm: byId('mcpCapForm').checked,
+      elicitationUrl: byId('mcpCapUrl').checked,
+      roots: byId('mcpCapRoots').checked,
+      sampling: byId('mcpCapSampling').checked,
+      samplingTools: byId('mcpCapSamplingTools').checked,
+    },
+    roots: rootsFromText(byId('mcpRoots').value),
+  };
+}
+
+byId('mcpAuth').addEventListener('change', syncMcpAuth);
+syncMcpAuth();
+byId('mcpReset').onclick = resetMcpForm;
+byId('mcpForm').onsubmit = event => {
+  event.preventDefault();
+  if (!operatorSecret) return;
+  void runAction(byId('mcpSave'), async () => {
+    const response = await post('/api/mcp/servers', mcpPayload());
+    byId('mcpToken').value = '';
+    byId('mcpClientSecret').value = '';
+    byId('mcpPrivateKey').value = '';
+    byId('mcpId').value = response.server.id;
+    flash('Saved ' + response.server.name + '.');
+    await load();
+  });
+};
+
+byId('mcpServers').addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button || !operatorSecret) return;
+  const id = button.dataset.mcpEdit || button.dataset.mcpTest || button.dataset.mcpConnect || button.dataset.mcpDelete;
+  if (!id) return;
+  if (button.dataset.mcpEdit) {
+    const server = mcpServersState.find(item => item.id === id);
+    if (server) fillMcpForm(server);
+    return;
+  }
+  void runAction(button, async () => {
+    if (button.dataset.mcpDelete) {
+      await post('/api/mcp/servers/delete', { id });
+      if (byId('mcpId').value === id) resetMcpForm();
+      flash('Removed MCP server.');
+    } else if (button.dataset.mcpTest) {
+      const response = await post('/api/mcp/servers/test', { id });
+      const info = response.discovered && response.discovered.server;
+      const versions = (response.discovered.supportedVersions || []).join(', ');
+      const label = info && info.name ? info.name + (info.version ? ' ' + info.version : '') : versions;
+      flash('Connected' + (label ? ' · ' + label : '') + '.');
+    } else {
+      const response = await post('/api/mcp/oauth/start', { id });
+      const popup = window.open(response.url, '_blank');
+      if (popup) popup.opener = null;
+      else location.assign(response.url);
+      flash('Continue in the authorization window. Redirect ' + response.redirectUri);
+    }
+    await load();
+  });
+});
+
+byId('mcpElicitations').addEventListener('click', event => {
+  const choice = event.target.closest('[data-url-action]');
+  if (!choice) return;
+  const form = choice.closest('form');
+  let holder = form.querySelector('[data-url-value="' + CSS.escape(choice.dataset.urlKey) + '"]');
+  if (!holder) {
+    holder = document.createElement('input');
+    holder.type = 'hidden';
+    holder.dataset.urlValue = choice.dataset.urlKey;
+    form.appendChild(holder);
+  }
+  holder.value = choice.dataset.urlAction;
+  flash(choice.dataset.urlAction === 'accept' ? 'URL marked accepted. Send input to continue.' : 'URL marked declined. Send input to continue.');
+});
+
+byId('mcpElicitations').addEventListener('submit', event => {
+  const form = event.target.closest('form[data-elicitation]');
+  if (!form || !operatorSecret) return;
+  event.preventDefault();
+  const answers = {};
+  for (const input of form.querySelectorAll('[data-field]')) {
+    const key = input.dataset.request;
+    answers[key] = answers[key] || {};
+    answers[key][input.dataset.field] = input.type === 'checkbox' ? input.checked : input.value;
+  }
+  for (const input of form.querySelectorAll('[data-elicit-text]')) {
+    answers[input.dataset.elicitText] = { text: input.value };
+  }
+  for (const input of form.querySelectorAll('[data-url-value]')) {
+    answers[input.dataset.urlValue] = { action: input.value };
+  }
+  const declined = event.submitter && event.submitter.dataset.decline;
+  if (declined) answers[declined] = { action: 'decline' };
+  void runAction(event.submitter || form.querySelector('button'), async () => {
+    const response = await post('/api/mcp/elicitations', { id: form.dataset.elicitation, answers });
+    flash(response.pending ? 'The server asked for more input.' : 'Sent input to the MCP server.');
+    mcpElicitationSignature = undefined;
+    await load();
+  });
+});
 
 function markSection() {
   const active = location.hash || '#overview';

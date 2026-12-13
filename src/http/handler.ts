@@ -6,6 +6,7 @@ import type { Config } from "../config.js";
 import { withTransaction, type Db } from "../db.js";
 import { insertEvent } from "../inbox/store.js";
 import { ApprovalConflict, resolveDeferredCall } from "../permissions/defer.js";
+import { handleMcpHttp } from "../mcp/http.js";
 import { renderDashboardPage } from "../ui/page.js";
 import { getDashboardSnapshot } from "../ui/snapshot.js";
 import { checkRateLimit } from "./ratelimit.js";
@@ -167,6 +168,14 @@ async function handle(
         eventId: result.event?.id ?? null,
       });
     }
+
+    if (deps.config.enableUi && await handleMcpHttp({
+      deps,
+      req,
+      res,
+      url,
+      readJson: async () => parseBody(await readRawBody(req, deps.config.maxBodyBytes)),
+    })) return;
 
     json(res, 404, { error: "not found" });
   } catch (err) {

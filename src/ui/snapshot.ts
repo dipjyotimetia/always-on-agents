@@ -3,6 +3,7 @@ import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { listSilences, silenceStats } from "../evals/silence.js";
+import { listPendingElicitations, listMcpServers } from "../mcp/store.js";
 
 export function getDashboardSnapshot(db: Db, config: Config) {
   const metrics = getBacklogMetrics(db, config);
@@ -50,5 +51,9 @@ export function getDashboardSnapshot(db: Db, config: Config) {
     deferred,
     outbox,
     timers,
+    mcp: {
+      servers: listMcpServers(db),
+      elicitations: listPendingElicitations(db),
+    },
   };
 }

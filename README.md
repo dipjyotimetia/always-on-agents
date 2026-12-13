@@ -56,7 +56,7 @@ The default data directory is `./data`. Set `DATA_DIR` to a persistent local dir
 
 | Path under `DATA_DIR` | Contents |
 | --- | --- |
-| `runtime.db` | Events, timers, routines, sessions, approvals, outbox, and run history |
+| `runtime.db` | Events, timers, routines, sessions, approvals, outbox, run history, and MCP server configuration |
 | `memory/` | `instructions.md`, memory index, notes, and progress files |
 | `transcripts/` | Per-run transcript snapshots |
 | `STOP` | Presence of this file pauses processing and signals active calls to stop |
@@ -155,6 +155,22 @@ bun run start silences
 
 For credentialed requests, configure `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>`, and `AOA_METHODS_<NAME>`. The proxy enforces the exact HTTPS endpoint and allowed methods, blocks redirects, and exposes only the response status. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt. Inbox payloads are wrapped as untrusted data and screened before they reach the model.
 
+## MCP servers
+
+The dashboard configures remote [MCP](https://modelcontextprotocol.io/specification/2026-07-28) servers on protocol `2026-07-28`. The runtime speaks stateless Streamable HTTP: every request carries the protocol version, client identity, and the capabilities selected for that server. Open the MCP section, save a server, and use Test to call `server/discover`.
+
+| Auth | What the operator provides | How requests are authorized |
+| --- | --- | --- |
+| None | Endpoint URL | No `Authorization` header |
+| Bearer token | Access token | `Authorization: Bearer` on every MCP request |
+| OAuth 2.1 authorization code | Client ID, optional client secret, optional issuer | Connect starts PKCE, checks the issuer on return, and stores the refresh token |
+| OAuth client credentials | Client ID, client secret, pinned issuer | Client-credentials grant against that issuer, with the `oauth-client-credentials` extension advertised |
+| OAuth private-key JWT | Client ID, PEM private key, algorithm, pinned issuer | `client_credentials` using a short-lived JWT assertion, pinned to the same issuer |
+
+Machine credentials are sent only after protected-resource metadata lists the pinned issuer. Authorization-code callbacks use `/mcp/oauth/callback` on this origin; register that redirect URI with the authorization server. The dashboard never returns tokens, client secrets, or private keys.
+
+Choose which server features to use (tools, resources, prompts) and which client capabilities to advertise (elicitation forms, elicitation URLs, roots, sampling, sampling with tools, and a log level). Roots, sampling, and logging are deprecated in this protocol revision and stay off unless enabled. Roots are answered from the configured root list. Elicitation and sampling requests pause for an operator response in the dashboard, then the original call is retried. Tool calls that are not marked read-only wait for approval unless the server is set to run calls without approval.
+
 ## Code map
 
 | Area | Entry points |
@@ -163,6 +179,7 @@ For credentialed requests, configure `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>`,
 | Agent execution | [Worker](src/worker/worker.ts), [agent loop](src/agent/loop.ts), [tools](src/agent/tools.ts) |
 | Durable state | [Schema](src/db.ts), [inbox](src/inbox/store.ts), [timers](src/timers/store.ts), [routines](src/timers/routines.ts), [memory](src/memory/store.ts) |
 | Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [dispatcher](src/outbox/dispatcher.ts) |
+| MCP | [Protocol](src/mcp/protocol.ts), [authorization](src/mcp/auth.ts), [client](src/mcp/client.ts), [dashboard routes](src/mcp/http.ts) |
 
 Run `bun run typecheck`, `bun run test`, and `bun run build` before contributing. [GitHub Actions](.github/workflows/ci.yml) runs the same checks on pull requests and pushes to `main`.
 
