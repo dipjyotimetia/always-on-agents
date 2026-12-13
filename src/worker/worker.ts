@@ -24,6 +24,7 @@ import {
 } from "./lease.js";
 import type { CredentialStore } from "../permissions/proxy.js";
 import type { WakeBus } from "./wake.js";
+import { errorMessage } from "../util/errors.js";
 
 export type WorkerOptions = {
   db: Db;
@@ -174,11 +175,11 @@ async function processOnce(
         } catch (error) {
           liveRun?.end(runSignal.aborted
             ? { type: "aborted", reason: isStopped(config) ? "runtime stopped" : "shutdown" }
-            : { type: "error", error: error instanceof Error ? error.message : String(error) });
+            : { type: "error", error: errorMessage(error) });
           if (runSignal.aborted) return;
           failed = true;
           fenced(() => markEventsFailed(
-            db, ids, error instanceof Error ? error.message : String(error),
+            db, ids, errorMessage(error),
           ));
         }
         for (const id of ids) unprocessed.delete(id);

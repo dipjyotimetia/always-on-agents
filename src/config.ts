@@ -86,7 +86,7 @@ export type Config = {
   webhookSecret: string;
   requireWebhookSecret: boolean;
   approvalSecret: string;
-  deliveryWebhookUrl?: string;
+  deliveryWebhookUrl: string | undefined;
   deliveryTimeoutMs: number;
   agentName: string;
   brain: BrainKind;
@@ -121,14 +121,14 @@ export type Config = {
   /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
   allowedHosts: string[];
   /** Listen on a Unix socket (mode 0600) instead of TCP. */
-  socketPath?: string;
+  socketPath: string | undefined;
   /**
    * Tailscale logins (user@example.com) allowed to operate the UI without the
    * operator secret. Empty disables Tailscale identity auth.
    */
   tailscaleUsers: string[];
   /** MagicDNS name served on the tailnet (machine.tailnet.ts.net), or "auto" to ask tailscaled. */
-  tailscaleHostname?: string;
+  tailscaleHostname: string | undefined;
   /** tailscaled LocalAPI socket. */
   tailscaleSocket: string;
   /**
@@ -136,7 +136,7 @@ export type Config = {
    * only on this socket; it is created with mode 0000 so that only root
    * (tailscaled) can connect, never the agent or its tools.
    */
-  tailscaleServeSocket?: string;
+  tailscaleServeSocket: string | undefined;
   /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
   engine: EngineKind;
   brainFallback: ResolvedBrain[];
@@ -168,18 +168,18 @@ export type Config = {
   subagentMaxDepth: number;
   maxBudgetUsdPerRun: number;
   compactWithModel: boolean;
-  discordBotToken?: string;
+  discordBotToken: string | undefined;
   /** Discord user ids allowed to talk to the agent and answer approvals. */
   discordAllowedUserIds: string[];
   /** Channel for notifications; defaults to a DM with the first allowed user. */
-  discordChannelId?: string;
+  discordChannelId: string | undefined;
   costPerMTokIn: number;
   costPerMTokOut: number;
   /** Turn the browser_* tools on. */
   browser: boolean;
   browserHeadless: boolean;
   /** Chromium/Chrome binary; empty uses Playwright's own download. */
-  browserExecutable?: string;
+  browserExecutable: string | undefined;
   /** Host globs whose page content is treated as trusted (no taint). */
   browserTrustedHosts: string[];
 };

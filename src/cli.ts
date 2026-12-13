@@ -18,6 +18,7 @@ import { getBacklogMetrics } from "./ops/metrics.js";
 import { listSilences, silenceStats } from "./evals/silence.js";
 import { trustsServeHeaders } from "./http/auth.js";
 import { listSecretAccess } from "./secrets/broker.js";
+import { errorMessage } from "./util/errors.js";
 
 function usage(): never {
   console.log(`always-on-agents
@@ -277,7 +278,7 @@ async function tailscaleDoctor(runtime: ReturnType<typeof createRuntime>) {
   const { config } = runtime;
   if (!runtime.tailscale) return { configured: false };
   const client = runtime.tailscale;
-  const self = await client.self().catch((error: unknown) => error instanceof Error ? error.message : String(error));
+  const self = await client.self().catch((error: unknown) => errorMessage(error));
   if (typeof self === "string" || !self) {
     return { reachable: false, socket: config.tailscaleSocket, error: self ?? "not logged in" };
   }

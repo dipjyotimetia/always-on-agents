@@ -7,6 +7,7 @@ import { getBacklogMetrics } from "../ops/metrics.js";
 import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
 import type { Delivery } from "../outbox/dispatcher.js";
 import type { ChatAdapter } from "./types.js";
+import { errorMessage } from "../util/errors.js";
 
 /**
  * Discord adapter. Inbound messages arrive over the Discord Gateway websocket
@@ -285,7 +286,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
             void handleDispatch(packet.t ?? "", packet.d).catch((error: unknown) => {
               console.error(JSON.stringify({
                 type: "discord.dispatch_failed", event: packet.t,
-                error: error instanceof Error ? error.message : String(error),
+                error: errorMessage(error),
               }));
             });
             break;
@@ -320,7 +321,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         } catch (error) {
           if (signal.aborted) break;
           console.error(JSON.stringify({
-            type: "discord.gateway_failed", error: error instanceof Error ? error.message : String(error),
+            type: "discord.gateway_failed", error: errorMessage(error),
           }));
         }
         if (signal.aborted) break;

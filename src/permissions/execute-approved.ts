@@ -15,6 +15,7 @@ import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/bro
 import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
 import { isSessionTainted } from "../db.js";
+import { errorMessage } from "../util/errors.js";
 
 /**
  * Execute an approved deferred call using the *stored* arguments only.
@@ -130,7 +131,7 @@ export async function executeApprovedCall(opts: {
     opts.guard(() => markDeferredExecuted(opts.db, row.id, result));
     return { ok: true, result };
   } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
+    const raw = errorMessage(err);
     const message = secrets ? secrets.redact(raw) : raw;
     opts.guard(() => markDeferredFailed(opts.db, row.id, message));
     return { ok: false, result: { error: message } };
@@ -186,6 +187,6 @@ async function executeSecretUse(opts: {
     opts.guard(() => markDeferredExecuted(db, row.id, result));
     return { ok: true, result };
   } catch (err) {
-    return failWith(secrets.redact(err instanceof Error ? err.message : String(err)));
+    return failWith(secrets.redact(errorMessage(err)));
   }
 }

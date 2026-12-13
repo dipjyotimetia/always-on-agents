@@ -30,8 +30,12 @@ type Reply = (status: number, body: unknown) => void;
 const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.#@/-]{0,199}$/;
 
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.name = "HttpError";
+    this.status = status;
   }
 }
 

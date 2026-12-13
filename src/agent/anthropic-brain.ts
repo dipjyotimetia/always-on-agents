@@ -9,9 +9,9 @@ import type {
 } from "./types.js";
 
 export type AnthropicBrainOptions = {
-  apiKey?: string;
+  apiKey?: string | undefined;
   model: string;
-  baseUrl?: string;
+  baseUrl?: string | undefined;
   maxTokens?: number;
   /** Injected for tests. Production builds an official Anthropic client. */
   client?: AnthropicMessagesClient;

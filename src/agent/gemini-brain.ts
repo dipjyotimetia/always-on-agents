@@ -14,9 +14,9 @@ import type {
 } from "./types.js";
 
 export type GeminiBrainOptions = {
-  apiKey?: string;
+  apiKey?: string | undefined;
   model: string;
-  baseUrl?: string;
+  baseUrl?: string | undefined;
   /** Injected for tests. Production builds an official Google GenAI client. */
   client?: GeminiGenerateClient;
 };
@@ -51,7 +51,7 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
         contents: toGeminiContents(input.messages),
         config: {
           ...(systemInstruction ? { systemInstruction } : {}),
-          abortSignal: input.signal,
+          ...(input.signal ? { abortSignal: input.signal } : {}),
           automaticFunctionCalling: { disable: true },
           ...(input.tools.length > 0 ? {
             tools: [

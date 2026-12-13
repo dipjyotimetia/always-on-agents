@@ -17,6 +17,7 @@ import { proposeSkill, readSkill } from "../skills/store.js";
 import { searchTranscripts } from "../memory/search.js";
 import { randomUUID } from "node:crypto";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
+import { errorMessage } from "../util/errors.js";
 
 export type ToolContext = {
   db: Db;
@@ -365,7 +366,7 @@ export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
     }
     return result;
   } catch (err) {
-    return fail(call.id, err instanceof Error ? err.message : String(err));
+    return fail(call.id, errorMessage(err));
   }
 }
 

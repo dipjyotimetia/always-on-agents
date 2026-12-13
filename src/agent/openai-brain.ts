@@ -8,9 +8,9 @@ import type {
 } from "./types.js";
 
 export type OpenAiBrainOptions = {
-  apiKey?: string;
+  apiKey?: string | undefined;
   model: string;
-  baseUrl?: string;
+  baseUrl?: string | undefined;
   /** Injected for tests. Production builds an official OpenAI client. */
   client?: OpenAiChatClient;
 };

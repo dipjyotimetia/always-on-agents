@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { errorMessage } from "../util/errors.js";
 
 /** Turns one secret reference into its value. */
 export type SecretResolver = (ref: string) => Promise<string>;
@@ -49,7 +50,7 @@ export function createOnePasswordResolver(token: string, version = "0.1.0"): Sec
       return await (await client).secrets.resolve(ref);
     } catch (error) {
       // SDK errors can quote the reference; never the value. Keep the message short.
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       throw new Error(`1Password could not resolve the secret: ${message.slice(0, 200)}`);
     }
   };

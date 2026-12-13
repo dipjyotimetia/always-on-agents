@@ -42,7 +42,7 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
 export async function runDispatcher(opts: {
   db: Db;
   config: Config;
-  deliver?: DeliverFn;
+  deliver?: DeliverFn | undefined;
   once?: boolean;
   signal?: AbortSignal;
 }): Promise<number> {

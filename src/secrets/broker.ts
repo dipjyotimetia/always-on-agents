@@ -2,6 +2,7 @@ import type { Db } from "../db.js";
 import { hardlineViolation } from "../policy/policy.js";
 import { isOpRef, urlAllowed, type SecretCatalog, type SecretSpec } from "./catalog.js";
 import type { SecretResolver } from "./onepassword.js";
+import { errorMessage } from "../util/errors.js";
 
 /** A request to use one secret, exactly as stored for approval. */
 export type SecretUse =
@@ -115,7 +116,7 @@ export class SecretBroker {
       try {
         await this.value(name);
       } catch (error) {
-        errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+        errors.push(`${name}: ${errorMessage(error)}`);
       }
     }
     return errors;

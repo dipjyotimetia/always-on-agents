@@ -27,6 +27,7 @@ import { createTailscaleClient, type TailscaleClient } from "./tailscale/client.
 import { SecretBroker } from "./secrets/broker.js";
 import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "./secrets/catalog.js";
 import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "./secrets/onepassword.js";
+import { errorMessage } from "./util/errors.js";
 
 export type Runtime = {
   config: Config;
@@ -267,7 +268,7 @@ export async function resolveTailnet(config: Config, tailscale: TailscaleClient)
   const wantsSelf = config.host === "tailscale" || config.tailscaleHostname === "auto";
   if (!wantsSelf) return;
   const self = await tailscale.self().catch((error: unknown) => {
-    throw new Error(`could not reach tailscaled at ${config.tailscaleSocket}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`could not reach tailscaled at ${config.tailscaleSocket}: ${errorMessage(error)}`);
   });
   if (!self) throw new Error("tailscaled did not report this machine; is it logged in?");
   if (config.host === "tailscale") {

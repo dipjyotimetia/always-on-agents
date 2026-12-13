@@ -29,6 +29,7 @@ import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
 import type { Brain } from "./types.js";
 import type { LiveRun } from "../ops/live.js";
+import { errorMessage } from "../util/errors.js";
 
 /**
  * ENGINE=claude-agent-sdk: each run is a Claude Agent SDK query() that resumes
@@ -101,7 +102,7 @@ function precheck(
       resolveForRead(opts.config, target);
     }
   } catch (error) {
-    return { decision: "deny", reason: error instanceof Error ? error.message : String(error) };
+    return { decision: "deny", reason: errorMessage(error) };
   }
   const verdict = evaluatePolicy(opts.policy, { tool: name, args: input, tainted: opts.taint.value });
   if (name === "Bash" && verdict.decision === "allow" && resolveSandbox(opts.config) === "none") {
@@ -264,7 +265,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         if (result.untrusted) taint.value = true;
         return { content: [{ type: "text" as const, text: result.untrusted ? wrapUntrusted(result.content) : result.content }] };
       } catch (error) {
-        return { content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }], isError: true };
+        return { content: [{ type: "text" as const, text: errorMessage(error) }], isError: true };
       }
     }
     if (name === "spawn_task" && typeof args.agent === "string" && args.agent && !agents.has(args.agent)) {
@@ -415,7 +416,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     }
   } catch (caught) {
     if (opts.signal?.aborted) throw caught;
-    if (!deferredId) error = caught instanceof Error ? caught.message : String(caught);
+    if (!deferredId) error = errorMessage(caught);
   } finally {
     clearTimeout(wall);
     opts.signal?.removeEventListener("abort", onAbort);
