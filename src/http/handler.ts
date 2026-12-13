@@ -28,6 +28,7 @@ export type HandlerDeps = {
 };
 
 import type { SecretBroker } from "../secrets/broker.js";
+import { errorMessage } from "../util/errors.js";
 
 export function createIngressServer(deps: HandlerDeps): Server {
   return createServer((req, res) => {
@@ -107,7 +108,7 @@ async function handle(
         }
         if (error instanceof HttpError || error instanceof ApprovalConflict || error instanceof SyntaxError) throw error;
         // Known validation messages from the skill, memory and routine stores.
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         if (CONTROL_INPUT_ERRORS.test(message)) throw new HttpError(400, message.slice(0, 200));
         throw error;
       }
@@ -203,7 +204,7 @@ async function handle(
 
     json(res, 404, { error: "not found" });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     const status = err instanceof HttpError ? err.status : err instanceof SyntaxError ? 400
       : message === "body too large" ? 413 : err instanceof ApprovalConflict ? 409 : 500;
     json(res, status, { error: status === 500 ? "internal server error" : message });

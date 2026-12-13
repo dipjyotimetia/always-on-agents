@@ -23,6 +23,7 @@ import type { BrainResolver } from "./factory.js";
 import type { LiveRun } from "../ops/live.js";
 import { TOOL_DEFS, executeTool, type ToolContext } from "./tools.js";
 import type { AgentMessage, TokenUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
+import { errorMessage } from "../util/errors.js";
 
 export type DispatchContext = ToolContext & {
   policy: Policy;
@@ -142,7 +143,7 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall): Promise
     return ctx.guard(() => executeTool(ctx, call));
   } catch (error) {
     if (ctx.signal.aborted) throw error;
-    return fail(call.id, error instanceof Error ? error.message : String(error));
+    return fail(call.id, errorMessage(error));
   }
 }
 
@@ -212,7 +213,7 @@ from ${spec.ref}`,
     return { toolCallId: call.id, ok: true, content: wrapUntrusted(out.content) };
   } catch (error) {
     if (ctx.signal.aborted) throw error;
-    const message = broker.redact(error instanceof Error ? error.message : String(error));
+    const message = broker.redact(errorMessage(error));
     audit("failed", message);
     return fail(call.id, message);
   }
@@ -426,7 +427,7 @@ export async function runSubagent(
     return { agent: def.name, status: "max_turns", report: last || "stopped at the turn limit without a report" };
   } catch (error) {
     if (parent.signal.aborted) throw error;
-    return { agent: def.name, status: "error", report: error instanceof Error ? error.message : String(error) };
+    return { agent: def.name, status: "error", report: errorMessage(error) };
   } finally {
     if (child.browser && child.browserKey) await child.browser.closePage(child.browserKey);
   }

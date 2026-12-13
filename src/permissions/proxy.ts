@@ -64,7 +64,7 @@ export async function proxiedFetch(
     method?: string;
     idempotencyKey: string;
     signal: AbortSignal;
-    body?: string;
+    body?: string | undefined;
   },
 ): Promise<{ status: number }> {
   const url = new URL(opts.url);

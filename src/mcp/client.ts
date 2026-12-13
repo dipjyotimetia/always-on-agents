@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
+import { errorMessage } from "../util/errors.js";
 
 /**
  * MCP servers configured in DATA_DIR/mcp.json:
@@ -63,17 +64,21 @@ async function listAllTools(client: Client) {
 export class McpManager {
   private connected = new Map<string, Promise<Connected | undefined>>();
 
-  constructor(private readonly config: McpConfig) {}
+  readonly #config: McpConfig;
+
+  constructor(config: McpConfig) {
+    this.#config = config;
+  }
 
   get serverNames(): string[] {
-    return Object.keys(this.config.servers);
+    return Object.keys(this.#config.servers);
   }
 
   private connect(name: string): Promise<Connected | undefined> {
     let pending = this.connected.get(name);
     if (!pending) {
       pending = (async () => {
-        const spec = this.config.servers[name]!;
+        const spec = this.#config.servers[name]!;
         try {
           const transport = new StdioClientTransport({
             command: spec.command,
@@ -94,7 +99,7 @@ export class McpManager {
         } catch (error) {
           console.error(JSON.stringify({
             type: "mcp.connect_failed", server: name,
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage(error),
           }));
           this.connected.delete(name);
           return undefined;
@@ -106,7 +111,7 @@ export class McpManager {
   }
 
   async listTools(servers?: string[]): Promise<ToolDef[]> {
-    const names = (servers ?? this.serverNames).filter((name) => name in this.config.servers);
+    const names = (servers ?? this.serverNames).filter((name) => name in this.#config.servers);
     const results = await Promise.all(names.map((name) => this.connect(name)));
     return results.flatMap((item) => item?.tools ?? []);
   }

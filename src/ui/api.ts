@@ -11,6 +11,7 @@ import { listSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { loadSecretCatalog } from "../secrets/catalog.js";
 import { listRoutines } from "../timers/routines.js";
 import type { AgentMessage } from "../agent/types.js";
+import { errorMessage } from "../util/errors.js";
 
 /** Read models for the control UI. Everything here is a query; nothing writes. */
 
@@ -172,7 +173,7 @@ export function getPolicyView(config: Config) {
   try {
     return { path: config.policyPath, custom, policy: loadPolicy(config.policyPath), error: null };
   } catch (error) {
-    return { path: config.policyPath, custom, policy: null, error: error instanceof Error ? error.message : String(error) };
+    return { path: config.policyPath, custom, policy: null, error: errorMessage(error) };
   }
 }
 
@@ -187,7 +188,7 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker) {
       command: spec.command ?? null,
     }));
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    error = errorMessage(err);
   }
   return {
     path: config.secretsPath,

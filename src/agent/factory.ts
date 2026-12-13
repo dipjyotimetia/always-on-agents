@@ -4,6 +4,7 @@ import { createGeminiBrain } from "./gemini-brain.js";
 import { createMockBrain } from "./mock-brain.js";
 import { createOpenAiBrain } from "./openai-brain.js";
 import type { Brain } from "./types.js";
+import { errorMessage } from "../util/errors.js";
 
 export type BrainKind = "auto" | "mock" | "anthropic" | "openai" | "gemini";
 export type ResolvedBrain = Exclude<BrainKind, "auto">;
@@ -117,7 +118,7 @@ export function withFallback(brains: Brain[]): Brain {
           if (input.signal?.aborted) throw error;
           last = error;
           console.error(JSON.stringify({
-            type: "brain.fallback", error: error instanceof Error ? error.message : String(error),
+            type: "brain.fallback", error: errorMessage(error),
           }));
         }
       }
@@ -149,7 +150,7 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
         // An agent asks for a provider with no API key: use the primary brain and its model.
         if (kind === primary) throw error;
         console.error(JSON.stringify({
-          type: "brain.model_unavailable", model, error: error instanceof Error ? error.message : String(error),
+          type: "brain.model_unavailable", model, error: errorMessage(error),
         }));
         kind = primary;
         chosenModel = undefined;

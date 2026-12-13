@@ -16,17 +16,18 @@ import { createBrainResolver } from "./agent/factory.js";
 import type { RunServices } from "./agent/loop.js";
 import { runSdkAgent } from "./agent/sdk-engine.js";
 import { loadAgents, type AgentDefinition } from "./agents/registry.js";
-import { createChatAdapters, routeDelivery, type ChatAdapter } from "./gateway/index.js";
+import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, type Connector } from "./gateway/index.js";
 import { loadMcpConfig, McpManager } from "./mcp/client.js";
 import { BrowserManager } from "./tools/browser.js";
 import { DEFAULT_POLICY, loadPolicy } from "./policy/policy.js";
-import { resolveSandbox } from "./tools/sandbox.js";
+import { probeBwrap, resolveSandbox } from "./tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import { LiveBus } from "./ops/live.js";
 import { createTailscaleClient, type TailscaleClient } from "./tailscale/client.js";
 import { SecretBroker } from "./secrets/broker.js";
 import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "./secrets/catalog.js";
 import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "./secrets/onepassword.js";
+import { errorMessage } from "./util/errors.js";
 
 export type Runtime = {
   config: Config;
@@ -35,6 +36,8 @@ export type Runtime = {
   credentials: CredentialStore;
   wake: WakeBus;
   adapters: ChatAdapter[];
+  /** Third-party connectors such as email: untrusted inbound, approved sends outbound. */
+  connectors: Connector[];
   /** Live run progress, streamed to the control UI. */
   live: LiveBus;
   /** tailscaled LocalAPI client, when Tailscale access is configured. */
@@ -55,6 +58,7 @@ export function createRuntime(opts: {
   credentials?: CredentialStore;
   deliver?: DeliverFn;
   adapters?: ChatAdapter[];
+  connectors?: Connector[];
   tailscale?: TailscaleClient;
   /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
   resolveSecret?: SecretResolver;
@@ -73,11 +77,9 @@ export function createRuntime(opts: {
     cacheMs: config.secretsCacheSeconds * 1000,
   });
   const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
+  const connectors = opts.connectors ?? createConnectors({ db, config, onEvent: () => wake.signal() });
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
-  const deliver = opts.deliver ?? routeDelivery({
-    ...(adapters[0] ? { chat: adapters[0] } : {}),
-    ...(webhook ? { webhook } : {}),
-  });
+  const deliver = opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors });
   const brainFor = createBrainResolver(config, opts.brain);
   const mcpConfig = loadMcpConfig(config.mcpConfigPath);
   const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
@@ -143,6 +145,7 @@ export function createRuntime(opts: {
     credentials,
     wake,
     adapters,
+    connectors,
     live,
     tailscale,
     secrets,
@@ -195,6 +198,7 @@ export function createRuntime(opts: {
         ...(config.socketPath ? { socket: config.socketPath } : { host: config.host, port: config.port }),
         engine: config.engine, brain: label.brain, model: label.model, sandbox,
         workspace: config.workspaceDir, chat: adapters.map((adapter) => adapter.name),
+        connectors: connectors.map((connector) => connector.name),
         mcp: mcp?.serverNames ?? [],
         ...(tailscale ? {
           tailscale: {
@@ -208,7 +212,8 @@ export function createRuntime(opts: {
       if (sandbox === "none") {
         console.warn(JSON.stringify({
           type: "runtime.warning",
-          message: "bubblewrap not found: run_command and Bash always require approval. Install bubblewrap to sandbox commands.",
+          message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
+            "Install bubblewrap to sandbox commands; under Docker see README \"Run it in Docker\".",
         }));
       }
 
@@ -226,7 +231,7 @@ export function createRuntime(opts: {
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
       const jobs = [
         runWorker({ db, config, brain, credentials, signal: serviceSignal, wake, services, ...(runner ? { runner } : {}) }),
-        ...adapters.map((adapter) => adapter.start(serviceSignal)),
+        ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
         runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal() }),
         runDispatcher({ db, config, deliver, signal: serviceSignal }),
         sweepApprovals(db, config, serviceSignal),
@@ -251,6 +256,12 @@ export function createRuntime(opts: {
   };
 }
 
+function sandboxOffReason(config: Config): string {
+  if (config.sandbox === "none") return "SANDBOX=none";
+  const probe = probeBwrap();
+  return probe.ok ? "sandbox off" : probe.reason;
+}
+
 async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Promise<void> {
   while (!signal.aborted) {
     expireDeferredCalls(db);
@@ -267,7 +278,7 @@ export async function resolveTailnet(config: Config, tailscale: TailscaleClient)
   const wantsSelf = config.host === "tailscale" || config.tailscaleHostname === "auto";
   if (!wantsSelf) return;
   const self = await tailscale.self().catch((error: unknown) => {
-    throw new Error(`could not reach tailscaled at ${config.tailscaleSocket}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`could not reach tailscaled at ${config.tailscaleSocket}: ${errorMessage(error)}`);
   });
   if (!self) throw new Error("tailscaled did not report this machine; is it logged in?");
   if (config.host === "tailscale") {

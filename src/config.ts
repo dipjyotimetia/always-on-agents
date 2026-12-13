@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "./agent/factory.js";
@@ -11,20 +11,23 @@ function envInt(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-function envBrain(): BrainKind {
-  const raw = process.env.BRAIN;
-  if (!raw) return "auto";
+/**
+ * A secret from NAME, or from the file named by NAME_FILE (Docker and Compose
+ * secrets mount files under /run/secrets). The file wins when both are set.
+ */
+export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const file = env[`${name}_FILE`];
+  if (file) return readFileSync(file, "utf8").trim() || undefined;
+  return env[name] || undefined;
+}
+
+/** Parse an environment variable as one of a fixed set of lower-case values. */
+function envEnum<const T extends string>(name: string, values: readonly T[], fallback: T): T {
+  const raw = process.env[name];
+  if (!raw) return fallback;
   const value = raw.toLowerCase();
-  if (
-    value === "auto" ||
-    value === "mock" ||
-    value === "anthropic" ||
-    value === "openai" ||
-    value === "gemini"
-  ) {
-    return value;
-  }
-  throw new Error(`Unknown BRAIN value: ${raw}`);
+  if ((values as readonly string[]).includes(value)) return value as T;
+  throw new Error(`Unknown ${name} value: ${raw}`);
 }
 
 function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:]/): string[] {
@@ -33,28 +36,21 @@ function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:
   return raw.split(separator).map((item) => item.trim()).filter(Boolean);
 }
 
-function envEngine(): EngineKind {
-  const raw = (process.env.ENGINE ?? "native").toLowerCase();
-  if (raw === "native" || raw === "claude-agent-sdk") return raw;
-  throw new Error(`Unknown ENGINE value: ${raw}`);
-}
-
-function envSandbox(): SandboxMode {
-  const raw = (process.env.SANDBOX ?? "auto").toLowerCase();
-  if (raw === "auto" || raw === "bwrap" || raw === "none") return raw;
-  throw new Error(`Unknown SANDBOX value: ${raw}`);
-}
+const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisfies readonly BrainKind[];
+const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
+const ENGINES = ["native", "claude-agent-sdk"] as const;
+const SANDBOX_MODES = ["auto", "bwrap", "none"] as const;
 
 function envBrainList(name: string): ResolvedBrain[] {
   return envList(name).map((value) => {
     const kind = value.toLowerCase();
-    if (kind === "anthropic" || kind === "openai" || kind === "gemini" || kind === "mock") return kind;
+    if ((RESOLVED_BRAINS as readonly string[]).includes(kind)) return kind as ResolvedBrain;
     throw new Error(`Unknown brain in ${name}: ${value}`);
   });
 }
 
-export type EngineKind = "native" | "claude-agent-sdk";
-export type SandboxMode = "auto" | "bwrap" | "none";
+export type EngineKind = (typeof ENGINES)[number];
+export type SandboxMode = (typeof SANDBOX_MODES)[number];
 
 function envNumber(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -86,7 +82,7 @@ export type Config = {
   webhookSecret: string;
   requireWebhookSecret: boolean;
   approvalSecret: string;
-  deliveryWebhookUrl?: string;
+  deliveryWebhookUrl: string | undefined;
   deliveryTimeoutMs: number;
   agentName: string;
   brain: BrainKind;
@@ -121,14 +117,14 @@ export type Config = {
   /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
   allowedHosts: string[];
   /** Listen on a Unix socket (mode 0600) instead of TCP. */
-  socketPath?: string;
+  socketPath: string | undefined;
   /**
    * Tailscale logins (user@example.com) allowed to operate the UI without the
    * operator secret. Empty disables Tailscale identity auth.
    */
   tailscaleUsers: string[];
   /** MagicDNS name served on the tailnet (machine.tailnet.ts.net), or "auto" to ask tailscaled. */
-  tailscaleHostname?: string;
+  tailscaleHostname: string | undefined;
   /** tailscaled LocalAPI socket. */
   tailscaleSocket: string;
   /**
@@ -136,7 +132,7 @@ export type Config = {
    * only on this socket; it is created with mode 0000 so that only root
    * (tailscaled) can connect, never the agent or its tools.
    */
-  tailscaleServeSocket?: string;
+  tailscaleServeSocket: string | undefined;
   /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
   engine: EngineKind;
   brainFallback: ResolvedBrain[];
@@ -168,18 +164,29 @@ export type Config = {
   subagentMaxDepth: number;
   maxBudgetUsdPerRun: number;
   compactWithModel: boolean;
-  discordBotToken?: string;
+  discordBotToken: string | undefined;
   /** Discord user ids allowed to talk to the agent and answer approvals. */
   discordAllowedUserIds: string[];
   /** Channel for notifications; defaults to a DM with the first allowed user. */
-  discordChannelId?: string;
+  discordChannelId: string | undefined;
+  /** AgentMail API key; with agentmailInboxId it turns the email connector on. */
+  agentmailApiKey: string | undefined;
+  /** The AgentMail inbox the agent reads and sends from, e.g. agent@agentmail.to. */
+  agentmailInboxId: string | undefined;
+  agentmailBaseUrl: string;
+  /** Realtime websocket for new mail; empty polls only. */
+  agentmailWebsocketUrl: string | undefined;
+  /** How often the inbox is checked for mail the websocket missed. */
+  agentmailPollSeconds: number;
+  /** Senders (user@example.com or @example.com) whose mail becomes events. Empty accepts all. */
+  agentmailAllowedSenders: string[];
   costPerMTokIn: number;
   costPerMTokOut: number;
   /** Turn the browser_* tools on. */
   browser: boolean;
   browserHeadless: boolean;
   /** Chromium/Chrome binary; empty uses Playwright's own download. */
-  browserExecutable?: string;
+  browserExecutable: string | undefined;
   /** Host globs whose page content is treated as trusted (no taint). */
   browserTrustedHosts: string[];
 };
@@ -203,23 +210,23 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     stopPath: path.join(dataDir, "STOP"),
     host: overrides.host ?? process.env.HOST ?? "127.0.0.1",
     port: overrides.port ?? envInt("PORT", 8787),
-    webhookSecret: overrides.webhookSecret ?? process.env.WEBHOOK_SECRET ?? "",
+    webhookSecret: overrides.webhookSecret ?? envSecret("WEBHOOK_SECRET") ?? "",
     requireWebhookSecret:
       overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
     approvalSecret:
-      overrides.approvalSecret ?? process.env.APPROVAL_SECRET ?? randomBytes(32).toString("hex"),
+      overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
     deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? process.env.DELIVERY_WEBHOOK_URL,
     deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
     agentName: overrides.agentName ?? process.env.AGENT_NAME ?? "Personal agent",
-    brain: overrides.brain ?? envBrain(),
-    anthropicApiKey: overrides.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY,
+    brain: overrides.brain ?? envEnum("BRAIN", BRAINS, "auto"),
+    anthropicApiKey: overrides.anthropicApiKey ?? envSecret("ANTHROPIC_API_KEY"),
     anthropicModel:
       overrides.anthropicModel ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
     anthropicBaseUrl:
       overrides.anthropicBaseUrl ??
       process.env.ANTHROPIC_BASE_URL ??
       "https://api.anthropic.com",
-    openaiApiKey: overrides.openaiApiKey ?? process.env.OPENAI_API_KEY,
+    openaiApiKey: overrides.openaiApiKey ?? envSecret("OPENAI_API_KEY"),
     openaiModel: overrides.openaiModel ?? process.env.OPENAI_MODEL ?? "gpt-5.5",
     openaiBaseUrl:
       overrides.openaiBaseUrl ??
@@ -227,7 +234,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       "https://api.openai.com/v1",
     geminiApiKey:
       overrides.geminiApiKey ??
-      process.env.GEMINI_API_KEY ??
+      envSecret("GEMINI_API_KEY") ??
       process.env.GOOGLE_API_KEY,
     geminiModel:
       overrides.geminiModel ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
@@ -267,11 +274,11 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     tailscaleHostname: overrides.tailscaleHostname ?? (process.env.TAILSCALE_HOSTNAME || undefined),
     tailscaleSocket: overrides.tailscaleSocket ?? process.env.TAILSCALE_SOCKET ?? "/var/run/tailscale/tailscaled.sock",
     tailscaleServeSocket: overrides.tailscaleServeSocket ?? (process.env.TAILSCALE_SERVE_SOCKET || undefined),
-    engine: overrides.engine ?? envEngine(),
+    engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     workspaceDir,
     readRoots: overrides.readRoots ?? envList("FS_READ_ROOTS").map((item) => path.resolve(item)),
-    sandbox: overrides.sandbox ?? envSandbox(),
+    sandbox: overrides.sandbox ?? envEnum("SANDBOX", SANDBOX_MODES, "auto"),
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
     sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
     commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),
@@ -292,9 +299,18 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     subagentMaxDepth: overrides.subagentMaxDepth ?? envInt("SUBAGENT_MAX_DEPTH", 1),
     maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envNumber("MAX_BUDGET_USD_PER_RUN", 2),
     compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
-    discordBotToken: overrides.discordBotToken ?? process.env.DISCORD_BOT_TOKEN,
+    discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
     discordAllowedUserIds: overrides.discordAllowedUserIds ?? envList("DISCORD_ALLOWED_USER_IDS"),
     discordChannelId: overrides.discordChannelId ?? process.env.DISCORD_CHANNEL_ID,
+    agentmailApiKey: overrides.agentmailApiKey ?? envSecret("AGENTMAIL_API_KEY"),
+    agentmailInboxId: overrides.agentmailInboxId ?? (process.env.AGENTMAIL_INBOX_ID || undefined),
+    agentmailBaseUrl: overrides.agentmailBaseUrl ?? process.env.AGENTMAIL_BASE_URL ?? "https://api.agentmail.to",
+    agentmailWebsocketUrl: "agentmailWebsocketUrl" in overrides ? overrides.agentmailWebsocketUrl
+      : process.env.AGENTMAIL_WEBSOCKET_URL === undefined ? "wss://ws.agentmail.to"
+      : process.env.AGENTMAIL_WEBSOCKET_URL || undefined,
+    agentmailPollSeconds: overrides.agentmailPollSeconds ?? envInt("AGENTMAIL_POLL_SECONDS", 60),
+    agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envList("AGENTMAIL_ALLOWED_SENDERS", [], /,/))
+      .map((sender) => sender.toLowerCase()),
     costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
     costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
     browser: overrides.browser ?? envBool("BROWSER", true),
@@ -313,6 +329,12 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       throw new Error(`FS_READ_ROOTS entry ${root} would expose DATA_DIR to the agent`);
     }
   }
+  if (Boolean(config.agentmailApiKey) !== Boolean(config.agentmailInboxId)) {
+    throw new Error("Set both AGENTMAIL_API_KEY and AGENTMAIL_INBOX_ID to use email, or neither");
+  }
+  if (!Number.isSafeInteger(config.agentmailPollSeconds) || config.agentmailPollSeconds < 10) {
+    throw new Error("AGENTMAIL_POLL_SECONDS must be at least 10");
+  }
   if (config.discordBotToken && config.discordAllowedUserIds.length === 0) {
     throw new Error("DISCORD_ALLOWED_USER_IDS is required when DISCORD_BOT_TOKEN is set");
   }
@@ -323,7 +345,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   }
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (!["127.0.0.1", "::1", "localhost"].includes(config.host) &&
-      ((!overrides.approvalSecret && !process.env.APPROVAL_SECRET) ||
+      ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
        config.approvalSecret.length < 24 || !config.webhookSecret)) {
     throw new Error("Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET");
   }

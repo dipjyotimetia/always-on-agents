@@ -4,7 +4,7 @@ A Bun and TypeScript runtime for a personal agent that lives on your Linux machi
 
 ## Quick start
 
-Requires Bun 1.4.4 or later. Try a single run with the deterministic mock model and a fresh local data directory.
+Requires Bun 1.4.5 or later, or Docker (see [Run it in Docker](#run-it-in-docker)). Try a single run with the deterministic mock model and a fresh local data directory.
 
 ```bash
 bun install --frozen-lockfile
@@ -208,6 +208,35 @@ bun run start silences
 
 For credentialed requests, use the secret catalog described in [Secrets from 1Password](#secrets-from-1password). The older `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>` and `AOA_METHODS_<NAME>` variables still work: each becomes a catalog entry that asks for approval, is bound to that exact endpoint and methods, and returns only the response status. Redirects are refused. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt. Inbox payloads are wrapped as untrusted data and screened before they reach the model.
 
+## Run it in Docker
+
+[`compose.yaml`](compose.yaml) builds the image from the [`Dockerfile`](Dockerfile) (Bun, bubblewrap, git and a headless Chromium matched to Playwright) and runs it as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
+
+```bash
+cp .env.example .env     # set APPROVAL_SECRET (24+ characters), WEBHOOK_SECRET and a model key
+docker compose up -d --build
+docker compose exec agent bun dist/cli.js doctor
+docker compose exec agent bun dist/cli.js approval list
+```
+
+The control UI is on `http://127.0.0.1:8787/ui` (loopback only). Inside the container the runtime listens on all interfaces, which is why both secrets are required. If you publish a different host port, add `localhost:<port>` to `ALLOWED_HOSTS`. Build without the browser with `INSTALL_BROWSER=false docker compose build`. Secrets such as `ANTHROPIC_API_KEY`, `DISCORD_BOT_TOKEN` and `AGENTMAIL_API_KEY` can also come from files: set `NAME_FILE=/run/secrets/<name>` and mount the file as a Compose secret.
+
+**Command sandbox.** bubblewrap needs to create user, PID and network namespaces and mount a fresh `/proc`. Docker's default seccomp and AppArmor profiles and its masked `/proc` paths forbid that, so by default `doctor` reports that bubblewrap cannot create a sandbox, and every `run_command` waits for your approval. The container itself is still the boundary: the agent sees only the image, its volume and folders you mount. To sandbox each command as well, add [`compose.sandbox.yaml`](compose.sandbox.yaml):
+
+```bash
+docker compose -f compose.yaml -f compose.sandbox.yaml up -d
+```
+
+It sets `SANDBOX=bwrap` (the runtime refuses to start if the sandbox still cannot run) and lifts the default seccomp, AppArmor and `/proc` masking for this container only. Capabilities stay dropped and `no-new-privileges` stays on, but the container gets a wider kernel syscall surface; that is the trade-off for allow rules on commands. On Ubuntu 23.10 and later hosts, unprivileged user namespaces are also restricted by AppArmor: `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` (persist it in `/etc/sysctl.d/`). CI checks this mode on every pull request.
+
+**Host access.** The agent cannot touch the host beyond what you mount. To let it read your projects, mount them read-only and list them in `FS_READ_ROOTS` (for example `~/projects:/mnt/projects:ro` with `FS_READ_ROOTS=/mnt/projects`). For full host administration (systemd, packages, your home), run it natively under systemd instead ([below](#run-it-on-your-linux-machine)).
+
+**Browser.** Chromium runs headless inside the container without its own sandbox, as Playwright does by default; the container and the browser's host allow list are its boundaries. Its profile lives in the data volume.
+
+**Tailscale.** `docker compose --profile tailscale up -d` adds a `tailscale/tailscale` sidecar that serves the UI on `https://<TS_HOSTNAME>.<tailnet>.ts.net` through the agent's private unix socket, using [`deploy/docker/tailscale-serve.json`](deploy/docker/tailscale-serve.json). Set `TS_AUTHKEY`, `TAILSCALE_USERS` and `TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock` in `.env`. The two containers share that socket's folder; the agent creates the socket with mode 0000, so only tailscaled (root in its container) can connect, which keeps identity headers trustworthy as on a native install.
+
+**1Password.** Put the service account token in a file readable by uid 10001 (`chgrp 10001 op-token && chmod 0440 op-token`) and set `OP_TOKEN_FILE=./op-token` in `.env`. Compose mounts it as a secret at `/run/secrets/op_service_account_token`; the runtime reads it once at startup. Commands run in the bubblewrap sandbox never see `/run`, but without the sandbox an approved command runs as the same user and could read the file, so review command approvals with that in mind or use `compose.sandbox.yaml`.
+
 ## Run it on your Linux machine
 
 Host access is safe only with the agent separated from its own runtime data. Run the service as a dedicated user, give it a workspace it may write to, and install [bubblewrap](https://github.com/containers/bubblewrap) so commands run in a sandbox.
@@ -299,6 +328,15 @@ Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`]
 
 Create a bot in the Discord Developer Portal, enable the **Message Content** intent, and DM it or invite it to a private server. Set `DISCORD_BOT_TOKEN` and `DISCORD_ALLOWED_USER_IDS` (your user id). The adapter connects out to the Discord Gateway, so no public endpoint is needed. Your messages become `chat` events in a session per channel, notifications are posted back to that channel (or a DM, or `DISCORD_CHANNEL_ID`), and approval requests arrive with **Approve** and **Deny** buttons that only allowed users can press. `!status`, `!stop`, `!resume` and `!untaint` control the runtime. Approval messages include the full stored arguments, so keep the bot in a DM or a private channel; when the arguments are too long for one Discord message, only **Deny** is offered and you approve with `always-on approval show <id>` and `approval approve <id>`. Without `DISCORD_CHANNEL_ID` the bot listens to DMs only; set it to use a server channel, which also needs the Message Content intent. The bot uses the Gateway, so leave the Interactions Endpoint URL in the Developer Portal empty, or button presses go there instead. Other platforms plug in through the `ChatAdapter` interface in [`src/gateway`](src/gateway).
 
+### Email (AgentMail)
+
+Give the agent its own email inbox with [AgentMail](https://agentmail.to): create an inbox and an API key, then set `AGENTMAIL_API_KEY` and `AGENTMAIL_INBOX_ID` (the inbox address, such as `my-agent@agentmail.to`). The connector checks the inbox every `AGENTMAIL_POLL_SECONDS` (default 60) and subscribes to AgentMail's websocket so new mail is picked up within seconds; both are outbound connections, so no public endpoint is needed. Mail that arrived before the first start is not replayed.
+
+- **Inbound mail is untrusted.** Each message becomes an `email` event in a session per email thread, with the sender, subject, text and attachment names. The event taints its session: secrets are off, risky tools escalate to approval, and the content is wrapped as data. `AGENTMAIL_ALLOWED_SENDERS` (`you@example.com,@yourcompany.com`) limits which senders become events at all.
+- **Outbound mail always needs your approval.** The agent replies with `request_approval` / `send_external` and `{ to, cc, subject, body, inReplyTo }`; you see the full message in Discord or the UI. Once approved, it goes out from the inbox, as a reply in the same thread when `inReplyTo` names the message. Each send carries an `Idempotency-Key`, so a retried delivery never sends the same email twice. External sends to anything other than email addresses still go to `DELIVERY_WEBHOOK_URL` or the chat.
+
+Other providers plug in through the `Connector` interface in [`src/gateway/types.ts`](src/gateway/types.ts).
+
 ### Engines and models
 
 `ENGINE=native` (default) runs this repo's loop with Anthropic, OpenAI or Gemini, with optional `BRAIN_FALLBACK`. `ENGINE=claude-agent-sdk` runs each run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview): Claude Code's Bash, file, web and subagent tools, with the same operator policy applied through a `PreToolUse` hook (so calls the SDK would allow on its own are still checked) and `canUseTool` for approvals, the SDK sandbox limited to the workspace, the SDK session resumed per inbox session, the runtime's memory, outbox and timers exposed as an in-process MCP server, your agent files passed as SDK agents, and `MAX_BUDGET_USD_PER_RUN` capping spend including subagents. An approved SDK call is granted once for the same command, file and content. `ANTHROPIC_API_KEY` is hidden from commands the SDK runs, and the browser tools are offered as `mcp__runtime__browser_*`.
@@ -330,12 +368,14 @@ Create a bot in the Discord Developer Portal, enable the **Message Content** int
 | Service and CLI | [Runtime](src/runtime.ts), [CLI](src/cli.ts), [HTTP handler](src/http/handler.ts) |
 | Agent execution | [Worker](src/worker/worker.ts), [agent loop](src/agent/loop.ts), [tools](src/agent/tools.ts), [dispatch and subagents](src/agent/dispatch.ts), [Agent SDK engine](src/agent/sdk-engine.ts) |
 | Host access | [Policy](src/policy/policy.ts), [sandbox](src/tools/sandbox.ts), [files](src/tools/fs.ts), [web](src/tools/web.ts), [checkpoints](src/tools/checkpoint.ts), [MCP](src/mcp/client.ts) |
-| Agents and chat | [Agent files](src/agents/registry.ts), [skills](src/skills/store.ts), [Discord](src/gateway/discord.ts), [cron](src/timers/cron.ts) |
+| Agents and chat | [Agent files](src/agents/registry.ts), [skills](src/skills/store.ts), [Discord](src/gateway/discord.ts), [email](src/gateway/agentmail.ts), [cron](src/timers/cron.ts) |
 | Durable state | [Schema](src/db.ts), [inbox](src/inbox/store.ts), [timers](src/timers/store.ts), [routines](src/timers/routines.ts), [memory](src/memory/store.ts) |
 | Control UI and Tailscale | [Page](src/ui/page.ts), [control API](src/http/control.ts), [read models](src/ui/api.ts), [live feed](src/ops/live.ts), [operator auth](src/http/auth.ts), [tailscaled client](src/tailscale/client.ts) |
-| Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [secret broker](src/secrets/broker.ts), [dispatcher](src/outbox/dispatcher.ts) |
+| Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [secret broker](src/secrets/broker.ts), [dispatcher](src/outbox/dispatcher.ts), [external sends](src/outbox/external.ts) |
 
-Run `bun run typecheck`, `bun run test`, and `bun run build` before contributing. [GitHub Actions](.github/workflows/ci.yml) runs the same checks on pull requests and pushes to `main`.
+Run `bun run typecheck`, `bun run test`, and `bun run build` before contributing. [GitHub Actions](.github/workflows/ci.yml) runs the same checks on pull requests and pushes to `main`, and builds and smoke-tests the Docker image, including the bubblewrap sandbox inside it.
+
+The code targets ES2024 with `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax` and `erasableSyntaxOnly`, so it runs unchanged under Bun's type stripping: no enums, namespaces or constructor parameter properties.
 
 ## License
 

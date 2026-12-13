@@ -7,6 +7,7 @@ import {
   markDeferredFailed,
 } from "./defer.js";
 import { enqueueOutbox } from "../outbox/store.js";
+import { formatExternal, parseExternalArgs } from "../outbox/external.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../config.js";
 import type { McpManager } from "../mcp/client.js";
@@ -15,6 +16,7 @@ import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/bro
 import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
 import { isSessionTainted } from "../db.js";
+import { errorMessage } from "../util/errors.js";
 
 /**
  * Execute an approved deferred call using the *stored* arguments only.
@@ -65,17 +67,17 @@ export async function executeApprovedCall(opts: {
     let result: unknown;
     switch (row.tool_name) {
       case "send_external": {
-        const to = String(args.to ?? "");
-        const subject = String(args.subject ?? "");
-        const body = String(args.body ?? args.text ?? subject);
-        // Deliver via outbox — credentials injected only if channel needs them later
-        result = { queued: true, to, subject };
+        const message = parseExternalArgs(args);
+        if (typeof message === "string") throw new Error(message);
+        const to = message.to.join(", ");
+        // The outbox routes it: an email connector, the delivery webhook, or the chat.
+        result = { queued: true, to, subject: message.subject };
         opts.guard(() => {
           enqueueOutbox(opts.db, {
             inboxId: row.inbox_id,
             channel: "external",
-            body: `To: ${to}\nSubject: ${subject}\n\n${body}`,
-            meta: { deferredId: row.id, to, subject },
+            body: formatExternal(message),
+            meta: { deferredId: row.id, to, subject: message.subject, external: message },
             idempotencyKey: `exec:${idemKey}`,
           });
           markDeferredExecuted(opts.db, row.id, result);
@@ -130,7 +132,7 @@ export async function executeApprovedCall(opts: {
     opts.guard(() => markDeferredExecuted(opts.db, row.id, result));
     return { ok: true, result };
   } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
+    const raw = errorMessage(err);
     const message = secrets ? secrets.redact(raw) : raw;
     opts.guard(() => markDeferredFailed(opts.db, row.id, message));
     return { ok: false, result: { error: message } };
@@ -186,6 +188,6 @@ async function executeSecretUse(opts: {
     opts.guard(() => markDeferredExecuted(db, row.id, result));
     return { ok: true, result };
   } catch (err) {
-    return failWith(secrets.redact(err instanceof Error ? err.message : String(err)));
+    return failWith(secrets.redact(errorMessage(err)));
   }
 }

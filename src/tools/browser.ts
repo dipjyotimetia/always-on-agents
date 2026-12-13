@@ -5,6 +5,7 @@ import type { Config } from "../config.js";
 import { globMatch } from "../policy/policy.js";
 import { assertPublicUrl } from "./web.js";
 import { resolveForWrite } from "./fs.js";
+import { errorMessage } from "../util/errors.js";
 
 /**
  * Browser control through Playwright. One persistent Chromium profile lives in
@@ -28,7 +29,11 @@ export class BrowserManager {
   private pages = new Map<string, Page>();
   private hostChecks = new Map<string, Promise<boolean>>();
 
-  constructor(private readonly config: Config) {}
+  private readonly config: Config;
+
+  constructor(config: Config) {
+    this.config = config;
+  }
 
   private async launch(): Promise<BrowserContext> {
     const { chromium } = await import("playwright-core");
@@ -77,7 +82,7 @@ export class BrowserManager {
   async page(key: string): Promise<Page> {
     this.context ??= this.launch().catch((error: unknown) => {
       this.context = undefined;
-      throw new Error(`browser unavailable: ${error instanceof Error ? error.message : String(error)}. ` +
+      throw new Error(`browser unavailable: ${errorMessage(error)}. ` +
         "Install Chromium with `bunx playwright-core install chromium` or set BROWSER_EXECUTABLE.");
     });
     const context = await this.context;

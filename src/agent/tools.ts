@@ -17,6 +17,8 @@ import { proposeSkill, readSkill } from "../skills/store.js";
 import { searchTranscripts } from "../memory/search.js";
 import { randomUUID } from "node:crypto";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
+import { errorMessage } from "../util/errors.js";
+import { parseExternalArgs } from "../outbox/external.js";
 
 export type ToolContext = {
   db: Db;
@@ -121,7 +123,8 @@ export const TOOL_DEFS: ToolDef[] = [
       args: {
         type: "object",
         description:
-          "Stored arguments. For send_external include to, subject, and body.",
+          "Stored arguments. For send_external include to, subject and body; optional cc. " +
+          "To answer an email, set inReplyTo to its messageId so the reply stays in the thread.",
         additionalProperties: true,
       },
       reason: { type: "string", description: "Why approval is required." },
@@ -365,7 +368,7 @@ export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
     }
     return result;
   } catch (err) {
-    return fail(call.id, err instanceof Error ? err.message : String(err));
+    return fail(call.id, errorMessage(err));
   }
 }
 
@@ -441,9 +444,9 @@ function executeToolInner(ctx: ToolContext, call: ToolCall): ToolResult {
         return fail(call.id, "approval arguments must be an object");
       }
       const args = supplied as Record<string, unknown>;
-      if (action === "send_external" && (typeof args.to !== "string" || !args.to.trim() ||
-          typeof args.body !== "string" || !args.body.trim())) {
-        return fail(call.id, "send_external requires recipient and body");
+      if (action === "send_external") {
+        const problem = parseExternalArgs(args);
+        if (typeof problem === "string") return fail(call.id, problem);
       }
       if (action === "proxied_request" &&
           (typeof args.url !== "string" || typeof (args.method ?? "POST") !== "string" ||
