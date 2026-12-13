@@ -21,20 +21,13 @@ export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): s
   return env[name] || undefined;
 }
 
-function envBrain(): BrainKind {
-  const raw = process.env.BRAIN;
-  if (!raw) return "auto";
+/** Parse an environment variable as one of a fixed set of lower-case values. */
+function envEnum<const T extends string>(name: string, values: readonly T[], fallback: T): T {
+  const raw = process.env[name];
+  if (!raw) return fallback;
   const value = raw.toLowerCase();
-  if (
-    value === "auto" ||
-    value === "mock" ||
-    value === "anthropic" ||
-    value === "openai" ||
-    value === "gemini"
-  ) {
-    return value;
-  }
-  throw new Error(`Unknown BRAIN value: ${raw}`);
+  if ((values as readonly string[]).includes(value)) return value as T;
+  throw new Error(`Unknown ${name} value: ${raw}`);
 }
 
 function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:]/): string[] {
@@ -43,28 +36,21 @@ function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:
   return raw.split(separator).map((item) => item.trim()).filter(Boolean);
 }
 
-function envEngine(): EngineKind {
-  const raw = (process.env.ENGINE ?? "native").toLowerCase();
-  if (raw === "native" || raw === "claude-agent-sdk") return raw;
-  throw new Error(`Unknown ENGINE value: ${raw}`);
-}
-
-function envSandbox(): SandboxMode {
-  const raw = (process.env.SANDBOX ?? "auto").toLowerCase();
-  if (raw === "auto" || raw === "bwrap" || raw === "none") return raw;
-  throw new Error(`Unknown SANDBOX value: ${raw}`);
-}
+const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisfies readonly BrainKind[];
+const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
+const ENGINES = ["native", "claude-agent-sdk"] as const;
+const SANDBOX_MODES = ["auto", "bwrap", "none"] as const;
 
 function envBrainList(name: string): ResolvedBrain[] {
   return envList(name).map((value) => {
     const kind = value.toLowerCase();
-    if (kind === "anthropic" || kind === "openai" || kind === "gemini" || kind === "mock") return kind;
+    if ((RESOLVED_BRAINS as readonly string[]).includes(kind)) return kind as ResolvedBrain;
     throw new Error(`Unknown brain in ${name}: ${value}`);
   });
 }
 
-export type EngineKind = "native" | "claude-agent-sdk";
-export type SandboxMode = "auto" | "bwrap" | "none";
+export type EngineKind = (typeof ENGINES)[number];
+export type SandboxMode = (typeof SANDBOX_MODES)[number];
 
 function envNumber(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -232,7 +218,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? process.env.DELIVERY_WEBHOOK_URL,
     deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
     agentName: overrides.agentName ?? process.env.AGENT_NAME ?? "Personal agent",
-    brain: overrides.brain ?? envBrain(),
+    brain: overrides.brain ?? envEnum("BRAIN", BRAINS, "auto"),
     anthropicApiKey: overrides.anthropicApiKey ?? envSecret("ANTHROPIC_API_KEY"),
     anthropicModel:
       overrides.anthropicModel ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
@@ -288,11 +274,11 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     tailscaleHostname: overrides.tailscaleHostname ?? (process.env.TAILSCALE_HOSTNAME || undefined),
     tailscaleSocket: overrides.tailscaleSocket ?? process.env.TAILSCALE_SOCKET ?? "/var/run/tailscale/tailscaled.sock",
     tailscaleServeSocket: overrides.tailscaleServeSocket ?? (process.env.TAILSCALE_SERVE_SOCKET || undefined),
-    engine: overrides.engine ?? envEngine(),
+    engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     workspaceDir,
     readRoots: overrides.readRoots ?? envList("FS_READ_ROOTS").map((item) => path.resolve(item)),
-    sandbox: overrides.sandbox ?? envSandbox(),
+    sandbox: overrides.sandbox ?? envEnum("SANDBOX", SANDBOX_MODES, "auto"),
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
     sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
     commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),

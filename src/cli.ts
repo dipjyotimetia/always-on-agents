@@ -9,7 +9,7 @@ import { approveSkill, listSkills, rejectSkill } from "./skills/store.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "./tools/checkpoint.js";
 import { loadAgents } from "./agents/registry.js";
 import { evaluatePolicy, loadPolicy } from "./policy/policy.js";
-import { resolveSandbox, runCommand } from "./tools/sandbox.js";
+import { probeBwrap, resolveSandbox, runCommand } from "./tools/sandbox.js";
 import { getUsageReport } from "./ops/metrics.js";
 import { DREAM_INSTRUCTION } from "./memory/dream.js";
 import { createFollowup, createSchedule } from "./timers/store.js";
@@ -214,7 +214,8 @@ async function main(): Promise<void> {
       }
       case "doctor": {
         const sandbox = resolveSandbox(runtime.config);
-        let probe = "skipped";
+        const bwrap = probeBwrap();
+        let probe = bwrap.ok ? "skipped" : bwrap.reason;
         if (sandbox === "bwrap") {
           const result = await runCommand(runtime.config, {
             command: `test -e "${runtime.config.dbPath}" && echo visible || echo hidden`,
@@ -232,6 +233,16 @@ async function main(): Promise<void> {
           webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
           secrets: (runtime.services(), { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword }),
           chat: runtime.adapters.map((adapter) => adapter.name),
+          connectors: runtime.connectors.map((connector) => connector.name),
+          ...(runtime.config.agentmailInboxId ? {
+            email: {
+              inbox: runtime.config.agentmailInboxId,
+              websocket: Boolean(runtime.config.agentmailWebsocketUrl),
+              pollSeconds: runtime.config.agentmailPollSeconds,
+              allowedSenders: runtime.config.agentmailAllowedSenders.length ? runtime.config.agentmailAllowedSenders : "any (all tainted)",
+            },
+          } : {}),
+          inContainer: existsSync("/.dockerenv") || existsSync("/run/.containerenv"),
           agents: [...loadAgents(runtime.config.agentsDir).keys()],
           skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
           runningAsRoot: process.getuid?.() === 0,

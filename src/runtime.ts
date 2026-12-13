@@ -20,7 +20,7 @@ import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, 
 import { loadMcpConfig, McpManager } from "./mcp/client.js";
 import { BrowserManager } from "./tools/browser.js";
 import { DEFAULT_POLICY, loadPolicy } from "./policy/policy.js";
-import { resolveSandbox } from "./tools/sandbox.js";
+import { probeBwrap, resolveSandbox } from "./tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import { LiveBus } from "./ops/live.js";
 import { createTailscaleClient, type TailscaleClient } from "./tailscale/client.js";
@@ -212,7 +212,8 @@ export function createRuntime(opts: {
       if (sandbox === "none") {
         console.warn(JSON.stringify({
           type: "runtime.warning",
-          message: "bubblewrap not found: run_command and Bash always require approval. Install bubblewrap to sandbox commands.",
+          message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
+            "Install bubblewrap to sandbox commands; under Docker see README \"Run it in Docker\".",
         }));
       }
 
@@ -253,6 +254,12 @@ export function createRuntime(opts: {
       await Promise.allSettled([mcp?.close(), browser?.close()]);
     },
   };
+}
+
+function sandboxOffReason(config: Config): string {
+  if (config.sandbox === "none") return "SANDBOX=none";
+  const probe = probeBwrap();
+  return probe.ok ? "sandbox off" : probe.reason;
 }
 
 async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Promise<void> {

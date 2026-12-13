@@ -13,14 +13,34 @@ export type CommandResult = {
   sandboxed: boolean;
 };
 
-let bwrapAvailable: boolean | undefined;
+type BwrapProbe = { ok: true } | { ok: false; reason: string };
+let probe: BwrapProbe | undefined;
+
+/**
+ * Whether bubblewrap is installed and can create the namespaces the sandbox uses.
+ * Installed is not enough: inside a container with the default seccomp and
+ * AppArmor profiles, bwrap exists but cannot unshare or mount /proc.
+ */
+export function probeBwrap(): BwrapProbe {
+  if (probe) return probe;
+  const result = spawnSync("bwrap", [
+    "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+    "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup-try",
+    "/bin/true",
+  ], { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 });
+  if (result.error) probe = { ok: false, reason: "bubblewrap is not installed" };
+  else if (result.status === 0) probe = { ok: true };
+  else {
+    probe = {
+      ok: false,
+      reason: `bubblewrap is installed but cannot create a sandbox here: ${result.stderr.toString("utf8").trim().slice(0, 200)}`,
+    };
+  }
+  return probe;
+}
 
 export function hasBwrap(): boolean {
-  if (bwrapAvailable === undefined) {
-    const probe = spawnSync("bwrap", ["--version"], { stdio: "ignore" });
-    bwrapAvailable = probe.status === 0;
-  }
-  return bwrapAvailable;
+  return probeBwrap().ok;
 }
 
 /** Variables a sandboxed command may inherit. Everything else, including API keys, is dropped. */
@@ -97,8 +117,9 @@ function hide(args: string[], target: string): void {
 
 export function resolveSandbox(config: Config): "bwrap" | "none" {
   if (config.sandbox === "none") return "none";
-  if (hasBwrap()) return "bwrap";
-  if (config.sandbox === "bwrap") throw new Error("SANDBOX=bwrap but bubblewrap is not installed");
+  const result = probeBwrap();
+  if (result.ok) return "bwrap";
+  if (config.sandbox === "bwrap") throw new Error(`SANDBOX=bwrap but ${result.reason}`);
   return "none";
 }
 
