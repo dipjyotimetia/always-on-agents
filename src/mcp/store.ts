@@ -230,7 +230,10 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
     `INSERT INTO mcp_secrets (server_id, secrets_json) VALUES (?, ?)
      ON CONFLICT(server_id) DO UPDATE SET secrets_json = excluded.secrets_json`,
   ).run(id, JSON.stringify(secrets));
-  if (identityChanged) db.prepare("DELETE FROM mcp_tokens WHERE server_id = ?").run(id);
+  if (identityChanged) {
+    db.prepare("DELETE FROM mcp_tokens WHERE server_id = ?").run(id);
+    db.prepare("DELETE FROM mcp_auth_state WHERE server_id = ?").run(id);
+  }
   const saved = loadMcpRuntime(db, id);
   if (!saved) throw new McpConfigError("MCP server was not saved");
   return toPublicFromRuntime(saved);
@@ -256,6 +259,57 @@ export function saveMcpToken(db: Db, serverId: string, token: StoredToken): void
 
 export function clearMcpToken(db: Db, serverId: string): void {
   db.prepare("DELETE FROM mcp_tokens WHERE server_id = ?").run(serverId);
+  db.prepare("DELETE FROM mcp_auth_state WHERE server_id = ?").run(serverId);
+}
+
+export type PersistedAuth = {
+  tokens?: unknown;
+  discovery?: unknown;
+  verifier?: string;
+  oauthState?: string;
+  redirectUri?: string;
+};
+
+export function readPersistedAuth(db: Db, serverId: string): PersistedAuth {
+  const row = db.prepare(
+    "SELECT tokens_json, discovery_json, verifier, oauth_state, redirect_uri FROM mcp_auth_state WHERE server_id = ?",
+  ).get(serverId) as {
+    tokens_json: string | null;
+    discovery_json: string | null;
+    verifier: string | null;
+    oauth_state: string | null;
+    redirect_uri: string | null;
+  } | undefined;
+  if (!row) return {};
+  return {
+    ...(row.tokens_json ? { tokens: JSON.parse(row.tokens_json) as unknown } : {}),
+    ...(row.discovery_json ? { discovery: JSON.parse(row.discovery_json) as unknown } : {}),
+    ...(row.verifier ? { verifier: row.verifier } : {}),
+    ...(row.oauth_state ? { oauthState: row.oauth_state } : {}),
+    ...(row.redirect_uri ? { redirectUri: row.redirect_uri } : {}),
+  };
+}
+
+export function writePersistedAuth(db: Db, serverId: string, patch: PersistedAuth): void {
+  const current = readPersistedAuth(db, serverId);
+  const next = { ...current, ...patch };
+  db.prepare(
+    `INSERT INTO mcp_auth_state (server_id, tokens_json, discovery_json, verifier, oauth_state, redirect_uri)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(server_id) DO UPDATE SET
+       tokens_json = excluded.tokens_json,
+       discovery_json = excluded.discovery_json,
+       verifier = excluded.verifier,
+       oauth_state = excluded.oauth_state,
+       redirect_uri = excluded.redirect_uri`,
+  ).run(
+    serverId,
+    next.tokens === undefined ? null : JSON.stringify(next.tokens),
+    next.discovery === undefined ? null : JSON.stringify(next.discovery),
+    next.verifier ?? null,
+    next.oauthState ?? null,
+    next.redirectUri ?? null,
+  );
 }
 
 export function recordMcpStatus(db: Db, id: string, error: string | null, discovered: DiscoveredServer | null): void {

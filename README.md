@@ -157,7 +157,7 @@ For credentialed requests, configure `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>`,
 
 ## MCP servers
 
-The dashboard configures remote [MCP](https://modelcontextprotocol.io/specification/2026-07-28) servers on protocol `2026-07-28`. The runtime speaks stateless Streamable HTTP: every request carries the protocol version, client identity, and the capabilities selected for that server. Open the MCP section, save a server, and use Test to call `server/discover`.
+The dashboard configures remote [MCP](https://modelcontextprotocol.io/specification/2026-07-28) servers through [`@modelcontextprotocol/client`](https://ts.sdk.modelcontextprotocol.io/v2/). The client is pinned to protocol `2026-07-28` and uses the SDK's Streamable HTTP transport, OAuth providers, and capability negotiation. Open the MCP section, save a server, and use Test to call `server/discover`.
 
 | Auth | What the operator provides | How requests are authorized |
 | --- | --- | --- |
@@ -179,7 +179,7 @@ Choose which server features to use (tools, resources, prompts) and which client
 | Agent execution | [Worker](src/worker/worker.ts), [agent loop](src/agent/loop.ts), [tools](src/agent/tools.ts) |
 | Durable state | [Schema](src/db.ts), [inbox](src/inbox/store.ts), [timers](src/timers/store.ts), [routines](src/timers/routines.ts), [memory](src/memory/store.ts) |
 | Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [dispatcher](src/outbox/dispatcher.ts) |
-| MCP | [Protocol](src/mcp/protocol.ts), [authorization](src/mcp/auth.ts), [client](src/mcp/client.ts), [dashboard routes](src/mcp/http.ts) |
+| MCP | [SDK session](src/mcp/sdk.ts), [agent bridge](src/mcp/bridge.ts), [dashboard routes](src/mcp/http.ts) |
 
 Run `bun run typecheck`, `bun run test`, and `bun run build` before contributing. [GitHub Actions](.github/workflows/ci.yml) runs the same checks on pull requests and pushes to `main`.
 

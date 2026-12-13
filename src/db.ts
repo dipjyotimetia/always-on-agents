@@ -180,6 +180,15 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
   issuer TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS mcp_auth_state (
+  server_id TEXT PRIMARY KEY REFERENCES mcp_servers(id) ON DELETE CASCADE,
+  tokens_json TEXT,
+  discovery_json TEXT,
+  verifier TEXT,
+  oauth_state TEXT,
+  redirect_uri TEXT
+);
+
 CREATE TABLE IF NOT EXISTS mcp_oauth_states (
   state TEXT PRIMARY KEY,
   server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,

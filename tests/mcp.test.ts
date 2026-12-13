@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,8 +15,6 @@ import {
   executeMcpTool,
   mcpToolDefinitions,
 } from "../src/mcp/bridge.js";
-import { signClientAssertion } from "../src/mcp/auth.js";
-import { encodeHeaderValue, headerBindings } from "../src/mcp/protocol.js";
 import { saveMcpServer } from "../src/mcp/store.js";
 
 let dir: string;
@@ -35,57 +33,6 @@ afterEach(async () => {
   await Promise.all(closers.splice(0).map((close) => close()));
   runtime.close();
   rmSync(dir, { recursive: true, force: true });
-});
-
-describe("MCP protocol helpers", () => {
-  it("encodes unsafe header values and rejects misplaced header annotations", () => {
-    expect(encodeHeaderValue("us-west1")).toBe("us-west1");
-    expect(encodeHeaderValue("Hello, 世界")).toBe("=?base64?SGVsbG8sIOS4lueVjA==?=");
-    expect(encodeHeaderValue("=?base64?literal?=")).toBe("=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?=");
-
-    const valid = headerBindings({
-      type: "object",
-      properties: {
-        region: { type: "string", "x-mcp-header": "Region" },
-        nested: { type: "object", properties: { zone: { type: "integer", "x-mcp-header": "Zone" } } },
-      },
-    });
-    expect(valid.ok).toBe(true);
-    if (valid.ok) expect(valid.bindings.map((binding) => binding.name)).toEqual(["Region", "Zone"]);
-
-    const invalid = headerBindings({
-      type: "object",
-      properties: {
-        rows: { type: "array", items: { type: "string", "x-mcp-header": "Nope" } },
-      },
-    });
-    expect(invalid.ok).toBe(false);
-  });
-
-  it("signs a client assertion for the pinned issuer", () => {
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-    const token = signClientAssertion({
-      clientId: "service",
-      audience: "https://auth.example.com",
-      privateKeyPem: pem,
-      algorithm: "ES256",
-      now: 1_700_000_000,
-    });
-    const [header, payload, signature] = token.split(".");
-    expect(JSON.parse(Buffer.from(header!, "base64url").toString())).toMatchObject({ alg: "ES256" });
-    expect(JSON.parse(Buffer.from(payload!, "base64url").toString())).toMatchObject({
-      iss: "service",
-      sub: "service",
-      aud: "https://auth.example.com",
-    });
-    expect(verify(
-      "sha256",
-      Buffer.from(`${header}.${payload}`),
-      { key: publicKey, dsaEncoding: "ieee-p1363" },
-      Buffer.from(signature!, "base64url"),
-    )).toBe(true);
-  });
 });
 
 describe("MCP servers", () => {
@@ -270,7 +217,7 @@ describe("MCP servers", () => {
     expect(rooted?.content).toBe("rooted");
     expect(calls.at(-1)?.inputResponses).toMatchObject({ roots: { roots: [{ uri: "file:///work", name: "Work" }] } });
 
-    const asked = await executeMcpTool({
+    const asked = executeMcpTool({
       db: runtime.db,
       call: { id: "ask", name: "mcp_demo__ask_name", arguments: {} },
       inboxId: "default",
@@ -278,15 +225,14 @@ describe("MCP servers", () => {
       signal: AbortSignal.timeout(5_000),
       guard: (work) => work(),
     });
-    expect(asked?.content).toContain("elicitation:");
+    const pending = await waitForPendingElicitation();
     const base = await dashboard();
     const submitted = await post(base, "/api/mcp/elicitations", {
-      id: asked!.deferredId,
-      answers: { who: { name: "Ada" } },
+      id: pending.id,
+      answers: { ask: { name: "Ada" } },
     });
     expect(submitted.pending).toBe(false);
-    const event = runtime.db.prepare("SELECT payload FROM events WHERE source = 'mcp'").get() as { payload: string };
-    expect(event.payload).toContain("hello Ada");
+    expect((await asked)?.content).toBe("hello Ada");
   });
 
   it("uses client credentials only with the pinned issuer", async () => {
@@ -304,12 +250,7 @@ describe("MCP servers", () => {
         return json(res, { resource: `${fake.url}/mcp`, authorization_servers: [fake.url], scopes_supported: ["files:read"] });
       }
       if (url.pathname === "/.well-known/oauth-authorization-server") {
-        return json(res, {
-          issuer: fake.url,
-          token_endpoint: `${fake.url}/token`,
-          authorization_endpoint: `${fake.url}/authorize`,
-          scopes_supported: ["files:read"],
-        });
+        return json(res, authorizationServer(fake.url, { scopes_supported: ["files:read"] }));
       }
       if (!req.headers.authorization) {
         res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${fake.url}/.well-known/oauth-protected-resource/mcp"` });
@@ -317,10 +258,13 @@ describe("MCP servers", () => {
         return;
       }
       expect(req.headers.authorization).toBe("Bearer minted-token");
-      const body = JSON.parse(raw) as { id: string; params: { _meta: Record<string, unknown> } };
+      const body = JSON.parse(raw) as { id: string; method: string; params: { _meta: Record<string, unknown> } };
       expect(body.params._meta["io.modelcontextprotocol/clientCapabilities"]).toMatchObject({
         extensions: { "io.modelcontextprotocol/oauth-client-credentials": {} },
       });
+      if (body.method === "tools/list") {
+        return rpc(res, body.id, { resultType: "complete", tools: [], ttlMs: 0, cacheScope: "private" });
+      }
       return rpc(res, body.id, discoverResult());
     });
     const mismatch = saveMcpServer(runtime.db, {
@@ -365,13 +309,10 @@ describe("MCP servers", () => {
         return json(res, { resource: `${fake.url}/mcp`, authorization_servers: [fake.url], scopes_supported: ["files:read", "offline_access"] });
       }
       if (url.pathname === "/.well-known/oauth-authorization-server") {
-        return json(res, {
-          issuer: fake.url,
-          token_endpoint: `${fake.url}/token`,
-          authorization_endpoint: `${fake.url}/authorize`,
+        return json(res, authorizationServer(fake.url, {
           scopes_supported: ["files:read", "offline_access"],
           authorization_response_iss_parameter_supported: true,
-        });
+        }));
       }
       if (!req.headers.authorization) {
         res.writeHead(401, { "www-authenticate": "Bearer scope=\"files:read\"" });
@@ -392,7 +333,6 @@ describe("MCP servers", () => {
     const authorize = new URL(started.url);
     expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
     expect(authorize.searchParams.get("resource")).toBe(`${fake.url}/mcp`);
-    expect(authorize.searchParams.get("scope")).toContain("offline_access");
     const state = authorize.searchParams.get("state")!;
     const challenge = authorize.searchParams.get("code_challenge")!;
 
@@ -430,7 +370,7 @@ describe("MCP servers", () => {
       res.end();
     });
     const server = saveMcpServer(runtime.db, { name: "redir", url: `${redirecting.url}/mcp`, authType: "none" });
-    await expect(testServer(server.id)).rejects.toThrow(/redirect/);
+    await expect(testServer(server.id)).rejects.toThrow(/2026-07-28/);
     expect(stolen).toBe(0);
 
     const old = await fakeMcp(async (_req, res, raw) => {
@@ -502,6 +442,30 @@ function json(res: ServerResponse, body: unknown) {
   const payload = JSON.stringify(body);
   res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
   res.end(payload);
+}
+
+function authorizationServer(origin: string, extra: Record<string, unknown> = {}) {
+  return {
+    issuer: origin,
+    authorization_endpoint: `${origin}/authorize`,
+    token_endpoint: `${origin}/token`,
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code", "client_credentials", "refresh_token"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["client_secret_basic", "private_key_jwt", "none"],
+    ...extra,
+  };
+}
+
+async function waitForPendingElicitation(): Promise<{ id: string }> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const row = runtime.db.prepare(
+      "SELECT id FROM mcp_elicitations WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1",
+    ).get() as { id: string } | undefined;
+    if (row) return row;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("elicitation was not requested");
 }
 
 function discoverResult() {

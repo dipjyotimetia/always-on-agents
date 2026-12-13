@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { checkRateLimit } from "../http/ratelimit.js";
-import { McpProtocolError, safeMcpMessage } from "./client.js";
 import { McpConfigError } from "./protocol.js";
+import { safeMcpMessage } from "./sdk.js";
 import {
   beginOauth,
   finishOauth,
@@ -95,17 +95,13 @@ export async function handleMcpHttp(opts: {
     json(res, 404, { error: "not found" });
   } catch (error) {
     if (isCallback) {
-      const message = error instanceof McpConfigError || error instanceof McpProtocolError
-        ? safeMcpMessage(error)
-        : "Authorization could not be completed.";
-      html(res, 400, callbackPage(escapeHtml(message)));
+      html(res, 400, callbackPage(escapeHtml(safeMcpMessage(error))));
       return true;
     }
-    if (error instanceof McpConfigError) json(res, 400, { error: error.message });
-    else if (error instanceof McpProtocolError) json(res, 502, { error: error.message });
-    else if (error instanceof SyntaxError) json(res, 400, { error: error.message });
+    if (error instanceof SyntaxError) json(res, 400, { error: error.message });
     else if (error instanceof Error && error.message === "body too large") json(res, 413, { error: error.message });
-    else json(res, 500, { error: "internal server error" });
+    else if (error instanceof McpConfigError) json(res, 400, { error: error.message });
+    else json(res, 502, { error: safeMcpMessage(error) });
   }
   return true;
 }
