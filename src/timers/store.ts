@@ -1,6 +1,7 @@
 import type { Db } from "../db.js";
 import { nowIso, withTransaction } from "../db.js";
 import { insertEvent } from "../inbox/store.js";
+import { nextCronTime } from "./cron.js";
 
 export type TimerKind = "followup" | "schedule";
 
@@ -10,6 +11,7 @@ export type TimerRow = {
   kind: TimerKind;
   due_at: string;
   every_s: number | null;
+  cron?: string | null;
   session_key: string | null;
   payload: string;
   status: "active" | "done" | "cancelled";
@@ -66,25 +68,32 @@ export function createSchedule(
   db: Db,
   opts: {
     inboxId?: string;
-    dueAt: Date;
-    everyS: number;
+    dueAt?: Date;
+    everyS?: number;
+    cron?: string;
     sessionKey?: string | null;
     payload: unknown;
   },
 ): TimerRow {
-  if (!Number.isSafeInteger(opts.everyS) || opts.everyS < 1 ||
-      opts.everyS > 31_536_000 || !Number.isFinite(opts.dueAt.getTime())) {
-    throw new Error("Schedule requires a valid date and an interval from 1 second to 1 year");
+  let dueAt = opts.dueAt;
+  if (opts.cron) {
+    dueAt = nextCronTime(opts.cron, new Date());
+  } else if (opts.everyS === undefined || !Number.isSafeInteger(opts.everyS) || opts.everyS < 1 ||
+      opts.everyS > 31_536_000) {
+    throw new Error("Schedule requires an interval from 1 second to 1 year, or a cron expression");
   }
+  dueAt ??= new Date(Date.now() + (opts.everyS ?? 0) * 1000);
+  if (!Number.isFinite(dueAt.getTime())) throw new Error("Schedule requires a valid date");
   const result = db
     .prepare(
-      `INSERT INTO timers (inbox_id, kind, due_at, every_s, session_key, payload)
-       VALUES (?, 'schedule', ?, ?, ?, ?)`,
+      `INSERT INTO timers (inbox_id, kind, due_at, every_s, cron, session_key, payload)
+       VALUES (?, 'schedule', ?, ?, ?, ?, ?)`,
     )
     .run(
       opts.inboxId ?? "default",
-      opts.dueAt.toISOString(),
-      opts.everyS,
+      dueAt.toISOString(),
+      opts.cron ? null : opts.everyS ?? null,
+      opts.cron ?? null,
       opts.sessionKey ?? null,
       JSON.stringify(opts.payload),
     );
@@ -117,9 +126,12 @@ export function fireDueTimers(db: Db, now = new Date()): number {
       if (!fresh || fresh.status !== "active") return;
       if (new Date(fresh.due_at).getTime() > now.getTime()) return;
 
-      const routine = db.query<{ name: string; instruction: string }, [number]>(
-        "SELECT name, instruction FROM routines WHERE timer_id = ?",
+      const routineRow = db.query<{ name: string; instruction: string; agent: string | null }, [number]>(
+        "SELECT name, instruction, agent FROM routines WHERE timer_id = ?",
       ).get(fresh.id);
+      const routine = routineRow
+        ? { name: routineRow.name, instruction: routineRow.instruction, ...(routineRow.agent ? { agent: routineRow.agent } : {}) }
+        : undefined;
       const sourceId = `${fresh.id}:${fresh.due_at}`;
       insertEvent(db, {
         inboxId: fresh.inbox_id,
@@ -140,6 +152,16 @@ export function fireDueTimers(db: Db, now = new Date()): number {
         db.prepare(
           `UPDATE timers SET status = 'done', updated_at = ? WHERE id = ?`,
         ).run(nowIso(), fresh.id);
+      } else if (fresh.cron) {
+        let next: string;
+        try {
+          next = nextCronTime(fresh.cron, now).toISOString();
+        } catch {
+          db.prepare("UPDATE timers SET status = 'cancelled', updated_at = ? WHERE id = ?").run(nowIso(), fresh.id);
+          fired += 1;
+          return;
+        }
+        db.prepare(`UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?`).run(next, nowIso(), fresh.id);
       } else {
         const seconds = fresh.every_s ?? 86_400;
         const interval = (Number.isSafeInteger(seconds) && seconds >= 1 ? seconds : 86_400) * 1000;

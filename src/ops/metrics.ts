@@ -71,3 +71,29 @@ export function getBacklogMetrics(
     tokensToday: budget?.tokens ?? 0,
   };
 }
+
+export type UsageRow = {
+  day: string;
+  agent: string;
+  runs: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+};
+
+/** Tokens and estimated cost per day and agent (routines count under routine:<name>). */
+export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[] {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  return db.query<UsageRow, [string, string]>(
+    `SELECT substr(created_at, 1, 10) AS day,
+            COALESCE(agent, CASE WHEN session_key LIKE 'routine:%' THEN session_key
+                                 WHEN session_key LIKE 'task:%' THEN 'task'
+                                 WHEN session_key LIKE 'chat:%' THEN 'chat' ELSE 'default' END) AS agent,
+            COUNT(*) AS runs,
+            COALESCE(SUM(tokens_in), 0) AS tokensIn,
+            COALESCE(SUM(tokens_out), 0) AS tokensOut,
+            ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
+     FROM run_log WHERE inbox_id = ? AND created_at >= ?
+     GROUP BY day, agent ORDER BY day DESC, costUsd DESC`,
+  ).all(inboxId, since);
+}

@@ -1,12 +1,5 @@
-export type ToolName =
-  | "read_memory"
-  | "write_memory"
-  | "set_followup"
-  | "notify_user"
-  | "request_approval"
-  | "record_silence"
-  | "mark_progress_complete"
-  | "proxied_request";
+/** Built-in tool names, plus mcp__<server>__<tool> names from configured MCP servers. */
+export type ToolName = string;
 
 export type ToolCall = {
   id: string;

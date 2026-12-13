@@ -1,7 +1,17 @@
 #!/usr/bin/env bun
+import { getDeferredCall, submitApproval } from "./permissions/defer.js";
 import { createRuntime } from "./runtime.js";
 import { insertEvent } from "./inbox/store.js";
-import { listRoutineHistory, listRoutines, saveRoutine, setRoutinePaused, testRoutine } from "./timers/routines.js";
+import {
+  listRoutineHistory, listRoutines, parseRoutineSchedule, saveRoutine, setRoutinePaused, testRoutine,
+} from "./timers/routines.js";
+import { approveSkill, listSkills, rejectSkill } from "./skills/store.js";
+import { diffCheckpoint, listCheckpoints, rollback } from "./tools/checkpoint.js";
+import { loadAgents } from "./agents/registry.js";
+import { evaluatePolicy, loadPolicy } from "./policy/policy.js";
+import { resolveSandbox, runCommand } from "./tools/sandbox.js";
+import { getUsageReport } from "./ops/metrics.js";
+import { DREAM_INSTRUCTION } from "./memory/dream.js";
 import { createFollowup, createSchedule } from "./timers/store.js";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
@@ -16,8 +26,17 @@ Usage:
   always-on ingest <json>      Insert an inbox event (JSON object)
   always-on followup <secs> [note]
   always-on schedule <secs>    Create recurring schedule every <secs>
-  always-on routine save <name> <secs> <instruction>
+  always-on routine save [--agent <name>] <name> <secs|cron:EXPR|@daily> <instruction>
   always-on routine list|pause|resume|test|history [name]
+  always-on dream enable [cron]  Nightly memory curation routine (default 03:30)
+  always-on agents             List custom agents from DATA_DIR/agents
+  always-on skill list|pending|approve|reject [name]
+  always-on approval list|show|approve|deny [id]
+  always-on untaint <session-key>  Clear a session's untrusted-content mark
+  always-on checkpoint list|diff|rollback [id] [file]
+  always-on policy check <tool> [json-args]
+  always-on doctor             Check sandbox, workspace and configuration
+  always-on usage [days]       Tokens and estimated cost by day and agent
   always-on stop               Create STOP kill switch
   always-on resume             Remove STOP kill switch
   always-on metrics            Print backlog / STOP / budget metrics
@@ -82,6 +101,9 @@ async function main(): Promise<void> {
         break;
       }
       case "routine": {
+        const agentFlag = args.indexOf("--agent");
+        const agent = agentFlag >= 0 ? args[agentFlag + 1] : undefined;
+        if (agentFlag >= 0) args.splice(agentFlag, 2);
         const [action, name, every, ...instruction] = args;
         if (action === "list") {
           console.log(JSON.stringify({ agent: runtime.config.agentName, routines: listRoutines(runtime.db) }, null, 2));
@@ -91,7 +113,8 @@ async function main(): Promise<void> {
         switch (action) {
           case "save":
             console.log(JSON.stringify(saveRoutine(runtime.db, {
-              name, everySeconds: Number(every), instruction: instruction.join(" "),
+              name, ...parseRoutineSchedule(every ?? ""), instruction: instruction.join(" "),
+              ...(agent ? { agent } : {}),
             })));
             break;
           case "pause":
@@ -109,6 +132,97 @@ async function main(): Promise<void> {
         }
         break;
       }
+      case "dream": {
+        if (args[0] !== "enable") usage();
+        const cron = args.slice(1).join(" ") || "30 3 * * *";
+        console.log(JSON.stringify(saveRoutine(runtime.db, { name: "dream", cron, instruction: DREAM_INSTRUCTION })));
+        break;
+      }
+      case "agents":
+        console.log(JSON.stringify([...loadAgents(runtime.config.agentsDir).values()], null, 2));
+        break;
+      case "skill": {
+        const [action, name] = args;
+        if (action === "list") console.log(JSON.stringify(listSkills(runtime.config.skillsDir), null, 2));
+        else if (action === "pending") console.log(JSON.stringify(listSkills(runtime.config.skillsPendingDir), null, 2));
+        else if (action === "approve" && name) {
+          approveSkill(runtime.config.skillsDir, runtime.config.skillsPendingDir, name);
+          console.log(JSON.stringify({ approved: name }));
+        } else if (action === "reject" && name) {
+          rejectSkill(runtime.config.skillsPendingDir, name);
+          console.log(JSON.stringify({ rejected: name }));
+        } else usage();
+        break;
+      }
+      case "approval": {
+        const [action, id] = args;
+        if (action === "list") {
+          console.log(JSON.stringify(runtime.db.query(
+            "SELECT id, session_key, tool_name, created_at, expires_at FROM deferred_calls WHERE status = 'pending' ORDER BY created_at",
+          ).all(), null, 2));
+        } else if (action === "show" && id) {
+          const row = getDeferredCall(runtime.db, id);
+          if (!row) throw new Error(`no deferred call ${id}`);
+          console.log(JSON.stringify({ ...row, arguments: JSON.parse(row.arguments_json) as unknown }, null, 2));
+        } else if ((action === "approve" || action === "deny") && id) {
+          console.log(JSON.stringify(submitApproval(runtime.db, id, action === "approve" ? "approved" : "denied")));
+        } else usage();
+        break;
+      }
+      case "untaint": {
+        const [key] = args;
+        if (!key) usage();
+        const changed = runtime.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(key!).changes;
+        console.log(JSON.stringify({ sessionKey: key, cleared: changed > 0 }));
+        break;
+      }
+      case "checkpoint": {
+        const [action, id, file] = args;
+        if (action === "list") console.log(JSON.stringify(listCheckpoints(runtime.config), null, 2));
+        else if (action === "diff" && id) console.log(diffCheckpoint(runtime.config, id));
+        else if (action === "rollback" && id) console.log(rollback(runtime.config, id, file));
+        else usage();
+        break;
+      }
+      case "policy": {
+        const [action, tool, json] = args;
+        if (action !== "check" || !tool) usage();
+        const policy = loadPolicy(runtime.config.policyPath);
+        const parsed = json ? JSON.parse(json) as Record<string, unknown> : {};
+        console.log(JSON.stringify({
+          untainted: evaluatePolicy(policy, { tool, args: parsed }),
+          tainted: evaluatePolicy(policy, { tool, args: parsed, tainted: true }),
+        }, null, 2));
+        break;
+      }
+      case "doctor": {
+        const sandbox = resolveSandbox(runtime.config);
+        let probe = "skipped";
+        if (sandbox === "bwrap") {
+          const result = await runCommand(runtime.config, {
+            command: `test -e "${runtime.config.dbPath}" && echo visible || echo hidden`,
+          });
+          probe = `data dir ${result.stdout.trim() || result.stderr.trim()} inside the sandbox`;
+        }
+        console.log(JSON.stringify({
+          engine: runtime.config.engine,
+          sandbox,
+          sandboxProbe: probe,
+          sandboxNetwork: runtime.config.sandboxNetwork,
+          workspace: runtime.config.workspaceDir,
+          readRoots: runtime.config.readRoots,
+          dataDir: runtime.config.dataDir,
+          webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
+          chat: runtime.adapters.map((adapter) => adapter.name),
+          agents: [...loadAgents(runtime.config.agentsDir).keys()],
+          skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
+          runningAsRoot: process.getuid?.() === 0,
+        }, null, 2));
+        break;
+      }
+      case "usage":
+        console.log(JSON.stringify(getUsageReport(runtime.db, Number(args[0] ?? 7)), null, 2));
+        break;
       case "stop":
         writeFileSync(runtime.config.stopPath, `stopped at ${new Date().toISOString()}\n`);
         console.log(JSON.stringify({ stop: true, path: runtime.config.stopPath }));
@@ -136,7 +250,7 @@ async function main(): Promise<void> {
         usage();
     }
   } finally {
-    runtime.close();
+    await runtime.close();
   }
 }
 

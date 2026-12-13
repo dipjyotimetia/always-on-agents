@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
-import type { BrainKind } from "./agent/factory.js";
+import type { BrainKind, ResolvedBrain } from "./agent/factory.js";
 
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -24,6 +25,48 @@ function envBrain(): BrainKind {
     return value;
   }
   throw new Error(`Unknown BRAIN value: ${raw}`);
+}
+
+function envList(name: string, fallback: string[] = []): string[] {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  return raw.split(/[,:]/).map((item) => item.trim()).filter(Boolean);
+}
+
+function envEngine(): EngineKind {
+  const raw = (process.env.ENGINE ?? "native").toLowerCase();
+  if (raw === "native" || raw === "claude-agent-sdk") return raw;
+  throw new Error(`Unknown ENGINE value: ${raw}`);
+}
+
+function envSandbox(): SandboxMode {
+  const raw = (process.env.SANDBOX ?? "auto").toLowerCase();
+  if (raw === "auto" || raw === "bwrap" || raw === "none") return raw;
+  throw new Error(`Unknown SANDBOX value: ${raw}`);
+}
+
+function envBrainList(name: string): ResolvedBrain[] {
+  return envList(name).map((value) => {
+    const kind = value.toLowerCase();
+    if (kind === "anthropic" || kind === "openai" || kind === "gemini" || kind === "mock") return kind;
+    throw new Error(`Unknown brain in ${name}: ${value}`);
+  });
+}
+
+export type EngineKind = "native" | "claude-agent-sdk";
+export type SandboxMode = "auto" | "bwrap" | "none";
+
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function defaultHiddenPaths(): string[] {
+  const home = homedir();
+  return [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".config/gcloud", ".config/gh", ".password-store"]
+    .map((item) => path.join(home, item));
 }
 
 function envBool(name: string, fallback: boolean): boolean {
@@ -75,6 +118,51 @@ export type Config = {
   autoNotifyBareText: boolean;
   /** Serve the lightweight ops dashboard at /ui (and /). */
   enableUi: boolean;
+  /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
+  allowedHosts: string[];
+  /** Listen on a Unix socket (mode 0600) instead of TCP. */
+  socketPath?: string;
+  /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
+  engine: EngineKind;
+  brainFallback: ResolvedBrain[];
+  /** Directory the agent may write to. Must sit outside DATA_DIR. */
+  workspaceDir: string;
+  /** Directories the agent may read (workspace is always included). */
+  readRoots: string[];
+  sandbox: SandboxMode;
+  sandboxNetwork: boolean;
+  /** Paths hidden from sandboxed commands, in addition to DATA_DIR. */
+  sandboxHidePaths: string[];
+  commandTimeoutMs: number;
+  maxToolOutputBytes: number;
+  webFetchMaxBytes: number;
+  webFetchAllowPrivate: boolean;
+  policyPath: string;
+  agentsDir: string;
+  skillsDir: string;
+  skillsPendingDir: string;
+  mcpConfigPath: string;
+  checkpointsDir: string;
+  checkpoints: boolean;
+  workerConcurrency: number;
+  subagentConcurrency: number;
+  subagentMaxDepth: number;
+  maxBudgetUsdPerRun: number;
+  compactWithModel: boolean;
+  discordBotToken?: string;
+  /** Discord user ids allowed to talk to the agent and answer approvals. */
+  discordAllowedUserIds: string[];
+  /** Channel for notifications; defaults to a DM with the first allowed user. */
+  discordChannelId?: string;
+  costPerMTokIn: number;
+  costPerMTokOut: number;
+  /** Turn the browser_* tools on. */
+  browser: boolean;
+  browserHeadless: boolean;
+  /** Chromium/Chrome binary; empty uses Playwright's own download. */
+  browserExecutable?: string;
+  /** Host globs whose page content is treated as trusted (no taint). */
+  browserTrustedHosts: string[];
 };
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
@@ -82,6 +170,11 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(path.join(dataDir, "memory"), { recursive: true });
   mkdirSync(path.join(dataDir, "transcripts"), { recursive: true });
+
+  const workspaceDir = path.resolve(
+    overrides.workspaceDir ?? process.env.WORKSPACE_DIR ?? path.join(path.dirname(dataDir), "workspace"),
+  );
+  mkdirSync(workspaceDir, { recursive: true });
 
   const config: Config = {
     dataDir,
@@ -93,7 +186,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     port: overrides.port ?? envInt("PORT", 8787),
     webhookSecret: overrides.webhookSecret ?? process.env.WEBHOOK_SECRET ?? "",
     requireWebhookSecret:
-      overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", false),
+      overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
     approvalSecret:
       overrides.approvalSecret ?? process.env.APPROVAL_SECRET ?? randomBytes(32).toString("hex"),
     deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? process.env.DELIVERY_WEBHOOK_URL,
@@ -102,7 +195,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     brain: overrides.brain ?? envBrain(),
     anthropicApiKey: overrides.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY,
     anthropicModel:
-      overrides.anthropicModel ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-5",
+      overrides.anthropicModel ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
     anthropicBaseUrl:
       overrides.anthropicBaseUrl ??
       process.env.ANTHROPIC_BASE_URL ??
@@ -120,11 +213,11 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     geminiModel:
       overrides.geminiModel ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
     geminiBaseUrl: overrides.geminiBaseUrl ?? process.env.GEMINI_BASE_URL,
-    maxTurnsPerRun: overrides.maxTurnsPerRun ?? envInt("MAX_TURNS_PER_RUN", 12),
-    maxTokensPerRun: overrides.maxTokensPerRun ?? envInt("MAX_TOKENS_PER_RUN", 8000),
-    maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 120_000),
+    maxTurnsPerRun: overrides.maxTurnsPerRun ?? envInt("MAX_TURNS_PER_RUN", 40),
+    maxTokensPerRun: overrides.maxTokensPerRun ?? envInt("MAX_TOKENS_PER_RUN", 400_000),
+    maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000),
     maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200),
-    maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 500_000),
+    maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000),
     schedulerIntervalMs:
       overrides.schedulerIntervalMs ?? envInt("SCHEDULER_INTERVAL_MS", 5_000),
     dispatcherIntervalMs:
@@ -147,7 +240,60 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     autoNotifyBareText:
       overrides.autoNotifyBareText ?? envBool("AUTO_NOTIFY_BARE_TEXT", false),
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
+    allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS"),
+    socketPath: overrides.socketPath ?? process.env.SOCKET_PATH,
+    engine: overrides.engine ?? envEngine(),
+    brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
+    workspaceDir,
+    readRoots: overrides.readRoots ?? envList("FS_READ_ROOTS").map((item) => path.resolve(item)),
+    sandbox: overrides.sandbox ?? envSandbox(),
+    sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
+    sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
+    commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),
+    maxToolOutputBytes: overrides.maxToolOutputBytes ?? envInt("MAX_TOOL_OUTPUT_BYTES", 64_000),
+    webFetchMaxBytes: overrides.webFetchMaxBytes ?? envInt("WEB_FETCH_MAX_BYTES", 400_000),
+    webFetchAllowPrivate: overrides.webFetchAllowPrivate ?? envBool("WEB_FETCH_ALLOW_PRIVATE", false),
+    policyPath: path.join(dataDir, "policy.json"),
+    agentsDir: path.join(dataDir, "agents"),
+    skillsDir: path.join(dataDir, "skills"),
+    skillsPendingDir: path.join(dataDir, "skills-pending"),
+    mcpConfigPath: path.join(dataDir, "mcp.json"),
+    checkpointsDir: path.join(dataDir, "checkpoints"),
+    checkpoints: overrides.checkpoints ?? envBool("CHECKPOINTS", true),
+    workerConcurrency: overrides.workerConcurrency ?? envInt("WORKER_CONCURRENCY", 3),
+    subagentConcurrency: overrides.subagentConcurrency ?? envInt("SUBAGENT_CONCURRENCY", 5),
+    subagentMaxDepth: overrides.subagentMaxDepth ?? envInt("SUBAGENT_MAX_DEPTH", 1),
+    maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envNumber("MAX_BUDGET_USD_PER_RUN", 2),
+    compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
+    discordBotToken: overrides.discordBotToken ?? process.env.DISCORD_BOT_TOKEN,
+    discordAllowedUserIds: overrides.discordAllowedUserIds ?? envList("DISCORD_ALLOWED_USER_IDS"),
+    discordChannelId: overrides.discordChannelId ?? process.env.DISCORD_CHANNEL_ID,
+    costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
+    costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
+    browser: overrides.browser ?? envBool("BROWSER", true),
+    browserHeadless: overrides.browserHeadless ?? envBool("BROWSER_HEADLESS", true),
+    browserExecutable: overrides.browserExecutable ?? (process.env.BROWSER_EXECUTABLE || undefined),
+    browserTrustedHosts: overrides.browserTrustedHosts ?? envList("BROWSER_TRUSTED_HOSTS"),
   };
+  if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
+  const inside = (child: string, parent: string) =>
+    child === parent || child.startsWith(parent + path.sep);
+  if (inside(config.workspaceDir, dataDir) || inside(dataDir, config.workspaceDir)) {
+    throw new Error("WORKSPACE_DIR and DATA_DIR must not contain each other");
+  }
+  for (const root of config.readRoots) {
+    if (inside(dataDir, root)) {
+      throw new Error(`FS_READ_ROOTS entry ${root} would expose DATA_DIR to the agent`);
+    }
+  }
+  if (config.discordBotToken && config.discordAllowedUserIds.length === 0) {
+    throw new Error("DISCORD_ALLOWED_USER_IDS is required when DISCORD_BOT_TOKEN is set");
+  }
+  for (const value of [config.workerConcurrency, config.subagentConcurrency]) {
+    if (!Number.isSafeInteger(value) || value < 1 || value > 64) {
+      throw new Error("Concurrency settings must be from 1 to 64");
+    }
+  }
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (!["127.0.0.1", "::1", "localhost"].includes(config.host) &&
       ((!overrides.approvalSecret && !process.env.APPROVAL_SECRET) ||

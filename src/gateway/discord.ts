@@ -1,0 +1,368 @@
+import { createHash } from "node:crypto";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import type { Config } from "../config.js";
+import type { Db } from "../db.js";
+import { insertEvent } from "../inbox/store.js";
+import { getBacklogMetrics } from "../ops/metrics.js";
+import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
+import type { Delivery } from "../outbox/dispatcher.js";
+import type { ChatAdapter } from "./types.js";
+
+/**
+ * Discord adapter. Inbound messages arrive over the Discord Gateway websocket
+ * (outbound connection only, so it works behind NAT); replies, notifications and
+ * approval requests go out over the REST API. Approval requests carry Approve and
+ * Deny buttons. Only user ids in DISCORD_ALLOWED_USER_IDS can talk to the agent,
+ * run commands or press approval buttons; everything else is ignored.
+ *
+ * Bot setup: enable the Message Content intent in the Developer Portal and invite
+ * the bot with the Send Messages and Read Message History permissions, or just DM it.
+ */
+const API = "https://discord.com/api/v10";
+const DIRECT_MESSAGES = 1 << 12;
+// GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT (privileged; enable it in the Developer Portal)
+const GUILD_INTENTS = (1 << 9) | DIRECT_MESSAGES | (1 << 15);
+/** Close codes after which reconnecting cannot help: bad token, intents or shard settings. */
+const FATAL_CLOSE = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
+/** Close codes that invalidate the session, so the next connection must identify again. */
+const RESET_CLOSE = new Set([4007, 4009]);
+/** Approval requests whose full arguments do not fit in one message cannot be approved from Discord. */
+const APPROVAL_DETAIL_LIMIT = 1600;
+
+type DiscordUser = { id: string; username?: string; bot?: boolean };
+type MessageCreate = {
+  id: string;
+  channel_id: string;
+  guild_id?: string;
+  content: string;
+  author: DiscordUser;
+};
+type InteractionCreate = {
+  id: string;
+  token: string;
+  type: number;
+  channel_id?: string;
+  data?: { custom_id?: string };
+  member?: { user: DiscordUser };
+  user?: DiscordUser;
+  message?: { id: string; content: string };
+};
+
+export type DiscordOptions = {
+  db: Db;
+  config: Config;
+  token: string;
+  allowedUserIds: string[];
+  defaultChannelId?: string;
+  onEvent?: () => void;
+  /** Overrides for tests. */
+  apiBase?: string;
+  fetchImpl?: typeof fetch;
+  webSocketImpl?: typeof WebSocket;
+};
+
+export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
+  handleDispatch(type: string, data: unknown): Promise<void>;
+} {
+  const apiBase = opts.apiBase ?? API;
+  const doFetch = opts.fetchImpl ?? fetch;
+  const allowed = new Set(opts.allowedUserIds.map(String));
+  let dmChannel: string | undefined;
+
+  async function rest<T>(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const response = await doFetch(`${apiBase}${route}`, {
+      method,
+      headers: {
+        authorization: `Bot ${opts.token}`,
+        "content-type": "application/json",
+        "user-agent": "DiscordBot (https://github.com/dipjyotimetia/always-on-agents, 0.2)",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: "error",
+      ...(signal ? { signal } : {}),
+    });
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    if (!response.ok) throw new Error(`discord ${method} ${route.replace(/\/[^/]*token[^/]*$/i, "")} returned ${response.status}: ${text.slice(0, 200)}`);
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  async function send(channelId: string, content: string, extra: Record<string, unknown> = {}, signal?: AbortSignal) {
+    await rest("POST", `/channels/${channelId}/messages`, {
+      content: content.slice(0, 1990),
+      allowed_mentions: { parse: [] },
+      ...extra,
+    }, signal);
+  }
+
+  async function defaultChannel(signal?: AbortSignal): Promise<string> {
+    if (opts.defaultChannelId) return opts.defaultChannelId;
+    if (!dmChannel) {
+      const owner = opts.allowedUserIds[0];
+      if (!owner) throw new Error("no Discord user to message");
+      const channel = await rest<{ id: string }>("POST", "/users/@me/channels", { recipient_id: owner }, signal);
+      dmChannel = channel.id;
+    }
+    return dmChannel;
+  }
+
+  async function handleCommand(channelId: string, text: string): Promise<boolean> {
+    const command = text.trim().split(/\s+/)[0]?.toLowerCase().replace(/^[!/]/, "");
+    switch (command) {
+      case "stop":
+        writeFileSync(opts.config.stopPath, `stopped via discord at ${new Date().toISOString()}\n`);
+        await send(channelId, "Stopped. Send !resume to continue.");
+        return true;
+      case "resume":
+        if (existsSync(opts.config.stopPath)) unlinkSync(opts.config.stopPath);
+        opts.onEvent?.();
+        await send(channelId, "Resumed.");
+        return true;
+      case "untaint":
+        // Clears the untrusted-content mark on this chat's session once you have checked it.
+        opts.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(`chat:discord:${channelId}`);
+        await send(channelId, "Cleared the untrusted-content mark for this conversation.");
+        return true;
+      case "status": {
+        const metrics = getBacklogMetrics(opts.db, opts.config);
+        await send(channelId, [
+          metrics.stopped ? "State: stopped" : "State: running",
+          `Events: ${JSON.stringify(metrics.events)}`,
+          `Pending approvals: ${metrics.deferredPending}`,
+          `Runs today: ${metrics.runsToday}, tokens today: ${metrics.tokensToday}`,
+        ].join("\n"));
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  async function onMessage(message: MessageCreate): Promise<void> {
+    if (message.author.bot || !allowed.has(message.author.id)) return;
+    const text = message.content ?? "";
+    if (!text.trim()) return;
+    if (/^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) && await handleCommand(message.channel_id, text)) return;
+    insertEvent(opts.db, {
+      source: "chat",
+      sourceId: `discord:${message.id}`,
+      sessionKey: `chat:discord:${message.channel_id}`,
+      payload: {
+        type: "chat",
+        platform: "discord",
+        channelId: message.channel_id,
+        from: message.author.username ?? message.author.id,
+        text,
+      },
+      maxAttempts: opts.config.eventMaxAttempts,
+    });
+    opts.onEvent?.();
+  }
+
+  async function onInteraction(interaction: InteractionCreate): Promise<void> {
+    if (interaction.type !== 3) return; // message component
+    const callback = (body: unknown) =>
+      rest("POST", `/interactions/${interaction.id}/${interaction.token}/callback`, body);
+    const user = interaction.member?.user ?? interaction.user;
+    if (!user || !allowed.has(user.id)) {
+      await callback({ type: 4, data: { content: "Not authorized.", flags: 64 } });
+      return;
+    }
+    const match = interaction.data?.custom_id?.match(/^(a|d):([0-9a-f-]{36})$/);
+    if (!match) {
+      await callback({ type: 6 }); // acknowledge so the client does not show an error
+      return;
+    }
+    const decision = match[1] === "a" ? "approved" : "denied";
+    let note: string;
+    try {
+      submitApproval(opts.db, match[2]!, decision);
+      opts.onEvent?.();
+      note = decision === "approved" ? "Approved" : "Denied";
+    } catch (error) {
+      note = error instanceof ApprovalConflict ? `Not applied: ${error.message}` : "Failed to record the decision";
+    }
+    await callback({
+      type: 7, // update the message: show the decision and remove the buttons
+      data: {
+        content: `${(interaction.message?.content ?? "").slice(0, 1900)}\n\n**${note}** by <@${user.id}>`,
+        components: [],
+        allowed_mentions: { parse: [] },
+      },
+    });
+  }
+
+  async function handleDispatch(type: string, data: unknown): Promise<void> {
+    if (type === "MESSAGE_CREATE") await onMessage(data as MessageCreate);
+    else if (type === "INTERACTION_CREATE") await onInteraction(data as InteractionCreate);
+  }
+
+  function targetChannel(message: Delivery): string | undefined {
+    const sessionKey = typeof message.meta.sessionKey === "string" ? message.meta.sessionKey : "";
+    return sessionKey.match(/^chat:discord:(\d+)$/)?.[1];
+  }
+
+  /** One gateway connection; resolves when it closes. Resumes when it can. */
+  async function connect(signal: AbortSignal, state: GatewayState): Promise<number | undefined> {
+    const url = state.resumeUrl && state.sessionId ? state.resumeUrl
+      : (await rest<{ url: string }>("GET", "/gateway/bot", undefined, signal)).url;
+    const Socket = opts.webSocketImpl ?? WebSocket;
+    const ws = new Socket(`${url}/?v=10&encoding=json`);
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let firstBeat: ReturnType<typeof setTimeout> | undefined;
+    let acked = true;
+    return await new Promise<number | undefined>((resolve) => {
+      let closeCode: number | undefined;
+      // 4000 keeps the session resumable; a normal 1000 close would end it.
+      const close = (code = 4000) => {
+        if (heartbeat) clearInterval(heartbeat);
+        if (firstBeat) clearTimeout(firstBeat);
+        try {
+          ws.close(code);
+        } catch {
+          // already closed
+        }
+        resolve(closeCode);
+      };
+      const onAbort = () => close(1000);
+      signal.addEventListener("abort", onAbort, { once: true });
+      ws.addEventListener("close", (event: CloseEvent) => {
+        closeCode = event.code;
+        signal.removeEventListener("abort", onAbort);
+        close();
+      });
+      ws.addEventListener("error", () => close());
+      ws.addEventListener("message", (raw: MessageEvent) => {
+        const packet = JSON.parse(String(raw.data)) as { op: number; d: unknown; s: number | null; t: string | null };
+        if (packet.s !== null && packet.s !== undefined) state.seq = packet.s;
+        switch (packet.op) {
+          case 10: { // hello
+            const interval = (packet.d as { heartbeat_interval: number }).heartbeat_interval;
+            const beat = () => {
+              if (!acked) return close(); // zombie connection: reconnect
+              acked = false;
+              ws.send(JSON.stringify({ op: 1, d: state.seq ?? null }));
+            };
+            // Discord asks for the first heartbeat after a random fraction of the interval.
+            firstBeat = setTimeout(() => {
+              beat();
+              heartbeat = setInterval(beat, interval);
+            }, Math.floor(interval * Math.random()));
+            if (state.sessionId && state.resumeUrl) {
+              ws.send(JSON.stringify({ op: 6, d: { token: opts.token, session_id: state.sessionId, seq: state.seq } }));
+            } else {
+              ws.send(JSON.stringify({
+                op: 2,
+                d: { token: opts.token, intents: opts.defaultChannelId ? GUILD_INTENTS : DIRECT_MESSAGES, properties: { os: "linux", browser: "always-on-agents", device: "always-on-agents" } },
+              }));
+            }
+            break;
+          }
+          case 11:
+            acked = true;
+            break;
+          case 1:
+            ws.send(JSON.stringify({ op: 1, d: state.seq ?? null }));
+            break;
+          case 7: // reconnect requested
+            close();
+            break;
+          case 9: // invalid session
+            if (packet.d !== true) {
+              state.sessionId = undefined;
+              state.resumeUrl = undefined;
+              // Discord asks clients to wait 1-5 seconds before identifying again.
+              state.delayMs = 1_000 + Math.floor(Math.random() * 4_000);
+            }
+            close();
+            break;
+          case 0:
+            if (packet.t === "READY") {
+              const ready = packet.d as { session_id: string; resume_gateway_url: string };
+              state.sessionId = ready.session_id;
+              state.resumeUrl = ready.resume_gateway_url;
+            }
+            void handleDispatch(packet.t ?? "", packet.d).catch((error: unknown) => {
+              console.error(JSON.stringify({
+                type: "discord.dispatch_failed", event: packet.t,
+                error: error instanceof Error ? error.message : String(error),
+              }));
+            });
+            break;
+          default:
+            break;
+        }
+      });
+    });
+  }
+
+  return {
+    name: "discord",
+    handleDispatch,
+    async start(signal) {
+      const state: GatewayState = {};
+      let backoff = 1_000;
+      while (!signal.aborted) {
+        const started = Date.now();
+        try {
+          const code = await connect(signal, state);
+          if (code !== undefined && FATAL_CLOSE.has(code)) {
+            console.error(JSON.stringify({
+              type: "discord.gateway_fatal", code,
+              hint: code === 4004 ? "check DISCORD_BOT_TOKEN" : "check the bot's intents (Message Content) in the Developer Portal",
+            }));
+            return;
+          }
+          if (code !== undefined && RESET_CLOSE.has(code)) {
+            state.sessionId = undefined;
+            state.resumeUrl = undefined;
+          }
+        } catch (error) {
+          if (signal.aborted) break;
+          console.error(JSON.stringify({
+            type: "discord.gateway_failed", error: error instanceof Error ? error.message : String(error),
+          }));
+        }
+        if (signal.aborted) break;
+        backoff = Date.now() - started > 60_000 ? 1_000 : Math.min(backoff * 2, 60_000);
+        const wait = Math.max(backoff, state.delayMs ?? 0);
+        state.delayMs = undefined;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    },
+    async deliver(message, signal) {
+      const channelId = targetChannel(message) ?? await defaultChannel(signal);
+      if (message.channel === "approval" && typeof message.meta.deferredId === "string") {
+        const deferred = getDeferredCall(opts.db, message.meta.deferredId);
+        const header = (message.body.split("\n")[0] ?? "").slice(0, 300);
+        const args = deferred ? JSON.stringify(JSON.parse(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
+        // The operator must see everything they approve. When the arguments do not
+        // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
+        const fits = args.length <= APPROVAL_DETAIL_LIMIT;
+        const fingerprint = createHash("sha256").update(args).digest("hex").slice(0, 16);
+        const fence = "```";
+        const detail = fits
+          ? `\n${fence}json\n${args}\n${fence}`
+          : `\n${fence}json\n${args.slice(0, 900)}\n… [truncated: ${args.length} chars, sha256 ${fingerprint}]\n${fence}\n` +
+            `Too long to approve here. Review it with \`always-on approval show ${message.meta.deferredId}\` and approve there.`;
+        const buttons = [
+          ...(fits ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${message.meta.deferredId}` }] : []),
+          { type: 2, style: 4, label: "Deny", custom_id: `d:${message.meta.deferredId}` },
+        ];
+        await send(channelId, `${header}${detail}`, { components: [{ type: 1, components: buttons }] }, signal);
+        return;
+      }
+      const prefix = message.channel === "external"
+        ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n" : "";
+      const text = `${prefix}${message.body}`;
+      // Discord caps messages at 2,000 characters; split long reports.
+      for (let start = 0; start < Math.min(text.length, 20_000); start += 1990) {
+        await send(channelId, text.slice(start, start + 1990), {}, signal);
+      }
+    },
+  };
+}
+
+type GatewayState = {
+  seq?: number | null; sessionId?: string | undefined; resumeUrl?: string | undefined; delayMs?: number | undefined;
+};

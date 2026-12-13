@@ -25,8 +25,12 @@
   },
   "packageManager": "bun@1.4.4",
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
     "@anthropic-ai/sdk": "^1.10.0",
     "@google/genai": "^3.6.0",
-    "openai": "^7.59.0"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "openai": "^7.59.0",
+    "playwright-core": "1.63.0",
+    "zod": "^4.6.7"
   }
 }

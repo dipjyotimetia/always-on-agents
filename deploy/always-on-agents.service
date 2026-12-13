@@ -1,0 +1,44 @@
+# systemd unit for running always-on-agents as a dedicated, unprivileged user.
+# Install: see README "Run it on your Linux machine".
+[Unit]
+Description=always-on-agents runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aoa
+Group=aoa
+WorkingDirectory=/opt/always-on-agents
+EnvironmentFile=/etc/always-on-agents/env
+ExecStart=/usr/local/bin/bun dist/cli.js serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# The agent's tools can write only to its workspace; the runtime also needs DATA_DIR.
+ReadWritePaths=/var/lib/always-on-agents
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=no
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=4G
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

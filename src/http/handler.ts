@@ -3,9 +3,9 @@ import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:http";
 import type { Config } from "../config.js";
-import { withTransaction, type Db } from "../db.js";
+import type { Db } from "../db.js";
 import { insertEvent } from "../inbox/store.js";
-import { ApprovalConflict, resolveDeferredCall } from "../permissions/defer.js";
+import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
 import { renderDashboardPage } from "../ui/page.js";
 import { getDashboardSnapshot } from "../ui/snapshot.js";
 import { checkRateLimit } from "./ratelimit.js";
@@ -29,8 +29,17 @@ async function handle(
   res: ServerResponse,
 ): Promise<void> {
   try {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const url = new URL(req.url ?? "/", "http://localhost");
     const client = String(req.socket.remoteAddress ?? "unknown");
+
+    // Browsers on this machine can reach loopback. Pin the Host header against DNS
+    // rebinding, refuse cross-site requests, and accept only JSON bodies so a web
+    // page cannot post a "simple" request without a CORS preflight.
+    const rejection = checkRequestOrigin(deps.config, req);
+    if (rejection) return json(res, 403, { error: rejection });
+    if (req.method === "POST" && !/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
+      return json(res, 415, { error: "content-type must be application/json" });
+    }
 
     if (req.method === "GET" && url.pathname === "/health") {
       return json(res, 200, { ok: true });
@@ -85,10 +94,10 @@ async function handle(
       if (!rl.allowed) return json(res, 429, { error: "rate limit exceeded" });
 
       const raw = await readRawBody(req, deps.config.maxBodyBytes);
-      if (deps.config.requireWebhookSecret && !deps.config.webhookSecret) {
-        return json(res, 500, { error: "webhook secret not configured" });
-      }
       const operator = secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
+      if (deps.config.requireWebhookSecret && !deps.config.webhookSecret && !operator) {
+        return json(res, 401, { error: "set WEBHOOK_SECRET and sign events, or send x-approval-secret" });
+      }
       if (deps.config.webhookSecret && !operator) {
         const sig = String(req.headers["x-signature"] ?? "");
         if (!verifySignature(deps.config.webhookSecret, raw, sig)) {
@@ -98,14 +107,14 @@ async function handle(
 
       const body = parseBody(raw);
       const source = String(body.source ?? "webhook");
-      if (source === "approval" || source === "timer" || source === "routine") {
+      if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator"].includes(source)) {
         return json(res, 400, { error: "reserved event source" });
       }
       const sourceId = String(body.sourceId ?? body.id ?? "");
       if (!sourceId) return json(res, 400, { error: "sourceId required" });
 
       const sessionKey = typeof body.sessionKey === "string" && body.sessionKey ? body.sessionKey : null;
-      if (sessionKey?.startsWith("routine:") || sessionKey?.startsWith("ephemeral:")) {
+      if (sessionKey && /^(routine|ephemeral|task|chat):/.test(sessionKey)) {
         return json(res, 400, { error: "reserved session key" });
       }
       const result = insertEvent(deps.db, {
@@ -147,24 +156,14 @@ async function handle(
       }
       if (!deferredId) return json(res, 400, { error: "deferredId required" });
 
-      const { deferred, result } = withTransaction(deps.db, () => {
-        const deferred = resolveDeferredCall(deps.db, { id: deferredId, decision });
-        const result = insertEvent(deps.db, {
-          inboxId: deferred.inbox_id,
-          source: "approval",
-          sourceId: `${deferredId}:${decision}`,
-          sessionKey: deferred.session_key,
-          payload: { type: "approval", deferredId, decision },
-        });
-        return { deferred, result };
-      });
+      const result = submitApproval(deps.db, deferredId, decision);
 
       deps.onEvent?.();
       return json(res, 200, {
         ok: true,
         inserted: result.inserted,
-        status: deferred.status,
-        eventId: result.event?.id ?? null,
+        status: result.deferred.status,
+        eventId: result.eventId,
       });
     }
 
@@ -214,6 +213,32 @@ function html(res: ServerResponse, status: number, body: string): void {
     "cache-control": "no-store",
   });
   res.end(body);
+}
+
+export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {
+  const hosts = new Set<string>(["localhost", "127.0.0.1", "[::1]"].flatMap((host) => [host, `${host}:${port}`]));
+  for (const host of config.allowedHosts) hosts.add(host.toLowerCase());
+  return hosts;
+}
+
+/** Returns a reason to refuse the request, or undefined when its Host and Origin are acceptable. */
+export function checkRequestOrigin(config: Config, req: IncomingMessage): string | undefined {
+  const allowed = allowedHostValues(config, req.socket.localPort ?? config.port);
+  const host = String(req.headers.host ?? "").toLowerCase();
+  if (!config.socketPath && !allowed.has(host)) return "unexpected Host header";
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    let originHost: string;
+    try {
+      originHost = new URL(String(origin)).host.toLowerCase();
+    } catch {
+      return "invalid Origin header";
+    }
+    if (originHost !== host || !allowed.has(originHost)) return "cross-origin requests are not allowed";
+  }
+  const site = req.headers["sec-fetch-site"];
+  if (site !== undefined && site !== "same-origin" && site !== "none") return "cross-site requests are not allowed";
+  return undefined;
 }
 
 /** HMAC over the raw request body (not re-serialized JSON). */

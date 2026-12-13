@@ -39,14 +39,16 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
       const response = await client.chat.completions.create({
         model: opts.model,
         messages: toOpenAiMessages(input),
-        tools: input.tools.map((tool) => ({
-          type: "function" as const,
-          function: {
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.inputSchema,
-          },
-        })),
+        ...(input.tools.length > 0 ? {
+          tools: input.tools.map((tool) => ({
+            type: "function" as const,
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.inputSchema,
+            },
+          })),
+        } : {}),
       }, input.signal ? { signal: input.signal } : undefined);
 
       const choice = response.choices[0]?.message;
