@@ -87,19 +87,36 @@ function envBool(name: string, fallback: boolean): boolean {
   return ["1", "true", "yes", "on"].includes(raw.toLowerCase());
 }
 
-export type Config = {
+/** Directories and files the runtime owns. Field access stays flat on Config. */
+export interface PathsConfig {
   dataDir: string;
   dbPath: string;
   memoryDir: string;
   transcriptsDir: string;
   stopPath: string;
-  host: string;
-  port: number;
-  webhookSecret: string;
-  requireWebhookSecret: boolean;
-  approvalSecret: string;
-  deliveryWebhookUrl: string | undefined;
-  deliveryTimeoutMs: number;
+  /** Directory the agent may write to. Must sit outside DATA_DIR. */
+  workspaceDir: string;
+  /** Directories the agent may read (workspace is always included). */
+  readRoots: string[];
+  policyPath: string;
+  /** Operator catalog of secrets the agent may use (DATA_DIR/secrets.json). */
+  secretsPath: string;
+  /** How long a fetched secret value is kept in memory before 1Password is asked again. */
+  secretsCacheSeconds: number;
+  /**
+   * 64 hex characters sealing the local vault. When unset, the first `vault put`
+   * writes DATA_DIR/vault.key (mode 0600). The agent cannot read either.
+   */
+  vaultKey: string | undefined;
+  agentsDir: string;
+  skillsDir: string;
+  skillsPendingDir: string;
+  mcpConfigPath: string;
+  checkpointsDir: string;
+}
+
+/** Model provider, engine, and spend estimates. */
+export interface ModelConfig {
   agentName: string;
   brain: BrainKind;
   anthropicApiKey: string | undefined;
@@ -111,23 +128,43 @@ export type Config = {
   geminiApiKey: string | undefined;
   geminiModel: string;
   geminiBaseUrl: string | undefined;
+  /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
+  engine: EngineKind;
+  brainFallback: ResolvedBrain[];
+  maxBudgetUsdPerRun: number;
+  compactWithModel: boolean;
+  costPerMTokIn: number;
+  costPerMTokOut: number;
+}
+
+/** Per-run, daily, session, and concurrency caps. */
+export interface LimitsConfig {
   maxTurnsPerRun: number;
   maxTokensPerRun: number;
   maxWallMsPerRun: number;
   maxRunsPerDay: number;
   maxTokensPerDay: number;
-  schedulerIntervalMs: number;
-  dispatcherIntervalMs: number;
-  workerIdleMs: number;
   minFollowupSeconds: number;
   maxActiveFollowups: number;
-  maxBodyBytes: number;
-  rateLimitPerMinute: number;
   sessionMaxMessages: number;
   sessionKeepRecent: number;
   eventMaxAttempts: number;
-  leaseTtlMs: number;
-  autoNotifyBareText: boolean;
+  workerConcurrency: number;
+  subagentConcurrency: number;
+  subagentMaxDepth: number;
+}
+
+/** HTTP listener, operator auth, and Tailscale identity. */
+export interface HttpConfig {
+  host: string;
+  port: number;
+  webhookSecret: string;
+  requireWebhookSecret: boolean;
+  approvalSecret: string;
+  deliveryWebhookUrl: string | undefined;
+  deliveryTimeoutMs: number;
+  maxBodyBytes: number;
+  rateLimitPerMinute: number;
   /** Serve the lightweight ops dashboard at /ui (and /). */
   enableUi: boolean;
   /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
@@ -149,13 +186,19 @@ export type Config = {
    * (tailscaled) can connect, never the agent or its tools.
    */
   tailscaleServeSocket: string | undefined;
-  /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
-  engine: EngineKind;
-  brainFallback: ResolvedBrain[];
-  /** Directory the agent may write to. Must sit outside DATA_DIR. */
-  workspaceDir: string;
-  /** Directories the agent may read (workspace is always included). */
-  readRoots: string[];
+}
+
+/** How often the worker, scheduler, and dispatcher wake. */
+export interface WorkerConfig {
+  schedulerIntervalMs: number;
+  dispatcherIntervalMs: number;
+  workerIdleMs: number;
+  leaseTtlMs: number;
+  autoNotifyBareText: boolean;
+}
+
+/** Workspace sandbox, web fetch, checkpoints, and the browser. */
+export interface SandboxConfig {
   sandbox: SandboxMode;
   sandboxNetwork: boolean;
   /** Paths hidden from sandboxed commands, in addition to DATA_DIR. */
@@ -164,27 +207,18 @@ export type Config = {
   maxToolOutputBytes: number;
   webFetchMaxBytes: number;
   webFetchAllowPrivate: boolean;
-  policyPath: string;
-  /** Operator catalog of secrets the agent may use (DATA_DIR/secrets.json). */
-  secretsPath: string;
-  /** How long a fetched secret value is kept in memory before 1Password is asked again. */
-  secretsCacheSeconds: number;
-  /**
-   * 64 hex characters sealing the local vault. When unset, the first `vault put`
-   * writes DATA_DIR/vault.key (mode 0600). The agent cannot read either.
-   */
-  vaultKey: string | undefined;
-  agentsDir: string;
-  skillsDir: string;
-  skillsPendingDir: string;
-  mcpConfigPath: string;
-  checkpointsDir: string;
   checkpoints: boolean;
-  workerConcurrency: number;
-  subagentConcurrency: number;
-  subagentMaxDepth: number;
-  maxBudgetUsdPerRun: number;
-  compactWithModel: boolean;
+  /** Turn the browser_* tools on. */
+  browser: boolean;
+  browserHeadless: boolean;
+  /** Chromium/Chrome binary; empty uses Playwright's own download. */
+  browserExecutable: string | undefined;
+  /** Host globs whose page content is treated as trusted (no taint). */
+  browserTrustedHosts: string[];
+}
+
+/** Discord chat and the AgentMail inbox. */
+export interface GatewayConfig {
   discordBotToken: string | undefined;
   /** Discord user ids allowed to talk to the agent and answer approvals. */
   discordAllowedUserIds: string[];
@@ -201,111 +235,31 @@ export type Config = {
   agentmailPollSeconds: number;
   /** Senders (user@example.com or @example.com) whose mail becomes events. Empty accepts all. */
   agentmailAllowedSenders: string[];
-  costPerMTokIn: number;
-  costPerMTokOut: number;
-  /** Turn the browser_* tools on. */
-  browser: boolean;
-  browserHeadless: boolean;
-  /** Chromium/Chrome binary; empty uses Playwright's own download. */
-  browserExecutable: string | undefined;
-  /** Host globs whose page content is treated as trusted (no taint). */
-  browserTrustedHosts: string[];
-};
+}
 
-export function loadConfig(overrides: Partial<Config> = {}): Config {
+export interface Config extends PathsConfig, ModelConfig, LimitsConfig, HttpConfig, WorkerConfig, SandboxConfig, GatewayConfig {}
+
+function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
   const dataDir = path.resolve(overrides.dataDir ?? envString("DATA_DIR") ?? "./data");
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(path.join(dataDir, "memory"), { recursive: true });
   mkdirSync(path.join(dataDir, "transcripts"), { recursive: true });
-
   const workspaceDir = path.resolve(
     overrides.workspaceDir ?? envString("WORKSPACE_DIR") ?? path.join(path.dirname(dataDir), "workspace"),
   );
   mkdirSync(workspaceDir, { recursive: true });
+  return { dataDir, workspaceDir };
+}
 
-  const config: Config = {
+function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: string): PathsConfig {
+  return {
     dataDir,
     dbPath: path.join(dataDir, "runtime.db"),
     memoryDir: path.join(dataDir, "memory"),
     transcriptsDir: path.join(dataDir, "transcripts"),
     stopPath: path.join(dataDir, "STOP"),
-    host: overrides.host ?? envString("HOST") ?? "127.0.0.1",
-    port: overrides.port ?? envInt("PORT", 8787),
-    webhookSecret: overrides.webhookSecret ?? envSecret("WEBHOOK_SECRET") ?? "",
-    requireWebhookSecret:
-      overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
-    approvalSecret:
-      overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
-    deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? envString("DELIVERY_WEBHOOK_URL"),
-    deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
-    agentName: overrides.agentName ?? envString("AGENT_NAME") ?? "Personal agent",
-    brain: overrides.brain ?? envEnum("BRAIN", BRAINS, "auto"),
-    anthropicApiKey: overrides.anthropicApiKey ?? envSecret("ANTHROPIC_API_KEY"),
-    anthropicModel:
-      overrides.anthropicModel ?? envString("ANTHROPIC_MODEL") ?? "claude-sonnet-5-5",
-    anthropicBaseUrl:
-      overrides.anthropicBaseUrl ??
-      envString("ANTHROPIC_BASE_URL") ??
-      "https://api.anthropic.com",
-    openaiApiKey: overrides.openaiApiKey ?? envSecret("OPENAI_API_KEY"),
-    openaiModel: overrides.openaiModel ?? envString("OPENAI_MODEL") ?? "gpt-5.5",
-    openaiBaseUrl:
-      overrides.openaiBaseUrl ??
-      envString("OPENAI_BASE_URL") ??
-      "https://api.openai.com/v1",
-    geminiApiKey:
-      overrides.geminiApiKey ??
-      envSecret("GEMINI_API_KEY") ??
-      envString("GOOGLE_API_KEY"),
-    geminiModel:
-      overrides.geminiModel ?? envString("GEMINI_MODEL") ?? "gemini-3.8-flash",
-    geminiBaseUrl: overrides.geminiBaseUrl ?? envString("GEMINI_BASE_URL"),
-    maxTurnsPerRun: overrides.maxTurnsPerRun ?? envInt("MAX_TURNS_PER_RUN", 40),
-    maxTokensPerRun: overrides.maxTokensPerRun ?? envInt("MAX_TOKENS_PER_RUN", 400_000),
-    maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000),
-    maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200),
-    maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000),
-    schedulerIntervalMs:
-      overrides.schedulerIntervalMs ?? envInt("SCHEDULER_INTERVAL_MS", 5_000),
-    dispatcherIntervalMs:
-      overrides.dispatcherIntervalMs ?? envInt("DISPATCHER_INTERVAL_MS", 2_000),
-    workerIdleMs: overrides.workerIdleMs ?? envInt("WORKER_IDLE_MS", 1_500),
-    minFollowupSeconds:
-      overrides.minFollowupSeconds ?? envInt("MIN_FOLLOWUP_SECONDS", 60),
-    maxActiveFollowups:
-      overrides.maxActiveFollowups ?? envInt("MAX_ACTIVE_FOLLOWUPS", 20),
-    maxBodyBytes: overrides.maxBodyBytes ?? envInt("MAX_BODY_BYTES", 256_000),
-    rateLimitPerMinute:
-      overrides.rateLimitPerMinute ?? envInt("RATE_LIMIT_PER_MINUTE", 120),
-    sessionMaxMessages:
-      overrides.sessionMaxMessages ?? envInt("SESSION_MAX_MESSAGES", 40),
-    sessionKeepRecent:
-      overrides.sessionKeepRecent ?? envInt("SESSION_KEEP_RECENT", 12),
-    eventMaxAttempts:
-      overrides.eventMaxAttempts ?? envInt("EVENT_MAX_ATTEMPTS", 3),
-    leaseTtlMs: overrides.leaseTtlMs ?? envInt("LEASE_TTL_MS", 30_000),
-    autoNotifyBareText:
-      overrides.autoNotifyBareText ?? envBool("AUTO_NOTIFY_BARE_TEXT", false),
-    enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
-    // Host values may carry a port, so this list splits on commas only.
-    allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
-    socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
-    tailscaleUsers: (overrides.tailscaleUsers ?? envList("TAILSCALE_USERS", [], /,/))
-      .map((login) => login.toLowerCase()),
-    tailscaleHostname: overrides.tailscaleHostname ?? (envString("TAILSCALE_HOSTNAME") || undefined),
-    tailscaleSocket: overrides.tailscaleSocket ?? envString("TAILSCALE_SOCKET") ?? "/var/run/tailscale/tailscaled.sock",
-    tailscaleServeSocket: overrides.tailscaleServeSocket ?? (envString("TAILSCALE_SERVE_SOCKET") || undefined),
-    engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
-    brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     workspaceDir,
     readRoots: overrides.readRoots ?? envList("FS_READ_ROOTS").map((item) => path.resolve(item)),
-    sandbox: overrides.sandbox ?? envEnum("SANDBOX", SANDBOX_MODES, "auto"),
-    sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
-    sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
-    commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),
-    maxToolOutputBytes: overrides.maxToolOutputBytes ?? envInt("MAX_TOOL_OUTPUT_BYTES", 64_000),
-    webFetchMaxBytes: overrides.webFetchMaxBytes ?? envInt("WEB_FETCH_MAX_BYTES", 400_000),
-    webFetchAllowPrivate: overrides.webFetchAllowPrivate ?? envBool("WEB_FETCH_ALLOW_PRIVATE", false),
     policyPath: path.join(dataDir, "policy.json"),
     secretsPath: path.join(dataDir, "secrets.json"),
     secretsCacheSeconds: overrides.secretsCacheSeconds ?? envInt("SECRETS_CACHE_SECONDS", 300),
@@ -315,12 +269,100 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     skillsPendingDir: path.join(dataDir, "skills-pending"),
     mcpConfigPath: path.join(dataDir, "mcp.json"),
     checkpointsDir: path.join(dataDir, "checkpoints"),
-    checkpoints: overrides.checkpoints ?? envBool("CHECKPOINTS", true),
+  };
+}
+
+function modelConfig(overrides: Partial<Config>): ModelConfig {
+  return {
+    agentName: overrides.agentName ?? envString("AGENT_NAME") ?? "Personal agent",
+    brain: overrides.brain ?? envEnum("BRAIN", BRAINS, "auto"),
+    anthropicApiKey: overrides.anthropicApiKey ?? envSecret("ANTHROPIC_API_KEY"),
+    anthropicModel: overrides.anthropicModel ?? envString("ANTHROPIC_MODEL") ?? "claude-sonnet-5-5",
+    anthropicBaseUrl: overrides.anthropicBaseUrl ?? envString("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com",
+    openaiApiKey: overrides.openaiApiKey ?? envSecret("OPENAI_API_KEY"),
+    openaiModel: overrides.openaiModel ?? envString("OPENAI_MODEL") ?? "gpt-5.5",
+    openaiBaseUrl: overrides.openaiBaseUrl ?? envString("OPENAI_BASE_URL") ?? "https://api.openai.com/v1",
+    geminiApiKey: overrides.geminiApiKey ?? envSecret("GEMINI_API_KEY") ?? envString("GOOGLE_API_KEY"),
+    geminiModel: overrides.geminiModel ?? envString("GEMINI_MODEL") ?? "gemini-3.8-flash",
+    geminiBaseUrl: overrides.geminiBaseUrl ?? envString("GEMINI_BASE_URL"),
+    engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
+    brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
+    maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envNumber("MAX_BUDGET_USD_PER_RUN", 2),
+    compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
+    costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
+    costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
+  };
+}
+
+function limitsConfig(overrides: Partial<Config>): LimitsConfig {
+  return {
+    maxTurnsPerRun: overrides.maxTurnsPerRun ?? envInt("MAX_TURNS_PER_RUN", 40),
+    maxTokensPerRun: overrides.maxTokensPerRun ?? envInt("MAX_TOKENS_PER_RUN", 400_000),
+    maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000),
+    maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200),
+    maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000),
+    minFollowupSeconds: overrides.minFollowupSeconds ?? envInt("MIN_FOLLOWUP_SECONDS", 60),
+    maxActiveFollowups: overrides.maxActiveFollowups ?? envInt("MAX_ACTIVE_FOLLOWUPS", 20),
+    sessionMaxMessages: overrides.sessionMaxMessages ?? envInt("SESSION_MAX_MESSAGES", 40),
+    sessionKeepRecent: overrides.sessionKeepRecent ?? envInt("SESSION_KEEP_RECENT", 12),
+    eventMaxAttempts: overrides.eventMaxAttempts ?? envInt("EVENT_MAX_ATTEMPTS", 3),
     workerConcurrency: overrides.workerConcurrency ?? envInt("WORKER_CONCURRENCY", 3),
     subagentConcurrency: overrides.subagentConcurrency ?? envInt("SUBAGENT_CONCURRENCY", 5),
     subagentMaxDepth: overrides.subagentMaxDepth ?? envInt("SUBAGENT_MAX_DEPTH", 1),
-    maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envNumber("MAX_BUDGET_USD_PER_RUN", 2),
-    compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
+  };
+}
+
+function httpConfig(overrides: Partial<Config>): HttpConfig {
+  return {
+    host: overrides.host ?? envString("HOST") ?? "127.0.0.1",
+    port: overrides.port ?? envInt("PORT", 8787),
+    webhookSecret: overrides.webhookSecret ?? envSecret("WEBHOOK_SECRET") ?? "",
+    requireWebhookSecret: overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
+    approvalSecret: overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
+    deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? envString("DELIVERY_WEBHOOK_URL"),
+    deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
+    maxBodyBytes: overrides.maxBodyBytes ?? envInt("MAX_BODY_BYTES", 256_000),
+    rateLimitPerMinute: overrides.rateLimitPerMinute ?? envInt("RATE_LIMIT_PER_MINUTE", 120),
+    enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
+    // Host values may carry a port, so this list splits on commas only.
+    allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
+    socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
+    tailscaleUsers: (overrides.tailscaleUsers ?? envList("TAILSCALE_USERS", [], /,/)).map((login) => login.toLowerCase()),
+    tailscaleHostname: overrides.tailscaleHostname ?? (envString("TAILSCALE_HOSTNAME") || undefined),
+    tailscaleSocket: overrides.tailscaleSocket ?? envString("TAILSCALE_SOCKET") ?? "/var/run/tailscale/tailscaled.sock",
+    tailscaleServeSocket: overrides.tailscaleServeSocket ?? (envString("TAILSCALE_SERVE_SOCKET") || undefined),
+  };
+}
+
+function workerConfig(overrides: Partial<Config>): WorkerConfig {
+  return {
+    schedulerIntervalMs: overrides.schedulerIntervalMs ?? envInt("SCHEDULER_INTERVAL_MS", 5_000),
+    dispatcherIntervalMs: overrides.dispatcherIntervalMs ?? envInt("DISPATCHER_INTERVAL_MS", 2_000),
+    workerIdleMs: overrides.workerIdleMs ?? envInt("WORKER_IDLE_MS", 1_500),
+    leaseTtlMs: overrides.leaseTtlMs ?? envInt("LEASE_TTL_MS", 30_000),
+    autoNotifyBareText: overrides.autoNotifyBareText ?? envBool("AUTO_NOTIFY_BARE_TEXT", false),
+  };
+}
+
+function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
+  return {
+    sandbox: overrides.sandbox ?? envEnum("SANDBOX", SANDBOX_MODES, "auto"),
+    sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
+    sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
+    commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),
+    maxToolOutputBytes: overrides.maxToolOutputBytes ?? envInt("MAX_TOOL_OUTPUT_BYTES", 64_000),
+    webFetchMaxBytes: overrides.webFetchMaxBytes ?? envInt("WEB_FETCH_MAX_BYTES", 400_000),
+    webFetchAllowPrivate: overrides.webFetchAllowPrivate ?? envBool("WEB_FETCH_ALLOW_PRIVATE", false),
+    checkpoints: overrides.checkpoints ?? envBool("CHECKPOINTS", true),
+    browser: overrides.browser ?? envBool("BROWSER", true),
+    browserHeadless: overrides.browserHeadless ?? envBool("BROWSER_HEADLESS", true),
+    browserExecutable: overrides.browserExecutable ?? (envString("BROWSER_EXECUTABLE") || undefined),
+    browserTrustedHosts: overrides.browserTrustedHosts ?? envList("BROWSER_TRUSTED_HOSTS"),
+  };
+}
+
+function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
+  return {
     discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
     discordAllowedUserIds: overrides.discordAllowedUserIds ?? envList("DISCORD_ALLOWED_USER_IDS"),
     discordChannelId: overrides.discordChannelId ?? envString("DISCORD_CHANNEL_ID"),
@@ -333,21 +375,16 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     agentmailPollSeconds: overrides.agentmailPollSeconds ?? envInt("AGENTMAIL_POLL_SECONDS", 60),
     agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envList("AGENTMAIL_ALLOWED_SENDERS", [], /,/))
       .map((sender) => sender.toLowerCase()),
-    costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
-    costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
-    browser: overrides.browser ?? envBool("BROWSER", true),
-    browserHeadless: overrides.browserHeadless ?? envBool("BROWSER_HEADLESS", true),
-    browserExecutable: overrides.browserExecutable ?? (envString("BROWSER_EXECUTABLE") || undefined),
-    browserTrustedHosts: overrides.browserTrustedHosts ?? envList("BROWSER_TRUSTED_HOSTS"),
   };
-  if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
-  const inside = (child: string, parent: string) =>
-    child === parent || child.startsWith(parent + path.sep);
-  if (inside(config.workspaceDir, dataDir) || inside(dataDir, config.workspaceDir)) {
+}
+
+function assertConfig(config: Config, overrides: Partial<Config>): void {
+  const inside = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep);
+  if (inside(config.workspaceDir, config.dataDir) || inside(config.dataDir, config.workspaceDir)) {
     throw new Error("WORKSPACE_DIR and DATA_DIR must not contain each other");
   }
   for (const root of config.readRoots) {
-    if (inside(dataDir, root)) {
+    if (inside(config.dataDir, root)) {
       throw new Error(`FS_READ_ROOTS entry ${root} would expose DATA_DIR to the agent`);
     }
   }
@@ -377,5 +414,20 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       throw new Error("Runtime timeouts and intervals must be positive 32-bit integers");
     }
   }
+}
+
+export function loadConfig(overrides: Partial<Config> = {}): Config {
+  const { dataDir, workspaceDir } = resolveDirs(overrides);
+  const config: Config = {
+    ...pathsConfig(overrides, dataDir, workspaceDir),
+    ...modelConfig(overrides),
+    ...limitsConfig(overrides),
+    ...httpConfig(overrides),
+    ...workerConfig(overrides),
+    ...sandboxConfig(overrides),
+    ...gatewayConfig(overrides),
+  };
+  if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
+  assertConfig(config, overrides);
   return config;
 }

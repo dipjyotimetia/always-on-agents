@@ -16,7 +16,7 @@ export type OpenAiBrainOptions = {
   client?: OpenAiChatClient;
 };
 
-export type OpenAiChatClient = {
+export interface OpenAiChatClient {
   chat: {
     completions: {
       create: (
@@ -25,7 +25,7 @@ export type OpenAiChatClient = {
       ) => Promise<OpenAI.Chat.ChatCompletion>;
     };
   };
-};
+}
 
 /**
  * Brain backed by the official OpenAI SDK Chat Completions API.

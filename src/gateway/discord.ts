@@ -9,7 +9,7 @@ import type { Delivery } from "../outbox/dispatcher.js";
 import { z } from "zod";
 import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
-import { parseJson, stringField, tryParseJson } from "../util/json.js";
+import { expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
 
 /**
  * Discord adapter. Inbound messages arrive over the Discord Gateway websocket
@@ -67,13 +67,6 @@ const gatewayBotSchema = z.object({ url: z.string() });
 type MessageCreate = z.infer<typeof messageCreateSchema>;
 type InteractionCreate = z.infer<typeof interactionCreateSchema>;
 
-/** Validate a REST response or dispatch payload, failing loudly when Discord sends something unexpected. */
-function expectShape<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new Error(`unexpected discord ${what}: ${parsed.error.message.slice(0, 200)}`);
-  return parsed.data;
-}
-
 export type DiscordOptions = {
   db: Db;
   config: Config;
@@ -128,7 +121,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       const owner = opts.allowedUserIds[0];
       if (!owner) throw new Error("no Discord user to message");
       const channel = expectShape(
-        channelSchema, await rest("POST", "/users/@me/channels", { recipient_id: owner }, signal), "DM channel",
+        channelSchema, await rest("POST", "/users/@me/channels", { recipient_id: owner }, signal), "discord DM channel",
       );
       dmChannel = channel.id;
     }
@@ -223,8 +216,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   }
 
   async function handleDispatch(type: string, data: unknown): Promise<void> {
-    if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageCreateSchema, data, "MESSAGE_CREATE"));
-    else if (type === "INTERACTION_CREATE") await onInteraction(expectShape(interactionCreateSchema, data, "INTERACTION_CREATE"));
+    if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageCreateSchema, data, "discord MESSAGE_CREATE"));
+    else if (type === "INTERACTION_CREATE") await onInteraction(expectShape(interactionCreateSchema, data, "discord INTERACTION_CREATE"));
   }
 
   function targetChannel(message: Delivery): string | undefined {
@@ -235,7 +228,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   /** One gateway connection; resolves when it closes. Resumes when it can. */
   async function connect(signal: AbortSignal, state: GatewayState): Promise<number | undefined> {
     const url = state.resumeUrl && state.sessionId ? state.resumeUrl
-      : expectShape(gatewayBotSchema, await rest("GET", "/gateway/bot", undefined, signal), "gateway response").url;
+      : expectShape(gatewayBotSchema, await rest("GET", "/gateway/bot", undefined, signal), "discord gateway response").url;
     const Socket: GatewaySocketFactory = opts.webSocketImpl ?? WebSocket;
     const ws = new Socket(`${url}/?v=10&encoding=json`);
     let heartbeat: ReturnType<typeof setInterval> | undefined;

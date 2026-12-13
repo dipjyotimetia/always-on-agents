@@ -32,7 +32,7 @@ export type ActiveRun = {
 };
 
 /** What a run reports while it works. Every method is cheap and never throws. */
-export type LiveRun = {
+export interface LiveRun {
   readonly id: string;
   agent(name: string): void;
   turn(usage: TokenUsage): void;
@@ -40,7 +40,7 @@ export type LiveRun = {
   toolStart(call: ToolCall, depth?: number, agent?: string): void;
   toolEnd(call: ToolCall, result: { ok: boolean; content: string; deferred?: boolean }, depth?: number, agent?: string): void;
   end(outcome: { type: string; [key: string]: unknown }): void;
-};
+}
 
 const RECENT = 400;
 

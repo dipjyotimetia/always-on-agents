@@ -22,7 +22,7 @@ export type GeminiBrainOptions = {
   client?: GeminiGenerateClient;
 };
 
-export type GeminiGenerateClient = {
+export interface GeminiGenerateClient {
   models: {
     generateContent: (
       params: GenerateContentParameters,
@@ -33,7 +33,7 @@ export type GeminiGenerateClient = {
       >
     >;
   };
-};
+}
 
 /**
  * Brain backed by the official Google GenAI SDK.

@@ -1,19 +1,19 @@
 /** Built-in tool names, plus mcp__<server>__<tool> names from configured MCP servers. */
 export type ToolName = string;
 
-export type ToolCall = {
+export interface ToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
-};
+}
 
-export type ToolResult = {
+export interface ToolResult {
   toolCallId: string;
   ok: boolean;
   content: string;
   deferred?: boolean;
   deferredId?: string;
-};
+}
 
 export type AgentMessage =
   | { role: "system"; content: string }
@@ -28,21 +28,26 @@ export type RunOutcome =
   | { type: "executed_approval" | "failed_approval"; deferredId: string; result: unknown }
   | { type: "error"; error: string };
 
-/** JSON Schema object passed to official provider SDKs as the tool input schema. */
-export type ToolInputSchema = {
+/**
+ * JSON Schema object passed to official provider SDKs as the tool input schema.
+ * The index signature keeps this assignable to the SDKs' open schema types.
+ * An interface without one is not, because interfaces can be merged later.
+ */
+export interface ToolInputSchema {
   type: "object";
   properties: Record<string, unknown>;
   required?: string[];
   additionalProperties?: boolean;
-};
+  [key: string]: unknown;
+}
 
-export type ToolDef = {
+export interface ToolDef {
   name: string;
   description: string;
   inputSchema: ToolInputSchema;
-};
+}
 
-export type BrainInput = {
+export interface BrainInput {
   messages: AgentMessage[];
   tools: ToolDef[];
   signal?: AbortSignal;
@@ -51,17 +56,17 @@ export type BrainInput = {
    * Anthropic caches this block; other providers keep it at the front of the prompt.
    */
   cacheableSystemPrefix?: string;
-};
+}
 
 export type BrainOutput =
   | { type: "message"; content: string; usage?: TokenUsage }
   | { type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage };
 
-export type Brain = {
+export interface Brain {
   complete(input: BrainInput): Promise<BrainOutput>;
-};
+}
 
-export type TokenUsage = {
+export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
-};
+}
