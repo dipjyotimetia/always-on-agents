@@ -163,6 +163,86 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS mcp_servers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  auth_type TEXT NOT NULL CHECK (auth_type IN ('none','bearer','oauth','client_credentials','private_key_jwt')),
+  client_id TEXT NOT NULL DEFAULT '',
+  scopes TEXT NOT NULL DEFAULT '',
+  issuer TEXT NOT NULL DEFAULT '',
+  algorithm TEXT NOT NULL DEFAULT 'RS256' CHECK (algorithm IN ('RS256','PS256','ES256')),
+  approval TEXT NOT NULL DEFAULT 'writes' CHECK (approval IN ('always','writes','never')),
+  log_level TEXT NOT NULL DEFAULT '',
+  features_json TEXT NOT NULL,
+  capabilities_json TEXT NOT NULL,
+  roots_json TEXT NOT NULL,
+  discovered_json TEXT,
+  last_error TEXT,
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS mcp_secrets (
+  server_id TEXT PRIMARY KEY REFERENCES mcp_servers(id) ON DELETE CASCADE,
+  secrets_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  server_id TEXT PRIMARY KEY REFERENCES mcp_servers(id) ON DELETE CASCADE,
+  access_token TEXT NOT NULL,
+  refresh_token TEXT,
+  expires_at TEXT,
+  scope TEXT NOT NULL DEFAULT '',
+  issuer TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mcp_auth_state (
+  server_id TEXT PRIMARY KEY REFERENCES mcp_servers(id) ON DELETE CASCADE,
+  tokens_json TEXT,
+  discovery_json TEXT,
+  verifier TEXT,
+  oauth_state TEXT,
+  redirect_uri TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mcp_oauth_states (
+  state TEXT PRIMARY KEY,
+  server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+  code_verifier TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  scopes TEXT NOT NULL DEFAULT '',
+  token_endpoint TEXT NOT NULL,
+  iss_required INTEGER NOT NULL DEFAULT 0 CHECK (iss_required IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mcp_elicitations (
+  id TEXT PRIMARY KEY,
+  server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+  inbox_id TEXT NOT NULL,
+  session_key TEXT NOT NULL,
+  method TEXT NOT NULL,
+  params_json TEXT NOT NULL,
+  manual_json TEXT NOT NULL,
+  auto_json TEXT NOT NULL,
+  request_state TEXT,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending','submitting','done','failed')),
+  error TEXT,
+  result_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_mcp_elicitations_pending
+  ON mcp_elicitations (status, created_at);
+
 -- Append-only spend ledger. Amounts are integer micro-USD (1e-6 USD).
 CREATE TABLE IF NOT EXISTS wallet_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

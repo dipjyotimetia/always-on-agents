@@ -5,6 +5,7 @@ import { getBacklogMetrics } from "../../ops/metrics.js";
 import { listSilences, silenceStats } from "../../ops/silence.js";
 import type { LiveBus } from "../../ops/live.js";
 import { getUsage } from "./api.js";
+import { listMcpServers, listPendingElicitations } from "../../mcp/store.js";
 
 type SnapshotEventRow = {
   id: number; source: string; source_id: string; session_key: string | null; status: string;
@@ -76,5 +77,6 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus) {
     engine: config.engine,
     agentName: config.agentName,
     tailscale: config.tailscaleUsers.length > 0,
+    mcp: { servers: listMcpServers(db), elicitations: listPendingElicitations(db) },
   };
 }

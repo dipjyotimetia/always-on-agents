@@ -26,6 +26,7 @@ import type { LiveRun } from "../ops/live.js";
 import { TOOL_DEFS, argText, executeTool, type ToolContext } from "./tool-registry.js";
 import type { AgentMessage, TokenUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
 import { errorMessage } from "../util/errors.js";
+import { executeMcpTool } from "../mcp/bridge.js";
 import { asRecord, numberField, stringField } from "../util/json.js";
 
 export type DispatchContext = ToolContext & {
@@ -97,6 +98,14 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
 }
 
 async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
+  if (call.name.startsWith("mcp_") && !call.name.startsWith("mcp__")) {
+    const result = await executeMcpTool({
+      db: ctx.db, call, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, signal: ctx.signal, guard: ctx.guard,
+    });
+    if (!result) return fail(call.id, `unknown MCP tool: ${call.name}`);
+    if (result.ok && !result.deferred) ctx.taint.value = true;
+    return result;
+  }
   if (ctx.allowedTools && !ctx.allowedTools.has(call.name)) {
     return fail(call.id, `tool ${call.name} is not available to this agent`);
   }

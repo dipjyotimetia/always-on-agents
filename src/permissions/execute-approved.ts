@@ -18,6 +18,7 @@ import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } fr
 import { performSecretUse } from "../secrets/use.js";
 import { isSessionTainted } from "../core/db.js";
 import { errorMessage } from "../util/errors.js";
+import { executeApprovedMcp } from "../mcp/bridge.js";
 import { parseJson, recordOrEmpty } from "../util/json.js";
 
 /** Stored tool arguments; the fields proxied_request reads are named. */
@@ -93,6 +94,20 @@ export async function executeApprovedCall(opts: {
           markDeferredExecuted(opts.db, row.id, result);
         });
         return { ok: true, result };
+      }
+      case "mcp_tool": {
+        const claim = opts.guard(() => opts.db.prepare(
+          "INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)",
+        ).run(row.id).changes);
+        if (!claim) throw new Error("previous request outcome unknown; verify at the service");
+        result = await executeApprovedMcp({
+          db: opts.db,
+          args,
+          inboxId: row.inbox_id,
+          sessionKey: row.session_key,
+          signal: opts.signal,
+        });
+        break;
       }
       case "proxied_request": {
         const credential = String(args.credential ?? "api");

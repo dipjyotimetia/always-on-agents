@@ -36,4 +36,7 @@ export { listSilences, silenceStats } from "./ops/silence.js";
 export { verifyProgressFile } from "./memory/verify.js";
 export { screenForInjection, wrapUntrusted } from "./agent/injection.js";
 export { getDashboardSnapshot } from "./http/ui/snapshot.js";
+export { listMcpServers, saveMcpServer, deleteMcpServer } from "./mcp/store.js";
+export { MCP_PROTOCOL_VERSION } from "./mcp/protocol.js";
+export { mcpToolDefinitions } from "./mcp/bridge.js";
 export { listRoutineHistory, listRoutines, saveRoutine, setRoutinePaused, testRoutine, type Routine } from "./timers/routines.js";

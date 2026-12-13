@@ -27,6 +27,7 @@ import {
 } from "./dispatch.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
 import type { McpManager } from "../tools/mcp.js";
+import { mcpToolDefinitions } from "../mcp/bridge.js";
 import type { AgentDefinition } from "./custom-agents.js";
 import { GENERAL_AGENT } from "./custom-agents.js";
 import type { BrainResolver } from "./brains/factory.js";
@@ -146,7 +147,8 @@ export async function runAgent(opts: {
   };
   const skills = listSkills(config.skillsDir);
   const mcpTools = services.mcp ? await services.mcp.listTools() : [];
-  const tools = agentToolDefs(agent, mcpTools, {
+  const httpMcpTools = await mcpToolDefinitions(db, signal);
+  const tools = agentToolDefs(agent, [...mcpTools, ...httpMcpTools], {
     browser: Boolean(services.browser), secrets: Boolean(services.secrets?.size),
   })
     .filter((tool) => !(task && tool.name === "notify_user"));

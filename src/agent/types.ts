@@ -3,7 +3,7 @@ export type ToolName = string;
 
 export type ToolCall = {
   id: string;
-  name: ToolName;
+  name: string;
   arguments: Record<string, unknown>;
 };
 
@@ -37,7 +37,7 @@ export type ToolInputSchema = {
 };
 
 export type ToolDef = {
-  name: ToolName;
+  name: string;
   description: string;
   inputSchema: ToolInputSchema;
 };

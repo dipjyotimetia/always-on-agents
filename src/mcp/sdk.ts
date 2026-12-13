@@ -1,0 +1,303 @@
+// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: persisted OAuth state is stored as JSON
+import {
+  AuthorizationServerMismatchError,
+  Client,
+  ClientCredentialsProvider,
+  IssuerMismatchError,
+  PrivateKeyJwtProvider,
+  StreamableHTTPClientTransport,
+  UnauthorizedError,
+  UnsupportedProtocolVersionError,
+  type AuthProvider,
+  type ClientCapabilities,
+  type OAuthClientProvider,
+  type OAuthDiscoveryState,
+  type StoredOAuthClientInformation,
+  type StoredOAuthTokens,
+} from "@modelcontextprotocol/client";
+import type { Db } from "../core/db.js";
+import { randomUUID } from "node:crypto";
+import {
+  CLIENT_NAME,
+  CLIENT_VERSION,
+  MCP_PROTOCOL_VERSION,
+  McpConfigError,
+  OAUTH_CLIENT_CREDENTIALS,
+  type McpCapabilityConfig,
+} from "./protocol.js";
+import {
+  readPersistedAuth,
+  saveMcpToken,
+  writePersistedAuth,
+  type RuntimeMcpServer,
+} from "./store.js";
+
+export { MCP_PROTOCOL_VERSION };
+
+const quiet = { debug() {}, warn() {}, error() {} };
+
+export function advertisedCapabilities(
+  capabilities: McpCapabilityConfig,
+  authType: RuntimeMcpServer["authType"],
+): ClientCapabilities {
+  const advertised: ClientCapabilities = {};
+  if (capabilities.elicitationForm || capabilities.elicitationUrl) {
+    advertised.elicitation = {
+      ...(capabilities.elicitationForm ? { form: {} } : {}),
+      ...(capabilities.elicitationUrl ? { url: {} } : {}),
+    };
+  }
+  if (capabilities.roots) advertised.roots = {};
+  if (capabilities.sampling) {
+    advertised.sampling = capabilities.samplingTools ? { tools: {} } : {};
+  }
+  if (authType === "client_credentials" || authType === "private_key_jwt") {
+    advertised.extensions = { [OAUTH_CLIENT_CREDENTIALS]: {} };
+  }
+  return advertised;
+}
+
+export { Client, UnauthorizedError };
+
+export function createMcpClient(server: RuntimeMcpServer): Client {
+  return new Client(
+    { name: CLIENT_NAME, version: CLIENT_VERSION },
+    {
+      capabilities: advertisedCapabilities(server.capabilities, server.authType),
+      versionNegotiation: { mode: { pin: MCP_PROTOCOL_VERSION } },
+      logger: quiet,
+    },
+  );
+}
+
+export function transportFor(
+  db: Db,
+  server: RuntimeMcpServer,
+  redirectUri?: string,
+  onRedirect?: (url: URL) => void,
+): StreamableHTTPClientTransport {
+  const provider = authProvider(db, server, redirectUri, onRedirect);
+  return new StreamableHTTPClientTransport(new URL(server.url), {
+    redirectPolicy: "same-origin",
+    ...(provider ? { authProvider: provider } : {}),
+  });
+}
+
+export async function finishInteractiveAuth(
+  db: Db,
+  server: RuntimeMcpServer,
+  redirectUri: string,
+  params: URLSearchParams,
+): Promise<void> {
+  const saved = readPersistedAuth(db, server.id);
+  if (!saved.oauthState || params.get("state") !== saved.oauthState) {
+    throw new McpConfigError("authorization session expired");
+  }
+  const transport = transportFor(db, server, redirectUri);
+  try {
+    await transport.finishAuth(params);
+  } catch (error) {
+    if (error instanceof IssuerMismatchError) {
+      throw new McpConfigError("authorization response was rejected");
+    }
+    throw error;
+  }
+}
+
+export function safeMcpMessage(error: unknown): string {
+  if (error instanceof McpConfigError) return error.message;
+  if (error instanceof AuthorizationServerMismatchError) {
+    return "pinned issuer is not an authorization server for this MCP resource";
+  }
+  if (error instanceof IssuerMismatchError) return "authorization response was rejected";
+  if (error instanceof UnauthorizedError) return "MCP server rejected the credentials";
+  if (error instanceof UnsupportedProtocolVersionError) {
+    const supported = error.supported?.slice(0, 8).join(", ");
+    return supported ? `${error.message}. Supported: ${supported}` : error.message;
+  }
+  if (error instanceof Error) return error.message.slice(0, 300);
+  return "MCP request failed";
+}
+
+function authProvider(
+  db: Db,
+  server: RuntimeMcpServer,
+  redirectUri?: string,
+  onRedirect?: (url: URL) => void,
+): AuthProvider | OAuthClientProvider | undefined {
+  if (server.authType === "none") return undefined;
+  if (server.authType === "bearer") {
+    const token = server.secretsMaterial.token;
+    if (!token) throw new McpConfigError("bearer token is not set");
+    return { token: async () => token };
+  }
+  if (server.authType === "client_credentials") {
+    if (!server.issuer) throw new McpConfigError("issuer is required for this auth type");
+    return new RememberingCredentials(db, server.id, {
+      clientId: server.clientId,
+      clientSecret: server.secretsMaterial.clientSecret,
+      expectedIssuer: server.issuer,
+      ...(server.scopes ? { scope: server.scopes } : {}),
+      logger: quiet,
+    });
+  }
+  if (server.authType === "private_key_jwt") {
+    if (!server.issuer) throw new McpConfigError("issuer is required for this auth type");
+    return new RememberingPrivateKey(db, server.id, {
+      clientId: server.clientId,
+      privateKey: server.secretsMaterial.privateKeyPem,
+      algorithm: server.algorithm,
+      expectedIssuer: server.issuer,
+      ...(server.scopes ? { scope: server.scopes } : {}),
+      logger: quiet,
+    });
+  }
+  return new InteractiveOAuthProvider(db, server, redirectUri ?? "", onRedirect);
+}
+
+class RememberingCredentials extends ClientCredentialsProvider {
+  readonly #db: Db;
+  readonly #serverId: string;
+
+  constructor(db: Db, serverId: string, options: ConstructorParameters<typeof ClientCredentialsProvider>[0]) {
+    super(options);
+    this.#db = db;
+    this.#serverId = serverId;
+  }
+
+  override tokens(): StoredOAuthTokens | undefined {
+    return super.tokens() ?? readTokens(this.#db, this.#serverId);
+  }
+
+  override saveTokens(tokens: StoredOAuthTokens): void {
+    super.saveTokens(tokens);
+    rememberTokens(this.#db, this.#serverId, tokens);
+  }
+}
+
+class RememberingPrivateKey extends PrivateKeyJwtProvider {
+  readonly #db: Db;
+  readonly #serverId: string;
+
+  constructor(db: Db, serverId: string, options: ConstructorParameters<typeof PrivateKeyJwtProvider>[0]) {
+    super(options);
+    this.#db = db;
+    this.#serverId = serverId;
+  }
+
+  override tokens(): StoredOAuthTokens | undefined {
+    return super.tokens() ?? readTokens(this.#db, this.#serverId);
+  }
+
+  override saveTokens(tokens: StoredOAuthTokens): void {
+    super.saveTokens(tokens);
+    rememberTokens(this.#db, this.#serverId, tokens);
+  }
+}
+
+class InteractiveOAuthProvider implements OAuthClientProvider {
+  readonly sdkLogger = quiet;
+  readonly #db: Db;
+  readonly #server: RuntimeMcpServer;
+  readonly #redirect: string;
+  readonly #onRedirect: ((url: URL) => void) | undefined;
+  #discovery: OAuthDiscoveryState | undefined;
+
+  constructor(db: Db, server: RuntimeMcpServer, redirect: string, onRedirect?: (url: URL) => void) {
+    this.#db = db;
+    this.#server = server;
+    this.#onRedirect = onRedirect;
+    const saved = readPersistedAuth(db, server.id);
+    this.#redirect = redirect || saved.redirectUri || "";
+    if (redirect) writePersistedAuth(db, server.id, { redirectUri: redirect });
+    if (saved.discovery && typeof saved.discovery === "object") {
+      this.#discovery = saved.discovery as OAuthDiscoveryState;
+    }
+  }
+
+  get redirectUrl(): string {
+    return this.#redirect;
+  }
+
+  get clientMetadata() {
+    return {
+      client_name: CLIENT_NAME,
+      redirect_uris: [this.#redirect],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: this.#server.secretsMaterial.clientSecret
+        ? "client_secret_basic" as const
+        : "none" as const,
+      ...(this.#server.scopes ? { scope: this.#server.scopes } : {}),
+    };
+  }
+
+  state(): string {
+    const value = randomUUID();
+    writePersistedAuth(this.#db, this.#server.id, { oauthState: value });
+    return value;
+  }
+
+  clientInformation(ctx?: { issuer: string }): StoredOAuthClientInformation | undefined {
+    if (!this.#server.clientId) return undefined;
+    const issuer = ctx?.issuer || this.#server.issuer;
+    return {
+      client_id: this.#server.clientId,
+      ...(this.#server.secretsMaterial.clientSecret
+        ? { client_secret: this.#server.secretsMaterial.clientSecret }
+        : {}),
+      ...(issuer ? { issuer } : {}),
+    };
+  }
+
+  tokens(): StoredOAuthTokens | undefined {
+    return readTokens(this.#db, this.#server.id);
+  }
+
+  saveTokens(tokens: StoredOAuthTokens): void {
+    rememberTokens(this.#db, this.#server.id, tokens);
+  }
+
+  redirectToAuthorization(url: URL): void {
+    this.#onRedirect?.(url);
+  }
+
+  saveCodeVerifier(codeVerifier: string): void {
+    writePersistedAuth(this.#db, this.#server.id, { verifier: codeVerifier });
+  }
+
+  codeVerifier(): string {
+    const verifier = readPersistedAuth(this.#db, this.#server.id).verifier;
+    if (!verifier) throw new McpConfigError("authorization session expired");
+    return verifier;
+  }
+
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.#discovery = state;
+    writePersistedAuth(this.#db, this.#server.id, { discovery: state });
+  }
+
+  discoveryState(): OAuthDiscoveryState | undefined {
+    return this.#discovery;
+  }
+}
+
+function readTokens(db: Db, serverId: string): StoredOAuthTokens | undefined {
+  const tokens = readPersistedAuth(db, serverId).tokens;
+  if (!tokens || typeof tokens !== "object") return undefined;
+  return tokens as StoredOAuthTokens;
+}
+
+function rememberTokens(db: Db, serverId: string, tokens: StoredOAuthTokens): void {
+  writePersistedAuth(db, serverId, { tokens });
+  const access = tokens.access_token;
+  if (typeof access !== "string" || !access) return;
+  const expiresIn = typeof tokens.expires_in === "number" ? tokens.expires_in : undefined;
+  saveMcpToken(db, serverId, {
+    accessToken: access,
+    ...(typeof tokens.refresh_token === "string" ? { refreshToken: tokens.refresh_token } : {}),
+    ...(expiresIn !== undefined ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() } : {}),
+    scope: typeof tokens.scope === "string" ? tokens.scope : "",
+    issuer: typeof tokens.issuer === "string" ? tokens.issuer : "",
+  });
+}

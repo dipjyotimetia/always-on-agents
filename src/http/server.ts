@@ -11,6 +11,7 @@ import type { TailscaleClient } from "./tailscale.js";
 import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
+import { handleMcpHttp } from "../mcp/http.js";
 
 export type HandlerDeps = {
   db: Db;
@@ -58,6 +59,14 @@ async function handle(
     if (req.method === "GET" && url.pathname === "/health") {
       return json(res, 200, { ok: true });
     }
+
+    if (deps.config.enableUi && await handleMcpHttp({
+      deps, req, res, url,
+      readJson: async () => {
+        const raw = await readRawBody(req, deps.config.maxBodyBytes);
+        return parseBody(raw);
+      },
+    })) return;
 
     if (
       deps.config.enableUi &&
