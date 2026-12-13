@@ -408,6 +408,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         usage.inputTokens += turn.inputTokens;
         usage.outputTokens += turn.outputTokens;
         opts.onUsage?.(turn);
+        opts.liveRun?.turn(turn);
         if (message.subtype === "success") finalText = message.result;
         else if (!deferredId) error = message.subtype;
       }

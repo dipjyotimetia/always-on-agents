@@ -50,7 +50,12 @@ export async function handleControl(
   const { db, config } = deps;
   const method = req.method ?? "GET";
   const route = url.pathname.replace(/^\/api\//, "");
-  const parts = route.split("/").map((part) => decodeURIComponent(part));
+  let parts: string[];
+  try {
+    parts = route.split("/").map((part) => decodeURIComponent(part));
+  } catch {
+    throw new HttpError(400, "malformed path");
+  }
   const actor = operator.via === "tailscale" ? `tailscale:${operator.login}` : "operator-secret";
 
   if (method === "GET") {
@@ -179,7 +184,7 @@ export async function handleControl(
   if (parts[0] === "events" && parts.length === 3 && parts[2] === "retry") {
     const id = Number.parseInt(parts[1]!, 10);
     if (!Number.isSafeInteger(id)) throw new HttpError(400, "invalid event id");
-    reopenDead(db, id);
+    if (!reopenDead(db, id)) throw new HttpError(409, "only dead events can be retried");
     deps.onEvent?.();
     reply(200, { ok: true });
     return true;
@@ -205,11 +210,16 @@ function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResp
     "x-accel-buffering": "no",
     connection: "keep-alive",
   });
-  const send = (event: LiveEvent) => res.write(`id: ${event.seq}\nevent: live\ndata: ${JSON.stringify(event)}\n\n`);
-  res.write(`event: hello\ndata: ${JSON.stringify({ active: live?.active() ?? [] })}\n\n`);
+  // A client that stops reading is dropped rather than buffered; it reconnects with ?since=.
+  const write = (chunk: string) => {
+    if (!res.write(chunk)) res.destroy();
+  };
+  const send = (event: LiveEvent) => write(`id: ${event.seq}\nevent: live\ndata: ${JSON.stringify(event)}\n\n`);
+  // The epoch changes on restart, so clients know to reset their sequence numbers.
+  write(`event: hello\ndata: ${JSON.stringify({ epoch: live?.epoch ?? "", seq: live?.seq ?? 0, active: live?.active() ?? [] })}\n\n`);
   for (const event of live?.recent(since) ?? []) send(event);
   const unsubscribe = live?.subscribe(send);
-  const heartbeat = setInterval(() => res.write(": ping\n\n"), 15_000);
+  const heartbeat = setInterval(() => write(": ping\n\n"), 15_000);
   heartbeat.unref?.();
   const close = () => {
     clearInterval(heartbeat);

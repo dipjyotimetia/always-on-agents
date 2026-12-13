@@ -131,6 +131,12 @@ export type Config = {
   tailscaleHostname?: string;
   /** tailscaled LocalAPI socket. */
   tailscaleSocket: string;
+  /**
+   * Unix socket for `tailscale serve unix:<path>`. Identity headers are trusted
+   * only on this socket; it is created with mode 0000 so that only root
+   * (tailscaled) can connect, never the agent or its tools.
+   */
+  tailscaleServeSocket?: string;
   /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
   engine: EngineKind;
   brainFallback: ResolvedBrain[];
@@ -256,6 +262,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       .map((login) => login.toLowerCase()),
     tailscaleHostname: overrides.tailscaleHostname ?? (process.env.TAILSCALE_HOSTNAME || undefined),
     tailscaleSocket: overrides.tailscaleSocket ?? process.env.TAILSCALE_SOCKET ?? "/var/run/tailscale/tailscaled.sock",
+    tailscaleServeSocket: overrides.tailscaleServeSocket ?? (process.env.TAILSCALE_SERVE_SOCKET || undefined),
     engine: overrides.engine ?? envEngine(),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     workspaceDir,

@@ -166,36 +166,37 @@ Sign in with `APPROVAL_SECRET` (kept in the tab's session storage), or with Tail
 
 ### Reach it over Tailscale
 
-The recommended setup keeps the runtime on loopback and lets [`tailscale serve`](https://tailscale.com/kb/1312/serve) publish it to your tailnet only, with HTTPS and identity:
+Keep the runtime on loopback and let [`tailscale serve`](https://tailscale.com/kb/1312/serve) publish it to your tailnet only, with HTTPS and your Tailscale identity. Once, in the admin console, enable MagicDNS and HTTPS certificates. Then add to the env file and restart:
 
 ```bash
-# once, in the Tailscale admin console: enable MagicDNS and HTTPS certificates
-sudo tailscale serve --bg 8787           # https://<machine>.<tailnet>.ts.net -> http://127.0.0.1:8787
-tailscale serve status                   # check; `sudo tailscale serve --https=443 off` undoes it
+TAILSCALE_USERS=you@example.com                           # tailnet logins allowed in without the secret
+TAILSCALE_HOSTNAME=auto                                   # accept <machine>.<tailnet>.ts.net as Host
+TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock      # private socket for serve (unit's RuntimeDirectory)
 ```
-
-Then add to the env file and restart:
 
 ```bash
-TAILSCALE_USERS=you@example.com          # tailnet logins allowed in without the secret
-TAILSCALE_HOSTNAME=auto                  # accept the MagicDNS name as Host (or write it out)
+sudo tailscale serve --bg unix:/run/always-on-agents/ui.sock
+tailscale serve status                   # `sudo tailscale serve reset` undoes it
+bun dist/cli.js doctor                   # prints the URL, the serve command and any warnings
 ```
 
-Open `https://<machine>.<tailnet>.ts.net/ui` from your laptop or phone. `serve` adds `Tailscale-User-Login` to each request and strips any copy a client sends. The runtime accepts it only when all of these hold:
+Open `https://<machine>.<tailnet>.ts.net/ui` from your laptop or phone; you are signed in as your tailnet user.
 
-- the request came from loopback;
-- the forwarded tailnet address belongs, per `tailscaled` (LocalAPI whois), to that same login;
+`serve` strips any `Tailscale-User-*` headers a client sends and adds its own, plus the client's tailnet address in `X-Forwarded-For`. The runtime believes them only when all of these hold:
+
+- the request arrived on `TAILSCALE_SERVE_SOCKET`, which is created with mode `0000`, so only root (`tailscaled`) can connect: not the agent, the commands it runs or MCP servers. Headers on TCP loopback are always ignored, because any local process could send them;
+- `tailscaled` (LocalAPI whois) says the forwarded address belongs to that same login;
 - the login is in `TAILSCALE_USERS`;
-- the device is not tagged and is not this machine;
+- the device is not tagged and is not this machine (by node ID and by address);
 - the request is not Funnel traffic.
 
-Writes made with a Tailscale identity also need an `x-aoa-csrf` header, on top of the existing Host, Origin and JSON checks, so another site cannot ride on it.
+Writes made with a Tailscale identity also need an `x-aoa-csrf` header, on top of the existing Host, Origin and JSON checks, so another website cannot ride on your sign-in. Failed sign-ins are rate-limited.
 
-Any local process can reach loopback, so header sign-in is turned off when the agent itself could: with `SANDBOX_NETWORK=true` or `WEB_FETCH_ALLOW_PRIVATE=true`. In that case use the secret, or bind to the tailnet directly. Local MCP servers run outside the sandbox; only install ones you trust.
+`unix:` targets need a recent Tailscale release. On an older one, `sudo tailscale serve --bg 8787` still gives you HTTPS on the tailnet; the UI then asks for `APPROVAL_SECRET` once per tab.
 
-To skip `serve`, bind to the tailnet address instead. `HOST=tailscale` asks `tailscaled` for this machine's tailnet IPv4 at startup. Connections are then identified with whois on their real source address, and headers are ignored. This mode needs `WEBHOOK_SECRET` and a 24+ character `APPROVAL_SECRET`, serves plain HTTP inside WireGuard, and fails to start if `tailscaled` is not up (systemd retries).
+To skip `serve`, bind to the tailnet address instead. `HOST=tailscale` asks `tailscaled` for this machine's tailnet IPv4 at startup. Each connection is identified with whois on its real source address, and headers are ignored. This mode needs `WEBHOOK_SECRET` and a 24+ character `APPROVAL_SECRET`, serves plain HTTP inside WireGuard, and fails to start if `tailscaled` is not up (systemd retries). `/health`, `/metrics`, `/api/whoami` and the signed `/events` ingest are then reachable from every device on the tailnet; limit the port to your own devices with a [Tailscale access rule](https://tailscale.com/kb/1018/acls).
 
-Reading whois and status needs no Tailscale operator rights. If `tailscaled` uses a different socket, set `TAILSCALE_SOCKET`. Never expose the port with `tailscale funnel`: Funnel requests carry no identity, so they would need the secret.
+Reading whois and status needs no Tailscale operator rights. If `tailscaled` uses a different socket, set `TAILSCALE_SOCKET`. Never publish the port with `tailscale funnel`: Funnel requests carry no identity.
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8787/health

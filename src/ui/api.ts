@@ -16,7 +16,7 @@ export function listSessions(db: Db, limit = 200) {
   return db.query<Record<string, unknown>, [number]>(
     `SELECT s.session_key AS sessionKey, s.inbox_id AS inboxId, s.status, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
-            json_array_length(s.transcript_json) AS messages,
+            CASE WHEN json_valid(s.transcript_json) THEN json_array_length(s.transcript_json) ELSE 0 END AS messages,
             (SELECT COUNT(*) FROM run_log r WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id) AS runs,
             (SELECT ROUND(COALESCE(SUM(cost_usd), 0), 4) FROM run_log r
               WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id) AS costUsd,

@@ -16,7 +16,6 @@ import { createFollowup, createSchedule } from "./timers/store.js";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
 import { listSilences, silenceStats } from "./evals/silence.js";
-import { createTailscaleClient } from "./tailscale/client.js";
 import { trustsServeHeaders } from "./http/auth.js";
 
 function usage(): never {
@@ -260,7 +259,8 @@ async function main(): Promise<void> {
 /** What the control UI looks like from the tailnet, and the command that publishes it. */
 async function tailscaleDoctor(runtime: ReturnType<typeof createRuntime>) {
   const { config } = runtime;
-  const client = runtime.tailscale ?? createTailscaleClient(config.tailscaleSocket);
+  if (!runtime.tailscale) return { configured: false };
+  const client = runtime.tailscale;
   const self = await client.self().catch((error: unknown) => error instanceof Error ? error.message : String(error));
   if (typeof self === "string" || !self) {
     return { reachable: false, socket: config.tailscaleSocket, error: self ?? "not logged in" };
@@ -272,12 +272,14 @@ async function tailscaleDoctor(runtime: ReturnType<typeof createRuntime>) {
     ips: self.ips,
     users: config.tailscaleUsers,
     headerSignIn: trustsServeHeaders(config),
-    serve: loopback ? `sudo tailscale serve --bg ${config.port}` : null,
+    serve: config.tailscaleServeSocket
+      ? `sudo tailscale serve --bg unix:${config.tailscaleServeSocket}`
+      : loopback ? `sudo tailscale serve --bg ${config.port}` : null,
     url: self.dnsName ? `https://${self.dnsName}/ui` : null,
     warnings: [
       ...(config.tailscaleUsers.length === 0 ? ["TAILSCALE_USERS is empty: the UI asks for APPROVAL_SECRET"] : []),
-      ...(config.tailscaleUsers.length > 0 && !trustsServeHeaders(config)
-        ? ["SANDBOX_NETWORK or WEB_FETCH_ALLOW_PRIVATE is on: tailscale serve sign-in is disabled"] : []),
+      ...(config.tailscaleUsers.length > 0 && !trustsServeHeaders(config) && loopback
+        ? ["TAILSCALE_SERVE_SOCKET is unset: tailscale serve users must enter APPROVAL_SECRET"] : []),
       ...(!config.tailscaleHostname ? ["set TAILSCALE_HOSTNAME=auto so the tailnet name passes the Host check"] : []),
     ],
   };

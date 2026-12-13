@@ -70,13 +70,14 @@ export function createRuntime(opts: {
   const browser = config.browser ? new BrowserManager(config) : undefined;
   const live = new LiveBus();
   const usesTailscale = config.tailscaleUsers.length > 0 || Boolean(config.tailscaleHostname) ||
-    config.host === "tailscale";
+    Boolean(config.tailscaleServeSocket) || config.host === "tailscale";
   const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
-  const ingress = () => createIngressServer({
+  const ingress = (serveListener = false) => createIngressServer({
     db,
     config,
     onEvent: () => wake.signal(),
     live,
+    serveListener,
     ...(tailscale ? { tailscale } : {}),
   });
   // Policy and agent files are re-read per batch, so edits apply without a restart.
@@ -146,6 +147,20 @@ export function createRuntime(opts: {
           server.listen(config.port, config.host, done);
         }
       });
+      const serveServer = config.tailscaleServeSocket ? ingress(true) : undefined;
+      if (serveServer) {
+        const socket = config.tailscaleServeSocket!;
+        await new Promise<void>((resolve, reject) => {
+          serveServer.once("error", reject);
+          if (existsSync(socket)) unlinkSync(socket);
+          serveServer.listen(socket, () => {
+            // Only root (tailscaled) may connect: not the agent, its commands or MCP servers.
+            chmodSync(socket, 0o000);
+            serveServer.off("error", reject);
+            resolve();
+          });
+        });
+      }
       const sandbox = resolveSandbox(config);
       console.log(JSON.stringify({
         type: "runtime.listening",
@@ -158,6 +173,7 @@ export function createRuntime(opts: {
             hostname: config.tailscaleHostname ?? null,
             users: config.tailscaleUsers,
             url: config.tailscaleHostname ? `https://${config.tailscaleHostname}/ui` : null,
+            serveSocket: config.tailscaleServeSocket ?? null,
           },
         } : {}),
       }));
@@ -181,9 +197,13 @@ export function createRuntime(opts: {
         await Promise.all(jobs);
       } finally {
         shutdown.abort();
-        const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-        server.closeAllConnections();
-        await Promise.allSettled([...jobs, closed]);
+        const closed = [server, serveServer].filter((item): item is Server => Boolean(item))
+          .map((item) => {
+            const done = new Promise<void>((resolve) => item.close(() => resolve()));
+            item.closeAllConnections();
+            return done;
+          });
+        await Promise.allSettled([...jobs, ...closed]);
       }
     },
     async close() {

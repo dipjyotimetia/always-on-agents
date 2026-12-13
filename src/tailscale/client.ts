@@ -85,7 +85,8 @@ export function parseWhois(body: unknown): TailnetIdentity | undefined {
     login: login.toLowerCase(),
     displayName: typeof record.UserProfile?.DisplayName === "string" ? record.UserProfile.DisplayName : login,
     node: typeof record.Node?.Name === "string" ? record.Node.Name.replace(/\.$/, "") : "",
-    nodeId: String(record.Node?.StableID ?? record.Node?.ID ?? ""),
+    // Status.Self.ID is a StableNodeID; Node.ID here is a different (numeric) id.
+    nodeId: typeof record.Node?.StableID === "string" ? record.Node.StableID : "",
     tagged: tags.length > 0,
   };
 }

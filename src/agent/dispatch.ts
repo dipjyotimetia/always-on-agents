@@ -311,6 +311,7 @@ export async function runSubagent(
       // Providers that omit usage still count against the run's budget.
       parent.onUsage?.(output.usage ?? { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: 200 });
       if (output.type === "message") {
+        parent.live?.text(output.content, child.depth, def.name);
         return { agent: def.name, status: "completed", report: output.content.slice(0, 20_000) };
       }
       if (output.content) {

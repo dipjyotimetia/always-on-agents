@@ -57,7 +57,13 @@ export class LiveBus {
   private readonly emitter = new EventEmitter();
   private readonly runs = new Map<string, ActiveRun>();
   private readonly recentEvents: LiveEvent[] = [];
-  private seq = 0;
+  private counter = 0;
+  /** Changes on every restart so clients can tell a reset sequence from an old one. */
+  readonly epoch = randomUUID();
+
+  get seq(): number {
+    return this.counter;
+  }
 
   constructor() {
     this.emitter.setMaxListeners(100);
@@ -68,12 +74,22 @@ export class LiveBus {
   }
 
   recent(sinceSeq = 0): LiveEvent[] {
-    return this.recentEvents.filter((event) => event.seq > sinceSeq);
+    // A client from before a restart asks for a sequence this process never reached.
+    const since = sinceSeq > this.counter ? 0 : sinceSeq;
+    return this.recentEvents.filter((event) => event.seq > since);
   }
 
   subscribe(listener: (event: LiveEvent) => void): () => void {
-    this.emitter.on("event", listener);
-    return () => this.emitter.off("event", listener);
+    // One failing subscriber must not starve the others.
+    const safe = (event: LiveEvent) => {
+      try {
+        listener(event);
+      } catch {
+        // ignored
+      }
+    };
+    this.emitter.on("event", safe);
+    return () => this.emitter.off("event", safe);
   }
 
   begin(input: { sessionKey: string; events: InboxEvent[] }): LiveRun {
@@ -93,10 +109,12 @@ export class LiveBus {
     this.runs.set(id, run);
     let ended = false;
     const emit = (type: LiveEventType, data: Record<string, unknown>, depth = 0, agent?: string) => {
+      // Work still unwinding after an abort must not reopen a finished run.
+      if (ended) return;
       try {
         run.lastActivityAt = new Date().toISOString();
         const event: LiveEvent = {
-          seq: ++this.seq, at: run.lastActivityAt, runId: id, sessionKey: run.sessionKey, type, depth,
+          seq: ++this.counter, at: run.lastActivityAt, runId: id, sessionKey: run.sessionKey, type, depth,
           agent: agent ?? run.agent, data,
         };
         this.recentEvents.push(event);
@@ -138,9 +156,9 @@ export class LiveBus {
       },
       end: (outcome) => {
         if (ended) return;
-        ended = true;
         const { type, ...rest } = outcome;
         emit("run.end", { outcome: type, detail: clip(rest, 800), turns: run.turns, tokens: run.tokens });
+        ended = true;
         this.runs.delete(id);
       },
     };

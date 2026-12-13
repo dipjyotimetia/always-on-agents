@@ -21,6 +21,8 @@ export type HandlerDeps = {
   live?: LiveBus;
   /** tailscaled LocalAPI, for Tailscale identity auth. */
   tailscale?: TailscaleClient;
+  /** True for the private socket `tailscale serve` proxies to; only there are identity headers read. */
+  serveListener?: boolean;
 };
 
 export function createIngressServer(deps: HandlerDeps): Server {
@@ -66,7 +68,9 @@ async function handle(
         rawBody ??= await readRawBody(req, deps.config.maxBodyBytes);
         return parseBody(rawBody);
       };
-      let operator: Operator | undefined = await authenticateOperator(deps.config, req, deps.tailscale);
+      let operator: Operator | undefined = await authenticateOperator(
+        deps.config, req, deps.tailscale, deps.serveListener === true,
+      );
       // Older clients send the secret in the body of POST /api/control/stop.
       if (!operator && req.method === "POST" && url.pathname === "/api/control/stop") {
         const secret = (await body()).secret;
@@ -79,7 +83,10 @@ async function handle(
           tailscale: { enabled: deps.config.tailscaleUsers.length > 0, hostname: deps.config.tailscaleHostname ?? null },
         });
       }
-      if (!operator) return json(res, 401, { error: "operator authentication required" });
+      if (!operator) {
+        const limited = !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed;
+        return json(res, limited ? 429 : 401, { error: limited ? "too many failed sign-ins" : "operator authentication required" });
+      }
       // Tailscale identity is ambient like a cookie, so writes also need a header
       // that a cross-site form or a simple request cannot carry.
       if (req.method === "POST" && operator.via === "tailscale" && req.headers["x-aoa-csrf"] !== "1") {
@@ -91,12 +98,13 @@ async function handle(
         );
         if (handled) return;
       } catch (error) {
-        if (error instanceof HttpError || error instanceof ApprovalConflict || error instanceof SyntaxError) throw error;
-        const message = error instanceof Error ? error.message : String(error);
-        if (message !== "body too large" &&
-            /unknown|invalid|not found|no pending|escapes|symlink|routine/i.test(message)) {
-          throw new HttpError(400, message);
+        if (error instanceof ApprovalConflict && /^unknown deferred call/.test(error.message)) {
+          throw new HttpError(404, error.message);
         }
+        if (error instanceof HttpError || error instanceof ApprovalConflict || error instanceof SyntaxError) throw error;
+        // Known validation messages from the skill, memory and routine stores.
+        const message = error instanceof Error ? error.message : String(error);
+        if (CONTROL_INPUT_ERRORS.test(message)) throw new HttpError(400, message.slice(0, 200));
         throw error;
       }
       return json(res, 404, { error: "not found" });
@@ -217,6 +225,12 @@ function parseBody(raw: Buffer): Record<string, unknown> {
   }
   return parsed as Record<string, unknown>;
 }
+
+const CONTROL_INPUT_ERRORS = new RegExp([
+  "^invalid skill name$", "^unknown skill: ", "^no pending skill named ",
+  "^memory file not found: ", "^path escapes memory directory$", "^memory path", "^memory paths cannot",
+  "^Unknown routine: ",
+].join("|"));
 
 /** Sent on every response: no framing (clickjacking), no sniffing, no referrer leaks. */
 const BASE_HEADERS = {

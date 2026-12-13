@@ -48,11 +48,12 @@ const fakeTailscale: TailscaleClient = {
   },
 };
 
-async function serve(rt: Runtime, overrides: Partial<Config> = {}, tailscale?: TailscaleClient) {
+async function serve(rt: Runtime, overrides: Partial<Config> = {}, tailscale?: TailscaleClient, serveListener = false) {
   const server = createIngressServer({
     db: rt.db,
     config: { ...rt.config, ...overrides },
     live: rt.live,
+    serveListener,
     ...(tailscale ? { tailscale } : {}),
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -200,6 +201,8 @@ describe("control API", () => {
     ]);
     expect(seen.at(-1)?.data.outcome).toBe("notified");
     expect(runtime.live.active()).toEqual([]);
+    // A client from before a restart asks for a later sequence and gets a full replay.
+    expect(runtime.live.recent(10_000).length).toBe(seen.length);
 
     const { base, close } = await serve(runtime);
     try {
@@ -245,6 +248,11 @@ describe("control API", () => {
 
       expect(runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status).toBe("dead");
       await fetch(`${base}/api/events/${dead.id}/retry`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      const twice = await fetch(`${base}/api/events/${dead.id}/retry`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      expect(twice.status).toBe(409);
+      expect((await fetch(`${base}/api/%zz`, { headers: operator })).status).toBe(400);
+      const ghost = await fetch(`${base}/api/approvals/nope`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "approved" }) });
+      expect(ghost.status).toBe(404);
       expect(runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status).toBe("pending");
 
       const skill = await fetch(`${base}/api/skills/missing/approve`, { method: "POST", headers: jsonHeaders, body: "{}" });
@@ -263,7 +271,11 @@ describe("control API", () => {
 });
 
 describe("Tailscale access", () => {
-  const tailnet = { tailscaleUsers: ["me@example.com"], tailscaleHostname: "atlas.tail1234.ts.net" };
+  const tailnet = {
+    tailscaleUsers: ["me@example.com"], tailscaleHostname: "atlas.tail1234.ts.net", tailscaleServeSocket: "/run/aoa/ui.sock",
+  };
+  // Stands in for the private socket that `tailscale serve unix:` connects to.
+  const serveSocket = (rt: Runtime, overrides: Partial<Config> = tailnet) => serve(rt, overrides, fakeTailscale, true);
   const served = (login: string, from: string, extra: Record<string, string> = {}) => ({
     host: "atlas.tail1234.ts.net",
     "tailscale-user-login": login,
@@ -272,7 +284,7 @@ describe("Tailscale access", () => {
   });
 
   it("accepts a listed user proxied by tailscale serve and pins the tailnet host", async () => {
-    const { base, close } = await serve(runtime, tailnet, fakeTailscale);
+    const { base, close } = await serveSocket(runtime);
     try {
       const res = await fetch(`${base}/api/whoami`, { headers: served("me@example.com", "100.101.2.3") });
       expect(res.status).toBe(200);
@@ -288,7 +300,7 @@ describe("Tailscale access", () => {
   });
 
   it("refuses forged, unlisted, tagged, funnel and self identities", async () => {
-    const { base, close } = await serve(runtime, tailnet, fakeTailscale);
+    const { base, close } = await serveSocket(runtime);
     try {
       const cases: Array<Record<string, string>> = [
         served("me@example.com", "100.101.2.4"), // header disagrees with tailscaled
@@ -308,9 +320,9 @@ describe("Tailscale access", () => {
     }
   });
 
-  it("stops trusting serve headers when the agent could reach loopback", async () => {
-    for (const unsafe of [{ sandboxNetwork: true }, { webFetchAllowPrivate: true }]) {
-      const { base, close } = await serve(runtime, { ...tailnet, ...unsafe }, fakeTailscale);
+  it("ignores serve headers on TCP loopback, where any local process could send them", async () => {
+    for (const [overrides, viaServe] of [[tailnet, false], [{ ...tailnet, tailscaleServeSocket: undefined }, true]] as const) {
+      const { base, close } = await serve(runtime, overrides, fakeTailscale, viaServe);
       try {
         const res = await fetch(`${base}/api/dashboard`, { headers: served("me@example.com", "100.101.2.3") });
         expect(res.status).toBe(401);
@@ -320,8 +332,20 @@ describe("Tailscale access", () => {
     }
   });
 
+  it("rate-limits failed sign-ins", async () => {
+    const { base, close } = await serve(runtime, { rateLimitPerMinute: 3 });
+    try {
+      const codes = [];
+      for (let i = 0; i < 5; i++) codes.push((await fetch(`${base}/api/dashboard`, { headers: { "x-approval-secret": "wrong" } })).status);
+      expect(codes).toEqual([401, 401, 401, 429, 429]);
+      expect((await fetch(`${base}/api/dashboard`, { headers: operator })).status).toBe(200);
+    } finally {
+      await close();
+    }
+  });
+
   it("needs the CSRF header for writes made with a Tailscale identity", async () => {
-    const { base, close } = await serve(runtime, tailnet, fakeTailscale);
+    const { base, close } = await serveSocket(runtime);
     try {
       const headers = { ...served("me@example.com", "100.101.2.3"), "content-type": "application/json" };
       const body = JSON.stringify({ text: "hello" });
@@ -350,6 +374,15 @@ describe("Tailscale access", () => {
     expect(await authenticateOperator(cfg, req("::ffff:100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale" });
     expect(await authenticateOperator(cfg, req("100.101.2.4", { "tailscale-user-login": "me@example.com" }), fakeTailscale)).toBeUndefined();
     expect(await authenticateOperator(cfg, req("100.100.1.1"), fakeTailscale)).toBeUndefined();
+    // Headers on a direct connection are never read, even with the serve flag off.
+    expect(await authenticateOperator(cfg, req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
+    // This machine is refused by address even when tailscaled's ids would not match.
+    const oddIds: TailscaleClient = {
+      whois: async () => ({ login: "me@example.com", displayName: "Me", node: "atlas", nodeId: "other-id", tagged: false }),
+      self: async () => SELF,
+    };
+    expect(await authenticateOperator(cfg, req("100.100.1.1"), oddIds)).toBeUndefined();
+    expect(await authenticateOperator(cfg, req("fd7a:115c:a1e0::1"), oddIds)).toBeUndefined();
     expect(await authenticateOperator(cfg, req("192.168.1.9", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
     expect(await authenticateOperator({ ...cfg, tailscaleUsers: [] }, req("100.101.2.3"), fakeTailscale)).toBeUndefined();
     const broken: TailscaleClient = { whois: () => Promise.reject(new Error("down")), self: async () => SELF };
@@ -374,6 +407,10 @@ describe("Tailscale access", () => {
     expect(isTailnetAddress("::ffff:100.100.3.4")).toBe(true);
     expect(isTailnetAddress("fd7a:115c:a1e0::5")).toBe(true);
     expect(isTailnetAddress("10.0.0.1")).toBe(false);
+    // Real shapes: Node.ID is numeric, Node.StableID and Status.Self.ID are the stable string.
+    const realWhois = parseWhois({ Node: { ID: 123, StableID: "nABC", Name: "atlas.tail.ts.net." }, UserProfile: { LoginName: "me@example.com" } });
+    expect(realWhois?.nodeId).toBe(parseSelf({ Self: { ID: "nABC", TailscaleIPs: [] } })?.nodeId);
+    expect(parseWhois({ Node: { ID: 123 }, UserProfile: { LoginName: "me@example.com" } })?.nodeId).toBe("");
     expect(parseWhois({
       Node: { StableID: "n1", Name: "phone.tail.ts.net.", Tags: [] },
       UserProfile: { LoginName: "Me@Example.com", DisplayName: "Me" },
