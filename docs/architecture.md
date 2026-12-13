@@ -1,0 +1,135 @@
+# Architecture
+
+always-on-agents is a single Bun process that keeps a personal agent available around the clock. The service itself never stops: it accepts events, fires timers and delivers messages continuously. Model calls happen in short, bounded runs that a leased worker starts when there is work. SQLite and a file-backed memory store hold everything that must survive a run or a restart.
+
+The design follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
+
+## How the runtime works
+
+```mermaid
+flowchart TD
+    Ingress["Webhook, CLI, Discord, email or control UI"] --> Inbox[("SQLite inbox")]
+    Timers[("Follow-ups and routines")] --> Scheduler["Scheduler"]
+    Scheduler -->|"Insert due event"| Inbox
+    Inbox -->|"Claim ready events"| Worker["Leased worker"]
+    Worker -->|"Batch by session"| Run["Bounded agent run"]
+    Run <-->|"Load and save context"| Memory[("Sessions and file-backed memory")]
+    Run <-->|"Messages and tool calls"| Model["Model provider"]
+    Run -->|"Schedule a follow-up"| Timers
+    Run -->|"Queue a notification or approval request"| Outbox[("SQLite outbox")]
+    Outbox --> Dispatcher["Dispatcher"]
+    Dispatcher -->|"Deliver with idempotency key"| Receiver["Chat adapter, connector or webhook receiver"]
+    Run -->|"Record a quiet outcome"| Silence["Run log"]
+```
+
+| Primitive | What it does |
+| --- | --- |
+| Inbox | Stores events before processing. The inbox ID, source, and source ID identify a delivery, so a repeated delivery is deduplicated. Events with the same `sessionKey` share conversation history. An event with no session key starts its own session. |
+| Timers | The scheduler inserts a due event and updates its timer in one transaction. One-shot follow-ups finish after firing. Recurring timers skip missed intervals and advance to the next slot. |
+| Memory | SQLite holds session transcripts. The memory directory holds operator instructions, notes, and task progress. Old conversation messages can be compacted while preserving complete tool exchanges. |
+| Permissions | External sends, credentialed requests and any tool call the policy marks `ask` wait for an operator decision. The runtime stores the proposed arguments before approval and uses them when executing the action. |
+| Outbox | Stores notifications separately from agent runs. A dispatcher sends them when a receiver is configured. Runs can finish quietly when there is nothing to report. |
+
+## Module map
+
+All source lives under `src/`. `src/cli.ts` is the command-line entry point (built to `dist/cli.js`, installed as `always-on`), and `src/index.ts` re-exports the library API.
+
+| Folder | What it holds |
+| --- | --- |
+| [`src/core`](../src/core) | Configuration from the environment (`config.ts`), the SQLite schema (`db.ts`), the runtime that wires every service together (`runtime.ts`), the STOP kill switch (`stop.ts`) and daily budgets (`budgets.ts`). |
+| [`src/agent`](../src/agent) | The native run loop (`loop.ts`), the Claude Agent SDK engine (`sdk-engine.ts`), tool dispatch, policy checks and subagents (`dispatch.ts`), tool definitions (`tool-registry.ts`), custom agent files (`custom-agents.ts`), prompt-injection screening (`injection.ts`), shared types (`types.ts`) and the model providers in `brains/` (`anthropic.ts`, `openai.ts`, `gemini.ts`, `mock.ts`, `factory.ts`). |
+| [`src/inbox`](../src/inbox) | Durable inbox events: insert with deduplication, claim per session, retry with backoff, dead-letter. |
+| [`src/outbox`](../src/outbox) | Outbound messages (`store.ts`), the delivery loop and webhook sender (`dispatcher.ts`), and approved third-party sends (`external.ts`). |
+| [`src/timers`](../src/timers) | One-shot follow-ups and recurring schedules (`store.ts`), named routines (`routines.ts`), the cron parser (`cron.ts`) and the scheduler loop (`scheduler.ts`). |
+| [`src/worker`](../src/worker) | The worker loop (`worker.ts`), the fenced worker lease (`lease.ts`) and the in-process wake signal (`wake.ts`). |
+| [`src/permissions`](../src/permissions) | Deferred calls and approvals (`defer.ts`), running an approved call exactly once (`execute-approved.ts`), and the legacy environment credential store (`proxy.ts`). |
+| [`src/policy`](../src/policy) | The operator tool policy: defaults, rules, the fixed command blocklist and taint escalation. |
+| [`src/secrets`](../src/secrets) | The secret catalog (`catalog.ts`), 1Password resolution (`onepassword.ts`), the broker that injects, redacts and audits values (`broker.ts`) and secret use in requests and commands (`use.ts`). |
+| [`src/memory`](../src/memory) | File-backed memory (`store.ts`), full-text session search (`search.ts`), skills (`skills.ts`), the nightly dream instruction (`dream.ts`) and the progress-file verifier (`verify.ts`). |
+| [`src/ops`](../src/ops) | Backlog, usage and budget metrics (`metrics.ts`), the live run feed for the control UI (`live.ts`) and silence outcomes exported for evaluation (`silence.ts`). |
+| [`src/gateway`](../src/gateway) | The `ChatAdapter` and `Connector` interfaces (`types.ts`), their registration and delivery routing (`index.ts`), the Discord adapter (`discord.ts`) and the AgentMail email connector (`agentmail.ts`). |
+| [`src/http`](../src/http) | The HTTP server and ingest routes (`server.ts`), the control API (`control.ts`), operator authentication (`auth.ts`), rate limiting (`ratelimit.ts`), the tailscaled LocalAPI client (`tailscale.ts`) and the control UI in `ui/` (`page.ts`, read models in `api.ts`, the overview in `snapshot.ts`). |
+| [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), the bubblewrap sandbox (`sandbox.ts`), web fetch (`web.ts`), the Playwright browser (`browser.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
+| [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
+
+## Event lifecycle
+
+1. **Ingest.** An event arrives from `POST /events`, `always-on ingest`, a Discord message, an email, a control UI message, a fired timer or routine, an approval decision, or a background task. It is written to the inbox in one transaction. A second event with the same inbox ID, source and source ID is not inserted again.
+2. **Claim.** The worker holds a lease on the inbox and renews it while a model call is active. It claims ready events grouped by session and keeps up to `WORKER_CONCURRENCY` sessions running at once. A slot that finishes takes the next waiting session right away. Events within one session run in order, and a failed event holds back the later ones in its session until it is retried.
+3. **Run.** The run loads the session transcript and the memory prefix, calls the model, and executes tool calls through the operator policy. Runs are bounded by wall time (`MAX_WALL_MS_PER_RUN`), turns (`MAX_TURNS_PER_RUN`) and tokens (`MAX_TOKENS_PER_RUN`), and the worker stops starting runs once a daily budget (`MAX_RUNS_PER_DAY`, `MAX_TOKENS_PER_DAY`) is spent. Daily budgets are tracked in UTC.
+4. **Commit.** Results are written in transactions that first check the worker still owns its lease (a fenced lease), so a worker that lost the lease cannot overwrite its successor's work. If the worker exits mid-run, its successor can reclaim the event. Creating the STOP file aborts active runs. Processing failures back off before retrying and move to the dead-letter state after `EVENT_MAX_ATTEMPTS`.
+5. **Deliver.** The dispatcher sends outbox messages independently of runs, each with an idempotency key. Notifications and approval requests go to the first chat adapter (Discord) when one is configured, otherwise to `DELIVERY_WEBHOOK_URL`. Approved external sends go to the first connector that accepts them (email for email addresses), then the delivery webhook, then the chat. With no receiver at all, messages stay queued.
+
+A run that has nothing to report records a quiet outcome instead of messaging you (`record_silence`). Bare assistant text is not turned into a notification unless `AUTO_NOTIFY_BARE_TEXT=true`.
+
+### Approvals
+
+When a tool call needs approval, the run saves the proposed action, queues an approval notification, and ends. Other events continue while you review the request.
+
+```mermaid
+sequenceDiagram
+    participant Run as Agent worker
+    participant DB as SQLite
+    actor Operator
+    participant API as Approval endpoint
+
+    Run->>DB: Store action and arguments
+    Run->>DB: Queue approval notification and save session
+    Note over Run,Operator: The worker can process other events while approval is pending
+    Operator->>API: Submit approve or deny decision
+    API->>DB: Save decision and inbox event in one transaction
+    DB-->>Run: Claim approval event
+    alt Approved
+        Run->>Run: Execute stored action
+        Run->>DB: Save execution result
+    else Denied
+        Run->>Run: Continue with denial and skip the action
+    end
+    Run->>DB: Save resumed session and mark event done
+```
+
+You can decide from the control UI, Discord buttons, the CLI (`always-on approval approve|deny <id>`) or `POST /events/approval`. Pending approvals expire after 24 hours; the service sweeps expired ones periodically.
+
+### Outbox delivery states
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: Queue message
+    Pending --> Sending: Dispatcher claims message
+    Sending --> Sent: Receiver returns 2xx
+    Sending --> Pending: Retry with same key
+    Sending --> Failed: Attempts exhausted
+    Sending --> Suppressed: Empty message
+```
+
+If a receiver accepts a request just before STOP or a network failure, it can still complete the action. Existing `sent` rows from earlier versions may represent console output.
+
+## Engines
+
+The engine runs one bounded run. Choose it with `ENGINE`.
+
+- **`native`** (default) is this repository's provider-neutral loop in `src/agent/loop.ts`. It talks to Anthropic, OpenAI or Gemini through their official SDKs (`src/agent/brains/`), with an optional `BRAIN_FALLBACK` chain that tries the next provider when a call fails. Anthropic uses prompt caching for the stable memory prefix. `BRAIN=mock` gives a deterministic offline model for tests and demos. Secret tools are offered only by this engine.
+- **`claude-agent-sdk`** runs each run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (`src/agent/sdk-engine.ts`). It brings Claude Code's Bash, file, web and subagent tools. The same operator policy applies through a `PreToolUse` hook (so calls the SDK would allow on its own are still checked) and `canUseTool` for approvals. The SDK sandbox is limited to the workspace, the SDK session is resumed per inbox session, the runtime's memory, outbox and timers are exposed as an in-process MCP server, your agent files are passed as SDK agents, and `MAX_BUDGET_USD_PER_RUN` caps spend including subagents. An approved SDK call is granted once for the same command, file and content. `ANTHROPIC_API_KEY` is hidden from commands the SDK runs, and the browser tools are offered as `mcp__runtime__browser_*`.
+
+Custom agents in `DATA_DIR/agents/` work with both engines. See [Tools, agents and skills](tools-and-agents.md).
+
+## Trust and taint
+
+Every session carries a trust mark. Events from trusted sources (`cli`, `routine`, `timer`, `approval`, `chat`, `operator`) keep a session trusted. Everything else, including `webhook` events, `email` events and any other source a webhook names, is untrusted. Background task events inherit the taint of the session that started them.
+
+A session also becomes untrusted during a run when it reads:
+
+- a `web_fetch` result;
+- the output of any MCP tool;
+- a browser page whose host does not match `BROWSER_TRUSTED_HOSTS`;
+- the response body or networked command output of a secret use, unless that secret has `trustOutput: true`;
+- the result of an approved call that was itself untrusted.
+
+Untrusted content is wrapped as data and screened for common injection phrases before it reaches the model. In an untrusted session:
+
+- writes, commands, fetches, background tasks, browser actions and MCP calls that the policy would allow are raised to `ask` (the policy's `escalateWhenTainted` list);
+- secrets cannot be used at all, even with approval.
+
+The mark is sticky: injected text stays in the transcript, so later runs in that session stay untrusted. Once you have checked the session, clear the mark with `always-on untaint <session-key>`, `!untaint` in Discord, or the control UI.
+
+Prompt-injection screening is a hint, not a boundary. The boundaries are the policy, the untrusted-session escalation, the sandbox and your approvals. See [Security model](security.md).

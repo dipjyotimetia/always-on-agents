@@ -1,5 +1,5 @@
 # systemd unit for running always-on-agents as a dedicated, unprivileged user.
-# Install: see README "Run it on your Linux machine".
+# Install: see docs/setup/linux-systemd.md.
 [Unit]
 Description=always-on-agents runtime
 # tailscaled is only an ordering hint: the unit starts without it.

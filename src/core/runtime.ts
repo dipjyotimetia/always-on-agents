@@ -215,7 +215,7 @@ export function createRuntime(opts: {
         console.warn(JSON.stringify({
           type: "runtime.warning",
           message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
-            "Install bubblewrap to sandbox commands; under Docker see README \"Run it in Docker\".",
+            "Install bubblewrap to sandbox commands; under Docker see docs/setup/docker.md.",
         }));
       }
 

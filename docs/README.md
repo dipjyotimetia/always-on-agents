@@ -1,0 +1,27 @@
+# Documentation
+
+Start with the [project README](../README.md) for the quick start.
+
+## Understand it
+
+- [Architecture](architecture.md): how the runtime works, the module map, the event lifecycle, engines, and the trust and taint model.
+- [Security model and limits](security.md): the boundaries, what the agent cannot reach, and known limits.
+
+## Set it up
+
+- [Linux with systemd](setup/linux-systemd.md): native install as a dedicated user with the bubblewrap sandbox.
+- [Docker](setup/docker.md): Compose, the optional sandbox override and the Tailscale sidecar.
+- [Tailscale](setup/tailscale.md): reach the control UI from your devices with your tailnet identity.
+- [1Password](setup/1password.md): let the agent use secrets without seeing them.
+- [Discord](setup/discord.md): chat, notifications and approval buttons.
+- [Email with AgentMail](setup/email.md): an inbox for the agent, with approved replies.
+
+## Use it
+
+- [Configuration](configuration.md): every environment variable, the `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
+- [Operating the service](operations.md): the CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
+- [Tools, agents and skills](tools-and-agents.md): what the agent can do, the browser, MCP, custom agents, memory and checkpoints.
+
+## Change it
+
+- [Development](development.md): layout, scripts, typing and lint rules, tests, extending the runtime, CI.

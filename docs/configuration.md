@@ -1,0 +1,282 @@
+# Configuration
+
+The runtime reads its settings from environment variables when it starts (`src/core/config.ts`). Files in `DATA_DIR` (policy, agents, skills, secrets) are re-read for every batch, so edits to them apply without a restart. `mcp.json` is read at startup.
+
+Annotated templates:
+
+- [`.env.example`](../.env.example) for local and Docker Compose use;
+- [`deploy/env.example`](../deploy/env.example) for the systemd unit (`/etc/always-on-agents/env`).
+
+## Conventions
+
+- **Booleans** are true for `1`, `true`, `yes` or `on` (any case); anything else is false.
+- **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
+- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN` and `AGENTMAIL_API_KEY`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
+- An invalid value for `BRAIN`, `ENGINE` or `SANDBOX` stops startup with an error. Unparseable numbers fall back to the default.
+
+## Environment variables
+
+### Paths
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATA_DIR` | `./data` | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
+| `WORKSPACE_DIR` | `workspace` next to `DATA_DIR` | The only folder the agent may write to. It must not contain `DATA_DIR` or sit inside it. |
+| `FS_READ_ROOTS` | empty | Extra folders the agent may read. The workspace is always readable. An entry that contains `DATA_DIR` stops startup. |
+
+### HTTP
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | Bind address. `tailscale` binds to this machine's tailnet IPv4 (see [Tailscale](setup/tailscale.md)). Any address other than `127.0.0.1`, `::1` or `localhost` requires an explicit `APPROVAL_SECRET` of at least 24 characters and a `WEBHOOK_SECRET`. |
+| `PORT` | `8787` | TCP port. |
+| `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. The Host header check is skipped on the socket. |
+| `ALLOWED_HOSTS` | empty | Extra `Host` header values accepted besides loopback, for example behind a reverse proxy. Include `:port` if clients send it. |
+| `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |
+| `REQUIRE_WEBHOOK_SECRET` | `true` | When true and `WEBHOOK_SECRET` is empty, `/events` accepts only requests that carry `x-approval-secret`. Set false only for throwaway local tests. |
+| `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
+| `ENABLE_UI` | `true` | Serve the control UI at `/` and `/ui`, and the control API under `/api/`. |
+| `MAX_BODY_BYTES` | `256000` | Largest accepted request body. |
+| `RATE_LIMIT_PER_MINUTE` | `120` | Per-client limit for `/events`, `/events/approval` and failed sign-ins. |
+
+### Tailscale
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TAILSCALE_USERS` | empty | Tailnet logins (`you@example.com`) allowed to operate the UI without the operator secret. Empty turns Tailscale sign-in off. |
+| `TAILSCALE_HOSTNAME` | unset | MagicDNS name the UI is served at, accepted as a `Host` value. `auto` asks tailscaled at startup. |
+| `TAILSCALE_SERVE_SOCKET` | unset | Private Unix socket for `tailscale serve unix:<path>`. Identity headers are read only on this socket. |
+| `TAILSCALE_SOCKET` | `/var/run/tailscale/tailscaled.sock` | tailscaled's LocalAPI socket. |
+
+### Model and engine
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`. See [Engines](architecture.md#engines). |
+| `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai` or `gemini`. `auto` picks Anthropic, then OpenAI, then Gemini, depending on which API key is set, and otherwise the offline mock. An explicit provider without its key stops startup. |
+| `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. |
+| `ANTHROPIC_API_KEY` | unset | Anthropic key. |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model. |
+| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL. |
+| `OPENAI_API_KEY` | unset | OpenAI key. |
+| `OPENAI_MODEL` | `gpt-5.5` | OpenAI model. |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI API base URL. |
+| `GEMINI_API_KEY` | unset | Gemini key. Falls back to `GOOGLE_API_KEY`. |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model. |
+| `GEMINI_BASE_URL` | unset | Gemini API base URL override. |
+| `COMPACT_WITH_MODEL` | `true` | Summarize old parts of long sessions with the model when compacting. |
+
+A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<digit>*`, `chatgpt-*`, `gemini-*`). If that provider has no key, the primary provider and model are used.
+
+### Budgets and limits
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MAX_TURNS_PER_RUN` | `40` | Model turns per run. |
+| `MAX_TOKENS_PER_RUN` | `400000` | Tokens per run. |
+| `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds. |
+| `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. |
+| `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
+| `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents. Claude Agent SDK engine only. |
+| `COST_PER_MTOK_IN` | `3` | USD per million input tokens, for the `usage` estimate. |
+| `COST_PER_MTOK_OUT` | `15` | USD per million output tokens, for the `usage` estimate. |
+| `EVENT_MAX_ATTEMPTS` | `3` | Attempts before an inbox event moves to the dead-letter state. |
+| `MIN_FOLLOWUP_SECONDS` | `60` | Shortest delay for a follow-up; an earlier time is moved out to this delay. |
+| `MAX_ACTIVE_FOLLOWUPS` | `20` | Most follow-ups that may be pending at once. |
+| `SESSION_MAX_MESSAGES` | `40` | Messages in a session before older ones are compacted. |
+| `SESSION_KEEP_RECENT` | `12` | Recent messages kept verbatim when compacting. |
+| `AUTO_NOTIFY_BARE_TEXT` | `false` | Turn a run's bare final text into a notification. Off by default: the agent must call `notify_user`. |
+
+### Concurrency and timing
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WORKER_CONCURRENCY` | `3` | Sessions processed at once (1 to 64). |
+| `SUBAGENT_CONCURRENCY` | `5` | Subagents run in parallel by `delegate` (1 to 64). |
+| `SUBAGENT_MAX_DEPTH` | `1` | How deep subagents may nest. The default stops subagents from spawning their own. |
+| `SCHEDULER_INTERVAL_MS` | `5000` | How often due timers are checked. |
+| `DISPATCHER_INTERVAL_MS` | `2000` | How often the outbox is drained. |
+| `WORKER_IDLE_MS` | `1500` | Worker sleep when idle (an ingest wakes it early). |
+| `LEASE_TTL_MS` | `30000` | Worker lease lifetime; the lease is renewed while a run is active. |
+| `DELIVERY_TIMEOUT_MS` | `10000` | Timeout for delivering one outbox message (webhook, chat or email). |
+
+Timeouts and intervals must be positive 32-bit integers.
+
+### Host access and sandbox
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SANDBOX` | `auto` | `auto` uses bubblewrap when it can create a sandbox, `bwrap` requires it (startup fails otherwise), `none` turns it off. Without a sandbox every command needs approval. |
+| `SANDBOX_NETWORK` | `false` | Give sandboxed commands network access. |
+| `SANDBOX_HIDE_PATHS` | credential folders in `$HOME` | Paths hidden from file tools and sandboxed commands, in addition to `DATA_DIR`. The default is `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, `~/.op` and `~/.password-store`. Setting the variable replaces this list. |
+| `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command. |
+| `MAX_TOOL_OUTPUT_BYTES` | `64000` | Tool output returned to the model. |
+| `WEB_FETCH_MAX_BYTES` | `400000` | Largest `web_fetch` response. |
+| `WEB_FETCH_ALLOW_PRIVATE` | `false` | Let `web_fetch` reach private, loopback and metadata addresses. |
+| `CHECKPOINTS` | `true` | Snapshot the workspace before file writes and file-changing commands. |
+
+### Browser
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BROWSER` | `true` | Offer the `browser_*` tools. |
+| `BROWSER_HEADLESS` | `true` | Run Chromium headless. Set false to sign in to sites once with a visible browser. |
+| `BROWSER_EXECUTABLE` | unset | Chrome or Chromium binary. Unset uses Playwright's own download. |
+| `BROWSER_TRUSTED_HOSTS` | empty | Host globs (such as `*.mycompany.com`) whose page content does not mark the session untrusted. |
+| `PLAYWRIGHT_BROWSERS_PATH` | Playwright default | Read by Playwright: where its Chromium download lives. |
+
+### Delivery and identity
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGENT_NAME` | `Personal agent` | Label shown in the UI and routine listings. |
+| `DELIVERY_WEBHOOK_URL` | unset | Trusted HTTPS receiver for outbox messages. Loopback HTTP works for local development. See [Operating the service](operations.md#webhook-delivery). |
+| `TZ` | system | Read by the process: the time zone cron routines are evaluated in. |
+
+### Discord
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DISCORD_BOT_TOKEN` | unset | Bot token. Turns the Discord adapter on. |
+| `DISCORD_ALLOWED_USER_IDS` | empty | Discord user IDs allowed to talk to the agent and press approval buttons. Required when the token is set. |
+| `DISCORD_CHANNEL_ID` | unset | Channel for notifications and server messages. Unset, the bot listens to DMs only and notifies the first allowed user by DM. |
+
+See [Discord setup](setup/discord.md).
+
+### Email (AgentMail)
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGENTMAIL_API_KEY` | unset | AgentMail API key. Set it together with `AGENTMAIL_INBOX_ID`, or neither. |
+| `AGENTMAIL_INBOX_ID` | unset | The inbox the agent reads and sends from, such as `my-agent@agentmail.to`. |
+| `AGENTMAIL_POLL_SECONDS` | `60` | How often the inbox is checked for mail the websocket missed. At least 10. |
+| `AGENTMAIL_ALLOWED_SENDERS` | empty | Senders (`you@example.com` or `@example.com`) whose mail becomes events. Empty accepts all. |
+| `AGENTMAIL_BASE_URL` | `https://api.agentmail.to` | API base URL. EU region: `https://api.agentmail.eu`. |
+| `AGENTMAIL_WEBSOCKET_URL` | `wss://ws.agentmail.to` | Realtime websocket. Set it empty to poll only. EU region: `wss://ws.agentmail.eu`. |
+
+See [Email setup](setup/email.md).
+
+### Secrets
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OP_SERVICE_ACCOUNT_TOKEN` | unset | 1Password service account token. Read once at startup and removed from the environment. |
+| `OP_SERVICE_ACCOUNT_TOKEN_FILE` | unset | File holding the token, for Docker and Compose secrets. |
+| `SECRETS_CACHE_SECONDS` | `300` | How long a fetched secret value stays in memory. |
+| `AOA_SECRET_<NAME>` | unset | Older style credential. Becomes a catalog entry when `AOA_ENDPOINT_<NAME>` is set too. |
+| `AOA_ENDPOINT_<NAME>` | unset | The exact HTTPS endpoint that credential is bound to. |
+| `AOA_METHODS_<NAME>` | `GET` | Comma-separated HTTP methods allowed for that credential. |
+
+Under systemd, the token is best passed as a credential named `op_service_account_token` (`LoadCredential=`), which the runtime reads from `$CREDENTIALS_DIRECTORY` before the two variables above. See [1Password setup](setup/1password.md).
+
+### Docker Compose only
+
+These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
+
+| Variable | Meaning |
+| --- | --- |
+| `INSTALL_BROWSER` | Build argument. `false` builds an image without Chromium (and sets `BROWSER=false`). |
+| `OP_TOKEN_FILE` | Host file holding the 1Password token, mounted as a Compose secret. |
+| `TS_AUTHKEY` | Auth key for the Tailscale sidecar. |
+| `TS_HOSTNAME` | Tailnet machine name of the sidecar (default `always-on-agents`). |
+
+## DATA_DIR layout
+
+| Path under `DATA_DIR` | Contents |
+| --- | --- |
+| `runtime.db` | Events, timers, routines, sessions, approvals, outbox, run history, secret audit log and the session search index. |
+| `memory/` | `instructions.md` (operator-owned), the memory index, notes and progress files. |
+| `transcripts/` | Per-run transcript snapshots. |
+| `STOP` | Present while the agent is paused. Its presence stops new runs and signals active calls to stop. |
+| `policy.json` | Operator tool policy (optional; defaults are built in). |
+| `secrets.json` | The secret catalog (optional). |
+| `mcp.json` | MCP servers to connect (optional). |
+| `agents/` | Custom agent definitions, one `<name>.md` each. |
+| `skills/` | Approved skills, one `<name>/SKILL.md` each. |
+| `skills-pending/` | Skills the agent proposed, waiting for review. |
+| `checkpoints/` | Shadow git store of workspace snapshots. |
+| `browser-profile/` | Chromium profile, so sites you sign in to stay signed in. |
+
+When upgrading from the earlier Node runtime, stop the old process and point Bun at the existing data directory. The existing SQLite database opens in place.
+
+## policy.json
+
+Every tool call is checked against the operator policy before it runs. Without a file the built-in defaults apply. See [`examples/policy.json`](../examples/policy.json).
+
+```json
+{
+  "rules": [
+    { "tool": "run_command", "command": "^(df|free|uptime)( [^;&|<>`$\\\\(){}\\n\\r]*)?$", "decision": "allow", "reason": "read-only inspection" },
+    { "tool": "write_file", "path": "/var/lib/always-on-agents/workspace/**/.env*", "decision": "deny" },
+    { "tool": "web_fetch", "host": "*.internal", "decision": "deny" },
+    { "tool": "mcp__github__*", "decision": "ask" }
+  ],
+  "defaults": { "web_fetch": "allow", "Bash": "ask" },
+  "escalateWhenTainted": ["write_file", "edit_file", "run_command", "web_fetch"]
+}
+```
+
+- **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks) and `host` (a glob tested against the URL's hostname), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
+- **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`.
+- **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `spawn_task`, `proxied_request`, browser navigate, click, type and press, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools).
+
+In globs, `*` matches anything except `/`, `**` matches anything, and `?` matches one character.
+
+A fixed blocklist is refused whatever the policy says: recursive delete of `/` or home, `mkfs`, raw disk writes, fork bombs, power control (`shutdown`, `reboot`, `halt`, `poweroff`), `chmod 777 /`, piping a download into a shell, and `sudo`.
+
+Allow rules for commands should match the whole command and refuse shell operators, as the default rule and the example do. A rule like `^ls` also matches `ls && curl ...`.
+
+Check how a call would be decided, in a trusted and an untrusted session:
+
+```bash
+always-on policy check run_command '{"command":"df -h"}'
+```
+
+If an edited file fails to load, the runtime logs the error and keeps the last good copy.
+
+## mcp.json
+
+MCP servers to start over stdio. See [`examples/mcp.json`](../examples/mcp.json).
+
+```json
+{
+  "servers": {
+    "github": {
+      "command": "github-mcp-server",
+      "args": ["stdio"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" }
+    }
+  }
+}
+```
+
+The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`. `${VAR}` in `env` values is expanded from the runtime's environment. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. Tools appear as `mcp__<server>__<tool>` and default to `ask`.
+
+MCP servers run as the service user outside the sandbox. Only configure servers you trust.
+
+## agents/
+
+Custom agents are Markdown files in `DATA_DIR/agents/<name>.md`. See [`examples/agents`](../examples/agents).
+
+```markdown
+---
+name: researcher
+description: Reads web pages and local files to answer a focused question, with sources.
+tools: web_fetch, read_file, list_dir, search_files, search_sessions
+model: claude-haiku-5-5
+max_turns: 20
+---
+You are a careful researcher. ...
+```
+
+The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a comma-separated list of tool names or globs; omit it for the full tool set. `model` and `max_turns` are optional. The body is the agent's prompt. `always-on agents` lists what was loaded.
+
+## skills/
+
+A skill is a folder holding a `SKILL.md` with `name` and `description` frontmatter and instructions in the body. See [`examples/skills/daily-brief`](../examples/skills/daily-brief/SKILL.md). Folder names are lowercase letters, digits and hyphens.
+
+Approved skills live in `DATA_DIR/skills/`; their names and descriptions are listed in the agent's system prompt and it loads one with `read_skill`. The agent can only propose skills, into `DATA_DIR/skills-pending/`. Review them with `always-on skill pending`, then `always-on skill approve <name>` or `always-on skill reject <name>`, or from the control UI.
+
+## secrets.json
+
+The catalog of secrets the agent may use. See [1Password setup](setup/1password.md) for the format.
