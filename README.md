@@ -8,6 +8,8 @@ Showcase site: <https://dipjyotimetia.github.io/always-on-agents/>
 
 - **Durable by design.** A SQLite inbox, timers, outbox and run log. Events are deduplicated, retried with backoff and dead-lettered; a leased worker can crash mid-run and its successor picks up the work.
 - **Bounded runs.** Per-run limits on turns, tokens and wall time, and daily run and token budgets.
+- **Spend wallet.** An optional purse. Until you fund it, the daily caps work as before. Once funded, each run reserves the per-run budget and then charges the estimated token cost. The agent can read the balance and cannot add credits.
+- **Local secret vault.** `always-on vault put` seals a value on disk. A catalog entry with `vault:name` uses it the same way as a 1Password or env secret: the agent never sees the value.
 - **Approvals for risky actions.** An operator policy decides every tool call: allow, ask or deny. `ask` stores the exact arguments and runs them once after you approve from the control UI, Discord, the CLI or HTTP.
 - **Host access with a sandbox.** File tools limited to a workspace and read roots, and commands in bubblewrap with no network and a scrubbed environment. Workspace checkpoints you can diff and roll back.
 - **Untrusted content is tracked.** Sessions that read webhooks, email, web pages or MCP output are marked untrusted, and their risky actions need approval.

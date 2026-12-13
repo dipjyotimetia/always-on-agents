@@ -173,6 +173,7 @@ export async function runAgent(opts: {
       events.some((event) => event.source === "email")
         ? EMAIL_GUIDANCE : "",
       "High-risk actions must use request_approval or proxied_request. A tool result starting with deferred: means an operator must approve it; end the run.",
+      "wallet_balance shows the spend purse when one has been funded. You cannot add credits.",
     ]
       .filter(Boolean)
       .join("\n"),

@@ -17,7 +17,8 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `delegate` | Run up to 10 subagents in parallel inside this run | allow |
 | `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event | allow (ask in untrusted sessions) |
 | `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
-| `list_secrets`, `proxied_request`, `run_with_secret` | Use a secret from 1Password (or the environment) in an HTTPS header or one sandboxed command's environment, without the model seeing it; see [1Password](setup/1password.md) | set per secret; refused in untrusted sessions and subagents |
+| `list_secrets`, `proxied_request`, `run_with_secret` | Use a secret from 1Password, the local vault, or the environment in an HTTPS header or one sandboxed command's environment, without the model seeing it; see [1Password](setup/1password.md) | set per secret; refused in untrusted sessions and subagents |
+| `wallet_balance` | Read the spend wallet (available, held, spent). The agent cannot add credits | allow |
 | `read_memory`, `write_memory`, `mark_progress_complete` | Read and update memory notes and progress files | allow |
 | `notify_user`, `record_silence`, `set_followup`, `request_approval` | Message you, finish quietly, schedule a follow-up, or ask for approval of a high-risk action such as an external send | allow |
 

@@ -77,7 +77,8 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds. |
 | `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. |
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
-| `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents. Claude Agent SDK engine only. |
+| `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
+| `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
 | `COST_PER_MTOK_IN` | `3` | USD per million input tokens, for the `usage` estimate. |
 | `COST_PER_MTOK_OUT` | `15` | USD per million output tokens, for the `usage` estimate. |
 | `EVENT_MAX_ATTEMPTS` | `3` | Attempts before an inbox event moves to the dead-letter state. |

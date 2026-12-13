@@ -99,6 +99,7 @@ export const DEFAULT_POLICY: Policy = {
     proxied_request: "allow",
     run_with_secret: "allow",
     list_secrets: "allow",
+    wallet_balance: "allow",
     search_sessions: "allow",
     read_skill: "allow",
     propose_skill: "allow",

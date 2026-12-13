@@ -44,7 +44,7 @@ Secret tools are offered by the native engine only (`ENGINE=native`).
 
 Each entry's name is lowercase letters, digits and `_`, starting with a letter. An entry has:
 
-- `ref`: where the value lives, `op://vault/item/[section/]field` or `env:NAME` for an environment variable.
+- `ref`: where the value lives, `op://vault/item/[section/]field`, `env:NAME` for an environment variable, or `vault:name` for a value sealed with `always-on vault put`.
 - `description`: what the agent sees, so it knows when to use the secret.
 - `http` (optional), for `proxied_request`:
   - `urls`: allowed HTTPS URLs. A URL ending in `/` covers everything below it; otherwise the match is exact.

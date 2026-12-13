@@ -15,7 +15,11 @@ export {
   type CredentialStore,
 } from "./permissions/proxy.js";
 export { SecretBroker, type SecretUse } from "./secrets/broker.js";
-export { loadSecretCatalog, type SecretSpec } from "./secrets/catalog.js";
+export { loadSecretCatalog, isVaultRef, type SecretSpec } from "./secrets/catalog.js";
+export { listVault, putVault, revealVault, retireVault, type VaultInfo } from "./vault/store.js";
+export {
+  fundAccount, inboxAccount, parseUsd, transfer, walletView, type WalletView,
+} from "./wallet/ledger.js";
 export { createOnePasswordResolver, type SecretResolver } from "./secrets/onepassword.js";
 export { createMockBrain } from "./agent/brains/mock.js";
 export { createAnthropicBrain } from "./agent/brains/anthropic.js";

@@ -19,6 +19,13 @@ function envInt(name: string, fallback: number): number {
  * A secret from NAME, or from the file named by NAME_FILE (Docker and Compose
  * secrets mount files under /run/secrets). The file wins when both are set.
  */
+function parseVaultKey(raw: string | undefined): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const value = raw.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(value)) throw new Error("VAULT_KEY must be 64 hex characters");
+  return value;
+}
+
 export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = env[`${name}_FILE`];
   if (file) return readFileSync(file, "utf8").trim() || undefined;
@@ -162,6 +169,11 @@ export type Config = {
   secretsPath: string;
   /** How long a fetched secret value is kept in memory before 1Password is asked again. */
   secretsCacheSeconds: number;
+  /**
+   * 64 hex characters sealing the local vault. When unset, the first `vault put`
+   * writes DATA_DIR/vault.key (mode 0600). The agent cannot read either.
+   */
+  vaultKey: string | undefined;
   agentsDir: string;
   skillsDir: string;
   skillsPendingDir: string;
@@ -297,6 +309,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     policyPath: path.join(dataDir, "policy.json"),
     secretsPath: path.join(dataDir, "secrets.json"),
     secretsCacheSeconds: overrides.secretsCacheSeconds ?? envInt("SECRETS_CACHE_SECONDS", 300),
+    vaultKey: parseVaultKey("vaultKey" in overrides ? overrides.vaultKey : envSecret("VAULT_KEY")),
     agentsDir: path.join(dataDir, "agents"),
     skillsDir: path.join(dataDir, "skills"),
     skillsPendingDir: path.join(dataDir, "skills-pending"),

@@ -18,6 +18,8 @@ import { getBacklogMetrics } from "./ops/metrics.js";
 import { listSilences, silenceStats } from "./ops/silence.js";
 import { trustsServeHeaders } from "./http/auth.js";
 import { listSecretAccess } from "./secrets/broker.js";
+import { listVault, putVault, retireVault, revealVault, vaultKeyPath } from "./vault/store.js";
+import { fundAccount, inboxAccount, parseUsd, transfer, walletView } from "./wallet/ledger.js";
 import { errorMessage } from "./util/errors.js";
 import { parseJson, recordOrEmpty } from "./util/json.js";
 
@@ -40,6 +42,13 @@ Usage:
   always-on checkpoint list|diff|rollback [id] [file]
   always-on policy check <tool> [json-args]
   always-on secrets list|check|audit [limit]  Secret catalog, a fetch test (no values), access log
+  always-on vault put <name> <secret|note> <label>
+                               Seal a value from stdin (not argv). Reference it as vault:<name>
+  always-on vault list|retire|reveal [name]
+  always-on wallet balance [account]
+  always-on wallet ledger [account]
+  always-on wallet fund <account> <usd> <idempotencyKey> [note]
+  always-on wallet transfer <from> <to> <usd> <idempotencyKey> [note]
   always-on doctor             Check sandbox, workspace and configuration
   always-on usage [days]       Tokens and estimated cost by day and agent
   always-on stop               Create STOP kill switch
@@ -214,6 +223,52 @@ async function main(): Promise<void> {
         } else usage();
         break;
       }
+      case "vault": {
+        const [action, name, kind, ...labelParts] = args;
+        if (action === "list") {
+          console.log(JSON.stringify(listVault(runtime.db), null, 2));
+        } else if (!name || (action !== "retire" && action !== "reveal" && action !== "put")) {
+          usage();
+        } else if (action === "retire") {
+          console.log(JSON.stringify(retireVault(runtime.db, name)));
+        } else if (action === "reveal") {
+          process.stdout.write(`${revealVault(runtime.db, runtime.config, name)}\n`);
+        } else {
+          if (!kind) usage();
+          const secret = await readSecretStdin();
+          console.log(JSON.stringify(putVault(runtime.db, runtime.config, {
+            name, kind, label: labelParts.join(" "), secret,
+          })));
+        }
+        break;
+      }
+      case "wallet": {
+        const [action, ...rest] = args;
+        if (action === "balance" || action === "ledger") {
+          console.log(JSON.stringify(walletView(runtime.db, rest[0] ?? inboxAccount("default")), null, 2));
+        } else if (action === "fund") {
+          const [fundAccountId, usd, key, ...note] = rest;
+          if (!fundAccountId || !usd || !key) usage();
+          const entry = fundAccount(runtime.db, {
+            accountId: fundAccountId, amount: parseUsd(usd), idempotencyKey: key,
+            reason: note.join(" "), actor: "operator",
+          });
+          console.log(JSON.stringify({ id: entry.id, account: entry.account_id, wallet: walletView(runtime.db, fundAccountId) }));
+        } else if (action === "transfer") {
+          const [from, to, usd, key, ...note] = rest;
+          if (!from || !to || !usd || !key) usage();
+          const moved = transfer(runtime.db, {
+            from, to, amount: parseUsd(usd), idempotencyKey: key, reason: note.join(" "), actor: "operator",
+          });
+          console.log(JSON.stringify({
+            from: walletView(runtime.db, from),
+            to: walletView(runtime.db, to),
+            outId: moved.out.id,
+            inId: moved.in.id,
+          }));
+        } else usage();
+        break;
+      }
       case "doctor": {
         const sandbox = resolveSandbox(runtime.config);
         const bwrap = probeBwrap();
@@ -235,6 +290,11 @@ async function main(): Promise<void> {
           dataDir: runtime.config.dataDir,
           webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
           secrets: { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword },
+          vault: {
+            entries: listVault(runtime.db).length,
+            key: runtime.config.vaultKey ? "VAULT_KEY" : existsSync(vaultKeyPath(runtime.config)) ? "DATA_DIR/vault.key" : "not created",
+          },
+          wallet: walletView(runtime.db, inboxAccount("default")),
           chat: runtime.adapters.map((adapter) => adapter.name),
           connectors: runtime.connectors.map((connector) => connector.name),
           ...(runtime.config.agentmailInboxId ? {
@@ -285,6 +345,16 @@ async function main(): Promise<void> {
   } finally {
     await runtime.close();
   }
+}
+
+/** One secret from stdin. A trailing newline is stripped; the value is never taken from argv. */
+async function readSecretStdin(): Promise<string> {
+  if (process.stdin.isTTY) throw new Error("vault secret must be passed on stdin");
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  let text = Buffer.concat(chunks).toString("utf8");
+  if (text.endsWith("\n")) text = text.slice(0, -1);
+  return text;
 }
 
 /** What the control UI looks like from the tailnet, and the command that publishes it. */

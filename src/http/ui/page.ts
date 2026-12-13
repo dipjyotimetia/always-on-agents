@@ -178,7 +178,7 @@ const VIEWS = [
 const state = {
   secret: sessionStorage.getItem('aoa_secret') || '', operator: null, view: 'overview',
   dash: null, feed: [], active: new Map(), lastSeq: 0, epoch: "", session: null, memoryPath: null,
-  eventFilter: '', usageDays: 14, streamAbort: null, refreshTimer: null, pending: 0,
+  eventFilter: '', usageDays: 14, fundKey: '', streamAbort: null, refreshTimer: null, pending: 0,
 };
 function headers(extra) {
   const out = Object.assign({ 'x-aoa-csrf': '1' }, extra || {});
@@ -538,6 +538,7 @@ const RENDER = {
         stat('Inbox', String((ev.pending || 0) + (ev.running || 0)), (ev.dead || 0) + ' dead · ' + (ev.failed || 0) + ' retrying', (ev.dead || 0) > 0),
         stat('Runs today', fmt.n(m.runsToday), fmt.tok(m.tokensToday) + ' tokens'),
         stat('Spend · 14 days', fmt.usd(d.usage.totals.costUsd), fmt.n(d.usage.totals.runs) + ' runs'),
+        stat('Wallet', m.walletOpen ? fmt.usd(m.walletAvailableUsd) : 'Off', m.walletOpen ? fmt.usd(m.walletHeldUsd) + ' held' : 'daily caps only'),
         stat('Brain', d.brain || '—', (d.model || '') + (d.engine && d.engine !== 'native' ? ' · ' + d.engine : ''))),
       h('div', { class: 'grid cols-2' },
         h('div', { class: 'grid' },
@@ -643,7 +644,8 @@ const RENDER = {
       panel(state.memoryPath || 'Memory', h('span', { class: 'muted small', text: 'Read-only here; edit files in DATA_DIR/memory' }), h('div', { class: 'body' }, file ? h('pre', { class: 'tall', text: file.content }) : empty('No memory files.'))));
   },
   async usage() {
-    const u = await api('/api/usage?days=' + state.usageDays);
+    const [u, w] = await Promise.all([api('/api/usage?days=' + state.usageDays), api('/api/wallet')]);
+    if (!state.fundKey) state.fundKey = crypto.randomUUID();
     const byDay = new Map();
     for (const r of u.rows) byDay.set(r.day, (byDay.get(r.day) || 0) + r.costUsd);
     const days = []; for (let i = state.usageDays - 1; i >= 0; i--) days.push(new Date(Date.now() - i * 864e5).toISOString().slice(0, 10));
@@ -656,8 +658,29 @@ const RENDER = {
     for (const r of u.rows) { const a = byAgent.get(r.agent) || { agent: r.agent, runs: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 }; a.runs += r.runs; a.tokensIn += r.tokensIn; a.tokensOut += r.tokensOut; a.costUsd += r.costUsd; byAgent.set(r.agent, a); }
     const tabs = h('div', { class: 'tabs' }, [7, 14, 30, 90].map(n => h('button', { type: 'button', 'aria-pressed': String(n === state.usageDays), onclick: () => { state.usageDays = n; refresh(); } }, n + ' days')));
     const stat = (label, value) => h('div', { class: 'stat' }, h('span', { text: label }), h('b', { text: value }));
+    const usdExact = (v) => { const n = Number(v || 0); return n !== 0 && Math.abs(n) < 0.01 ? '$' + n.toFixed(6) : fmt.usd(n); };
+    const fund = h('form', { class: 'row', onsubmit: (ev) => {
+      ev.preventDefault();
+      const amount = ev.target.amount.value.trim();
+      const note = ev.target.note.value.trim();
+      act('Wallet funded', async () => {
+        await post('/api/wallet/fund', { amount, note, idempotencyKey: state.fundKey, account: 'inbox:default' });
+        state.fundKey = crypto.randomUUID();
+      }, ev);
+    }},
+      h('label', { class: 'field' }, h('input', { name: 'amount', inputmode: 'decimal', placeholder: '5.00', required: true })),
+      h('label', { class: 'field' }, h('input', { name: 'note', placeholder: 'note' })),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Add funds'));
     return h('div', { class: 'grid' },
-      h('div', { class: 'stats' }, stat('Estimated spend', fmt.usd(u.totals.costUsd)), stat('Runs', fmt.n(u.totals.runs)), stat('Input tokens', fmt.tok(u.totals.tokensIn)), stat('Output tokens', fmt.tok(u.totals.tokensOut))),
+      h('div', { class: 'stats' }, stat('Estimated spend', fmt.usd(u.totals.costUsd)), stat('Runs', fmt.n(u.totals.runs)), stat('Input tokens', fmt.tok(u.totals.tokensIn)), stat('Output tokens', fmt.tok(u.totals.tokensOut)),
+        stat('Wallet available', w.open ? usdExact(w.availableUsd) : 'Off'), stat('Wallet held', w.open ? usdExact(w.heldUsd) : '—')),
+      panel('Spend wallet', h('span', { class: 'muted small', text: w.open ? 'A run reserves MAX_BUDGET_USD_PER_RUN, then charges the estimate' : 'Not funded. Daily run and token caps still apply' }),
+        h('div', { class: 'body' }, fund, h('div', { class: 'flush' }, table([
+          { label: 'When', cls: 'nowrap', render: r => fmt.ago(r.createdAt) },
+          { label: 'Kind', render: r => badge(r.kind) },
+          { label: 'USD', num: true, render: r => usdExact(r.amountUsd) },
+          { label: 'Reason', render: r => r.reason || '' },
+        ], w.entries, 'No ledger entries yet.')))),
       panel('Spend per day', tabs, h('div', { class: 'body' }, bars, h('p', { class: 'muted small', text: 'Estimates use COST_PER_MTOK_IN and COST_PER_MTOK_OUT, or the SDK-reported cost.' }))),
       panel('By agent', null, h('div', { class: 'body flush' }, table([
         { label: 'Agent', key: 'agent' }, { label: 'Runs', num: true, render: r => fmt.n(r.runs) },
@@ -689,13 +712,19 @@ const RENDER = {
     return h('div', { class: 'grid' },
       panel('Source', null, h('div', { class: 'body' }, h('dl', { class: 'kv' },
         h('dt', { text: 'Catalog' }), h('dd', { class: 'mono', text: s.path }),
-        h('dt', { text: '1Password' }), h('dd', { text: s.onePassword ? 'service account configured' : 'not configured (op:// secrets will fail)' })),
+        h('dt', { text: '1Password' }), h('dd', { text: s.onePassword ? 'service account configured' : 'not configured (op:// secrets will fail)' }),
+        h('dt', { text: 'Local vault' }), h('dd', { text: (s.vault || []).length + ' sealed entries. Catalog refs use vault:name' })),
         s.error ? h('pre', { text: s.error }) : null)),
       panel('Catalog', h('span', { class: 'muted small', text: 'Values are never shown here or to the agent' }), h('div', { class: 'body flush' }, table([
         { label: 'Name', cls: 'mono', key: 'name' }, { label: 'Reference', cls: 'mono wrap', key: 'ref' },
         { label: 'Allowed use', render: uses }, { label: 'Approval', render: r => badge(r.approval, r.approval === 'ask' ? 'ok' : 'warn') },
         { label: 'Description', render: r => r.description || '' },
       ], s.catalog, 'No secrets. Add DATA_DIR/secrets.json.'))),
+      panel('Local vault', h('span', { class: 'muted small', text: 'Sealed with always-on vault put. Values are never shown' }), h('div', { class: 'body flush' }, table([
+        { label: 'Name', cls: 'mono', key: 'name' }, { label: 'Kind', render: r => badge(r.kind) },
+        { label: 'Label', key: 'label' }, { label: 'Version', num: true, key: 'version' },
+        { label: 'Status', render: r => badge(r.status, r.status === 'active' ? 'ok' : 'warn') },
+      ], s.vault || [], 'No sealed entries.'))),
       panel('Access log', null, h('div', { class: 'body flush' }, table([
         { label: 'When', cls: 'nowrap', render: r => fmt.ago(r.at) }, { label: 'Secret', cls: 'mono', key: 'secret' },
         { label: 'Outcome', render: r => outcome(r.outcome) }, { label: 'Target', cls: 'mono wrap', key: 'target' },

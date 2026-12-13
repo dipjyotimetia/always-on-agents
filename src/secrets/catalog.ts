@@ -93,8 +93,8 @@ function parseSpec(name: string, value: unknown): SecretSpec {
   if (!isRecord(value)) return fail("must be an object");
   const { ref: rawRef, approval: rawApproval, description, trustOutput, http, command } = value;
   const ref = typeof rawRef === "string" ? rawRef.trim() : "";
-  if (!isOpRef(ref) && !/^env:[A-Z_][A-Z0-9_]*$/.test(ref)) {
-    fail("ref must be op://vault/item/field or env:NAME");
+  if (!isOpRef(ref) && !/^env:[A-Z_][A-Z0-9_]*$/.test(ref) && !isVaultRef(ref)) {
+    fail("ref must be op://vault/item/field, env:NAME, or vault:name");
   }
   const approval = rawApproval ?? "ask";
   if (approval !== "ask" && approval !== "allow") return fail('approval must be "ask" or "allow"');
@@ -147,6 +147,11 @@ function parseSpec(name: string, value: unknown): SecretSpec {
 
 export function isOpRef(ref: string): boolean {
   return /^op:\/\/[^/\s]+\/[^/\s]+(\/[^/\s]+){1,2}(\?attribute=[a-z]+)?$/.test(ref);
+}
+
+/** A value sealed in the local vault (`always-on vault put`). The name is the entry, not the secret. */
+export function isVaultRef(ref: string): boolean {
+  return /^vault:[a-z][a-z0-9_-]{0,63}$/.test(ref);
 }
 
 /** True when the URL is one the secret may be sent to. */

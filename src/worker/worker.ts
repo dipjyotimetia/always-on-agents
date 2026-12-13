@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
@@ -25,6 +26,17 @@ import {
 import type { CredentialStore } from "../permissions/proxy.js";
 import type { WakeBus } from "./wake.js";
 import { errorMessage } from "../util/errors.js";
+import {
+  holdMicros,
+  inboxAccount,
+  LedgerError,
+  placeHold,
+  releaseExpiredHolds,
+  settleHold,
+  usageMicros,
+  walletCanCoverRun,
+  walletIsOpen,
+} from "../wallet/ledger.js";
 
 export type WorkerOptions = {
   db: Db;
@@ -103,9 +115,12 @@ async function processOnce(
 ): Promise<boolean> {
   const { db, config, signal } = opts;
   const canRun = () => !signal.aborted && !isStopped(config);
+  const account = inboxAccount(inboxId);
+  const reservation = holdMicros(config);
+  releaseExpiredHolds(db);
   const withinBudget = () => underDailyBudget(
     db, inboxId, config.maxRunsPerDay, config.maxTokensPerDay,
-  );
+  ) && walletCanCoverRun(db, account, reservation);
   if (!canRun() || !withinBudget()) return false;
 
   const stop = new AbortController();
@@ -152,7 +167,29 @@ async function processOnce(
         });
         const liveRun = services?.live?.begin({ sessionKey, events: batch });
         let committed: { type: string; [key: string]: unknown } | undefined;
+        let holdId: number | undefined;
+        let holdAmount = 0;
+        let chargeRun = false;
+        let tokensIn = 0;
+        let tokensOut = 0;
         try {
+          if (walletIsOpen(db, account)) {
+            try {
+              const hold = guard(() => placeHold(db, {
+                accountId: account,
+                amount: reservation,
+                idempotencyKey: randomUUID(),
+                reason: `run ${ids.join(",")}`,
+                actor: "runtime",
+                ttlMs: Math.max(config.maxWallMsPerRun * 2, 60_000),
+              }));
+              holdId = hold.id;
+              holdAmount = hold.amount;
+            } catch (error) {
+              if (error instanceof LedgerError && error.code === "insufficient") return;
+              throw error;
+            }
+          }
           guard(() => incrementRunsToday(db, inboxId));
           await (opts.runner ?? runAgent)({
             db, config, brain: opts.brain, credentials: opts.credentials,
@@ -168,9 +205,13 @@ async function processOnce(
                 markEventsDone(db, ids);
               }
             },
-            onUsage: (usage) => fenced(() =>
-              addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens)),
+            onUsage: (usage) => fenced(() => {
+              tokensIn += usage.inputTokens;
+              tokensOut += usage.outputTokens;
+              addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens);
+            }),
           });
+          chargeRun = true;
           liveRun?.end(committed ?? { type: "error", error: "run ended without an outcome" });
         } catch (error) {
           liveRun?.end(runSignal.aborted
@@ -178,9 +219,22 @@ async function processOnce(
             : { type: "error", error: errorMessage(error) });
           if (runSignal.aborted) return;
           failed = true;
+          chargeRun = true;
           fenced(() => markEventsFailed(
             db, ids, errorMessage(error),
           ));
+        } finally {
+          const settledId = holdId;
+          if (settledId !== undefined) {
+            const amount = chargeRun
+              ? Math.min(holdAmount, usageMicros({ inputTokens: tokensIn, outputTokens: tokensOut }, config))
+              : 0;
+            try {
+              fenced(() => settleHold(db, settledId, amount));
+            } catch (error) {
+              console.error(`[worker] wallet settle: ${errorMessage(error)}`);
+            }
+          }
         }
         for (const id of ids) unprocessed.delete(id);
         // Later events wait for the failed one's retry, so they never run out of order.

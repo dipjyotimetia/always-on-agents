@@ -162,6 +162,45 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   window_start INTEGER NOT NULL,
   count INTEGER NOT NULL DEFAULT 0
 );
+
+-- Append-only spend ledger. Amounts are integer micro-USD (1e-6 USD).
+CREATE TABLE IF NOT EXISTS wallet_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('fund','debit','hold','release','commit','transfer_in','transfer_out')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  idempotency_key TEXT NOT NULL,
+  hold_id INTEGER REFERENCES wallet_entries(id),
+  reason TEXT NOT NULL,
+  actor TEXT NOT NULL CHECK (actor IN ('operator','runtime','approval','tool')),
+  expires_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (account_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_account ON wallet_entries (account_id, id);
+CREATE INDEX IF NOT EXISTS idx_wallet_hold ON wallet_entries (hold_id);
+CREATE INDEX IF NOT EXISTS idx_wallet_hold_expiry ON wallet_entries (kind, expires_at);
+
+-- Sealed secret values. The catalog (secrets.json) decides where a vault: name may be used.
+CREATE TABLE IF NOT EXISTS vault_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  inbox_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('secret','note')),
+  label TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('active','retired','replaced')),
+  ciphertext TEXT NOT NULL,
+  nonce TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  expires_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (inbox_id, name, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_vault_name ON vault_entries (inbox_id, name, version);
 `;
 
 /** Columns added after the first release. Each is applied once, if missing. */
@@ -208,7 +247,7 @@ export function openDb(dbPath: string): Db {
   }
   db.exec(SEARCH_SCHEMA);
   db.prepare(
-    `INSERT INTO schema_meta (key, value) VALUES ('version', '5')
+    `INSERT INTO schema_meta (key, value) VALUES ('version', '6')
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   ).run();
   db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")
@@ -220,7 +259,21 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-/** Run fn inside an IMMEDIATE transaction. */
+const txDepth = new WeakMap<Db, number>();
+
+/**
+ * Run fn inside an IMMEDIATE transaction.
+ * A call made while one is already open joins it, so a fenced write can call
+ * another helper that also wants a transaction without starting a second one.
+ */
 export function withTransaction<T>(db: Db, fn: () => T): T {
-  return db.transaction(fn).immediate();
+  if ((txDepth.get(db) ?? 0) > 0) return fn();
+  return db.transaction(() => {
+    txDepth.set(db, 1);
+    try {
+      return fn();
+    } finally {
+      txDepth.set(db, 0);
+    }
+  }).immediate();
 }

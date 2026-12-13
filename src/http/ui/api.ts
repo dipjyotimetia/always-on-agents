@@ -8,6 +8,8 @@ import { readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
 import { loadPolicy } from "../../policy/policy.js";
 import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
+import { listVault } from "../../vault/store.js";
+import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { listRoutines } from "../../timers/routines.js";
 import { errorMessage } from "../../util/errors.js";
@@ -293,7 +295,15 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker) {
     catalog,
     error,
     audit: listSecretAccess(db, 100),
+    vault: listVault(db).map((entry) => ({
+      name: entry.name, kind: entry.kind, label: entry.label, version: entry.version,
+      status: entry.status, expiresAt: entry.expiresAt, keyId: entry.keyId,
+    })),
   };
+}
+
+export function getWalletView(db: Db, account = inboxAccount("default")) {
+  return walletView(db, account);
 }
 
 export function listEvents(db: Db, status: string | undefined, limit = 100): EventRow[] {

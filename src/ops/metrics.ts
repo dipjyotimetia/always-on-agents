@@ -2,6 +2,7 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
 import { isStopped } from "../core/stop.js";
+import { inboxAccount, microsToUsd, walletTotals } from "../wallet/ledger.js";
 
 export type BacklogMetrics = {
   stopped: boolean;
@@ -14,6 +15,10 @@ export type BacklogMetrics = {
   activeFollowups: number;
   runsToday: number;
   tokensToday: number;
+  /** False until the operator funds a wallet. Daily caps still apply either way. */
+  walletOpen: boolean;
+  walletAvailableUsd: number;
+  walletHeldUsd: number;
 };
 
 /** Run a parameterless `SELECT COUNT(*) AS c` query. */
@@ -47,6 +52,7 @@ export function getBacklogMetrics(
       `SELECT runs, tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`,
     )
     .get(day, inboxId);
+  const wallet = walletTotals(db, inboxAccount(inboxId));
 
   return {
     stopped: isStopped(config),
@@ -59,6 +65,9 @@ export function getBacklogMetrics(
     activeFollowups: Number(activeFollowups),
     runsToday: budget?.runs ?? 0,
     tokensToday: budget?.tokens ?? 0,
+    walletOpen: wallet.open,
+    walletAvailableUsd: microsToUsd(wallet.availableMicros),
+    walletHeldUsd: microsToUsd(wallet.heldMicros),
   };
 }
 

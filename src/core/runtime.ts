@@ -25,6 +25,8 @@ import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import { LiveBus } from "../ops/live.js";
 import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.js";
 import { SecretBroker } from "../secrets/broker.js";
+import { revealVault } from "../vault/store.js";
+import { releaseExpiredHolds } from "../wallet/ledger.js";
 import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "../secrets/catalog.js";
 import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "../secrets/onepassword.js";
 import { errorMessage } from "../util/errors.js";
@@ -74,6 +76,7 @@ export function createRuntime(opts: {
   const resolveOp = opts.resolveSecret ?? (opToken ? createOnePasswordResolver(opToken) : undefined);
   const secrets = new SecretBroker({
     ...(resolveOp ? { resolveOp } : {}),
+    resolveVault: (name) => revealVault(db, config, name, { kind: "secret" }),
     cacheMs: config.secretsCacheSeconds * 1000,
   });
   const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
@@ -155,6 +158,7 @@ export function createRuntime(opts: {
     },
     async runOnce() {
       expireDeferredCalls(db);
+      releaseExpiredHolds(db);
       await runScheduler({ db, config, once: true });
       await runWorker({ db, config, brain, credentials, once: true, wake, services, ...(runner ? { runner } : {}) });
       await runDispatcher({ db, config, deliver, once: true });
@@ -267,6 +271,7 @@ function sandboxOffReason(config: Config): string {
 async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Promise<void> {
   while (!signal.aborted) {
     expireDeferredCalls(db);
+    releaseExpiredHolds(db);
     await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal })
       .catch((error: unknown) => { if (!signal.aborted) throw error; });
   }

@@ -1,6 +1,6 @@
 import type { Db } from "../core/db.js";
 import { hardlineViolation } from "../policy/policy.js";
-import { isOpRef, urlAllowed, type SecretCatalog, type SecretSpec } from "./catalog.js";
+import { isOpRef, isVaultRef, urlAllowed, type SecretCatalog, type SecretSpec } from "./catalog.js";
 import type { SecretResolver } from "./onepassword.js";
 import { errorMessage } from "../util/errors.js";
 import { parseJson, stringField } from "../util/json.js";
@@ -23,11 +23,19 @@ export class SecretBroker {
   /** Every form of every value seen, mapped to its secret's name. Never shrinks. */
   private readonly known = new Map<string, string>();
   private readonly resolveOp: SecretResolver | undefined;
+  private readonly resolveVault: ((name: string) => string | Promise<string>) | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cacheMs: number;
 
-  constructor(opts: { resolveOp?: SecretResolver; env?: NodeJS.ProcessEnv; cacheMs?: number } = {}) {
+  constructor(opts: {
+    resolveOp?: SecretResolver;
+    /** Opens a `vault:name` catalog ref. The model never receives the return value. */
+    resolveVault?: (name: string) => string | Promise<string>;
+    env?: NodeJS.ProcessEnv;
+    cacheMs?: number;
+  } = {}) {
     this.resolveOp = opts.resolveOp;
+    this.resolveVault = opts.resolveVault;
     this.env = opts.env ?? process.env;
     this.cacheMs = opts.cacheMs ?? 300_000;
   }
@@ -101,8 +109,13 @@ export class SecretBroker {
     if (isOpRef(spec.ref)) {
       if (!this.resolveOp) throw new Error("1Password is not configured (set OP_SERVICE_ACCOUNT_TOKEN or a systemd credential)");
       value = await this.resolveOp(spec.ref);
-    } else {
+    } else if (isVaultRef(spec.ref)) {
+      if (!this.resolveVault) throw new Error("local vault is not configured");
+      value = await this.resolveVault(spec.ref.slice("vault:".length));
+    } else if (spec.ref.startsWith("env:")) {
       value = this.env[spec.ref.slice("env:".length)];
+    } else {
+      throw new Error(`unsupported secret ref for ${name}`);
     }
     if (!value) throw new Error(`secret ${name} is empty or missing`);
     this.remember(name, value);
