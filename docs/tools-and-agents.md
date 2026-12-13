@@ -9,12 +9,13 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | Tool | What it does | Default policy |
 | --- | --- | --- |
 | `read_file`, `list_dir`, `search_files` | Read the workspace and `FS_READ_ROOTS` | allow |
+| `outline_file` | A source file's functions, classes, types or headings with line numbers, so the agent reads only the lines it needs (TypeScript, JavaScript, Python, Go, Rust, Java, Kotlin, Ruby, C, shell, Markdown) | allow |
 | `write_file`, `edit_file` | Change files in the workspace, after a checkpoint | allow (ask in untrusted sessions) |
 | `run_command` | `/bin/sh -c` in bubblewrap: only system folders such as `/usr`, `/etc`, `/opt` and the library folders (read-only), your `FS_READ_ROOTS` (read-only) and the workspace (writable) exist; home, `/run`, `/var`, `DATA_DIR` and credential folders do not; no network; scrubbed environment | ask, except one read-only program with plain arguments (`ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `grep`, `git status/log/diff/show/branch`; no `;`, `&&`, pipes, redirects or `$(...)`) |
 | `web_fetch` | GET a public URL; private, loopback and metadata addresses are refused | allow (ask in untrusted sessions) |
 | `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_press`, `browser_back`, `browser_screenshot`, `browser_close` | Drive a real Chromium: one tab per session (and per subagent), a persistent profile in `DATA_DIR/browser-profile` so sites you sign in to stay signed in, pages returned as text plus numbered elements to click or type into | allow (navigate, click, type and press ask in untrusted sessions) |
 | `mcp__<server>__<tool>` | Tools from MCP servers in `DATA_DIR/mcp.json` | ask |
-| `delegate` | Run up to 10 subagents in parallel inside this run | allow |
+| `delegate` | Run up to 10 subagents in parallel inside this run, each optionally in a `workdir`; see [Verified completion](#verified-completion) | allow |
 | `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event | allow (ask in untrusted sessions) |
 | `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
 | `list_secrets`, `proxied_request`, `run_with_secret` | Use a secret from 1Password, the local vault, or the environment in an HTTPS header or one sandboxed command's environment, without the model seeing it; see [1Password](setup/1password.md) | set per secret; refused in untrusted sessions and subagents |
@@ -56,6 +57,22 @@ Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`]
 - **Durable fan-out.** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
 - **Parallel sessions.** The worker keeps up to `WORKER_CONCURRENCY` sessions running at once (default 3), so a long task does not block chat.
 - **Routines with agents.** `always-on routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
+
+### Verified completion
+
+A subagent saying "done, tests pass" is not evidence, so `delegate` checks it outside the model:
+
+- **Verify check.** An agent with `verify: <command>` in its frontmatter has that command run in the task's `workdir` (or the workspace) before it starts and after each final reply. It runs like `run_command`: in the sandbox, with no network and a scrubbed environment. Only exit code 0 counts. A failure goes back to the subagent with the output tail as a repair list, up to `VERIFY_REPAIR_ROUNDS` times (default 2). Without bubblewrap the check is skipped and the report says `unverified`, unless you set `SANDBOX=none` on purpose, as in Docker.
+- **Regression ratchet.** When the check passed before the subagent started and fails at the end, the report's `verification.regression` is true.
+- **Shortcut flags.** For agents that can write, the workspace is checkpointed before the subagent starts and its diff (limited to the `workdir`) is scanned afterwards for skipped or deleted tests, fewer assertions, new mocks and silenced type or lint checks. Flags send the report back as `needs_review` for the parent to look at; they are hints, not proof.
+
+Each report has a `status`: `completed` (check passed, or no check, and nothing flagged), `needs_review`, `verify_failed`, `unverified`, `max_turns` or `error`. The main agent is told to treat everything but `completed` as not done. Parallel subagents that share a `workdir` see each other's changes in their diffs, so give each its own folder when it matters.
+
+These gates apply to `delegate` in the native engine. The Claude Agent SDK engine runs subagents inside Claude Code and does not use them.
+
+### Stall guard
+
+When a run makes the same tool call with the same arguments and gets the same result `STALL_REPEAT_LIMIT` times (default 3), the result carries a warning to change approach. Two repeats later the run stops and tells you why, so an unattended routine cannot spend its budget going in circles. Subagents stop with status `error`.
 
 A custom agent that narrows its tool list still keeps the core tools a main run needs (memory, notifications, approvals, follow-ups, silence, session search and skills).
 

@@ -370,6 +370,12 @@ const CATALOG: readonly CatalogEntry[] = [
     ["path"],
   ),
   defineSchema(
+    "outline_file",
+    "List a source file's declarations (functions, classes, types, headings) with line numbers, without the bodies. Use it to find the part of a large file you need, then read_file just those lines.",
+    { path: { type: "string", description: "Absolute path, or relative to the workspace." } },
+    ["path"],
+  ),
+  defineSchema(
     "list_dir",
     "List a directory in the workspace or another readable root.",
     { path: { type: "string", description: "Directory path; defaults to the workspace." } },
@@ -421,7 +427,7 @@ const CATALOG: readonly CatalogEntry[] = [
   ),
   defineSchema(
     "delegate",
-    "Fan out up to 10 focused subtasks to subagents that run in parallel within this run. Each gets a fresh context and returns a report. Use agent names from the system prompt, or omit for the general worker.",
+    "Fan out up to 10 focused subtasks to subagents that run in parallel within this run. Each gets a fresh context and returns a report. Use agent names from the system prompt, or omit for the general worker. A report's status is only completed when the agent's verify check passed (if it has one) and its diff has no flagged shortcuts; treat needs_review, verify_failed and unverified as not done.",
     {
       tasks: {
         type: "array",
@@ -432,6 +438,10 @@ const CATALOG: readonly CatalogEntry[] = [
             agent: { type: "string", description: "Custom agent name." },
             goal: { type: "string", description: "What the subagent must accomplish." },
             context: { type: "string", description: "File paths, facts and constraints it needs." },
+            workdir: {
+              type: "string",
+              description: "Workspace folder the task works in, such as a cloned repository. An agent's verify check runs there.",
+            },
           },
           required: ["goal"],
           additionalProperties: false,

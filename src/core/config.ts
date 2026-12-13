@@ -152,6 +152,10 @@ export interface LimitsConfig {
   workerConcurrency: number;
   subagentConcurrency: number;
   subagentMaxDepth: number;
+  /** Extra attempts a subagent gets to fix a failing verify command. */
+  verifyRepairRounds: number;
+  /** Identical call-and-result repeats before a run is warned; it stops two repeats later. 0 turns it off. */
+  stallRepeatLimit: number;
 }
 
 /** HTTP listener, operator auth, and Tailscale identity. */
@@ -309,6 +313,8 @@ function limitsConfig(overrides: Partial<Config>): LimitsConfig {
     workerConcurrency: overrides.workerConcurrency ?? envInt("WORKER_CONCURRENCY", 3),
     subagentConcurrency: overrides.subagentConcurrency ?? envInt("SUBAGENT_CONCURRENCY", 5),
     subagentMaxDepth: overrides.subagentMaxDepth ?? envInt("SUBAGENT_MAX_DEPTH", 1),
+    verifyRepairRounds: overrides.verifyRepairRounds ?? envInt("VERIFY_REPAIR_ROUNDS", 2),
+    stallRepeatLimit: overrides.stallRepeatLimit ?? envInt("STALL_REPEAT_LIMIT", 3),
   };
 }
 
@@ -401,6 +407,12 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
     if (!Number.isSafeInteger(value) || value < 1 || value > 64) {
       throw new Error("Concurrency settings must be from 1 to 64");
     }
+  }
+  if (!Number.isSafeInteger(config.verifyRepairRounds) || config.verifyRepairRounds < 0 || config.verifyRepairRounds > 10) {
+    throw new Error("VERIFY_REPAIR_ROUNDS must be from 0 to 10");
+  }
+  if (!Number.isSafeInteger(config.stallRepeatLimit) || config.stallRepeatLimit < 0) {
+    throw new Error("STALL_REPEAT_LIMIT must be 0 or more");
   }
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (!["127.0.0.1", "::1", "localhost"].includes(config.host) &&

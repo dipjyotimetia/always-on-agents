@@ -104,6 +104,7 @@ export const DEFAULT_POLICY: Policy = {
     read_skill: "allow",
     propose_skill: "allow",
     read_file: "allow",
+    outline_file: "allow",
     list_dir: "allow",
     search_files: "allow",
     write_file: "allow",

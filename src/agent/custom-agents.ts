@@ -10,8 +10,12 @@ import path from "node:path";
  *   tools: read_file, list_dir, search_files, web_fetch
  *   model: claude-haiku-5-5
  *   max_turns: 20
+ *   verify: bun run check
  *   ---
  *   You are a careful researcher...
+ *
+ * `verify` is a shell command run in the sandbox, in the task's workdir, before
+ * and after a delegated subagent works. Only exit code 0 counts as done.
  *
  * The same files feed the native engine (delegate / spawn_task) and the
  * Claude Agent SDK engine (as SDK agent definitions).
@@ -23,6 +27,8 @@ export type AgentDefinition = {
   tools?: string[];
   model?: string;
   maxTurns?: number;
+  /** Command that must exit 0 before a delegated subagent's work counts as complete. */
+  verify?: string;
 };
 
 export function parseFrontmatter(raw: string): { meta: Record<string, string>; body: string } {
@@ -48,7 +54,7 @@ export function loadAgents(dir: string): Map<string, AgentDefinition> {
   if (!existsSync(dir)) return agents;
   for (const file of readdirSync(dir).filter((item) => item.endsWith(".md")).sort()) {
     const { meta, body } = parseFrontmatter(readFileSync(path.join(dir, file), "utf8"));
-    const { name: metaName, description, model, max_turns: rawMaxTurns, tools: rawTools } = meta;
+    const { name: metaName, description, model, max_turns: rawMaxTurns, tools: rawTools, verify } = meta;
     const name = metaName ?? file.replace(/\.md$/, "");
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) continue;
     const maxTurns = rawMaxTurns ? Number(rawMaxTurns) : undefined;
@@ -59,6 +65,7 @@ export function loadAgents(dir: string): Map<string, AgentDefinition> {
       prompt: body || `You are the ${name} agent.`,
       ...(tools ? { tools } : {}),
       ...(model ? { model } : {}),
+      ...(verify ? { verify } : {}),
       ...(maxTurns && Number.isSafeInteger(maxTurns) && maxTurns > 0 ? { maxTurns } : {}),
     });
   }

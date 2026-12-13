@@ -84,3 +84,16 @@ export function diffCheckpoint(config: Config, id: string): string {
   git(config, ["add", "--all", "--", "."]);
   return git(config, ["diff", "--stat", id]).out;
 }
+
+/**
+ * The full patch from a checkpoint to the workspace as it is now, optionally
+ * limited to one folder. Undefined when checkpoints are off or git fails.
+ */
+export function diffPatch(config: Config, id: string, folder?: string): string | undefined {
+  if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
+  if (!config.checkpoints || !ensureStore(config)) return undefined;
+  if (!git(config, ["add", "--all", "--", "."]).ok) return undefined;
+  const pathspec = folder ? path.relative(config.workspaceDir, folder) || "." : ".";
+  const result = git(config, ["diff", "--no-color", "--no-ext-diff", "-U0", id, "--", pathspec]);
+  return result.ok ? result.out : undefined;
+}
