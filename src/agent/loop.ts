@@ -30,6 +30,7 @@ import { listSkills } from "../skills/store.js";
 import { indexMessages } from "../memory/search.js";
 import { findTaskEvent, insertEvent } from "../inbox/store.js";
 import type { BrowserManager } from "../tools/browser.js";
+import type { LiveBus, LiveRun } from "../ops/live.js";
 
 /** Shared services for runs. All optional so tests can run the bare loop. */
 export type RunServices = {
@@ -38,6 +39,8 @@ export type RunServices = {
   agents?: Map<string, AgentDefinition>;
   brainFor?: BrainResolver;
   browser?: BrowserManager;
+  /** Progress feed for the control UI. */
+  live?: LiveBus;
 };
 
 /** Event sources written by the operator or the runtime itself. Everything else is untrusted. */
@@ -63,6 +66,8 @@ export async function runAgent(opts: {
   signal?: AbortSignal;
   guard?: <T>(work: () => T) => T;
   services?: RunServices;
+  /** Reports progress while the run works; the caller ends it. */
+  liveRun?: LiveRun;
 }): Promise<RunResult> {
   const { db, config, brain, credentials, inboxId, sessionKey, events } = opts;
   const deadline = AbortSignal.timeout(config.maxWallMsPerRun);
@@ -125,6 +130,7 @@ export async function runAgent(opts: {
     .find((value): value is string => typeof value === "string" && value.length > 0);
   if (agentName && !agents.has(agentName)) throw new Error(`unknown agent: ${agentName}`);
   const agent = agentName ? agents.get(agentName) : task ? GENERAL_AGENT : undefined;
+  if (agent) opts.liveRun?.agent(agent.name);
   // Taint is sticky per session: injected text stays in the transcript after the run that read it.
   const taint = {
     value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) ||
@@ -210,6 +216,7 @@ export async function runAgent(opts: {
     budgetExceeded: () => usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun,
     taint,
     eventIds: events.map((event) => event.id),
+    ...(opts.liveRun ? { live: opts.liveRun } : {}),
   };
   const runBrain = brainFor(agent?.model);
 
@@ -233,6 +240,8 @@ export async function runAgent(opts: {
     usage.inputTokens += turnUsage.inputTokens;
     usage.outputTokens += turnUsage.outputTokens;
     opts.onUsage?.(turnUsage);
+    opts.liveRun?.turn(turnUsage);
+    if (output.content) opts.liveRun?.text(output.content);
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
       return finish({ type: "error", error: "token budget exceeded" });
     }
@@ -269,7 +278,9 @@ export async function runAgent(opts: {
     });
 
     for (const call of output.toolCalls) {
+      opts.liveRun?.toolStart(call);
       const result = await dispatchTool(toolCtx, call);
+      opts.liveRun?.toolEnd(call, result);
       transcript.push({
         role: "tool",
         toolCallId: result.toolCallId,

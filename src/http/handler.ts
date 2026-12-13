@@ -1,5 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:http";
 import type { Config } from "../config.js";
@@ -7,7 +6,10 @@ import type { Db } from "../db.js";
 import { insertEvent } from "../inbox/store.js";
 import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
 import { renderDashboardPage } from "../ui/page.js";
-import { getDashboardSnapshot } from "../ui/snapshot.js";
+import type { LiveBus } from "../ops/live.js";
+import type { TailscaleClient } from "../tailscale/client.js";
+import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
+import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
 
 export type HandlerDeps = {
@@ -15,6 +17,10 @@ export type HandlerDeps = {
   config: Config;
   /** Optional wake hook after ingest */
   onEvent?: () => void;
+  /** Live run progress for the control UI. */
+  live?: LiveBus;
+  /** tailscaled LocalAPI, for Tailscale identity auth. */
+  tailscale?: TailscaleClient;
 };
 
 export function createIngressServer(deps: HandlerDeps): Server {
@@ -50,34 +56,50 @@ async function handle(
       req.method === "GET" &&
       (url.pathname === "/" || url.pathname === "/ui")
     ) {
-      return html(res, 200, renderDashboardPage());
+      const nonce = randomBytes(16).toString("base64");
+      return html(res, 200, renderDashboardPage({ nonce, agentName: deps.config.agentName }), nonce);
     }
 
-    if (deps.config.enableUi && req.method === "GET" && url.pathname === "/api/dashboard") {
-      if (!secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret)) {
-        return json(res, 401, { error: "operator authentication required" });
+    if (deps.config.enableUi && url.pathname.startsWith("/api/")) {
+      let rawBody: Buffer | undefined;
+      const body = async () => {
+        rawBody ??= await readRawBody(req, deps.config.maxBodyBytes);
+        return parseBody(rawBody);
+      };
+      let operator: Operator | undefined = await authenticateOperator(deps.config, req, deps.tailscale);
+      // Older clients send the secret in the body of POST /api/control/stop.
+      if (!operator && req.method === "POST" && url.pathname === "/api/control/stop") {
+        const secret = (await body()).secret;
+        if (typeof secret === "string" && secretsEqual(secret, deps.config.approvalSecret)) operator = { via: "secret" };
       }
-      return json(res, 200, getDashboardSnapshot(deps.db, deps.config));
-    }
-
-    if (deps.config.enableUi && req.method === "POST" && url.pathname === "/api/control/stop") {
-      const raw = await readRawBody(req, deps.config.maxBodyBytes);
-      const body = parseBody(raw);
-      const secret = String(body.secret ?? req.headers["x-approval-secret"] ?? "");
-      if (!secretsEqual(secret, deps.config.approvalSecret)) {
-        return json(res, 401, { error: "invalid approval secret" });
+      if (req.method === "GET" && url.pathname === "/api/whoami") {
+        return json(res, 200, {
+          operator: operator ?? null,
+          agentName: deps.config.agentName,
+          tailscale: { enabled: deps.config.tailscaleUsers.length > 0, hostname: deps.config.tailscaleHostname ?? null },
+        });
       }
-      const stop = body.stop !== false && body.stop !== "false";
-      if (stop) {
-        writeFileSync(
-          deps.config.stopPath,
-          `stopped via ui at ${new Date().toISOString()}\n`,
+      if (!operator) return json(res, 401, { error: "operator authentication required" });
+      // Tailscale identity is ambient like a cookie, so writes also need a header
+      // that a cross-site form or a simple request cannot carry.
+      if (req.method === "POST" && operator.via === "tailscale" && req.headers["x-aoa-csrf"] !== "1") {
+        return json(res, 403, { error: "missing x-aoa-csrf header" });
+      }
+      try {
+        const handled = await handleControl(
+          deps, req, res, url, operator, body, (status, payload) => json(res, status, payload),
         );
-      } else if (existsSync(deps.config.stopPath)) {
-        unlinkSync(deps.config.stopPath);
+        if (handled) return;
+      } catch (error) {
+        if (error instanceof HttpError || error instanceof ApprovalConflict || error instanceof SyntaxError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (message !== "body too large" &&
+            /unknown|invalid|not found|no pending|escapes|symlink|routine/i.test(message)) {
+          throw new HttpError(400, message);
+        }
+        throw error;
       }
-      deps.onEvent?.();
-      return json(res, 200, { ok: true, stopped: stop });
+      return json(res, 404, { error: "not found" });
     }
 
     if (req.method === "GET" && url.pathname === "/metrics") {
@@ -170,8 +192,8 @@ async function handle(
     json(res, 404, { error: "not found" });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const status = err instanceof SyntaxError ? 400 : message === "body too large" ? 413
-      : err instanceof ApprovalConflict ? 409 : 500;
+    const status = err instanceof HttpError ? err.status : err instanceof SyntaxError ? 400
+      : message === "body too large" ? 413 : err instanceof ApprovalConflict ? 409 : 500;
     json(res, status, { error: status === 500 ? "internal server error" : message });
   }
 }
@@ -196,9 +218,21 @@ function parseBody(raw: Buffer): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+/** Sent on every response: no framing (clickjacking), no sniffing, no referrer leaks. */
+const BASE_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+} as const;
+
 function json(res: ServerResponse, status: number, body: unknown): void {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
   const payload = JSON.stringify(body);
   res.writeHead(status, {
+    ...BASE_HEADERS,
     "content-type": "application/json",
     "cache-control": "no-store",
     "content-length": Buffer.byteLength(payload),
@@ -206,8 +240,19 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
-function html(res: ServerResponse, status: number, body: string): void {
+function html(res: ServerResponse, status: number, body: string, nonce: string): void {
   res.writeHead(status, {
+    ...BASE_HEADERS,
+    "content-security-policy": [
+      "default-src 'none'",
+      `script-src 'nonce-${nonce}'`,
+      `style-src 'nonce-${nonce}'`,
+      "img-src 'self' data:",
+      "connect-src 'self'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ].join("; "),
     "content-type": "text/html; charset=utf-8",
     "content-length": Buffer.byteLength(body),
     "cache-control": "no-store",
@@ -218,6 +263,11 @@ function html(res: ServerResponse, status: number, body: string): void {
 export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {
   const hosts = new Set<string>(["localhost", "127.0.0.1", "[::1]"].flatMap((host) => [host, `${host}:${port}`]));
   for (const host of config.allowedHosts) hosts.add(host.toLowerCase());
+  const tailnetName = config.tailscaleHostname?.toLowerCase();
+  if (tailnetName && tailnetName !== "auto") {
+    hosts.add(tailnetName);
+    hosts.add(`${tailnetName}:${port}`);
+  }
   return hosts;
 }
 
@@ -250,11 +300,4 @@ function verifySignature(secret: string, rawBody: Buffer, header: string): boole
   } catch {
     return false;
   }
-}
-
-function secretsEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  if (ba.length !== bb.length) return false;
-  return timingSafeEqual(ba, bb);
 }

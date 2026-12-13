@@ -3,8 +3,10 @@ import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { listSilences, silenceStats } from "../evals/silence.js";
+import type { LiveBus } from "../ops/live.js";
+import { getUsage } from "./api.js";
 
-export function getDashboardSnapshot(db: Db, config: Config) {
+export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus) {
   const metrics = getBacklogMetrics(db, config);
   const events = db
     .prepare(
@@ -50,5 +52,10 @@ export function getDashboardSnapshot(db: Db, config: Config) {
     deferred,
     outbox,
     timers,
+    active: live?.active() ?? [],
+    usage: getUsage(db, 14),
+    engine: config.engine,
+    agentName: config.agentName,
+    tailscale: config.tailscaleUsers.length > 0,
   };
 }

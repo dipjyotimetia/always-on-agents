@@ -2,7 +2,8 @@
 # Install: see README "Run it on your Linux machine".
 [Unit]
 Description=always-on-agents runtime
-After=network-online.target
+# tailscaled is only an ordering hint: the unit starts without it.
+After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]

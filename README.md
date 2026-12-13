@@ -149,7 +149,53 @@ Without a receiver, messages stay queued. Existing `sent` rows from earlier vers
 
 ## Operating the service
 
-The optional dashboard shows recent events, runs, timers, approvals, backlog counts, and outbox status. Set `APPROVAL_SECRET` before startup, or disable the dashboard with `ENABLE_UI=false`. A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret. Use an HTTPS reverse proxy for remote access.
+### Control UI
+
+Open `http://127.0.0.1:8787/ui`. The control UI is one self-contained page (no build step, no CDN) with:
+
+- **Overview**: what is running now, approvals waiting, inbox backlog, runs and spend, and a live activity feed.
+- **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
+- **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events).
+- **Approvals**: approve or deny deferred actions with their exact arguments.
+- **Schedules**: routines (run now, pause, resume) and pending timers.
+- **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject.
+- **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults) and **Logs** (inbox events with retry for dead ones, and the outbox).
+- A pause/resume switch for the whole agent (the STOP file).
+
+Sign in with `APPROVAL_SECRET` (kept in the tab's session storage), or with Tailscale as below. Set `APPROVAL_SECRET` before startup, since the default is random per process; disable the UI with `ENABLE_UI=false`. The page is served with a nonce-based Content-Security-Policy and refuses framing. The API under `/api/` needs the operator for every route except `/api/whoami`. A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret.
+
+### Reach it over Tailscale
+
+The recommended setup keeps the runtime on loopback and lets [`tailscale serve`](https://tailscale.com/kb/1312/serve) publish it to your tailnet only, with HTTPS and identity:
+
+```bash
+# once, in the Tailscale admin console: enable MagicDNS and HTTPS certificates
+sudo tailscale serve --bg 8787           # https://<machine>.<tailnet>.ts.net -> http://127.0.0.1:8787
+tailscale serve status                   # check; `sudo tailscale serve --https=443 off` undoes it
+```
+
+Then add to the env file and restart:
+
+```bash
+TAILSCALE_USERS=you@example.com          # tailnet logins allowed in without the secret
+TAILSCALE_HOSTNAME=auto                  # accept the MagicDNS name as Host (or write it out)
+```
+
+Open `https://<machine>.<tailnet>.ts.net/ui` from your laptop or phone. `serve` adds `Tailscale-User-Login` to each request and strips any copy a client sends. The runtime accepts it only when all of these hold:
+
+- the request came from loopback;
+- the forwarded tailnet address belongs, per `tailscaled` (LocalAPI whois), to that same login;
+- the login is in `TAILSCALE_USERS`;
+- the device is not tagged and is not this machine;
+- the request is not Funnel traffic.
+
+Writes made with a Tailscale identity also need an `x-aoa-csrf` header, on top of the existing Host, Origin and JSON checks, so another site cannot ride on it.
+
+Any local process can reach loopback, so header sign-in is turned off when the agent itself could: with `SANDBOX_NETWORK=true` or `WEB_FETCH_ALLOW_PRIVATE=true`. In that case use the secret, or bind to the tailnet directly. Local MCP servers run outside the sandbox; only install ones you trust.
+
+To skip `serve`, bind to the tailnet address instead. `HOST=tailscale` asks `tailscaled` for this machine's tailnet IPv4 at startup. Connections are then identified with whois on their real source address, and headers are ignored. This mode needs `WEBHOOK_SECRET` and a 24+ character `APPROVAL_SECRET`, serves plain HTTP inside WireGuard, and fails to start if `tailscaled` is not up (systemd retries).
+
+Reading whois and status needs no Tailscale operator rights. If `tailscaled` uses a different socket, set `TAILSCALE_SOCKET`. Never expose the port with `tailscale funnel`: Funnel requests carry no identity, so they would need the secret.
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8787/health
@@ -258,6 +304,7 @@ Create a bot in the Discord Developer Portal, enable the **Message Content** int
 | Host access | [Policy](src/policy/policy.ts), [sandbox](src/tools/sandbox.ts), [files](src/tools/fs.ts), [web](src/tools/web.ts), [checkpoints](src/tools/checkpoint.ts), [MCP](src/mcp/client.ts) |
 | Agents and chat | [Agent files](src/agents/registry.ts), [skills](src/skills/store.ts), [Discord](src/gateway/discord.ts), [cron](src/timers/cron.ts) |
 | Durable state | [Schema](src/db.ts), [inbox](src/inbox/store.ts), [timers](src/timers/store.ts), [routines](src/timers/routines.ts), [memory](src/memory/store.ts) |
+| Control UI and Tailscale | [Page](src/ui/page.ts), [control API](src/http/control.ts), [read models](src/ui/api.ts), [live feed](src/ops/live.ts), [operator auth](src/http/auth.ts), [tailscaled client](src/tailscale/client.ts) |
 | Permissions and delivery | [Approved execution](src/permissions/execute-approved.ts), [credential proxy](src/permissions/proxy.ts), [dispatcher](src/outbox/dispatcher.ts) |
 
 Run `bun run typecheck`, `bun run test`, and `bun run build` before contributing. [GitHub Actions](.github/workflows/ci.yml) runs the same checks on pull requests and pushes to `main`.
