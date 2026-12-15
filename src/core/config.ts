@@ -55,7 +55,7 @@ function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:
 const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisfies readonly BrainKind[];
 const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
 const ENGINES = ["native", "claude-agent-sdk"] as const;
-const SANDBOX_MODES = ["auto", "bwrap", "none"] as const;
+const SANDBOX_MODES = ["auto", "bwrap", "docker", "none"] as const;
 
 function envBrainList(name: string): ResolvedBrain[] {
   return envList(name).map((value) => {
@@ -204,6 +204,7 @@ export interface WorkerConfig {
 /** Workspace sandbox, web fetch, checkpoints, and the browser. */
 export interface SandboxConfig {
   sandbox: SandboxMode;
+  dockerImage: string;
   sandboxNetwork: boolean;
   /** Paths hidden from sandboxed commands, in addition to DATA_DIR. */
   sandboxHidePaths: string[];
@@ -353,6 +354,7 @@ function workerConfig(overrides: Partial<Config>): WorkerConfig {
 function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
   return {
     sandbox: overrides.sandbox ?? envEnum("SANDBOX", SANDBOX_MODES, "auto"),
+    dockerImage: overrides.dockerImage ?? envString("SANDBOX_DOCKER_IMAGE") ?? "alpine:3.22",
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
     sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
     commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),
@@ -385,7 +387,15 @@ function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
 }
 
 function assertConfig(config: Config, overrides: Partial<Config>): void {
-  const inside = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep);
+  if (config.sandbox === "docker") {
+    if (config.engine !== "native") throw new Error("SANDBOX=docker requires ENGINE=native");
+    if (config.sandboxNetwork) throw new Error("SANDBOX=docker requires SANDBOX_NETWORK=false");
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/.test(config.dockerImage)) throw new Error("Invalid SANDBOX_DOCKER_IMAGE");
+  }
+  for (const limit of [config.commandTimeoutMs, config.maxToolOutputBytes]) {
+    if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 2147483647) throw new Error("Invalid command timeout or output limit");
+  }
+  const inside = (child: string, parent: string) => child === parent || parent === path.sep || child.startsWith(parent + path.sep);
   if (inside(config.workspaceDir, config.dataDir) || inside(config.dataDir, config.workspaceDir)) {
     throw new Error("WORKSPACE_DIR and DATA_DIR must not contain each other");
   }

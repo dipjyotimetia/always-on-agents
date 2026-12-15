@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
+import { dockerCommand, removeContainer } from "./docker.js";
 
 export type CommandResult = {
   exitCode: number | null;
@@ -114,7 +115,8 @@ function hide(args: string[], target: string): void {
   else args.push("--ro-bind", "/dev/null", target);
 }
 
-export function resolveSandbox(config: Config): "bwrap" | "none" {
+export function resolveSandbox(config: Config): "bwrap" | "docker" | "none" {
+  if (config.sandbox === "docker") return "docker";
   if (config.sandbox === "none") return "none";
   const result = probeBwrap();
   if (result.ok) return "bwrap";
@@ -143,40 +145,48 @@ export async function runCommand(
     requireSandbox?: boolean;
   },
 ): Promise<CommandResult> {
+  opts.signal?.throwIfAborted();
   const cwd = workspaceCwd(config, opts.cwd);
   const env = scrubbedEnv(config, opts.env);
   const mode = resolveSandbox(config);
   if (opts.requireSandbox && mode !== "bwrap") throw new Error("this command needs the bubblewrap sandbox");
   const timeoutMs = Math.min(opts.timeoutMs ?? config.commandTimeoutMs, config.commandTimeoutMs);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Invalid command timeout");
+  if (mode === "docker" && (opts.env || opts.network || config.sandboxNetwork)) {
+    throw new Error("Docker commands cannot use extra environment variables or networking");
+  }
+  const docker = mode === "docker" ? dockerCommand(config, cwd, opts.command, timeoutMs) : undefined;
   const viaSpawn = Boolean(opts.env && Object.keys(opts.env).length > 0);
-  const [file, argv] = mode === "bwrap"
+  const [file, argv] = docker ? ["docker", docker.argv] as const : mode === "bwrap"
     ? ["bwrap", [...bwrapArgs(config, cwd, viaSpawn ? undefined : env, opts.network ?? config.sandboxNetwork), "/bin/sh", "-c", opts.command]] as const
     : ["/bin/sh", ["-c", opts.command]] as const;
 
   return await new Promise<CommandResult>((resolve, reject) => {
     const child = spawn(file, argv, {
-      cwd,
-      env: mode === "bwrap" && !viaSpawn ? {} : env,
+      cwd: docker?.cwd ?? cwd,
+      env: docker?.env ?? (mode === "bwrap" && !viaSpawn ? {} : env),
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
     const limit = config.maxToolOutputBytes;
-    let stdout = "";
-    let stderr = "";
     let truncated = false;
     let timedOut = false;
-    const take = (current: string, chunk: Buffer): string => {
-      if (current.length >= limit) {
-        truncated = true;
-        return current;
-      }
-      const next = current + chunk.toString("utf8");
-      if (next.length > limit) truncated = true;
-      return next.slice(0, limit);
+    // Bound bytes per stream, including when UTF-8 spans multiple chunks.
+    const capture = (stream: typeof child.stdout) => {
+      const chunks: Buffer[] = [];
+      let remaining = limit;
+      stream.on("data", (chunk: Buffer) => {
+        if (chunk.length > remaining) truncated = true;
+        if (remaining > 0) chunks.push(chunk.subarray(0, remaining));
+        remaining = Math.max(0, remaining - chunk.length);
+      });
+      return () => Buffer.concat(chunks).toString("utf8");
     };
-    child.stdout.on("data", (chunk: Buffer) => { stdout = take(stdout, chunk); });
-    child.stderr.on("data", (chunk: Buffer) => { stderr = take(stderr, chunk); });
+    const stdout = capture(child.stdout);
+    const stderr = capture(child.stderr);
+    let cancelled = false;
     const kill = () => {
+      cancelled = true;
       try {
         if (child.pid) process.kill(-child.pid, "SIGKILL");
       } catch {
@@ -197,9 +207,10 @@ export async function runCommand(
     child.on("close", (exitCode, signal) => {
       clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
-      resolve({
-        exitCode, signal, stdout, stderr, timedOut, truncated, sandboxed: mode === "bwrap",
-      });
+      const result = { exitCode, signal, stdout: stdout(), stderr: stderr(), timedOut, truncated, sandboxed: mode !== "none" };
+      if (docker && (cancelled || signal || exitCode === 125)) {
+        void removeContainer(docker.name).then(() => resolve(result), reject);
+      } else resolve(result);
     });
   });
 }
@@ -213,4 +224,16 @@ export function formatCommandResult(result: CommandResult): string {
   if (result.stderr) parts.push(`stderr:\n${result.stderr}`);
   if (result.truncated) parts.push("[output truncated]");
   return parts.join("\n");
+}
+
+/** Exercise the command path before serving traffic or accepting a batch. */
+export async function checkDocker(config: Config, signal?: AbortSignal): Promise<void> {
+  if (config.sandbox !== "docker") return;
+  const result = await runCommand(config, {
+    command: 'test "$(id -u)" != 0 && test -w /workspace && test ! -S /var/run/docker.sock && echo ready',
+    timeoutMs: 10000, ...(signal ? { signal } : {}),
+  });
+  if (result.exitCode !== 0 || result.stdout.trim() !== "ready" || result.timedOut) {
+    throw new Error(`SANDBOX=docker probe failed. Check the local image, daemon and workspace permissions. ${result.stderr.slice(0, 300)}`);
+  }
 }
