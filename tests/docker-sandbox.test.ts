@@ -75,7 +75,7 @@ it.skipIf(TEST_DOCKER_SANDBOX !== "1")("isolates a real command and removes time
   mkdirSync(path.join(config.workspaceDir, "sub dir"));
   const result = await runCommand(config, { cwd: "sub dir", command: [
     "set -eu", "test ! -e /var/run/docker.sock", "test ! -e /sys/class/net/eth0",
-    "test -z \"$AOA_TEST_CANARY\"", "test ! -w /etc", "grep -q '^CapEff:.*0000000000000000' /proc/self/status",
+    "if printenv AOA_TEST_CANARY >/dev/null; then exit 1; fi", "test ! -w /etc", "grep -q '^CapEff:.*0000000000000000' /proc/self/status",
     "pwd > result", "echo test >&2", "exit 7",
   ].join("\n") });
   expect(result.stderr.trim()).toBe("test");
