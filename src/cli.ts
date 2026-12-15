@@ -9,7 +9,7 @@ import { approveSkill, listSkills, rejectSkill } from "./memory/skills.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "./tools/checkpoint.js";
 import { loadAgents } from "./agent/custom-agents.js";
 import { evaluatePolicy, loadPolicy } from "./policy/policy.js";
-import { probeBwrap, resolveSandbox, runCommand } from "./tools/sandbox.js";
+import { checkDocker, probeBwrap, resolveSandbox, runCommand } from "./tools/sandbox.js";
 import { getUsageReport } from "./ops/metrics.js";
 import { DREAM_INSTRUCTION } from "./memory/dream.js";
 import { createFollowup, createSchedule } from "./timers/store.js";
@@ -271,8 +271,14 @@ async function main(): Promise<void> {
       }
       case "doctor": {
         const sandbox = resolveSandbox(runtime.config);
-        const bwrap = probeBwrap();
-        let probe = bwrap.ok ? "skipped" : bwrap.reason;
+        let probe = "skipped";
+        if (sandbox === "docker") {
+          await checkDocker(runtime.config);
+          probe = `Docker command succeeded with ${runtime.config.dockerImage}`;
+        } else if (sandbox === "none") {
+          const bwrap = probeBwrap();
+          if (!bwrap.ok) probe = bwrap.reason;
+        }
         if (sandbox === "bwrap") {
           const result = await runCommand(runtime.config, {
             command: `test -e "${runtime.config.dbPath}" && echo visible || echo hidden`,

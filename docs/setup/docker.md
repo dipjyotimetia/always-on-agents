@@ -1,5 +1,7 @@
 # Run it in Docker
 
+To run individual commands in disposable containers from a native Linux service, see [Docker command sandbox](docker-commands.md). Keep the Docker socket out of Compose.
+
 Docker gives the agent an isolated container that sees only the image, its data volume and folders you mount. For full host administration (systemd, packages, your home), run it natively under [systemd](linux-systemd.md) instead.
 
 [`compose.yaml`](../../compose.yaml) builds the image from the [`Dockerfile`](../../Dockerfile) (Bun, bubblewrap, git and a headless Chromium matched to Playwright) and runs it as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.

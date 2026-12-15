@@ -100,7 +100,7 @@ export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "
     : { ...call.arguments };
   const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args, tainted: ctx.taint.value });
   if (call.name === "run_command" && verdict.decision === "allow" && resolveSandbox(ctx.config) === "none") {
-    return { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox (bubblewrap) is available` };
+    return { decision: "ask", reason: `${verdict.reason}; raised to ask because no command sandbox is available` };
   }
   return verdict;
 }
@@ -196,6 +196,9 @@ async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, cal
   if (ctx.subagent) return refuse("subagents cannot use secrets; report the need to the parent agent");
   if (ctx.taint.value) {
     return refuse("secrets are off for this session because it has read untrusted content. Tell the operator what you need; they can start a fresh session.");
+  }
+  if (use.kind === "command" && ctx.config.sandbox === "docker") {
+    return refuse("Docker commands cannot receive secrets. Use an approved HTTP operation instead.");
   }
   const problem = broker.check(use);
   if (problem) return refuse(problem);

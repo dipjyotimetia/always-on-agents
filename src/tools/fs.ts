@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Config } from "../core/config.js";
 
 function within(child: string, parent: string): boolean {
-  return child === parent || child.startsWith(parent + path.sep);
+  return child === parent || parent === path.sep || child.startsWith(parent + path.sep);
 }
 
 /** Resolve through symlinks as far as the path exists, so links cannot escape a root. */
@@ -44,6 +44,9 @@ export function resolveForWrite(config: Config, requested: string): string {
     throw new Error("writes are limited to the workspace");
   }
   if (within(real, realResolve(config.dataDir))) throw new Error("path is inside the runtime data directory");
+  for (const hidden of config.sandboxHidePaths) {
+    if (within(real, realResolve(hidden))) throw new Error("path is a protected credential location");
+  }
   return real;
 }
 

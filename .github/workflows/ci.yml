@@ -33,6 +33,10 @@ jobs:
         run: bun run typecheck
       - name: Lint
         run: bun run lint
+      - name: Exercise isolated Docker commands
+        run: |
+          docker pull alpine:3.22
+          TEST_DOCKER_SANDBOX=1 AOA_TEST_CANARY=private bun test tests/docker-sandbox.test.ts
       - name: Run tests
         run: bun run test
       - name: Build

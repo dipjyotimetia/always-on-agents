@@ -7,7 +7,7 @@ The agent acts on your machine with your data, and it reads content written by o
 1. **The operator policy** decides every tool call: `allow`, `ask` or `deny` (see [policy.json](configuration.md#policyjson)). A fixed blocklist of destructive commands is refused whatever the policy says.
 2. **Approvals.** An `ask` stores the exact arguments and ends the run. Only the stored arguments run, exactly once, after you approve.
 3. **Untrusted-session escalation.** Once a session reads webhook payloads, email, web pages, browser pages or MCP output, its writes, commands, fetches, background tasks and browser actions are raised to `ask`, and secrets are refused. See [Trust and taint](architecture.md#trust-and-taint).
-4. **The sandbox.** Commands run in bubblewrap with no network by default, a scrubbed environment, and only system folders, read roots and the workspace mounted.
+4. **The sandbox.** [Docker command mode](setup/docker-commands.md) mounts only the workspace from the host. In bubblewrap mode, commands run with no network by default, a scrubbed environment, and only system folders, read roots and the workspace mounted.
 5. **Separation of runtime data.** Everything that controls the agent lives in `DATA_DIR`, which the agent can never reach.
 
 Prompt-injection screening is a hint, not a boundary. It labels suspicious text and wraps untrusted content as data, but it cannot be relied on.
@@ -33,14 +33,14 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 
 ## Known limits
 
-- Commands see only system folders and the paths you list in `FS_READ_ROOTS`. To let a sysadmin agent read logs, add them there, for example `FS_READ_ROOTS=/var/log`. Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox; use an MCP server or a proxied request for those.
+- With bubblewrap, commands see only system folders and the paths you list in `FS_READ_ROOTS`. To let a sysadmin agent read logs, add them there, for example `FS_READ_ROOTS=/var/log`. Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox; use an MCP server or a proxied request for those.
 - Allow rules for `run_command` should match the whole command and refuse shell operators, as the default rule and [`examples/policy.json`](../examples/policy.json) do. A rule like `^ls` also matches `ls && curl ...`.
-- Without bubblewrap, commands are not isolated, so every `run_command` (and SDK `Bash`) requires approval. Install bubblewrap before relying on allow rules. Under Docker this needs [`compose.sandbox.yaml`](setup/docker.md#command-sandbox).
+- Without either sandbox, commands are not isolated, so every `run_command` (and SDK `Bash`) requires approval. Install bubblewrap before relying on allow rules. Under Docker this needs [`compose.sandbox.yaml`](setup/docker.md#command-sandbox).
 - MCP servers run as the service user outside the sandbox. They get the variables listed in `mcp.json` plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys. Only configure servers you trust; their tools default to `ask`.
 - File tools and commands share a lock, so a command cannot swap a symlink while a file tool is between its path check and its write. Policy path rules match the real path after symlinks.
 - `web_fetch` checks DNS before connecting, so a host that changes its DNS answer between the check and the request can still reach a private address. Keep `SANDBOX_NETWORK=false` and the default policy if that matters on your network.
 - Secret redaction is a safety net: a command that transforms a value (reversing it, for example) would get around it. Commands that use secrets are pinned to a pattern and approved for that reason.
-- Without the bubblewrap sandbox, an approved command runs as the service user and could read files that user can read, such as a Docker secret under `/run/secrets`.
+- With no command sandbox, an approved command runs as the service user and could read files that user can read, such as a Docker secret under `/run/secrets`.
 - Approval messages in Discord include the full stored arguments. Keep the bot in a DM or a private channel.
 - If a receiver or service accepts a request just before STOP or a network failure, it can still complete the action. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt.
 - Never publish the port with `tailscale funnel`. See [Tailscale](setup/tailscale.md).

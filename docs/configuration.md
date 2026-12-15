@@ -109,7 +109,8 @@ Timeouts and intervals must be positive 32-bit integers.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SANDBOX` | `auto` | `auto` uses bubblewrap when it can create a sandbox, `bwrap` requires it (startup fails otherwise), `none` turns it off. Without a sandbox every command needs approval. |
+| `SANDBOX` | `auto` | `auto` uses bubblewrap when it can create a sandbox, `bwrap` requires it (startup fails otherwise), `docker` requires an offline [Docker container per command](setup/docker-commands.md) with the native engine, `none` turns it off. Without a sandbox every `run_command` needs approval. |
+| `SANDBOX_DOCKER_IMAGE` | `alpine:3.22` | Preloaded local BusyBox-compatible image. Pin an approved digest for long-lived deployments. |
 | `SANDBOX_NETWORK` | `false` | Give sandboxed commands network access. |
 | `SANDBOX_HIDE_PATHS` | credential folders in `$HOME` | Paths hidden from file tools and sandboxed commands, in addition to `DATA_DIR`. The default is `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, `~/.op` and `~/.password-store`. Setting the variable replaces this list. |
 | `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command. |

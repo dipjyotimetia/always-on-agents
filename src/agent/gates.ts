@@ -75,12 +75,12 @@ export async function openGate(
 
 /**
  * Agent-written code runs when the check runs, so it needs the same sandbox as
- * run_command. Without bubblewrap the check is skipped, unless the operator set
+ * run_command. Without isolation the check is skipped, unless the operator set
  * SANDBOX=none on purpose (for example inside a container).
  */
 function whyNotVerify(config: Config): string | undefined {
   if (config.sandbox === "none") return undefined;
-  return resolveSandbox(config) === "bwrap" ? undefined : "no sandbox (bubblewrap) is available to run the check";
+  return resolveSandbox(config) !== "none" ? undefined : "no sandbox (bubblewrap) is available to run the check";
 }
 
 export async function verifyOnce(command: string, cwd: string, run: GateRunner): Promise<VerifyRun> {

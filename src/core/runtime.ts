@@ -20,7 +20,7 @@ import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, 
 import { loadMcpConfig, McpManager } from "../tools/mcp.js";
 import { BrowserManager } from "../tools/browser.js";
 import { DEFAULT_POLICY, loadPolicy } from "../policy/policy.js";
-import { probeBwrap, resolveSandbox } from "../tools/sandbox.js";
+import { checkDocker, probeBwrap, resolveSandbox } from "../tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import { LiveBus } from "../ops/live.js";
 import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.js";
@@ -157,6 +157,7 @@ export function createRuntime(opts: {
       return ingress();
     },
     async runOnce() {
+      await checkDocker(config);
       expireDeferredCalls(db);
       releaseExpiredHolds(db);
       await runScheduler({ db, config, once: true });
@@ -164,6 +165,8 @@ export function createRuntime(opts: {
       await runDispatcher({ db, config, deliver, once: true });
     },
     async startAll(signal) {
+      const sandbox = resolveSandbox(config);
+      await checkDocker(config, signal);
       if (tailscale) await resolveTailnet(config, tailscale);
       const server = ingress();
       await new Promise<void>((resolve, reject) => {
@@ -198,7 +201,6 @@ export function createRuntime(opts: {
           });
         });
       }
-      const sandbox = resolveSandbox(config);
       console.log(JSON.stringify({
         type: "runtime.listening",
         ...(config.socketPath ? { socket: config.socketPath } : { host: config.host, port: config.port }),

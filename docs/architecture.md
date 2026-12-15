@@ -4,6 +4,8 @@ always-on-agents is a single Bun process that keeps a personal agent available a
 
 The design follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
 
+See the [architecture review and hardening priorities](architecture-review.md) for isolation boundaries and recovery risks.
+
 ## How the runtime works
 
 ```mermaid
@@ -51,7 +53,7 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 | [`src/ops`](../src/ops) | Backlog, usage and budget metrics (`metrics.ts`), the live run feed for the control UI (`live.ts`) and silence outcomes exported for evaluation (`silence.ts`). |
 | [`src/gateway`](../src/gateway) | The `ChatAdapter` and `Connector` interfaces (`types.ts`), their registration and delivery routing (`index.ts`), the Discord adapter (`discord.ts`) and the AgentMail email connector (`agentmail.ts`). |
 | [`src/http`](../src/http) | The HTTP server and ingest routes (`server.ts`), the control API (`control.ts`), operator authentication (`auth.ts`), rate limiting (`ratelimit.ts`), the tailscaled LocalAPI client (`tailscale.ts`) and the control UI in `ui/` (`page.ts`, read models in `api.ts`, the overview in `snapshot.ts`). |
-| [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), the bubblewrap sandbox (`sandbox.ts`), web fetch (`web.ts`), the Playwright browser (`browser.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
+| [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`), web fetch (`web.ts`), the Playwright browser (`browser.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
 | [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
 
 ## Event lifecycle
