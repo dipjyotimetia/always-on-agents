@@ -1,0 +1,19 @@
+CLAUDE.md
+  s_0c78de6eebe4bd::t_ab976a9f0c98a4 1-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f5acde7d2c7fcbf7aca962fbd740fe0577d616c4",
+  "prompts": {},
+  "sessions": {
+    "s_0c78de6eebe4bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d96267f1-058b-468a-981a-1c879c8dc04f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
