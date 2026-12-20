@@ -1,0 +1,86 @@
+import type { AgentCard as Agent, OkResponse, SkillCard } from "../../../src/http/ui/types.js";
+import { QueryView } from "../components/ErrorState.js";
+import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton } from "../components/primitives.js";
+import { apiPost } from "../lib/api.js";
+import { keys, useAction, useCatalog } from "../lib/queries.js";
+
+function AgentCard({ agent }: { agent: Agent }) {
+  return (
+    <article className="card">
+      <div className="card-head">
+        <b>{agent.name}</b>
+        {agent.model ? <Badge tone="info">{agent.model}</Badge> : null}
+        {agent.maxTurns ? <Badge>{agent.maxTurns} turns</Badge> : null}
+      </div>
+      <p className="muted">{agent.description}</p>
+      {agent.tools ? (
+        <p className="chips">{agent.tools.map((tool) => <Badge key={tool}>{tool}</Badge>)}</p>
+      ) : (
+        <p className="muted small">All tools</p>
+      )}
+      <Disclosure summary="Prompt"><pre className="code">{agent.prompt}</pre></Disclosure>
+    </article>
+  );
+}
+
+function Skill({ skill, pending }: { skill: SkillCard; pending: boolean }) {
+  const path = `/api/skills/${encodeURIComponent(skill.name)}`;
+  const install = useAction({
+    run: () => apiPost<OkResponse>(`${path}/approve`),
+    success: `Installed ${skill.name}`,
+    invalidates: [keys.catalog],
+  });
+  const reject = useAction({
+    run: () => apiPost<OkResponse>(`${path}/reject`),
+    success: `Rejected ${skill.name}`,
+    invalidates: [keys.catalog],
+  });
+  const busy = install.isPending || reject.isPending || install.isSuccess || reject.isSuccess;
+  return (
+    <article className={pending ? "card card-attn" : "card"}>
+      <div className="card-head">
+        <b>{skill.name}</b>
+        {pending ? <Badge tone="warn">proposed by agent</Badge> : null}
+      </div>
+      <p className="muted">{skill.description}</p>
+      <Disclosure summary="SKILL.md" open={pending}><pre className="code">{skill.content}</pre></Disclosure>
+      {pending ? (
+        <div className="actions">
+          <Button variant="primary" disabled={busy} onClick={() => install.mutate(undefined)}>Install</Button>
+          <Button variant="danger" disabled={busy} onClick={() => reject.mutate(undefined)}>Reject</Button>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+export function Agents() {
+  const catalog = useCatalog();
+  return (
+    <QueryView query={catalog} skeleton={<Skeleton lines={8} />}>
+      {(data) => (
+        <div className="grid">
+          {data.pendingSkills.length ? (
+            <Panel title="Skills waiting for review" actions={<Badge tone="warn">{data.pendingSkills.length}</Badge>}>
+              <div className="cards">{data.pendingSkills.map((skill) => <Skill key={skill.name} skill={skill} pending />)}</div>
+            </Panel>
+          ) : null}
+          <Panel title="Agents" actions={<span className="hint mono">DATA_DIR/agents/*.md</span>}>
+            {data.agents.length ? (
+              <div className="cards">{data.agents.map((agent) => <AgentCard key={agent.name} agent={agent} />)}</div>
+            ) : (
+              <EmptyState>No custom agents. Add markdown files to DATA_DIR/agents.</EmptyState>
+            )}
+          </Panel>
+          <Panel title="Skills" actions={<span className="hint mono">DATA_DIR/skills/&lt;name&gt;/SKILL.md</span>}>
+            {data.skills.length ? (
+              <div className="cards">{data.skills.map((skill) => <Skill key={skill.name} skill={skill} pending={false} />)}</div>
+            ) : (
+              <EmptyState>No skills installed. Skills the agent proposes wait above for your review.</EmptyState>
+            )}
+          </Panel>
+        </div>
+      )}
+    </QueryView>
+  );
+}

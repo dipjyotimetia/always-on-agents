@@ -9,7 +9,9 @@
     "includes": [
       "src/**/*.ts",
       "tests/**/*.ts",
-      "scripts/**/*.ts"
+      "scripts/**/*.ts",
+      "ui/**/*.ts",
+      "ui/**/*.tsx"
     ]
   },
   "formatter": {

@@ -1,0 +1,339 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { OkResponse, SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
+import { useConfirm } from "../components/ConfirmDialog.js";
+import { DataTable } from "../components/DataTable.js";
+import { ErrorState, QueryView } from "../components/ErrorState.js";
+import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
+import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
+import { ApiError, apiPost } from "../lib/api.js";
+import { ago, tokens, usd } from "../lib/format.js";
+import { useLive } from "../lib/live.js";
+import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
+import { sessionHref, type ViewProps } from "../lib/route.js";
+import { buildTranscript, transcriptHasMessage, type TranscriptItem } from "../lib/transcript.js";
+
+type Queued = { key: string; text: string };
+type DetailTab = "transcript" | "runs" | "events";
+
+function SessionList({ sessions, current, onNew }: { sessions: readonly SessionListRow[]; current: string | null; onNew(): void }) {
+  const [search, setSearch] = useState("");
+  const needle = search.trim().toLowerCase();
+  const shown = needle
+    ? sessions.filter((row) => row.sessionKey.toLowerCase().includes(needle) || row.summary.toLowerCase().includes(needle))
+    : sessions;
+  return (
+    <section className="panel split-list" aria-label="Conversations">
+      <header className="panel-head">
+        <label className="search">
+          <IconSearch />
+          <span className="sr-only">Search conversations</span>
+          <input type="search" placeholder="Search" value={search} data-search onChange={(event) => setSearch(event.target.value)} />
+        </label>
+        <Button size="small" icon={<IconPlus />} onClick={onNew}>New</Button>
+      </header>
+      {shown.length === 0 ? (
+        <EmptyState>{sessions.length ? "No conversation matches." : "No conversations yet. Start one with New."}</EmptyState>
+      ) : (
+        <ul className="list">
+          {shown.map((row) => (
+            <li key={row.sessionKey}>
+              <a href={sessionHref(row.sessionKey)} className="list-item" aria-current={row.sessionKey === current ? "true" : undefined}>
+                <span className="list-title wrap">{row.sessionKey}</span>
+                {row.summary ? <span className="list-summary">{row.summary}</span> : null}
+                <span className="list-meta">
+                  {row.lastOutcome ? <StatusBadge status={row.lastOutcome} /> : null}
+                  {row.pendingApprovals ? (
+                    <Badge tone="warn">{row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}</Badge>
+                  ) : null}
+                  {row.tainted ? <Badge tone="bad">tainted</Badge> : null}
+                  <span>{ago(row.updatedAt)}</span>
+                  {row.costUsd ? <span>{usd(row.costUsd)}</span> : null}
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Bubble({ item }: { item: TranscriptItem }) {
+  switch (item.kind) {
+    case "user":
+      return <div className={item.who === "event" ? "msg msg-event" : "msg msg-user"}><span className="msg-who">{item.who}</span>{item.text}</div>;
+    case "assistant":
+      return <div className="msg msg-agent"><span className="msg-who">{item.who}</span>{item.text}</div>;
+    case "compacted":
+      return (
+        <div className="msg msg-tool">
+          <Disclosure summary={item.title}><pre className="code">{item.text}</pre></Disclosure>
+        </div>
+      );
+    case "tool":
+      return (
+        <div className="msg msg-tool">
+          <Disclosure summary={<><IconTool /> <span className="mono">{item.name}</span></>}>
+            <p className="meta">Arguments</p>
+            <JsonBlock value={item.arguments} />
+            {item.result === undefined ? null : <><p className="meta">Result</p><JsonBlock value={item.result} /></>}
+          </Disclosure>
+        </div>
+      );
+  }
+}
+
+type TranscriptSource = Pick<SessionDetail, "sessionKey" | "transcript">;
+
+function Transcript({ detail, queued, working }: { detail: TranscriptSource | null; queued: Queued | null; working: boolean }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const items = detail ? buildTranscript(detail.transcript) : [];
+  const showQueued = queued !== null && detail !== null && queued.key === detail.sessionKey && !transcriptHasMessage(detail.transcript, queued.text);
+  const size = items.length + (showQueued ? 1 : 0) + (working ? 1 : 0);
+  const sessionKey = detail?.sessionKey ?? "";
+
+  // A conversation opens at its newest message, and follows new ones while scrolled to the end.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the session or message count changes.
+  useLayoutEffect(() => {
+    pinned.current = true;
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [sessionKey]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the message count changes.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [size]);
+
+  return (
+    <div
+      className="msgs"
+      ref={scroller}
+      onScroll={(event) => {
+        const el = event.currentTarget;
+        pinned.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 32;
+      }}
+    >
+      {items.length === 0 && !showQueued ? (
+        <EmptyState>
+          {detail ? "No messages stored yet." : "Start a new conversation. The agent answers with tools and memory, the same as on Discord."}
+        </EmptyState>
+      ) : null}
+      {items.map((item) => <Bubble key={item.key} item={item} />)}
+      {showQueued ? <div className="msg msg-user msg-queued"><span className="msg-who">you · queued</span>{queued.text}</div> : null}
+      {working ? (
+        <div className="msg msg-agent msg-working">
+          <span className="msg-who">agent</span>
+          <span className="typing" aria-hidden="true"><i /><i /><i /></span> Working… see the <a href="#/live">live view</a> for each step.
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Composer({ sessionKey, onSent }: { sessionKey: string | null; onSent(result: SendMessageResponse, text: string): void }) {
+  const [text, setText] = useState("");
+  const send = useAction({
+    run: (message: string) => apiPost<SendMessageResponse>("/api/messages", { text: message, ...(sessionKey ? { sessionKey } : {}) }),
+    success: "Sent. The agent picks it up in a moment.",
+    invalidates: [keys.sessions, ["session"]],
+    onSuccess: (result, message) => {
+      setText("");
+      onSent(result, message);
+    },
+  });
+  const submit = () => {
+    const message = text.trim();
+    if (message && !send.isPending) send.mutate(message);
+  };
+  return (
+    <form
+      className="composer"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <label className="sr-only" htmlFor="composer">Message</label>
+      <textarea
+        id="composer"
+        rows={2}
+        value={text}
+        placeholder={sessionKey ? `Message ${sessionKey} (Ctrl+Enter to send)` : "Ask the agent to do something… (Ctrl+Enter to send)"}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <Button type="submit" variant="primary" icon={<IconSend />} disabled={send.isPending || !text.trim()} aria-label="Send">
+        <span className="hide-narrow">Send</span>
+      </Button>
+    </form>
+  );
+}
+
+function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
+  sessionKey: string | null; onBack(): void; queued: Queued | null; setQueued(value: Queued | null): void; navigate: ViewProps["navigate"];
+}) {
+  const detail = useSessionDetail(sessionKey);
+  const { state } = useLive();
+  const confirm = useConfirm();
+  const [tab, setTab] = useState<DetailTab>("transcript");
+  const untaint = useAction({
+    run: (key: string) => apiPost<OkResponse>("/api/sessions/untaint", { sessionKey: key }),
+    success: "Session marked as trusted",
+    invalidates: [keys.sessions, ["session"]],
+  });
+  const data = detail.data ?? null;
+  const missing = detail.error instanceof ApiError && detail.error.status === 404;
+  const working = sessionKey !== null && [...state.active.values()].some((run) => run.sessionKey === sessionKey);
+
+  return (
+    <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>
+      <header className="panel-head chat-head">
+        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>Back</Button>
+        <div className="chat-title">
+          <h2 className="wrap">{sessionKey ?? "New conversation"}</h2>
+          {data ? (
+            <p className="list-meta">
+              <Badge tone="info">{data.engine}</Badge>
+              {data.tainted ? <Badge tone="bad">tainted</Badge> : null}
+              <span>{data.runs.length} runs · updated {ago(data.updatedAt)}</span>
+            </p>
+          ) : null}
+        </div>
+        {data?.tainted && sessionKey ? (
+          <Button
+            size="small"
+            title="Clear the untrusted-content flag so normal tools stop asking for approval"
+            disabled={untaint.isPending}
+            onClick={async () => {
+              const ok = await confirm({
+                title: "Mark this session as trusted again?",
+                body: "Tools that are normally allowed stop asking for approval in this session. Do this only after you have checked what it read.",
+                confirm: "Clear taint",
+                tone: "danger",
+              });
+              if (ok) untaint.mutate(sessionKey);
+            }}
+          >
+            Clear taint
+          </Button>
+        ) : null}
+      </header>
+      {data?.tainted ? (
+        <p className="banner banner-bad" role="note">
+          This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for your approval here.
+        </p>
+      ) : null}
+      {sessionKey && data ? (
+        <div className="chat-tabs">
+          <Tabs<DetailTab>
+            label="Session detail"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "transcript", label: "Transcript" },
+              { value: "runs", label: `Runs (${data.runs.length})` },
+              { value: "events", label: `Events (${data.events.length})` },
+            ]}
+          />
+        </div>
+      ) : null}
+      {sessionKey && detail.isPending ? <div className="msgs"><Skeleton lines={5} /></div> : null}
+      {sessionKey && detail.isError && !missing && !data ? <div className="msgs"><ErrorState error={detail.error} onRetry={() => void detail.refetch()} /></div> : null}
+      {(!sessionKey || data || missing) && (tab === "transcript" || !data) ? (
+        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={queued} working={working} />
+      ) : null}
+      {data && tab === "runs" ? (
+        <div className="chat-table">
+          <DataTable
+            rows={data.runs}
+            rowKey={(row) => row.id}
+            empty="No runs yet."
+            columns={[
+              { header: "#", num: true, render: (row) => row.id },
+              { header: "Outcome", render: (row) => <StatusBadge status={row.outcome} /> },
+              { header: "Agent", render: (row) => row.agent ?? "main" },
+              { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
+              { header: "Cost", num: true, render: (row) => (row.costUsd ? usd(row.costUsd) : "—") },
+              { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+            ]}
+          />
+        </div>
+      ) : null}
+      {data && tab === "events" ? (
+        <div className="chat-table">
+          <DataTable
+            rows={data.events}
+            rowKey={(row) => row.id}
+            empty="No events."
+            columns={[
+              { header: "#", num: true, render: (row) => row.id },
+              { header: "Source", render: (row) => <Badge tone="info">{row.source}</Badge> },
+              { header: "Status", render: (row) => <StatusBadge status={row.status} /> },
+              {
+                header: "Payload",
+                render: (row) => (
+                  <Disclosure summary={<span className="mono small">{row.payload.slice(0, 48)}</span>}>
+                    <JsonBlock value={row.payload} />
+                    {row.lastError ? <pre className="code">{row.lastError}</pre> : null}
+                  </Disclosure>
+                ),
+              },
+              { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+            ]}
+          />
+        </div>
+      ) : null}
+      <Composer
+        sessionKey={sessionKey}
+        onSent={(result, text) => {
+          setQueued({ key: result.sessionKey, text });
+          setTab("transcript");
+          if (!sessionKey) navigate({ view: "sessions", param: result.sessionKey });
+        }}
+      />
+    </section>
+  );
+}
+
+export function Conversations({ route, navigate }: ViewProps) {
+  const sessions = useSessions();
+  const [composing, setComposing] = useState(false);
+  const [queued, setQueued] = useState<Queued | null>(null);
+  const key = route.param;
+  const showDetail = key !== null || composing;
+  return (
+    <div className="split" data-detail={showDetail ? "true" : "false"}>
+      <QueryView query={sessions} skeleton={<section className="panel split-list"><Skeleton lines={6} /></section>}>
+        {(data) => (
+          <SessionList
+            sessions={data.sessions}
+            current={key}
+            onNew={() => {
+              setComposing(true);
+              navigate({ view: "sessions", param: null });
+              setTimeout(() => document.getElementById("composer")?.focus(), 0);
+            }}
+          />
+        )}
+      </QueryView>
+      <Detail
+        key={key ?? ""}
+        sessionKey={key}
+        queued={queued}
+        setQueued={setQueued}
+        navigate={navigate}
+        onBack={() => {
+          setComposing(false);
+          navigate({ view: "sessions", param: null });
+        }}
+      />
+    </div>
+  );
+}

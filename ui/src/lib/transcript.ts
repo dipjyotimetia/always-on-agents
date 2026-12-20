@@ -1,0 +1,74 @@
+import type { TranscriptEntry } from "../../../src/http/ui/types.js";
+import { isRecord, records, str } from "./guards.js";
+
+/** Turns a stored transcript into the bubbles the Conversations view shows. Pure. */
+
+export type TranscriptItem =
+  | { kind: "user"; key: string; text: string; who: "you" | "event" | "you · queued" }
+  | { kind: "assistant"; key: string; text: string; who: "agent" | "agent · notified" }
+  | { kind: "tool"; key: string; name: string; arguments: unknown; result: string | undefined }
+  | { kind: "compacted"; key: string; title: string; text: string };
+
+const UNTRUSTED = /<<<UNTRUSTED_EVENT_DATA>>>\n[^\n]*\n([\s\S]*?)\n<<<END_UNTRUSTED_EVENT_DATA>>>/;
+
+/**
+ * Event payloads are wrapped as untrusted JSON. Show operator messages as the
+ * operator typed them and approval results as a sentence; anything else as is.
+ */
+export function messageText(content: string): string {
+  try {
+    const parsed: unknown = JSON.parse(UNTRUSTED.exec(content)?.[1] ?? content);
+    if (!isRecord(parsed)) return content;
+    const events = records(parsed["events"]);
+    const payloads = events.map((event) => event["payload"]);
+    if (events.length > 0 && payloads.every((payload) => isRecord(payload) && payload["type"] === "operator_message")) {
+      return payloads.map((payload) => (isRecord(payload) ? str(payload, "text") ?? "" : "")).join("\n\n");
+    }
+    if (parsed["type"] === "approval_result") return `You ${str(parsed, "decision") ?? "decided"} the pending action.`;
+  } catch {
+    // Not JSON: plain text.
+  }
+  return content;
+}
+
+export function buildTranscript(entries: readonly TranscriptEntry[]): TranscriptItem[] {
+  const results = new Map<string, string>();
+  for (const entry of entries) {
+    const id = str(entry, "toolCallId");
+    if (entry["role"] === "tool" && id) results.set(id, entry.content);
+  }
+  const out: TranscriptItem[] = [];
+  entries.forEach((entry, index) => {
+    const role = str(entry, "role");
+    if (role === "user") {
+      if (/^\[compacted /.test(entry.content)) {
+        // Older turns folded into a summary when the session grew long.
+        out.push({ kind: "compacted", key: `c${index}`, title: entry.content.split("\n")[0] ?? "", text: entry.content });
+        return;
+      }
+      const text = messageText(entry.content);
+      out.push({ kind: "user", key: `u${index}`, text, who: text !== entry.content ? "you" : "event" });
+      return;
+    }
+    if (role !== "assistant") return;
+    if (entry.content.trim()) out.push({ kind: "assistant", key: `a${index}`, text: entry.content, who: "agent" });
+    records(entry["toolCalls"]).forEach((call, callIndex) => {
+      const name = str(call, "name") ?? "tool";
+      const id = str(call, "id") ?? `${index}.${callIndex}`;
+      const args = call["arguments"];
+      // What the agent sent the operator is its reply; show it as one.
+      const notified = name === "notify_user" && isRecord(args) ? str(args, "text") : undefined;
+      if (notified !== undefined) {
+        out.push({ kind: "assistant", key: `n${id}`, text: notified, who: "agent · notified" });
+        return;
+      }
+      out.push({ kind: "tool", key: `t${id}`, name, arguments: args, result: results.get(id) });
+    });
+  });
+  return out;
+}
+
+/** Whether the transcript already holds a message the operator queued. */
+export function transcriptHasMessage(entries: readonly TranscriptEntry[], text: string): boolean {
+  return entries.some((entry) => entry["role"] === "user" && messageText(entry.content).includes(text));
+}

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import { saveRoutine } from "../src/timers/routines.js";
 import { isTailnetAddress, parseSelf, parseWhois, type TailnetIdentity, type TailscaleClient } from "../src/http/tailscale.js";
 import type { LiveEvent } from "../src/ops/live.js";
 import type { Brain, BrainOutput } from "../src/agent/types.js";
+import { UI_CSP } from "../src/http/ui/static.js";
 import { MAX_ACTIVE_GOALS, readGoal, saveGoal } from "../src/memory/goals.js";
 import { recordOffer, resolveOffer } from "../src/outbox/offers.js";
 
@@ -73,6 +74,20 @@ async function serve(rt: Runtime, overrides: Partial<Config> = {}, tailscale?: T
 }
 
 const operator = { "x-approval-secret": SECRET };
+
+/** A stand-in for the Vite build in dist/ui, so the tests need no build. */
+function writeUiFixture(): string {
+  const dir = path.join(root, "ui-fixture");
+  mkdirSync(path.join(dir, "assets", "nested"), { recursive: true });
+  writeFileSync(path.join(dir, "index.html"),
+    '<!doctype html><html><head><script type="module" crossorigin src="/ui/assets/index-a1b2c3.js"></script>' +
+    '<link rel="stylesheet" href="/ui/assets/style-d4e5f6.css"></head><body><div id="root"></div></body></html>');
+  writeFileSync(path.join(dir, "assets", "index-a1b2c3.js"), "console.log('ui');");
+  writeFileSync(path.join(dir, "assets", "style-d4e5f6.css"), "body{margin:0}");
+  writeFileSync(path.join(dir, "assets", "notes.txt"), "not a served type");
+  writeFileSync(path.join(dir, "assets", "nested", "x.js"), "nested");
+  return dir;
+}
 const jsonHeaders = { ...operator, "content-type": "application/json" };
 
 beforeEach(() => {
@@ -87,20 +102,82 @@ afterEach(async () => {
 });
 
 describe("control API", () => {
-  it("serves the page with a nonce-based CSP and anti-framing headers", async () => {
-    const { base, close } = await serve(runtime);
+  it("serves the built UI with a strict CSP, immutable hashed assets and nothing else", async () => {
+    const uiDir = writeUiFixture();
+    const { base, close } = await serve(runtime, { uiDir });
     try {
-      const res = await fetch(`${base}/ui`);
-      const csp = res.headers.get("content-security-policy") ?? "";
-      const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
-      expect(nonce).toBeTruthy();
-      expect(csp).toContain("frame-ancestors 'none'");
-      expect(res.headers.get("x-frame-options")).toBe("DENY");
-      const html = await res.text();
-      expect(html).toContain(`<script nonce="${nonce}">`);
-      expect(html).not.toMatch(/\son(click|load|error)=/);
+      for (const route of ["/", "/ui", "/ui/"]) {
+        const res = await fetch(`${base}${route}`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toMatch(/^text\/html/);
+        expect(res.headers.get("content-security-policy")).toBe(UI_CSP);
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-frame-options")).toBe("DENY");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+        expect(await res.text()).toContain('src="/ui/assets/index-a1b2c3.js"');
+      }
+      // No nonce or inline allowance is left in the policy.
+      expect(UI_CSP).toContain("script-src 'self'");
+      expect(UI_CSP).toContain("style-src 'self'");
+      expect(UI_CSP).toContain("frame-ancestors 'none'");
+      expect(UI_CSP).not.toMatch(/nonce|unsafe-inline|unsafe-eval/);
+
+      const asset = await fetch(`${base}/ui/assets/index-a1b2c3.js`);
+      expect(asset.status).toBe(200);
+      expect(asset.headers.get("content-type")).toMatch(/^text\/javascript/);
+      expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(await asset.text()).toBe("console.log('ui');");
+      const css = await fetch(`${base}/ui/assets/style-d4e5f6.css`);
+      expect(css.headers.get("content-type")).toMatch(/^text\/css/);
+
+      for (const bad of [
+        "/ui/assets/missing.js", "/ui/assets/..%2Findex.html", "/ui/assets/%2e%2e%2f%2e%2e%2fpackage.json",
+        "/ui/assets/notes.txt", "/ui/assets/", "/ui/assets/sub%2Fx.js", "/ui/index.html",
+      ]) {
+        expect((await fetch(`${base}${bad}`)).status).toBe(404);
+      }
+      // Only GET serves the page.
+      expect((await fetch(`${base}/ui`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
     } finally {
       await close();
+    }
+  });
+
+  it("keeps the UI source free of inline script, style and event handlers", () => {
+    const html = readFileSync(path.join(import.meta.dir, "..", "ui", "index.html"), "utf8");
+    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+    expect(scripts.length).toBe(1);
+    for (const [, attrs, body] of scripts) {
+      expect(attrs).toMatch(/\bsrc=/);
+      expect(body?.trim()).toBe("");
+    }
+    expect(html).not.toMatch(/<style\b/i);
+    expect(html).not.toMatch(/\sstyle=/i);
+    expect(html).not.toMatch(/\son[a-z]+=/i);
+    expect(html).toContain('name="color-scheme"');
+    expect(html).toContain('name="theme-color"');
+  });
+
+  it("answers /ui with a build hint when no UI is built, and serves nothing when the UI is off", async () => {
+    const empty = path.join(root, "no-ui");
+    mkdirSync(empty, { recursive: true });
+    const missing = await serve(runtime, { uiDir: empty });
+    try {
+      const res = await fetch(`${missing.base}/ui`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-security-policy")).toBe(UI_CSP);
+      expect(await res.text()).toContain("bun run build");
+      expect((await fetch(`${missing.base}/ui/assets/index-a1b2c3.js`)).status).toBe(404);
+    } finally {
+      await missing.close();
+    }
+    const off = await serve(runtime, { uiDir: writeUiFixture(), enableUi: false });
+    try {
+      expect((await fetch(`${off.base}/ui`)).status).toBe(404);
+      expect((await fetch(`${off.base}/ui/assets/index-a1b2c3.js`)).status).toBe(404);
+    } finally {
+      await off.close();
     }
   });
 
