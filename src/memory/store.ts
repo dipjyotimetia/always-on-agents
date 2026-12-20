@@ -155,7 +155,10 @@ export function writeMemoryFile(
   }
   const resolved = resolveSafe(memoryDir, requested);
   const provenance = opts.provenance ?? "agent";
-  const body = normalized.startsWith("notes/")
+  // notes/ always carry a header. Elsewhere only untrusted writes are stamped, so
+  // a later reader of the file learns it came from a tainted session.
+  const stamp = normalized.startsWith("notes/") || provenance === "inferred_untrusted";
+  const body = stamp
     ? `provenance: ${provenance}\nupdated: ${new Date().toISOString()}\n\n${content.replace(/^provenance:.*$/gm, "")}`
     : content;
   mkdirSync(path.dirname(resolved), { recursive: true });

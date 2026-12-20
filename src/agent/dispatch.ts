@@ -13,7 +13,7 @@ import {
 } from "../tools/fs.js";
 import { outlineFileTool } from "../tools/outline.js";
 import { RwLock } from "../util/rwlock.js";
-import { formatCommandResult, resolveSandbox, runCommand, workspaceCwd } from "../tools/sandbox.js";
+import { commandsReachNetwork, formatCommandResult, resolveSandbox, runCommand, workspaceCwd } from "../tools/sandbox.js";
 import {
   canWrite, openGate, repairPrompt, shortcutFlags, summarize, verifyOnce,
   type Gate, type GateRunner, type Verification, type VerifyRun,
@@ -178,7 +178,7 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     }
     if (SYSTEM_TOOLS.has(call.name)) {
       const content = await executeSystemTool(ctx.config, call.name, call.arguments, ctx.signal);
-      if (call.name === "web_fetch") {
+      if (call.name === "web_fetch" || (call.name === "run_command" && commandsReachNetwork(ctx.config))) {
         ctx.taint.value = true;
         return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
       }

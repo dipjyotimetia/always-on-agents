@@ -3,6 +3,7 @@ import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
 import {
   readMemoryFile,
+  readProvenance,
   writeMemoryFile,
   type MemoryProvenance,
 } from "../memory/store.js";
@@ -16,6 +17,7 @@ import { insertEvent } from "../inbox/store.js";
 import { proposeSkill, readSkill } from "../memory/skills.js";
 import { searchTranscripts } from "../memory/search.js";
 import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
+import { wrapUntrusted } from "./injection.js";
 import { goalLine, GOAL_LIMITS, GOAL_STATUSES, isGoalStatus, listGoals, MAX_ACTIVE_GOALS, readGoalText, saveGoal } from "../memory/goals.js";
 import {
   appendBufferNote, BUFFER_KINDS, BUFFER_SOURCES, dropBufferNotes, isBufferKind, isBufferSource, MAX_BUFFER_TEXT,
@@ -158,7 +160,13 @@ const CATALOG: readonly CatalogEntry[] = [
       },
     },
     ["path"],
-    (ctx, call) => ok(call.id, readMemoryFile(ctx.config.memoryDir, argText(call.arguments, "path"))),
+    (ctx, call) => {
+      const content = readMemoryFile(ctx.config.memoryDir, argText(call.arguments, "path"));
+      // A file written by a tainted session carries attacker-shaped text: reading it taints this one.
+      if (readProvenance(content) !== "inferred_untrusted") return ok(call.id, content);
+      if (ctx.taint) ctx.taint.value = true;
+      return ok(call.id, wrapUntrusted(content));
+    },
   ),
   defineTool(
     "write_memory",
@@ -346,7 +354,10 @@ const CATALOG: readonly CatalogEntry[] = [
       const text = argText(call.arguments, "text").trim();
       if (!text) return fail(call.id, "empty notification");
       const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
-      const key = `notify:${ctx.sessionKey}:${hash}`;
+      // Scope the key to this run's events: a retried run dedupes, but the same
+      // text in a later run (a routine's "nothing new today") is delivered again.
+      const runScope = ctx.eventIds?.length ? [...ctx.eventIds].sort((a, b) => a - b).join(",") : "adhoc";
+      const key = `notify:${ctx.sessionKey}:${runScope}:${hash}`;
       const existing = ctx.db.prepare<{ status: string }, [string, string]>(
         "SELECT status FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
       ).get(ctx.inboxId, key);
@@ -480,7 +491,12 @@ const CATALOG: readonly CatalogEntry[] = [
       const requestedLimit = Number(rawLimit ?? 10);
       const limit = Number.isFinite(requestedLimit) ? Math.min(20, Math.max(1, Math.floor(requestedLimit))) : 10;
       const hits = searchTranscripts(ctx.db, ctx.inboxId, query, limit);
-      return ok(call.id, hits.length ? JSON.stringify(hits, null, 1) : "no matches");
+      if (hits.length === 0) return ok(call.id, "no matches");
+      const text = JSON.stringify(hits, null, 1);
+      // Snippets from sessions that read untrusted content are untrusted here too.
+      if (!hits.some((hit) => hit.tainted)) return ok(call.id, text);
+      if (ctx.taint) ctx.taint.value = true;
+      return ok(call.id, wrapUntrusted(text));
     },
   ),
   defineTool(
@@ -710,23 +726,30 @@ for (const entry of CATALOG) {
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
   try {
     const idempotencyKey = stringField(call.arguments, "idempotencyKey");
+    // Replays are scoped to the inbox, session and tool, so a key reused elsewhere
+    // never skips a different action.
+    const scopedKey = idempotencyKey
+      ? JSON.stringify([ctx.inboxId, ctx.sessionKey, call.name, idempotencyKey])
+      : undefined;
 
-    if (idempotencyKey) {
+    if (scopedKey) {
       const cached = ctx.db
         .prepare<{ result_json: string }, [string]>(`SELECT result_json FROM tool_idempotency WHERE key = ?`)
-        .get(idempotencyKey);
+        .get(scopedKey);
       const stored = cached ? parseStoredResult(cached.result_json) : undefined;
-      if (stored) return stored;
+      // The replay answers this call, so it carries this call's id.
+      if (stored) return { ...stored, toolCallId: call.id };
     }
 
     const result = executeToolInner(ctx, call);
 
-    if (idempotencyKey && result.ok) {
+    // A deferred result names an approval that may since have been decided: never replay it.
+    if (scopedKey && result.ok && !result.deferred) {
       ctx.db
         .prepare(
           `INSERT OR IGNORE INTO tool_idempotency (key, tool_name, result_json) VALUES (?, ?, ?)`,
         )
-        .run(idempotencyKey, call.name, JSON.stringify(result));
+        .run(scopedKey, call.name, JSON.stringify(result));
     }
     return result;
   } catch (err) {

@@ -1,6 +1,6 @@
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
-import type { DeliverFn } from "../outbox/dispatcher.js";
+import { DeliveryRejected, type DeliverFn } from "../outbox/dispatcher.js";
 import { createAgentMailConnector } from "./agentmail.js";
 import { createDiscordAdapter } from "./discord.js";
 import type { ChatAdapter, Connector } from "./types.js";
@@ -61,7 +61,8 @@ export function routeDelivery(opts: {
       : message.channel === "external"
         ? webhook ? { kind: "webhook", deliver: webhook } : chat ? { kind: `chat:${chat.name}`, deliver: chat.deliver } : undefined
         : chat ? { kind: `chat:${chat.name}`, deliver: chat.deliver } : webhook ? { kind: "webhook", deliver: webhook } : undefined;
-    if (!route) throw new Error(`no delivery route for channel ${message.channel}`);
+    // Nothing was sent, so the attempt can be retried (a route may be configured by then).
+    if (!route) throw new DeliveryRejected(`no delivery route for channel ${message.channel}`);
     setActiveAttributes({ "aoa.delivery.destination": route.kind });
     await route.deliver(message, signal);
   };

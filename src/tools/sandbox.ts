@@ -183,6 +183,18 @@ export async function runCommand(config: Config, opts: RunCommandOptions): Promi
   });
 }
 
+/**
+ * Whether a plain command can reach the network: always without a sandbox, under
+ * bubblewrap only with SANDBOX_NETWORK, never in the offline Docker executor. Output
+ * from such a command may be attacker-controlled, so it taints the session.
+ */
+export function commandsReachNetwork(config: Config): boolean {
+  const mode = resolveSandboxQuietly(config);
+  if (mode === "docker") return false;
+  if (mode === "bwrap") return config.sandboxNetwork;
+  return true;
+}
+
 function resolveSandboxQuietly(config: Config): string {
   try {
     return resolveSandbox(config);
