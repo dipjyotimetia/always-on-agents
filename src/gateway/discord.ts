@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
-import type { Config } from "../core/config.js";
+import type { Config, DiscordApprovalMode } from "../core/config.js";
+import { checkRateLimit } from "../http/ratelimit.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
@@ -42,6 +43,7 @@ const discordUserSchema = z.object({
 const messageCreateSchema = z.object({
   id: z.string(),
   channel_id: z.string(),
+  guild_id: z.string().nullish(),
   content: z.string().nullish(),
   author: discordUserSchema,
 });
@@ -49,6 +51,8 @@ const interactionCreateSchema = z.object({
   id: z.string(),
   token: z.string(),
   type: z.number(),
+  channel_id: z.string().nullish(),
+  guild_id: z.string().nullish(),
   data: z.object({ custom_id: z.string().nullish() }).nullish(),
   member: z.object({ user: discordUserSchema }).nullish(),
   user: discordUserSchema.nullish(),
@@ -74,6 +78,12 @@ export type DiscordOptions = {
   token: string;
   allowedUserIds: string[];
   defaultChannelId?: string;
+  /** Guild channels to listen in besides defaultChannelId; DMs are always allowed. */
+  allowedChannelIds?: string[];
+  /** What the approval buttons may do. Default "on". */
+  approvals?: DiscordApprovalMode;
+  /** Messages and button presses per user per minute. Default 20. */
+  rateLimitPerMinute?: number;
   onEvent?: () => void;
   /** Overrides for tests. */
   apiBase?: string;
@@ -87,7 +97,21 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   const apiBase = opts.apiBase ?? API;
   const doFetch = opts.fetchImpl ?? fetch;
   const allowed = new Set(opts.allowedUserIds.map(String));
+  const channels = new Set([...(opts.allowedChannelIds ?? []), ...(opts.defaultChannelId ? [opts.defaultChannelId] : [])]);
+  const approvals: DiscordApprovalMode = opts.approvals ?? "on";
+  const perMinute = opts.rateLimitPerMinute ?? 20;
   let dmChannel: string | undefined;
+
+  /** Direct messages (no guild) always; guild channels only when listed. */
+  const channelAllowed = (channelId: string | null | undefined, guildId: string | null | undefined) =>
+    !guildId || (channelId !== null && channelId !== undefined && channels.has(channelId));
+
+  /** A per-user budget, so a hijacked or looping account cannot flood the inbox. */
+  const withinRate = (userId: string) => {
+    const allowedNow = checkRateLimit(opts.db, `discord:${userId}`, perMinute).allowed;
+    if (!allowedNow) log.warn("discord.rate_limited", { user: userId });
+    return allowedNow;
+  };
 
   /** Call the REST API; the parsed JSON body is returned unvalidated, so callers check its shape. */
   async function rest(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
@@ -131,8 +155,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     return dmChannel;
   }
 
-  async function handleCommand(channelId: string, text: string): Promise<boolean> {
+  async function handleCommand(channelId: string, text: string, userId: string): Promise<boolean> {
     const command = text.trim().split(/\s+/)[0]?.toLowerCase().replace(/^[!/]/, "");
+    if (command) log.info("discord.command", { command, user: userId, channel: channelId });
     switch (command) {
       case "stop":
         writeFileSync(opts.config.stopPath, `stopped via discord at ${new Date().toISOString()}\n`);
@@ -144,6 +169,11 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         await send(channelId, "Resumed.");
         return true;
       case "untaint":
+        // Clearing taint lifts approval escalation, so it needs the same trust as approving.
+        if (approvals !== "on") {
+          await send(channelId, "Clearing the untrusted-content mark is off in Discord (DISCORD_APPROVALS). Use the control UI or `always-on untaint`.");
+          return true;
+        }
         // Clears the untrusted-content mark on this chat's session once you have checked it.
         opts.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(`chat:discord:${channelId}`);
         await send(channelId, "Cleared the untrusted-content mark for this conversation.");
@@ -165,9 +195,11 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
 
   async function onMessage(message: MessageCreate): Promise<void> {
     if (message.author.bot || !allowed.has(message.author.id)) return;
+    if (!channelAllowed(message.channel_id, message.guild_id)) return;
     const text = message.content ?? "";
     if (!text.trim()) return;
-    if (/^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) && await handleCommand(message.channel_id, text)) return;
+    if (!withinRate(message.author.id)) return;
+    if (/^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) && await handleCommand(message.channel_id, text, message.author.id)) return;
     insertEvent(opts.db, {
       source: "chat",
       sourceId: `discord:${message.id}`,
@@ -189,8 +221,12 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const callback = (body: unknown) =>
       rest("POST", `/interactions/${interaction.id}/${interaction.token}/callback`, body);
     const user = interaction.member?.user ?? interaction.user;
-    if (!user || !allowed.has(user.id)) {
+    if (!user || !allowed.has(user.id) || !channelAllowed(interaction.channel_id, interaction.guild_id)) {
       await callback({ type: 4, data: { content: "Not authorized.", flags: 64 } });
+      return;
+    }
+    if (!withinRate(user.id)) {
+      await callback({ type: 4, data: { content: "Too many requests. Try again in a minute.", flags: 64 } });
       return;
     }
     const match = interaction.data?.custom_id?.match(/^(a|d):([0-9a-f-]{36})$/);
@@ -200,6 +236,12 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       return;
     }
     const decision = match[1] === "a" ? "approved" : "denied";
+    // Buttons from before a config change still exist in old messages.
+    if (approvals === "off" || (decision === "approved" && approvals !== "on")) {
+      await callback({ type: 4, data: { content: "Approving from Discord is off. Use the control UI or the CLI.", flags: 64 } });
+      return;
+    }
+    log.info("discord.approval", { deferredId, decision, user: user.id });
     let note: string;
     try {
       submitApproval(opts.db, deferredId, decision);
@@ -345,10 +387,11 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         : `\n${fence}json\n${args.slice(0, 900)}\n… [truncated: ${args.length} chars, sha256 ${fingerprint}]\n${fence}\n` +
           `Too long to approve here. Review it with \`always-on approval show ${deferredId}\` and approve there.`;
       const buttons = [
-        ...(fits ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${deferredId}` }] : []),
-        { type: 2, style: 4, label: "Deny", custom_id: `d:${deferredId}` },
+        ...(fits && approvals === "on" ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${deferredId}` }] : []),
+        ...(approvals !== "off" ? [{ type: 2, style: 4, label: "Deny", custom_id: `d:${deferredId}` }] : []),
       ];
-      await send(channelId, `${header}${detail}`, { components: [{ type: 1, components: buttons }] }, signal);
+      const note = approvals === "on" ? "" : "\nApproving from Discord is off: approve it in the control UI or the CLI.";
+      await send(channelId, `${header}${detail}${fits ? note : ""}`, buttons.length ? { components: [{ type: 1, components: buttons }] } : {}, signal);
       onPosted();
       return;
     }

@@ -37,6 +37,7 @@ The runtime believes a Tailscale identity only when all of these hold:
 - the request arrived on `TAILSCALE_SERVE_SOCKET`. Headers on TCP loopback are always ignored;
 - `tailscaled` (LocalAPI whois) says the forwarded address belongs to that same login;
 - the login is in `TAILSCALE_USERS`;
+- when `TAILSCALE_NODES` is set, the device is on it (MagicDNS name, short name or node ID);
 - the device is not tagged and is not this machine (checked by node ID and by address), so the agent cannot approve its own actions by calling the API from here;
 - the request is not Funnel traffic.
 
@@ -60,4 +61,6 @@ This mode:
 - Reading whois and status needs no Tailscale operator rights.
 - If `tailscaled` uses a different socket, set `TAILSCALE_SOCKET` (default `/var/run/tailscale/tailscaled.sock`).
 - `TAILSCALE_HOSTNAME=auto` fails startup if MagicDNS is off; set the name explicitly in that case.
-- Never publish the port with `tailscale funnel`: Funnel requests carry no identity and are never signed in as an operator.
+- Never publish the UI with `tailscale funnel`. The runtime refuses every request that carries `Tailscale-Funnel-Request` (the UI, the API, `/health`, `/ready`, the operator secret), except signed and timestamped `POST /events` when `ALLOW_FUNNEL_EVENTS=true`. `doctor` and the System view warn when Funnel is on.
+- The whois cache lasts 30 seconds, so a device you remove from the tailnet can keep access for up to that long.
+- For the whole picture, including Discord and other tunnels, see [Remote access](remote-access.md).

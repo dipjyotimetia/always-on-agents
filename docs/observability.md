@@ -126,6 +126,7 @@ Metrics are exported only when an OTLP metrics endpoint is set (`OTEL_EXPORTER_O
 | `aoa.events.dead_lettered` | counter | 1 | `source` |
 | `aoa.runs.stalled` | counter | 1 | `agent` |
 | `aoa.http.rate_limited` | counter | 1 | `route` |
+| `aoa.http.funnel_refused` | counter | 1 | |
 | `aoa.inbox.events` | gauge | `{event}` | `status` (`pending`, `running`, `failed`, `dead`, `done`) |
 | `aoa.inbox.oldest_pending_age` | gauge | s | |
 | `aoa.outbox.messages` | gauge | `{message}` | `status` (`pending`, `sending`, `failed`) |

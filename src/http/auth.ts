@@ -64,6 +64,7 @@ async function accept(
   config: Config, address: string, identity: TailnetIdentity | undefined, tailscale: TailscaleClient,
 ): Promise<Operator | undefined> {
   if (!identity || identity.tagged || !config.tailscaleUsers.includes(identity.login)) return undefined;
+  if (!nodeAllowed(config, identity)) return undefined;
   // Requests from this machine (the agent, its tools, MCP servers) carry the owner's login.
   const self = await tailscale.self();
   if (!self?.nodeId || !identity.nodeId || identity.nodeId === self.nodeId) return undefined;
@@ -75,4 +76,17 @@ async function accept(
 function header(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
   return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * TAILSCALE_NODES, when set, narrows operator access to named devices: a full
+ * MagicDNS name, its first label, or a stable node id.
+ */
+export function nodeAllowed(config: Pick<Config, "tailscaleNodes">, identity: Pick<TailnetIdentity, "node" | "nodeId">): boolean {
+  if (config.tailscaleNodes.length === 0) return true;
+  const full = identity.node.toLowerCase();
+  const short = full.split(".")[0] ?? "";
+  const id = identity.nodeId.toLowerCase();
+  return config.tailscaleNodes.some((entry) =>
+    entry !== "" && ((full !== "" && entry === full) || (short !== "" && entry === short) || (id !== "" && entry === id)));
 }

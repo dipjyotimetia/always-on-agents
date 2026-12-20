@@ -36,6 +36,8 @@ import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../agent/heartbeat.js"
 import { DREAM_INSTRUCTION } from "../memory/dream.js";
 import { configureTelemetry, logContentRules, observeRuntime } from "../ops/telemetry.js";
 import { Health } from "../ops/health.js";
+import { SystemMonitor } from "../ops/system.js";
+import { gatherExposure } from "../ops/exposure.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
 import { log } from "../ops/log.js";
 
@@ -112,6 +114,7 @@ export function createRuntime(opts: {
   const usesTailscale = config.tailscaleUsers.length > 0 || Boolean(config.tailscaleHostname) ||
     Boolean(config.tailscaleServeSocket) || config.host === "tailscale";
   const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
+  const system = new SystemMonitor();
   const ingress = (serveListener = false) => createIngressServer({
     db,
     config,
@@ -120,6 +123,7 @@ export function createRuntime(opts: {
     serveListener,
     secrets,
     health,
+    system,
     ...(tailscale ? { tailscale } : {}),
   });
   // Policy and agent files are re-read per batch, so edits apply without a restart.
@@ -248,6 +252,11 @@ export function createRuntime(opts: {
         telemetry: telemetry.enabled,
       });
       logContentRules(config);
+      void gatherExposure(config, tailscale).then((report) => {
+        for (const finding of report.findings.filter((item) => item.severity !== "info")) {
+          log.warn("exposure.finding", { id: finding.id, severity: finding.severity, message: finding.message, ...(finding.fix ? { fix: finding.fix } : {}) });
+        }
+      });
       if (sandbox === "none") {
         log.warn("runtime.warning", {
           message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
@@ -289,6 +298,7 @@ export function createRuntime(opts: {
       }
     },
     async close() {
+      system.close();
       dbOpen = false;
       db.close();
       await Promise.allSettled([mcp?.close(), browser?.close(), telemetry.shutdown(5_000)]);

@@ -1,9 +1,10 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
+import { isIP } from "node:net";
 import { login, revoke, session, SESSION_SECONDS, verifier } from "../operator/sessions.js";
 import { log } from "../ops/log.js";
 import { authenticateOperator } from "./auth.js";
 import { checkRateLimit } from "./ratelimit.js";
-import { isLoopbackAddress } from "./tailscale.js";
+import { isLoopbackAddress, isTailnetAddress } from "./tailscale.js";
 import type { HandlerDeps } from "./server.js";
 
 const cookieName = "aoa_session";
@@ -15,8 +16,33 @@ function credential(req: IncomingMessage) {
   return { cli: false, token };
 }
 
+/**
+ * The caller for rate limits. On the serve socket every connection comes from
+ * tailscaled, so the address it forwards (and only a tailnet one) names the
+ * device; elsewhere the socket peer does. Unix sockets have no peer address.
+ */
+export function clientKey(
+  deps: Pick<HandlerDeps, "serveListener">,
+  req: { headers: IncomingHttpHeaders; socket: { remoteAddress?: string | undefined } },
+): string {
+  if (deps.serveListener) {
+    const forwarded = req.headers["x-forwarded-for"];
+    const last = typeof forwarded === "string" ? forwarded.split(",").map((item) => item.trim()).at(-1) : undefined;
+    if (last && isTailnetAddress(last)) return `tailnet:${last}`;
+    // Funnel callers are public addresses, still forwarded by tailscaled itself.
+    return last && viaFunnel(req) && isIP(last) ? `funnel:${last}` : "serve";
+  }
+  return String(req.socket.remoteAddress ?? "socket");
+}
+
+/** True when Tailscale Funnel (the public internet) proxied this request. */
+export function viaFunnel(req: { headers: IncomingHttpHeaders }): boolean {
+  return req.headers["tailscale-funnel-request"] !== undefined;
+}
+
 export function safeTransport(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): boolean {
-  if (deps.serveListener) return req.headers["tailscale-funnel-request"] === undefined;
+  if (viaFunnel(req)) return false;
+  if (deps.serveListener) return true;
   if (!deps.config.dockerLoopback && !isLoopbackAddress(req.socket.remoteAddress ?? "")) return false;
   // The supplied Docker profile publishes this listener only on host loopback.
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "");
@@ -55,7 +81,7 @@ export async function authRoute(
     if (!cli) cookie("", 0);
     return reply(200, { ok: true });
   }
-  const client = req.socket.remoteAddress ?? "socket";
+  const client = clientKey(deps, req);
   if (!checkRateLimit(db, `login:${client}`, Math.min(10, config.rateLimitPerMinute)).allowed ||
       !checkRateLimit(db, "login-global", 60).allowed || verifying >= 2) {
     return reply(429, { error: "Too many sign-in attempts. Try again in a minute." });

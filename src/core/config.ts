@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
@@ -65,6 +65,7 @@ export const PROVIDER_KEY_ENV = {
 } as const satisfies Record<Exclude<ResolvedBrain, "mock">, string>;
 const ENGINES = ["native", "claude-agent-sdk"] as const;
 const SANDBOX_MODES = ["auto", "bwrap", "docker", "none"] as const;
+const DISCORD_APPROVAL_MODES = ["on", "deny-only", "off"] as const;
 
 function envBrainList(name: string): ResolvedBrain[] {
   return envList(name).map((value) => {
@@ -76,6 +77,23 @@ function envBrainList(name: string): ResolvedBrain[] {
 
 export type EngineKind = (typeof ENGINES)[number];
 export type SandboxMode = (typeof SANDBOX_MODES)[number];
+/** What the Discord approval buttons may do: approve and deny, only deny, or nothing. */
+export type DiscordApprovalMode = (typeof DISCORD_APPROVAL_MODES)[number];
+
+/** HOST values that listen on every interface. */
+export function isWildcardHost(host: string): boolean {
+  return ["0.0.0.0", "::", "[::]", "*"].includes(host.trim());
+}
+
+/** True when HOST is loopback only. */
+export function isLoopbackHost(host: string): boolean {
+  return ["127.0.0.1", "::1", "localhost"].includes(host);
+}
+
+/** True inside a Docker or Podman container, where binding every interface is the norm. */
+export function runningInContainer(): boolean {
+  return existsSync("/.dockerenv") || existsSync("/run/.containerenv");
+}
 
 function envNumber(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -196,6 +214,12 @@ export interface HttpConfig {
   port: number;
   webhookSecret: string;
   requireWebhookSecret: boolean;
+  /**
+   * Refuse signed events without a fresh x-timestamp header. With a timestamp the
+   * signature covers `<timestamp>.<body>`, so a captured request cannot be replayed
+   * after five minutes.
+   */
+  webhookRequireTimestamp: boolean;
   approvalSecret: string;
   deliveryWebhookUrl: string | undefined;
   deliveryTimeoutMs: number;
@@ -205,6 +229,13 @@ export interface HttpConfig {
   enableUi: boolean;
   /** Docker bridge peer behind a port published exclusively on host loopback. */
   dockerLoopback: boolean;
+  /** Allow HOST=0.0.0.0 or :: outside a container. Off: such a bind refuses to start. */
+  allowPublicBind: boolean;
+  /**
+   * Accept signed POST /events that arrive through Tailscale Funnel. Every other
+   * request carrying Tailscale-Funnel-Request is refused, whatever this says.
+   */
+  allowFunnelEvents: boolean;
   /** Built UI directory (index.html and assets/); unset finds dist/ui beside the server. */
   uiDir: string | undefined;
   /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
@@ -216,6 +247,12 @@ export interface HttpConfig {
    * operator secret. Empty disables Tailscale identity auth.
    */
   tailscaleUsers: string[];
+  /**
+   * Optional device allow-list for Tailscale identity: MagicDNS names (laptop or
+   * laptop.tailnet.ts.net) or stable node ids. Empty allows every untagged device
+   * of a listed user.
+   */
+  tailscaleNodes: string[];
   /** MagicDNS name served on the tailnet (machine.tailnet.ts.net), or "auto" to ask tailscaled. */
   tailscaleHostname: string | undefined;
   /** tailscaled LocalAPI socket. */
@@ -266,6 +303,15 @@ export interface GatewayConfig {
   discordAllowedUserIds: string[];
   /** Channel for notifications; defaults to a DM with the first allowed user. */
   discordChannelId: string | undefined;
+  /**
+   * Guild channels the bot listens in, besides DISCORD_CHANNEL_ID. Direct messages
+   * from allowed users are always accepted; other guild channels are ignored.
+   */
+  discordAllowedChannelIds: string[];
+  /** on: Approve and Deny buttons; deny-only: Deny only (approve in the UI or CLI); off: no buttons. */
+  discordApprovals: DiscordApprovalMode;
+  /** Messages and button presses per allowed user per minute; extra ones are dropped. */
+  discordRateLimitPerMinute: number;
   /** AgentMail API key; with agentmailInboxId it turns the email connector on. */
   agentmailApiKey: string | undefined;
   /** The AgentMail inbox the agent reads and sends from, e.g. agent@agentmail.to. */
@@ -429,18 +475,22 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     port: overrides.port ?? envInt("PORT", 8787),
     webhookSecret: overrides.webhookSecret ?? envSecret("WEBHOOK_SECRET") ?? "",
     requireWebhookSecret: overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
+    webhookRequireTimestamp: overrides.webhookRequireTimestamp ?? envBool("WEBHOOK_REQUIRE_TIMESTAMP", false),
     approvalSecret: overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
     deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? envString("DELIVERY_WEBHOOK_URL"),
     deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
     maxBodyBytes: overrides.maxBodyBytes ?? envInt("MAX_BODY_BYTES", 256_000),
     rateLimitPerMinute: overrides.rateLimitPerMinute ?? envInt("RATE_LIMIT_PER_MINUTE", 120),
     dockerLoopback: overrides.dockerLoopback ?? envBool("DOCKER_LOOPBACK", false),
+    allowPublicBind: overrides.allowPublicBind ?? envBool("ALLOW_PUBLIC_BIND", false),
+    allowFunnelEvents: overrides.allowFunnelEvents ?? envBool("ALLOW_FUNNEL_EVENTS", false),
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
     uiDir: "uiDir" in overrides ? overrides.uiDir : resolvedPath(envString("UI_DIR")),
     // Host values may carry a port, so this list splits on commas only.
     allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
     socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
     tailscaleUsers: (overrides.tailscaleUsers ?? envList("TAILSCALE_USERS", [], /,/)).map((login) => login.toLowerCase()),
+    tailscaleNodes: (overrides.tailscaleNodes ?? envList("TAILSCALE_NODES", [], /,/)).map((node) => node.toLowerCase().replace(/\.$/, "")),
     tailscaleHostname: overrides.tailscaleHostname ?? (envString("TAILSCALE_HOSTNAME") || undefined),
     tailscaleSocket: overrides.tailscaleSocket ?? envString("TAILSCALE_SOCKET") ?? "/var/run/tailscale/tailscaled.sock",
     tailscaleServeSocket: overrides.tailscaleServeSocket ?? (envString("TAILSCALE_SERVE_SOCKET") || undefined),
@@ -481,6 +531,9 @@ function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
     discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
     discordAllowedUserIds: overrides.discordAllowedUserIds ?? envList("DISCORD_ALLOWED_USER_IDS"),
     discordChannelId: overrides.discordChannelId ?? envString("DISCORD_CHANNEL_ID"),
+    discordAllowedChannelIds: overrides.discordAllowedChannelIds ?? envList("DISCORD_ALLOWED_CHANNEL_IDS", [], /,/),
+    discordApprovals: overrides.discordApprovals ?? envEnum("DISCORD_APPROVALS", DISCORD_APPROVAL_MODES, "on"),
+    discordRateLimitPerMinute: overrides.discordRateLimitPerMinute ?? envInt("DISCORD_RATE_LIMIT_PER_MINUTE", 20),
     agentmailApiKey: overrides.agentmailApiKey ?? envSecret("AGENTMAIL_API_KEY"),
     agentmailInboxId: overrides.agentmailInboxId ?? (envString("AGENTMAIL_INBOX_ID") || undefined),
     agentmailBaseUrl: overrides.agentmailBaseUrl ?? envString("AGENTMAIL_BASE_URL") ?? "https://api.agentmail.to",
@@ -686,7 +739,16 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
   }
   parseHourRange(`${config.outreachHours.start}-${config.outreachHours.end}`);
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
-  if (!["127.0.0.1", "::1", "localhost"].includes(config.host) &&
+  if (!Number.isSafeInteger(config.discordRateLimitPerMinute) || config.discordRateLimitPerMinute < 1) {
+    throw new Error("DISCORD_RATE_LIMIT_PER_MINUTE must be 1 or more");
+  }
+  if (isWildcardHost(config.host) && !config.allowPublicBind && !config.dockerLoopback && !runningInContainer()) {
+    throw new Error(
+      `HOST=${config.host} listens on every interface. Use HOST=127.0.0.1 with Tailscale Serve, HOST=tailscale, ` +
+      "or set ALLOW_PUBLIC_BIND=true if a firewall guards this port (see docs/setup/remote-access.md)",
+    );
+  }
+  if (!isLoopbackHost(config.host) &&
       ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
        config.approvalSecret.length < 24 || !config.webhookSecret)) {
     throw new Error("Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET");

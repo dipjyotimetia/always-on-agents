@@ -28,7 +28,12 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - Cross-site `Origin` and `Sec-Fetch-Site` values are refused, and every `POST` must be JSON, so a web page cannot post a simple request without a CORS preflight.
 - `/events` needs an HMAC signature or the operator secret. `/events/approval` needs the operator secret.
 - Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The control UI has no inline script or style, so its Content-Security-Policy allows scripts and styles from the same origin only (`script-src 'self'; style-src 'self'`), with `default-src 'none'` and `frame-ancestors 'none'`. Data is always rendered as text.
-- A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret.
+- A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret. A wildcard bind (`0.0.0.0`, `::`) outside a container refuses to start unless `ALLOW_PUBLIC_BIND=true`.
+- Requests that arrive through Tailscale Funnel are refused, except signed and timestamped `POST /events` with `ALLOW_FUNNEL_EVENTS=true`. The operator secret never counts through Funnel.
+- Signed webhooks can carry `x-timestamp`, which the signature covers, so a captured request expires after five minutes (`WEBHOOK_REQUIRE_TIMESTAMP`).
+- On the Tailscale Serve socket, rate limits are per tailnet device (the address tailscaled forwards), not one shared bucket.
+- `GET /ready` shows loop detail only to this machine and operators.
+- `always-on doctor`, `always-on system` and the System view run an exposure check over these settings and what tailscaled reports, and the service logs any warning at startup. See [Remote access](setup/remote-access.md).
 - `/events`, `/events/approval` and failed sign-ins are rate-limited per client (`RATE_LIMIT_PER_MINUTE`).
 
 Password setup is local only. The service stores an Argon2id verifier in `DATA_DIR/operator.argon2` with mode 0600. SQLite holds digests of random session tokens. Dashboard cookies use HttpOnly and SameSite=Strict, with Secure on the private HTTPS Serve listener. Login, logout and session-authenticated writes require `x-aoa-csrf: 1`. Login allows at most ten attempts per client and sixty total per minute, with at most two concurrent verifications. A proxy can cause clients to share a limit.
@@ -46,6 +51,7 @@ Detailed `/metrics` now requires operator authentication. Update scrapers to use
 - Secret redaction is a safety net: a command that transforms a value (reversing it, for example) would get around it. Commands that use secrets are pinned to a pattern and approved for that reason.
 - Telemetry is an egress path. With content capture on (`LANGFUSE_CAPTURE_CONTENT`, `OTEL_CAPTURE_CONTENT`; both off by default) prompts and tool output leave the machine for that destination. Untrusted runs are exported as placeholders unless `TELEMETRY_CAPTURE_UNTRUSTED=true`, and personal-data masking is best-effort pattern matching that misses names, addresses and unusual formats. See [Observability: content and privacy](observability.md#content-and-privacy).
 - With no command sandbox, an approved command runs as the service user and could read files that user can read, such as a Docker secret under `/run/secrets`.
-- Approval messages in Discord include the full stored arguments. Keep the bot in a DM or a private channel.
+- Approval messages in Discord include the full stored arguments. Keep the bot in a DM or a private channel. A Discord approval is one factor (the Discord account); `DISCORD_APPROVALS=deny-only` moves approvals to the control UI or CLI.
 - If a receiver or service accepts a request just before STOP or a network failure, it can still complete the action. If a credentialed request is interrupted after it starts, verify the result at the service before approving another attempt.
-- Never publish the port with `tailscale funnel`. See [Tailscale](setup/tailscale.md).
+- Never publish the UI with `tailscale funnel`. See [Tailscale](setup/tailscale.md).
+- There is no trusted-proxy setting yet. Behind Caddy, nginx or a Cloudflare Tunnel, browser sign-in does not work and only the operator secret header does; a proxy that rewrites `Host` to `127.0.0.1` makes remote clients look local. Prefer Tailscale Serve. See [Remote access](setup/remote-access.md#other-tunnels-and-reverse-proxies).

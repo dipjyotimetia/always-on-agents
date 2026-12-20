@@ -98,6 +98,10 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .description("remove the STOP kill switch")
     .action(async () => (await local()).setStopCommand(false));
 
+  program.command("system")
+    .description("host CPU, memory, disk, this process and remote-access posture (local)")
+    .action(async () => (await runtime()).system());
+
   program.command("metrics")
     .description("backlog, STOP and budget metrics")
     .action(async () => (await local()).metricsCommand());
@@ -132,6 +136,8 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   const remote = program.command("remote").description("operate a running server through its control API");
   serverOption(remote.command("status").description("dashboard summary"))
     .action(async (options: { server?: string }) => (await operator()).remoteCommand({ kind: "status" }, options));
+  serverOption(remote.command("system").description("host, process, storage and remote-access posture"))
+    .action(async (options: { server?: string }) => (await operator()).remoteCommand({ kind: "system" }, options));
   const remoteApproval = remote.command("approval").description("pending approvals on the server");
   serverOption(remoteApproval.command("list").description("pending approvals"))
     .action(async (options: { server?: string }) => (await operator()).remoteCommand({ kind: "approvals" }, options));

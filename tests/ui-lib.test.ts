@@ -132,7 +132,7 @@ describe("hash routes", () => {
 
   it("gives every view a unique shortcut letter", () => {
     expect(new Set(VIEWS.map((view) => view.key)).size).toBe(VIEWS.length);
-    expect(VIEWS.length).toBe(12);
+    expect(VIEWS.length).toBe(13);
   });
 });
 

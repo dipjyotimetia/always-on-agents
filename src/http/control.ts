@@ -19,11 +19,19 @@ import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
+import type { TailscaleClient } from "./tailscale.js";
+import type { Health } from "../ops/health.js";
+import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
+import { gatherExposure } from "../ops/exposure.js";
+import type { SystemStatus } from "./ui/types.js";
 
 export type ControlDeps = {
   db: Db;
   config: Config;
   serveListener?: boolean;
+  tailscale?: TailscaleClient | undefined;
+  health?: Health | undefined;
+  system?: SystemMonitor | undefined;
   live?: LiveBus | undefined;
   onEvent?: (() => void) | undefined;
   secrets?: SecretBroker | undefined;
@@ -117,6 +125,12 @@ export async function handleControl(
         return true;
       case "secrets":
         reply(200, getSecretsView(config, db, deps.secrets));
+        return true;
+      case "system":
+        reply(200, await systemStatus(deps));
+        return true;
+      case "security":
+        reply(200, await gatherExposure(config, deps.tailscale));
         return true;
       case "events":
         reply(200, { events: listEvents(db, url.searchParams.get("status") ?? undefined) });
@@ -321,4 +335,27 @@ function clampInt(raw: string | null, min: number, max: number, fallback: number
   const value = raw === null ? Number.NaN : Number.parseInt(raw, 10);
   if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));
+}
+
+/** Shared by requests when the runtime did not pass a monitor (tests, `once`). */
+let fallbackMonitor: SystemMonitor | undefined;
+
+/** GET /api/system: host, process, storage, loops, queue and remote-access posture. Operator only. */
+export async function systemStatus(deps: ControlDeps): Promise<SystemStatus> {
+  const { db, config } = deps;
+  let monitor = deps.system;
+  if (!monitor) {
+    fallbackMonitor ??= new SystemMonitor();
+    monitor = fallbackMonitor;
+  }
+  return {
+    at: new Date().toISOString(),
+    host: monitor.host(),
+    process: monitor.process(),
+    storage: diskUsage(config),
+    database: databaseSize(config),
+    loops: loopStatus(deps.health, db, config),
+    queue: queueStatus(db, config, deps.live?.active().length ?? 0),
+    exposure: await gatherExposure(config, deps.tailscale),
+  };
 }
