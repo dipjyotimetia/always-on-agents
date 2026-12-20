@@ -188,6 +188,7 @@ function telemetryConfig(overrides: Partial<Config> = {}): Partial<Config> {
     otelMetricsEndpoint: `${base}/otlp/v1/metrics`,
     otelHeaders: { "x-otlp-token": "otlp-header-value" },
     otelCaptureContent: false,
+    langfuseEnabled: true,
     langfusePublicKey: "pk-lf-test",
     langfuseSecretKey: "sk-lf-test-secret-value",
     langfuseProjectId: undefined,
@@ -319,6 +320,20 @@ describe("telemetry", () => {
     expect(lfRequest?.headers["langfuse-project-id"]).toBe("proj-1");
     expect(lfRequest?.headers["x-langfuse-ingestion-version"]).toBeUndefined();
     expect(received.some((item) => item.path.startsWith("/otlp"))).toBe(false);
+  });
+
+  it("keeps OTLP active when Langfuse is switched off with saved keys", async () => {
+    const current = await runEvent(telemetryConfig({ langfuseEnabled: false }));
+    expect(telemetryStatus(current.config).langfuse.host).toBeNull();
+    expect(received.map((item) => item.path)).toContain("/otlp/v1/traces");
+    expect(received.every((item) => item.path.startsWith("/otlp/"))).toBe(true);
+  });
+
+  it("ignores incomplete Langfuse settings when explicitly disabled", () => {
+    const config = loadConfig(telemetryConfig({
+      langfuseEnabled: false, langfuseBaseUrl: "invalid", langfuseSecretKey: undefined,
+    }));
+    expect(telemetryStatus(config).langfuse.host).toBeNull();
   });
 
   it("exports nothing when telemetry is disabled", async () => {

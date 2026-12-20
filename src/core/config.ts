@@ -303,6 +303,7 @@ export interface TelemetryConfig {
   otelTracesSampler: string;
   otelTracesSamplerArg: number | undefined;
   otelMetricExportIntervalMs: number;
+  langfuseEnabled: boolean;
   langfusePublicKey: string | undefined;
   langfuseSecretKey: string | undefined;
   /** With a project id, Langfuse gets Bearer auth with the secret key; without one, Basic public:secret. */
@@ -534,6 +535,7 @@ function otlpSignalUrl(signal: "TRACES" | "METRICS"): string | undefined {
 }
 
 function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
+  const langfuseEnabled = overrides.langfuseEnabled ?? envBool("LANGFUSE_ENABLED", true);
   const samplerArg = envString("OTEL_TRACES_SAMPLER_ARG");
   return {
     otelSdkDisabled: overrides.otelSdkDisabled ?? envBool("OTEL_SDK_DISABLED", false),
@@ -547,8 +549,12 @@ function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
     otelTracesSamplerArg: "otelTracesSamplerArg" in overrides ? overrides.otelTracesSamplerArg
       : samplerArg !== undefined && samplerArg.trim() !== "" ? Number(samplerArg) : undefined,
     otelMetricExportIntervalMs: overrides.otelMetricExportIntervalMs ?? envInt("OTEL_METRIC_EXPORT_INTERVAL", 60_000),
-    langfusePublicKey: "langfusePublicKey" in overrides ? overrides.langfusePublicKey : envSecret("LANGFUSE_PUBLIC_KEY"),
-    langfuseSecretKey: "langfuseSecretKey" in overrides ? overrides.langfuseSecretKey : envSecret("LANGFUSE_SECRET_KEY"),
+    // Keep inline keys available for redaction even when key file loading is disabled.
+    langfuseEnabled,
+    langfusePublicKey: "langfusePublicKey" in overrides ? overrides.langfusePublicKey
+      : langfuseEnabled ? envSecret("LANGFUSE_PUBLIC_KEY") : envString("LANGFUSE_PUBLIC_KEY"),
+    langfuseSecretKey: "langfuseSecretKey" in overrides ? overrides.langfuseSecretKey
+      : langfuseEnabled ? envSecret("LANGFUSE_SECRET_KEY") : envString("LANGFUSE_SECRET_KEY"),
     langfuseProjectId: "langfuseProjectId" in overrides ? overrides.langfuseProjectId
       : envString("LANGFUSE_PROJECT_ID")?.trim() || undefined,
     langfuseBaseUrl: overrides.langfuseBaseUrl ??
@@ -585,16 +591,18 @@ function assertHttpUrl(name: string, value: string | undefined): void {
 function assertTelemetry(config: Config): void {
   assertHttpUrl("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", config.otelTracesEndpoint);
   assertHttpUrl("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", config.otelMetricsEndpoint);
-  assertHttpUrl("LANGFUSE_BASE_URL", config.langfuseBaseUrl);
   assertHttpUrl("TRACE_URL_TEMPLATE", config.traceUrlTemplate);
   if (config.traceUrlTemplate && !config.traceUrlTemplate.includes("{traceId}")) {
     throw new Error("TRACE_URL_TEMPLATE must contain {traceId}");
   }
-  if ((config.langfusePublicKey || config.langfuseProjectId) && !config.langfuseSecretKey) {
-    throw new Error("LANGFUSE_SECRET_KEY is required when LANGFUSE_PUBLIC_KEY or LANGFUSE_PROJECT_ID is set");
-  }
-  if (config.langfuseSecretKey && !config.langfusePublicKey && !config.langfuseProjectId) {
-    throw new Error("Set LANGFUSE_PUBLIC_KEY (or LANGFUSE_PROJECT_ID) with LANGFUSE_SECRET_KEY");
+  if (config.langfuseEnabled) {
+    assertHttpUrl("LANGFUSE_BASE_URL", config.langfuseBaseUrl);
+    if ((config.langfusePublicKey || config.langfuseProjectId) && !config.langfuseSecretKey) {
+      throw new Error("LANGFUSE_SECRET_KEY is required when LANGFUSE_PUBLIC_KEY or LANGFUSE_PROJECT_ID is set");
+    }
+    if (config.langfuseSecretKey && !config.langfusePublicKey && !config.langfuseProjectId) {
+      throw new Error("Set LANGFUSE_PUBLIC_KEY (or LANGFUSE_PROJECT_ID) with LANGFUSE_SECRET_KEY");
+    }
   }
   if (!Number.isSafeInteger(config.telemetryMaxContentChars) || config.telemetryMaxContentChars < 100 ||
       config.telemetryMaxContentChars > 1_000_000) {

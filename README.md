@@ -28,6 +28,8 @@ Read [the script](scripts/setup.sh) before you pipe it into a shell. It generate
 ./scripts/setup.sh --with-langfuse        # self-hosted Langfuse for LLM traces
 ```
 
+Langfuse is optional. Leave its keys unset to skip it. To disable an existing installation, run `./scripts/setup.sh --without-langfuse`. This keeps the keys for reuse and sets `LANGFUSE_ENABLED=false` without affecting Grafana. Run `./scripts/setup.sh --with-langfuse` to re-enable the local stack.
+
 `--with-observability` adds the Compose `observability` profile: every run, model call and tool call becomes an OpenTelemetry trace, with metrics for runs, tokens, cost and queues on a provisioned dashboard at <http://localhost:3000>. `--with-langfuse` adds a self-hosted Langfuse at <http://localhost:3100> with a project, API keys and a login created for you. Both can run together, and the control UI links each run to its trace. To send to a backend you already run (Grafana Cloud, Honeycomb, Langfuse Cloud), set `OTEL_EXPORTER_OTLP_ENDPOINT` or the `LANGFUSE_*` keys instead; see [Observability](docs/observability.md).
 
 ## Features

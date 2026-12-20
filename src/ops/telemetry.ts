@@ -231,7 +231,7 @@ export function traceDestinations(config: TelemetryConfig): OtlpDestination[] {
  * depends on whether LANGFUSE_PROJECT_ID is set.
  */
 export function langfuseDestination(config: TelemetryConfig): OtlpDestination | undefined {
-  if (config.otelSdkDisabled || !config.langfuseSecretKey) return undefined;
+  if (config.otelSdkDisabled || !config.langfuseEnabled || !config.langfuseSecretKey) return undefined;
   if (!config.langfusePublicKey && !config.langfuseProjectId) return undefined;
   const headers: Record<string, string> = config.langfuseProjectId
     ? { authorization: `Bearer ${config.langfuseSecretKey}`, "langfuse-project-id": config.langfuseProjectId }
