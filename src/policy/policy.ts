@@ -100,6 +100,13 @@ export const DEFAULT_POLICY: Policy = {
     run_with_secret: "allow",
     list_secrets: "allow",
     wallet_balance: "allow",
+    // Goals, the dreaming buffer and offers. offer_help enforces its own budget in code.
+    set_goal: "allow",
+    list_goals: "allow",
+    offer_help: "allow",
+    resolve_offer: "allow",
+    buffer_note: "allow",
+    drop_buffer_notes: "allow",
     search_sessions: "allow",
     read_skill: "allow",
     propose_skill: "allow",
@@ -138,7 +145,9 @@ export const DEFAULT_POLICY: Policy = {
     "*": "ask",
   },
   escalateWhenTainted: [
-    "write_file", "edit_file", "run_command", "web_fetch", "spawn_task", "proxied_request",
+    // set_goal: the heartbeat reads goals as a trusted routine, so a goal written
+    // from an untrusted session needs approval or it becomes a way to persist an injection.
+    "write_file", "edit_file", "run_command", "web_fetch", "spawn_task", "proxied_request", "set_goal",
     "browser_navigate", "browser_click", "browser_type", "browser_press",
     "Edit", "Write", "Bash", "WebFetch", "WebSearch", "mcp__*", "mcp__runtime__browser_*",
   ],

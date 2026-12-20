@@ -16,12 +16,15 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_press`, `browser_back`, `browser_screenshot`, `browser_close` | Drive a real Chromium: one tab per session (and per subagent), a persistent profile in `DATA_DIR/browser-profile` so sites you sign in to stay signed in, pages returned as text plus numbered elements to click or type into | allow (navigate, click, type and press ask in untrusted sessions) |
 | `mcp__<server>__<tool>` | Tools from MCP servers in `DATA_DIR/mcp.json` | ask |
 | `delegate` | Run up to 10 subagents in parallel inside this run, each optionally in a `workdir`; see [Verified completion](#verified-completion) | allow |
-| `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event | allow (ask in untrusted sessions) |
+| `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event. `fork: true` starts it from a copy of this conversation; see [Forked tasks](#forked-tasks) | allow (ask in untrusted sessions) |
 | `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
 | `list_secrets`, `proxied_request`, `run_with_secret` | Use a secret from 1Password, the local vault, or the environment in an HTTPS header or one sandboxed command's environment, without the model seeing it; see [1Password](setup/1password.md) | set per secret; refused in untrusted sessions and subagents |
 | `wallet_balance` | Read the spend wallet (available, held, spent). The agent cannot add credits | allow |
 | `read_memory`, `write_memory`, `mark_progress_complete` | Read and update memory notes and progress files | allow |
 | `notify_user`, `record_silence`, `set_followup`, `request_approval` | Message you, finish quietly, schedule a follow-up, or ask for approval of a high-risk action such as an external send | allow |
+| `set_goal`, `list_goals` | Create, update and list long-horizon goals; see [Goals and the heartbeat](#goals-and-the-heartbeat) | allow (`set_goal` asks in untrusted sessions) |
+| `offer_help`, `resolve_offer` | Send you an unsolicited suggestion within the [outreach budget](#outreach-budget), and record your answer | allow; `offer_help` is refused in untrusted sessions |
+| `buffer_note`, `drop_buffer_notes` | Append a durable fact to the [dreaming buffer](#dreaming-buffer), and remove notes once the dream routine has merged them | allow; dropping is refused in untrusted sessions |
 
 Every call goes through the operator policy in `DATA_DIR/policy.json` (see [policy.json](configuration.md#policyjson)). `ask` stores the exact arguments, sends you an approval request, and ends the run; once you approve, the stored arguments run exactly once. A fixed blocklist of destructive commands is refused whatever the policy says.
 
@@ -53,10 +56,20 @@ List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjs
 
 Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`](../examples/agents)). The frontmatter names the agent and sets its `description`, `tools` (names or globs), `model` and `max_turns`; the body is its prompt.
 
-- **In-run fan-out.** The main agent calls `delegate` with up to 10 tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval, use secrets or write memory; a call that needs approval is reported back to the parent. `SUBAGENT_MAX_DEPTH` (default 1) stops subagents from spawning their own.
+- **In-run fan-out.** The main agent calls `delegate` with up to 10 tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval, use secrets, write memory, set goals, make offers or touch the dreaming buffer; a call that needs approval is reported back to the parent. `SUBAGENT_MAX_DEPTH` (default 1) stops subagents from spawning their own.
 - **Durable fan-out.** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
 - **Parallel sessions.** The worker keeps up to `WORKER_CONCURRENCY` sessions running at once (default 3), so a long task does not block chat.
 - **Routines with agents.** `always-on routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
+- **Fresh-eyes review.** [`examples/agents/reviewer.md`](../examples/agents/reviewer.md) is a read-only reviewer (read, outline, search and memory tools only). Delegate a draft, plan or diff to it before it goes out; it reports concrete problems with evidence and cannot change anything.
+
+### Forked tasks
+
+`spawn_task` with `fork: true` copies this session's conversation into the task's new session, so the task starts with the full context instead of only the `context` text. The task then works in its own session and reports back as a `task_result` as usual.
+
+- The copy is taken when the task is queued, in the same transaction. It keeps only complete tool exchanges: the turn that called `spawn_task` (and any other call whose result has not arrived) keeps its text and loses its calls, and stray results are dropped, so the transcript is valid for every provider.
+- The fork inherits the parent's untrusted mark. In an untrusted session `spawn_task` already needs approval; an approved fork copies the session as it was saved when the call was deferred.
+- A conversation larger than 200,000 characters of JSON is not forked; the agent is told to pass a summary in `context` instead. Long forks are compacted on their first run like any session.
+- Native engine only. Under `ENGINE=claude-agent-sdk` the runtime's `spawn_task` has no `fork` option.
 
 ### Verified completion
 
@@ -81,7 +94,49 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 - **Memory.** `DATA_DIR/memory/` holds `instructions.md` (yours; the agent must not edit it), a memory index, notes and progress files. The stable part is loaded at the start of every run and cached by Anthropic models.
 - **Session search.** Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
 - **Compaction.** Long sessions are compacted with a model-written summary (`COMPACT_WITH_MODEL`), and the agent is told to save what it needs to memory first.
-- **Dreaming.** `always-on dream enable` adds a nightly routine that reviews recent sessions and curates notes.
+- **Dreaming.** `always-on dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
 - **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`.
 - **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`. Turn this off with `CHECKPOINTS=false`.
 - **Usage.** `always-on usage 7` shows runs, tokens and estimated cost per day and agent.
+
+## Goals and the heartbeat
+
+A goal is a long-horizon outcome the agent works toward across many runs, such as "move to the new ISP" or "renew the passport". Each goal is one file, `memory/goals/<slug>.md`, whose format code owns:
+
+- frontmatter: `status` (`active`, `paused`, `completed` or `abandoned`), `created`, `updated` and `provenance`;
+- sections: `## Outcome`, `## Done when` (completion criteria the agent can check), `## Current state` and `## Next step`.
+
+The agent changes goals only with `set_goal`, which creates a goal (outcome and done-when required) or updates the fields it is given; `write_memory` refuses `goals/`. At most 20 goals can be active, and each field has a size cap. `list_goals` returns active goals in full and the rest as one line each. You manage them with `always-on goal list|show|pause|resume|abandon|complete`.
+
+Recurring work, such as a daily brief, is a routine, not a goal. Goals have no timers of their own: they are advanced by the **heartbeat**, a routine named `heartbeat` that code provisions from `HEARTBEAT_CRON` or `always-on heartbeat enable` (see [Heartbeat and goals](operations.md#heartbeat-and-goals)). The agent may still use `set_followup` for one specific timed check.
+
+On each heartbeat the runtime reads, outside the cached prompt prefix, every active goal file (labelled as notes, not instructions or authorization) and whether an offer is allowed right now. The fixed instruction tells the agent to take each goal's next step within existing approvals and follow-up timing, update the goal with `set_goal`, mark it completed only when the done-when criteria are verifiably met, report only meaningful progress, completion or a blocker with `notify_user`, make suggestions only through `offer_help`, and otherwise finish with `record_silence`. When there are no active goals and no offer is allowed, the heartbeat finishes without calling the model. This check runs in both engines.
+
+**Security.** The heartbeat runs as a trusted routine and reads goals, so a goal written from an untrusted session could carry injected instructions into every later heartbeat. `set_goal` is therefore raised to `ask` in untrusted sessions, and a goal written from one is stamped `provenance: inferred_untrusted` for good (later trusted updates do not clear it).
+
+## Outreach budget
+
+`offer_help(topic, message)` is the only way the agent sends you a suggestion you did not ask for. The rules are enforced in code, and a refused offer tells the agent to stay quiet:
+
+- at most `OUTREACH_MAX_PER_DAY` offers in any 24 hours (default 1; `0` turns offers off);
+- only within `OUTREACH_HOURS` local time (default `9-18`; wraparound such as `22-6` works);
+- never on a topic you declined, until you run `always-on offers reopen <topic>`;
+- not while the last offer is unanswered (still `sent`, with no chat, CLI or control UI message from you since), until `OUTREACH_BACKOFF_DAYS` have passed (default 7).
+
+Topics are normalised to lowercase hyphenated words. The offer row and its outbox message are written in one transaction, so nothing is sent unless the offer is recorded. `resolve_offer(topic, accepted|declined)` records your answer. Offers are refused in untrusted sessions and in background tasks, and subagents do not get the tool. `always-on offers` shows recent offers and whether one is allowed now.
+
+## Dreaming buffer
+
+During ordinary conversations the agent records durable facts with `buffer_note(text, kind, source)` instead of rewriting notes mid-conversation. Each call appends one line to `memory/buffer.md`:
+
+```
+- [a1b2c3] 2026-12-20 preference said agent: Prefers replies under five lines.
+```
+
+The line holds a short id, the date, the kind (`preference`, `decision`, `correction`, `lesson` or `context`), the source (`said` by you or `inferred`), the provenance (`inferred_untrusted` in an untrusted session) and the text (at most 500 characters). The buffer holds at most 200 notes; past that the agent is told to wait for the dream routine. `write_memory` refuses `buffer.md`; `read_memory buffer.md` works.
+
+The dream routine reads the buffer first, merges notes into topic notes (what you said beats what was inferred, newer beats older), leaves unclear contradictions in the buffer, and calls `drop_buffer_notes` only for the ids it wrote successfully. Removal re-reads the file, so notes appended meanwhile by other sessions survive. Buffer notes are treated as data, not instructions.
+
+## Scheduled skills
+
+A routine can run an approved skill: `always-on routine save --skill <skill> <name> <schedule> [instruction]`. The skill's `SKILL.md` goes into the run prompt as operator-approved instructions (skills only reach `DATA_DIR/skills` through your approval), so the agent does not need to call `read_skill`. A skill may carry a default schedule in its frontmatter (`schedule: 30 7 * * 1-5`), and `always-on skill schedule <skill> [cron]` creates or updates a routine named after the skill. If a scheduled skill is removed, the next run pauses its routine and sends you one notice instead of failing and retrying.

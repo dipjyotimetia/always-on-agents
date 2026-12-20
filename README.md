@@ -14,7 +14,8 @@ Showcase site: <https://dipjyotimetia.github.io/always-on-agents/>
 - **Host access with a sandbox.** File tools limited to a workspace and read roots, and commands in bubblewrap or [disposable Docker containers](docs/setup/docker-commands.md) with networking off by default. Workspace checkpoints you can diff and roll back.
 - **Untrusted content is tracked.** Sessions that read webhooks, email, web pages or MCP output are marked untrusted, and their risky actions need approval.
 - **Several models.** Anthropic, OpenAI or Gemini through their official SDKs, with fallback, or the Claude Agent SDK as an alternative engine. A deterministic mock model for tests.
-- **Routines and follow-ups.** Interval and cron routines, each with its own session and history, and agent-scheduled follow-ups.
+- **Routines and follow-ups.** Interval and cron routines, each with its own session and history, routines that run an approved skill, and agent-scheduled follow-ups.
+- **Goals, heartbeat and an outreach budget.** Long-horizon goals the agent advances on a code-provisioned heartbeat, and unsolicited suggestions limited in code by a daily cap, quiet hours, declined topics and a backoff. See [Persistent-agent patterns](docs/architecture.md#persistent-agent-patterns).
 - **Custom agents and skills.** Markdown agent definitions for parallel subagents and durable background tasks, operator-approved skills, session search and nightly memory curation.
 - **Control UI.** A self-contained page with live runs, conversations, approvals, schedules, memory, usage, policy, secrets and logs, reachable over Tailscale with your tailnet identity.
 - **Chat and email.** A Discord adapter with approval buttons, and an AgentMail inbox where every outbound email is approved.

@@ -20,6 +20,8 @@ import { isSessionTainted } from "../core/db.js";
 import { errorMessage } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
 import { parseJson, recordOrEmpty } from "../util/json.js";
+import { APPROVABLE_RUNTIME_TOOLS, executeTool } from "../agent/tool-registry.js";
+import { completeExchanges, parseTranscript } from "../agent/transcript.js";
 
 /** Stored tool arguments; the fields proxied_request reads are named. */
 type ProxiedRequestArgs = Record<string, unknown> & {
@@ -128,6 +130,30 @@ export async function executeApprovedCall(opts: {
         break;
       }
       default: {
+        if (APPROVABLE_RUNTIME_TOOLS.has(row.tool_name)) {
+          if (!opts.config) throw new Error("runtime config unavailable for approved tool");
+          const config = opts.config;
+          // The same handler as an allowed call, so an untrusted session still stamps
+          // inferred_untrusted provenance and a fork inherits the taint. The call and
+          // its executed mark commit together, so a crash cannot run it twice.
+          result = opts.guard(() => {
+            const stored = opts.db.query<{ transcript_json: string }, [string, string]>(
+              "SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?",
+            ).get(row.session_key, row.inbox_id);
+            const output = executeTool({
+              db: opts.db, config, inboxId: row.inbox_id, sessionKey: row.session_key, credentials: opts.credentials,
+              taint: { value: isSessionTainted(opts.db, row.inbox_id, row.session_key) },
+              eventIds: [],
+              // A fork approved later copies the session as it was saved when the call was deferred.
+              forkSnapshot: () => completeExchanges(parseTranscript(stored?.transcript_json ?? "[]")),
+            }, { id: `approved-${row.id}`, name: row.tool_name, arguments: args });
+            if (!output.ok) throw new Error(output.content);
+            const value = { tool: row.tool_name, output: output.content };
+            markDeferredExecuted(opts.db, row.id, value);
+            return value;
+          });
+          return { ok: true, result };
+        }
         const isMcp = row.tool_name.startsWith("mcp__");
         const isBrowser = BROWSER_TOOLS.has(row.tool_name);
         if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp && !isBrowser) throw new Error("unsupported approved action");

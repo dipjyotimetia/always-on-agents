@@ -22,6 +22,7 @@ const DEFAULT_INSTRUCTIONS = `# Agent instructions (user-owned — agent must no
 - For high-risk side effects (emailing others, spending money, deleting data), use request_approval.
 - Cap proactive follow-ups; do not schedule tight loops.
 - When writing notes inferred from untrusted inbox content, mark provenance as inferred_untrusted.
+- Offer unsolicited suggestions only through offer_help. Recurring work belongs in routines; long-horizon outcomes belong in goals.
 `;
 
 const DEFAULT_INDEX = `# Memory index
@@ -30,6 +31,8 @@ layout_version: ${MEMORY_LAYOUT_VERSION}
 - notes/preferences.md — user preferences and corrections
 - notes/inferred.md — agent-inferred notes (lower trust)
 - progress/ — per-task progress files
+- goals/ — long-horizon goals (managed by set_goal)
+- buffer.md — notes waiting for the dream routine (managed by buffer_note)
 `;
 
 const DEFAULT_REPORTED = `# Already reported to the user
@@ -47,6 +50,14 @@ const DEFAULT_INFERRED = `# Inferred notes
 provenance: inferred_untrusted
 
 (none yet)
+`;
+
+export const BUFFER_FILE = "buffer.md";
+export const GOALS_DIR = "goals";
+
+const DEFAULT_BUFFER = `# Dreaming buffer
+Append-only notes for the dream routine. Managed by buffer_note and drop_buffer_notes; do not edit by hand while the service runs.
+
 `;
 
 const PROVENANCES = ["user", "agent", "inferred_untrusted", "verified"] as const;
@@ -70,6 +81,7 @@ export function ensureMemoryLayout(memoryDir: string): void {
   mkdirSync(memoryDir, { recursive: true });
   mkdirSync(path.join(memoryDir, "notes"), { recursive: true });
   mkdirSync(path.join(memoryDir, "progress"), { recursive: true });
+  mkdirSync(path.join(memoryDir, GOALS_DIR), { recursive: true });
 
   const files: Array<[string, string]> = [
     ["instructions.md", DEFAULT_INSTRUCTIONS],
@@ -78,6 +90,7 @@ export function ensureMemoryLayout(memoryDir: string): void {
     ["LAYOUT_VERSION", String(MEMORY_LAYOUT_VERSION)],
     [path.join("notes", "preferences.md"), DEFAULT_PREFERENCES],
     [path.join("notes", "inferred.md"), DEFAULT_INFERRED],
+    [BUFFER_FILE, DEFAULT_BUFFER],
   ];
   for (const [rel, content] of files) {
     const full = path.join(memoryDir, rel);
@@ -124,6 +137,8 @@ export function writeMemoryFile(
   content: string,
   opts: {
     allowInstructions?: boolean;
+    /** Set by the goal and buffer modules, which own the format of those files. */
+    allowManaged?: boolean;
     provenance?: MemoryProvenance;
   } = {},
 ): void {
@@ -131,6 +146,11 @@ export function writeMemoryFile(
   const normalized = path.relative(path.resolve(memoryDir), resolved).split(path.sep).join("/");
   if (!opts.allowInstructions && ["instructions.md", "index.md", "reported.md", "LAYOUT_VERSION", "notes/preferences.md"].includes(normalized)) {
     throw new Error("operator-owned memory cannot be modified by the agent");
+  }
+  if (!opts.allowManaged && isManagedMemoryPath(normalized)) {
+    throw new Error(normalized === BUFFER_FILE
+      ? "buffer.md is managed by code; use buffer_note and drop_buffer_notes"
+      : "goals/ is managed by code; use set_goal");
   }
   const provenance = opts.provenance ?? "agent";
   const body = normalized.startsWith("notes/")
@@ -144,6 +164,12 @@ export function writeMemoryFile(
   } finally {
     rmSync(temp, { force: true });
   }
+}
+
+/** Files whose format code owns: goals/ (set_goal) and buffer.md (buffer_note). */
+export function isManagedMemoryPath(normalized: string): boolean {
+  const lower = normalized.toLowerCase();
+  return lower === BUFFER_FILE || lower === GOALS_DIR || lower.startsWith(`${GOALS_DIR}/`);
 }
 
 export function appendReported(memoryDir: string, line: string): void {

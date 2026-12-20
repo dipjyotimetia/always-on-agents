@@ -129,6 +129,18 @@ Timeouts and intervals must be positive 32-bit integers.
 | `BROWSER_TRUSTED_HOSTS` | empty | Host globs (such as `*.mycompany.com`) whose page content does not mark the session untrusted. |
 | `PLAYWRIGHT_BROWSERS_PATH` | Playwright default | Read by Playwright: where its Chromium download lives. |
 
+### Heartbeat, dreaming and outreach
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HEARTBEAT_CRON` | unset | Cron for the `heartbeat` routine that advances active goals, such as `0 * * * *`. On start the runtime creates the routine, or gives it the new cron (and resumes it) when the value changed. With the same cron an existing routine is left alone, so a pause from `always-on heartbeat disable` survives restarts. Unset leaves an existing routine as it is. |
+| `DREAM_CRON` | unset | Cron for the `dream` routine, provisioned the same way. When the cron changes, the routine's instruction is reset to the built-in one. |
+| `OUTREACH_MAX_PER_DAY` | `1` | Offers (`offer_help`) allowed in any 24 hours, 0 to 24. `0` turns offers off. |
+| `OUTREACH_HOURS` | `9-18` | Local hours when an offer may be sent, start inclusive and end exclusive, in the process time zone (`TZ`). Wraps past midnight, such as `22-6`. `0-24` allows any hour. An invalid value stops startup. |
+| `OUTREACH_BACKOFF_DAYS` | `7` | After an offer you have not answered, days to wait before the next one. Any message from you (chat, CLI or the control UI) after the offer counts as an answer. |
+
+Both crons are checked at startup; an invalid expression stops it.
+
 ### Delivery and identity
 
 | Variable | Default | Meaning |
@@ -189,7 +201,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | Path under `DATA_DIR` | Contents |
 | --- | --- |
 | `runtime.db` | Events, timers, routines, sessions, approvals, outbox, run history, secret audit log and the session search index. |
-| `memory/` | `instructions.md` (operator-owned), the memory index, notes and progress files. |
+| `memory/` | `instructions.md` (operator-owned), the memory index, notes, progress files, goals in `goals/<slug>.md` and the dreaming buffer `buffer.md`. The agent changes goals and the buffer only through their tools, never `write_memory`. |
 | `transcripts/` | Per-run transcript snapshots. |
 | `STOP` | Present while the agent is paused. Its presence stops new runs and signals active calls to stop. |
 | `policy.json` | Operator tool policy (optional; defaults are built in). |
@@ -222,7 +234,7 @@ Every tool call is checked against the operator policy before it runs. Without a
 
 - **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks) and `host` (a glob tested against the URL's hostname), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
 - **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`.
-- **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `spawn_task`, `proxied_request`, browser navigate, click, type and press, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools).
+- **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `spawn_task`, `proxied_request`, `set_goal`, browser navigate, click, type and press, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools). If your file sets this list, add `set_goal` to it: the heartbeat reads goals as a trusted routine, so a goal written from an untrusted session should need your approval.
 
 In globs, `*` matches anything except `/`, `**` matches anything, and `?` matches one character.
 
@@ -280,6 +292,8 @@ The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `
 ## skills/
 
 A skill is a folder holding a `SKILL.md` with `name` and `description` frontmatter and instructions in the body. See [`examples/skills/daily-brief`](../examples/skills/daily-brief/SKILL.md). Folder names are lowercase letters, digits and hyphens.
+
+An optional `schedule:` field holds a five-field cron expression (for example `schedule: 30 7 * * 1-5`). `always-on skill schedule <name>` uses it as the default schedule; see [Scheduled skills](tools-and-agents.md#scheduled-skills).
 
 Approved skills live in `DATA_DIR/skills/`; their names and descriptions are listed in the agent's system prompt and it loads one with `read_skill`. The agent can only propose skills, into `DATA_DIR/skills-pending/`. Review them with `always-on skill pending`, then `always-on skill approve <name>` or `always-on skill reject <name>`, or from the control UI.
 

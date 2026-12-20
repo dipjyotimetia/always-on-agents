@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Config } from "../core/config.js";
-import type { Db } from "../core/db.js";
+import { withTransaction, type Db } from "../core/db.js";
 import {
   readMemoryFile,
   writeMemoryFile,
@@ -15,10 +15,15 @@ import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
 import { proposeSkill, readSkill } from "../memory/skills.js";
 import { searchTranscripts } from "../memory/search.js";
-import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
+import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
+import { goalLine, GOAL_LIMITS, GOAL_STATUSES, isGoalStatus, listGoals, MAX_ACTIVE_GOALS, readGoalText, saveGoal } from "../memory/goals.js";
+import {
+  appendBufferNote, BUFFER_KINDS, BUFFER_SOURCES, dropBufferNotes, isBufferKind, isBufferSource, MAX_BUFFER_TEXT,
+} from "../memory/buffer.js";
+import { MAX_OFFER_MESSAGE, normalizeTopic, outreachState, recordOffer, resolveOffer } from "../outbox/offers.js";
 import { errorMessage } from "../util/errors.js";
 import { inboxAccount, walletView } from "../wallet/ledger.js";
-import { asRecord, parseJson, stringField } from "../util/json.js";
+import { asRecord, isStringArray, parseJson, stringField } from "../util/json.js";
 import { parseExternalArgs } from "../outbox/external.js";
 
 export interface ToolContext {
@@ -33,6 +38,21 @@ export interface ToolContext {
   taint?: { value: boolean };
   /** Ids of the events this run handles; keeps spawn_task ids stable across retries. */
   eventIds?: number[];
+  /**
+   * The run's conversation so far, with only complete tool exchanges, for
+   * spawn_task with fork. Set by the native engine only.
+   */
+  forkSnapshot?: () => AgentMessage[];
+}
+
+/** Runtime tools whose deferred calls can run after approval (they can be raised to ask in untrusted sessions). */
+export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set(["set_goal", "spawn_task"]);
+
+/** Largest parent transcript, in JSON characters, that spawn_task copies into a fork. */
+export const MAX_FORK_CHARS = 200_000;
+
+function provenanceOf(ctx: ToolContext): MemoryProvenance {
+  return ctx.taint?.value ? "inferred_untrusted" : "agent";
 }
 
 const idempotencyKey = {
@@ -167,6 +187,129 @@ const CATALOG: readonly CatalogEntry[] = [
       if (risk !== "allow") return fail(call.id, "memory write requires trusted authority");
       writeMemoryFile(ctx.config.memoryDir, rel, content, { provenance });
       return ok(call.id, `wrote ${rel} (provenance=${provenance})`);
+    },
+  ),
+  defineTool(
+    "set_goal",
+    `Create or update a long-horizon goal (memory/goals/<slug>.md). The heartbeat routine advances active goals on its own schedule; do not add timers for them (set_followup is fine for one specific timed check). Recurring work such as a daily brief is a routine, not a goal. Creating needs outcome and done_when; an update changes only the fields you pass. At most ${MAX_ACTIVE_GOALS} goals can be active. Mark a goal completed only when its done-when criteria are verifiably met.`,
+    {
+      slug: { type: "string", description: "Goal id: lowercase letters, digits and hyphens, such as move-to-new-isp." },
+      outcome: { type: "string", description: `What the operator wants to be true at the end (max ${GOAL_LIMITS.outcome} chars).` },
+      done_when: { type: "string", description: `Checkable completion criteria (max ${GOAL_LIMITS.doneWhen} chars).` },
+      state: { type: "string", description: `Where things stand now, with evidence (max ${GOAL_LIMITS.state} chars).` },
+      next_step: { type: "string", description: `The next concrete action (max ${GOAL_LIMITS.nextStep} chars).` },
+      status: { type: "string", enum: [...GOAL_STATUSES], description: "Defaults to active for a new goal." },
+    },
+    ["slug"],
+    (ctx, call) => {
+      const args = call.arguments;
+      const { status } = args;
+      if (status !== undefined && !isGoalStatus(status)) {
+        return fail(call.id, `status must be one of ${GOAL_STATUSES.join(", ")}`);
+      }
+      const { goal, created } = saveGoal(ctx.config.memoryDir, {
+        slug: argText(args, "slug").trim(),
+        outcome: stringField(args, "outcome"),
+        doneWhen: stringField(args, "done_when"),
+        state: stringField(args, "state"),
+        nextStep: stringField(args, "next_step"),
+        status,
+      }, { provenance: provenanceOf(ctx) });
+      return ok(call.id, `${created ? "created" : "updated"} goal ${goal.slug} [${goal.status}] (provenance=${goal.provenance})`);
+    },
+  ),
+  defineTool(
+    "list_goals",
+    "List goals. Active goals are returned in full; others as one line each.",
+    { status: { type: "string", enum: [...GOAL_STATUSES], description: "Only goals with this status." } },
+    undefined,
+    (ctx, call) => {
+      const { status } = call.arguments;
+      if (status !== undefined && !isGoalStatus(status)) {
+        return fail(call.id, `status must be one of ${GOAL_STATUSES.join(", ")}`);
+      }
+      const goals = listGoals(ctx.config.memoryDir, status);
+      if (goals.length === 0) return ok(call.id, "no goals");
+      const active = goals.filter((goal) => goal.status === "active")
+        .map((goal) => readGoalText(ctx.config.memoryDir, goal.slug).trim());
+      const others = goals.filter((goal) => goal.status !== "active").map(goalLine);
+      return ok(call.id, [...active, ...(others.length ? [others.join("\n")] : [])].join("\n\n---\n\n"));
+    },
+  ),
+  defineTool(
+    "offer_help",
+    "The only way to send the operator an unsolicited suggestion. The runtime enforces an outreach budget (a daily cap, local hours, no repeat of a declined topic, a backoff after an unanswered offer). When it refuses, stay quiet: do not send the suggestion another way.",
+    {
+      topic: { type: "string", description: "Short topic label, such as tidy-downloads. Declined topics stay blocked." },
+      message: { type: "string", description: `The suggestion, brief and specific (max ${MAX_OFFER_MESSAGE} chars).` },
+    },
+    ["topic", "message"],
+    (ctx, call) => {
+      if (ctx.taint?.value) {
+        return fail(call.id, "offer_help is off in sessions that read untrusted content. Do not send the suggestion another way; finish with record_silence.");
+      }
+      const topic = normalizeTopic(argText(call.arguments, "topic"));
+      const message = argText(call.arguments, "message").trim();
+      if (!message) return fail(call.id, "message is required");
+      if (message.length > MAX_OFFER_MESSAGE) return fail(call.id, `message is longer than ${MAX_OFFER_MESSAGE} characters`);
+      return withTransaction(ctx.db, () => {
+        const state = outreachState(ctx.db, ctx.config, new Date(), { inboxId: ctx.inboxId, topic });
+        if (!state.allowed) {
+          return fail(call.id, `offer not sent: ${state.reason ?? "not allowed"}. Stay quiet about it: do not use notify_user for this suggestion; finish with record_silence.`);
+        }
+        const { offer } = recordOffer(ctx.db, { inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, topic, message });
+        return ok(call.id, `offer ${offer.id} sent about ${topic}`);
+      });
+    },
+  ),
+  defineTool(
+    "resolve_offer",
+    "Record the operator's answer to an offer. A declined topic is never offered again unless the operator reopens it.",
+    {
+      topic: { type: "string", description: "The offer's topic." },
+      outcome: { type: "string", enum: ["accepted", "declined"], description: "The operator's answer." },
+    },
+    ["topic", "outcome"],
+    (ctx, call) => {
+      const { outcome } = call.arguments;
+      if (outcome !== "accepted" && outcome !== "declined") return fail(call.id, "outcome must be accepted or declined");
+      if (outcome === "accepted" && ctx.taint?.value) {
+        return fail(call.id, "an acceptance cannot be recorded in a session that read untrusted content");
+      }
+      const offer = resolveOffer(ctx.db, { inboxId: ctx.inboxId, topic: normalizeTopic(argText(call.arguments, "topic")), outcome });
+      return ok(call.id, `offer ${offer.id} about ${offer.topic} marked ${outcome}`);
+    },
+  ),
+  defineTool(
+    "buffer_note",
+    "Append one durable fact to the dreaming buffer (memory/buffer.md) as it comes up: a preference, decision, correction, lesson or piece of context. The dream routine later merges it into topic notes. Prefer this to rewriting notes mid-conversation.",
+    {
+      text: { type: "string", description: `One fact, plainly stated (max ${MAX_BUFFER_TEXT} chars).` },
+      kind: { type: "string", enum: [...BUFFER_KINDS], description: "What sort of fact it is." },
+      source: { type: "string", enum: [...BUFFER_SOURCES], description: "said: the operator said it; inferred: you concluded it." },
+    },
+    ["text", "kind", "source"],
+    (ctx, call) => {
+      const { kind, source } = call.arguments;
+      if (!isBufferKind(kind)) return fail(call.id, `kind must be one of ${BUFFER_KINDS.join(", ")}`);
+      if (!isBufferSource(source)) return fail(call.id, "source must be said or inferred");
+      const id = appendBufferNote(ctx.config.memoryDir, {
+        text: argText(call.arguments, "text"), kind, source, provenance: provenanceOf(ctx),
+      });
+      return ok(call.id, `buffered note ${id}`);
+    },
+  ),
+  defineTool(
+    "drop_buffer_notes",
+    "Remove notes from the dreaming buffer by id, after their content was written to a topic note. Only the listed ids are removed.",
+    { ids: { type: "array", items: { type: "string" }, description: "Note ids, such as a1b2c3." } },
+    ["ids"],
+    (ctx, call) => {
+      if (ctx.taint?.value) return fail(call.id, "buffer notes cannot be dropped from a session that read untrusted content");
+      const { ids } = call.arguments;
+      if (!isStringArray(ids) || ids.length === 0) return fail(call.id, "ids must be a non-empty array of strings");
+      const { dropped, missing } = dropBufferNotes(ctx.config.memoryDir, ids);
+      return ok(call.id, `dropped ${dropped.length} note(s)${missing.length ? `; not found: ${missing.join(", ")}` : ""}`);
     },
   ),
   defineTool(
@@ -452,16 +595,29 @@ const CATALOG: readonly CatalogEntry[] = [
   ),
   defineTool(
     "spawn_task",
-    "Start a durable background task in its own session. It survives restarts, can take many runs, and its report arrives later as a task_result event in this session.",
+    "Start a durable background task in its own session. It survives restarts, can take many runs, and its report arrives later as a task_result event in this session. With fork, the task starts from a copy of this conversation so far instead of only the context you pass.",
     {
       agent: { type: "string", description: "Custom agent name; omit for the general worker." },
       goal: { type: "string", description: "What the task must accomplish." },
       context: { type: "string", description: "Everything the task needs to know." },
+      fork: { type: "boolean", description: "Copy this session's conversation into the task's session (native engine only)." },
     },
     ["goal"],
     (ctx, call) => {
       const goal = argText(call.arguments, "goal").trim();
       if (!goal) return fail(call.id, "goal is required");
+      const { fork: forkArg } = call.arguments;
+      const fork = forkArg === true;
+      let snapshot: AgentMessage[] | undefined;
+      if (fork) {
+        if (!ctx.forkSnapshot) {
+          return fail(call.id, "fork is supported only by the native engine; pass what the task needs in context instead");
+        }
+        snapshot = ctx.forkSnapshot();
+        if (JSON.stringify(snapshot).length > MAX_FORK_CHARS) {
+          return fail(call.id, `this conversation is too large to fork (over ${MAX_FORK_CHARS} characters); call spawn_task without fork and pass a summary in context`);
+        }
+      }
       const active = ctx.db.query<{ c: number }, [string]>(
         `SELECT COUNT(*) AS c FROM events WHERE inbox_id = ? AND source = 'task' AND status IN ('pending','running')`,
       ).get(ctx.inboxId)?.c ?? 0;
@@ -470,25 +626,36 @@ const CATALOG: readonly CatalogEntry[] = [
       const agentName = agent ?? "";
       // Same run, same request: the same id, so a retried run does not queue the task twice.
       const taskId = ctx.eventIds?.length
-        ? createHash("sha256").update(JSON.stringify([ctx.sessionKey, ctx.eventIds, agentName, goal])).digest("hex").slice(0, 32)
+        ? createHash("sha256").update(JSON.stringify([ctx.sessionKey, ctx.eventIds, agentName, goal, ...(fork ? ["fork"] : [])])).digest("hex").slice(0, 32)
         : randomUUID();
-      insertEvent(ctx.db, {
-        inboxId: ctx.inboxId,
-        source: "task",
-        sourceId: taskId,
-        sessionKey: `task:${taskId}`,
-        payload: {
-          type: "task",
-          taskId,
-          agent,
-          goal,
-          context: stringField(call.arguments, "context") ?? "",
-          parentSessionKey: ctx.sessionKey,
-          tainted: ctx.taint?.value ?? false,
-        },
-        maxAttempts: ctx.config.eventMaxAttempts,
+      const tainted = ctx.taint?.value ?? false;
+      // The snapshot and the task event commit together, so a fork never starts without its context.
+      withTransaction(ctx.db, () => {
+        insertEvent(ctx.db, {
+          inboxId: ctx.inboxId,
+          source: "task",
+          sourceId: taskId,
+          sessionKey: `task:${taskId}`,
+          payload: {
+            type: "task",
+            taskId,
+            agent,
+            goal,
+            context: stringField(call.arguments, "context") ?? "",
+            parentSessionKey: ctx.sessionKey,
+            tainted,
+            ...(fork ? { fork: true } : {}),
+          },
+          maxAttempts: ctx.config.eventMaxAttempts,
+        });
+        if (snapshot) {
+          ctx.db.prepare(
+            `INSERT INTO sessions (session_key, inbox_id, transcript_json, tainted, updated_at)
+             VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_key) DO NOTHING`,
+          ).run(`task:${taskId}`, ctx.inboxId, JSON.stringify(snapshot), tainted ? 1 : 0, new Date().toISOString());
+        }
       });
-      return ok(call.id, `task ${taskId} queued; its report will arrive as a task_result event`);
+      return ok(call.id, `task ${taskId} queued${fork ? " as a fork of this conversation" : ""}; its report will arrive as a task_result event`);
     },
   ),
   defineSchema(

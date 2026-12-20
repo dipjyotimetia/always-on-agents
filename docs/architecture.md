@@ -39,22 +39,37 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 | Folder | What it holds |
 | --- | --- |
 | [`src/core`](../src/core) | Configuration from the environment (`config.ts`), the SQLite schema (`db.ts`), the runtime that wires every service together (`runtime.ts`), the STOP kill switch (`stop.ts`) and daily budgets (`budgets.ts`). |
-| [`src/agent`](../src/agent) | The native run loop (`loop.ts`), the Claude Agent SDK engine (`sdk-engine.ts`), tool dispatch, policy checks and subagents (`dispatch.ts`), tool definitions (`tool-registry.ts`), custom agent files (`custom-agents.ts`), prompt-injection screening (`injection.ts`), shared types (`types.ts`) and the model providers in `brains/` (`anthropic.ts`, `openai.ts`, `gemini.ts`, `mock.ts`, `factory.ts`). |
+| [`src/agent`](../src/agent) | The native run loop (`loop.ts`), the Claude Agent SDK engine (`sdk-engine.ts`), tool dispatch, policy checks and subagents (`dispatch.ts`), tool definitions (`tool-registry.ts`), transcript parsing and compaction (`transcript.ts`), the heartbeat instruction and context (`heartbeat.ts`), routine preflight shared by both engines (`routine-run.ts`), custom agent files (`custom-agents.ts`), prompt-injection screening (`injection.ts`), shared types (`types.ts`) and the model providers in `brains/` (`anthropic.ts`, `openai.ts`, `gemini.ts`, `mock.ts`, `factory.ts`). |
 | [`src/inbox`](../src/inbox) | Durable inbox events: insert with deduplication, claim per session, retry with backoff, dead-letter. |
-| [`src/outbox`](../src/outbox) | Outbound messages (`store.ts`), the delivery loop and webhook sender (`dispatcher.ts`), and approved third-party sends (`external.ts`). |
-| [`src/timers`](../src/timers) | One-shot follow-ups and recurring schedules (`store.ts`), named routines (`routines.ts`), the cron parser (`cron.ts`) and the scheduler loop (`scheduler.ts`). |
+| [`src/outbox`](../src/outbox) | Outbound messages (`store.ts`), the delivery loop and webhook sender (`dispatcher.ts`), approved third-party sends (`external.ts`) and the outreach budget for unsolicited offers (`offers.ts`). |
+| [`src/timers`](../src/timers) | One-shot follow-ups and recurring schedules (`store.ts`), named routines, including code-provisioned ones and routines that run a skill (`routines.ts`), the cron parser (`cron.ts`) and the scheduler loop (`scheduler.ts`). |
 | [`src/worker`](../src/worker) | The worker loop (`worker.ts`), the fenced worker lease (`lease.ts`) and the in-process wake signal (`wake.ts`). |
 | [`src/permissions`](../src/permissions) | Deferred calls and approvals (`defer.ts`), running an approved call exactly once (`execute-approved.ts`), and the legacy environment credential store (`proxy.ts`). |
 | [`src/policy`](../src/policy) | The operator tool policy: defaults, rules, the fixed command blocklist and taint escalation. |
 | [`src/secrets`](../src/secrets) | The secret catalog (`catalog.ts`), 1Password resolution (`onepassword.ts`), the broker that injects, redacts and audits values (`broker.ts`) and secret use in requests and commands (`use.ts`). |
 | [`src/vault`](../src/vault) | The local encrypted vault. Catalog entries with `vault:name` open a sealed value here; the model never receives it. |
 | [`src/wallet`](../src/wallet) | The append-only spend ledger. A funded wallet reserves the per-run budget, then charges the estimated token cost. |
-| [`src/memory`](../src/memory) | File-backed memory (`store.ts`), full-text session search (`search.ts`), skills (`skills.ts`), the nightly dream instruction (`dream.ts`) and the progress-file verifier (`verify.ts`). |
+| [`src/memory`](../src/memory) | File-backed memory (`store.ts`), goals (`goals.ts`), the dreaming buffer (`buffer.ts`), full-text session search (`search.ts`), skills (`skills.ts`), the nightly dream instruction (`dream.ts`) and the progress-file verifier (`verify.ts`). |
 | [`src/ops`](../src/ops) | Backlog, usage and budget metrics (`metrics.ts`), the live run feed for the control UI (`live.ts`) and silence outcomes exported for evaluation (`silence.ts`). |
 | [`src/gateway`](../src/gateway) | The `ChatAdapter` and `Connector` interfaces (`types.ts`), their registration and delivery routing (`index.ts`), the Discord adapter (`discord.ts`) and the AgentMail email connector (`agentmail.ts`). |
 | [`src/http`](../src/http) | The HTTP server and ingest routes (`server.ts`), the control API (`control.ts`), operator authentication (`auth.ts`), rate limiting (`ratelimit.ts`), the tailscaled LocalAPI client (`tailscale.ts`) and the control UI in `ui/` (`page.ts`, read models in `api.ts`, the overview in `snapshot.ts`). |
 | [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`), web fetch (`web.ts`), the Playwright browser (`browser.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
 | [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
+
+## Persistent-agent patterns
+
+Beyond the primitives above, the runtime implements the patterns in LangChain's [Patterns for building persistent agents](https://www.langchain.com/blog/patterns-for-building-persistent-agents). Each is enforced in code rather than left to the prompt where that matters.
+
+| Pattern | How it works here |
+| --- | --- |
+| Long-horizon goals | One file per goal in `memory/goals/`, in a format code owns, changed only with `set_goal`. See [Goals and the heartbeat](tools-and-agents.md#goals-and-the-heartbeat). |
+| Heartbeat | A routine provisioned by code (`HEARTBEAT_CRON`), never by the model. It reads active goals and the outreach budget fresh on each run, and skips the model call when there is nothing to do. |
+| Outreach budget | `offer_help` is the only channel for unsolicited suggestions. A daily cap, local hours, declined topics and a backoff after unanswered offers are checked against the `offers` table. See [Outreach budget](tools-and-agents.md#outreach-budget). |
+| Memory consolidation | Conversations append facts to a code-owned buffer (`buffer_note`); the dream routine merges them into notes and drops only what it wrote. See [Dreaming buffer](tools-and-agents.md#dreaming-buffer). |
+| Skills as playbooks | A routine can run an approved skill, whose instructions go straight into the prompt. See [Scheduled skills](tools-and-agents.md#scheduled-skills). |
+| Subagents | A read-only reviewer example for a second look before something goes out, and `spawn_task` with `fork` to hand a background task the full conversation. See [Forked tasks](tools-and-agents.md#forked-tasks). |
+
+Goals feed a trusted routine, so `set_goal` needs approval in untrusted sessions and goals written there keep an `inferred_untrusted` mark.
 
 ## Event lifecycle
 

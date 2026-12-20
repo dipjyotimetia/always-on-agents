@@ -1,0 +1,202 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { parseFrontmatter } from "../agent/custom-agents.js";
+import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type MemoryProvenance } from "./store.js";
+
+/**
+ * Long-horizon goals: one file per goal at memory/goals/<slug>.md. Code owns the
+ * format, so the heartbeat can read every goal the same way and write_memory
+ * cannot change one. A goal is advanced only by the heartbeat routine (and by
+ * the agent in an ordinary run when the operator asks about it).
+ *
+ *   ---
+ *   status: active
+ *   created: 2026-12-20T09:00:00.000Z
+ *   updated: 2026-12-20T09:00:00.000Z
+ *   provenance: agent
+ *   ---
+ *   ## Outcome
+ *   ## Done when
+ *   ## Current state
+ *   ## Next step
+ */
+export const GOAL_STATUSES = ["active", "paused", "completed", "abandoned"] as const;
+export type GoalStatus = (typeof GOAL_STATUSES)[number];
+
+export const GOAL_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const MAX_ACTIVE_GOALS = 20;
+
+/** Character caps per field. */
+export const GOAL_LIMITS = { outcome: 2_000, doneWhen: 2_000, state: 4_000, nextStep: 1_000 } as const;
+
+export type Goal = {
+  slug: string;
+  status: GoalStatus;
+  created: string;
+  updated: string;
+  provenance: MemoryProvenance;
+  outcome: string;
+  doneWhen: string;
+  state: string;
+  nextStep: string;
+};
+
+export type GoalUpdate = {
+  slug: string;
+  outcome?: string | undefined;
+  doneWhen?: string | undefined;
+  state?: string | undefined;
+  nextStep?: string | undefined;
+  status?: GoalStatus | undefined;
+};
+
+const SECTIONS = [
+  ["outcome", "Outcome"],
+  ["doneWhen", "Done when"],
+  ["state", "Current state"],
+  ["nextStep", "Next step"],
+] as const;
+
+export function isGoalStatus(value: unknown): value is GoalStatus {
+  return GOAL_STATUSES.some((status) => status === value);
+}
+
+export function goalPath(slug: string): string {
+  return `${GOALS_DIR}/${slug}.md`;
+}
+
+function assertSlug(slug: string): void {
+  if (!GOAL_SLUG.test(slug)) throw new Error("goal slug must be 1-64 lowercase letters, digits and hyphens, starting with a letter or digit");
+}
+
+export function renderGoal(goal: Goal): string {
+  const sections = SECTIONS.map(([key, title]) => `## ${title}\n${goal[key].trim() || "(none)"}`);
+  return [
+    "---",
+    `status: ${goal.status}`,
+    `created: ${goal.created}`,
+    `updated: ${goal.updated}`,
+    `provenance: ${goal.provenance}`,
+    "---",
+    `# Goal: ${goal.slug}`,
+    "",
+    sections.join("\n\n"),
+    "",
+  ].join("\n");
+}
+
+export function parseGoal(slug: string, text: string): Goal {
+  const { meta, body } = parseFrontmatter(text);
+  const { status, created, updated, provenance } = meta;
+  const fields: Record<(typeof SECTIONS)[number][0], string> = { outcome: "", doneWhen: "", state: "", nextStep: "" };
+  const titles = new Map<string, (typeof SECTIONS)[number][0]>(SECTIONS.map(([key, title]) => [title.toLowerCase(), key]));
+  let current: (typeof SECTIONS)[number][0] | undefined;
+  const lines: string[] = [];
+  const flush = () => {
+    if (current) fields[current] = lines.join("\n").trim();
+    lines.length = 0;
+  };
+  for (const line of body.split(/\r?\n/)) {
+    const heading = line.match(/^##\s+(.+?)\s*$/)?.[1];
+    const key = heading ? titles.get(heading.toLowerCase()) : undefined;
+    if (key) {
+      flush();
+      current = key;
+    } else if (current) {
+      lines.push(line);
+    }
+  }
+  flush();
+  for (const [key] of SECTIONS) if (fields[key] === "(none)") fields[key] = "";
+  return {
+    slug,
+    status: isGoalStatus(status) ? status : "paused",
+    created: created ?? "",
+    updated: updated ?? "",
+    provenance: readProvenance(`provenance: ${provenance ?? ""}`) ?? "inferred_untrusted",
+    ...fields,
+  };
+}
+
+export function readGoal(memoryDir: string, slug: string): Goal | undefined {
+  assertSlug(slug);
+  const file = path.join(memoryDir, GOALS_DIR, `${slug}.md`);
+  if (!existsSync(file)) return undefined;
+  return parseGoal(slug, readFileSync(file, "utf8"));
+}
+
+/** Raw file text of a goal, as the heartbeat shows it to the model. */
+export function readGoalText(memoryDir: string, slug: string): string {
+  assertSlug(slug);
+  return readFileSync(path.join(memoryDir, GOALS_DIR, `${slug}.md`), "utf8");
+}
+
+export function listGoals(memoryDir: string, status?: GoalStatus): Goal[] {
+  const dir = path.join(memoryDir, GOALS_DIR);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((file) => file.endsWith(".md") && GOAL_SLUG.test(file.slice(0, -3)))
+    .sort()
+    .map((file) => parseGoal(file.slice(0, -3), readFileSync(path.join(dir, file), "utf8")))
+    .filter((goal) => status === undefined || goal.status === status);
+}
+
+/**
+ * Create a goal or change some of its fields. Creating needs outcome and
+ * done-when. Provenance only ever drops: once untrusted content shaped a goal,
+ * it stays marked inferred_untrusted.
+ */
+export function saveGoal(
+  memoryDir: string,
+  update: GoalUpdate,
+  opts: { provenance: MemoryProvenance; now?: Date },
+): { goal: Goal; created: boolean } {
+  ensureMemoryLayout(memoryDir);
+  assertSlug(update.slug);
+  for (const [key] of SECTIONS) {
+    const value = update[key];
+    if (value !== undefined && value.length > GOAL_LIMITS[key]) {
+      throw new Error(`${key} is longer than ${GOAL_LIMITS[key]} characters`);
+    }
+  }
+  if (update.status !== undefined && !isGoalStatus(update.status)) {
+    throw new Error(`status must be one of ${GOAL_STATUSES.join(", ")}`);
+  }
+  const now = (opts.now ?? new Date()).toISOString();
+  const existing = readGoal(memoryDir, update.slug);
+  if (!existing && (!update.outcome?.trim() || !update.doneWhen?.trim())) {
+    throw new Error("a new goal needs outcome and done_when");
+  }
+  const status = update.status ?? existing?.status ?? "active";
+  if (status === "active" && existing?.status !== "active" &&
+      listGoals(memoryDir, "active").length >= MAX_ACTIVE_GOALS) {
+    throw new Error(`there are already ${MAX_ACTIVE_GOALS} active goals; complete, pause or abandon one first`);
+  }
+  const provenance: MemoryProvenance = existing?.provenance === "inferred_untrusted" ? "inferred_untrusted" : opts.provenance;
+  const pick = (key: (typeof SECTIONS)[number][0]) => (update[key] ?? existing?.[key] ?? "").trim();
+  const goal: Goal = {
+    slug: update.slug,
+    status,
+    created: existing?.created || now,
+    updated: now,
+    provenance,
+    outcome: pick("outcome"),
+    doneWhen: pick("doneWhen"),
+    state: pick("state"),
+    nextStep: pick("nextStep"),
+  };
+  writeMemoryFile(memoryDir, goalPath(goal.slug), renderGoal(goal), { allowManaged: true });
+  return { goal, created: !existing };
+}
+
+/** Operator status change from the CLI. */
+export function setGoalStatus(memoryDir: string, slug: string, status: GoalStatus): Goal {
+  const existing = readGoal(memoryDir, slug);
+  if (!existing) throw new Error(`no goal named ${slug}`);
+  return saveGoal(memoryDir, { slug, status }, { provenance: existing.provenance }).goal;
+}
+
+/** One line per goal, for list_goals and the CLI. */
+export function goalLine(goal: Goal): string {
+  return `${goal.slug} [${goal.status}] ${goal.outcome.split("\n")[0]?.slice(0, 120) ?? ""} (updated ${goal.updated})`;
+}

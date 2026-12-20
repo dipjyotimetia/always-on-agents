@@ -39,4 +39,11 @@ export { getDashboardSnapshot } from "./http/ui/snapshot.js";
 export { listMcpServers, saveMcpServer, deleteMcpServer } from "./mcp/store.js";
 export { MCP_PROTOCOL_VERSION } from "./mcp/protocol.js";
 export { mcpToolDefinitions } from "./mcp/bridge.js";
-export { listRoutineHistory, listRoutines, saveRoutine, setRoutinePaused, testRoutine, type Routine } from "./timers/routines.js";
+export {
+  ensureRoutine, listRoutineHistory, listRoutines, saveRoutine, setRoutinePaused, testRoutine, type Routine,
+} from "./timers/routines.js";
+export { provisionRoutines } from "./core/runtime.js";
+export { listGoals, readGoal, saveGoal, setGoalStatus, type Goal, type GoalStatus } from "./memory/goals.js";
+export { appendBufferNote, dropBufferNotes, listBufferNotes } from "./memory/buffer.js";
+export { listOffers, outreachState, recordOffer, reopenTopic, resolveOffer, type OutreachState } from "./outbox/offers.js";
+export { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "./agent/heartbeat.js";
