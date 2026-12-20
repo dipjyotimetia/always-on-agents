@@ -1,0 +1,33 @@
+scripts/setup.sh
+  s_e0eb14f26ffc76::t_743efc75cd2db9 514-522
+.env.example
+  s_e0eb14f26ffc76::t_743efc75cd2db9 237-238
+src/ops/telemetry.ts
+  s_e0eb14f26ffc76::t_743efc75cd2db9 234
+docs/configuration.md
+  s_e0eb14f26ffc76::t_743efc75cd2db9 208
+tests/telemetry.test.ts
+  s_e0eb14f26ffc76::t_743efc75cd2db9 325-338
+  s_e0eb14f26ffc76::t_2f13a6875de993 191
+README.md
+  s_e0eb14f26ffc76::t_743efc75cd2db9 31-32
+src/core/config.ts
+  s_e0eb14f26ffc76::t_2f13a6875de993 552
+  s_e0eb14f26ffc76::t_743efc75cd2db9 306,538,553-557,598-605
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09225c51436d937679814cc7e3c41e5d15885ffa",
+  "prompts": {},
+  "sessions": {
+    "s_e0eb14f26ffc76": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2922c-14e4-7350-a17b-b4b653e39c4d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
