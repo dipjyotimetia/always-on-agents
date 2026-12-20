@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
-import type { Delivery } from "../outbox/dispatcher.js";
+import { DeliveryRejected, type Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
@@ -119,7 +119,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     });
     const text = await response.text();
-    if (!response.ok) throw new Error(`agentmail ${method} ${route} returned ${response.status}: ${text.slice(0, 200)}`);
+    if (!response.ok) throw new AgentMailHttpError(`agentmail ${method} ${route} returned ${response.status}: ${text.slice(0, 200)}`);
     return text ? parseJson(text) : undefined;
   }
 
@@ -192,9 +192,15 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         if (item.timestamp > newest) newest = item.timestamp;
         if (seen(item.message_id) || item.labels?.includes("sent")) continue;
         // Listings carry a preview only; fetch the message for its body.
-        const full = expectShape(agentMailMessageSchema, await api(
-          "GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal },
-        ), "agentmail message");
+        const raw = await api("GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal });
+        let full: z.infer<typeof agentMailMessageSchema>;
+        try {
+          full = expectShape(agentMailMessageSchema, raw, "agentmail message");
+        } catch (error) {
+          // One malformed message must not pin the cursor and block every later one.
+          log.warn("agentmail.message_skipped", { messageId: item.message_id, error: errorMessage(error) });
+          continue;
+        }
         if (ingest(full)) added++;
       }
       pageToken = list.next_page_token ?? undefined;
@@ -257,14 +263,21 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
 
   async function deliver(message: Delivery, signal: AbortSignal): Promise<void> {
     const email = externalFromDelivery(message);
-    if (!email) throw new Error("not an external message");
+    if (!email) throw new DeliveryRejected("not an external message");
     // Allowed characters are A-Z a-z 0-9 - . _ ~; the same key on every retry.
     const headers = { "idempotency-key": message.idempotencyKey.replace(/[^A-Za-z0-9._~-]/g, ".").slice(0, 256) };
     const body = sendBody(email);
-    if (email.inReplyTo) {
-      await api("POST", `${inboxPath}/messages/${encodeURIComponent(email.inReplyTo)}/reply`, { body, headers, signal });
-    } else {
-      await api("POST", `${inboxPath}/messages/send`, { body: { ...body, subject: email.subject }, headers, signal });
+    try {
+      if (email.inReplyTo) {
+        await api("POST", `${inboxPath}/messages/${encodeURIComponent(email.inReplyTo)}/reply`, { body, headers, signal });
+      } else {
+        await api("POST", `${inboxPath}/messages/send`, { body: { ...body, subject: email.subject }, headers, signal });
+      }
+    } catch (error) {
+      // AgentMail answered, and the idempotency key makes a retry safe even after a 5xx.
+      // A network failure or timeout stays uncertain.
+      if (error instanceof AgentMailHttpError) throw new DeliveryRejected(error.message);
+      throw error;
     }
   }
 
@@ -338,3 +351,6 @@ function sleep(ms: number, signal: AbortSignal, onWake?: (wake: () => void) => v
     onWake?.(done);
   });
 }
+
+/** A non-2xx answer from the AgentMail API. */
+class AgentMailHttpError extends Error {}

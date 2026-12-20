@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
@@ -8,14 +8,14 @@ import type { Config } from "../core/config.js";
  * The snapshots live in DATA_DIR/checkpoints, so the agent cannot rewrite them,
  * and the workspace's own .git is never touched.
  */
-function git(config: Config, args: string[]): { ok: boolean; out: string } {
+function gitArgs(config: Config, args: string[]): string[] {
+  return [`--git-dir=${path.join(config.checkpointsDir, "store.git")}`, `--work-tree=${config.workspaceDir}`, ...args];
+}
+
+function gitOptions(config: Config) {
   const { PATH: systemPath = "/usr/bin:/bin" } = process.env;
-  const result = spawnSync("git", [
-    `--git-dir=${path.join(config.checkpointsDir, "store.git")}`,
-    `--work-tree=${config.workspaceDir}`,
-    ...args,
-  ], {
-    encoding: "utf8",
+  return {
+    encoding: "utf8" as const,
     timeout: 60_000,
     maxBuffer: 16_000_000,
     env: {
@@ -27,9 +27,22 @@ function git(config: Config, args: string[]): { ok: boolean; out: string } {
       GIT_CONFIG_NOSYSTEM: "1",
       HOME: config.checkpointsDir,
     },
-  });
+  };
+}
+
+function git(config: Config, args: string[]): { ok: boolean; out: string } {
+  const result = spawnSync("git", gitArgs(config, args), gitOptions(config));
   if (result.error) return { ok: false, out: result.error.message };
   return { ok: result.status === 0, out: `${result.stdout}${result.stderr}`.trim() };
+}
+
+/** Like git(), without blocking the event loop (lease renewal, HTTP) while it runs. */
+function gitAsync(config: Config, args: string[]): Promise<{ ok: boolean; out: string }> {
+  return new Promise((resolve) => {
+    execFile("git", gitArgs(config, args), gitOptions(config), (error, stdout, stderr) => {
+      resolve({ ok: !error, out: `${stdout}${stderr}`.trim() || (error ? error.message : "") });
+    });
+  });
 }
 
 function ensureStore(config: Config): boolean {
@@ -54,6 +67,21 @@ export function checkpoint(config: Config, label: string): string | undefined {
   const commit = git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
   if (!commit.ok) return undefined;
   const head = git(config, ["rev-parse", "--short", "HEAD"]);
+  return head.ok ? head.out : undefined;
+}
+
+/**
+ * checkpoint() for the agent's tool paths: a large workspace can take seconds to
+ * snapshot, and a blocked event loop would miss lease renewals.
+ */
+export async function checkpointAsync(config: Config, label: string): Promise<string | undefined> {
+  if (!config.checkpoints) return undefined;
+  mkdirSync(config.checkpointsDir, { recursive: true });
+  if (!(await gitAsync(config, ["rev-parse", "--git-dir"])).ok && !ensureStore(config)) return undefined;
+  if (!(await gitAsync(config, ["add", "--all", "--", "."])).ok) return undefined;
+  const commit = await gitAsync(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
+  if (!commit.ok) return undefined;
+  const head = await gitAsync(config, ["rev-parse", "--short", "HEAD"]);
   return head.ok ? head.out : undefined;
 }
 

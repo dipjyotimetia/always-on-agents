@@ -5,7 +5,7 @@ import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
-import type { Delivery } from "../outbox/dispatcher.js";
+import { DeliveryRejected, type Delivery } from "../outbox/dispatcher.js";
 import { z } from "zod";
 import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
@@ -104,7 +104,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     });
     if (response.status === 204) return undefined;
     const text = await response.text();
-    if (!response.ok) throw new Error(`discord ${method} ${route.replace(/\/[^/]*token[^/]*$/i, "")} returned ${response.status}: ${text.slice(0, 200)}`);
+    if (!response.ok) {
+      throw new DiscordHttpError(response.status, `discord ${method} ${route.replace(/\/[^/]*token[^/]*$/i, "")} returned ${response.status}: ${text.slice(0, 200)}`);
+    }
     return text ? parseJson(text) : undefined;
   }
 
@@ -326,6 +328,40 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     });
   }
 
+  async function deliverTo(message: Delivery, signal: AbortSignal, onPosted: () => void): Promise<void> {
+    const channelId = targetChannel(message) ?? await defaultChannel(signal);
+    const deferredId = stringField(message.meta, "deferredId");
+    if (message.channel === "approval" && deferredId !== undefined) {
+      const deferred = getDeferredCall(opts.db, deferredId);
+      const header = (message.body.split("\n")[0] ?? "").slice(0, 300);
+      const args = deferred ? JSON.stringify(parseJson(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
+      // The operator must see everything they approve. When the arguments do not
+      // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
+      const fits = args.length <= APPROVAL_DETAIL_LIMIT;
+      const fingerprint = createHash("sha256").update(args).digest("hex").slice(0, 16);
+      const fence = "```";
+      const detail = fits
+        ? `\n${fence}json\n${args}\n${fence}`
+        : `\n${fence}json\n${args.slice(0, 900)}\n… [truncated: ${args.length} chars, sha256 ${fingerprint}]\n${fence}\n` +
+          `Too long to approve here. Review it with \`always-on approval show ${deferredId}\` and approve there.`;
+      const buttons = [
+        ...(fits ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${deferredId}` }] : []),
+        { type: 2, style: 4, label: "Deny", custom_id: `d:${deferredId}` },
+      ];
+      await send(channelId, `${header}${detail}`, { components: [{ type: 1, components: buttons }] }, signal);
+      onPosted();
+      return;
+    }
+    const prefix = message.channel === "external"
+      ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n" : "";
+    const text = `${prefix}${message.body}`;
+    // Discord caps messages at 2,000 characters; split long reports.
+    for (let start = 0; start < Math.min(text.length, 20_000); start += 1990) {
+      await send(channelId, text.slice(start, start + 1990), {}, signal);
+      onPosted();
+    }
+  }
+
   return {
     name: "discord",
     handleDispatch,
@@ -359,37 +395,32 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       }
     },
     async deliver(message, signal) {
-      const channelId = targetChannel(message) ?? await defaultChannel(signal);
-      const deferredId = stringField(message.meta, "deferredId");
-      if (message.channel === "approval" && deferredId !== undefined) {
-        const deferred = getDeferredCall(opts.db, deferredId);
-        const header = (message.body.split("\n")[0] ?? "").slice(0, 300);
-        const args = deferred ? JSON.stringify(parseJson(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
-        // The operator must see everything they approve. When the arguments do not
-        // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
-        const fits = args.length <= APPROVAL_DETAIL_LIMIT;
-        const fingerprint = createHash("sha256").update(args).digest("hex").slice(0, 16);
-        const fence = "```";
-        const detail = fits
-          ? `\n${fence}json\n${args}\n${fence}`
-          : `\n${fence}json\n${args.slice(0, 900)}\n… [truncated: ${args.length} chars, sha256 ${fingerprint}]\n${fence}\n` +
-            `Too long to approve here. Review it with \`always-on approval show ${deferredId}\` and approve there.`;
-        const buttons = [
-          ...(fits ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${deferredId}` }] : []),
-          { type: 2, style: 4, label: "Deny", custom_id: `d:${deferredId}` },
-        ];
-        await send(channelId, `${header}${detail}`, { components: [{ type: 1, components: buttons }] }, signal);
-        return;
-      }
-      const prefix = message.channel === "external"
-        ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n" : "";
-      const text = `${prefix}${message.body}`;
-      // Discord caps messages at 2,000 characters; split long reports.
-      for (let start = 0; start < Math.min(text.length, 20_000); start += 1990) {
-        await send(channelId, text.slice(start, start + 1990), {}, signal);
+      // Until the first message is posted nothing reached the user, so a definite
+      // HTTP refusal can be retried; a refused later chunk would repeat earlier ones.
+      let posted = false;
+      try {
+        await deliverTo(message, signal, () => { posted = true; });
+      } catch (error) {
+        if (!posted && definitelyRefused(error)) throw new DeliveryRejected(errorMessage(error));
+        throw error;
       }
     },
   };
+
+}
+
+/** A non-2xx answer from the Discord REST API. */
+class DiscordHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Discord rejected the request (4xx, including 429) and posted nothing. A 5xx may have posted. */
+function definitelyRefused(error: unknown): boolean {
+  return error instanceof DiscordHttpError && error.status >= 400 && error.status < 500;
 }
 
 type GatewayState = {

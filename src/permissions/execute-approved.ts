@@ -20,6 +20,7 @@ import { isSessionTainted } from "../core/db.js";
 import { errorMessage } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
 import { parseJson, recordOrEmpty } from "../util/json.js";
+import { commandsReachNetwork } from "../tools/sandbox.js";
 import { APPROVABLE_RUNTIME_TOOLS, executeTool } from "../agent/tool-registry.js";
 import { completeExchanges, parseTranscript } from "../agent/transcript.js";
 
@@ -174,7 +175,8 @@ export async function executeApprovedCall(opts: {
           result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: output.untrusted };
         } else {
           const output = await executeSystemTool(opts.config, row.tool_name, args, opts.signal);
-          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" };
+          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" ||
+            (row.tool_name === "run_command" && opts.config !== undefined && commandsReachNetwork(opts.config)) };
         }
         break;
       }

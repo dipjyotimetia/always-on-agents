@@ -86,6 +86,7 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `EVENT_MAX_ATTEMPTS` | `3` | Attempts before an inbox event moves to the dead-letter state. |
 | `MIN_FOLLOWUP_SECONDS` | `60` | Shortest delay for a follow-up; an earlier time is moved out to this delay. |
 | `MAX_ACTIVE_FOLLOWUPS` | `20` | Most follow-ups that may be pending at once. |
+| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log and the secret audit are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
 | `SESSION_MAX_MESSAGES` | `40` | Messages in a session before older ones are compacted. |
 | `SESSION_KEEP_RECENT` | `12` | Recent messages kept verbatim when compacting. |
 | `AUTO_NOTIFY_BARE_TEXT` | `false` | Turn a run's bare final text into a notification. Off by default: the agent must call `notify_user`. |

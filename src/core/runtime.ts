@@ -16,6 +16,7 @@ import { createBrainResolver } from "../agent/brains/factory.js";
 import type { RunServices } from "../agent/loop.js";
 import { runSdkAgent } from "../agent/sdk-engine.js";
 import { loadAgents, type AgentDefinition } from "../agent/custom-agents.js";
+import { pruneHistory } from "../ops/retention.js";
 import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, type Connector } from "../gateway/index.js";
 import { loadMcpConfig, McpManager } from "../tools/mcp.js";
 import { BrowserManager } from "../tools/browser.js";
@@ -319,9 +320,19 @@ function sandboxOffReason(config: Config): string {
 }
 
 async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Promise<void> {
+  let lastPrune = 0;
   while (!signal.aborted) {
     expireDeferredCalls(db);
     releaseExpiredHolds(db);
+    if (Date.now() - lastPrune >= 3_600_000) {
+      lastPrune = Date.now();
+      try {
+        const pruned = pruneHistory(db, config);
+        if (Object.values(pruned).some((count) => count > 0)) log.info("retention.pruned", pruned);
+      } catch (error) {
+        log.warn("retention.failed", { error: errorMessage(error) });
+      }
+    }
     await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal })
       .catch((error: unknown) => { if (!signal.aborted) throw error; });
   }

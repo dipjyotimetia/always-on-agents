@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
   existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync,
 } from "node:fs";
@@ -56,6 +56,8 @@ export function readFileTool(
   const file = resolveForRead(config, requested);
   const stat = statSync(file);
   if (stat.isDirectory()) throw new Error("path is a directory; use list_dir");
+  // A FIFO or device would block the whole process on read.
+  if (!stat.isFile()) throw new Error("path is not a regular file");
   if (stat.size > 10_000_000) throw new Error("file is larger than 10 MB");
   const lines = readFileSync(file, "utf8").split("\n");
   const offset = Math.max(1, Math.floor(opts.offset ?? 1));
@@ -96,16 +98,25 @@ export function listDirTool(config: Config, requested: string): string {
   return entries.join("\n") || "(empty)";
 }
 
-export function searchFilesTool(config: Config, pattern: string, requested = "."): string {
+export async function searchFilesTool(config: Config, pattern: string, requested = "."): Promise<string> {
   const dir = resolveForRead(config, requested);
   if (!pattern) throw new Error("pattern is required");
   const hidden = [config.dataDir, ...config.sandboxHidePaths]
     .flatMap((item) => ["--glob", `!${item}/**`]);
-  const rg = spawnSync("rg", [
-    "--line-number", "--max-count", "20", "--max-columns", "300", "--no-follow",
-    ...hidden, "--regexp", pattern, dir,
-  ], { encoding: "utf8", timeout: 30_000, maxBuffer: 4_000_000 });
-  if (rg.error) throw new Error("ripgrep (rg) is required for search_files");
+  // Asynchronous, so a slow search does not stall lease renewal and HTTP.
+  const rg = await new Promise<{ status: number | null; stdout: string; stderr: string; missing: boolean }>((resolve) => {
+    execFile("rg", [
+      "--line-number", "--max-count", "20", "--max-columns", "300", "--no-follow",
+      ...hidden, "--regexp", pattern, dir,
+    ], { encoding: "utf8", timeout: 30_000, maxBuffer: 4_000_000 }, (error, stdout, stderr) => {
+      const code = error && "code" in error ? error.code : 0;
+      resolve({
+        status: typeof code === "number" ? code : error ? null : 0,
+        stdout, stderr, missing: code === "ENOENT",
+      });
+    });
+  });
+  if (rg.missing) throw new Error("ripgrep (rg) is required for search_files");
   if (rg.status === 1) return "no matches";
   if (rg.status !== 0) throw new Error(rg.stderr.trim() || "search failed");
   // rg's --glob excludes are relative to the search root, so filter hidden paths here too.

@@ -11,16 +11,17 @@ import { isSessionTainted, markSessionTainted, nowIso } from "../core/db.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import { indexMessages } from "../memory/search.js";
 import { enqueueOutbox } from "../outbox/store.js";
-import { createDeferredCall, getDeferredCall, markDeferredExecuted, markDeferredFailed } from "../permissions/defer.js";
+import { createDeferredCall, getDeferredCall, markDeferredExecuted } from "../permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy, type Policy } from "../policy/policy.js";
 import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
-import { checkpoint } from "../tools/checkpoint.js";
+import { checkpointAsync } from "../tools/checkpoint.js";
 import { resolveForRead, resolveForWrite } from "../tools/fs.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { summarizeArgs } from "./dispatch.js";
+import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
 import { BUFFER_KINDS, BUFFER_SOURCES } from "../memory/buffer.js";
@@ -122,7 +123,9 @@ function precheck(
 }
 
 /** Tools whose output is untrusted content. */
-function readsUntrusted(name: string): boolean {
+function readsUntrusted(name: string, config: Config): boolean {
+  // Same rule as run_command: networked sandboxed commands read untrusted content.
+  if (name === "Bash") return config.sandboxNetwork;
   return name.startsWith("mcp__") || name === "WebFetch" || name === "WebSearch" ||
     name === "browser_navigate" || name === "browser_snapshot" || name === "browser_click" ||
     name === "browser_type" || name === "browser_press" || name === "browser_back";
@@ -142,7 +145,7 @@ export function createPolicyHook(opts: {
     const name = sdkToolName(input.tool_name, input.mcp_server);
     const verdict = precheck(opts, name, args);
     if (verdict.decision === "allow") {
-      if (readsUntrusted(name)) opts.taint.value = true;
+      if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return {};
     }
     return {
@@ -178,8 +181,8 @@ export function createPermissionGate(opts: {
     if (granted) {
       opts.grants.delete(key);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
-      if (WRITE_TOOLS.has(name)) checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
-      if (readsUntrusted(name)) opts.taint.value = true;
+      if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
+      if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return { behavior: "allow" };
     }
 
@@ -205,8 +208,8 @@ export function createPermissionGate(opts: {
         interrupt: true,
       };
     }
-    if (WRITE_TOOLS.has(name)) checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
-    if (readsUntrusted(name)) opts.taint.value = true;
+    if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
+    if (readsUntrusted(name, opts.config)) opts.taint.value = true;
     return { behavior: "allow" };
   };
 }
@@ -229,6 +232,32 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     "SELECT sdk_session_id, sdk_cost_total FROM sessions WHERE session_key = ? AND inbox_id = ?",
   ).get(sessionKey, inboxId);
 
+  const resumeRuntimeApproval = async (id: string, toolName: string, status: string): Promise<string> => {
+    if (status === "denied") return `The operator denied ${toolName} (${id}). Do not retry it; continue without it.\n`;
+    if (status !== "approved" && status !== "executed" && status !== "failed") {
+      return `The ${toolName} call (${id}) could not run (${status}). Ask again only if it is still needed.\n`;
+    }
+    try {
+      const execution = await executeApprovedCall({
+        db, credentials: opts.credentials, deferredId: id, inboxId, sessionKey, guard, config,
+        signal: opts.signal ?? new AbortController().signal,
+        ...(services.mcp ? { mcp: services.mcp } : {}),
+        ...(services.browser ? { browser: services.browser } : {}),
+        ...(services.secrets ? { secrets: services.secrets } : {}),
+      });
+      const { untrusted } = recordOrEmpty(execution.result);
+      if (untrusted === true) taint.value = true;
+      const text = JSON.stringify(execution.result ?? null).slice(0, 4000);
+      const result = untrusted === true ? wrapUntrusted(text) : text;
+      return execution.ok
+        ? `The operator approved ${toolName} (${id}); the runtime ran the stored call. Do not repeat it. Result:\n${result}\n`
+        : `The operator approved ${toolName} (${id}) but it failed. Result:\n${result}\n`;
+    } catch (caught) {
+      if (opts.signal?.aborted) throw caught;
+      return `The approved ${toolName} call (${id}) could not run: ${errorMessage(caught)}\n`;
+    }
+  };
+
   // Approval events turn into a one-time grant for the exact call that was deferred.
   const grants = new Map<string, string>();
   let approvalNote = "";
@@ -240,20 +269,24 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       throw new Error("approval event does not match a deferred call in this session");
     }
     if (!row.tool_name.startsWith("sdk:")) {
-      // Deferred by the native engine before ENGINE changed; it cannot be replayed here.
-      if (row.status === "approved") {
-        guard(() => markDeferredFailed(db, row.id, "approved after the engine changed; ask again"));
-      }
-      approvalNote += `An earlier ${row.tool_name} call cannot be resumed after an engine change. Ask for it again if it is still needed.\n`;
+      // A runtime action (send_external, proxied_request, set_goal, ...) deferred by
+      // request_approval here or by the native engine: the runtime runs the stored
+      // arguments itself, exactly as the native engine does.
+      approvalNote += await resumeRuntimeApproval(row.id, row.tool_name, row.status);
       continue;
     }
     const tool = row.tool_name.slice(4);
     const args = recordOrEmpty(parseJson(row.arguments_json));
+    const shown = JSON.stringify(args).slice(0, 2000);
     if (row.status === "approved") {
       grants.set(grantKey(tool, args), row.id);
-      approvalNote += `The operator approved ${tool} with ${JSON.stringify(args).slice(0, 2000)}. Make exactly that call once now, then continue.\n`;
+      approvalNote += `The operator approved ${tool} with ${shown}. Make exactly that call once now, then continue.\n`;
+    } else if (row.status === "denied") {
+      approvalNote += `The operator denied ${tool} with ${shown}. Do not retry it; continue without it.\n`;
+    } else if (row.status === "executed") {
+      approvalNote += `The approved ${tool} call with ${shown} already ran. Do not repeat it; continue.\n`;
     } else {
-      approvalNote += `The operator denied ${tool} with ${JSON.stringify(args).slice(0, 2000)}. Do not retry it; continue without it.\n`;
+      approvalNote += `The ${tool} call with ${shown} could not run (${row.status}). Ask again only if it is still needed.\n`;
     }
   }
 
@@ -295,6 +328,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     }
     const call: ToolCall = { id: randomUUID(), name, arguments: args };
     const result = guard(() => executeTool(toolCtx, call));
+    if (result.deferred && result.deferredId) {
+      deferredId = result.deferredId;
+      return { content: [{ type: "text" as const, text: `Deferred for operator approval (${result.deferredId}). Stop now; you will be resumed with the decision.` }] };
+    }
     if (name === "notify_user" && result.content === "enqueued") notified = argText(args, "text");
     if (name === "offer_help" && result.ok) notified = argText(args, "message");
     if (name === "record_silence" && result.ok) silenceReason = result.content.replace(/^silence:/, "");
@@ -308,6 +345,19 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       tool("record_silence", "Choose not to message the operator; record why.", { reason: z.string() }, (a) => runTool("record_silence", a)),
       tool("set_followup", "Wake this session again later.", { inSeconds: z.number(), note: z.string() }, (a) => runTool("set_followup", a)),
       tool("read_memory", "Read a memory file.", { path: z.string() }, (a) => runTool("read_memory", a)),
+      tool("read_skill", "Load the full instructions of an installed skill.", { name: z.string() }, (a) => runTool("read_skill", a)),
+      ...(taskPayload ? [] : [
+        tool("request_approval", "Send an external message (email) after operator approval. The stored arguments are sent as written; stop after calling this.", {
+          args: z.object({
+            to: z.union([z.string(), z.array(z.string())]),
+            subject: z.string(),
+            body: z.string(),
+            cc: z.union([z.string(), z.array(z.string())]).optional(),
+            inReplyTo: z.string().optional(),
+          }),
+          reason: z.string(),
+        }, (a) => runTool("request_approval", { action: "send_external", args: a.args, reason: a.reason })),
+      ]),
       tool("write_memory", "Write an agent memory note.", { path: z.string(), content: z.string() }, (a) => runTool("write_memory", a)),
       tool("search_sessions", "Full-text search over past sessions.", { query: z.string() }, (a) => runTool("search_sessions", a)),
       tool("wallet_balance", "Read the spend wallet. You cannot add credits.", {}, (a) => runTool("wallet_balance", a)),
@@ -473,7 +523,12 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       }
     }
   } catch (caught) {
-    if (opts.signal?.aborted) throw caught;
+    if (opts.signal?.aborted) {
+      // The SDK's resumed session already holds whatever untrusted text was read, so
+      // the mark must outlive this aborted run. Setting it is monotonic, safe unfenced.
+      if (taint.value) markSessionTainted(db, inboxId, sessionKey);
+      throw caught;
+    }
     if (!deferredId) error = errorMessage(caught);
   } finally {
     traced.close();

@@ -266,15 +266,18 @@ export function claimSessionBatch(
 ): { sessionKey: string; events: InboxEvent[] } | undefined {
   return withTransaction(db, () => {
     const now = nowIso();
-    const candidates = db.query<InboxEvent, [string, string]>(
+    // Busy sessions are excluded in SQL: filtering them after the LIMIT let one
+    // session with a long backlog hide every other session from the claim.
+    const candidates = db.query<InboxEvent, [string, string, string]>(
       `SELECT * FROM events e
        WHERE inbox_id = ?1 AND status = 'pending'
          AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
+         AND (session_key IS NULL OR session_key NOT IN (SELECT value FROM json_each(?3)))
          AND (session_key IS NULL OR NOT EXISTS (
            SELECT 1 FROM events b WHERE b.inbox_id = e.inbox_id AND b.session_key = e.session_key
              AND b.status = 'pending' AND b.next_attempt_at > ?2 AND b.id < e.id))
        ORDER BY created_at ASC, id ASC LIMIT 200`,
-    ).all(inboxId, now);
+    ).all(inboxId, now, JSON.stringify([...busy]));
     const first = candidates.find((event) => !busy.has(event.session_key ?? `ephemeral:${event.id}`));
     if (!first) return undefined;
     const sessionKey = first.session_key ?? `ephemeral:${first.id}`;

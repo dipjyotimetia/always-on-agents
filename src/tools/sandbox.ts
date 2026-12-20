@@ -183,6 +183,16 @@ export async function runCommand(config: Config, opts: RunCommandOptions): Promi
   });
 }
 
+/**
+ * Whether command output should count as untrusted: the operator turned on
+ * SANDBOX_NETWORK, so a command allowed without approval can fetch attacker text.
+ * The Docker executor is always offline. Without a sandbox every command already
+ * waits for approval, where the operator sees what it fetches, so it is left as is.
+ */
+export function commandsReachNetwork(config: Config): boolean {
+  return config.sandboxNetwork && resolveSandboxQuietly(config) !== "docker";
+}
+
 function resolveSandboxQuietly(config: Config): string {
   try {
     return resolveSandbox(config);

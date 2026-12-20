@@ -7,13 +7,13 @@ import { GENERAL_AGENT } from "./custom-agents.js";
 import type { McpManager } from "../tools/mcp.js";
 import type { Config } from "../core/config.js";
 import { stageWorkspace } from "../tools/workspace.js";
-import { checkpoint } from "../tools/checkpoint.js";
+import { checkpointAsync } from "../tools/checkpoint.js";
 import {
   editFileTool, listDirTool, readFileTool, realResolve, searchFilesTool, writeFileTool,
 } from "../tools/fs.js";
 import { outlineFileTool } from "../tools/outline.js";
 import { RwLock } from "../util/rwlock.js";
-import { formatCommandResult, resolveSandbox, runCommand, workspaceCwd } from "../tools/sandbox.js";
+import { commandsReachNetwork, formatCommandResult, resolveSandbox, runCommand, workspaceCwd } from "../tools/sandbox.js";
 import {
   canWrite, openGate, repairPrompt, shortcutFlags, summarize, verifyOnce,
   type Gate, type GateRunner, type Verification, type VerifyRun,
@@ -178,7 +178,7 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     }
     if (SYSTEM_TOOLS.has(call.name)) {
       const content = await executeSystemTool(ctx.config, call.name, call.arguments, ctx.signal);
-      if (call.name === "web_fetch") {
+      if (call.name === "web_fetch" || (call.name === "run_command" && commandsReachNetwork(ctx.config))) {
         ctx.taint.value = true;
         return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
       }
@@ -327,21 +327,21 @@ async function runSystemTool(
     case "list_dir":
       return listDirTool(config, str("path") || ".");
     case "search_files":
-      return searchFilesTool(config, str("pattern"), str("path") || ".");
+      return await searchFilesTool(config, str("pattern"), str("path") || ".");
     case "write_file": {
-      const id = checkpoint(config, `before write_file ${str("path")}`);
+      const id = await checkpointAsync(config, `before write_file ${str("path")}`);
       return `${writeFileTool(config, str("path"), str("content"))}${id ? ` (checkpoint ${id})` : ""}`;
     }
     case "edit_file": {
       const { replace_all: replaceAll } = args;
-      const id = checkpoint(config, `before edit_file ${str("path")}`);
+      const id = await checkpointAsync(config, `before edit_file ${str("path")}`);
       return `${editFileTool(config, str("path"), str("old_text"), str("new_text"), replaceAll === true)}${id ? ` (checkpoint ${id})` : ""}`;
     }
     case "run_command": {
       const command = str("command");
       if (!command.trim()) throw new Error("command is required");
       const writes = /(^|[;&|]\s*)(rm|mv|cp|git\s+(checkout|reset|clean|restore)|sed\s+-i)\b|>/.test(command);
-      const id = writes ? checkpoint(config, `before run_command ${command.slice(0, 120)}`) : undefined;
+      const id = writes ? await checkpointAsync(config, `before run_command ${command.slice(0, 120)}`) : undefined;
       const timeoutSeconds = numberField(args, "timeout_seconds");
       const result = await runCommand(config, {
         command,
