@@ -53,11 +53,15 @@ describe("runtime reliability", () => {
         ] };
       },
     };
-    runtime = createRuntime({ config: { ...config(), leaseTtlMs: 250 }, brain });
+    // The worker renews every ttl/3. A shared CI runner can stall the event
+    // loop for a few hundred milliseconds, so a 250ms TTL lost the lease there.
+    // 1s still proves renewal (the wait outlasts one TTL) and tolerates ~600ms stalls.
+    const leaseTtlMs = 1_000;
+    runtime = createRuntime({ config: { ...config(), leaseTtlMs }, brain });
     insertEvent(runtime.db, { source: "user", sourceId: "stopped", payload: {} });
     const running = runtime.runOnce();
     await inFlight;
-    await delay(350);
+    await delay(leaseTtlMs + 200);
     expect(acquireLease(runtime.db, "default")).toBeNull();
     writeFileSync(runtime.config.stopPath, "");
     try {
