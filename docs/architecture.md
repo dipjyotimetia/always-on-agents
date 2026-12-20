@@ -135,6 +135,8 @@ stateDiagram-v2
 
 If a receiver accepts a request just before STOP or a network failure, it can still complete the action. Existing `sent` rows from earlier versions may represent console output.
 
+Adapters report an explicit rejection when the receiver answered and nothing reached you: a Discord 4xx or 429 before the first chunk was posted, any AgentMail HTTP error (sends carry an idempotency key), or no configured route. Those rows go back to `pending` with backoff. A Discord 5xx stays uncertain, because the message may have been posted.
+
 A restore, stale claim or ambiguous transport failure moves affected rows to `failed` with `meta.uncertain` set, because delivery may have succeeded. The dispatcher never picks them up again; `always-on outbox reconcile <id> missing` queues one after you have checked. See [Backup and restore](backup-and-restore.md).
 
 ## Engines
@@ -142,7 +144,7 @@ A restore, stale claim or ambiguous transport failure moves affected rows to `fa
 The engine runs one bounded run. Choose it with `ENGINE`.
 
 - **`native`** (default) is this repository's provider-neutral loop in `src/agent/loop.ts`. It talks to Anthropic, OpenAI or Gemini through their official SDKs (`src/agent/brains/`), with an optional `BRAIN_FALLBACK` chain that tries the next provider when a call fails. Anthropic uses prompt caching for the stable memory prefix. `BRAIN=mock` gives a deterministic offline model for tests and demos. Secret tools are offered only by this engine.
-- **`claude-agent-sdk`** runs each run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (`src/agent/sdk-engine.ts`). It brings Claude Code's Bash, file, web and subagent tools. The same operator policy applies through a `PreToolUse` hook (so calls the SDK would allow on its own are still checked) and `canUseTool` for approvals. The SDK sandbox is limited to the workspace, the SDK session is resumed per inbox session, the runtime's memory, outbox and timers are exposed as an in-process MCP server, your agent files are passed as SDK agents, and `MAX_BUDGET_USD_PER_RUN` caps spend including subagents. An approved SDK call is granted once for the same command, file and content. `ANTHROPIC_API_KEY` is hidden from commands the SDK runs, and the browser tools are offered as `mcp__runtime__browser_*`.
+- **`claude-agent-sdk`** runs each run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (`src/agent/sdk-engine.ts`). It brings Claude Code's Bash, file, web and subagent tools. The same operator policy applies through a `PreToolUse` hook (so calls the SDK would allow on its own are still checked) and `canUseTool` for approvals. The SDK sandbox is limited to the workspace, the SDK session is resumed per inbox session, the runtime's memory, outbox and timers are exposed as an in-process MCP server, your agent files are passed as SDK agents, and `MAX_BUDGET_USD_PER_RUN` caps spend including subagents. An approved SDK call is granted once for the same command, file and content. External email goes through `mcp__runtime__request_approval`; an approved runtime action (including one deferred under the native engine before `ENGINE` changed) is run by the runtime from its stored arguments, as in the native engine. The untrusted-session mark is saved even when a run is stopped part way. `ANTHROPIC_API_KEY` is hidden from commands the SDK runs, and the browser tools are offered as `mcp__runtime__browser_*`.
 
 Custom agents in `DATA_DIR/agents/` work with both engines. See [Tools, agents and skills](tools-and-agents.md).
 
@@ -156,7 +158,10 @@ A session also becomes untrusted during a run when it reads:
 - the output of any MCP tool;
 - a browser page whose host does not match `BROWSER_TRUSTED_HOSTS`;
 - the response body or networked command output of a secret use, unless that secret has `trustOutput: true`;
-- the result of an approved call that was itself untrusted.
+- the result of an approved call that was itself untrusted;
+- `search_sessions` hits from a session that is itself untrusted;
+- a memory file stamped `provenance: inferred_untrusted` (anything an untrusted session writes to memory is stamped, in any folder);
+- command output when `SANDBOX_NETWORK=true` lets commands reach the network (bubblewrap or the SDK sandbox; the Docker executor is always offline).
 
 Untrusted content is wrapped as data and screened for common injection phrases before it reaches the model. In an untrusted session:
 

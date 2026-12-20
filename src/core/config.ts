@@ -176,6 +176,8 @@ export interface LimitsConfig {
   maxTokensPerDay: number;
   minFollowupSeconds: number;
   maxActiveFollowups: number;
+  /** Days of finished history to keep; 0 keeps everything. See src/ops/retention.ts. */
+  retentionDays: number;
   sessionMaxMessages: number;
   sessionKeepRecent: number;
   eventMaxAttempts: number;
@@ -409,6 +411,7 @@ function limitsConfig(overrides: Partial<Config>): LimitsConfig {
     maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000),
     minFollowupSeconds: overrides.minFollowupSeconds ?? envInt("MIN_FOLLOWUP_SECONDS", 60),
     maxActiveFollowups: overrides.maxActiveFollowups ?? envInt("MAX_ACTIVE_FOLLOWUPS", 20),
+    retentionDays: overrides.retentionDays ?? envInt("RETENTION_DAYS", 0),
     sessionMaxMessages: overrides.sessionMaxMessages ?? envInt("SESSION_MAX_MESSAGES", 40),
     sessionKeepRecent: overrides.sessionKeepRecent ?? envInt("SESSION_KEEP_RECENT", 12),
     eventMaxAttempts: overrides.eventMaxAttempts ?? envInt("EVENT_MAX_ATTEMPTS", 3),

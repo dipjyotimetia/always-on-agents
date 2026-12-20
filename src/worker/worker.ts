@@ -61,9 +61,18 @@ export type WorkerOptions = {
 
 export async function runWorker(opts: WorkerOptions): Promise<{ batches: number }> {
   const inboxId = opts.inboxId ?? "default";
-  const acquired = acquireLease(opts.db, inboxId, {
-    ttlMs: opts.config.leaseTtlMs,
-  });
+  let acquired = acquireLease(opts.db, inboxId, { ttlMs: opts.config.leaseTtlMs });
+  // After a crash the old lease stays live until its TTL runs out. A long-running
+  // worker waits for it rather than exiting into a supervisor restart loop; a
+  // one-shot run still fails fast.
+  if (!acquired && !opts.once) {
+    const deadline = Date.now() + opts.config.leaseTtlMs + 1_000;
+    log.warn("worker.lease_wait", { inboxId, waitMs: deadline - Date.now() });
+    while (!acquired && Date.now() < deadline && !opts.signal?.aborted) {
+      await delay(Math.min(1_000, Math.max(50, Math.floor(opts.config.leaseTtlMs / 10))));
+      acquired = acquireLease(opts.db, inboxId, { ttlMs: opts.config.leaseTtlMs });
+    }
+  }
   if (!acquired) {
     throw new Error(`inbox ${inboxId} already leased by another worker`);
   }

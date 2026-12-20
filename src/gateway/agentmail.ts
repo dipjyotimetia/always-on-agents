@@ -192,9 +192,15 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         if (item.timestamp > newest) newest = item.timestamp;
         if (seen(item.message_id) || item.labels?.includes("sent")) continue;
         // Listings carry a preview only; fetch the message for its body.
-        const full = expectShape(agentMailMessageSchema, await api(
-          "GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal },
-        ), "agentmail message");
+        const raw = await api("GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal });
+        let full: z.infer<typeof agentMailMessageSchema>;
+        try {
+          full = expectShape(agentMailMessageSchema, raw, "agentmail message");
+        } catch (error) {
+          // One malformed message must not pin the cursor and block every later one.
+          log.warn("agentmail.message_skipped", { messageId: item.message_id, error: errorMessage(error) });
+          continue;
+        }
         if (ingest(full)) added++;
       }
       pageToken = list.next_page_token ?? undefined;

@@ -15,7 +15,7 @@ import { createDeferredCall, getDeferredCall, markDeferredExecuted } from "../pe
 import { DEFAULT_POLICY, evaluatePolicy, type Policy } from "../policy/policy.js";
 import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
-import { checkpoint } from "../tools/checkpoint.js";
+import { checkpointAsync } from "../tools/checkpoint.js";
 import { resolveForRead, resolveForWrite } from "../tools/fs.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { wrapUntrusted } from "./injection.js";
@@ -124,20 +124,11 @@ function precheck(
 
 /** Tools whose output is untrusted content. */
 function readsUntrusted(name: string, config: Config): boolean {
-  if (name === "Bash") return sdkBashReachesNetwork(config);
+  // Same rule as run_command: networked sandboxed commands read untrusted content.
+  if (name === "Bash") return config.sandboxNetwork;
   return name.startsWith("mcp__") || name === "WebFetch" || name === "WebSearch" ||
     name === "browser_navigate" || name === "browser_snapshot" || name === "browser_click" ||
     name === "browser_type" || name === "browser_press" || name === "browser_back";
-}
-
-/** Bash output can be attacker-controlled when the SDK sandbox is off or allows the network. */
-function sdkBashReachesNetwork(config: Config): boolean {
-  if (config.sandboxNetwork) return true;
-  try {
-    return resolveSandbox(config) === "none" && config.sandbox !== "bwrap";
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -190,7 +181,7 @@ export function createPermissionGate(opts: {
     if (granted) {
       opts.grants.delete(key);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
-      if (WRITE_TOOLS.has(name)) checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
+      if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return { behavior: "allow" };
     }
@@ -217,7 +208,7 @@ export function createPermissionGate(opts: {
         interrupt: true,
       };
     }
-    if (WRITE_TOOLS.has(name)) checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
+    if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
     if (readsUntrusted(name, opts.config)) opts.taint.value = true;
     return { behavior: "allow" };
   };

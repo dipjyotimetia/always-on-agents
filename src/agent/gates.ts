@@ -1,5 +1,5 @@
 import type { Config } from "../core/config.js";
-import { checkpoint, diffPatch } from "../tools/checkpoint.js";
+import { checkpointAsync, diffPatch } from "../tools/checkpoint.js";
 import type { CommandResult } from "../tools/sandbox.js";
 import { resolveSandbox, workspaceCwd } from "../tools/sandbox.js";
 import type { AgentDefinition } from "./custom-agents.js";
@@ -67,7 +67,7 @@ export async function openGate(
   const writes = canWrite(def);
   if (!def.verify && !writes) return undefined;
   const workdir = workspaceCwd(config, requestedWorkdir);
-  const baseline = writes ? checkpoint(config, `before subagent ${def.name}`) : undefined;
+  const baseline = writes ? await checkpointAsync(config, `before subagent ${def.name}`) : undefined;
   const skipped = def.verify ? whyNotVerify(config) : undefined;
   const before = def.verify && !skipped ? await verifyOnce(def.verify, workdir, run) : undefined;
   return { def, workdir, baseline, before, skipped, run, config };

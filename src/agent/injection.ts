@@ -46,7 +46,9 @@ export function screenForInjection(text: string): InjectionFinding[] {
 }
 
 export function wrapUntrusted(payload: unknown): string {
-  const raw = typeof payload === "string" ? payload : JSON.stringify(payload);
+  // A payload must not be able to close the fence early and speak outside it.
+  const raw = (typeof payload === "string" ? payload : JSON.stringify(payload))
+    .replace(/<<<\s*(END_)?UNTRUSTED_EVENT_DATA\s*>>>/gi, "[fence marker removed]");
   const findings = screenForInjection(raw);
   const warning =
     findings.length > 0
