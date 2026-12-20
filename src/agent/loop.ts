@@ -15,6 +15,7 @@ import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
   AgentMessage,
   Brain,
+  ModelUsage,
   RunOutcome,
   TokenUsage,
   ToolDef,
@@ -39,6 +40,9 @@ import type { BrowserManager } from "../tools/browser.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
 import { buildSummary, compactMessages, completeExchanges, parseTranscript } from "./transcript.js";
+import { countIncident, currentTraceId, span, type SpanHandle } from "../ops/telemetry.js";
+import { tracedComplete } from "./traced.js";
+import { roundUsd } from "../ops/pricing.js";
 
 export { compactMessages } from "./transcript.js";
 
@@ -58,11 +62,16 @@ export interface RunServices {
 /** Event sources written by the operator or the runtime itself. Everything else is untrusted. */
 const TRUSTED_SOURCES = new Set(["cli", "routine", "timer", "approval", "chat", "operator"]);
 
+/** A run's summed usage; costUsd adds each call at the price of the model that answered it. */
+export interface RunUsage extends TokenUsage {
+  costUsd: number;
+}
+
 export interface RunResult {
   outcome: RunOutcome;
   transcript: AgentMessage[];
   eventIds: number[];
-  usage: TokenUsage;
+  usage: RunUsage;
 }
 
 export interface RunAgentOptions {
@@ -74,12 +83,17 @@ export interface RunAgentOptions {
   sessionKey: string;
   events: InboxEvent[];
   onCommit?: (outcome: RunOutcome) => void;
-  onUsage?: (usage: TokenUsage) => void;
+  /** Called after every model call (turns, subagents, compaction) with its tokens and cost. */
+  onUsage?: (usage: ModelUsage) => void;
   signal?: AbortSignal;
   guard?: <T>(work: () => T) => T;
   services?: RunServices;
   /** Reports progress while the run works; the caller ends it. */
   liveRun?: LiveRun;
+  /** The run's root span, opened by the worker; the engine adds what only it knows. */
+  runSpan?: SpanHandle;
+  /** Called once the run knows which custom agent it runs as. */
+  onAgent?: (name: string) => void;
 }
 
 interface ApprovalState {
@@ -98,7 +112,9 @@ interface PreparedRun {
   events: InboxEvent[];
   signal: AbortSignal;
   guard: <T>(work: () => T) => T;
-  usage: TokenUsage;
+  usage: RunUsage;
+  /** Add one model call's usage to the run and report it to the worker. */
+  addUsage: (usage: ModelUsage) => void;
   approval?: ApprovalState;
   task: InboxEvent | undefined;
   taskPayload: JsonObject | undefined;
@@ -134,15 +150,16 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
  * run would, and the events finish normally.
  */
 export function finishWithoutModel(
-  opts: Pick<RunAgentOptions, "db" | "config" | "inboxId" | "sessionKey" | "events" | "guard" | "onCommit">,
+  opts: Pick<RunAgentOptions, "db" | "config" | "inboxId" | "sessionKey" | "events" | "guard" | "onCommit" | "runSpan">,
   outcome: RunOutcome,
   effect?: () => void,
 ): RunResult {
-  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+  const usage: RunUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
   const guard = opts.guard ?? (<T>(work: () => T): T => work());
+  opts.runSpan?.set({ "aoa.model_skipped": true, "aoa.turns": 0 });
   guard(() => {
     effect?.();
-    logRun(opts.db, opts.inboxId, opts.sessionKey, opts.events, outcome, usage, undefined, opts.config);
+    logRun(opts.db, opts.inboxId, opts.sessionKey, opts.events, outcome, usage, undefined);
     opts.onCommit?.(outcome);
   });
   return { outcome, transcript: [], eventIds: opts.events.map((event) => event.id), usage };
@@ -156,7 +173,17 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     signal.throwIfAborted();
     return opts.guard ? opts.guard(work) : work();
   };
-  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+  const usage: RunUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  const addUsage = (call: ModelUsage): void => {
+    usage.inputTokens += call.inputTokens;
+    usage.outputTokens += call.outputTokens;
+    usage.costUsd += call.costUsd;
+    opts.onUsage?.(call);
+  };
+  // Taint is sticky per session: injected text stays in the transcript after the run that read it.
+  // The run span follows the flag from here on, so telemetry withholds what an untrusted run records.
+  const taint = { value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) };
+  opts.runSpan?.trackTaint(taint);
   const memory = loadMemorySnapshot(config.memoryDir);
   const services = opts.services ?? {};
   const agents = services.agents ?? new Map<string, AgentDefinition>();
@@ -210,12 +237,9 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   if (agentName && !agents.has(agentName)) throw new Error(`unknown agent: ${agentName}`);
   const agent = agentName ? agents.get(agentName) : task ? GENERAL_AGENT : undefined;
   if (agent) opts.liveRun?.agent(agent.name);
-  // Taint is sticky per session: injected text stays in the transcript after the run that read it.
+  if (agent) opts.onAgent?.(agent.name);
   const { untrusted: approvalUntrusted } = recordOrEmpty(approval?.result);
-  const taint = {
-    value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) ||
-      (approval?.decision === "approved" && approvalUntrusted === true),
-  };
+  if (approval?.decision === "approved" && approvalUntrusted === true) taint.value = true;
   const skills = listSkills(config.skillsDir);
   const mcpTools = services.mcp ? await services.mcp.listTools() : [];
   const httpMcpTools = await mcpToolDefinitions(db, signal);
@@ -271,9 +295,11 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     content: routine?.dynamicContext ? `${wrapped}\n\n${routine.dynamicContext}` : wrapped,
   };
 
+  opts.runSpan?.set({ "aoa.tainted": taint.value, ...(approval ? { "aoa.approval.decision": approval.decision } : {}) });
+  opts.runSpan?.content("langfuse.observation.input", user.content);
   const transcript = await compactWithSummary(
     [system, ...prior.messages.filter((message) => message.role !== "system"), user],
-    config, config.compactWithModel ? brainFor() : undefined, signal,
+    config, config.compactWithModel ? brainFor() : undefined, signal, addUsage,
   );
   const toolCtx: DispatchContext = {
     db,
@@ -288,15 +314,12 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     agents,
     brainFor,
     depth: 0,
+    agentName: agent?.name ?? "main",
     subagent: false,
     allowedTools: new Set(tools.map((tool) => tool.name)),
     signal,
     guard,
-    onUsage: (turnUsage) => {
-      usage.inputTokens += turnUsage.inputTokens;
-      usage.outputTokens += turnUsage.outputTokens;
-      opts.onUsage?.(turnUsage);
-    },
+    onUsage: addUsage,
     budgetExceeded: () => usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun,
     taint,
     eventIds: events.map((event) => event.id),
@@ -315,6 +338,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     signal,
     guard,
     usage,
+    addUsage,
     ...(approval ? { approval } : {}),
     task,
     taskPayload,
@@ -333,7 +357,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
 }
 
 async function runTurns(run: PreparedRun): Promise<TurnResult> {
-  const { config, opts, signal, guard, usage, tools, cacheablePrefix, transcript, toolCtx, runBrain, taskPayload } = run;
+  const { config, opts, signal, guard, usage, addUsage, tools, cacheablePrefix, transcript, toolCtx, runBrain, taskPayload } = run;
   let finalText: string | undefined;
   let silenceReason: string | undefined;
   let notified: string | undefined;
@@ -349,20 +373,13 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
     turns += 1;
 
-    const output = await abortable(signal, () => runBrain.complete({
+    const { output, usage: turnUsage } = await abortable(signal, () => tracedComplete(runBrain, {
       messages: transcript,
       tools,
       cacheableSystemPrefix: cacheablePrefix,
       signal,
-    }));
-
-    const turnUsage = output.usage ?? {
-      inputTokens: Math.ceil(JSON.stringify(transcript).length / 4),
-      outputTokens: 200,
-    };
-    usage.inputTokens += turnUsage.inputTokens;
-    usage.outputTokens += turnUsage.outputTokens;
-    opts.onUsage?.(turnUsage);
+    }, { config, agent: run.agent?.name ?? "main", purpose: "turn", turn: turns, depth: 0 }));
+    addUsage(turnUsage);
     opts.liveRun?.turn(turnUsage);
     if (output.content) opts.liveRun?.text(output.content);
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
@@ -429,6 +446,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
 
     if (deferredId || silenceReason || notified) break;
     if (stalled) {
+      countIncident("aoa.runs.stalled", { agent: run.agent?.name ?? "main" });
       finalText = `Stopped: this run was going in circles (${stalled}).`;
       opts.liveRun?.text(finalText);
       if (taskPayload) {
@@ -446,6 +464,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
   }
 
+  opts.runSpan?.set({ "aoa.turns": turns, ...(stalled ? { "aoa.stalled": true } : {}) });
   if (deferredId) {
     return {
       outcome: { type: "deferred", deferredId, summary: deferredSummary ?? "approval required" },
@@ -469,12 +488,13 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
 function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | undefined): RunResult {
   const { opts, db, config, inboxId, sessionKey, events, guard, usage, taint, transcript, agent, task, taskPayload, parentTaskId, taskGoal, taskParent } = run;
   const compacted = compactMessages(transcript, config.sessionMaxMessages, config.sessionKeepRecent);
+  if (finalText) opts.runSpan?.content("langfuse.observation.output", finalText);
   guard(() => {
     saveSession(db, inboxId, sessionKey, compacted, config);
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, run.runStart)));
     persistTranscriptFile(config, sessionKey, events, compacted, outcome);
-    logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name, config);
+    logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name);
     if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
         typeof taskParent === "string") {
       insertEvent(db, {
@@ -562,6 +582,7 @@ export async function compactWithSummary(
   config: Config,
   summarizer: Brain | undefined,
   signal: AbortSignal,
+  onUsage?: (usage: ModelUsage) => void,
 ): Promise<AgentMessage[]> {
   const plain = compactMessages(messages, config.sessionMaxMessages, config.sessionKeepRecent);
   if (!summarizer || plain === messages || plain.length === messages.length) return plain;
@@ -569,23 +590,34 @@ export async function compactWithSummary(
   if (!marker) return plain;
   const keptRecent = plain.slice(plain.indexOf(marker) + 1);
   const dropped = messages.filter((message) => message.role !== "system" && !keptRecent.includes(message));
-  try {
-    const output = await abortable(signal, () => summarizer.complete({
-      messages: [
-        { role: "system", content: "Summarize this earlier part of an agent's conversation for its own future reference. Keep decisions, open tasks, facts about the user, file paths, commands run and their results. Under 300 words. Plain text." },
-        { role: "user", content: renderForSummary(dropped) },
-      ],
-      tools: [],
-      signal,
-    }));
-    if (output.type !== "message" || !output.content.trim()) return plain;
-    return plain.map((message) => message === marker
-      ? { role: "user", content: `[compacted ${dropped.length} earlier messages; model summary]\n${output.content.trim().slice(0, 4000)}` }
-      : message);
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return plain;
-  }
+  return span("aoa.compaction", {
+    attributes: { "aoa.compaction.dropped_messages": dropped.length, "langfuse.observation.type": "chain" },
+  }, async (traced) => {
+    try {
+      const { output, usage } = await abortable(signal, () => tracedComplete(summarizer, {
+        messages: [
+          { role: "system", content: "Summarize this earlier part of an agent's conversation for its own future reference. Keep decisions, open tasks, facts about the user, file paths, commands run and their results. Under 300 words. Plain text." },
+          { role: "user", content: renderForSummary(dropped) },
+        ],
+        tools: [],
+        signal,
+      }, { config, agent: "compaction", purpose: "compaction" }));
+      // The summary is a model call like any other: it counts against the budget and is costed.
+      onUsage?.(usage);
+      if (output.type !== "message" || !output.content.trim()) {
+        traced.set({ "aoa.compaction.summary": "snippets" });
+        return plain;
+      }
+      traced.set({ "aoa.compaction.summary": "model" });
+      return plain.map((message): AgentMessage => message === marker
+        ? { role: "user", content: `[compacted ${dropped.length} earlier messages; model summary]\n${output.content.trim().slice(0, 4000)}` }
+        : message);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      traced.set({ "aoa.compaction.summary": "snippets", "aoa.compaction.model_error": true });
+      return plain;
+    }
+  });
 }
 
 function renderForSummary(messages: AgentMessage[]): string {
@@ -633,9 +665,8 @@ function logRun(
   sessionKey: string,
   events: InboxEvent[],
   outcome: RunOutcome,
-  usage: TokenUsage,
+  usage: RunUsage,
   agent: string | undefined,
-  config: Config,
 ): void {
   const silence =
     outcome.type === "silence"
@@ -643,11 +674,10 @@ function logRun(
       : outcome.type === "error"
         ? outcome.error
         : outcome.type === "failed_approval" ? JSON.stringify(outcome.result ?? null).slice(0, 500) : null;
-  const cost = (usage.inputTokens * config.costPerMTokIn + usage.outputTokens * config.costPerMTokOut) / 1_000_000;
   db.prepare(
     `INSERT INTO run_log
-      (inbox_id, session_key, event_ids, outcome, silence_reason, tokens_in, tokens_out, agent, cost_usd)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (inbox_id, session_key, event_ids, outcome, silence_reason, tokens_in, tokens_out, agent, cost_usd, trace_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     inboxId,
     sessionKey,
@@ -657,7 +687,8 @@ function logRun(
     usage.inputTokens,
     usage.outputTokens,
     agent ?? null,
-    Math.round(cost * 1_000_000) / 1_000_000,
+    roundUsd(usage.costUsd),
+    currentTraceId() ?? null,
   );
 }
 

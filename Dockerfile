@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # always-on-agents container image. See docs/setup/docker.md and compose.yaml.
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 
 # --- Production dependencies only -------------------------------------------------
 FROM oven/bun:${BUN_VERSION}-slim AS deps
@@ -50,18 +50,33 @@ RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 
+# Release version stamped by .github/workflows/release.yml; "dev" for local builds.
+# Declared late so a new version does not invalidate the layers above.
+ARG AOA_VERSION=dev
+
+# GHCR links the published package to the repository through the source label.
+LABEL org.opencontainers.image.title="always-on-agents" \
+      org.opencontainers.image.description="Always-on personal agent runtime (Bun, TypeScript)" \
+      org.opencontainers.image.source="https://github.com/dipjyotimetia/always-on-agents" \
+      org.opencontainers.image.documentation="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/docker.md" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${AOA_VERSION}"
+
 ENV NODE_ENV=production \
     HOME=/home/aoa \
     DATA_DIR=/var/lib/always-on-agents/data \
     WORKSPACE_DIR=/var/lib/always-on-agents/workspace \
     HOST=0.0.0.0 \
     PORT=8787 \
-    BROWSER=${INSTALL_BROWSER}
+    BROWSER=${INSTALL_BROWSER} \
+    AOA_VERSION=${AOA_VERSION}
 
 USER aoa
 VOLUME ["/var/lib/always-on-agents"]
 EXPOSE 8787
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT ?? 8787) + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+# /ready reports whether the runtime can do work (503 otherwise); /health is
+# liveness only. A runtime without /ready (404) falls back to /health.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["bun", "-e", "const u = 'http://127.0.0.1:' + (process.env.PORT ?? 8787); fetch(u + '/ready').then((r) => r.status === 404 ? fetch(u + '/health') : r).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 ENTRYPOINT ["bun", "dist/cli.js"]
 CMD ["serve"]

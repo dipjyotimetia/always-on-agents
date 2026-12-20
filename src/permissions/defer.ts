@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "../core/db.js";
 import { nowIso } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
+import { currentTraceParent } from "../ops/telemetry.js";
 
 export type DeferredCall = {
   id: string;
@@ -21,6 +22,8 @@ export type DeferredCall = {
   resolved_at: string | null;
   executed_at: string | null;
   result_json: string | null;
+  /** The trace of the run that deferred the call, so the resumed run can link to it. */
+  trace_parent?: string | null;
 };
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -39,8 +42,8 @@ export function createDeferredCall(
   const expires = new Date(Date.now() + (opts.ttlMs ?? DEFAULT_TTL_MS)).toISOString();
   db.prepare(
     `INSERT INTO deferred_calls
-      (id, inbox_id, session_key, tool_name, arguments_json, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+      (id, inbox_id, session_key, tool_name, arguments_json, expires_at, trace_parent)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     opts.inboxId ?? "default",
@@ -48,6 +51,7 @@ export function createDeferredCall(
     opts.toolName,
     JSON.stringify(opts.args),
     expires,
+    currentTraceParent() ?? null,
   );
   const created = getDeferredCall(db, id);
   if (!created) throw new Error(`deferred call ${id} missing after insert`);
@@ -169,6 +173,8 @@ export function submitApproval(
       sourceId: `${deferredId}:${decision}`,
       sessionKey: deferred.session_key,
       payload: { type: "approval", deferredId, decision },
+      // The resumed run links to the run that asked, not to the approval request.
+      traceParent: deferred.trace_parent ?? null,
     });
     return { deferred, inserted: result.inserted, eventId: result.event?.id ?? null };
   }).immediate();

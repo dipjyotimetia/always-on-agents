@@ -104,6 +104,8 @@ export function anthropicUsage(usage: Anthropic.Usage): TokenUsage {
       (usage.cache_creation_input_tokens ?? 0) +
       (usage.cache_read_input_tokens ?? 0),
     outputTokens: usage.output_tokens ?? 0,
+    ...(usage.cache_read_input_tokens ? { cacheReadTokens: usage.cache_read_input_tokens } : {}),
+    ...(usage.cache_creation_input_tokens ? { cacheWriteTokens: usage.cache_creation_input_tokens } : {}),
   };
 }
 

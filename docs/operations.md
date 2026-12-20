@@ -55,8 +55,17 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
-| `doctor` | Check sandbox, workspace, connectors, Tailscale and configuration. |
-| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). |
+| `doctor [--probe]` | Check sandbox, workspace, connectors, Tailscale, telemetry and configuration. `--probe` also sends an empty OTLP request to each telemetry destination. |
+| `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.aoa`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
+| `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |
+| `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |
+| `db status` | Stored and supported schema version, applied migrations, pre-migration snapshots and `integrity_check`, without opening the database for writing. |
+| `outbox list` | The 50 most recent outbox rows with status, error and the `uncertain` mark. |
+| `outbox retry <id>` | Queue a `failed` outbox row again, for example an uncertain one after a restore once you have checked it did not arrive. |
+| `telemetry status` | OpenTelemetry and Langfuse settings: endpoints, header names, auth mode and capture flags, never keys. |
+| `telemetry test` | Send one test trace (an agent span with a generation and a tool call), flush it, and print what each destination answered. Exits 1 when a destination refused it or none is configured. |
+| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). Each model call is costed at the price of the model that answered it. |
+| `pricing` | The per-model prices in use and where each came from (`pricing.json`, the built-in table or the `COST_PER_MTOK_*` fallback), and the configured models' price sources. See [Model prices](configuration.md#model-prices). |
 | `stop` | Create the STOP file: pause processing and stop active calls. |
 | `resume` | Remove the STOP file. |
 | `metrics` | Backlog, STOP state and today's budget use. |
@@ -67,8 +76,9 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | Method and path | Auth | Purpose |
 | --- | --- | --- |
 | `GET /health` | none | Liveness check. |
+| `GET /ready` | none | Readiness: 200 `{ok: true, checks}` or 503. See [Observability](observability.md#readiness-get-ready). |
 | `GET /metrics` | none | The same backlog metrics as `always-on metrics`. |
-| `POST /events` | `x-signature` or `x-approval-secret` | Ingest an event. |
+| `POST /events` | `x-signature` or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
 | `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. |
 | `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
 | `GET /ui/assets/<file>` | none | The UI's built scripts and styles (no data). |
@@ -188,6 +198,7 @@ If `/ui` says the UI is not built, run `bun run build` (or `bun run build:ui`) a
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8787/health
+curl --fail-with-body http://127.0.0.1:8787/ready
 curl --fail-with-body http://127.0.0.1:8787/metrics
 always-on stop          # pause: no new runs, active calls are told to stop
 always-on resume
@@ -197,4 +208,8 @@ always-on usage 7
 
 `stop` and `resume` are also available as `!stop` and `!resume` in Discord and as the switch in the control UI. The agent's own tools can never create or remove the STOP file.
 
-`always-on doctor` prints the engine, sandbox mode (and whether `DATA_DIR` is hidden inside it), workspace and read roots, whether the webhook secret is set, secrets, chat adapters and connectors, custom agents and skills, whether it runs as root or in a container, and the Tailscale URL and serve command.
+`always-on doctor` prints the engine, sandbox mode (and whether `DATA_DIR` is hidden inside it), workspace and read roots, whether the webhook secret is set, secrets, chat adapters and connectors, custom agents and skills, whether it runs as root or in a container, the Tailscale URL and serve command, and the telemetry settings.
+
+`GET /health` answers as long as the process serves HTTP. `GET /ready` also checks the database, that the worker holds and renews its inbox lease, and that the scheduler and dispatcher loops are running; use it for container health checks and load balancers. `GET /metrics` stays a JSON snapshot; for time series and traces, export to OpenTelemetry or Langfuse as described in [Observability](observability.md).
+
+Log lines are JSON objects with a `type` field. Lines written while a run is traced also carry `trace_id` and `span_id`, so a log search can jump to the trace.

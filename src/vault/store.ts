@@ -227,6 +227,34 @@ function loadVaultKey(config: Config, create: boolean): { key: Buffer; keyId: st
   return keyFromHex(hex);
 }
 
+export type VaultKeyCheck = {
+  /** Where the key comes from: VAULT_KEY, DATA_DIR/vault.key, or nowhere yet. */
+  source: "VAULT_KEY" | "DATA_DIR/vault.key" | "none";
+  keyId: string | null;
+  /** Active entries, all inboxes. */
+  active: number;
+  /** Active entries sealed with the available key. */
+  openable: number;
+  error?: string;
+};
+
+/** Can the available key open the active vault entries? Compares key ids; decrypts nothing. */
+export function checkVaultKey(db: Db, config: Config): VaultKeyCheck {
+  const source = config.vaultKey ? "VAULT_KEY" : existsSync(vaultKeyPath(config)) ? "DATA_DIR/vault.key" : "none";
+  const rows = db.query<{ key_id: string; n: number }, []>(
+    "SELECT key_id, count(*) AS n FROM vault_entries WHERE status = 'active' GROUP BY key_id",
+  ).all();
+  const active = rows.reduce((sum, row) => sum + row.n, 0);
+  if (source === "none") return { source, keyId: null, active, openable: 0 };
+  try {
+    const { keyId } = loadVaultKey(config, false);
+    const openable = rows.filter((row) => row.key_id === keyId).reduce((sum, row) => sum + row.n, 0);
+    return { source, keyId, active, openable };
+  } catch (error) {
+    return { source, keyId: null, active, openable: 0, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 function keyFromHex(hex: string): { key: Buffer; keyId: string } {
   const key = Buffer.from(hex, "hex");
   const keyId = createHash("sha256").update(key).digest("hex").slice(0, 12);

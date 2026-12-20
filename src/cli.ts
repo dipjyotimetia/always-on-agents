@@ -14,10 +14,12 @@ import { loadAgents } from "./agent/custom-agents.js";
 import { evaluatePolicy, loadPolicy } from "./policy/policy.js";
 import { checkDocker, probeBwrap, resolveSandbox, runCommand } from "./tools/sandbox.js";
 import { getUsageReport } from "./ops/metrics.js";
+import { pricingDoctor, pricingReport } from "./ops/pricing-report.js";
 import { DREAM_INSTRUCTION } from "./memory/dream.js";
 import { createFollowup, createSchedule } from "./timers/store.js";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
+import { probeTelemetry, sendTestTrace, telemetryStatus, traceUrl } from "./ops/telemetry.js";
 import { listSilences, silenceStats } from "./ops/silence.js";
 import { trustsServeHeaders } from "./http/auth.js";
 import { listSecretAccess } from "./secrets/broker.js";
@@ -25,6 +27,10 @@ import { listVault, putVault, retireVault, revealVault, vaultKeyPath } from "./v
 import { fundAccount, inboxAccount, parseUsd, transfer, walletView } from "./wallet/ledger.js";
 import { errorMessage } from "./util/errors.js";
 import { parseJson, recordOrEmpty } from "./util/json.js";
+import { loadConfig, type Config } from "./core/config.js";
+import { inspectSchema, SchemaTooNewError } from "./core/migrations.js";
+import { BackupError, createBackup, listArchives, readPassphrase, restoreBackup, verifyBackup } from "./ops/backup.js";
+import { retryOutbox } from "./outbox/store.js";
 
 function usage(): never {
   console.log(`always-on-agents
@@ -61,8 +67,22 @@ Usage:
   always-on wallet ledger [account]
   always-on wallet fund <account> <usd> <idempotencyKey> [note]
   always-on wallet transfer <from> <to> <usd> <idempotencyKey> [note]
-  always-on doctor             Check sandbox, workspace and configuration
+  always-on doctor [--probe]   Check sandbox, workspace and configuration
+                               --probe also sends an empty OTLP request to each telemetry destination
+  always-on telemetry status   OpenTelemetry / Langfuse settings (never keys)
+  always-on telemetry test     Send one test trace, flush it, print what each destination accepted
   always-on usage [days]       Tokens and estimated cost by day and agent
+  always-on pricing            Per-model prices in use, and whether each came from pricing.json, the built-in table or the fallback
+  always-on backup [--out <file>|-] [--passphrase-file <file>] [--include-workspace]
+                   [--include-vault-key] [--keep <n>]
+                               Database snapshot, memory and operator files in one archive
+                               (default DATA_DIR/backups/backup-<time>.aoa; - writes to stdout)
+  always-on backup verify <file|-> [--passphrase-file <file>]
+                               Check checksums, decryption and the database's integrity
+  always-on restore <file|-> [--passphrase-file <file>] [--force] [--no-stop]
+                               Restore into DATA_DIR with the service stopped; sets STOP
+  always-on db status          Schema version, migrations, snapshots, integrity_check
+  always-on outbox list|retry [id]  Recent outbox rows; queue a failed one again
   always-on stop               Create STOP kill switch
   always-on resume             Remove STOP kill switch
   always-on metrics            Print backlog / STOP / budget metrics
@@ -76,6 +96,12 @@ Env: see .env.example
 async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
   if (!cmd) usage();
+
+  // These work on DATA_DIR directly and must not open (or migrate) the database first.
+  if (cmd === "backup" || cmd === "restore" || cmd === "db") {
+    await dataCommand(cmd, args);
+    return;
+  }
 
   const runtime = createRuntime();
   const ac = new AbortController();
@@ -329,7 +355,31 @@ async function main(): Promise<void> {
         } else usage();
         break;
       }
+      case "telemetry": {
+        const status = telemetryStatus(runtime.config);
+        if (args[0] === "status") {
+          console.log(JSON.stringify(status, null, 2));
+        } else if (args[0] === "test") {
+          if (!status.enabled) {
+            console.log(JSON.stringify({ ...status, sent: false, hint: "set OTEL_EXPORTER_OTLP_ENDPOINT or LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY" }, null, 2));
+            process.exitCode = 1;
+            break;
+          }
+          const { traceId, results } = await sendTestTrace();
+          const ok = Object.values(results).every((result) => result?.ok === true);
+          console.log(JSON.stringify({
+            sent: true,
+            traceId: traceId ?? null,
+            ...(traceId && runtime.config.traceUrlTemplate ? { traceUrl: traceUrl(runtime.config.traceUrlTemplate, traceId) } : {}),
+            destinations: results,
+            ok,
+          }, null, 2));
+          if (!ok) process.exitCode = 1;
+        } else usage();
+        break;
+      }
       case "doctor": {
+        const probeExporters = args.includes("--probe");
         const sandbox = resolveSandbox(runtime.config);
         let probe = "skipped";
         if (sandbox === "docker") {
@@ -375,13 +425,37 @@ async function main(): Promise<void> {
           agents: [...loadAgents(runtime.config.agentsDir).keys()],
           skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
           runningAsRoot: process.getuid?.() === 0,
+          database: databaseSummary(runtime.config),
           tailscale: await tailscaleDoctor(runtime),
+          pricing: pricingDoctor(runtime.config),
+          telemetry: {
+            ...telemetryStatus(runtime.config),
+            ...(probeExporters ? { probe: await probeTelemetry(runtime.config) } : {}),
+          },
         }, null, 2));
         break;
       }
       case "usage":
         console.log(JSON.stringify(getUsageReport(runtime.db, Number(args[0] ?? 7)), null, 2));
         break;
+      case "pricing":
+        console.log(JSON.stringify(pricingReport(runtime.config), null, 2));
+        break;
+      case "outbox": {
+        const [action, id] = args;
+        if (action === "list") {
+          console.log(JSON.stringify(runtime.db.query(
+            `SELECT id, channel, status, attempts, created_at, updated_at, json_extract(meta, '$.error') AS error,
+                    json_extract(meta, '$.uncertain') AS uncertain
+             FROM outbox ORDER BY id DESC LIMIT 50`,
+          ).all(), null, 2));
+        } else if (action === "retry" && id && /^\d+$/.test(id)) {
+          const queued = retryOutbox(runtime.db, Number(id));
+          console.log(JSON.stringify({ id: Number(id), queued, ...(queued ? {} : { reason: "not a failed outbox row" }) }));
+          if (!queued) process.exitCode = 1;
+        } else usage();
+        break;
+      }
       case "stop":
         writeFileSync(runtime.config.stopPath, `stopped at ${new Date().toISOString()}\n`);
         console.log(JSON.stringify({ stop: true, path: runtime.config.stopPath }));
@@ -461,7 +535,88 @@ async function tailscaleDoctor(runtime: ReturnType<typeof createRuntime>) {
   };
 }
 
+/** Remove a bare `--flag` from args and say whether it was there. */
+function takeSwitch(args: string[], flag: string): boolean {
+  const index = args.indexOf(flag);
+  if (index < 0) return false;
+  args.splice(index, 1);
+  return true;
+}
+
+/** Schema and backup state for `doctor` and `db status`. */
+function databaseSummary(config: Config) {
+  const status = inspectSchema(config.dbPath, { backupsDir: config.backupsDir, integrity: true });
+  const last = status.migrations.at(-1);
+  const archives = listArchives(config);
+  return {
+    schema: { stored: status.stored, supported: status.supported, state: status.state },
+    integrity: status.integrity?.join("; ") ?? status.error ?? "not checked",
+    lastMigration: last ? { version: last.version, name: last.name, appliedAt: last.applied_at, appVersion: last.app_version } : null,
+    preMigrateSnapshots: status.snapshots.length,
+    latestBackup: archives[0] ?? null,
+  };
+}
+
+/** backup, backup verify, restore and db status: no runtime, so nothing opens or migrates the database. */
+async function dataCommand(cmd: "backup" | "restore" | "db", rawArgs: string[]): Promise<void> {
+  const args = [...rawArgs];
+  const config = loadConfig();
+  const passphrase = readPassphrase(takeFlag(args, "--passphrase-file"));
+  if (cmd === "db") {
+    if (args[0] !== "status") usage();
+    const status = inspectSchema(config.dbPath, { backupsDir: config.backupsDir, integrity: true });
+    console.log(JSON.stringify({ ...status, backups: listArchives(config) }, null, 2));
+    if (status.state === "newer than this build" || status.state === "unreadable" ||
+        (status.integrity && status.integrity.join() !== "ok")) process.exitCode = 1;
+    return;
+  }
+  if (cmd === "backup" && args[0] === "verify") {
+    const input = args[1];
+    if (!input) usage();
+    const result = await verifyBackup({ input, tmpDir: config.backupsDir, ...(passphrase !== undefined ? { passphrase } : {}) });
+    const { files: _files, excluded, ...manifest } = result.manifest;
+    console.log(JSON.stringify({ ...result, manifest: { ...manifest, excluded } }, null, 2));
+    if (!result.schema.restorable) process.exitCode = 1;
+    return;
+  }
+  if (cmd === "backup") {
+    const out = takeFlag(args, "--out");
+    const keepRaw = takeFlag(args, "--keep");
+    const includeWorkspace = takeSwitch(args, "--include-workspace");
+    const includeVaultKey = takeSwitch(args, "--include-vault-key");
+    if (args.length > 0) usage();
+    const keep = keepRaw === undefined ? undefined : Number(keepRaw);
+    const result = await createBackup({
+      config, includeWorkspace, includeVaultKey,
+      ...(out !== undefined ? { out } : {}),
+      ...(passphrase !== undefined ? { passphrase } : {}),
+      ...(keep !== undefined ? { keep } : {}),
+    });
+    const { files, excluded, ...manifest } = result.manifest;
+    const summary = JSON.stringify({
+      out: result.out, bytes: result.bytes, files: files.length, manifest, excluded, pruned: result.pruned,
+    }, null, 2);
+    // With --out - the archive is on stdout, so the summary goes to stderr.
+    if (result.out === "-") console.error(summary);
+    else console.log(summary);
+    for (const warning of result.warnings) console.error(`warning: ${warning}`);
+    return;
+  }
+  const force = takeSwitch(args, "--force");
+  const noStop = takeSwitch(args, "--no-stop");
+  const input = args[0];
+  if (!input || args.length > 1) usage();
+  const result = await restoreBackup({
+    config, input, force, stop: !noStop,
+    ...(passphrase !== undefined ? { passphrase } : {}),
+  });
+  console.log(JSON.stringify(result, null, 2));
+  for (const warning of result.warnings) console.error(`warning: ${warning}`);
+}
+
 main().catch((err) => {
-  console.error(err);
+  // Operator mistakes get one line; anything else keeps its stack.
+  if (err instanceof BackupError || err instanceof SchemaTooNewError) console.error(`error: ${err.message}`);
+  else console.error(err);
   process.exit(1);
 });

@@ -7,6 +7,7 @@ import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../o
 import { errorMessage } from "../util/errors.js";
 import { asRecord, expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
 import type { Connector, GatewaySocketFactory } from "./types.js";
+import { log } from "../ops/log.js";
 
 /**
  * Email through an AgentMail inbox (https://agentmail.to).
@@ -143,7 +144,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     const from = emailAddress(message.from);
     if (message.labels?.includes("sent") || from === ownAddress) return false;
     if (!senderAllowed(message.from)) {
-      console.log(JSON.stringify({ type: "agentmail.sender_ignored", messageId: message.message_id }));
+      log.info("agentmail.sender_ignored", { messageId: message.message_id });
       return false;
     }
     const { inserted } = insertEvent(db, {
@@ -231,7 +232,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         const type = stringField(event, "type");
         if (type === "event" && stringField(event, "event_type") === "message.received") nudge();
         if (type === "error") {
-          console.error(JSON.stringify({ type: "agentmail.websocket_error", detail: String(raw.data).slice(0, 200) }));
+          log.error("agentmail.websocket_error", { detail: String(raw.data).slice(0, 200) });
         }
       });
       ws.addEventListener("close", finish);
@@ -246,7 +247,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       try {
         await listen(url, signal);
       } catch (error) {
-        console.error(JSON.stringify({ type: "agentmail.websocket_failed", error: errorMessage(error) }));
+        log.error("agentmail.websocket_failed", { error: errorMessage(error) });
       }
       if (signal.aborted) break;
       backoff = Date.now() - started > 60_000 ? 1_000 : Math.min(backoff * 2, 300_000);
@@ -283,7 +284,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
           await poll(signal);
         } catch (error) {
           if (signal.aborted) break;
-          console.error(JSON.stringify({ type: "agentmail.poll_failed", error: errorMessage(error) }));
+          log.error("agentmail.poll_failed", { error: errorMessage(error) });
         }
         if (nudged) continue;
         await sleep(config.agentmailPollSeconds * 1000, signal, (done) => {

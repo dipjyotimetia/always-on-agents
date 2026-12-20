@@ -1,0 +1,12 @@
+{
+  "models": {
+    "anthropic/claude-sonnet-5-5": { "input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5 },
+    "gemini/gemini-3.8-flash": { "input": 1.5, "output": 7.5, "cacheRead": 0.15, "since": "2027-01-01" },
+    "openai/my-finetune-*": {
+      "input": 3,
+      "output": 12,
+      "long": { "aboveInputTokens": 272000, "input": 6, "output": 18 }
+    },
+    "local-llama": { "input": 0, "output": 0 }
+  }
+}

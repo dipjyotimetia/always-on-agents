@@ -68,9 +68,12 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
         },
       });
 
+      const cached = response.usageMetadata?.cachedContentTokenCount ?? 0;
       const usage = {
         inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
-        outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+        // Thinking tokens are billed as output.
+        outputTokens: (response.usageMetadata?.candidatesTokenCount ?? 0) + (response.usageMetadata?.thoughtsTokenCount ?? 0),
+        ...(cached > 0 ? { cacheReadTokens: cached } : {}),
       };
       const calls = response.functionCalls ?? [];
       const toolCalls: ToolCall[] = calls.flatMap((call) => {

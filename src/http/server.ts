@@ -12,6 +12,8 @@ import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpHttp } from "../mcp/http.js";
+import { Health } from "../ops/health.js";
+import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
 
 export type HandlerDeps = {
   db: Db;
@@ -26,6 +28,8 @@ export type HandlerDeps = {
   serveListener?: boolean;
   /** Secret broker, for the Secrets view. */
   secrets?: SecretBroker;
+  /** Loop heartbeats for GET /ready; without it /ready checks only the database. */
+  health?: Health;
 };
 
 import type { SecretBroker } from "../secrets/broker.js";
@@ -63,6 +67,12 @@ async function handle(
       return json(res, 200, { ok: true });
     }
 
+    // Readiness for orchestrators: database, worker lease, scheduler and dispatcher loops.
+    if (req.method === "GET" && url.pathname === "/ready") {
+      const report = (deps.health ?? new Health()).report(deps.db, deps.config);
+      return json(res, report.ok ? 200 : 503, report);
+    }
+
     if (deps.config.enableUi && await handleMcpHttp({
       deps, req, res, url,
       readJson: async () => {
@@ -96,6 +106,7 @@ async function handle(
       }
       if (!operator) {
         const limited = !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed;
+        if (limited) countIncident("aoa.http.rate_limited", { route: "/api" });
         return json(res, limited ? 429 : 401, { error: limited ? "too many failed sign-ins" : "operator authentication required" });
       }
       // Tailscale identity is ambient like a cookie, so writes also need a header
@@ -127,52 +138,17 @@ async function handle(
     }
 
     if (req.method === "POST" && url.pathname === "/events") {
-      const rl = checkRateLimit(
-        deps.db,
-        `events:${client}`,
-        deps.config.rateLimitPerMinute,
-      );
-      if (!rl.allowed) return json(res, 429, { error: "rate limit exceeded" });
-
-      const raw = await readRawBody(req, deps.config.maxBodyBytes);
-      const operator = secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
-      if (deps.config.requireWebhookSecret && !deps.config.webhookSecret && !operator) {
-        return json(res, 401, { error: "set WEBHOOK_SECRET and sign events, or send x-approval-secret" });
-      }
-      if (deps.config.webhookSecret && !operator) {
-        const sig = String(req.headers["x-signature"] ?? "");
-        if (!verifySignature(deps.config.webhookSecret, raw, sig)) {
-          return json(res, 401, { error: "invalid signature" });
-        }
-      }
-
-      const body = parseBody(raw);
-      const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
-      const source = String(rawSource ?? "webhook");
-      if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator"].includes(source)) {
-        return json(res, 400, { error: "reserved event source" });
-      }
-      const sourceId = String(rawSourceId ?? rawId ?? "");
-      if (!sourceId) return json(res, 400, { error: "sourceId required" });
-
-      const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
-      if (sessionKey && /^(routine|ephemeral|task|chat):/.test(sessionKey)) {
-        return json(res, 400, { error: "reserved session key" });
-      }
-      const result = insertEvent(deps.db, {
-        inboxId: String(inboxId ?? "default"),
-        source,
-        sourceId,
-        sessionKey,
-        payload: payload ?? body,
-        maxAttempts: deps.config.eventMaxAttempts,
-      });
-
-      deps.onEvent?.();
-      return json(res, 200, {
-        ok: true,
-        inserted: result.inserted,
-        eventId: result.event?.id ?? null,
+      // A server span that continues the caller's trace (W3C traceparent). The event
+      // stores this span's context, so the run that handles it links back here.
+      const { traceparent } = req.headers;
+      return await span("POST /events", {
+        kind: "server",
+        parent: parseTraceParent(traceparent),
+        attributes: { "http.request.method": "POST", "http.route": "/events", "url.path": "/events" },
+      }, async (traced) => {
+        const status = await ingestEvent(deps, req, res, client);
+        traced.set({ "http.response.status_code": status });
+        if (status >= 500) traced.fail(`HTTP ${status}`, String(status));
       });
     }
 
@@ -182,7 +158,10 @@ async function handle(
         `approval:${client}`,
         deps.config.rateLimitPerMinute,
       );
-      if (!rl.allowed) return json(res, 429, { error: "rate limit exceeded" });
+      if (!rl.allowed) {
+        countIncident("aoa.http.rate_limited", { route: "/events/approval" });
+        return json(res, 429, { error: "rate limit exceeded" });
+      }
 
       const raw = await readRawBody(req, deps.config.maxBodyBytes);
       const { secret: bodySecret, deferredId: rawDeferredId, decision } = parseBody(raw);
@@ -215,6 +194,60 @@ async function handle(
       : message === "body too large" ? 413 : err instanceof ApprovalConflict ? 409 : 500;
     json(res, status, { error: status === 500 ? "internal server error" : message });
   }
+}
+
+/** POST /events: verify, validate and insert one event. Returns the HTTP status sent. */
+async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerResponse, client: string): Promise<number> {
+  const reply = (status: number, body: unknown): number => {
+    json(res, status, body);
+    return status;
+  };
+  const rl = checkRateLimit(deps.db, `events:${client}`, deps.config.rateLimitPerMinute);
+  if (!rl.allowed) {
+    countIncident("aoa.http.rate_limited", { route: "/events" });
+    return reply(429, { error: "rate limit exceeded" });
+  }
+
+  const raw = await readRawBody(req, deps.config.maxBodyBytes);
+  const operator = secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
+  if (deps.config.requireWebhookSecret && !deps.config.webhookSecret && !operator) {
+    return reply(401, { error: "set WEBHOOK_SECRET and sign events, or send x-approval-secret" });
+  }
+  if (deps.config.webhookSecret && !operator) {
+    const sig = String(req.headers["x-signature"] ?? "");
+    if (!verifySignature(deps.config.webhookSecret, raw, sig)) {
+      return reply(401, { error: "invalid signature" });
+    }
+  }
+
+  const body = parseBody(raw);
+  const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
+  const source = String(rawSource ?? "webhook");
+  if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator"].includes(source)) {
+    return reply(400, { error: "reserved event source" });
+  }
+  const sourceId = String(rawSourceId ?? rawId ?? "");
+  if (!sourceId) return reply(400, { error: "sourceId required" });
+
+  const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
+  if (sessionKey && /^(routine|ephemeral|task|chat):/.test(sessionKey)) {
+    return reply(400, { error: "reserved session key" });
+  }
+  const result = insertEvent(deps.db, {
+    inboxId: String(inboxId ?? "default"),
+    source,
+    sourceId,
+    sessionKey,
+    payload: payload ?? body,
+    maxAttempts: deps.config.eventMaxAttempts,
+  });
+
+  deps.onEvent?.();
+  return reply(200, {
+    ok: true,
+    inserted: result.inserted,
+    eventId: result.event?.id ?? null,
+  });
 }
 
 async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {

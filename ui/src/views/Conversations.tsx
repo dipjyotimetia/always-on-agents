@@ -267,6 +267,17 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
               { header: "Agent", render: (row) => row.agent ?? "main" },
               { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
               { header: "Cost", num: true, render: (row) => (row.costUsd ? usd(row.costUsd) : "—") },
+              {
+                header: "Trace",
+                className: "nowrap",
+                render: (row) => {
+                  if (!row.traceId) return <span className="muted">—</span>;
+                  const short = <span className="mono small" title={row.traceId}>{row.traceId.slice(0, 8)}</span>;
+                  return row.traceUrl && /^https?:\/\//.test(row.traceUrl)
+                    ? <a href={row.traceUrl} target="_blank" rel="noreferrer">{short}</a>
+                    : short;
+                },
+              },
               { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
             ]}
           />

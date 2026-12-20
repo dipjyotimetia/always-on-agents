@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
 import { expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
+import { log } from "../ops/log.js";
 
 /**
  * Discord adapter. Inbound messages arrive over the Discord Gateway websocket
@@ -315,10 +316,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
               }
             }
             void handleDispatch(packet.t ?? "", packet.d).catch((error: unknown) => {
-              console.error(JSON.stringify({
-                type: "discord.dispatch_failed", event: packet.t,
-                error: errorMessage(error),
-              }));
+              log.error("discord.dispatch_failed", { event: packet.t, error: errorMessage(error) });
             });
             break;
           default:
@@ -339,10 +337,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         try {
           const code = await connect(signal, state);
           if (code !== undefined && FATAL_CLOSE.has(code)) {
-            console.error(JSON.stringify({
-              type: "discord.gateway_fatal", code,
+            log.error("discord.gateway_fatal", {
+              code,
               hint: code === 4004 ? "check DISCORD_BOT_TOKEN" : "check the bot's intents (Message Content) in the Developer Portal",
-            }));
+            });
             return;
           }
           if (code !== undefined && RESET_CLOSE.has(code)) {
@@ -351,9 +349,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
           }
         } catch (error) {
           if (signal.aborted) break;
-          console.error(JSON.stringify({
-            type: "discord.gateway_failed", error: errorMessage(error),
-          }));
+          log.error("discord.gateway_failed", { error: errorMessage(error) });
         }
         if (signal.aborted) break;
         backoff = Date.now() - started > 60_000 ? 1_000 : Math.min(backoff * 2, 60_000);

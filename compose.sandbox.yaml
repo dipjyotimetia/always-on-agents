@@ -15,8 +15,9 @@ services:
   agent:
     environment:
       SANDBOX: bwrap
+    # Appended to the security_opt list in compose.yaml, which already sets
+    # no-new-privileges:true; repeating it here makes Compose reject the merge.
     security_opt:
-      - no-new-privileges:true
       - seccomp=unconfined
       - apparmor=unconfined
       - systempaths=unconfined

@@ -21,13 +21,14 @@ import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { summarizeArgs } from "./dispatch.js";
-import { eventsTainted, finishWithoutModel, type RunResult, type RunServices } from "./loop.js";
+import { eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
 import { BUFFER_KINDS, BUFFER_SOURCES } from "../memory/buffer.js";
 import { GOAL_STATUSES } from "../memory/goals.js";
 import { BROWSER_TOOLS, runBrowserTool } from "../tools/browser.js";
 import { argText, executeTool, type ToolContext } from "./tool-registry.js";
-import type { AgentMessage, RunOutcome, TokenUsage, ToolCall } from "./types.js";
+import type { AgentMessage, ModelUsage, RunOutcome, ToolCall } from "./types.js";
+import { callCost, roundUsd } from "../ops/pricing.js";
 import type { Db } from "../core/db.js";
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
@@ -35,6 +36,9 @@ import type { Brain } from "./types.js";
 import type { LiveRun } from "../ops/live.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, type JsonObject, parseJson, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import {
+  currentTraceId, openSpan, recordModelMetric, recordToolMetric, type OpenSpan, type SpanHandle,
+} from "../ops/telemetry.js";
 
 /**
  * ENGINE=claude-agent-sdk: each run is a Claude Agent SDK query() that resumes
@@ -56,7 +60,7 @@ export type SdkRunOptions = {
   sessionKey: string;
   events: InboxEvent[];
   onCommit?: (outcome: RunOutcome) => void;
-  onUsage?: (usage: TokenUsage) => void;
+  onUsage?: (usage: ModelUsage) => void;
   signal?: AbortSignal;
   guard?: <T>(work: () => T) => T;
   services?: RunServices;
@@ -64,6 +68,9 @@ export type SdkRunOptions = {
   liveRun?: LiveRun;
   /** Injected for tests; only the message stream is used. */
   queryImpl?: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
+  /** The run's root span, opened by the worker. */
+  runSpan?: SpanHandle;
+  onAgent?: (name: string) => void;
 };
 
 export function sdkToolName(toolName: string, server?: { name: string; source: string }): string {
@@ -214,8 +221,9 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const policy = services.policy ?? DEFAULT_POLICY;
   const agents = services.agents ?? new Map();
   const memory = loadMemorySnapshot(config.memoryDir);
-  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+  const usage: RunUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
   const taint = { value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) };
+  opts.runSpan?.trackTaint(taint);
 
   const sessionRow = db.query<{ sdk_session_id: string | null; sdk_cost_total: number }, [string, string]>(
     "SELECT sdk_session_id, sdk_cost_total FROM sessions WHERE session_key = ? AND inbox_id = ?",
@@ -258,6 +266,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const { taskId: parentTaskId, goal: taskGoal, fresh: freshSession } = recordOrEmpty(taskPayload);
   const agent = agentName ? agents.get(agentName) : undefined;
   if (agentName && !agent) throw new Error(`unknown agent: ${agentName}`);
+  if (agent) opts.onAgent?.(agent.name);
+  opts.runSpan?.set({ "aoa.tainted": taint.value, "gen_ai.provider.name": "anthropic", "gen_ai.request.model": agent?.model ?? config.anthropicModel });
 
   let deferredId: string | undefined;
   let notified: string | undefined;
@@ -371,6 +381,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     events: events.map((event) => ({ id: event.id, source: event.source, sourceId: event.source_id, payload: parse(event.payload) ?? event.payload })),
   });
   const prompt = routineContext?.dynamicContext ? `${eventsPrompt}\n\n${routineContext.dynamicContext}` : eventsPrompt;
+  opts.runSpan?.content("langfuse.observation.input", prompt);
 
   const options: Options = {
     abortController: abort,
@@ -393,14 +404,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     }])),
     maxTurns: agent?.maxTurns ?? config.maxTurnsPerRun,
     maxBudgetUsd: config.maxBudgetUsdPerRun,
-    env: {
-      ...scrubbedEnv(config),
-      HOME: sdkHome,
-      ...(config.anthropicApiKey ? { ANTHROPIC_API_KEY: config.anthropicApiKey } : {}),
-      ...(config.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: config.anthropicBaseUrl } : {}),
-      CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(config.subagentMaxDepth),
-      CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(config.subagentConcurrency),
-    },
+    env: sdkEnv(config, sdkHome),
     ...(sessionRow?.sdk_session_id && !freshSession ? { resume: sessionRow.sdk_session_id } : {}),
     ...(sandboxMode !== "none" || config.sandbox === "bwrap" ? {
       sandbox: {
@@ -425,47 +429,66 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const previousCost = sessionRow?.sdk_cost_total ?? 0;
   let sdkCostTotal: number | undefined;
   let error: string | undefined;
+  const traced = new SdkTrace(agent?.name ?? "main", config);
   try {
     for await (const message of (opts.queryImpl ?? query)({ prompt, options })) {
       if ("session_id" in message && typeof message.session_id === "string") sdkSessionId = message.session_id;
       if (opts.liveRun) reportSdkProgress(opts.liveRun, message, liveCalls);
+      traced.observe(message);
       if (message.type === "result") {
         sdkCostTotal = message.total_cost_usd;
         // modelUsage covers subagents and side calls too; usage is the main loop only.
         const models = Object.values(message.modelUsage ?? {});
-        const turn = models.length > 0 ? {
+        const tokens = models.length > 0 ? {
           inputTokens: models.reduce((sum, item) => sum + item.inputTokens + item.cacheReadInputTokens + item.cacheCreationInputTokens, 0),
           outputTokens: models.reduce((sum, item) => sum + item.outputTokens, 0),
+          cacheReadTokens: models.reduce((sum, item) => sum + item.cacheReadInputTokens, 0),
+          cacheWriteTokens: models.reduce((sum, item) => sum + item.cacheCreationInputTokens, 0),
         } : {
           inputTokens: (message.usage.input_tokens ?? 0) + (message.usage.cache_read_input_tokens ?? 0) +
             (message.usage.cache_creation_input_tokens ?? 0),
           outputTokens: message.usage.output_tokens ?? 0,
+          cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+          cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
+        };
+        // The SDK's own total is the source of truth for cost. Only when it reports none
+        // is the run priced from the table, at the configured model.
+        const model = agent?.model ?? config.anthropicModel;
+        const turn: ModelUsage = {
+          ...tokens,
+          provider: "anthropic",
+          model,
+          costUsd: sdkCostTotal === undefined
+            ? callCost(config, "anthropic", model, tokens).usd
+            : sdkRunCost(sdkCostTotal, previousCost, Boolean(sessionRow?.sdk_session_id)),
         };
         usage.inputTokens += turn.inputTokens;
         usage.outputTokens += turn.outputTokens;
+        usage.costUsd += turn.costUsd;
         opts.onUsage?.(turn);
         opts.liveRun?.turn(turn);
         if (message.subtype === "success") finalText = message.result;
         else if (!deferredId) error = message.subtype;
+        opts.runSpan?.set({ "aoa.turns": message.num_turns, "aoa.sdk.total_cost_usd": message.total_cost_usd });
       }
     }
   } catch (caught) {
     if (opts.signal?.aborted) throw caught;
     if (!deferredId) error = errorMessage(caught);
   } finally {
+    traced.close();
     clearTimeout(wall);
     opts.signal?.removeEventListener("abort", onAbort);
   }
 
-  // A resumed session reports a running total that includes earlier runs.
-  const costUsd = sdkCostTotal === undefined ? 0
-    : sdkCostTotal >= previousCost && sessionRow?.sdk_session_id ? sdkCostTotal - previousCost : sdkCostTotal;
+  const costUsd = roundUsd(usage.costUsd);
   const outcome: RunOutcome = deferredId
     ? { type: "deferred", deferredId, summary: "approval required" }
     : error ? { type: "error", error: `claude-agent-sdk: ${error}` }
       : notified ? { type: "notified", body: notified }
         : { type: "silence", reason: silenceReason ?? (taskPayload ? "task report delivered to the parent session" : "no message produced") };
 
+  if (finalText) opts.runSpan?.content("langfuse.observation.output", finalText);
   const transcript: AgentMessage[] = [
     { role: "user", content: prompt.slice(0, 20_000) },
     ...(finalText ? [{ role: "assistant" as const, content: finalText }] : []),
@@ -481,11 +504,11 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
     db.prepare(
-      `INSERT INTO run_log (inbox_id, session_key, event_ids, outcome, silence_reason, tokens_in, tokens_out, agent, cost_usd)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO run_log (inbox_id, session_key, event_ids, outcome, silence_reason, tokens_in, tokens_out, agent, cost_usd, trace_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(inboxId, sessionKey, JSON.stringify(events.map((event) => event.id)), outcome.type,
       outcome.type === "silence" ? outcome.reason : outcome.type === "error" ? outcome.error : null,
-      usage.inputTokens, usage.outputTokens, agent?.name ?? null, costUsd);
+      usage.inputTokens, usage.outputTokens, agent?.name ?? null, costUsd, currentTraceId() ?? null);
     const parentSessionKey = taskPayload ? stringField(taskPayload, "parentSessionKey") : undefined;
     if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
         parentSessionKey !== undefined) {
@@ -500,6 +523,145 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     opts.onCommit?.(outcome);
   });
   return { outcome, transcript, eventIds: events.map((event) => event.id), usage };
+}
+
+/**
+ * The environment the Claude Agent SDK process gets: the scrubbed allowlist,
+ * its own HOME, and the Anthropic key it needs. Runtime secrets such as
+ * Langfuse keys and OTLP headers are never in it.
+ */
+export function sdkEnv(config: Config, sdkHome: string): Record<string, string> {
+  return {
+    ...scrubbedEnv(config),
+    HOME: sdkHome,
+    ...(config.anthropicApiKey ? { ANTHROPIC_API_KEY: config.anthropicApiKey } : {}),
+    ...(config.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: config.anthropicBaseUrl } : {}),
+    CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(config.subagentMaxDepth),
+    CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(config.subagentConcurrency),
+  };
+}
+
+/**
+ * Spans from the SDK message stream. The SDK runs the model loop itself, so a
+ * model turn becomes a `chat` span from the previous stream message to the
+ * assistant message, and a tool call an `execute_tool` span from its tool_use
+ * block to its tool_result. Subagent work nests under the Task call that started it.
+ */
+class SdkTrace {
+  private lastAt = Date.now();
+  private readonly tools = new Map<string, { span: OpenSpan; name: string; at: number }>();
+  private readonly seen = new Set<string>();
+  private readonly agent: string;
+  private readonly config: Config;
+
+  constructor(agent: string, config: Config) {
+    this.agent = agent;
+    this.config = config;
+  }
+
+  observe(message: SDKMessage): void {
+    try {
+      if (message.type === "assistant") this.assistant(message);
+      else if (message.type === "user") this.toolResults(message);
+    } catch {
+      // Telemetry never breaks a run.
+    }
+  }
+
+  private assistant(message: Extract<SDKMessage, { type: "assistant" }>): void {
+    const parent = message.parent_tool_use_id ? this.tools.get(message.parent_tool_use_id)?.span : undefined;
+    const depth = message.parent_tool_use_id ? 1 : 0;
+    const body = message.message;
+    // The SDK streams one content block per message; blocks of one API call share its id.
+    if (!this.seen.has(body.id)) {
+      this.seen.add(body.id);
+      const usage = {
+        inputTokens: (body.usage.input_tokens ?? 0) + (body.usage.cache_read_input_tokens ?? 0) +
+          (body.usage.cache_creation_input_tokens ?? 0),
+        outputTokens: body.usage.output_tokens ?? 0,
+        cacheReadTokens: body.usage.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: body.usage.cache_creation_input_tokens ?? 0,
+      };
+      // Display only: Langfuse shows a per-generation cost. The run's cost comes from the SDK's total.
+      const { usd } = callCost(this.config, "anthropic", body.model, usage);
+      const chat = openSpan(`chat ${body.model}`, {
+        kind: "client",
+        startTime: this.lastAt,
+        ...(parent ? { parentSpan: parent } : {}),
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.provider.name": "anthropic",
+          "gen_ai.request.model": body.model,
+          "gen_ai.response.model": body.model,
+          "gen_ai.response.id": body.id,
+          "gen_ai.usage.input_tokens": usage.inputTokens,
+          "gen_ai.usage.output_tokens": usage.outputTokens,
+          "gen_ai.agent.name": this.agent,
+          "aoa.depth": depth,
+          "langfuse.observation.type": "generation",
+          "langfuse.observation.model.name": body.model,
+          "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
+        },
+      });
+      const text = body.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+      if (text) chat.content("gen_ai.output.messages", [{ role: "assistant", parts: [{ type: "text", content: text }] }]);
+      chat.end();
+      recordModelMetric({ operation: "chat", provider: "anthropic", model: body.model }, Date.now() - this.lastAt, usage);
+    }
+    for (const block of body.content) {
+      if (block.type !== "tool_use") continue;
+      const name = sdkToolName(block.name, { name: "runtime", source: "sdk" });
+      const tool = openSpan(`execute_tool ${name}`, {
+        ...(parent ? { parentSpan: parent } : {}),
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": name,
+          "gen_ai.tool.call.id": block.id,
+          "gen_ai.agent.name": this.agent,
+          "aoa.depth": depth,
+          "langfuse.observation.type": name === "Task" || name === "Agent" ? "agent" : "tool",
+        },
+      });
+      tool.content("gen_ai.tool.call.arguments", block.input);
+      this.tools.set(block.id, { span: tool, name, at: Date.now() });
+    }
+    this.lastAt = Date.now();
+  }
+
+  private toolResults(message: Extract<SDKMessage, { type: "user" }>): void {
+    const { content } = message.message;
+    if (typeof content === "string") return;
+    for (const block of content) {
+      if (block.type !== "tool_result") continue;
+      const open = this.tools.get(block.tool_use_id);
+      if (!open) continue;
+      this.tools.delete(block.tool_use_id);
+      const text = typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "");
+      const deferred = /Deferred for operator approval/.test(text);
+      const ok = block.is_error !== true;
+      const outcome = deferred ? "deferred" : ok ? "ok" : "failed";
+      open.span.set({ "aoa.tool.ok": ok, "aoa.tool.deferred": deferred, "aoa.tool.outcome": outcome });
+      if (!ok && !deferred) open.span.fail("the tool returned an error", "tool_error");
+      open.span.content("gen_ai.tool.call.result", text);
+      open.span.end();
+      recordToolMetric({ tool: open.name, outcome }, Date.now() - open.at);
+    }
+    this.lastAt = Date.now();
+  }
+
+  /** End tool spans that never got a result (an interrupt or an abort). */
+  close(): void {
+    for (const open of this.tools.values()) {
+      open.span.set({ "aoa.tool.outcome": "unfinished" });
+      open.span.end();
+    }
+    this.tools.clear();
+  }
+}
+
+/** A resumed session reports a running total that includes earlier runs. */
+function sdkRunCost(total: number, previous: number, resumed: boolean): number {
+  return resumed && total >= previous ? total - previous : total;
 }
 
 function parse(raw: string): JsonObject | undefined {

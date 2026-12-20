@@ -1,6 +1,7 @@
 import type { Db } from "../core/db.js";
 import { nowIso, withTransaction } from "../core/db.js";
 import { asRecord, stringField, tryParseJson } from "../util/json.js";
+import { countIncident, currentTraceParent } from "../ops/telemetry.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 
@@ -18,6 +19,8 @@ export type InboxEvent = {
   last_error: string | null;
   created_at: string;
   updated_at: string;
+  /** W3C traceparent of the request or run that queued the event, when telemetry was on. */
+  trace_parent?: string | null;
 };
 
 export type InsertEventInput = {
@@ -27,6 +30,8 @@ export type InsertEventInput = {
   sessionKey?: string | null;
   payload: unknown;
   maxAttempts?: number;
+  /** Defaults to the active span, so a run can link back to what queued its event. */
+  traceParent?: string | null;
 };
 
 export function insertEvent(
@@ -40,8 +45,8 @@ export function insertEvent(
   const result = db
     .prepare(
       `INSERT OR IGNORE INTO events
-        (inbox_id, source, source_id, session_key, payload, max_attempts)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+        (inbox_id, source, source_id, session_key, payload, max_attempts, trace_parent)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       inboxId,
@@ -50,6 +55,7 @@ export function insertEvent(
       input.sessionKey ?? null,
       payload,
       input.maxAttempts ?? 3,
+      input.traceParent === undefined ? currentTraceParent() ?? null : input.traceParent,
     );
 
   if (result.changes === 0) {
@@ -90,6 +96,7 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
            WHERE id = ?`,
         ).run(now, event.id);
         reportDeadTask(db, event, "exceeded max attempts");
+        countIncident("aoa.events.dead_lettered", { source: event.source });
       } else {
         // Crash reclaim is immediate; soft-fail backoff is applied in markEventsFailed.
         db.prepare(
@@ -170,6 +177,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
          WHERE id = ?`,
       ).run(error, now, id);
       reportDeadTask(db, row, error);
+      countIncident("aoa.events.dead_lettered", { source: row.source });
     } else {
       const backoffSec = Math.min(300, 2 ** row.attempts);
       const next = new Date(Date.now() + backoffSec * 1000).toISOString();

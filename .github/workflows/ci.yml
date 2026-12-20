@@ -42,10 +42,65 @@ jobs:
       - name: Run tests
         run: bun run test
 
+  setup-script:
+    name: Setup script and Compose files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ShellCheck
+        run: shellcheck --version && shellcheck scripts/setup.sh
+      - name: Generate .env for each option combination and validate the Compose configuration
+        run: |
+          set -euo pipefail
+          docker compose version
+          while IFS= read -r opts; do
+            echo "::group::setup.sh ${opts:-(defaults)}"
+            dir="$(mktemp -d)"
+            # shellcheck disable=SC2086 # opts holds several flags
+            ./scripts/setup.sh --no-start --yes --provider mock --dir "$dir" $opts </dev/null
+            test "$(stat -c %a "$dir/.env")" = 600
+            grep -Eq '^APPROVAL_SECRET=[0-9a-f]{64}$' "$dir/.env"
+            (cd "$dir" && docker compose config -q)
+            # Every published port, in every profile, is bound to loopback.
+            (cd "$dir" && docker compose --profile observability --profile tailscale config --format json) |
+              jq -e '[.services[] | .ports[]? | .host_ip] | all(. == "127.0.0.1")'
+            # The agent never receives the bundled services' own secrets.
+            (cd "$dir" && docker compose config --format json) |
+              jq -e '.services.agent.environment | [.GRAFANA_ADMIN_PASSWORD, .LANGFUSE_POSTGRES_PASSWORD, .LANGFUSE_INIT_USER_PASSWORD] | all(. == "")'
+            # A second run changes nothing.
+            cp "$dir/.env" "$dir/env.first"
+            # shellcheck disable=SC2086
+            ./scripts/setup.sh --no-start --yes --dir "$dir" $opts </dev/null
+            diff "$dir/env.first" "$dir/.env"
+            echo "::endgroup::"
+          done <<'EOF'
+
+          --with-observability
+          --with-langfuse
+          --with-sandbox
+          --no-browser --port 9000
+          --with-observability --with-langfuse --with-sandbox --no-browser
+          EOF
+      - name: Compose refuses to start without the generated secrets
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          cp compose.yaml compose.langfuse.yaml "$dir/"
+          cd "$dir"
+          if docker compose config -q 2>/dev/null; then echo "compose.yaml accepted a missing APPROVAL_SECRET"; exit 1; fi
+          printf 'APPROVAL_SECRET=%s\nWEBHOOK_SECRET=x\n' "$(openssl rand -hex 32)" > .env
+          docker compose config -q
+          if docker compose -f compose.yaml -f compose.langfuse.yaml config -q 2>/dev/null; then
+            echo "compose.langfuse.yaml accepted missing secrets"; exit 1
+          fi
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       HARDENED: >-
         --read-only --tmpfs /tmp --tmpfs /home/aoa:uid=10001,gid=10001,mode=0700
@@ -81,3 +136,39 @@ jobs:
             always-on-agents:ci doctor | tee doctor.json
           grep -q '"sandbox": "bwrap"' doctor.json
           grep -q 'data dir hidden inside the sandbox' doctor.json
+      - name: One-command install with the observability profile (setup.sh)
+        env:
+          AOA_WAIT_SECONDS: "180"
+        run: |
+          ./scripts/setup.sh --yes --provider mock --image always-on-agents:ci \
+            --with-observability --dir "$RUNNER_TEMP/aoa"
+          curl -fsS http://127.0.0.1:8787/ready
+      - name: Send a test trace and find it in Tempo
+        working-directory: ${{ runner.temp }}/aoa
+        run: |
+          set -euo pipefail
+          docker compose exec -T agent bun dist/cli.js doctor > /dev/null
+          docker compose exec -T agent bun dist/cli.js telemetry test | tee telemetry.out
+          tid="$(grep -oE '\b[0-9a-f]{32}\b' telemetry.out | head -n 1 || true)"
+          found=false
+          for _ in $(seq 1 30); do
+            if [ -n "$tid" ]; then
+              code="$(docker compose exec -T otel-lgtm curl -s -o /dev/null -w '%{http_code}' "http://localhost:3200/api/v2/traces/$tid")"
+              if [ "$code" = 200 ]; then found=true; break; fi
+            else
+              n="$(docker compose exec -T otel-lgtm curl -s -G http://localhost:3200/api/search --data-urlencode 'q={}' | jq '.traces | length')"
+              if [ "${n:-0}" -gt 0 ]; then found=true; break; fi
+            fi
+            sleep 2
+          done
+          if [ "$found" != true ]; then echo "no trace reached Tempo (trace id: ${tid:-not printed})"; exit 1; fi
+          echo "trace ${tid:-(any)} is in Tempo"
+      - name: Show Compose logs
+        if: always()
+        working-directory: ${{ runner.temp }}/aoa
+        run: |
+          if [ -f .env ]; then
+            docker compose ps
+            docker compose logs --tail 100
+            docker compose down --volumes
+          fi

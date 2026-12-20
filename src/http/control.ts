@@ -77,7 +77,7 @@ export async function handleControl(
         reply(200, { sessions: listSessions(db) });
         return true;
       case "session": {
-        const detail = getSessionDetail(db, url.searchParams.get("key") ?? "");
+        const detail = getSessionDetail(db, url.searchParams.get("key") ?? "", config.traceUrlTemplate);
         if (!detail) throw new HttpError(404, "unknown session");
         reply(200, detail);
         return true;

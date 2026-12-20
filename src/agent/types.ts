@@ -58,15 +58,38 @@ export interface BrainInput {
   cacheableSystemPrefix?: string;
 }
 
+/** Which provider and model actually answered; set by the brain factory, also after a fallback. */
+export interface BrainServed {
+  provider?: string;
+  model?: string;
+}
+
 export type BrainOutput =
-  | { type: "message"; content: string; usage?: TokenUsage }
-  | { type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage };
+  | ({ type: "message"; content: string; usage?: TokenUsage } & BrainServed)
+  | ({ type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage } & BrainServed);
 
 export interface Brain {
   complete(input: BrainInput): Promise<BrainOutput>;
+  /** The provider and model this brain calls first, for telemetry. */
+  readonly label?: { provider: string; model: string };
 }
 
 export interface TokenUsage {
+  /** All input tokens, cached ones included. */
   inputTokens: number;
   outputTokens: number;
+  /** Of inputTokens: read from the provider's prompt cache, when it reports them. */
+  cacheReadTokens?: number;
+  /** Of inputTokens: written to the provider's prompt cache (Anthropic), when it reports them. */
+  cacheWriteTokens?: number;
+}
+
+/** One model call's usage as the loops report it: tokens, cost and who answered. */
+export interface ModelUsage extends TokenUsage {
+  /** USD at the price of the provider and model that answered (src/ops/pricing.ts). */
+  costUsd: number;
+  provider?: string;
+  model?: string;
+  /** True when the provider reported no usage and the runtime estimated it. */
+  estimated?: boolean;
 }

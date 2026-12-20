@@ -3,6 +3,7 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
 import { fireDueTimers } from "./store.js";
+import type { Health } from "../ops/health.js";
 
 export async function runScheduler(opts: {
   db: Db;
@@ -10,10 +11,12 @@ export async function runScheduler(opts: {
   once?: boolean;
   signal?: AbortSignal;
   onFire?: (count: number) => void;
+  health?: Health;
 }): Promise<number> {
   let total = 0;
 
   const tick = () => {
+    opts.health?.beat("scheduler");
     if (isStopped(opts.config)) return 0;
     const n = fireDueTimers(opts.db);
     if (n > 0) opts.onFire?.(n);

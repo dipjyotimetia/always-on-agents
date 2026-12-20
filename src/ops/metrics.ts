@@ -3,6 +3,7 @@ import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
 import { isStopped } from "../core/stop.js";
 import { inboxAccount, microsToUsd, walletTotals } from "../wallet/ledger.js";
+import type { RuntimeGauges } from "./telemetry.js";
 
 export type BacklogMetrics = {
   stopped: boolean;
@@ -95,4 +96,29 @@ export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[
      FROM run_log WHERE inbox_id = ? AND created_at >= ?
      GROUP BY day, agent ORDER BY day DESC, costUsd DESC`,
   ).all(inboxId, since);
+}
+
+/** Values for the OpenTelemetry observable gauges; see observeRuntime in ops/telemetry.ts. */
+export function readRuntimeGauges(db: Db, config: Config, inboxId = "default"): RuntimeGauges {
+  const backlog = getBacklogMetrics(db, config, inboxId);
+  const oldest = db.prepare<{ created_at: string | null }, [string]>(
+    `SELECT MIN(created_at) AS created_at FROM events WHERE inbox_id = ? AND status = 'pending'`,
+  ).get(inboxId)?.created_at;
+  const oldestMs = oldest ? Date.parse(oldest) : Number.NaN;
+  return {
+    eventsByStatus: backlog.events,
+    oldestPendingAgeSeconds: Number.isFinite(oldestMs) ? Math.max(0, (Date.now() - oldestMs) / 1000) : 0,
+    outbox: {
+      pending: backlog.outboxPending,
+      sending: backlog.outboxSending,
+      failed: count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'failed'`),
+    },
+    approvalsPending: backlog.deferredPending,
+    timersActive: count(db, `SELECT COUNT(*) AS c FROM timers WHERE status = 'active'`),
+    runsToday: backlog.runsToday,
+    runsLimit: config.maxRunsPerDay,
+    tokensToday: backlog.tokensToday,
+    tokensLimit: config.maxTokensPerDay,
+    walletAvailableUsd: backlog.walletAvailableUsd,
+  };
 }

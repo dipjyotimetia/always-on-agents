@@ -5,6 +5,8 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
 import { claimPendingOutbox, finishOutboxAttempt, reclaimStaleSending } from "./store.js";
+import { countIncident, span } from "../ops/telemetry.js";
+import type { Health } from "../ops/health.js";
 
 export type Delivery = {
   id: number;
@@ -46,9 +48,13 @@ export async function runDispatcher(opts: {
   deliver?: DeliverFn | undefined;
   once?: boolean;
   signal?: AbortSignal;
+  health?: Health;
 }): Promise<number> {
   const { db, config, signal, deliver } = opts;
-  if (!deliver) return 0;
+  if (!deliver) {
+    opts.health?.markIdle("dispatcher", "no delivery receiver configured");
+    return 0;
+  }
   const instance = db.query<{ value: string }, []>(
     "SELECT value FROM schema_meta WHERE key = 'instance_id'",
   ).get();
@@ -56,6 +62,7 @@ export async function runDispatcher(opts: {
   let sent = 0;
   const canDeliver = () => !signal?.aborted && !isStopped(config);
   do {
+    opts.health?.beat("dispatcher");
     if (canDeliver()) {
       reclaimStaleSending(db, Math.max(60_000, config.deliveryTimeoutMs * 2));
       for (let count = 0; count < 20 && canDeliver(); count++) {
@@ -65,33 +72,51 @@ export async function runDispatcher(opts: {
           finishOutboxAttempt(db, row, { type: "suppressed", reason: "empty body" });
           continue;
         }
-        const timeout = AbortSignal.timeout(config.deliveryTimeoutMs);
-        const stop = new AbortController();
-        const deliverySignal = AbortSignal.any(signal
-          ? [signal, timeout, stop.signal] : [timeout, stop.signal]);
-        const watcher = setInterval(() => {
-          if (isStopped(config)) stop.abort(new Error("runtime stopped"));
-        }, 100);
-        try {
-          const meta = recordOrEmpty(parseJson(row.meta));
-          // The detailed approval remains in the authenticated operator UI.
-          const deliveryMeta = { ...meta };
-          if (row.channel === "approval") Reflect.deleteProperty(deliveryMeta, "arguments");
-          await abortable(deliverySignal, async () => deliver({
-            id: row.id,
-            inboxId: row.inbox_id,
-            channel: row.channel,
-            body: row.body,
-            meta: deliveryMeta,
-            idempotencyKey: `aoa:${instance.value}:${row.id}`,
-          }, deliverySignal));
-          if (finishOutboxAttempt(db, row, { type: "sent" })) sent++;
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : "delivery failed";
-          finishOutboxAttempt(db, row, { type: "failed", reason });
-        } finally {
-          clearInterval(watcher);
-        }
+        // Each attempt is its own short trace; the message id and channel tie attempts together.
+        const delivered = await span("aoa.outbox.deliver", {
+          kind: "client",
+          root: true,
+          attributes: {
+            "aoa.outbox.id": row.id,
+            "aoa.outbox.channel": row.channel,
+            "aoa.outbox.attempt": row.attempts,
+          },
+        }, async (traced) => {
+          const timeout = AbortSignal.timeout(config.deliveryTimeoutMs);
+          const stop = new AbortController();
+          const deliverySignal = AbortSignal.any(signal
+            ? [signal, timeout, stop.signal] : [timeout, stop.signal]);
+          const watcher = setInterval(() => {
+            if (isStopped(config)) stop.abort(new Error("runtime stopped"));
+          }, 100);
+          try {
+            const meta = recordOrEmpty(parseJson(row.meta));
+            // The detailed approval remains in the authenticated operator UI.
+            const deliveryMeta = { ...meta };
+            if (row.channel === "approval") Reflect.deleteProperty(deliveryMeta, "arguments");
+            await abortable(deliverySignal, async () => deliver({
+              id: row.id,
+              inboxId: row.inbox_id,
+              channel: row.channel,
+              body: row.body,
+              meta: deliveryMeta,
+              idempotencyKey: `aoa:${instance.value}:${row.id}`,
+            }, deliverySignal));
+            traced.set({ "aoa.outbox.status": "sent" });
+            return finishOutboxAttempt(db, row, { type: "sent" });
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : "delivery failed";
+            traced.set({ "aoa.outbox.status": row.attempts < 5 ? "retry" : "failed" });
+            traced.fail(reason, "delivery_failed");
+            countIncident("aoa.delivery.failures", { channel: row.channel });
+            finishOutboxAttempt(db, row, { type: "failed", reason });
+            return false;
+          } finally {
+            clearInterval(watcher);
+            opts.health?.beat("dispatcher");
+          }
+        });
+        if (delivered) sent++;
       }
     }
     if (!opts.once && !signal?.aborted) {
