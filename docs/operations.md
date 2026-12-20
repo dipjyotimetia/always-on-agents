@@ -22,13 +22,21 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | `ingest <json>` | Insert an inbox event. Fields: `source` (default `cli`), `sourceId` (or `id`), `sessionKey`, `payload`. |
 | `followup <secs> [note]` | Create a one-shot follow-up timer. |
 | `schedule <secs>` | Create a recurring timer every `<secs>` seconds. |
-| `routine save [--agent <name>] <name> <secs\|cron:EXPR\|@daily> <instruction>` | Create or update a named routine. |
+| `routine save [--agent <name>] [--skill <skill>] <name> <secs\|cron:EXPR\|@daily> [instruction]` | Create or update a named routine. With `--skill`, the approved skill's instructions go in the run prompt and the instruction is optional. The name `heartbeat` is reserved: use `heartbeat enable`. |
 | `routine list` | List routines. |
 | `routine pause\|resume\|test\|history <name>` | Pause, resume, queue a run now, or show recent runs. |
-| `dream enable [cron]` | Add the nightly memory curation routine (default `30 3 * * *`). |
+| `dream enable [cron]` | Add the nightly memory curation routine (default `30 3 * * *`). Run it again after an upgrade to pick up a newer dream instruction. |
+| `heartbeat enable [cron]` | Create or resume the heartbeat routine that advances active goals (default `0 * * * *`, hourly). |
+| `heartbeat disable` | Pause the heartbeat routine. |
+| `goal list` | List goals, one line each. |
+| `goal show <slug>` | Print a goal file. |
+| `goal pause\|resume\|abandon\|complete <slug>` | Change a goal's status. Resuming respects the cap of 20 active goals. |
+| `offers` | Whether an offer is allowed right now, and the 20 most recent offers. |
+| `offers reopen <topic>` | Allow offers about a topic you declined. |
 | `agents` | List custom agents from `DATA_DIR/agents`. |
 | `skill list\|pending` | List approved or proposed skills. |
 | `skill approve\|reject <name>` | Install or discard a proposed skill. |
+| `skill schedule <skill> [cron]` | Create or update a routine named after the skill that runs it on the given cron, or on the skill's `schedule:` frontmatter when no cron is given. |
 | `approval list` | List pending approvals. |
 | `approval show <id>` | Show one approval with its full stored arguments. |
 | `approval approve\|deny <id>` | Decide an approval. |
@@ -120,7 +128,28 @@ always-on routine resume release-digest
 always-on routine list
 ```
 
+A routine can run an approved skill instead of, or as well as, an instruction. The skill's `SKILL.md` is put in the run prompt as operator-approved instructions, so the agent does not have to remember to load it. If the skill is later removed, the next run does not call the model: it pauses the routine and sends you one notice.
+
+```bash
+always-on routine save --skill daily-brief morning "cron:30 7 * * 1-5"
+always-on skill schedule daily-brief            # uses schedule: from the skill's frontmatter
+always-on skill schedule daily-brief "0 8 * * *"
+```
+
 Use `serve` to process routine events continuously, or run `always-on once` after queuing a test when the service is stopped.
+
+### Heartbeat and goals
+
+The heartbeat is a routine named `heartbeat` that advances the agent's active goals. Turn it on with `HEARTBEAT_CRON` (provisioned on every start) or with `always-on heartbeat enable [cron]`, and pause it with `always-on heartbeat disable`. Its instruction is fixed in code; the routine's stored instruction is not used. When it fires with no active goals and no offer allowed, it records a quiet outcome without calling the model, so an idle heartbeat costs nothing but a run-log row (it still counts toward `MAX_RUNS_PER_DAY`).
+
+```bash
+always-on heartbeat enable "0 9-18 * * 1-5"
+always-on goal list
+always-on goal show renew-passport
+always-on goal pause renew-passport
+always-on offers
+always-on offers reopen tidy-downloads
+```
 
 The agent can schedule its own one-shot follow-ups with `set_followup`, within `MIN_FOLLOWUP_SECONDS` and `MAX_ACTIVE_FOLLOWUPS`.
 
