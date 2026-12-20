@@ -1,9 +1,9 @@
-// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: JSON-RPC and sqlite rows cross a typed boundary
-// biome-ignore-all lint/complexity/useLiteralKeys: index signatures cannot use dot access
+import { z } from "zod";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../agent/types.js";
 import type { Db } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
+import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import { MCP_PROTOCOL_VERSION, McpConfigError, localToolName, parseLocalToolName, stripHeaderAnnotations } from "./protocol.js";
 import type { Client } from "./sdk.js";
 import {
@@ -27,19 +27,48 @@ import {
   type RuntimeMcpServer,
 } from "./store.js";
 
-type RemoteTool = {
-  name: string;
-  description?: string | undefined;
-  inputSchema?: unknown;
-  annotations?: { readOnlyHint?: boolean } | undefined;
-};
+/**
+ * A call as it is stored while it waits for approval. It is read back from the
+ * database when the operator approves, so it is parsed again rather than trusted.
+ */
+const preparedCallSchema = z.object({
+  method: z.enum(["tools/call", "resources/read", "prompts/get"]),
+  params: z.record(z.string(), z.unknown()),
+  label: z.string(),
+  readOnly: z.boolean(),
+  tool: z.object({
+    name: z.string(),
+    description: z.string().optional(),
+    inputSchema: z.unknown().optional(),
+  }).optional(),
+});
 
-type PreparedCall = {
-  method: "tools/call" | "resources/read" | "prompts/get";
-  params: Record<string, unknown>;
-  label: string;
-  readOnly: boolean;
-  tool?: RemoteTool;
+type PreparedCall = z.infer<typeof preparedCallSchema>;
+
+const promptArgumentsSchema = z.record(z.string(), z.string());
+
+/** What the operator's answer to an elicitation becomes on the wire. */
+const elicitationResultSchema = z.object({
+  action: z.enum(["accept", "decline", "cancel"]),
+  content: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+});
+
+/** What the operator's answer to a sampling request becomes on the wire. */
+const samplingResultSchema = z.object({
+  role: z.literal("assistant"),
+  content: z.object({ type: z.literal("text"), text: z.string() }),
+  model: z.string(),
+  stopReason: z.literal("endTurn"),
+});
+
+/** The session a call runs for, and what the runtime knows about how far to trust it. */
+export type McpCallOrigin = {
+  inboxId: string;
+  sessionKey: string;
+  /** True once the session has read untrusted content. */
+  tainted?: boolean;
+  /** True in a subagent, which may not ask the operator for approval. */
+  subagent?: boolean;
 };
 
 type Waiter = {
@@ -67,11 +96,13 @@ export async function mcpToolDefinitions(db: Db, signal: AbortSignal): Promise<T
   return lists.flat();
 }
 
-export async function executeMcpTool(opts: {
+/**
+ * Run a tool of a dashboard-configured server, or defer it for approval. The
+ * result is text from a remote server: callers must treat it as untrusted.
+ */
+export async function executeMcpTool(opts: McpCallOrigin & {
   db: Db;
   call: ToolCall;
-  inboxId: string;
-  sessionKey: string;
   signal: AbortSignal;
   guard: <T>(work: () => T) => T;
 }): Promise<ToolResult | null> {
@@ -81,7 +112,10 @@ export async function executeMcpTool(opts: {
     const server = loadMcpRuntimeByName(opts.db, parsed.serverName);
     if (!server?.enabled) return fail(opts.call.id, "MCP server is disabled");
     const prepared = await prepare(opts.db, server, parsed.remoteName, opts.call.arguments, opts.signal);
-    if (needsApproval(server, prepared.readOnly)) {
+    if (needsApproval(server, prepared.readOnly, opts.tainted === true)) {
+      if (opts.subagent) {
+        return fail(opts.call.id, "needs operator approval. Do not retry; include this request in your report so the parent agent can ask for approval.");
+      }
       const deferred = opts.guard(() => deferCall(opts.db, server, prepared, opts.inboxId, opts.sessionKey));
       return {
         toolCallId: opts.call.id,
@@ -101,18 +135,20 @@ export async function executeMcpTool(opts: {
 
 export async function executeApprovedMcp(opts: {
   db: Db;
-  args: Record<string, unknown>;
+  args: JsonObject;
   inboxId: string;
   sessionKey: string;
   signal: AbortSignal;
-}): Promise<unknown> {
-  const serverId = typeof opts.args["serverId"] === "string" ? opts.args["serverId"] : "";
-  const prepared = opts.args["prepared"];
-  if (!serverId || !prepared || typeof prepared !== "object") throw new McpConfigError("stored MCP call is invalid");
+}): Promise<{ status: "ok"; result: string; untrusted: true }> {
+  const serverId = stringField(opts.args, "serverId") ?? "";
+  const { prepared: stored } = opts.args;
+  const prepared = preparedCallSchema.safeParse(stored);
+  if (!serverId || !prepared.success) throw new McpConfigError("stored MCP call is invalid");
   const server = loadMcpRuntime(opts.db, serverId);
   if (!server?.enabled) throw new McpConfigError("MCP server is disabled");
-  const text = await invoke(opts.db, server, prepared as PreparedCall, opts.signal, opts.inboxId, opts.sessionKey);
-  return { status: "ok", result: text.slice(0, 4000) };
+  const text = await invoke(opts.db, server, prepared.data, opts.signal, opts.inboxId, opts.sessionKey);
+  // The text comes from the remote server, so the session that reads it becomes tainted.
+  return { status: "ok", result: text.slice(0, 4000), untrusted: true };
 }
 
 export async function testMcpServer(db: Db, id: string, signal: AbortSignal): Promise<DiscoveredServer> {
@@ -158,10 +194,11 @@ export async function beginOauth(
   }
 }
 
-export async function finishOauth(db: Db, query: URLSearchParams, signal: AbortSignal): Promise<string> {
-  void signal;
+export async function finishOauth(db: Db, query: URLSearchParams): Promise<string> {
   const state = query.get("state") ?? "";
-  const row = db.prepare("SELECT server_id FROM mcp_auth_state WHERE oauth_state = ?").get(state) as { server_id: string } | undefined;
+  const row = state
+    ? db.query<{ server_id: string }, [string]>("SELECT server_id FROM mcp_auth_state WHERE oauth_state = ?").get(state)
+    : null;
   if (!row) throw new McpConfigError("authorization session expired");
   const server = loadMcpRuntime(db, row.server_id);
   if (!server) throw new McpConfigError("MCP server was not found");
@@ -170,13 +207,7 @@ export async function finishOauth(db: Db, query: URLSearchParams, signal: AbortS
   return server.name;
 }
 
-export async function submitElicitation(
-  db: Db,
-  id: string,
-  answers: unknown,
-  signal: AbortSignal,
-): Promise<{ pending: boolean }> {
-  void signal;
+export function submitElicitation(db: Db, id: string, answers: unknown): { pending: boolean } {
   const claimed = claimElicitation(db, id);
   if (!claimed) throw new McpConfigError("elicitation is no longer pending");
   const waiter = waiters.get(id);
@@ -251,21 +282,21 @@ async function prepare(
   db: Db,
   server: RuntimeMcpServer,
   remoteName: string,
-  args: Record<string, unknown>,
+  args: JsonObject,
   signal: AbortSignal,
 ): Promise<PreparedCall> {
   if (remoteName === "aoa_read_resource") {
     if (!server.features.resources) throw new McpConfigError("resources are disabled for this server");
-    const uri = typeof args["uri"] === "string" ? args["uri"] : "";
+    const uri = stringField(args, "uri") ?? "";
     if (!uri) throw new McpConfigError("uri is required");
     return { method: "resources/read", params: { uri }, label: uri, readOnly: true };
   }
   if (remoteName === "aoa_get_prompt") {
     if (!server.features.prompts) throw new McpConfigError("prompts are disabled for this server");
-    const name = typeof args["name"] === "string" ? args["name"] : "";
+    const name = stringField(args, "name") ?? "";
     if (!name) throw new McpConfigError("name is required");
-    const promptArguments = args["arguments"];
-    const promptArgs = promptArguments && typeof promptArguments === "object" && !Array.isArray(promptArguments)
+    const { arguments: promptArguments } = args;
+    const promptArgs = isRecord(promptArguments)
       ? Object.fromEntries(Object.entries(promptArguments).map(([key, value]) => [key, String(value)]))
       : undefined;
     return {
@@ -305,20 +336,21 @@ async function invoke(
     throw new McpConfigError("Connect this OAuth server from the dashboard");
   }
   return usingClient(db, server, signal, async (client) => {
+    const { uri: rawUri, name: rawName, arguments: rawArguments } = prepared.params;
     if (prepared.method === "resources/read") {
-      const uri = String(prepared.params["uri"] ?? "");
+      const uri = typeof rawUri === "string" ? rawUri : "";
       const result = await client.readResource({ uri }, { signal });
       return textOf(result).slice(0, 16_000);
     }
     if (prepared.method === "prompts/get") {
-      const name = String(prepared.params["name"] ?? "");
-      const args = prepared.params["arguments"] as Record<string, string> | undefined;
-      const result = await client.getPrompt({ name, ...(args ? { arguments: args } : {}) }, { signal });
+      const name = typeof rawName === "string" ? rawName : "";
+      const args = promptArgumentsSchema.safeParse(rawArguments);
+      const result = await client.getPrompt({ name, ...(args.success ? { arguments: args.data } : {}) }, { signal });
       return textOf(result).slice(0, 16_000);
     }
     await client.listTools();
     const result = await client.callTool(
-      { name: String(prepared.params["name"]), arguments: argsOf(prepared.params["arguments"]) },
+      { name: typeof rawName === "string" ? rawName : "", arguments: recordOrEmpty(rawArguments) },
       { signal },
     );
     const text = textOf(result);
@@ -359,18 +391,13 @@ function installHandlers(
   if (server.capabilities.elicitationForm || server.capabilities.elicitationUrl) {
     client.setRequestHandler("elicitation/create", async (request: unknown) => {
       const value = await waitForOperator(db, server, signal, session, "elicitation/create", paramsOf(request));
-      return value as { action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean> };
+      return expectShape(elicitationResultSchema, value, "elicitation answer");
     });
   }
   if (server.capabilities.sampling) {
     client.setRequestHandler("sampling/createMessage", async (request: unknown) => {
       const value = await waitForOperator(db, server, signal, session, "sampling/createMessage", paramsOf(request));
-      return value as {
-        role: "assistant";
-        content: { type: "text"; text: string };
-        model: string;
-        stopReason: "endTurn";
-      };
+      return expectShape(samplingResultSchema, value, "sampling answer");
     });
   }
 }
@@ -381,7 +408,7 @@ function waitForOperator(
   signal: AbortSignal,
   session: { inboxId: string; sessionKey: string },
   method: string,
-  params: Record<string, unknown>,
+  params: JsonObject,
 ): Promise<unknown> {
   const id = createElicitation(db, {
     serverId: server.id,
@@ -439,53 +466,44 @@ function deferCall(db: Db, server: RuntimeMcpServer, prepared: PreparedCall, inb
   return row;
 }
 
-function needsApproval(server: RuntimeMcpServer, readOnly: boolean): boolean {
+/**
+ * "writes" trusts the server's read-only hint only while the session is clean:
+ * once it has read untrusted content, even a read can carry data out in its
+ * arguments, so it waits for the operator like web_fetch does.
+ */
+function needsApproval(server: RuntimeMcpServer, readOnly: boolean, tainted: boolean): boolean {
   if (server.approval === "never") return false;
   if (server.approval === "always") return true;
-  return !readOnly;
+  return !readOnly || tainted;
 }
 
 function toolSchema(schema: unknown): ToolInputSchema {
-  const raw = schema && typeof schema === "object" && !Array.isArray(schema)
-    ? schema as Record<string, unknown>
-    : {};
-  const properties = raw["properties"];
-  const required = raw["required"];
-  const additional = raw["additionalProperties"];
+  const { properties, required, additionalProperties } = recordOrEmpty(schema);
   return {
     type: "object",
-    properties: properties && typeof properties === "object" && !Array.isArray(properties)
-      ? properties as Record<string, unknown>
-      : {},
+    properties: isRecord(properties) ? properties : {},
     ...(Array.isArray(required) ? { required: required.filter((item): item is string => typeof item === "string") } : {}),
-    ...(typeof additional === "boolean" ? { additionalProperties: additional } : {}),
+    ...(typeof additionalProperties === "boolean" ? { additionalProperties } : {}),
   };
 }
 
-function paramsOf(request: unknown): Record<string, unknown> {
-  if (!request || typeof request !== "object") return {};
-  const params = (request as { params?: unknown }).params;
-  if (params && typeof params === "object" && !Array.isArray(params)) return params as Record<string, unknown>;
-  return request as Record<string, unknown>;
-}
-
-function argsOf(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+/** The params of a server-to-client request, whichever way the SDK hands it over. */
+function paramsOf(request: unknown): JsonObject {
+  const record = recordOrEmpty(request);
+  const { params } = record;
+  return isRecord(params) ? params : record;
 }
 
 function textOf(result: unknown): string {
-  if (!result || typeof result !== "object") return JSON.stringify(result);
-  const record = result as { content?: unknown; structuredContent?: unknown; messages?: unknown };
+  if (!isRecord(result)) return JSON.stringify(result);
+  const { content, structuredContent, messages } = result;
   const parts: string[] = [];
-  if (Array.isArray(record.content)) {
-    for (const block of record.content) {
-      if (block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string") {
-        parts.push((block as { text: string }).text);
-      }
-    }
+  for (const block of Array.isArray(content) ? content : []) {
+    const text = stringField(recordOrEmpty(block), "text");
+    if (text !== undefined) parts.push(text);
   }
-  if (Array.isArray(record.messages)) parts.push(JSON.stringify(record.messages));
-  if (record.structuredContent !== undefined) parts.push(JSON.stringify(record.structuredContent));
+  if (Array.isArray(messages)) parts.push(JSON.stringify(messages));
+  if (structuredContent !== undefined) parts.push(JSON.stringify(structuredContent));
   const text = parts.join("\n").trim();
   return text || JSON.stringify(result);
 }

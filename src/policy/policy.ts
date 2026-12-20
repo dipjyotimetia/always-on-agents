@@ -74,8 +74,20 @@ const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
 export const READ_ONLY_COMMAND =
   "^(?!.*\\s--?(output|ext-diff|textconv|exec|open-files-in-pager)\\b)(ls|pwd|cat|head|tail|wc|grep|git (status|log|diff|show|branch))( [^;&|<>`$\\\\(){}\\n\\r]*)?$";
 
+/** Tools that write a file at a path the agent chooses (native and Claude Agent SDK names). */
+const FILE_WRITE_TOOLS = ["write_file", "edit_file", "Write", "Edit"] as const;
+
 export const DEFAULT_POLICY: Policy = {
   rules: [
+    // Git runs programs named in .git/config and .git/hooks, and the read-only git
+    // commands below run without approval. A write there would turn an allowed
+    // `git status` into an unapproved command, so it waits for the operator.
+    ...FILE_WRITE_TOOLS.map((tool): PolicyRule => ({
+      tool,
+      path: "**/.git/**",
+      decision: "ask",
+      reason: "writes inside .git can make git run other programs",
+    })),
     {
       tool: "run_command",
       // The whole command must be one read-only program with plain arguments: no shell

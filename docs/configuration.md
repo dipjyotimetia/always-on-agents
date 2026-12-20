@@ -117,7 +117,7 @@ Timeouts and intervals must be positive 32-bit integers.
 | `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command. |
 | `MAX_TOOL_OUTPUT_BYTES` | `64000` | Tool output returned to the model. |
 | `WEB_FETCH_MAX_BYTES` | `400000` | Largest `web_fetch` response. |
-| `WEB_FETCH_ALLOW_PRIVATE` | `false` | Let `web_fetch` reach private, loopback and metadata addresses. |
+| `WEB_FETCH_ALLOW_PRIVATE` | `false` | Let `web_fetch` and the browser reach private and loopback addresses. Cloud metadata addresses (169.254.0.0/16, `fe80::/10`, `fd00:ec2::254`) stay blocked. |
 | `CHECKPOINTS` | `true` | Snapshot the workspace before file writes and file-changing commands. |
 
 ### Browser

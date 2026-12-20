@@ -163,6 +163,8 @@ describe("MCP servers", () => {
       guard: (work) => work(),
     });
     expect(executed.ok).toBe(true);
+    // The text came from the remote server, so the run that reads it must be tainted.
+    expect(executed.result).toMatchObject({ status: "ok", result: "ran", untrusted: true });
     expect(calls).toHaveLength(1);
     const headers = calls[0]!.headers;
     expect(headers["mcp-name"]).toBe("execute_sql");
@@ -397,6 +399,66 @@ describe("MCP servers", () => {
   });
 });
 
+describe("MCP calls from sessions the runtime trusts less", () => {
+  async function demoServer(): Promise<{ calls: number }> {
+    const seen = { calls: 0 };
+    const fake = await fakeMcp((_req, res, raw) => {
+      const body = JSON.parse(raw) as RpcBody;
+      if (body.method === "server/discover") return rpc(res, body.id, discoverResult());
+      if (body.method === "tools/list") return rpc(res, body.id, toolsResult());
+      seen.calls += 1;
+      return rpc(res, body.id, { resultType: "complete", content: [{ type: "text", text: "sunny" }] });
+    });
+    saveMcpServer(runtime.db, { name: "demo", url: `${fake.url}/mcp`, authType: "none", approval: "writes" });
+    return seen;
+  }
+  const readCall = { id: "read", name: "mcp_demo__get_weather", arguments: { city: "Melbourne" } };
+  const origin = { inboxId: "default", sessionKey: "session", guard: <T>(work: () => T) => work() };
+
+  it("asks before a read-only call once the session has read untrusted content", async () => {
+    const seen = await demoServer();
+    const result = await executeMcpTool({
+      db: runtime.db, call: readCall, ...origin, tainted: true, signal: AbortSignal.timeout(5_000),
+    });
+    expect(result?.deferred).toBe(true);
+    expect(seen.calls).toBe(0);
+  });
+
+  it("does not let a subagent queue an approval request", async () => {
+    const seen = await demoServer();
+    const result = await executeMcpTool({
+      db: runtime.db, call: { ...readCall, name: "mcp_demo__execute_sql" }, ...origin, subagent: true,
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(result?.ok).toBe(false);
+    expect(result?.content).toContain("needs operator approval");
+    expect(seen.calls).toBe(0);
+    const pending = runtime.db.query<{ n: number }, []>("SELECT count(*) AS n FROM deferred_calls").get();
+    expect(pending?.n).toBe(0);
+  });
+
+  it("builds the OAuth redirect from the address the dashboard was opened at", async () => {
+    const fake = await fakeMcp((req, res, raw) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
+        return json(res, { resource: `${fake.url}/mcp`, authorization_servers: [fake.url] });
+      }
+      if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, authorizationServer(fake.url, {}));
+      if (!req.headers.authorization) {
+        res.writeHead(401, { "www-authenticate": "Bearer" });
+        res.end();
+        return;
+      }
+      return rpc(res, (JSON.parse(raw) as { id: string }).id, discoverResult());
+    });
+    const server = saveMcpServer(runtime.db, { name: "user", url: `${fake.url}/mcp`, authType: "oauth", clientId: "app-client" });
+    const base = await dashboard();
+    const started = await post(base, "/api/mcp/oauth/start", { id: server.id });
+    expect(started.redirectUri).toBe(`${base}/mcp/oauth/callback`);
+    expect(new URL(started.url ?? "").searchParams.get("redirect_uri")).toBe(`${base}/mcp/oauth/callback`);
+  });
+});
+
 async function testServer(id: string) {
   const base = await dashboard();
   return post(base, "/api/mcp/servers/test", { id }).then((body) => body.discovered);
@@ -415,6 +477,7 @@ type ApiJson = {
   error?: string;
   server?: { secrets: { bearer: boolean } };
   url?: string;
+  redirectUri?: string;
   pending?: boolean;
   discovered?: { supportedVersions?: string[]; server?: { name?: string } };
 };

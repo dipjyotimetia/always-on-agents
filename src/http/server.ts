@@ -11,7 +11,7 @@ import type { TailscaleClient } from "./tailscale.js";
 import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
-import { handleMcpHttp } from "../mcp/http.js";
+import { handleMcpApi, handleMcpOauthCallback } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
 import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
 
@@ -73,13 +73,9 @@ async function handle(
       return json(res, report.ok ? 200 : 503, report);
     }
 
-    if (deps.config.enableUi && await handleMcpHttp({
-      deps, req, res, url,
-      readJson: async () => {
-        const raw = await readRawBody(req, deps.config.maxBodyBytes);
-        return parseBody(raw);
-      },
-    })) return;
+    if (deps.config.enableUi && req.method === "GET" && url.pathname === "/mcp/oauth/callback") {
+      return await handleMcpOauthCallback({ deps, res, url, client });
+    }
 
     if (serveUi?.(req, res, url)) return;
 
@@ -114,6 +110,11 @@ async function handle(
       if (req.method === "POST" && operator.via === "tailscale" && req.headers["x-aoa-csrf"] !== "1") {
         return json(res, 403, { error: "missing x-aoa-csrf header" });
       }
+      if (await handleMcpApi({
+        deps, method: req.method ?? "GET", path: url.pathname, readJson: body,
+        origin: () => requestOrigin(deps, req),
+        reply: (status, payload) => json(res, status, payload),
+      })) return;
       try {
         const handled = await handleControl(
           deps, req, res, url, operator, body, (status, payload) => json(res, status, payload),
@@ -300,6 +301,19 @@ export function allowedHostValues(config: Config, port: number | undefined = con
     hosts.add(`${tailnetName}:${port}`);
   }
   return hosts;
+}
+
+/**
+ * This server's origin as the caller's browser sees it, taken from a Host header
+ * on the allow-list. `tailscale serve` terminates TLS in front of the serve
+ * socket; every other listener is plain HTTP.
+ */
+export function requestOrigin(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): string {
+  const host = String(req.headers.host ?? "").toLowerCase();
+  if (!allowedHostValues(deps.config, req.socket.localPort ?? deps.config.port).has(host)) {
+    throw new HttpError(400, "open the dashboard by a host name this server allows (ALLOWED_HOSTS) and try again");
+  }
+  return `${deps.serveListener === true ? "https" : "http"}://${host}`;
 }
 
 /** Returns a reason to refuse the request, or undefined when its Host and Origin are acceptable. */

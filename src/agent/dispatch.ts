@@ -127,16 +127,24 @@ function notePolicy(traced: SpanHandle, verdict: PolicyVerdict): void {
 }
 
 async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: SpanHandle): Promise<ToolResult> {
-  if (call.name.startsWith("mcp_") && !call.name.startsWith("mcp__")) {
-    const result = await executeMcpTool({
-      db: ctx.db, call, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, signal: ctx.signal, guard: ctx.guard,
-    });
-    if (!result) return fail(call.id, `unknown MCP tool: ${call.name}`);
-    if (result.ok && !result.deferred) ctx.taint.value = true;
-    return result;
-  }
   if (ctx.allowedTools && !ctx.allowedTools.has(call.name)) {
     return fail(call.id, `tool ${call.name} is not available to this agent`);
+  }
+  // Servers added in the dashboard (mcp_<server>__<tool>). Each server's own approval
+  // mode decides whether a call waits for the operator; the policy file can still deny one.
+  if (call.name.startsWith("mcp_") && !call.name.startsWith("mcp__")) {
+    const verdict = policyVerdict(ctx, call);
+    notePolicy(traced, verdict);
+    if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
+    const result = await executeMcpTool({
+      db: ctx.db, call, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, signal: ctx.signal, guard: ctx.guard,
+      tainted: ctx.taint.value, subagent: ctx.subagent,
+    });
+    if (!result) return fail(call.id, `unknown MCP tool: ${call.name}`);
+    if (!result.ok || result.deferred) return result;
+    // Whatever a remote server returns is data, and the session that read it is tainted.
+    ctx.taint.value = true;
+    return { ...result, content: wrapUntrusted(result.content) };
   }
   const spawnAgent = call.name === "spawn_task" ? stringField(call.arguments, "agent") : undefined;
   if (spawnAgent && !ctx.agents.has(spawnAgent)) {
