@@ -17,7 +17,7 @@ function RetryButton({ event }: { event: EventRow }) {
     success: `Event ${event.id} requeued`,
     invalidates: [["events"]],
   });
-  return <Button size="small" disabled={retry.isPending || retry.isSuccess} onClick={() => retry.mutate(undefined)}>Retry</Button>;
+  return <Button size="small" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Retry</Button>;
 }
 
 export function Logs() {

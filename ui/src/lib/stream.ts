@@ -1,5 +1,6 @@
 import type { LiveEvent, StreamHello } from "../../../src/http/ui/types.js";
 import { authHeaders } from "./api.js";
+import { createBackoff } from "./backoff.js";
 import { isLiveEvent, parseHello, type LiveStatus } from "./live-reducer.js";
 import { createSseParser } from "./sse.js";
 
@@ -33,6 +34,8 @@ export function openStream(handlers: StreamHandlers): () => void {
     }, { once: true });
   });
 
+  const backoff = createBackoff(MIN_DELAY_MS, MAX_DELAY_MS);
+
   const readOnce = async (): Promise<"again" | "stop"> => {
     handlers.onStatus("connecting");
     const res = await fetch(`/api/stream?since=${handlers.since()}`, { headers: authHeaders(), signal, cache: "no-store" });
@@ -41,6 +44,7 @@ export function openStream(handlers: StreamHandlers): () => void {
       return "stop";
     }
     if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
+    backoff.reset();
     handlers.onStatus("live");
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     const parser = createSseParser();
@@ -79,17 +83,14 @@ export function openStream(handlers: StreamHandlers): () => void {
   };
 
   const loop = async () => {
-    let delay = MIN_DELAY_MS;
     while (!signal.aborted) {
       try {
         if (await readOnce() === "stop") return;
-        delay = MIN_DELAY_MS;
       } catch {
         if (signal.aborted) return;
       }
       handlers.onStatus("offline");
-      await sleep(delay);
-      delay = Math.min(delay * 2, MAX_DELAY_MS);
+      await sleep(backoff.next());
     }
   };
   void loop();

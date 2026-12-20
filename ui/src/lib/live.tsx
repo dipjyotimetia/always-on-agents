@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 import type { LiveEvent } from "../../../src/http/ui/types.js";
+import { createBatcher } from "./batch.js";
 import { bool } from "./guards.js";
 import { initialLiveState, liveReducer, type LiveState } from "./live-reducer.js";
 import { invalidate, keys, RUN_END_KEYS } from "./queries.js";
@@ -10,9 +11,15 @@ type LiveContextValue = { state: LiveState; clear(): void };
 
 const LiveContext = createContext<LiveContextValue>({ state: initialLiveState, clear: () => {} });
 
+/** Flush at least this often when animation frames do not fire (a hidden tab). */
+const FLUSH_FALLBACK_MS = 250;
+/** Flush at once past this many queued events, so the queue stays bounded. */
+const MAX_QUEUED = 1_000;
+
 /**
  * Holds the live feed for the whole shell. Events are queued and applied once
- * per animation frame, so a busy run does not re-render the app per token.
+ * per animation frame (or by a timer when frames stop, as in a hidden tab), so
+ * a busy run does not re-render the app per token.
  */
 export function LiveProvider({ children, onUnauthorized }: { children: ReactNode; onUnauthorized(): void }) {
   const [state, dispatch] = useReducer(liveReducer, initialLiveState);
@@ -23,21 +30,23 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
   useEffect(() => {
     let epoch = "";
     let lastSeq = 0;
-    let queue: LiveEvent[] = [];
-    let frame = 0;
+    const batch = createBatcher<LiveEvent>(
+      (events) => dispatch({ type: "events", events }),
+      {
+        frame: (callback) => {
+          const id = requestAnimationFrame(callback);
+          return () => cancelAnimationFrame(id);
+        },
+        timer: (callback, ms) => {
+          const id = setTimeout(callback, ms);
+          return () => clearTimeout(id);
+        },
+      },
+      { fallbackMs: FLUSH_FALLBACK_MS, maxQueued: MAX_QUEUED },
+    );
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let deferredOnly = true;
 
-    const flush = () => {
-      frame = 0;
-      if (queue.length === 0) return;
-      const events = queue;
-      queue = [];
-      dispatch({ type: "events", events });
-    };
-    const scheduleFlush = () => {
-      if (frame === 0) frame = requestAnimationFrame(flush);
-    };
     // Several runs ending together refresh once.
     const scheduleRefresh = (runEnded: boolean) => {
       if (runEnded) deferredOnly = false;
@@ -53,7 +62,7 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
       onStatus: (status) => dispatch({ type: "status", status }),
       onUnauthorized: () => unauthorized.current(),
       onHello: (hello) => {
-        flush();
+        batch.flush();
         if (epoch && epoch !== hello.epoch) lastSeq = 0;
         epoch = hello.epoch;
         dispatch({ type: "hello", hello });
@@ -61,15 +70,14 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
       onEvent: (event) => {
         if (event.seq <= lastSeq) return;
         lastSeq = event.seq;
-        queue.push(event);
-        scheduleFlush();
+        batch.push(event);
         if (event.type === "run.end") scheduleRefresh(true);
         else if (event.type === "tool.end" && bool(event.data, "deferred")) scheduleRefresh(false);
       },
     });
     return () => {
       stop();
-      cancelAnimationFrame(frame);
+      batch.cancel();
       clearTimeout(refreshTimer);
     };
   }, [client]);

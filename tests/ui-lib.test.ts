@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ActiveRun, LiveEvent, LiveEventType } from "../src/http/ui/types.js";
+import { createBackoff } from "../ui/src/lib/backoff.js";
+import { createBatcher, type BatchSchedulers } from "../ui/src/lib/batch.js";
 import { ago, bytes, dur, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
 import {
   FEED_CAP, findToolStart, initialLiveState, isLiveEvent, liveReducer, parseHello, visibleFeed, type LiveState,
@@ -194,5 +196,74 @@ describe("transcript", () => {
     expect(items[4]).toMatchObject({ who: "agent · notified", text: "All good." });
     expect(items[5]).toMatchObject({ who: "event" });
     expect(transcriptHasMessage([{ role: "user", content: wrapped({ events: [{ payload: { type: "operator_message", text: "queued one" } }] }) }], "queued one")).toBe(true);
+  });
+});
+
+describe("reconnect backoff", () => {
+  it("doubles to the cap and starts again from the minimum after a reset", () => {
+    const backoff = createBackoff(1_000, 15_000);
+    expect([backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next()])
+      .toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+    backoff.reset();
+    expect(backoff.next()).toBe(1_000);
+  });
+});
+
+describe("event batcher", () => {
+  function fakeSchedulers() {
+    const frames = new Set<() => void>();
+    const timers = new Set<() => void>();
+    const schedulers: BatchSchedulers = {
+      frame: (callback) => {
+        frames.add(callback);
+        return () => frames.delete(callback);
+      },
+      timer: (callback) => {
+        timers.add(callback);
+        return () => timers.delete(callback);
+      },
+    };
+    const fire = (set: Set<() => void>) => {
+      for (const callback of [...set]) callback();
+    };
+    return { schedulers, frames, timers, fire };
+  }
+
+  it("flushes on the first frame and cancels the timer", () => {
+    const fake = fakeSchedulers();
+    const flushed: number[][] = [];
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 100 });
+    batch.push(1);
+    batch.push(2);
+    expect(fake.frames.size).toBe(1);
+    expect(fake.timers.size).toBe(1);
+    fake.fire(fake.frames);
+    expect(flushed).toEqual([[1, 2]]);
+    expect(fake.timers.size).toBe(0);
+  });
+
+  it("flushes on the timer when frames do not fire, as in a hidden tab", () => {
+    const fake = fakeSchedulers();
+    const flushed: number[][] = [];
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 100 });
+    batch.push(1);
+    fake.fire(fake.timers);
+    expect(flushed).toEqual([[1]]);
+    expect(fake.frames.size).toBe(0);
+    batch.push(2);
+    fake.fire(fake.timers);
+    expect(flushed).toEqual([[1], [2]]);
+  });
+
+  it("stays bounded when nothing fires, and drops the queue on cancel", () => {
+    const fake = fakeSchedulers();
+    const flushed: number[][] = [];
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 3 });
+    for (let i = 0; i < 7; i++) batch.push(i);
+    expect(flushed).toEqual([[0, 1, 2], [3, 4, 5]]);
+    expect(batch.size()).toBe(1);
+    batch.cancel();
+    expect(batch.size()).toBe(0);
+    expect(fake.frames.size + fake.timers.size).toBe(0);
   });
 });

@@ -46,7 +46,7 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus): Da
        FROM timers WHERE status = 'active' ORDER BY due_at ASC LIMIT 15`,
     )
     .all();
-  const goals = listGoals(config.memoryDir);
+  const goals = goalCounts(config.memoryDir);
   const openOffers = db
     .prepare<{ c: number }, []>(`SELECT COUNT(*) AS c FROM offers WHERE inbox_id = 'default' AND status = 'sent'`)
     .get()?.c ?? 0;
@@ -68,7 +68,17 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus): Da
     agentName: config.agentName,
     tailscale: config.tailscaleUsers.length > 0,
     mcp: { servers: listMcpServers(db), elicitations: listPendingElicitations(db) },
-    goals: { active: goals.filter((goal) => goal.status === "active").length, total: goals.length },
+    goals,
     offers: { open: openOffers },
   };
+}
+
+/** Goal counts for the dashboard; a goals directory that cannot be listed counts as none. */
+function goalCounts(memoryDir: string): { active: number; total: number } {
+  try {
+    const goals = listGoals(memoryDir);
+    return { active: goals.filter((goal) => goal.status === "active").length, total: goals.length };
+  } catch {
+    return { active: 0, total: 0 };
+  }
 }

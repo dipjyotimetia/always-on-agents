@@ -412,6 +412,24 @@ describe("goals and outreach API", () => {
     }
   });
 
+  it("skips an unreadable goal entry instead of failing the dashboard and goals list", async () => {
+    goal("tidy-downloads");
+    mkdirSync(path.join(runtime.config.memoryDir, "goals", "x.md"), { recursive: true });
+    const { base, close } = await serve(runtime);
+    try {
+      const dash = await fetch(`${base}/api/dashboard`, { headers: operator });
+      expect(dash.status).toBe(200);
+      expect(z.object({ goals: z.object({ active: z.number(), total: z.number() }) }).parse(await dash.json()).goals)
+        .toEqual({ active: 1, total: 1 });
+      const list = await fetch(`${base}/api/goals`, { headers: operator });
+      expect(list.status).toBe(200);
+      expect(z.object({ goals: z.array(z.object({ slug: z.string() })) }).parse(await list.json()).goals.map((item) => item.slug))
+        .toEqual(["tidy-downloads"]);
+    } finally {
+      await close();
+    }
+  });
+
   it("reports the outreach budget and offers, and reopens a declined topic", async () => {
     recordOffer(runtime.db, { sessionKey: "routine:heartbeat", topic: "tidy-downloads", message: "Shall I tidy Downloads?" });
     resolveOffer(runtime.db, { topic: "tidy-downloads", outcome: "declined" });

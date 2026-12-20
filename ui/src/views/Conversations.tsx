@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { OkResponse, SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
@@ -191,6 +191,12 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
   const data = detail.data ?? null;
   const missing = detail.error instanceof ApiError && detail.error.status === 404;
   const working = sessionKey !== null && [...state.active.values()].some((run) => run.sessionKey === sessionKey);
+  // Once the sent message is in the transcript, drop the optimistic copy, so
+  // it cannot reappear after compaction removes the original from the transcript.
+  const seen = queued !== null && data !== null && queued.key === data.sessionKey && transcriptHasMessage(data.transcript, queued.text);
+  useEffect(() => {
+    if (seen) setQueued(null);
+  }, [seen, setQueued]);
 
   return (
     <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>

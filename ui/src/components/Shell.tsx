@@ -133,7 +133,7 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
         <Button
           variant={stopped ? "ok" : "warn"}
           icon={stopped ? <IconPlay /> : <IconPause />}
-          disabled={!dashboard.data || toggle.isPending}
+          disabled={toggle.isPending}
           onClick={async () => {
             if (!stopped) {
               const ok = await confirm({

@@ -48,7 +48,7 @@ Run `bun run check` and `bun run build` before opening a pull request. `bun run 
 The UI in [`ui/`](../ui) is React 19 with `@tanstack/react-query`, built by Vite to static files in `dist/ui` that [`src/http/ui/static.ts`](../src/http/ui/static.ts) serves. React, Vite and their types are `devDependencies`: the runtime image gains only the built files.
 
 - **Types.** Every response shape lives in [`src/http/ui/types.ts`](../src/http/ui/types.ts), which imports nothing. The server's read models are annotated with these types and the UI imports them, so the two cannot drift. The UI must never import a module that reaches `node:*` or `bun:sqlite`.
-- **Pure logic is tested.** `ui/src/lib/sse.ts`, `live-reducer.ts`, `route.ts`, `format.ts` and `transcript.ts` have no React or DOM types; [`tests/ui-lib.test.ts`](../tests/ui-lib.test.ts) covers them with `bun test`.
+- **Pure logic is tested.** `ui/src/lib/sse.ts`, `live-reducer.ts`, `route.ts`, `format.ts`, `transcript.ts`, `backoff.ts` and `batch.ts` have no React or DOM types; [`tests/ui-lib.test.ts`](../tests/ui-lib.test.ts) covers them with `bun test`.
 - **No inline code.** The page is served with `script-src 'self'; style-src 'self'`. Do not add inline `<script>` or `<style>`, `dangerouslySetInnerHTML`, `eval`, third-party origins or CSS-in-JS that injects `<style>` tags. Dynamic sizes use React's `style` prop, which writes through the CSSOM and is allowed.
 - **Same rules as `src`.** `ui/tsconfig.json` uses the same strict flags as the root config, and Biome lints `ui/`.
 
@@ -99,7 +99,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `system-agent.test.ts` | Policy, hardened ingest, file tools, checkpoints, sandbox, web fetch, cron, Discord, SDK permission gate, agents and skills |
 | `brains.test.ts` | Anthropic, OpenAI and Gemini request mapping, `BRAIN=auto` selection, usage accounting |
 | `control-ui.test.ts` | Control API, goals and outreach routes, serving the built UI and its CSP, and Tailscale sign-in |
-| `ui-lib.test.ts` | The UI's SSE parser, live-feed reducer, hash routes, formatters and transcript builder |
+| `ui-lib.test.ts` | The UI's SSE parser, live-feed reducer, hash routes, formatters, transcript builder, reconnect backoff and event batcher |
 | `secrets.test.ts` | Secret catalog, broker, redaction and use in runs |
 | `email.test.ts` | `send_external` arguments and the AgentMail connector |
 

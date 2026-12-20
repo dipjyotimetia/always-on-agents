@@ -122,6 +122,7 @@ export const useOutreach = () => useQuery({
 /** What a finished run can change. */
 export const RUN_END_KEYS: readonly QueryKey[] = [
   keys.dashboard, ["session"], keys.sessions, keys.approvals, keys.schedules, ["events"], keys.outbox, keys.goals, keys.outreach,
+  keys.catalog, ["usage"], keys.wallet, keys.memory,
 ];
 
 export function invalidate(client: QueryClient, queryKeys: readonly QueryKey[]): void {
