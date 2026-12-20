@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { dockerCommand, removeContainer } from "./docker.js";
+import { realResolve } from "./fs.js";
 import { span } from "../ops/telemetry.js";
 
 export type CommandResult = {
@@ -138,13 +139,19 @@ export function resolveSandbox(config: Config): "bwrap" | "docker" | "none" {
   return "none";
 }
 
-/** Resolve a working directory, which must stay inside the workspace. */
+/**
+ * Resolve a working directory, which must stay inside the workspace. Symlinks
+ * are followed first, so a link inside the workspace cannot point a command at
+ * a directory outside it.
+ */
 export function workspaceCwd(config: Config, requested?: string): string {
-  const cwd = path.resolve(config.workspaceDir, requested ?? ".");
-  if (cwd !== config.workspaceDir && !cwd.startsWith(config.workspaceDir + path.sep)) {
+  const root = realResolve(config.workspaceDir);
+  const cwd = realResolve(path.resolve(config.workspaceDir, requested ?? "."));
+  if (cwd !== root && !cwd.startsWith(root + path.sep)) {
     throw new Error("cwd must be inside the workspace");
   }
-  return cwd;
+  // Callers work with the configured path, which is what the sandbox mounts.
+  return path.join(config.workspaceDir, path.relative(root, cwd));
 }
 
 export type RunCommandOptions = {
@@ -183,18 +190,7 @@ function resolveSandboxQuietly(config: Config): string {
   }
 }
 
-async function runCommandInner(
-  config: Config,
-  opts: {
-    command: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal;
-    /** Extra variables, such as one brokered secret. */
-    env?: Record<string, string>;
-    /** Override SANDBOX_NETWORK for this command. */
-    network?: boolean;
-    /** Refuse to run without bubblewrap. */
-    requireSandbox?: boolean;
-  },
-): Promise<CommandResult> {
+async function runCommandInner(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
   opts.signal?.throwIfAborted();
   const cwd = workspaceCwd(config, opts.cwd);
   const env = scrubbedEnv(config, opts.env);

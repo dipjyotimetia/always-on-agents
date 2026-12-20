@@ -16,26 +16,52 @@ export function isPrivateAddress(address: string): boolean {
   }
   if (version === 6) {
     const lower = address.toLowerCase();
-    if (lower.startsWith("::ffff:")) return isPrivateAddress(lower.slice(7));
+    if (lower.startsWith("::ffff:")) return isPrivateAddress(mappedIpv4(lower.slice(7)));
     // IPv4-compatible (::/96), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) can all reach IPv4 space.
     if (/^::[0-9a-f]{0,4}(:|\.|$)/.test(lower) && lower !== "::") return true;
     if (lower.startsWith("64:ff9b:") || lower.startsWith("2002:")) return true;
     return lower === "::" || lower === "::1" || lower.startsWith("fc") || lower.startsWith("fd") ||
       lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") ||
-      lower.startsWith("feb") || lower.startsWith("ff");
+      lower.startsWith("feb") || lower.startsWith("fec") || lower.startsWith("fed") ||
+      lower.startsWith("fee") || lower.startsWith("fef") || lower.startsWith("ff");
   }
   return true;
 }
 
+/** The IPv4 address in the tail of an IPv4-mapped IPv6 address, written dotted or as two hex groups. */
+function mappedIpv4(tail: string): string {
+  const groups = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
+  if (!groups) return tail;
+  const high = Number.parseInt(groups[1] ?? "", 16);
+  const low = Number.parseInt(groups[2] ?? "", 16);
+  return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
+}
+
+/** Link-local ranges, where cloud metadata services live (169.254.169.254, fd00:ec2::254). */
+function isMetadataAddress(address: string): boolean {
+  const lower = address.toLowerCase();
+  if (lower.startsWith("::ffff:")) return isMetadataAddress(mappedIpv4(lower.slice(7)));
+  if (isIP(lower) === 4) return lower.startsWith("169.254.");
+  return /^fe[89ab]/.test(lower) || lower.startsWith("fd00:ec2:");
+}
+
+/**
+ * Refuse URLs the agent must not fetch. Private and local addresses are refused
+ * unless the operator allowed them; cloud metadata endpoints are refused always,
+ * by name and by the address the name resolves to.
+ */
 export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<void> {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("only http and https URLs");
   if (url.username || url.password) throw new Error("credentials in URLs are not allowed");
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (host === "169.254.169.254" || host === "metadata.google.internal") {
+  if (host === "metadata.google.internal" || host === "metadata") {
+    throw new Error("cloud metadata endpoints are blocked");
+  }
+  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+  if (addresses.some((item) => isMetadataAddress(item.address))) {
     throw new Error("cloud metadata endpoints are blocked");
   }
   if (allowPrivate) return;
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
   if (addresses.length === 0 || addresses.some((item) => isPrivateAddress(item.address))) {
     throw new Error(`refusing to fetch a private or local address (${host})`);
   }

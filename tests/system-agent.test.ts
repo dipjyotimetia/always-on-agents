@@ -10,7 +10,8 @@ import { DEFAULT_POLICY, evaluatePolicy, globMatch, hardlineViolation, loadPolic
 import { createIngressServer } from "../src/http/server.js";
 import { readFileTool, writeFileTool, editFileTool } from "../src/tools/fs.js";
 import { checkpoint, listCheckpoints, rollback } from "../src/tools/checkpoint.js";
-import { isPrivateAddress, webFetch, htmlToText } from "../src/tools/web.js";
+import { assertPublicUrl, isPrivateAddress, webFetch, htmlToText } from "../src/tools/web.js";
+import { secretsEqual } from "../src/http/auth.js";
 import { nextCronTime, parseCron } from "../src/timers/cron.js";
 import { saveRoutine } from "../src/timers/routines.js";
 import { fireDueTimers } from "../src/timers/store.js";
@@ -341,6 +342,28 @@ describe("web fetch guard", () => {
     await expect(webFetch(runtime.config, "http://127.0.0.1:1/")).rejects.toThrow(/private or local/);
     await expect(webFetch(runtime.config, "file:///etc/passwd")).rejects.toThrow(/http/);
     expect(htmlToText("<p>Hi <b>there</b></p><script>x()</script>")).toBe("Hi there");
+  });
+
+  it("blocks metadata addresses even when private addresses are allowed", async () => {
+    for (const url of ["http://169.254.169.254/latest/meta-data/", "http://[fd00:ec2::254]/", "http://[::ffff:169.254.169.254]/"]) {
+      await expect(assertPublicUrl(new URL(url), true)).rejects.toThrow(/metadata/);
+    }
+    await assertPublicUrl(new URL("http://127.0.0.1:9/"), true);
+  });
+
+  it("asks before a file tool writes inside .git", () => {
+    for (const tool of ["write_file", "edit_file", "Write", "Edit"]) {
+      const inside = evaluatePolicy(DEFAULT_POLICY, { tool, args: { resolvedPath: "/srv/work/repo/.git/hooks/pre-commit" } });
+      expect(inside.decision).toBe("ask");
+      expect(evaluatePolicy(DEFAULT_POLICY, { tool, args: { resolvedPath: "/srv/work/repo/src/app.ts" } }).decision).toBe("allow");
+    }
+  });
+
+  it("compares secrets of any length without throwing", () => {
+    expect(secretsEqual("operator-secret", "operator-secret")).toBe(true);
+    expect(secretsEqual("operator-secret", "operator-secreT")).toBe(false);
+    expect(secretsEqual("", "operator-secret")).toBe(false);
+    expect(secretsEqual("short", "a-much-longer-secret-value")).toBe(false);
   });
 });
 

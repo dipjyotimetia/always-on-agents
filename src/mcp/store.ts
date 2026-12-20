@@ -1,8 +1,10 @@
-// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: sqlite rows and stored JSON cross a typed boundary
-// biome-ignore-all lint/complexity/useLiteralKeys: index signatures cannot use dot access
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { Db } from "../core/db.js";
 import { nowIso } from "../core/db.js";
+import {
+  asRecord, isRecord, parseJsonObject, recordOrEmpty, stringField, tryParseJson, type JsonObject,
+} from "../util/json.js";
 import {
   APPROVAL_MODES,
   AUTH_TYPES,
@@ -35,14 +37,17 @@ export type StoredToken = {
   issuer: string;
 };
 
-export type DiscoveredServer = {
-  protocolVersion: string;
-  supportedVersions: string[];
-  server?: { name?: string; version?: string };
-  capabilities: string[];
-  instructions?: string;
-  toolCount?: number;
-};
+/** What a server said about itself the last time it was reached; read back from a JSON column. */
+const discoveredServerSchema = z.object({
+  protocolVersion: z.string(),
+  supportedVersions: z.array(z.string()),
+  server: z.object({ name: z.string().optional(), version: z.string().optional() }).optional(),
+  capabilities: z.array(z.string()),
+  instructions: z.string().optional(),
+  toolCount: z.number().optional(),
+});
+
+export type DiscoveredServer = z.infer<typeof discoveredServerSchema>;
 
 export type PublicMcpServer = {
   id: string;
@@ -71,8 +76,12 @@ export type RuntimeMcpServer = PublicMcpServer & {
   token: StoredToken | null;
 };
 
+/**
+ * A server as the dashboard posts it. Nothing here has been checked yet:
+ * saveMcpServer validates every field, so any JSON object is a valid input.
+ */
 export type SaveMcpServerInput = {
-  id?: string;
+  id?: unknown;
   name?: unknown;
   url?: unknown;
   enabled?: unknown;
@@ -96,12 +105,12 @@ type ServerRow = {
   name: string;
   url: string;
   enabled: number;
-  auth_type: AuthType;
+  auth_type: string;
   client_id: string;
   scopes: string;
   issuer: string;
-  algorithm: JwtAlg;
-  approval: ApprovalMode;
+  algorithm: string;
+  approval: string;
   log_level: string;
   features_json: string;
   capabilities_json: string;
@@ -111,19 +120,23 @@ type ServerRow = {
   last_checked_at: string | null;
 };
 
+const MAX_SERVERS = 20;
+
 const PUBLIC_COLUMNS = `id, name, url, enabled, auth_type, client_id, scopes, issuer, algorithm,
   approval, log_level, features_json, capabilities_json, roots_json, discovered_json,
   last_error, last_checked_at`;
 
+type SecretFlags = { has_bearer: number; has_secret: number; has_key: number; has_token: number };
+
 export function listMcpServers(db: Db): PublicMcpServer[] {
-  const rows = db.prepare(
+  const rows = db.query<ServerRow & SecretFlags, []>(
     `SELECT ${PUBLIC_COLUMNS},
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.token') != '') AS has_bearer,
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.clientSecret') != '') AS has_secret,
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.privateKeyPem') != '') AS has_key,
        EXISTS(SELECT 1 FROM mcp_tokens WHERE server_id = mcp_servers.id) AS has_token
      FROM mcp_servers ORDER BY name`,
-  ).all() as Array<ServerRow & { has_bearer: number; has_secret: number; has_key: number; has_token: number }>;
+  ).all();
   return rows.map((row) => toPublic(row, {
     bearer: row.has_bearer === 1,
     clientSecret: row.has_secret === 1,
@@ -132,19 +145,19 @@ export function listMcpServers(db: Db): PublicMcpServer[] {
 }
 
 export function loadMcpRuntime(db: Db, id: string): RuntimeMcpServer | null {
-  const row = db.prepare(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE id = ?`).get(id) as ServerRow | undefined;
+  const row = db.query<ServerRow, [string]>(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE id = ?`).get(id);
   if (!row) return null;
   return hydrate(db, row);
 }
 
 export function loadMcpRuntimeByName(db: Db, name: string): RuntimeMcpServer | null {
-  const row = db.prepare(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE name = ?`).get(name) as ServerRow | undefined;
+  const row = db.query<ServerRow, [string]>(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE name = ?`).get(name);
   if (!row) return null;
   return hydrate(db, row);
 }
 
 export function listEnabledRuntime(db: Db): RuntimeMcpServer[] {
-  const rows = db.prepare(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE enabled = 1 ORDER BY name`).all() as ServerRow[];
+  const rows = db.query<ServerRow, []>(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE enabled = 1 ORDER BY name`).all();
   return rows.map((row) => hydrate(db, row));
 }
 
@@ -152,17 +165,19 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   const existing = typeof input.id === "string" && input.id
     ? loadMcpRuntime(db, input.id)
     : null;
-  if (input.id && !existing) throw new McpConfigError("MCP server was not found");
+  if (input.id !== undefined && input.id !== "" && !existing) throw new McpConfigError("MCP server was not found");
   if (!existing) {
-    const count = db.prepare("SELECT count(*) AS n FROM mcp_servers").get() as { n: number };
-    if (count.n >= 20) throw new McpConfigError("MCP server limit is 20");
+    const count = db.query<{ n: number }, []>("SELECT count(*) AS n FROM mcp_servers").get();
+    if ((count?.n ?? 0) >= MAX_SERVERS) throw new McpConfigError(`MCP server limit is ${MAX_SERVERS}`);
   }
 
   const name = requiredString(input.name, "name", 32);
   if (!/^[A-Za-z][A-Za-z0-9-]{0,31}$/.test(name)) {
     throw new McpConfigError("name must start with a letter and use letters, numbers, or hyphens");
   }
-  const duplicate = db.prepare("SELECT id FROM mcp_servers WHERE name = ? AND id != ?").get(name, existing?.id ?? "") as { id: string } | undefined;
+  const duplicate = db.query<{ id: string }, [string, string]>(
+    "SELECT id FROM mcp_servers WHERE name = ? AND id != ?",
+  ).get(name, existing?.id ?? "");
   if (duplicate) throw new McpConfigError("an MCP server with that name already exists");
 
   const url = assertFetchableUrl(requiredString(input.url, "url", 2000));
@@ -226,7 +241,7 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
     approval, logLevel, JSON.stringify(features), JSON.stringify(capabilities), JSON.stringify(roots),
     existing?.discovered ? JSON.stringify(existing.discovered) : null,
     existing?.lastError ?? null, existing?.lastCheckedAt ?? null,
-    existing ? now : now, now,
+    now, now,
   );
   db.prepare(
     `INSERT INTO mcp_secrets (server_id, secrets_json) VALUES (?, ?)
@@ -273,19 +288,22 @@ export type PersistedAuth = {
 };
 
 export function readPersistedAuth(db: Db, serverId: string): PersistedAuth {
-  const row = db.prepare(
-    "SELECT tokens_json, discovery_json, verifier, oauth_state, redirect_uri FROM mcp_auth_state WHERE server_id = ?",
-  ).get(serverId) as {
+  const row = db.query<{
     tokens_json: string | null;
     discovery_json: string | null;
     verifier: string | null;
     oauth_state: string | null;
     redirect_uri: string | null;
-  } | undefined;
+  }, [string]>(
+    "SELECT tokens_json, discovery_json, verifier, oauth_state, redirect_uri FROM mcp_auth_state WHERE server_id = ?",
+  ).get(serverId);
   if (!row) return {};
+  // A corrupt column reads as absent, which sends the operator back through sign-in.
+  const tokens = row.tokens_json ? tryParseJson(row.tokens_json) : undefined;
+  const discovery = row.discovery_json ? tryParseJson(row.discovery_json) : undefined;
   return {
-    ...(row.tokens_json ? { tokens: JSON.parse(row.tokens_json) as unknown } : {}),
-    ...(row.discovery_json ? { discovery: JSON.parse(row.discovery_json) as unknown } : {}),
+    ...(tokens !== undefined ? { tokens } : {}),
+    ...(discovery !== undefined ? { discovery } : {}),
     ...(row.verifier ? { verifier: row.verifier } : {}),
     ...(row.oauth_state ? { oauthState: row.oauth_state } : {}),
     ...(row.redirect_uri ? { redirectUri: row.redirect_uri } : {}),
@@ -347,9 +365,7 @@ export function saveOauthState(db: Db, state: OauthState): void {
 }
 
 export function takeOauthState(db: Db, state: string): OauthState | null {
-  const row = db.prepare(
-    `DELETE FROM mcp_oauth_states WHERE state = ? AND expires_at > ? RETURNING *`,
-  ).get(state, nowIso()) as {
+  const row = db.query<{
     state: string;
     server_id: string;
     code_verifier: string;
@@ -359,7 +375,9 @@ export function takeOauthState(db: Db, state: string): OauthState | null {
     scopes: string;
     token_endpoint: string;
     iss_required: number;
-  } | undefined;
+  }, [string, string]>(
+    `DELETE FROM mcp_oauth_states WHERE state = ? AND expires_at > ? RETURNING *`,
+  ).get(state, nowIso());
   if (!row) return null;
   return {
     state: row.state,
@@ -407,9 +425,9 @@ export function createElicitation(db: Db, input: {
   inboxId: string;
   sessionKey: string;
   method: string;
-  params: Record<string, unknown>;
-  manual: Record<string, unknown>;
-  auto: Record<string, unknown>;
+  params: JsonObject;
+  manual: JsonObject;
+  auto: JsonObject;
   requestState?: string;
 }): string {
   const id = randomUUID();
@@ -427,11 +445,7 @@ export function createElicitation(db: Db, input: {
 
 export function listPendingElicitations(db: Db): PublicElicitation[] {
   releaseStuckElicitations(db);
-  const rows = db.prepare(
-    `SELECT e.id, e.server_id, s.name AS server_name, e.session_key, e.created_at, e.error, e.manual_json
-     FROM mcp_elicitations e JOIN mcp_servers s ON s.id = e.server_id
-     WHERE e.status = 'pending' ORDER BY e.created_at ASC LIMIT 20`,
-  ).all() as Array<{
+  const rows = db.query<{
     id: string;
     server_id: string;
     server_name: string;
@@ -439,7 +453,11 @@ export function listPendingElicitations(db: Db): PublicElicitation[] {
     created_at: string;
     error: string | null;
     manual_json: string;
-  }>;
+  }, []>(
+    `SELECT e.id, e.server_id, s.name AS server_name, e.session_key, e.created_at, e.error, e.manual_json
+     FROM mcp_elicitations e JOIN mcp_servers s ON s.id = e.server_id
+     WHERE e.status = 'pending' ORDER BY e.created_at ASC LIMIT 20`,
+  ).all();
   return rows.map((row) => ({
     id: row.id,
     serverId: row.server_id,
@@ -447,7 +465,7 @@ export function listPendingElicitations(db: Db): PublicElicitation[] {
     sessionKey: row.session_key,
     createdAt: row.created_at,
     error: row.error,
-    requests: viewsFor(parseObject(row.manual_json)),
+    requests: viewsFor(parseJsonObject(row.manual_json)),
   }));
 }
 
@@ -457,18 +475,14 @@ export function claimElicitation(db: Db, id: string): {
   inboxId: string;
   sessionKey: string;
   method: string;
-  params: Record<string, unknown>;
-  manual: Record<string, unknown>;
-  auto: Record<string, unknown>;
+  params: JsonObject;
+  manual: JsonObject;
+  auto: JsonObject;
   requestState?: string;
 } | null {
   releaseStuckElicitations(db);
   const now = nowIso();
-  const row = db.prepare(
-    `UPDATE mcp_elicitations SET status = 'submitting', updated_at = ?
-     WHERE id = ? AND status = 'pending'
-     RETURNING *`,
-  ).get(now, id) as {
+  const row = db.query<{
     id: string;
     server_id: string;
     inbox_id: string;
@@ -478,7 +492,11 @@ export function claimElicitation(db: Db, id: string): {
     manual_json: string;
     auto_json: string;
     request_state: string | null;
-  } | undefined;
+  }, [string, string]>(
+    `UPDATE mcp_elicitations SET status = 'submitting', updated_at = ?
+     WHERE id = ? AND status = 'pending'
+     RETURNING *`,
+  ).get(now, id);
   if (!row) return null;
   return {
     id: row.id,
@@ -486,9 +504,9 @@ export function claimElicitation(db: Db, id: string): {
     inboxId: row.inbox_id,
     sessionKey: row.session_key,
     method: row.method,
-    params: parseObject(row.params_json),
-    manual: parseObject(row.manual_json),
-    auto: parseObject(row.auto_json),
+    params: parseJsonObject(row.params_json),
+    manual: parseJsonObject(row.manual_json),
+    auto: parseJsonObject(row.auto_json),
     ...(row.request_state ? { requestState: row.request_state } : {}),
   };
 }
@@ -499,7 +517,7 @@ export function restoreElicitation(db: Db, id: string, error: string): void {
   ).run(error.slice(0, 300), nowIso(), id);
 }
 
-export function reopenElicitation(db: Db, id: string, manual: Record<string, unknown>, auto: Record<string, unknown>, requestState?: string): void {
+export function reopenElicitation(db: Db, id: string, manual: JsonObject, auto: JsonObject, requestState?: string): void {
   db.prepare(
     `UPDATE mcp_elicitations
      SET status = 'pending', manual_json = ?, auto_json = ?, request_state = ?, error = NULL, updated_at = ?
@@ -507,39 +525,29 @@ export function reopenElicitation(db: Db, id: string, manual: Record<string, unk
   ).run(JSON.stringify(manual), JSON.stringify(auto), requestState ?? null, nowIso(), id);
 }
 
-export function buildInputResponses(manual: Record<string, unknown>, answers: unknown): Record<string, unknown> {
-  if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
-    throw new McpConfigError("answers must be an object");
-  }
-  const given = answers as Record<string, unknown>;
-  const responses: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(manual)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw new McpConfigError("elicitation request is invalid");
-    }
-    const request = value as { method?: unknown; params?: unknown };
-    const params = request.params && typeof request.params === "object" && !Array.isArray(request.params)
-      ? request.params as Record<string, unknown>
-      : {};
-    const answer = given[key];
-    const answerRecord = answer && typeof answer === "object" && !Array.isArray(answer)
-      ? answer as Record<string, unknown>
-      : {};
-    if (request.method === "elicitation/create" && params["mode"] === "url") {
-      const action = answerRecord["action"];
+export function buildInputResponses(manual: JsonObject, answers: unknown): JsonObject {
+  if (!isRecord(answers)) throw new McpConfigError("answers must be an object");
+  const responses: JsonObject = {};
+  for (const [key, request] of Object.entries(manual)) {
+    if (!isRecord(request)) throw new McpConfigError("elicitation request is invalid");
+    const { method, params: rawParams } = request;
+    const { mode, requestedSchema } = recordOrEmpty(rawParams);
+    const answerRecord = recordOrEmpty(answers[key]);
+    const { action, text } = answerRecord;
+    if (method === "elicitation/create" && mode === "url") {
       if (action !== "accept" && action !== "decline" && action !== "cancel") {
         throw new McpConfigError("URL elicitation needs accept, decline, or cancel");
       }
       responses[key] = { action };
       continue;
     }
-    if (request.method === "elicitation/create") {
-      if (answerRecord["action"] === "decline") {
+    if (method === "elicitation/create") {
+      if (action === "decline") {
         responses[key] = { action: "decline" };
         continue;
       }
-      const content: Record<string, unknown> = {};
-      for (const field of fieldsFor(params["requestedSchema"])) {
+      const content: JsonObject = {};
+      for (const field of fieldsFor(requestedSchema)) {
         const fieldValue = answerRecord[field.name];
         if (fieldValue === undefined || fieldValue === "") {
           if (field.required && field.type !== "boolean") throw new McpConfigError(`${field.name} is required`);
@@ -550,8 +558,7 @@ export function buildInputResponses(manual: Record<string, unknown>, answers: un
       responses[key] = { action: "accept", content };
       continue;
     }
-    if (request.method === "sampling/createMessage") {
-      const text = answerRecord["text"];
+    if (method === "sampling/createMessage") {
       if (typeof text !== "string" || !text.trim()) throw new McpConfigError("sampling response is required");
       responses[key] = {
         role: "assistant",
@@ -621,44 +628,47 @@ function toPublic(
     name: row.name,
     url: row.url,
     enabled: row.enabled === 1,
-    authType: row.auth_type,
+    authType: stored(row.auth_type, AUTH_TYPES, "none"),
     clientId: row.client_id,
     scopes: row.scopes,
     issuer: row.issuer,
-    algorithm: row.algorithm,
-    approval: row.approval,
-    logLevel: row.log_level as LogLevel | "",
-    features: { ...defaultFeatures(), ...parseObject(row.features_json) } as McpFeatures,
-    capabilities: { ...defaultCapabilities(), ...parseObject(row.capabilities_json) } as McpCapabilityConfig,
+    algorithm: stored(row.algorithm, JWT_ALGS, "RS256"),
+    // A value this version does not know falls back to the most careful mode.
+    approval: stored(row.approval, APPROVAL_MODES, "always"),
+    logLevel: row.log_level === "" ? "" : stored<LogLevel | "">(row.log_level, LOG_LEVELS, ""),
+    features: mergeFeatures(parseJsonObject(row.features_json)),
+    capabilities: mergeCapabilities(parseJsonObject(row.capabilities_json)),
     roots: parseStoredRoots(row.roots_json),
     secrets,
     hasToken,
-    discovered: row.discovered_json ? parseObject(row.discovered_json) as DiscoveredServer : null,
+    discovered: readDiscovered(row.discovered_json),
     lastError: row.last_error,
     lastCheckedAt: row.last_checked_at,
   };
 }
 
 function readSecrets(db: Db, id: string): McpSecrets {
-  const row = db.prepare("SELECT secrets_json FROM mcp_secrets WHERE server_id = ?").get(id) as { secrets_json: string } | undefined;
-  const parsed = row ? parseObject(row.secrets_json) : {};
+  const row = db.query<{ secrets_json: string }, [string]>(
+    "SELECT secrets_json FROM mcp_secrets WHERE server_id = ?",
+  ).get(id);
+  const parsed = row ? parseJsonObject(row.secrets_json) : {};
   return {
-    token: typeof parsed["token"] === "string" ? parsed["token"] : "",
-    clientSecret: typeof parsed["clientSecret"] === "string" ? parsed["clientSecret"] : "",
-    privateKeyPem: typeof parsed["privateKeyPem"] === "string" ? parsed["privateKeyPem"] : "",
+    token: stringField(parsed, "token") ?? "",
+    clientSecret: stringField(parsed, "clientSecret") ?? "",
+    privateKeyPem: stringField(parsed, "privateKeyPem") ?? "",
   };
 }
 
 function readToken(db: Db, id: string): StoredToken | null {
-  const row = db.prepare(
-    "SELECT access_token, refresh_token, expires_at, scope, issuer FROM mcp_tokens WHERE server_id = ?",
-  ).get(id) as {
+  const row = db.query<{
     access_token: string;
     refresh_token: string | null;
     expires_at: string | null;
     scope: string;
     issuer: string;
-  } | undefined;
+  }, [string]>(
+    "SELECT access_token, refresh_token, expires_at, scope, issuer FROM mcp_tokens WHERE server_id = ?",
+  ).get(id);
   if (!row) return null;
   return {
     accessToken: row.access_token,
@@ -669,22 +679,22 @@ function readToken(db: Db, id: string): StoredToken | null {
   };
 }
 
-function viewsFor(manual: Record<string, unknown>): ElicitationRequestView[] {
+function viewsFor(manual: JsonObject): ElicitationRequestView[] {
   const views: ElicitationRequestView[] = [];
-  for (const [key, value] of Object.entries(manual)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const request = value as { method?: unknown; params?: unknown };
-    const params = request.params && typeof request.params === "object" && !Array.isArray(request.params)
-      ? request.params as Record<string, unknown>
-      : {};
-    const method = typeof request.method === "string" ? request.method : "unknown";
+  for (const [key, request] of Object.entries(manual)) {
+    if (!isRecord(request)) continue;
+    const { params: rawParams } = request;
+    const params = recordOrEmpty(rawParams);
+    const { requestedSchema } = params;
+    const method = stringField(request, "method") ?? "unknown";
+    const message = stringField(params, "message");
+    const mode = stringField(params, "mode");
+    const url = stringField(params, "url");
     const view: ElicitationRequestView = { key, method };
-    if (typeof params["message"] === "string") view.message = params["message"].slice(0, 1000);
-    if (typeof params["mode"] === "string") view.mode = params["mode"];
-    if (typeof params["url"] === "string") view.url = params["url"].slice(0, 2000);
-    if (method === "elicitation/create" && params["mode"] !== "url") {
-      view.fields = fieldsFor(params["requestedSchema"]);
-    }
+    if (message !== undefined) view.message = message.slice(0, 1000);
+    if (mode !== undefined) view.mode = mode;
+    if (url !== undefined) view.url = url.slice(0, 2000);
+    if (method === "elicitation/create" && mode !== "url") view.fields = fieldsFor(requestedSchema);
     if (method === "sampling/createMessage") view.prompt = samplingPrompt(params).slice(0, 2000);
     views.push(view);
   }
@@ -692,67 +702,66 @@ function viewsFor(manual: Record<string, unknown>): ElicitationRequestView[] {
 }
 
 function fieldsFor(schema: unknown): ElicitationField[] {
-  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return [];
-  const properties = (schema as { properties?: unknown }).properties;
-  const required = new Set(Array.isArray((schema as { required?: unknown }).required)
-    ? ((schema as { required: unknown[] }).required.filter((item) => typeof item === "string") as string[])
+  const { properties, required: requiredNames } = recordOrEmpty(schema);
+  if (!isRecord(properties)) return [];
+  const required = new Set(Array.isArray(requiredNames)
+    ? requiredNames.filter((item): item is string => typeof item === "string")
     : []);
-  if (!properties || typeof properties !== "object" || Array.isArray(properties)) return [];
   const fields: ElicitationField[] = [];
-  for (const [name, value] of Object.entries(properties)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const property = value as Record<string, unknown>;
-    const field: ElicitationField = {
+  for (const [name, property] of Object.entries(properties)) {
+    if (!isRecord(property)) continue;
+    const title = stringField(property, "title");
+    const { enum: allowed } = property;
+    fields.push({
       name,
-      type: typeof property["type"] === "string" ? property["type"] : "string",
+      type: stringField(property, "type") ?? "string",
       required: required.has(name),
-    };
-    if (typeof property["title"] === "string") field.title = property["title"].slice(0, 120);
-    if (Array.isArray(property["enum"])) {
-      field.enumValues = property["enum"].filter((item): item is string => typeof item === "string").slice(0, 40);
-    }
-    fields.push(field);
+      ...(title !== undefined ? { title: title.slice(0, 120) } : {}),
+      ...(Array.isArray(allowed)
+        ? { enumValues: allowed.filter((item): item is string => typeof item === "string").slice(0, 40) }
+        : {}),
+    });
   }
   return fields;
 }
 
-function samplingPrompt(params: Record<string, unknown>): string {
-  const messages = Array.isArray(params["messages"]) ? params["messages"] : [];
+function samplingPrompt(params: JsonObject): string {
+  const { messages } = params;
   const bits: string[] = [];
-  for (const message of messages) {
-    if (!message || typeof message !== "object") continue;
-    const content = (message as { content?: unknown }).content;
-    if (typeof content === "string") bits.push(content);
-    else if (content && typeof content === "object" && typeof (content as { text?: unknown }).text === "string") {
-      bits.push((content as { text: string }).text);
-    }
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const { content } = recordOrEmpty(message);
+    const text = typeof content === "string" ? content : stringField(recordOrEmpty(content), "text");
+    if (text !== undefined) bits.push(text);
   }
   return bits.join("\n");
 }
 
+function readDiscovered(raw: string | null): DiscoveredServer | null {
+  if (!raw) return null;
+  const parsed = discoveredServerSchema.safeParse(tryParseJson(raw));
+  return parsed.success ? parsed.data : null;
+}
+
 function parseStoredRoots(raw: string): McpRoot[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((item) => {
-      if (!item || typeof item !== "object" || Array.isArray(item)) return [];
-      const uri = (item as { uri?: unknown }).uri;
-      const name = (item as { name?: unknown }).name;
-      if (typeof uri !== "string") return [];
-      return [{ uri, ...(typeof name === "string" && name ? { name } : {}) }];
-    });
-  } catch {
-    return [];
-  }
+  const parsed = tryParseJson(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item: unknown): McpRoot[] => {
+    const record = asRecord(item);
+    const uri = record ? stringField(record, "uri") : undefined;
+    if (!record || uri === undefined) return [];
+    const name = stringField(record, "name");
+    return [name ? { uri, name } : { uri }];
+  });
 }
 
 function parseRoots(value: unknown): McpRoot[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new McpConfigError("roots must be a list");
   if (value.length > 20) throw new McpConfigError("root limit is 20");
-  return value.map((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new McpConfigError("root is invalid");
-    const uri = requiredString((item as { uri?: unknown }).uri, "root URI", 2000);
+  return value.map((item: unknown): McpRoot => {
+    if (!isRecord(item)) throw new McpConfigError("root is invalid");
+    const { uri: rawUri, name: rawName } = item;
+    const uri = requiredString(rawUri, "root URI", 2000);
     let parsed: URL;
     try {
       parsed = new URL(uri);
@@ -760,31 +769,35 @@ function parseRoots(value: unknown): McpRoot[] {
       throw new McpConfigError("root URI is invalid");
     }
     if (parsed.protocol !== "file:") assertFetchableUrl(uri);
-    const name = optionalString((item as { name?: unknown }).name, 80);
+    const name = optionalString(rawName, 80);
     return name ? { uri, name } : { uri };
   });
 }
 
+const FEATURE_KEYS = ["tools", "resources", "prompts"] as const satisfies ReadonlyArray<keyof McpFeatures>;
+const CAPABILITY_KEYS = [
+  "elicitationForm", "elicitationUrl", "roots", "sampling", "samplingTools",
+] as const satisfies ReadonlyArray<keyof McpCapabilityConfig>;
+
+/** Overlay the flags that are present on the defaults; only a literal `true` switches one on. */
+function mergeFlags<T extends Record<K, boolean>, K extends string>(
+  defaults: T, keys: readonly K[], value: unknown, label: string,
+): T {
+  if (value === undefined) return defaults;
+  if (!isRecord(value)) throw new McpConfigError(`${label} are invalid`);
+  const flags: Record<string, boolean> = { ...defaults };
+  for (const key of keys) {
+    if (key in value) flags[key] = value[key] === true;
+  }
+  return { ...defaults, ...flags };
+}
+
 function mergeFeatures(value: unknown): McpFeatures {
-  const features = defaultFeatures();
-  if (value === undefined) return features;
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new McpConfigError("features are invalid");
-  const record = value as Record<string, unknown>;
-  if ("tools" in record) features.tools = record["tools"] === true;
-  if ("resources" in record) features.resources = record["resources"] === true;
-  if ("prompts" in record) features.prompts = record["prompts"] === true;
-  return features;
+  return mergeFlags(defaultFeatures(), FEATURE_KEYS, value, "features");
 }
 
 function mergeCapabilities(value: unknown): McpCapabilityConfig {
-  const capabilities = defaultCapabilities();
-  if (value === undefined) return capabilities;
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new McpConfigError("capabilities are invalid");
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(capabilities) as Array<keyof McpCapabilityConfig>) {
-    if (key in record) capabilities[key] = record[key] === true;
-  }
-  return capabilities;
+  return mergeFlags(defaultCapabilities(), CAPABILITY_KEYS, value, "capabilities");
 }
 
 function normalizeIssuer(raw: string): string {
@@ -815,17 +828,13 @@ function optionalString(value: unknown, max: number): string {
   return trimmed;
 }
 
-function oneOf<T extends string>(value: unknown, allowed: readonly T[], label: string): T {
-  if (typeof value === "string" && (allowed as readonly string[]).includes(value)) return value as T;
-  throw new McpConfigError(`${label} is invalid`);
+function oneOf<const T extends string>(value: unknown, allowed: readonly T[], label: string): T {
+  const found = allowed.find((item) => item === value);
+  if (found === undefined) throw new McpConfigError(`${label} is invalid`);
+  return found;
 }
 
-function parseObject(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed as Record<string, unknown>;
-  } catch {
-    return {};
-  }
+/** A stored enum column: the value when this version knows it, otherwise the fallback. */
+function stored<T extends string>(value: string, allowed: readonly T[], fallback: NoInfer<T>): T {
+  return allowed.find((item) => item === value) ?? fallback;
 }

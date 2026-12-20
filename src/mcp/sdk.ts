@@ -1,4 +1,3 @@
-// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: persisted OAuth state is stored as JSON
 import {
   AuthorizationServerMismatchError,
   Client,
@@ -16,6 +15,7 @@ import {
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
 import type { Db } from "../core/db.js";
+import { isRecord } from "../util/json.js";
 import { randomUUID } from "node:crypto";
 import {
   CLIENT_NAME,
@@ -210,9 +210,7 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
     const saved = readPersistedAuth(db, server.id);
     this.#redirect = redirect || saved.redirectUri || "";
     if (redirect) writePersistedAuth(db, server.id, { redirectUri: redirect });
-    if (saved.discovery && typeof saved.discovery === "object") {
-      this.#discovery = saved.discovery as OAuthDiscoveryState;
-    }
+    if (isDiscoveryState(saved.discovery)) this.#discovery = saved.discovery;
   }
 
   get redirectUrl(): string {
@@ -283,9 +281,22 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
 }
 
 function readTokens(db: Db, serverId: string): StoredOAuthTokens | undefined {
-  const tokens = readPersistedAuth(db, serverId).tokens;
-  if (!tokens || typeof tokens !== "object") return undefined;
-  return tokens as StoredOAuthTokens;
+  const { tokens } = readPersistedAuth(db, serverId);
+  return isStoredTokens(tokens) ? tokens : undefined;
+}
+
+/** Stored token JSON is usable only with the two fields every token response has. */
+function isStoredTokens(value: unknown): value is StoredOAuthTokens {
+  if (!isRecord(value)) return false;
+  const { access_token: accessToken, token_type: tokenType } = value;
+  return typeof accessToken === "string" && accessToken !== "" && typeof tokenType === "string";
+}
+
+/** Stored discovery JSON must at least name the authorization server it was found for. */
+function isDiscoveryState(value: unknown): value is OAuthDiscoveryState {
+  if (!isRecord(value)) return false;
+  const { authorizationServerUrl } = value;
+  return typeof authorizationServerUrl === "string" && authorizationServerUrl !== "";
 }
 
 function rememberTokens(db: Db, serverId: string, tokens: StoredOAuthTokens): void {
