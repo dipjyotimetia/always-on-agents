@@ -35,6 +35,7 @@ Annotated templates:
 | `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |
 | `REQUIRE_WEBHOOK_SECRET` | `true` | When true and `WEBHOOK_SECRET` is empty, `/events` accepts only requests that carry `x-approval-secret`. Set false only for throwaway local tests. |
 | `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
+| `DOCKER_LOOPBACK` | `false` | Compose enables this for its loopback-only published port so the Docker bridge can carry localhost login requests. Keep disabled on externally published ports. |
 | `ENABLE_UI` | `true` | Serve the control UI at `/` and `/ui`, and the control API under `/api/`. |
 | `UI_DIR` | `dist/ui` beside the server | Directory of the built control UI (`index.html` and `assets/`). Unset finds the build `bun run build` makes. |
 | `MAX_BODY_BYTES` | `256000` | Largest accepted request body. |
@@ -111,9 +112,10 @@ Timeouts and intervals must be positive 32-bit integers.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SANDBOX` | `auto` | `auto` uses bubblewrap when it can create a sandbox, `bwrap` requires it (startup fails otherwise), `docker` requires an offline [Docker container per command](setup/docker-commands.md) with the native engine, `none` turns it off. Without a sandbox every `run_command` needs approval. |
+| `EXECUTOR_SOCKET` | `/run/aoa-executor/command.sock` | Absolute path to the [restricted Docker executor](setup/docker-commands.md) socket. |
 | `SANDBOX_DOCKER_IMAGE` | `alpine:3.22` | Preloaded local BusyBox-compatible image. Pin an approved digest for long-lived deployments. |
 | `SANDBOX_NETWORK` | `false` | Give sandboxed commands network access. |
-| `SANDBOX_HIDE_PATHS` | credential folders in `$HOME` | Paths hidden from file tools and sandboxed commands, in addition to `DATA_DIR`. The default is `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, `~/.op` and `~/.password-store`. Setting the variable replaces this list. |
+| `SANDBOX_HIDE_PATHS` | credential folders in `$HOME` | Paths hidden from file tools and sandboxed commands, in addition to `DATA_DIR`. The default is `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`. Setting the variable replaces this list. |
 | `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command. |
 | `MAX_TOOL_OUTPUT_BYTES` | `64000` | Tool output returned to the model. |
 | `WEB_FETCH_MAX_BYTES` | `400000` | Largest `web_fetch` response. |

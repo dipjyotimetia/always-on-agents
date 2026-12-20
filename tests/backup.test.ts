@@ -13,7 +13,7 @@ import { claimPendingBatch, insertEvent } from "../src/inbox/store.js";
 import {
   assertSafeEntryPath, BackupError, createBackup, listArchives, readPassphrase, restoreBackup, verifyBackup,
 } from "../src/ops/backup.js";
-import { claimPendingOutbox, enqueueOutbox, retryOutbox } from "../src/outbox/store.js";
+import { claimPendingOutbox, enqueueOutbox, resolveDelivery, retryOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
 import { createFollowup } from "../src/timers/store.js";
 import { resolveForRead } from "../src/tools/fs.js";
@@ -147,7 +147,8 @@ describe("backup and restore", () => {
       expect(uncertain?.status).toBe("failed");
       expect(uncertain?.meta).toContain("\"uncertain\":true");
       // ...until the operator queues it again.
-      expect(retryOutbox(runtime.db, ids.sending)).toBe(true);
+      expect(retryOutbox(runtime.db, ids.sending)).toBe(false);
+      expect(resolveDelivery(runtime.db, ids.sending, "missing")).toBe(true);
       expect(claimPendingOutbox(runtime.db).map((row) => row.id)).toEqual([ids.sending]);
       const lease = runtime.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM leases WHERE expires_at > ?").get(new Date().toISOString());
       expect(lease?.n).toBe(0);
@@ -263,8 +264,8 @@ describe("backup and restore", () => {
     // A backup taken by a newer build is refused before anything moves.
     const newer = path.join(root, "newer.db");
     const raw = new Database(newer);
-    raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
-    raw.exec("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    raw.run(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+    raw.run("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     raw.close();
     const file = path.join(root, "newer.aoa");
     writeFileSync(file, handMade([{ path: "data/runtime.db", data: readFileSync(newer) }]));
@@ -332,7 +333,7 @@ describe("schema versioning", () => {
       expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
       expect(db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'version'").get()?.value).toBe(String(SCHEMA_VERSION));
       expect(db.query<{ version: number }, []>("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version))
-        .toEqual([7, 8]);
+        .toEqual([7, 8, 9]);
     } finally {
       db.close();
     }
@@ -346,7 +347,7 @@ describe("schema versioning", () => {
     const file = path.join(dir, "runtime.db");
     // Build the layout an older release left: stamped '7', some columns missing, no versioning tables.
     const setup = openDb(file);
-    setup.exec(`
+    setup.run(`
       DROP TRIGGER schema_meta_version_no_downgrade;
       DROP TRIGGER schema_meta_version_no_delete;
       DROP TABLE schema_migrations;
@@ -371,7 +372,7 @@ describe("schema versioning", () => {
       expect(columns("events")).toContain("trace_parent");
       expect(columns("routines")).toContain("skill");
       expect(db.query<{ version: number; app_version: string }, []>("SELECT version, app_version FROM schema_migrations ORDER BY version").all()
-        .map((row) => row.version)).toEqual([7, 8]);
+        .map((row) => row.version)).toEqual([7, 8, 9]);
       expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
       expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM events").get()?.n).toBe(1);
 
@@ -385,7 +386,7 @@ describe("schema versioning", () => {
     const snapshots = listSnapshots(backups);
     expect(snapshots).toHaveLength(3);
     const [snapshot] = snapshots;
-    expect(snapshot?.file).toMatch(/^pre-migrate-v7-to-v8-/);
+    expect(snapshot?.file).toMatch(/^pre-migrate-v7-to-v9-/);
     expect(statSync(snapshot?.path ?? "").mode & 0o777).toBe(0o600);
     const old = new Database(snapshot?.path ?? "", { readonly: true });
     try {
@@ -405,8 +406,8 @@ describe("schema versioning", () => {
     writeFileSync(path.join(dir, "backups", "pre-migrate-v8-to-v9-2026-01-01T00-00-00-000Z.db"), "");
     const file = path.join(dir, "runtime.db");
     const raw = new Database(file);
-    raw.exec("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-    raw.exec(`INSERT INTO schema_meta VALUES ('version', '${SCHEMA_VERSION + 1}')`);
+    raw.run("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    raw.run(`INSERT INTO schema_meta VALUES ('version', '${SCHEMA_VERSION + 1}')`);
     raw.close();
     const before = createHash("sha256").update(readFileSync(file)).digest("hex");
     let error: unknown;
@@ -428,7 +429,7 @@ describe("schema versioning", () => {
     mkdirSync(dir);
     const file = path.join(dir, "runtime.db");
     const setup = openDb(file);
-    setup.exec("DROP TRIGGER schema_meta_version_no_downgrade; UPDATE schema_meta SET value = '7' WHERE key = 'version'; PRAGMA user_version = 7;");
+    setup.run("DROP TRIGGER schema_meta_version_no_downgrade; UPDATE schema_meta SET value = '7' WHERE key = 'version'; PRAGMA user_version = 7;");
     setup.close();
     // A file where the backups directory should be makes the snapshot fail.
     writeFileSync(path.join(dir, "blocked"), "");

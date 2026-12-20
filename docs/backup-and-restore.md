@@ -17,6 +17,8 @@ The database also records its schema version. A build refuses to open a database
 
 Never in the archive: the `STOP` file, `backups/`, `browser-profile/` (sign-ins and caches), `sdk-home/`, the database's `-wal` and `-shm` files, symbolic links and special files, the Playwright browsers, `.env`, API keys, `VAULT_KEY`, 1Password tokens and anything else that lives in the environment. Keep `.env` (or your systemd environment file) somewhere safe yourself: a restored agent needs the same `APPROVAL_SECRET`, model keys and connector tokens. Anything else found at the top of `DATA_DIR` is listed in the manifest under `excluded`.
 
+Operator login sessions are stripped from archives and cleared on restore. The destination keeps its local `operator.argon2` verifier. On a new machine, run `always-on auth setup` before exposing the service. Conversation sessions are restored as usual.
+
 ## Encryption
 
 Give a passphrase to encrypt the whole archive:
@@ -131,7 +133,7 @@ A restore:
 | Restored state | After restore | Why |
 | --- | --- | --- |
 | Events `running` | `pending` again, or `dead` once out of attempts (the same rule as crash recovery) | No run survives a restore. |
-| Outbox `sending` | `failed`, with `meta.uncertain = true` and an explanation | The message may have been delivered after the backup was taken. It is never re-sent on its own. Check the receiver, then `always-on outbox retry <id>` the ones that did not arrive. |
+| Outbox `sending` | `failed`, with `meta.uncertain = true` and an explanation | The message may have been delivered after the backup was taken. It is never re-sent on its own. Check the receiver, then `always-on outbox reconcile <id> missing` the ones that did not arrive. |
 | Approvals `pending` past their expiry | `expired` | As the runtime would on its next pass. Unexpired approvals stay pending. |
 | Wallet holds still open | Released | The run that placed them is gone. |
 | Worker lease | Expired (the fence is kept) | The next `serve` takes it at once. |
@@ -164,7 +166,7 @@ docker compose up -d agent
 1. Read the summary's `warnings`. Set `VAULT_KEY` if the backup says `"vaultKey": "env"`.
 2. `always-on doctor` (in Docker: `docker compose exec agent bun dist/cli.js doctor`).
 3. `always-on approval list`: approve or deny what is still waiting.
-4. `always-on outbox list`: for each row marked `uncertain`, check whether it arrived, then `always-on outbox retry <id>` or leave it.
+4. `always-on outbox list`: for each row marked `uncertain`, check whether it arrived, then `always-on outbox reconcile <id> missing` or leave it.
 5. `always-on routine list` and `always-on metrics`: timers that fell due while the backup sat on a shelf fire as soon as the agent resumes.
 6. `always-on resume`.
 7. When you are happy, delete `DATA_DIR/backups/pre-restore-<time>/`.

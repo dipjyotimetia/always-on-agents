@@ -339,10 +339,10 @@ describe("outreach budget", () => {
 
   it("records the offer and its outbox message atomically", () => {
     const rt = start();
-    rt.db.exec("CREATE TEMP TRIGGER block_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'outbox down'); END;");
+    rt.db.run("CREATE TEMP TRIGGER block_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'outbox down'); END;");
     expect(() => recordOffer(rt.db, { sessionKey: "s", topic: "a", message: "m" })).toThrow(/outbox down/);
     expect(rt.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM offers").get()?.c).toBe(0);
-    rt.db.exec("DROP TRIGGER block_outbox");
+    rt.db.run("DROP TRIGGER block_outbox");
     const sent = executeTool(toolCtx(rt), call("offer_help", { topic: "Backups", message: "Want me to check your backups weekly?" }));
     expect(sent.ok).toBe(true);
     expect(rt.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM offers").get()?.c).toBe(1);

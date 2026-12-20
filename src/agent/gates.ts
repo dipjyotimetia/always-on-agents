@@ -44,7 +44,7 @@ export type Gate = {
   config: Config;
 };
 
-const WRITE_TOOLS = ["write_file", "edit_file", "run_command"];
+const WRITE_TOOLS = ["write_file", "edit_file", "run_command", "delegate"];
 
 /** Whether an agent definition can change files, so its diff is worth scanning. */
 export function canWrite(def: AgentDefinition): boolean {

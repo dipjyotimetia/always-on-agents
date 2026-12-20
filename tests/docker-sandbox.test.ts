@@ -1,19 +1,21 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type Config, loadConfig } from "../src/core/config.js";
 import { dockerCommand } from "../src/tools/docker.js";
 import { writeFileTool } from "../src/tools/fs.js";
 import { checkDocker, resolveSandbox, runCommand } from "../src/tools/sandbox.js";
+import { startExecutor } from "../src/executor.js";
 import { openGate } from "../src/agent/gates.js";
 
 let root: string;
 let config: Config;
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-docker-"));
-  config = loadConfig({ dataDir: path.join(root, "data"), sandbox: "docker", brain: "mock" });
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "aoa-docker-")));
+  mkdirSync(path.join(root, "run"));
+  config = loadConfig({ dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), executorSocket: path.join(root, "run", "job.sock"), sandbox: "docker", brain: "mock" });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -43,7 +45,7 @@ it("keeps arguments after the image and mounts only the workspace", () => {
   const dir = path.join(config.workspaceDir, "a b");
   mkdirSync(dir);
   const command = "--privileged; echo hi";
-  const plan = dockerCommand({ ...config, readRoots: [root] }, dir, command, 500);
+  const plan = dockerCommand(config, dir, command, 500);
   expect(plan.argv.slice(-2)).toEqual(["/workspace/a b", command]);
   expect(plan.argv.filter(arg => arg.startsWith("type=bind"))).toEqual([
     `type=bind,src=${config.workspaceDir},dst=/workspace,bind-recursive=disabled`,
@@ -71,20 +73,60 @@ it("caps output by bytes on both streams", async () => {
 
 const { TEST_DOCKER_SANDBOX } = process.env;
 it.skipIf(TEST_DOCKER_SANDBOX !== "1")("isolates a real command and removes timed-out containers", async () => {
-  await checkDocker(config);
-  mkdirSync(path.join(config.workspaceDir, "sub dir"));
-  const result = await runCommand(config, { cwd: "sub dir", command: [
-    "set -eu", "test ! -e /var/run/docker.sock", "test ! -e /sys/class/net/eth0",
-    "if printenv AOA_TEST_CANARY >/dev/null; then exit 1; fi", "test ! -w /etc", "grep -q '^CapEff:.*0000000000000000' /proc/self/status",
-    "pwd > result", "echo test >&2", "exit 7",
-  ].join("\n") });
-  expect(result.stderr.trim()).toBe("test");
-  expect(result.exitCode).toBe(7);
-  expect(readFileSync(path.join(config.workspaceDir, "sub dir/result"), "utf8").trim()).toBe("/workspace/sub dir");
-  const timeout = await runCommand(config, { command: "sleep 30", timeoutMs: 1500 });
-  expect(timeout.timedOut).toBe(true);
-  const cancelled = await runCommand(config, { command: "sleep 30", signal: AbortSignal.timeout(1500) });
-  expect(cancelled.exitCode).not.toBe(0);
-  expect(execFileSync("docker", ["ps", "-q", "--filter", "label=always-on-agents.sandbox=true"], { encoding: "utf8" }).trim()).toBe("");
-  await expect(checkDocker({ ...config, dockerImage: "aoa-missing:never" })).rejects.toThrow("probe failed");
+  const server = startExecutor({ socket: config.executorSocket, jobs: path.join(root, "jobs"), image: config.dockerImage });
+  try {
+    await checkDocker(config);
+    mkdirSync(path.join(config.workspaceDir, "sub dir"));
+    const result = await runCommand(config, { cwd: "sub dir", command: [
+      "set -eu", "test ! -e /var/run/docker.sock", "test ! -e /sys/class/net/eth0",
+      "if printenv AOA_TEST_CANARY >/dev/null; then exit 1; fi", "test ! -w /etc", "grep -q '^CapEff:.*0000000000000000' /proc/self/status",
+      "pwd > result", "echo test >&2", "exit 7",
+    ].join("\n") });
+    expect(result.stderr.trim()).toBe("test");
+    expect(result.exitCode).toBe(7);
+    expect(existsSync(path.join(config.workspaceDir, "sub dir/result"))).toBe(false);
+    const success = await runCommand(config, { cwd: "sub dir", command: "pwd > result" });
+    expect(success.exitCode).toBe(0);
+    expect(readFileSync(path.join(config.workspaceDir, "sub dir/result"), "utf8").trim()).toBe("/workspace/sub dir");
+    const timeout = await runCommand(config, { command: "sleep 30", timeoutMs: 1500 });
+    expect(timeout.timedOut).toBe(true);
+    await expect(runCommand(config, { command: "sleep 30", signal: AbortSignal.timeout(1500) })).rejects.toThrow();
+    await Bun.sleep(1000);
+    expect(execFileSync("docker", ["ps", "-q", "--filter", "label=always-on-agents.sandbox=true"], { encoding: "utf8" }).trim()).toBe("");
+    await expect(checkDocker({ ...config, dockerImage: "aoa-missing:never" })).rejects.toThrow("image mismatch");
+  } finally {
+    await server.stop(true);
+  }
 }, 30000);
+
+it("only sends job data to the executor and rejects caller-selected host options", async () => {
+  const jobs = path.join(root, "jobs");
+  let runs = 0;
+  const server = startExecutor({ socket: config.executorSocket, jobs, image: config.dockerImage }, async (dir, job) => {
+    runs++;
+    expect(dir.startsWith(jobs + "/job-")).toBe(true);
+    expect(job.cwd).toBe(".");
+    expect(readFileSync(path.join(dir, "input"), "utf8")).toBe("before");
+    writeFileSync(path.join(dir, "output"), "done");
+    return { exitCode: 0, signal: null, stdout: "ok", stderr: "", sandboxed: true, timedOut: false, truncated: false };
+  });
+  try {
+    const input = { cwd: ".", command: "true", tree: [], timeoutMs: 50, outputLimit: 10 };
+    for (const extra of [{ mount: "/" }, { image: "bad" }, { cwd: "../outside" }, { env: {} },
+      { tree: [{ name: "../outside", data: "", mode: 420 }] }]) {
+      const response = await fetch("http://executor/run", {
+        unix: config.executorSocket, method: "POST", headers: { "if-match": JSON.stringify(config.dockerImage) },
+        body: JSON.stringify({ ...input, ...extra }),
+      });
+      expect(response.ok).toBe(false);
+    }
+    expect(runs).toBe(0);
+    writeFileSync(path.join(config.workspaceDir, "input"), "before");
+    await runCommand(config, { command: "true" });
+    expect(runs).toBe(1);
+    expect(readFileSync(path.join(config.workspaceDir, "output"), "utf8")).toBe("done");
+  } finally {
+    await server.stop(true);
+  }
+  await expect(runCommand(config, { command: "true" })).rejects.toThrow();
+});

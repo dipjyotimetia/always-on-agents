@@ -6,6 +6,7 @@ import type { AgentDefinition } from "./custom-agents.js";
 import { GENERAL_AGENT } from "./custom-agents.js";
 import type { McpManager } from "../tools/mcp.js";
 import type { Config } from "../core/config.js";
+import { stageWorkspace } from "../tools/workspace.js";
 import { checkpoint } from "../tools/checkpoint.js";
 import {
   editFileTool, listDirTool, readFileTool, realResolve, searchFilesTool, writeFileTool,
@@ -14,7 +15,7 @@ import { outlineFileTool } from "../tools/outline.js";
 import { RwLock } from "../util/rwlock.js";
 import { formatCommandResult, resolveSandbox, runCommand, workspaceCwd } from "../tools/sandbox.js";
 import {
-  openGate, repairPrompt, shortcutFlags, summarize, verifyOnce,
+  canWrite, openGate, repairPrompt, shortcutFlags, summarize, verifyOnce,
   type Gate, type GateRunner, type Verification, type VerifyRun,
 } from "./gates.js";
 import { StallDetector } from "./stall.js";
@@ -39,6 +40,7 @@ import { tracedComplete, tracedTool } from "./traced.js";
 
 export interface DispatchContext extends ToolContext {
   policy: Policy;
+  policyWorkspace?: string;
   mcp: McpManager | undefined;
   agents: Map<string, AgentDefinition>;
   brainFor: BrainResolver;
@@ -98,11 +100,11 @@ export const CORE_TOOLS = new Set([
   "wallet_balance", "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
-export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint">, call: ToolCall): PolicyVerdict {
+export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace">, call: ToolCall): PolicyVerdict {
   const target = stringField(call.arguments, "path");
   // Match path rules against the real target, so a symlink cannot dodge them.
   const args = target !== undefined && SYSTEM_TOOLS.has(call.name)
-    ? { ...call.arguments, resolvedPath: realResolve(path.resolve(ctx.config.workspaceDir, target)) }
+    ? { ...call.arguments, resolvedPath: realResolve(path.resolve(ctx.policyWorkspace ?? ctx.config.workspaceDir, target)) }
     : { ...call.arguments };
   const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args, tainted: ctx.taint.value });
   if (call.name === "run_command" && verdict.decision === "allow" && resolveSandbox(ctx.config) === "none") {
@@ -281,12 +283,21 @@ function policyArgs(use: SecretUse): Record<string, unknown> {
     : { secret: use.secret, command: use.command };
 }
 
-/**
- * Commands share the lock and file tools take it alone, so a command running in
- * another session or subagent cannot swap a symlink between a file tool's path
- * check and its read or write.
- */
-const workspaceLock = new RwLock();
+// Commands may mutate files even if their shell text looks read-only.
+const locks = new Map<string, { lock: RwLock; users: number }>();
+async function locked<T>(config: Config, work: () => T | Promise<T>): Promise<T> {
+  let lock = locks.get(config.workspaceDir);
+  if (!lock) {
+    lock = { lock: new RwLock(), users: 0 };
+    locks.set(config.workspaceDir, lock);
+  }
+  lock.users++;
+  try {
+    return await lock.lock.run("exclusive", work);
+  } finally {
+    if (--lock.users === 0) locks.delete(config.workspaceDir);
+  }
+}
 
 /** Execute a system tool with the given arguments. Also used to run approved deferred calls. */
 export async function executeSystemTool(
@@ -294,7 +305,7 @@ export async function executeSystemTool(
 ): Promise<string> {
   if (!isSystemTool(name)) throw new Error(`not a system tool: ${name}`);
   if (name === "web_fetch") return runSystemTool(config, name, args, signal);
-  return workspaceLock.run(name === "run_command" ? "shared" : "exclusive",
+  return locked(config,
     () => runSystemTool(config, name, args, signal));
 }
 
@@ -459,11 +470,18 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
   return { toolCallId: call.id, ok: true, content: JSON.stringify(reports, null, 1) };
 }
 
-/** Run a verify command like run_command: sandboxed, scrubbed, sharing the workspace lock. */
+/** Run verification on a disposable copy so the check itself cannot change the candidate. */
 function gateRunner(ctx: DispatchContext): GateRunner {
-  return (command, cwd) => workspaceLock.run("shared", () => runCommand(ctx.config, {
-    command, cwd: path.relative(ctx.config.workspaceDir, cwd) || ".", signal: ctx.signal,
-  }));
+  return async (command, cwd) => {
+    const job = await locked(ctx.config, () => stageWorkspace(ctx.config));
+    try {
+      return await runCommand(job.config, {
+        command, cwd: path.relative(ctx.config.workspaceDir, cwd) || ".", signal: ctx.signal,
+      });
+    } finally {
+      job.close();
+    }
+  };
 }
 
 /** A subagent run as an `invoke_agent {name}` span below the delegate tool call. */
@@ -493,7 +511,42 @@ function tracedSubagent(
   });
 }
 
+/** Nested delegates publish to their parent's candidate, never directly to the base. */
+export async function workspaceJob<T>(
+  parent: DispatchContext, run: (candidate: DispatchContext) => Promise<T>, publish: (result: T) => boolean,
+): Promise<T> {
+  const job = await locked(parent.config, () => stageWorkspace(parent.config));
+  try {
+    const candidate = { ...parent, config: job.config, policyWorkspace: parent.policyWorkspace ?? parent.config.workspaceDir };
+    const result = await run(candidate);
+    if (publish(result)) {
+      await locked(parent.config, () => {
+        parent.signal.throwIfAborted();
+        parent.guard(job.promote);
+      });
+    }
+    return result;
+  } finally {
+    job.close();
+  }
+}
+
 export async function runSubagent(
+  parent: DispatchContext, def: AgentDefinition, task: DelegateTask, mcpTools: ToolDef[],
+): Promise<SubagentReport> {
+  if (!canWrite(def) && !def.verify) return runCandidate(parent, def, task, mcpTools);
+  try {
+    const result = await workspaceJob(parent, candidate => runCandidate(candidate, def, task, mcpTools),
+      report => report.status === "completed");
+    if (result.status !== "completed") result.report += "\nWorkspace changes were discarded.";
+    return result;
+  } catch (error) {
+    if (parent.signal.aborted) throw error;
+    return { agent: def.name, status: "error", report: errorMessage(error) };
+  }
+}
+
+async function runCandidate(
   parent: DispatchContext, def: AgentDefinition, task: DelegateTask, mcpTools: ToolDef[],
 ): Promise<SubagentReport> {
   const tools = subagentToolDefs(parent, def, mcpTools);

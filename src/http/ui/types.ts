@@ -43,11 +43,14 @@ export type StreamHello = { epoch: string; seq: number; active: ActiveRun[] };
 /* ---------- auth ---------- */
 
 export type Operator =
-  | { via: "secret" }
+  | { via: "secret"; expiresAt?: number }
+  | { via: "password"; expiresAt: number }
   | { via: "tailscale"; login: string; name: string; node: string };
 
 export type WhoamiResponse = {
   operator: Operator | null;
+  passwordConfigured: boolean;
+  loginAllowed: boolean;
   agentName: string;
   tailscale: { enabled: boolean; hostname: string | null };
 };

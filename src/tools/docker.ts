@@ -18,7 +18,7 @@ function contains(parent: string, child: string): boolean {
   return rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel);
 }
 
-export function dockerCommand(config: Config, cwd: string, command: string, timeoutMs: number) {
+export function dockerCommand(config: Pick<Config, "workspaceDir" | "dataDir" | "sandboxHidePaths" | "dockerImage">, cwd: string, command: string, timeoutMs: number) {
   const root = realpathSync(config.workspaceDir);
   const dir = realpathSync(cwd);
   if (!contains(root, dir) || !statSync(dir).isDirectory()) throw new Error("cwd must be inside the workspace");
@@ -29,7 +29,7 @@ export function dockerCommand(config: Config, cwd: string, command: string, time
   }
   const uid = process.getuid?.();
   const gid = process.getgid?.();
-  if (!uid || !gid || process.platform !== "linux") throw new Error("SANDBOX=docker requires a non-root Linux user and group");
+  if (!uid || !gid) throw new Error("Docker executor requires a non-root user and group");
   const name = `aoa-command-${randomUUID()}`;
   const argv = [
     "run", "--rm", "--name", name, "--label", "always-on-agents.sandbox=true",

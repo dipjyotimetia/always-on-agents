@@ -1,12 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Operator, WhoamiResponse } from "../../../src/http/ui/types.js";
-import { authHeaders, getSecret, onUnauthorized, setSecret } from "./api.js";
+import { authHeaders, onUnauthorized } from "./api.js";
 import { isRecord } from "./guards.js";
 
 export type AuthState =
   | { phase: "loading" }
-  | { phase: "gate"; whoami: WhoamiResponse | null; rejected: boolean }
+  | { phase: "gate"; whoami: WhoamiResponse | null; error: string | null }
   | { phase: "ready"; whoami: WhoamiResponse; operator: Operator };
 
 type AuthContextValue = {
@@ -43,27 +43,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ phase: "ready", whoami, operator: whoami.operator });
       return;
     }
-    const rejected = getSecret() !== "";
-    if (rejected) setSecret("");
-    setState({ phase: "gate", whoami, rejected });
+    setState({ phase: "gate", whoami, error: whoami ? null : "Cannot reach the server. Reload to retry." });
   }, []);
 
-  const signOut = useCallback(() => {
-    setSecret("");
+  const lock = useCallback((error: string | null) => {
     queryClient.clear();
-    setState((current) => ({ phase: "gate", whoami: current.phase === "loading" ? null : current.whoami, rejected: false }));
+    setState((current) => ({ phase: "gate", whoami: current.phase === "loading" ? null : current.whoami, error }));
   }, [queryClient]);
 
-  const signIn = useCallback((secret: string) => {
-    setSecret(secret.trim());
+  const signOut = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/logout", { method: "POST", headers: authHeaders(true), body: "{}" });
+      if (res.ok) return lock(null);
+    } catch {
+      // A local lock cannot revoke an HttpOnly cookie while offline.
+    }
+    lock("Sign-out could not be confirmed. Reconnect and retry or revoke sessions from the CLI.");
+  }, [lock]);
+
+  const signIn = useCallback(async (password: string) => {
+    if (state.phase !== "gate") return;
     setState({ phase: "loading" });
-    void boot();
-  }, [boot]);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST", headers: authHeaders(true), body: JSON.stringify({ password }),
+      });
+      if (res.ok) return await boot();
+      const error = res.status === 429 ? "Too many attempts. Try again in a minute."
+        : res.status === 403 ? "Open this page through localhost or Tailscale Serve."
+        : "Sign-in failed. Check your credentials and try again.";
+      setState({ ...state, error });
+    } catch {
+      setState({ ...state, error: "Cannot reach the server. Try again." });
+    }
+  }, [boot, state]);
 
   useEffect(() => {
-    onUnauthorized(signOut);
+    onUnauthorized(() => lock("Session ended. Sign in again."));
     void boot();
-  }, [boot, signOut]);
+  }, [boot, lock]);
 
   const value = useMemo(() => ({ state, signIn, signOut }), [state, signIn, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

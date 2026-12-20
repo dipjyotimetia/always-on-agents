@@ -80,10 +80,15 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+export function operatorConfigDir(): string {
+  const base = process.env["XDG_CONFIG_HOME"];
+  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".config"), "always-on");
+}
+
 function defaultHiddenPaths(): string[] {
   const home = homedir();
   return [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".config/gcloud", ".config/gh", ".config/op", ".op", ".password-store"]
-    .map((item) => path.join(home, item));
+    .map((item) => path.join(home, item)).concat(operatorConfigDir());
 }
 
 function envBool(name: string, fallback: boolean): boolean {
@@ -186,6 +191,8 @@ export interface HttpConfig {
   rateLimitPerMinute: number;
   /** Serve the control UI at /ui (and /) and the control API under /api/. */
   enableUi: boolean;
+  /** Docker bridge peer behind a port published exclusively on host loopback. */
+  dockerLoopback: boolean;
   /** Built UI directory (index.html and assets/); unset finds dist/ui beside the server. */
   uiDir: string | undefined;
   /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
@@ -222,6 +229,7 @@ export interface WorkerConfig {
 export interface SandboxConfig {
   sandbox: SandboxMode;
   dockerImage: string;
+  executorSocket: string;
   sandboxNetwork: boolean;
   /** Paths hidden from sandboxed commands, in addition to DATA_DIR. */
   sandboxHidePaths: string[];
@@ -412,6 +420,7 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
     maxBodyBytes: overrides.maxBodyBytes ?? envInt("MAX_BODY_BYTES", 256_000),
     rateLimitPerMinute: overrides.rateLimitPerMinute ?? envInt("RATE_LIMIT_PER_MINUTE", 120),
+    dockerLoopback: overrides.dockerLoopback ?? envBool("DOCKER_LOOPBACK", false),
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
     uiDir: "uiDir" in overrides ? overrides.uiDir : resolvedPath(envString("UI_DIR")),
     // Host values may carry a port, so this list splits on commas only.
@@ -437,6 +446,7 @@ function workerConfig(overrides: Partial<Config>): WorkerConfig {
 function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
   return {
     sandbox: overrides.sandbox ?? envEnum("SANDBOX", SANDBOX_MODES, "auto"),
+    executorSocket: overrides.executorSocket ?? envString("EXECUTOR_SOCKET") ?? "/run/aoa-executor/command.sock",
     dockerImage: overrides.dockerImage ?? envString("SANDBOX_DOCKER_IMAGE") ?? "alpine:3.22",
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
     sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
@@ -602,6 +612,7 @@ function assertTelemetry(config: Config): void {
 function assertConfig(config: Config, overrides: Partial<Config>): void {
   assertTelemetry(config);
   if (config.sandbox === "docker") {
+    if (!path.isAbsolute(config.executorSocket)) throw new Error("EXECUTOR_SOCKET must be absolute");
     if (config.engine !== "native") throw new Error("SANDBOX=docker requires ENGINE=native");
     if (config.sandboxNetwork) throw new Error("SANDBOX=docker requires SANDBOX_NETWORK=false");
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/.test(config.dockerImage)) throw new Error("Invalid SANDBOX_DOCKER_IMAGE");

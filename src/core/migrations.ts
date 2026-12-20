@@ -21,7 +21,7 @@ import { appVersion } from "./version.js";
  * baseline) runs those checks again for any database at version 7 or lower.
  * Every migration must stay idempotent: a database may already have part of it.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /** The version every build before schema versioning wrote. */
 export const BASELINE_VERSION = 7;
@@ -37,7 +37,7 @@ export type Migration = {
 
 function addColumn(db: Database, table: string, column: string, definition: string): void {
   const columns = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-  if (!columns.some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  if (!columns.some((item) => item.name === column)) db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 
 export const MIGRATIONS: readonly Migration[] = [
@@ -62,6 +62,15 @@ export const MIGRATIONS: readonly Migration[] = [
       addColumn(db, "run_log", "trace_id", "TEXT");
       addColumn(db, "events", "trace_parent", "TEXT");
       addColumn(db, "deferred_calls", "trace_parent", "TEXT");
+    },
+  },
+  {
+    version: 9,
+    name: "revocable operator sessions",
+    up(db) {
+      db.run(`CREATE TABLE IF NOT EXISTS operator_sessions (
+        digest TEXT PRIMARY KEY, credential TEXT NOT NULL, client TEXT NOT NULL, expires_at INTEGER NOT NULL
+      )`);
     },
   },
 ];
@@ -274,8 +283,8 @@ export function migrateDatabase(
     snapshot = writeSnapshot(db, backupsDir, from, opts);
   }
 
-  db.exec(baseSchema);
-  db.exec(VERSIONING_SCHEMA);
+  db.run(baseSchema);
+  db.run(VERSIONING_SCHEMA);
 
   const applied = db.transaction(() => {
     // Another process may have migrated between the check above and this lock.
@@ -298,7 +307,7 @@ export function migrateDatabase(
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       ).run(String(SCHEMA_VERSION));
     }
-    if (userVersion(db) !== SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    if (userVersion(db) !== SCHEMA_VERSION) db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return pending.map((migration) => migration.version);
   }).immediate();
 
@@ -338,7 +347,7 @@ export function inspectSchema(dbPath: string, opts: { backupsDir?: string; integ
   let db: Database | undefined;
   try {
     db = new Database(dbPath, { readonly: true, strict: true });
-    db.exec("PRAGMA busy_timeout = 5000");
+    db.run("PRAGMA busy_timeout = 5000");
     const meta = metaVersion(db);
     const user = userVersion(db);
     const stored = Math.max(meta, user);

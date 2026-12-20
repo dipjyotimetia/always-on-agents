@@ -142,8 +142,9 @@ export function writeMemoryFile(
     provenance?: MemoryProvenance;
   } = {},
 ): void {
-  const resolved = resolveSafe(memoryDir, relPath.replaceAll("\\", "/"));
-  const normalized = path.relative(path.resolve(memoryDir), resolved).split(path.sep).join("/");
+  // Check reserved names before filesystem casing can change the diagnostic.
+  const requested = relPath.replaceAll("\\", "/");
+  const normalized = path.relative(path.resolve(memoryDir), path.resolve(memoryDir, requested)).split(path.sep).join("/");
   if (!opts.allowInstructions && ["instructions.md", "index.md", "reported.md", "LAYOUT_VERSION", "notes/preferences.md"].includes(normalized)) {
     throw new Error("operator-owned memory cannot be modified by the agent");
   }
@@ -152,6 +153,7 @@ export function writeMemoryFile(
       ? "buffer.md is managed by code; use buffer_note and drop_buffer_notes"
       : "goals/ is managed by code; use set_goal");
   }
+  const resolved = resolveSafe(memoryDir, requested);
   const provenance = opts.provenance ?? "agent";
   const body = normalized.startsWith("notes/")
     ? `provenance: ${provenance}\nupdated: ${new Date().toISOString()}\n\n${content.replace(/^provenance:.*$/gm, "")}`

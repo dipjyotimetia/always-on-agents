@@ -12,7 +12,7 @@ agent's own HTTP server on loopback or a Tailscale unix socket.
 | --- | --- | --- |
 | Runs inside the existing `node:http` server, one process, one port | Yes: static files in `dist/ui` | No: needs its own Node server, or `output: export` which gives up everything Next adds |
 | Strict CSP with no inline script or style | Yes: `script-src 'self'; style-src 'self'` | App Router streams inline scripts; needs per-request nonces through middleware |
-| Auth is a header (`x-approval-secret`) kept in `sessionStorage`, or Tailscale identity | Works as today | Server components cannot see a `sessionStorage` secret; all data would be client-fetched anyway |
+| Operator session cookie or Tailscale identity | Same-origin fetch | Server components would need to forward operator identity |
 | SEO, SSR, image optimisation, edge routes | Not needed | The main reasons to pick Next, none apply |
 | Runtime dependency weight in the Docker image | Zero (build-time only) | `next` + React at runtime, larger attack surface next to an agent with shell access |
 | Live feed over a `fetch` stream | Plain client code | Plain client code |
@@ -62,7 +62,7 @@ ui/
     styles/               tokens.css, base.css, components.css, views.css
     lib/
       api.ts              fetch wrapper: headers, 401 handling, typed get/post
-      auth.tsx            AuthProvider: secret, whoami, sign in/out
+      auth.tsx            AuthProvider: session, whoami, sign in/out
       stream.ts           SSE-over-fetch client (reconnect, watchdog, since=)
       sse.ts              pure SSE frame parser
       live.tsx            LiveProvider: feed reducer, active runs, connection state
@@ -108,11 +108,9 @@ src/http/ui/
   `build.assetsInlineLimit: 0`, `build.cssCodeSplit: false`, no
   `dangerouslySetInnerHTML` anywhere, no `eval`-style source maps.
 - Static assets are served without authentication, as the page is today. They
-  contain no data; every `/api/*` call still authenticates.
-- Auth is unchanged: the secret lives in `sessionStorage` (`aoa_secret`) and is
-  sent as `x-approval-secret`; every request carries `x-aoa-csrf: 1`;
-  `/api/whoami` decides between the gate and the shell; a 401 anywhere returns
-  to the gate.
+  contain no operator data.
+- Sign-in creates an HttpOnly session cookie. Every write carries `x-aoa-csrf: 1`.
+  `/api/whoami` selects the gate or shell. A 401 returns to the gate.
 - The agent name comes from `/api/whoami` and is set as `document.title` in
   code. Nothing is templated into HTML.
 

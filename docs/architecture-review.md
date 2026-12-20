@@ -2,6 +2,10 @@
 
 Scope covers the single-host runtime at 331a001 and the Docker changes in this branch. This is a source review. Production load, disaster recovery and host configuration need separate validation.
 
+## Implementation update
+
+The review below describes earlier revisions. Current deployments use [operator login](operations.md#operator-login), a [separate Docker executor](setup/docker-commands.md), [workspace snapshots](tools-and-agents.md#workspace-snapshots), and [delivery reconciliation](architecture.md#outbox-delivery-states). The agent no longer launches Docker directly. An operator must explicitly resolve uncertain deliveries. Dedicated execution VMs, cross-host coordination and automatic reconciliation with third-party receivers remain outside the single-host design.
+
 ## Keep the current control plane
 
 The SQLite inbox, timers, lease and outbox are a good fit for one personal agent. A durable inbox absorbs bursts while providers are slow. The worker renews its lease and propagates cancellation. Approval records keep exact arguments and the outbox separates delivery retries from model spend. Retain these boundaries. Split privileged execution first if stronger isolation is needed.

@@ -39,7 +39,7 @@ export ANTHROPIC_API_KEY=...      # never put keys on the command line
 ./scripts/setup.sh --yes --provider anthropic --with-observability
 ```
 
-When it finishes it prints the control UI address (<http://localhost:8787/ui>), where the operator secret is, and the next commands.
+Interactive installation offers password setup after the service becomes ready. Open <http://localhost:8787/ui> and sign in. If you skip setup or use `--yes`, run `docker compose exec agent bun dist/cli.js auth setup` in the install directory when ready. See [CLI login and password recovery](../operations.md#operator-login).
 
 ## Options
 
@@ -69,7 +69,7 @@ In the install directory:
 
 - `compose.yaml`, `compose.sandbox.yaml`, `compose.langfuse.yaml`, `deploy/` (Grafana dashboard, Tailscale serve config), `.env.example` and `scripts/setup.sh`. In a clone these are the repository's own files; otherwise they are downloaded from `AOA_REF`. A re-run keeps files that exist; `update` replaces them and saves a `.bak.<time>` copy of any that changed.
 - `.env`, mode 0600, with:
-  - `APPROVAL_SECRET` (64 hex characters; you sign in to the control UI with it) and `WEBHOOK_SECRET`;
+  - `APPROVAL_SECRET` (64 hex characters; for API clients and dashboard access until password setup) and `WEBHOOK_SECRET`;
   - `BRAIN` and the provider's API key;
   - `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain `docker compose ...` in this directory uses the same files and profiles;
   - `AOA_IMAGE` when it is not the default image, and `AOA_BUILD_CONTEXT` outside a clone;

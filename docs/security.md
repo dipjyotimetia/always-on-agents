@@ -15,21 +15,25 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 ## What the agent cannot reach
 
 - **`DATA_DIR`.** File tools refuse it, the sandbox hides it, and startup fails if `WORKSPACE_DIR` or a read root would contain it. Approvals, policy, instructions, the secret catalog, the browser profile and the database live there.
-- **Credential folders.** `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, `~/.op` and `~/.password-store` are hidden from file tools and commands by default, even when a read root contains them (`SANDBOX_HIDE_PATHS`).
+- **Credential folders.** `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the CLI session directory (`~/.config/always-on` by default), `~/.op` and `~/.password-store` are hidden from file tools and commands by default, even when a read root contains them (`SANDBOX_HIDE_PATHS`).
 - **API keys and tokens.** Sandboxed commands get a scrubbed environment. MCP servers get only the variables listed for them. The 1Password token is removed from the process environment at startup. Under the Claude Agent SDK engine, `ANTHROPIC_API_KEY` is hidden from the commands it runs.
 - **The local vault.** Sealed values live in the database as ciphertext. The key is `VAULT_KEY` or `DATA_DIR/vault.key`. File tools and the sandbox cannot read `DATA_DIR`. The catalog still decides where a `vault:` secret may be sent, and the model never receives the value.
 - **The spend wallet.** The agent can read the balance. Only an operator can fund it or move credits. A funded wallet refuses a run that cannot reserve `MAX_BUDGET_USD_PER_RUN`.
 - **The STOP switch.** Agent tools can never create or remove it.
-- **Its own approvals.** The approval endpoint and control API need the operator secret or a Tailscale identity from another device; requests from this machine never count as a Tailscale operator.
+- **Its own approvals.** The approval webhook requires the operator secret. The control API accepts that secret, an operator session or a verified Tailscale identity from another device. Requests from this machine never count as a Tailscale operator.
 
 ## HTTP hardening
 
 - The `Host` header is pinned to loopback, `ALLOWED_HOSTS` and the Tailscale name, against DNS rebinding.
 - Cross-site `Origin` and `Sec-Fetch-Site` values are refused, and every `POST` must be JSON, so a web page cannot post a simple request without a CORS preflight.
-- `/events` needs an HMAC signature or the operator secret. Approvals need the operator secret.
+- `/events` needs an HMAC signature or the operator secret. `/events/approval` needs the operator secret.
 - Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The control UI has no inline script or style, so its Content-Security-Policy allows scripts and styles from the same origin only (`script-src 'self'; style-src 'self'`), with `default-src 'none'` and `frame-ancestors 'none'`. Data is always rendered as text.
 - A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret.
 - `/events`, `/events/approval` and failed sign-ins are rate-limited per client (`RATE_LIMIT_PER_MINUTE`).
+
+Password setup is local only. The service stores an Argon2id verifier in `DATA_DIR/operator.argon2` with mode 0600. SQLite holds digests of random session tokens. Dashboard cookies use HttpOnly and SameSite=Strict, with Secure on the private HTTPS Serve listener. Login, logout and session-authenticated writes require `x-aoa-csrf: 1`. Login allows at most ten attempts per client and sixty total per minute, with at most two concurrent verifications. A proxy can cause clients to share a limit.
+
+Detailed `/metrics` now requires operator authentication. Update scrapers to use the operator header over a protected connection or use OpenTelemetry. Health and readiness probes remain public.
 
 ## Known limits
 

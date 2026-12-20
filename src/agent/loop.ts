@@ -25,7 +25,7 @@ import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { StallDetector } from "./stall.js";
 import {
-  agentToolDefs, dispatchTool, type DispatchContext,
+  agentToolDefs, dispatchTool, workspaceJob, type DispatchContext,
 } from "./dispatch.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
 import type { McpManager } from "../tools/mcp.js";
@@ -140,7 +140,11 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
   const preflight = prepareRoutine(opts.db, opts.config, opts.inboxId, opts.events);
   if (preflight.kind === "skip") return finishWithoutModel(opts, preflight.outcome, preflight.effect);
   const prepared = await prepareRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
-  const { outcome, finalText } = await runTurns(prepared);
+  // Each durable task batch owns a candidate. Approvals resume in a fresh batch.
+  const { outcome, finalText } = prepared.task
+    ? await workspaceJob(prepared.toolCtx, toolCtx => runTurns({ ...prepared, toolCtx }),
+      turn => turn.outcome.type !== "error" && turn.outcome.type !== "failed_approval")
+    : await runTurns(prepared);
   return commitRun(prepared, outcome, finalText);
 }
 
@@ -264,7 +268,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
       taskPayload ? `You are running a background task for session ${String(taskParent ?? "")}. When finished, reply with a final report (no tool call); it is delivered to that session.` : "",
       taskFork === true ? "This task was forked: the earlier conversation in this session is a copy of the parent session's context. Work only on the task goal; do not continue the parent's other threads." : "",
       approval ? "An operator decision and action result are present. Continue the task using that result without repeating the action." : "",
-      `Workspace (writable): ${config.workspaceDir}. Readable roots: ${config.readRoots.join(", ")}.`,
+      task ? "Work inside the task snapshot using relative paths." : `Workspace (writable): ${config.workspaceDir}. Readable roots: ${config.readRoots.join(", ")}.`,
       "Use tools. Do not claim work is done without evidence — use mark_progress_complete.",
       "For independent subtasks, use delegate to run subagents in parallel; use spawn_task for long jobs that should continue in the background.",
       "Before an old part of a long session is compacted, save anything you will need later with write_memory. Use search_sessions to look up earlier conversations.",

@@ -102,14 +102,14 @@ export function getSessionDetail(
   };
 }
 
-export function listApprovals(db: Db, limit = 100): ApprovalRow[] {
+export function listApprovals(db: Db, limit = 100, pendingOnly = false): ApprovalRow[] {
   return db.query<ApprovalRow, [number]>(
     `SELECT id, session_key AS sessionKey, tool_name AS toolName, arguments_json AS arguments, status,
             created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt,
             executed_at AS executedAt, substr(COALESCE(result_json, ''), 1, 2000) AS result
-     FROM deferred_calls
+     FROM deferred_calls ${pendingOnly ? "WHERE status = 'pending'" : ""}
      ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT ?`,
-  ).all(limit);
+  ).all(pendingOnly ? -1 : limit);
 }
 
 export function listSchedules(db: Db): SchedulesResponse {
@@ -251,7 +251,8 @@ export function listEvents(db: Db, status: string | undefined, limit = 100): Eve
 
 export function listOutbox(db: Db, limit = 100): OutboxRow[] {
   return db.query<OutboxRow, [number]>(
-    `SELECT id, channel, status, attempts, substr(body, 1, 2000) AS body, created_at AS createdAt, sent_at AS sentAt
+    `SELECT id, channel, CASE WHEN json_extract(meta, '$.uncertain') THEN 'uncertain' ELSE status END AS status,
+            attempts, substr(body, 1, 2000) AS body, created_at AS createdAt, sent_at AS sentAt
      FROM outbox ORDER BY id DESC LIMIT ?`,
   ).all(limit);
 }

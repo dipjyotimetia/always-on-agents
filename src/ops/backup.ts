@@ -16,6 +16,7 @@ import { openDb } from "../core/db.js";
 import {
   ensurePrivateDir, fileTimestamp, type MigrationResult, SCHEMA_VERSION, storedSchemaVersion, vacuumInto,
 } from "../core/migrations.js";
+import { PASSWORD_FILE } from "../operator/sessions.js";
 import { appVersion } from "../core/version.js";
 import { reclaimStaleRunning } from "../inbox/store.js";
 import { markSendingUncertain } from "../outbox/store.js";
@@ -351,7 +352,7 @@ export function assertSafeEntryPath(entryPath: string): void {
   if (parts.some((part) => part === "" || part === "." || part === "..")) throw bad("path traversal");
   const [root, first] = parts;
   if (parts.length < 2 || (root !== "data" && root !== "workspace")) throw bad("outside data/ and workspace/");
-  if (root === "data" && (first === "backups" || first === "STOP" || first?.startsWith(".restore-"))) {
+  if (root === "data" && (first?.toLowerCase().startsWith(PASSWORD_FILE) || first === "backups" || first === "STOP" || first?.startsWith(".restore-"))) {
     throw bad("reserved DATA_DIR path");
   }
 }
@@ -514,7 +515,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
   let instanceId: string | null;
   const live = new Database(config.dbPath, { readonly: true, strict: true });
   try {
-    live.exec("PRAGMA busy_timeout = 5000");
+    live.run("PRAGMA busy_timeout = 5000");
     vacuumInto(live, snapshot);
   } finally {
     live.close();
@@ -522,8 +523,11 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
 
   let sink: Sink | undefined;
   try {
-    const copy = new Database(snapshot, { readonly: true, strict: true });
+    const copy = new Database(snapshot, { strict: true });
     try {
+      if (copy.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operator_sessions'").get()) {
+        copy.run("PRAGMA secure_delete=ON; DELETE FROM operator_sessions; PRAGMA wal_checkpoint(TRUNCATE)");
+      }
       const integrity = copy.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all()
         .map((row) => row.integrity_check);
       if (integrity.join() !== "ok") throw new BackupError(`database snapshot failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
@@ -991,7 +995,7 @@ export function liveLeases(dbPath: string, now = new Date()): LiveLease[] {
   if (!existsSync(dbPath)) return [];
   const db = new Database(dbPath, { readonly: true, strict: true });
   try {
-    db.exec("PRAGMA busy_timeout = 5000");
+    db.run("PRAGMA busy_timeout = 5000");
     const table = db.query<{ one: number }, []>("SELECT 1 AS one FROM sqlite_master WHERE type = 'table' AND name = 'leases'").get();
     if (!table) return [];
     return db.query<LiveLease, [string]>("SELECT inbox_id, owner, expires_at FROM leases WHERE expires_at > ?")
@@ -1041,11 +1045,12 @@ function move(from: string, to: string): void {
  * process starts, but rows say otherwise.
  */
 export function reconcileAfterRestore(db: Database): ReconcileReport {
+  db.run("DELETE FROM operator_sessions");
   const inboxes = db.query<{ inbox_id: string }, []>("SELECT DISTINCT inbox_id FROM events WHERE status = 'running'").all();
   let eventsRequeued = 0;
   for (const { inbox_id: inboxId } of inboxes) eventsRequeued += reclaimStaleRunning(db, inboxId);
   const outboxUncertain = markSendingUncertain(
-    db, "uncertain: was being sent when the backup was taken and may have been delivered; check, then `always-on outbox retry <id>`",
+    db, "uncertain: was being sent when the backup was taken and may have been delivered; check, then `always-on outbox reconcile <id> missing`",
   );
   const approvalsExpired = expireDeferredCalls(db);
   // No run survives a restore, so every open hold is released.
@@ -1124,7 +1129,7 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
   const incoming = new Set(readdirSync(dataRoot));
   const keep = new Set([
     path.basename(config.backupsDir), path.basename(work),
-    path.basename(config.browserProfileDir), path.basename(config.sdkHomeDir),
+    PASSWORD_FILE, path.basename(config.browserProfileDir), path.basename(config.sdkHomeDir),
   ]);
   keep.add(path.basename(config.checkpointsDir));
   keep.add(path.basename(vaultKeyPath(config)));
@@ -1199,7 +1204,7 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
       warnings,
       next: [
         ...(stopped ? ["review, then `always-on resume` to let the agent run and send"] : []),
-        ...(reconciled.outboxUncertain > 0 ? ["check the receivers of uncertain outbox rows, then `always-on outbox retry <id>` the ones that did not arrive"] : []),
+        ...(reconciled.outboxUncertain > 0 ? ["check the receivers of uncertain outbox rows, then `always-on outbox reconcile <id> missing` the ones that did not arrive"] : []),
         "`always-on approval list` for approvals still waiting",
         "`always-on doctor` to check the configuration",
       ],

@@ -13,6 +13,29 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 
 `serve` listens on `127.0.0.1:8787` by default. Stop a running service before running `once` against the same database, since both commands acquire the worker lease.
 
+## Operator login
+
+Run `always-on auth setup` as the service account with the same `DATA_DIR`. For Docker use `docker compose exec agent bun dist/cli.js auth setup`. From a source checkout replace `always-on` with `bun src/cli.ts`. Enter at least 15 characters and at most 1024 UTF-8 bytes. The prompt hides input and asks for confirmation. No restart is required.
+
+Use the password at <http://localhost:8787/ui> or in a separate CLI session. For a remote service set `AOA_SERVER` to the HTTPS origin of [Tailscale Serve](setup/tailscale.md) using its private socket. Alternatively, forward the port over SSH and connect to localhost. Each client command accepts `--server <origin>` in place of the environment setting. The default is `http://localhost:8787`.
+
+```bash
+always-on login
+always-on whoami
+always-on remote status
+always-on remote approval list
+always-on remote approval approve <id>
+always-on remote approval deny <id>
+always-on logout
+```
+
+Review the pending arguments and choose one decision per approval. Remote commands need `ENABLE_UI=true` on the server. They use the control API and do not open a client database. Existing local commands still rely on OS access to the data directory.
+
+- `auth status` reports whether a password is configured. `auth change-password` verifies the current password. For recovery run `auth reset-password` locally as the service owner.
+- Password changes and `auth revoke-all` end all browser and CLI sessions. Each session expires after 24 hours. Logout ends the current session. If the server is unreachable during CLI logout, the client forgets its token and you can revoke it on the server.
+- For automation pipe one password line from a secret manager into `login --password-stdin`, `auth setup --password-stdin` or `auth reset-password --password-stdin`. For `auth change-password --password-stdin`, supply the current and new passwords on separate lines. Keep credentials out of arguments and shell history.
+- The client stores a separate token per origin in the OS credential store. When unavailable, or when `AOA_CREDENTIAL_STORE=file`, it uses a mode 0600 file in `$XDG_CONFIG_HOME/always-on` (default `~/.config/always-on`). Keep that directory outside the agent workspace and read roots.
+
 ## CLI reference
 
 | Command | What it does |
@@ -61,7 +84,10 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |
 | `db status` | Stored and supported schema version, applied migrations, pre-migration snapshots and `integrity_check`, without opening the database for writing. |
 | `outbox list` | The 50 most recent outbox rows with status, error and the `uncertain` mark. |
-| `outbox retry <id>` | Queue a `failed` outbox row again, for example an uncertain one after a restore once you have checked it did not arrive. |
+| `outbox retry <id>` | Retry a confirmed failure. This refuses uncertain rows. |
+| `outbox uncertain` | List all unresolved deliveries with the stable delivery key for checking the receiver. |
+| `outbox reconcile <id> sent` | Record confirmed delivery without resending. |
+| `outbox reconcile <id> missing` | Queue a confirmed missing delivery with its original key. |
 | `telemetry status` | OpenTelemetry and Langfuse settings: endpoints, header names, auth mode and capture flags, never keys. |
 | `telemetry test` | Send one test trace (an agent span with a generation and a tool call), flush it, and print what each destination answered. Exits 1 when a destination refused it or none is configured. |
 | `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). Each model call is costed at the price of the model that answered it. |
@@ -77,11 +103,14 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | --- | --- | --- |
 | `GET /health` | none | Liveness check. |
 | `GET /ready` | none | Readiness: 200 `{ok: true, checks}` or 503. See [Observability](observability.md#readiness-get-ready). |
-| `GET /metrics` | none | The same backlog metrics as `always-on metrics`. |
+| `GET /metrics` | operator | The same backlog metrics as `always-on metrics`. |
 | `POST /events` | `x-signature` or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
 | `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. |
 | `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
 | `GET /ui/assets/<file>` | none | The UI's built scripts and styles (no data). |
+| `GET /api/auth/status` | none | Password and Tailscale availability. |
+| `POST /api/auth/login` | password | Exchange credentials for a browser cookie or CLI token. |
+| `POST /api/auth/logout` | current session | Revoke the current session and clear the browser cookie. |
 | `GET /api/whoami` | none | Who is signed in, if anyone. |
 | `/api/*` | operator | Control API used by the UI. |
 | `GET /api/wallet` | operator | Wallet balance and recent ledger entries. |
@@ -190,7 +219,7 @@ Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite i
 
 On a phone the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More), tables become stacked cards and lists open their detail as a separate screen with Back.
 
-Sign in with `APPROVAL_SECRET` (kept in the tab's session storage), or with your Tailscale identity (see [Tailscale](setup/tailscale.md)). Set `APPROVAL_SECRET` before startup, since the default is random per process. The page has no inline script or style and is served with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; ...` and `frame-ancestors 'none'`; its hashed assets are cached as immutable. Every route under `/api/` except `/api/whoami` needs the operator, and failed sign-ins are rate-limited.
+Sign in with your [operator password](#operator-login) or [Tailscale identity](setup/tailscale.md). Until you configure a password, the dashboard accepts `APPROVAL_SECRET`. The dashboard exchanges the credential for an HttpOnly cookie and clears the old tab storage entry. Existing scripts can continue sending `x-approval-secret` after password setup. Rotate that secret separately if exposed.
 
 If `/ui` says the UI is not built, run `bun run build` (or `bun run build:ui`) and restart. `UI_DIR` points the server at another build.
 
@@ -199,7 +228,7 @@ If `/ui` says the UI is not built, run `bun run build` (or `bun run build:ui`) a
 ```bash
 curl --fail-with-body http://127.0.0.1:8787/health
 curl --fail-with-body http://127.0.0.1:8787/ready
-curl --fail-with-body http://127.0.0.1:8787/metrics
+always-on remote status  # after login
 always-on stop          # pause: no new runs, active calls are told to stop
 always-on resume
 always-on silences      # quiet outcomes, for checking the agent stays quiet for the right reasons

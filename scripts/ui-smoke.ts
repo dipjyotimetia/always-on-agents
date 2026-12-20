@@ -10,6 +10,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { setPassword } from "../src/operator/sessions.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { readGoal, saveGoal } from "../src/memory/goals.js";
 import { writeMemoryFile } from "../src/memory/store.js";
@@ -24,6 +25,7 @@ import { VIEWS } from "../ui/src/lib/route.js";
 const repo = path.resolve(import.meta.dir, "..");
 const uiDir = path.join(repo, "dist", "ui");
 const outDir = path.resolve(process.env["SMOKE_OUT"] ?? path.join(repo, ".temp", "ui-smoke"));
+const PASSWORD = "ui smoke password fixture";
 const SECRET = "smoke-operator-secret-0123456789abcdef";
 
 const problems: string[] = [];
@@ -146,7 +148,7 @@ async function shot(page: Page, name: string, fullPage: boolean): Promise<void> 
 
 async function signIn(page: Page, base: string): Promise<void> {
   await page.goto(`${base}/ui#/overview`);
-  await page.getByLabel("Operator secret").fill(SECRET);
+  await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Unlock" }).click();
   await page.locator(".shell").waitFor({ timeout: 10_000 });
   await settle(page);
@@ -251,6 +253,7 @@ async function main(): Promise<number> {
       heartbeatCron: "0 * * * *", agentName: "Atlas", outreachHours: { start: 0, end: 24 },
     },
   });
+  await setPassword(runtime.db, runtime.config, "setup", PASSWORD);
   const ids = seed(runtime);
   const controller = new AbortController();
   const serving = runtime.startAll(controller.signal).catch((error: unknown) => fail(`runtime: ${String(error)}`));
@@ -283,7 +286,7 @@ async function main(): Promise<number> {
         watch(page, prefix);
         if (theme === "dark" && size.name === "desktop") {
           await page.goto(`${base}/ui`);
-          await page.getByLabel("Operator secret").waitFor();
+          await page.getByLabel("Password").waitFor();
           await shot(page, `${prefix}-gate`, false);
         }
         await signIn(page, base);
@@ -300,6 +303,13 @@ async function main(): Promise<number> {
           await page.waitForURL(/#\/goals$/, { timeout: 4_000 }).catch(() => fail(`${prefix}: More sheet did not navigate`));
         }
         if (theme === "dark" && size.name === "desktop") await exercise(page, base, runtime, ids);
+        if (size.name === "desktop") {
+          await page.reload();
+          await page.getByRole("button", { name: "Sign out" }).click();
+          await page.getByLabel("Password").waitFor();
+          await page.reload();
+          await page.getByLabel("Password").waitFor();
+        }
         await context.close();
       }
     }

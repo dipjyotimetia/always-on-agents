@@ -19,7 +19,7 @@ git clone https://github.com/dipjyotimetia/always-on-agents.git && cd always-on-
 ./scripts/setup.sh
 ```
 
-Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (or builds it if that fails), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Then open <http://localhost:8787/ui> and sign in with `APPROVAL_SECRET` from `.env`. Re-running it is safe; `./scripts/setup.sh update` upgrades and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
+Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (or builds it if that fails), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Create a password when prompted, then open <http://localhost:8787/ui>. If you skip setup, the dashboard accepts `APPROVAL_SECRET` from `.env` until you configure a password. Re-running it is safe; `./scripts/setup.sh update` upgrades and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
 
 ### See what it is doing
 
@@ -64,7 +64,7 @@ bun run start metrics
 
 Expect one event under `events.done` and one pending message under `outboxPending` when no delivery receiver is configured. Repeating the same ingest with the same `sourceId` deduplicates the event.
 
-Start the HTTP service with `bun run start serve`. It listens on `127.0.0.1:8787`. Set `APPROVAL_SECRET` first, then open <http://127.0.0.1:8787/ui> and sign in with it. `bun run start` with no command lists every CLI command; see [Operating the service](docs/operations.md).
+Start the HTTP service with `bun run start serve`. It listens on `127.0.0.1:8787`. Run `bun run start auth setup` in another terminal with the same data directory. Use that password at <http://127.0.0.1:8787/ui> or run `bun run start login` followed by `bun run start remote status`. See [operator login](docs/operations.md#operator-login). `bun run start` with no command lists every CLI command; see [Operating the service](docs/operations.md).
 
 To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`. With `BRAIN=auto` (the default) the runtime picks the first provider that has a key. See [`.env.example`](.env.example) and [Configuration](docs/configuration.md).
 

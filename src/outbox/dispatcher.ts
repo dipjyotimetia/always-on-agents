@@ -17,6 +17,9 @@ export type Delivery = {
   idempotencyKey: string;
 };
 
+/** Adapters may opt into automatic retry only when the receiver rejected the send. */
+export class DeliveryRejected extends Error {}
+
 export type DeliverFn = (message: Delivery, signal: AbortSignal) => Promise<void> | void;
 
 export function createWebhookDelivery(endpoint: string): DeliverFn {
@@ -38,7 +41,7 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
       signal,
     });
     await response.body?.cancel();
-    if (!response.ok) throw new Error(`delivery returned HTTP ${response.status}`);
+    if (!response.ok) throw new DeliveryRejected(`delivery returned HTTP ${response.status}`);
   };
 }
 
@@ -105,7 +108,14 @@ export async function runDispatcher(opts: {
             traced.set({ "aoa.outbox.status": "sent" });
             return finishOutboxAttempt(db, row, { type: "sent" });
           } catch (error) {
-            const reason = error instanceof Error ? error.message : "delivery failed";
+            if (!(error instanceof DeliveryRejected)) {
+              traced.set({ "aoa.outbox.status": "uncertain" });
+              traced.fail("Delivery outcome unknown", "delivery_uncertain");
+              countIncident("aoa.delivery.failures", { channel: row.channel });
+              finishOutboxAttempt(db, row, { type: "uncertain", reason: "No definitive acknowledgement. Check the receiver." });
+              return false;
+            }
+            const reason = error.message;
             traced.set({ "aoa.outbox.status": row.attempts < 5 ? "retry" : "failed" });
             traced.fail(reason, "delivery_failed");
             countIncident("aoa.delivery.failures", { channel: row.channel });
