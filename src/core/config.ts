@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
+import { nextCronTime } from "../timers/cron.js";
 
 function envString(name: string): string | undefined {
   return process.env[name];
@@ -242,7 +243,24 @@ export interface GatewayConfig {
   agentmailAllowedSenders: string[];
 }
 
-export interface Config extends PathsConfig, ModelConfig, LimitsConfig, HttpConfig, WorkerConfig, SandboxConfig, GatewayConfig {}
+/** An hour range in the process time zone; end is exclusive and may wrap past midnight (22-6). */
+export type HourRange = { start: number; end: number };
+
+/** Heartbeat, dreaming and the outreach budget for unsolicited suggestions. */
+export interface ProactiveConfig {
+  /** Cron for the heartbeat routine that advances goals; unset leaves the routine as it is. */
+  heartbeatCron: string | undefined;
+  /** Cron for the dream routine that curates memory; unset leaves the routine as it is. */
+  dreamCron: string | undefined;
+  /** Offers allowed per rolling 24 hours. 0 turns offer_help off. */
+  outreachMaxPerDay: number;
+  /** Local hours in which an offer may be sent. */
+  outreachHours: HourRange;
+  /** Days to wait after an unanswered offer before the next one. */
+  outreachBackoffDays: number;
+}
+
+export interface Config extends PathsConfig, ModelConfig, LimitsConfig, HttpConfig, WorkerConfig, SandboxConfig, GatewayConfig, ProactiveConfig {}
 
 function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
   const dataDir = path.resolve(overrides.dataDir ?? envString("DATA_DIR") ?? "./data");
@@ -386,6 +404,29 @@ function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
   };
 }
 
+/** Parse "9-18" or "22-6" into an hour range. Start is 0-23, end is 1-24 and differs from start. */
+export function parseHourRange(raw: string): HourRange {
+  const match = raw.trim().match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+  const [, rawStart, rawEnd] = match ?? [];
+  if (rawStart === undefined || rawEnd === undefined) throw new Error(`OUTREACH_HOURS must look like 9-18, got ${raw}`);
+  const start = Number(rawStart);
+  const end = Number(rawEnd);
+  if (start > 23 || end > 24 || end < 1 || start === end) {
+    throw new Error(`OUTREACH_HOURS must be start 0-23 and end 1-24 with start different from end, got ${raw}`);
+  }
+  return { start, end };
+}
+
+function proactiveConfig(overrides: Partial<Config>): ProactiveConfig {
+  return {
+    heartbeatCron: overrides.heartbeatCron ?? (envString("HEARTBEAT_CRON")?.trim() || undefined),
+    dreamCron: overrides.dreamCron ?? (envString("DREAM_CRON")?.trim() || undefined),
+    outreachMaxPerDay: overrides.outreachMaxPerDay ?? envInt("OUTREACH_MAX_PER_DAY", 1),
+    outreachHours: overrides.outreachHours ?? parseHourRange(envString("OUTREACH_HOURS") || "9-18"),
+    outreachBackoffDays: overrides.outreachBackoffDays ?? envNumber("OUTREACH_BACKOFF_DAYS", 7),
+  };
+}
+
 function assertConfig(config: Config, overrides: Partial<Config>): void {
   if (config.sandbox === "docker") {
     if (config.engine !== "native") throw new Error("SANDBOX=docker requires ENGINE=native");
@@ -424,6 +465,21 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
   if (!Number.isSafeInteger(config.stallRepeatLimit) || config.stallRepeatLimit < 0) {
     throw new Error("STALL_REPEAT_LIMIT must be 0 or more");
   }
+  for (const [name, cron] of [["HEARTBEAT_CRON", config.heartbeatCron], ["DREAM_CRON", config.dreamCron]] as const) {
+    if (!cron) continue;
+    try {
+      nextCronTime(cron, new Date());
+    } catch (error) {
+      throw new Error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (!Number.isSafeInteger(config.outreachMaxPerDay) || config.outreachMaxPerDay < 0 || config.outreachMaxPerDay > 24) {
+    throw new Error("OUTREACH_MAX_PER_DAY must be from 0 to 24");
+  }
+  if (!(config.outreachBackoffDays >= 0) || config.outreachBackoffDays > 365) {
+    throw new Error("OUTREACH_BACKOFF_DAYS must be from 0 to 365");
+  }
+  parseHourRange(`${config.outreachHours.start}-${config.outreachHours.end}`);
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (!["127.0.0.1", "::1", "localhost"].includes(config.host) &&
       ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
@@ -448,6 +504,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...workerConfig(overrides),
     ...sandboxConfig(overrides),
     ...gatewayConfig(overrides),
+    ...proactiveConfig(overrides),
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
   assertConfig(config, overrides);

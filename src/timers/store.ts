@@ -131,11 +131,15 @@ export function fireDueTimers(db: Db, now = new Date()): number {
       if (fresh?.status !== "active") return;
       if (new Date(fresh.due_at).getTime() > now.getTime()) return;
 
-      const routineRow = db.query<{ name: string; instruction: string; agent: string | null }, [number]>(
-        "SELECT name, instruction, agent FROM routines WHERE timer_id = ?",
+      const routineRow = db.query<{ name: string; instruction: string; agent: string | null; skill: string | null }, [number]>(
+        "SELECT name, instruction, agent, skill FROM routines WHERE timer_id = ?",
       ).get(fresh.id);
       const routine = routineRow
-        ? { name: routineRow.name, instruction: routineRow.instruction, ...(routineRow.agent ? { agent: routineRow.agent } : {}) }
+        ? {
+          name: routineRow.name, instruction: routineRow.instruction,
+          ...(routineRow.agent ? { agent: routineRow.agent } : {}),
+          ...(routineRow.skill ? { skill: routineRow.skill } : {}),
+        }
         : undefined;
       const sourceId = `${fresh.id}:${fresh.due_at}`;
       insertEvent(db, {

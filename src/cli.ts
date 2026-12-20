@@ -3,9 +3,12 @@ import { getDeferredCall, submitApproval } from "./permissions/defer.js";
 import { createRuntime } from "./core/runtime.js";
 import { insertEvent } from "./inbox/store.js";
 import {
-  listRoutineHistory, listRoutines, parseRoutineSchedule, saveRoutine, setRoutinePaused, testRoutine,
+  findRoutine, listRoutineHistory, listRoutines, parseRoutineSchedule, saveRoutine, setRoutinePaused, testRoutine,
 } from "./timers/routines.js";
-import { approveSkill, listSkills, rejectSkill } from "./memory/skills.js";
+import { approveSkill, listSkills, rejectSkill, skillExists, skillSchedule } from "./memory/skills.js";
+import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "./agent/heartbeat.js";
+import { goalLine, listGoals, readGoalText, setGoalStatus, isGoalStatus } from "./memory/goals.js";
+import { listOffers, outreachState, reopenTopic } from "./outbox/offers.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "./tools/checkpoint.js";
 import { loadAgents } from "./agent/custom-agents.js";
 import { evaluatePolicy, loadPolicy } from "./policy/policy.js";
@@ -32,11 +35,20 @@ Usage:
   always-on ingest <json>      Insert an inbox event (JSON object)
   always-on followup <secs> [note]
   always-on schedule <secs>    Create recurring schedule every <secs>
-  always-on routine save [--agent <name>] <name> <secs|cron:EXPR|@daily> <instruction>
+  always-on routine save [--agent <name>] [--skill <skill>] <name> <secs|cron:EXPR|@daily> [instruction]
+                               The instruction is optional when --skill is given
   always-on routine list|pause|resume|test|history [name]
   always-on dream enable [cron]  Nightly memory curation routine (default 03:30)
+  always-on heartbeat enable [cron]  Routine that advances active goals (default hourly)
+  always-on heartbeat disable  Pause the heartbeat routine
+  always-on goal list          Goals, one line each
+  always-on goal show <slug>   Print a goal file
+  always-on goal pause|resume|abandon|complete <slug>
+  always-on offers             Recent offers and whether an offer is allowed now
+  always-on offers reopen <topic>  Allow offers about a declined topic again
   always-on agents             List custom agents from DATA_DIR/agents
   always-on skill list|pending|approve|reject [name]
+  always-on skill schedule <skill> [cron]  Run a skill as a routine (cron or its schedule: frontmatter)
   always-on approval list|show|approve|deny [id]
   always-on untaint <session-key>  Clear a session's untrusted-content mark
   always-on checkpoint list|diff|rollback [id] [file]
@@ -116,9 +128,8 @@ async function main(): Promise<void> {
         break;
       }
       case "routine": {
-        const agentFlag = args.indexOf("--agent");
-        const agent = agentFlag >= 0 ? args[agentFlag + 1] : undefined;
-        if (agentFlag >= 0) args.splice(agentFlag, 2);
+        const agent = takeFlag(args, "--agent");
+        const skill = takeFlag(args, "--skill");
         const [action, name, every, ...instruction] = args;
         if (action === "list") {
           console.log(JSON.stringify({ agent: runtime.config.agentName, routines: listRoutines(runtime.db) }, null, 2));
@@ -127,9 +138,14 @@ async function main(): Promise<void> {
         if (!name) usage();
         switch (action) {
           case "save":
+            if (name === HEARTBEAT_ROUTINE) {
+              throw new Error("heartbeat is provisioned by the runtime; use: always-on heartbeat enable [cron]");
+            }
+            if (skill && !skillExists(runtime.config.skillsDir, skill)) throw new Error(`no approved skill named ${skill}`);
             console.log(JSON.stringify(saveRoutine(runtime.db, {
               name, ...parseRoutineSchedule(every ?? ""), instruction: instruction.join(" "),
               ...(agent ? { agent } : {}),
+              ...(skill ? { skill } : {}),
             })));
             break;
           case "pause":
@@ -153,6 +169,44 @@ async function main(): Promise<void> {
         console.log(JSON.stringify(saveRoutine(runtime.db, { name: "dream", cron, instruction: DREAM_INSTRUCTION })));
         break;
       }
+      case "heartbeat": {
+        const [action, ...cronParts] = args;
+        if (action === "enable") {
+          const cron = cronParts.join(" ").replace(/^cron:/, "").trim() || "0 * * * *";
+          saveRoutine(runtime.db, { name: HEARTBEAT_ROUTINE, cron, instruction: HEARTBEAT_INSTRUCTION });
+          console.log(JSON.stringify(setRoutinePaused(runtime.db, HEARTBEAT_ROUTINE, false)));
+        } else if (action === "disable") {
+          if (!findRoutine(runtime.db, HEARTBEAT_ROUTINE)) throw new Error("the heartbeat routine does not exist");
+          console.log(JSON.stringify(setRoutinePaused(runtime.db, HEARTBEAT_ROUTINE, true)));
+        } else usage();
+        break;
+      }
+      case "goal": {
+        const [action, slug] = args;
+        const { memoryDir } = runtime.config;
+        if (action === "list") {
+          console.log(listGoals(memoryDir).map(goalLine).join("\n") || "no goals");
+        } else if (action === "show" && slug) {
+          process.stdout.write(readGoalText(memoryDir, slug));
+        } else if (slug && (action === "pause" || action === "resume" || action === "abandon" || action === "complete")) {
+          const status = { pause: "paused", resume: "active", abandon: "abandoned", complete: "completed" }[action];
+          if (!isGoalStatus(status)) usage();
+          console.log(goalLine(setGoalStatus(memoryDir, slug, status)));
+        } else usage();
+        break;
+      }
+      case "offers": {
+        const [action, topic] = args;
+        if (action === undefined) {
+          console.log(JSON.stringify({
+            now: outreachState(runtime.db, runtime.config),
+            offers: listOffers(runtime.db, 20),
+          }, null, 2));
+        } else if (action === "reopen" && topic) {
+          console.log(JSON.stringify({ topic, reopened: reopenTopic(runtime.db, topic) }));
+        } else usage();
+        break;
+      }
       case "agents":
         console.log(JSON.stringify([...loadAgents(runtime.config.agentsDir).values()], null, 2));
         break;
@@ -166,6 +220,12 @@ async function main(): Promise<void> {
         } else if (action === "reject" && name) {
           rejectSkill(runtime.config.skillsPendingDir, name);
           console.log(JSON.stringify({ rejected: name }));
+        } else if (action === "schedule" && name) {
+          if (name === HEARTBEAT_ROUTINE) throw new Error("heartbeat is a reserved routine name");
+          const given = args.slice(2).join(" ").replace(/^cron:/, "").trim();
+          const cron = given || skillSchedule(runtime.config.skillsDir, name);
+          if (!cron) throw new Error(`give a cron expression, or add schedule: to the frontmatter of skill ${name}`);
+          console.log(JSON.stringify(saveRoutine(runtime.db, { name, cron, skill: name, instruction: "" })));
         } else usage();
         break;
       }
@@ -351,6 +411,15 @@ async function main(): Promise<void> {
   } finally {
     await runtime.close();
   }
+}
+
+/** Remove `--flag value` from args and return the value. */
+function takeFlag(args: string[], flag: string): string | undefined {
+  const index = args.indexOf(flag);
+  if (index < 0) return undefined;
+  const value = args[index + 1];
+  args.splice(index, 2);
+  return value;
 }
 
 /** One secret from stdin. A trailing newline is stripped; the value is never taken from argv. */

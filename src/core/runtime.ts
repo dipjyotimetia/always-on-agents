@@ -30,6 +30,9 @@ import { releaseExpiredHolds } from "../wallet/ledger.js";
 import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "../secrets/catalog.js";
 import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "../secrets/onepassword.js";
 import { errorMessage } from "../util/errors.js";
+import { ensureRoutine } from "../timers/routines.js";
+import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
+import { DREAM_INSTRUCTION } from "../memory/dream.js";
 
 export interface Runtime {
   config: Config;
@@ -158,6 +161,7 @@ export function createRuntime(opts: {
     },
     async runOnce() {
       await checkDocker(config);
+      provisionRoutines(db, config);
       expireDeferredCalls(db);
       releaseExpiredHolds(db);
       await runScheduler({ db, config, once: true });
@@ -167,6 +171,9 @@ export function createRuntime(opts: {
     async startAll(signal) {
       const sandbox = resolveSandbox(config);
       await checkDocker(config, signal);
+      for (const item of provisionRoutines(db, config)) {
+        if (item.change !== "unchanged") console.log(JSON.stringify({ type: "routine.provisioned", ...item }));
+      }
       if (tailscale) await resolveTailnet(config, tailscale);
       const server = ingress();
       await new Promise<void>((resolve, reject) => {
@@ -262,6 +269,23 @@ export function createRuntime(opts: {
       await Promise.allSettled([mcp?.close(), browser?.close()]);
     },
   };
+}
+
+/**
+ * Create or update the routines that code owns from HEARTBEAT_CRON and
+ * DREAM_CRON. An unset variable leaves an existing routine alone, since the
+ * operator may have enabled it with the CLI. Safe to call on every start.
+ */
+export function provisionRoutines(db: Db, config: Config): Array<{ name: string; cron: string; change: string }> {
+  const wanted = [
+    { name: HEARTBEAT_ROUTINE, cron: config.heartbeatCron, instruction: HEARTBEAT_INSTRUCTION },
+    { name: "dream", cron: config.dreamCron, instruction: DREAM_INSTRUCTION },
+  ];
+  return wanted.flatMap(({ name, cron, instruction }) => {
+    if (!cron) return [];
+    const { change } = ensureRoutine(db, { name, cron, instruction });
+    return [{ name, cron, change }];
+  });
 }
 
 function sandboxOffReason(config: Config): string {

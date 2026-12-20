@@ -281,6 +281,21 @@ CREATE TABLE IF NOT EXISTS vault_entries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_vault_name ON vault_entries (inbox_id, name, version);
+
+-- Unsolicited suggestions sent through offer_help. The outreach budget is computed from these rows.
+CREATE TABLE IF NOT EXISTS offers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  inbox_id TEXT NOT NULL DEFAULT 'default',
+  topic TEXT NOT NULL,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'sent'
+    CHECK (status IN ('sent','accepted','declined','reopened')),
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_offers_created ON offers (inbox_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_offers_topic ON offers (inbox_id, topic, status);
 `;
 
 /** Columns added after the first release. Each is applied once, if missing. */
@@ -292,6 +307,7 @@ const MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   { table: "run_log", column: "cost_usd", ddl: "ALTER TABLE run_log ADD COLUMN cost_usd REAL" },
   { table: "sessions", column: "tainted", ddl: "ALTER TABLE sessions ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0" },
   { table: "sessions", column: "sdk_cost_total", ddl: "ALTER TABLE sessions ADD COLUMN sdk_cost_total REAL NOT NULL DEFAULT 0" },
+  { table: "routines", column: "skill", ddl: "ALTER TABLE routines ADD COLUMN skill TEXT" },
 ];
 
 /** True once a session has read untrusted content; it stays set for the life of the session. */
@@ -327,7 +343,7 @@ export function openDb(dbPath: string): Db {
   }
   db.exec(SEARCH_SCHEMA);
   db.prepare(
-    `INSERT INTO schema_meta (key, value) VALUES ('version', '6')
+    `INSERT INTO schema_meta (key, value) VALUES ('version', '7')
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   ).run();
   db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")

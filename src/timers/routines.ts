@@ -12,10 +12,12 @@ export type Routine = {
   every_s: number | null;
   cron: string | null;
   agent: string | null;
+  /** Approved skill whose SKILL.md is put in the run prompt. */
+  skill: string | null;
   status: "active" | "cancelled";
 };
 
-const selectRoutine = `SELECT r.name, r.instruction, r.agent, r.timer_id, t.due_at, t.every_s, t.cron, t.status
+const selectRoutine = `SELECT r.name, r.instruction, r.agent, r.skill, r.timer_id, t.due_at, t.every_s, t.cron, t.status
   FROM routines r JOIN timers t ON t.id = r.timer_id`;
 
 export function listRoutines(db: Db): Routine[] {
@@ -42,10 +44,14 @@ export function saveRoutine(db: Db, opts: {
   everySeconds?: number;
   cron?: string;
   agent?: string;
+  /** Skill to run; the instruction may then be empty. */
+  skill?: string;
 }): Routine {
   const { name, everySeconds, cron } = opts;
   const agent = opts.agent?.trim() || null;
-  const instruction = opts.instruction.trim();
+  const skill = opts.skill?.trim() || null;
+  if (skill && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(skill)) throw new Error("invalid skill name");
+  const instruction = opts.instruction.trim() || (skill ? `Follow the ${skill} skill.` : "");
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) {
     throw new Error("Routine name must contain 1–64 letters, digits, underscores or hyphens");
   }
@@ -71,17 +77,39 @@ export function saveRoutine(db: Db, opts: {
       ? nextCronTime(schedule.cron, new Date())
       : new Date(Date.now() + schedule.everyS * 1000);
     if (existing) {
-      db.prepare("UPDATE routines SET instruction = ?, agent = ? WHERE name = ?").run(instruction, agent, name);
+      db.prepare("UPDATE routines SET instruction = ?, agent = ?, skill = ? WHERE name = ?").run(instruction, agent, skill, name);
       db.prepare("UPDATE timers SET due_at = ?, every_s = ?, cron = ?, updated_at = ? WHERE id = ?")
         .run(dueAt.toISOString(), "cron" in schedule ? null : schedule.everyS, cron ?? null, nowIso(), existing.timer_id);
     } else {
       const timer = createSchedule(db, {
         dueAt, ...schedule, sessionKey: `routine:${name}`, payload: { name },
       });
-      db.prepare("INSERT INTO routines (name, instruction, timer_id, agent) VALUES (?, ?, ?, ?)")
-        .run(name, instruction, timer.id, agent);
+      db.prepare("INSERT INTO routines (name, instruction, timer_id, agent, skill) VALUES (?, ?, ?, ?, ?)")
+        .run(name, instruction, timer.id, agent, skill);
     }
     return getRoutine(db, name);
+  });
+}
+
+export function findRoutine(db: Db, name: string): Routine | undefined {
+  return db.query<Routine, [string]>(`${selectRoutine} WHERE r.name = ?`).get(name) ?? undefined;
+}
+
+/**
+ * Make sure a code-provisioned routine (heartbeat, dream) exists with this cron.
+ * A missing routine is created; one with another cron gets the new cron and the
+ * given instruction and is resumed; one with the same cron is left alone, paused
+ * or not, so an operator's pause survives restarts.
+ */
+export function ensureRoutine(db: Db, opts: { name: string; cron: string; instruction: string }): {
+  routine: Routine; change: "created" | "updated" | "unchanged";
+} {
+  return withTransaction(db, () => {
+    const existing = findRoutine(db, opts.name);
+    if (existing?.cron === opts.cron) return { routine: existing, change: "unchanged" as const };
+    saveRoutine(db, { name: opts.name, cron: opts.cron, instruction: opts.instruction });
+    const routine = setRoutinePaused(db, opts.name, false);
+    return { routine, change: existing ? "updated" as const : "created" as const };
   });
 }
 
@@ -108,6 +136,7 @@ export function testRoutine(db: Db, name: string): InboxEvent {
     payload: {
       name: routine.name, instruction: routine.instruction, trigger: "test",
       ...(routine.agent ? { agent: routine.agent } : {}),
+      ...(routine.skill ? { skill: routine.skill } : {}),
     },
   });
   if (!result.event) throw new Error("Could not queue routine test");

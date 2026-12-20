@@ -83,13 +83,14 @@ const PARENT_ONLY = new Set([
   "notify_user", "request_approval", "proxied_request", "set_followup", "record_silence",
   "mark_progress_complete", "write_memory", "spawn_task", "propose_skill",
   "run_with_secret", "list_secrets",
+  "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
 /** Core tools every main run keeps, even when a custom agent narrows its tool list. */
 export const CORE_TOOLS = new Set([
   "read_memory", "write_memory", "set_followup", "notify_user", "request_approval",
   "record_silence", "mark_progress_complete", "search_sessions", "read_skill",
-  "wallet_balance",
+  "wallet_balance", "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
 export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint">, call: ToolCall): PolicyVerdict {

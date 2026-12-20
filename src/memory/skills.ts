@@ -30,6 +30,17 @@ export function readSkill(dir: string, name: string): string {
   return readFileSync(file, "utf8");
 }
 
+/** True when an approved skill with this name is installed. */
+export function skillExists(dir: string, name: string): boolean {
+  return NAME.test(name) && existsSync(path.join(dir, name, "SKILL.md"));
+}
+
+/** The optional `schedule:` cron in a skill's frontmatter, used by `always-on skill schedule`. */
+export function skillSchedule(dir: string, name: string): string | undefined {
+  const { meta: { schedule } } = parseFrontmatter(readSkill(dir, name));
+  return schedule?.trim() || undefined;
+}
+
 export function proposeSkill(pendingDir: string, name: string, content: string): string {
   if (!NAME.test(name)) throw new Error("skill name must be lowercase letters, digits and hyphens");
   if (content.length > 40_000) throw new Error("skill is larger than 40,000 characters");
