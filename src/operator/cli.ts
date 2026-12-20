@@ -8,7 +8,7 @@ import { openDb } from "../core/db.js";
 import { isRecord, parseJsonObject } from "../util/json.js";
 import { revoke, setPassword, verifier } from "./sessions.js";
 
-async function prompt(label: string): Promise<string> {
+export async function prompt(label: string): Promise<string> {
   if (!process.stdin.isTTY) throw new Error("Use --password-stdin for non-interactive input.");
   const output = new Writable({ write(_data, _encoding, done) { done(); } });
   const rl = createInterface({ input: process.stdin, output, terminal: true, historySize: 0 });
@@ -24,7 +24,7 @@ async function prompt(label: string): Promise<string> {
   }
 }
 
-async function passwords(stdin: boolean, action: string) {
+export async function passwords(stdin: boolean, action: string) {
   const change = action === "change-password";
   if (stdin) {
     if (process.stdin.isTTY) throw new Error("Pipe a password into stdin or omit --password-stdin.");
@@ -38,22 +38,20 @@ async function passwords(stdin: boolean, action: string) {
   return { current, password };
 }
 
-async function admin(args: string[], stdin: boolean) {
-  const [action] = args;
-  if (args.length !== 1) throw new Error("Expected one auth subcommand.");
+export type AuthAction = "setup" | "status" | "change-password" | "reset-password" | "revoke-all";
+
+/** always-on auth <action>: local password administration on DATA_DIR. */
+export async function authCommand(action: AuthAction, options: { passwordStdin?: boolean }): Promise<void> {
   const config = loadConfig();
   if (action === "status") {
     console.log(JSON.stringify({ passwordConfigured: Boolean(verifier(config)), controlApi: config.enableUi }));
     return;
   }
-  if (action !== "setup" && action !== "change-password" && action !== "reset-password" && action !== "revoke-all") {
-    throw new Error("Use auth setup|status|change-password|reset-password|revoke-all.");
-  }
   if (action === "setup" && verifier(config)) throw new Error("Password already configured. Use auth change-password.");
   const db = openDb(config.dbPath);
   try {
     if (action === "revoke-all") return revoke(db);
-    const { current, password } = await passwords(stdin, action);
+    const { current, password } = await passwords(options.passwordStdin === true, action);
     await setPassword(db, config, action, password, current);
     console.log("Password configured. Previous login sessions revoked.");
   } finally {
@@ -104,14 +102,9 @@ function credentials(origin: string) {
   };
 }
 
-export async function operatorCommand(cmd: string, args: string[]) {
-  const stdin = args.includes("--password-stdin");
-  if (stdin) args.splice(args.indexOf("--password-stdin"), 1);
-  if (cmd === "auth") return admin(args, stdin);
-  const index = args.indexOf("--server");
-  const raw = index < 0 ? process.env["AOA_SERVER"] ?? "http://localhost:8787" : args.splice(index, 2)[1];
-  if (!raw || (cmd !== "remote" && args.length)) throw new Error("Expected --server <origin>.");
-  const origin = serverOrigin(raw);
+/** Requests to a running server's control API with the stored session token. */
+function remoteClient(server: string | undefined) {
+  const origin = serverOrigin(server ?? process.env["AOA_SERVER"] ?? "http://localhost:8787");
   const store = credentials(origin);
   async function request(route: string, token?: string, data?: object) {
     const response = await fetch(origin + route, {
@@ -126,37 +119,54 @@ export async function operatorCommand(cmd: string, args: string[]) {
     if (!isRecord(result)) throw new Error("Unexpected control API response.");
     return result;
   }
-  if (cmd === "login") {
-    if (!stdin) console.error(`Signing in to ${origin}`);
-    const { password } = await passwords(stdin, cmd);
-    const result = await request("/api/auth/login", undefined, { password, client: "cli" });
-    const token = result["token"];
-    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid session response.");
-    await store.put(token);
-    console.log(`Signed in to ${origin} for 24 hours.`);
-    return;
-  }
+  return { origin, store, request };
+}
+
+export interface ServerOptions {
+  server?: string;
+}
+
+export async function loginCommand(options: ServerOptions & { passwordStdin?: boolean }): Promise<void> {
+  const { origin, store, request } = remoteClient(options.server);
+  const stdin = options.passwordStdin === true;
+  if (!stdin) console.error(`Signing in to ${origin}`);
+  const { password } = await passwords(stdin, "login");
+  const result = await request("/api/auth/login", undefined, { password, client: "cli" });
+  const token = result["token"];
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid session response.");
+  await store.put(token);
+  console.log(`Signed in to ${origin} for 24 hours.`);
+}
+
+export async function logoutCommand(options: ServerOptions): Promise<void> {
+  const { store, request } = remoteClient(options.server);
   const token = await store.get();
-  if (cmd === "logout") {
-    try {
-      await request("/api/auth/logout", token, {});
-    } finally {
-      await store.clear();
-    }
-    console.log("Signed out.");
-    return;
+  try {
+    await request("/api/auth/logout", token, {});
+  } finally {
+    await store.clear();
   }
-  const [section, action, id] = args;
+  console.log("Signed out.");
+}
+
+export async function whoamiCommand(options: ServerOptions): Promise<void> {
+  const { store, request } = remoteClient(options.server);
+  const result = await request("/api/whoami", await store.get());
+  if (!result["operator"]) throw new Error("Session expired. Run always-on login again.");
+  console.log(JSON.stringify(result, null, 2));
+}
+
+export type RemoteAction = { kind: "status" } | { kind: "approvals" } | { kind: "decide"; id: string; decision: "approved" | "denied" };
+
+export async function remoteCommand(action: RemoteAction, options: ServerOptions): Promise<void> {
+  const { store, request } = remoteClient(options.server);
+  const token = await store.get();
   let result: Record<string, unknown>;
-  if (cmd === "whoami") {
-    result = await request("/api/whoami", token);
-    if (!result["operator"]) throw new Error("Session expired. Run always-on login again.");
-  } else if (section === "status" && args.length === 1) {
-    result = await request("/api/dashboard", token);
-  } else if (section === "approval" && action === "list" && args.length === 2) {
-    result = await request("/api/approvals?pending=1", token);
-  } else if (section === "approval" && (action === "approve" || action === "deny") && id && /^[\w-]+$/.test(id) && args.length === 3) {
-    result = await request("/api/approvals/" + id, token, { decision: action === "approve" ? "approved" : "denied" });
-  } else throw new Error("Use remote status or remote approval list|approve <id>|deny <id>.");
+  if (action.kind === "status") result = await request("/api/dashboard", token);
+  else if (action.kind === "approvals") result = await request("/api/approvals?pending=1", token);
+  else {
+    if (!/^[\w-]+$/.test(action.id)) throw new Error("Invalid approval id.");
+    result = await request("/api/approvals/" + action.id, token, { decision: action.decision });
+  }
   console.log(JSON.stringify(result, null, 2));
 }

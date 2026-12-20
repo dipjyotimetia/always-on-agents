@@ -53,6 +53,8 @@ RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
 # Release version stamped by .github/workflows/release.yml; "dev" for local builds.
 # Declared late so a new version does not invalidate the layers above.
 ARG AOA_VERSION=dev
+# Full source revision, reported by `version` and `doctor`.
+ARG AOA_COMMIT=
 
 # GHCR links the published package to the repository through the source label.
 LABEL org.opencontainers.image.title="always-on-agents" \
@@ -60,7 +62,8 @@ LABEL org.opencontainers.image.title="always-on-agents" \
       org.opencontainers.image.source="https://github.com/dipjyotimetia/always-on-agents" \
       org.opencontainers.image.documentation="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/docker.md" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="${AOA_VERSION}"
+      org.opencontainers.image.version="${AOA_VERSION}" \
+      org.opencontainers.image.revision="${AOA_COMMIT}"
 
 ENV NODE_ENV=production \
     HOME=/home/aoa \
@@ -69,7 +72,8 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8787 \
     BROWSER=${INSTALL_BROWSER} \
-    AOA_VERSION=${AOA_VERSION}
+    AOA_VERSION=${AOA_VERSION} \
+    AOA_COMMIT=${AOA_COMMIT}
 
 USER aoa
 VOLUME ["/var/lib/always-on-agents"]

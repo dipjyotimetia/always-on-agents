@@ -18,6 +18,9 @@
 set -euo pipefail
 
 AOA_REPO="${AOA_REPO:-dipjyotimetia/always-on-agents}"
+# Set explicitly to pin the downloaded files; otherwise a versioned image
+# (X.Y.Z or X.Y.Z-nobrowser) selects the matching vX.Y.Z files, else main.
+AOA_REF_EXPLICIT="${AOA_REF:-}"
 AOA_REF="${AOA_REF:-main}"
 AOA_DEFAULT_IMAGE_REPO="ghcr.io/dipjyotimetia/always-on-agents"
 AOA_LOCAL_IMAGE="always-on-agents:local"
@@ -66,7 +69,11 @@ Options:
                          Remove an option chosen by an earlier run.
   --no-browser           Use the image without Chromium (smaller; no browser_* tools).
   --build                Build the image from source instead of pulling it.
-  --image REF            Use this image instead of the published one.
+  --image REF            Use this image instead of the published one: a release
+                         (REPO:0.1.0, REPO:0.1.0-nobrowser), a digest (REPO@sha256:...)
+                         or the development channel (REPO:edge). The pin is saved
+                         only after the image is available; a failed pull keeps
+                         the previous pin and the running stack.
   --port PORT            Host port for the control UI (default 8787, loopback only).
   --dir DIR              Install directory (default: the checkout this script is
                          in, otherwise $AOA_HOME or ~/always-on-agents).
@@ -80,7 +87,11 @@ Options:
                          BACKUP_PASSPHRASE). Without one the vault key is left out.
   -h, --help             Show this help.
 
-Environment: AOA_REF (git ref for downloaded files, default main), AOA_REPO,
+Without a terminal (or with --yes), a missing image never switches channels or
+falls back to a source build: the run stops and says what to choose.
+
+Environment: AOA_REF (git ref for downloaded files; default the vX.Y.Z tag of a
+versioned --image, else main), AOA_REPO,
 AOA_RAW_BASE (where to download them from instead of GitHub), AOA_HOME,
 AOA_IMAGE, AOA_WAIT_SECONDS (default 180), GRAFANA_PORT, LANGFUSE_PORT,
 LANGFUSE_INIT_USER_EMAIL, NO_COLOR.
@@ -589,7 +600,9 @@ EOF
   fi
   img="${OPT_IMAGE:-}"
   if [ -n "$img" ]; then
-    env_set AOA_IMAGE "$img"
+    # Saved by ensure_image once the image is on this machine, so a failed pull
+    # leaves the previous pin. Without a start there is nothing to verify.
+    if [ "$OPT_START" = false ]; then env_set AOA_IMAGE "$img"; fi
   elif [ "$OPT_NO_BROWSER" = true ] && [ -z "$(env_get AOA_IMAGE)" ]; then
     env_set AOA_IMAGE "$AOA_DEFAULT_IMAGE_REPO:latest-nobrowser"
   fi
@@ -619,8 +632,101 @@ default_image() {
 
 current_image() {
   local img
+  if [ -n "$OPT_IMAGE" ]; then printf '%s' "$OPT_IMAGE" && return; fi
   img="$(env_get AOA_IMAGE)"
   if [ -n "$img" ]; then printf '%s' "$img"; else default_image; fi
+}
+
+# The release version in a published image reference (0.1.0 for REPO:0.1.0-nobrowser).
+image_release() {
+  local tag
+  case "$1" in "$AOA_DEFAULT_IMAGE_REPO":*) ;; *) return 0 ;; esac
+  case "$1" in *@*) return 0 ;; esac
+  tag="${1#"$AOA_DEFAULT_IMAGE_REPO":}"
+  tag="${tag%-nobrowser}"
+  if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf '%s' "$tag"; fi
+}
+
+# Download the compose files of the selected release rather than main, so a
+# pinned runtime never runs with unreviewed files from the development branch.
+select_files_ref() {
+  local release
+  [ -z "$AOA_REF_EXPLICIT" ] || return 0
+  release="$(image_release "$(current_image)")"
+  if [ -n "$release" ]; then AOA_REF="v$release"; fi
+}
+
+# Moving stable aliases chosen by default (not an explicit --image).
+is_stable_alias() {
+  case "$1" in
+    "$AOA_DEFAULT_IMAGE_REPO:latest" | "$AOA_DEFAULT_IMAGE_REPO:latest-nobrowser") return 0 ;;
+  esac
+  return 1
+}
+
+is_edge() {
+  case "$1" in "$AOA_DEFAULT_IMAGE_REPO:edge" | "$AOA_DEFAULT_IMAGE_REPO:edge-nobrowser") return 0 ;; esac
+  return 1
+}
+
+image_cached() { docker image inspect "$1" >/dev/null 2>&1 </dev/null; }
+
+PULL_ERROR=""
+pull_image() { # pull_image REF -> 0 when pulled; the error is in PULL_ERROR
+  local out
+  if out="$(docker pull "$1" </dev/null 2>&1)"; then
+    PULL_ERROR=""
+    return 0
+  fi
+  PULL_ERROR="$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 3)"
+  return 1
+}
+
+# Save the image that is now available locally as the installation's pin.
+pin_image() {
+  env_set AOA_IMAGE "$1"
+  refresh_compose_env
+}
+
+# The default stable alias could not be pulled (not published yet, or the
+# registry is unreachable). Ask what to do; never switch channels unattended.
+stable_unavailable() {
+  local img="$1" edge choice cached=false
+  edge="$AOA_DEFAULT_IMAGE_REPO:edge${img#"$AOA_DEFAULT_IMAGE_REPO:latest"}"
+  if image_cached "$img"; then cached=true; fi
+  if ! tty_ok; then
+    if [ "$cached" = true ]; then
+      warn "Could not pull $img; using the copy already on this machine."
+      warn "$PULL_ERROR"
+      pin_image "$img"
+      return 0
+    fi
+    say "$PULL_ERROR"
+    die "Could not pull $img and there is no copy on this machine. The saved image and any running containers are unchanged. Retry later, or choose explicitly: --image $edge (development builds) or --build (from source)."
+  fi
+  while :; do
+    warn "Could not pull $img:"
+    say "$PULL_ERROR"
+    say "  1) Retry the pull"
+    if [ "$cached" = true ]; then say "  2) Use the copy of $img already on this machine"; fi
+    say "  3) Use the development channel ($edge)"
+    say "  4) Build from source"
+    say "  5) Stop without changes"
+    choice="$(ask 'Choose [1-5]: ')"
+    case "$choice" in
+      1) if pull_image "$img"; then pin_image "$img" && return 0; fi ;;
+      2) if [ "$cached" = true ]; then pin_image "$img" && return 0; fi ;;
+      3)
+        if pull_image "$edge"; then
+          pin_image "$edge"
+          say "Following the development channel. Return to stable releases with: ./scripts/setup.sh update --image $img"
+          return 0
+        fi
+        ;;
+      4) build_image && return 0 ;;
+      5) die "Stopped. The saved image and any running containers are unchanged." ;;
+    esac
+  done
 }
 
 # ----------------------------------------------------------------------------
@@ -639,18 +745,31 @@ check_ports() {
 }
 
 build_image() {
-  local ctx
-  env_set AOA_IMAGE "$AOA_LOCAL_IMAGE"
-  refresh_compose_env
+  local ctx previous rev=""
   ctx="$(env_get AOA_BUILD_CONTEXT)"
-  step "Building the image from ${ctx:-$AOA_DIR} (several minutes the first time)"
-  dc build agent </dev/null || die "The image build failed. See the output above; docs/setup/docker.md#build-from-source has the details."
+  if [ -n "$CHECKOUT" ] && have git; then
+    rev="$(git -C "$CHECKOUT" rev-parse HEAD 2>/dev/null || true)"
+    if [ -n "$rev" ] && [ -n "$(git -C "$CHECKOUT" status --porcelain 2>/dev/null || true)" ]; then rev="$rev-dirty"; fi
+  fi
+  case "${ctx:-}" in *"#"*) [ -n "$rev" ] || rev="${ctx##*#}" ;; esac
+  # Record what the local tag was built from: the source revision and browser choice.
+  env_set AOA_BUILD_REVISION "${rev:-unknown}"
+  env_default INSTALL_BROWSER true
+  # Compose tags the build with AOA_IMAGE, so point it at the local tag first:
+  # a source build must never be tagged as a published image.
+  previous="$(env_get AOA_IMAGE)"
+  pin_image "$AOA_LOCAL_IMAGE"
+  step "Building $AOA_LOCAL_IMAGE from ${ctx:-$AOA_DIR} at ${rev:-an unknown revision}, browser $(env_get INSTALL_BROWSER) (several minutes the first time)"
+  if ! dc build agent </dev/null; then
+    if [ -n "$previous" ]; then pin_image "$previous"; else env_unset_if AOA_IMAGE "$AOA_LOCAL_IMAGE"; refresh_compose_env; fi
+    die "The image build failed. See the output above; docs/setup/docker.md#build-from-source has the details."
+  fi
 }
 
 # Make sure the agent image exists locally: pull it, or build it when it
 # cannot be pulled (not published yet, private, or offline).
 ensure_image() {
-  local img fallback
+  local img saved
   img="$(current_image)"
   if [ "$OPT_BUILD" = true ]; then build_image; return; fi
   if [ "$img" = "$AOA_LOCAL_IMAGE" ]; then
@@ -659,9 +778,8 @@ ensure_image() {
     if [ "$MODE" != in-place ] && [ -z "$OPT_IMAGE" ]; then
       img="$(default_image)"
       say "Checking whether $img is published now"
-      if docker pull "$img" </dev/null >/dev/null 2>&1; then
-        env_set AOA_IMAGE "$img"
-        refresh_compose_env
+      if pull_image "$img"; then
+        pin_image "$img"
         return
       fi
     fi
@@ -672,34 +790,27 @@ ensure_image() {
   case "$img" in
     */*) ;;
     *) # A bare local name such as always-on-agents:ci: nothing to pull.
-      if docker image inspect "$img" >/dev/null 2>&1; then
+      if image_cached "$img"; then
         say "Using the local image $img"
+        pin_image "$img"
         return
       fi
       ;;
   esac
+  if is_edge "$img" && [ -z "$OPT_IMAGE" ]; then
+    say "This installation follows the development channel ($img). For stable releases run: ./scripts/setup.sh update --image $AOA_DEFAULT_IMAGE_REPO:latest${img#"$AOA_DEFAULT_IMAGE_REPO:edge"}"
+  fi
   step "Pulling $img"
-  if docker pull "$img" </dev/null; then return; fi
-  # Before the first release only the edge tag (main) exists.
-  case "$img" in
-    "$AOA_DEFAULT_IMAGE_REPO:latest" | "$AOA_DEFAULT_IMAGE_REPO:latest-nobrowser")
-      fallback="$AOA_DEFAULT_IMAGE_REPO:edge${img#"$AOA_DEFAULT_IMAGE_REPO:latest"}"
-      if [ -z "$OPT_IMAGE" ]; then
-        say "No release image yet; trying $fallback"
-        if docker pull "$fallback" </dev/null; then
-          env_set AOA_IMAGE "$fallback"
-          refresh_compose_env
-          return
-        fi
-      fi
-      ;;
-  esac
-  if docker image inspect "$img" >/dev/null 2>&1; then
-    warn "Could not pull $img; using the copy already on this machine."
+  if pull_image "$img"; then pin_image "$img" && return; fi
+  if is_stable_alias "$img" && [ -z "$OPT_IMAGE" ]; then
+    stable_unavailable "$img"
     return
   fi
-  warn "Could not pull $img. Building it from source instead."
-  build_image
+  # An explicit version, digest, channel or custom image: never substitute
+  # another one, never fall through to a source build, and keep the old pin.
+  saved="$(env_get AOA_IMAGE)"
+  say "$PULL_ERROR"
+  die "Could not pull $img. The saved image (${saved:-the default}) and any running containers are unchanged. Retry when the registry is reachable, or choose another image with --image."
 }
 
 wait_ready() {
@@ -818,6 +929,7 @@ summary() {
 # Commands
 
 cmd_install() {
+  select_files_ref
   step "Installing into $AOA_DIR ($MODE)"
   if [ "$OPT_START" = true ]; then preflight_docker; fi
   install_files false
@@ -827,7 +939,7 @@ cmd_install() {
   fi
   if [ "$OPT_START" = true ]; then
     start_stack
-    if tty_ok && dc exec -T agent bun dist/cli.js auth status </dev/null 2>/dev/null | grep -q '"passwordConfigured":false'; then
+    if tty_ok && grep -q '"passwordConfigured":false' <<<"$(dc exec -T agent bun dist/cli.js auth status </dev/null 2>/dev/null || true)"; then
       case "$(ask 'Create an operator password now (15+ characters)? [Y/n] ')" in
         n|N|no|NO) ;;
         *) dc exec agent bun dist/cli.js auth setup </dev/tty >/dev/tty || warn "Password setup incomplete. Run auth setup to retry." ;;
@@ -849,6 +961,7 @@ cmd_update() {
   if [ "$MODE" = in-place ]; then
     say "Running from a checkout: update the source with git pull first; the compose files here are used as they are."
   else
+    select_files_ref
     step "Refreshing the compose files from $AOA_REPO@$AOA_REF"
     install_files true
   fi

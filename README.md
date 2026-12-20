@@ -76,6 +76,7 @@ To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KE
 | --- | --- | --- |
 | Linux with systemd | The agent should work with your machine: read your projects, inspect the system, run sandboxed commands. | [Linux with systemd](docs/setup/linux-systemd.md) |
 | Docker Compose | You want an isolated container that sees only its volume and what you mount. | [Quick start](docs/setup/quickstart.md), [Docker](docs/setup/docker.md) |
+| Standalone executable | One file from a GitHub Release for Linux or macOS: `always-on init`, then `always-on`. No Bun, Node.js or checkout. | [Standalone executable](docs/operations.md#standalone-executable), [Release and distribution](docs/release-and-distribution.md) |
 
 Add-ons for either setup:
 

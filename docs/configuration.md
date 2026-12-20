@@ -37,7 +37,7 @@ Annotated templates:
 | `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
 | `DOCKER_LOOPBACK` | `false` | Compose enables this for its loopback-only published port so the Docker bridge can carry localhost login requests. Keep disabled on externally published ports. |
 | `ENABLE_UI` | `true` | Serve the control UI at `/` and `/ui`, and the control API under `/api/`. |
-| `UI_DIR` | `dist/ui` beside the server | Directory of the built control UI (`index.html` and `assets/`). Unset finds the build `bun run build` makes. |
+| `UI_DIR` | `dist/ui` beside the server | Directory of the built control UI (`index.html` and `assets/`). Unset finds the build `bun run build` makes, or, in a standalone executable, the UI compiled into it. Set, it wins over both. |
 | `MAX_BODY_BYTES` | `256000` | Largest accepted request body. |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per-client limit for `/events`, `/events/approval` and failed sign-ins. |
 
@@ -231,7 +231,9 @@ Read by `always-on backup`, `backup verify`, `restore` and on start. See [Backup
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |
 | `BACKUP_PASSPHRASE` | unset | The passphrase itself, when no file is given. At least 12 characters. Pass it to `docker compose exec -e BACKUP_PASSPHRASE` by name; do not put it in `.env`, which the agent receives. |
 | `SCHEMA_MIGRATE_WITHOUT_SNAPSHOT` | `false` | Migrate the database even when the pre-migration snapshot in `DATA_DIR/backups` cannot be written. Without it the runtime refuses to start in that case. |
-| `AOA_VERSION` | set by the image | Build version recorded in `schema_migrations` and backup manifests; `package.json`'s version otherwise. |
+| `AOA_VERSION` | set by the image | Build version recorded in `schema_migrations` and backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
+| `AOA_COMMIT` | set by the image | Source revision reported by `always-on version` and `doctor`. |
+| `AOA_ENV_FILE` | `~/.config/always-on/agent.env` (`$XDG_CONFIG_HOME/always-on/agent.env`) | Settings file written by `always-on init`. Every command reads it on start and fills in variables that are not already set, so the environment always wins. `none` turns it off. |
 
 ### Docker Compose only
 

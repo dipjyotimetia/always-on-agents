@@ -1,10 +1,19 @@
-name: Release image
+name: Release
 
-# Publishes the container image to ghcr.io/dipjyotimetia/always-on-agents for
-# linux/amd64 and linux/arm64, in two variants:
-#   full        edge (main), X.Y.Z, X.Y and latest (v* tags), sha-<short>
-#   nobrowser   the same tags with a -nobrowser suffix (no Chromium)
-# See docs/setup/docker.md#published-image.
+# Builds, tests and publishes always-on-agents. See docs/release-and-distribution.md.
+#
+#   main          CI checks -> candidate images (sha-<short>) -> image and native
+#                 tests -> move edge / edge-nobrowser to the tested digests.
+#   tag vX.Y.Z    The same, for the exact tagged commit, then: a draft GitHub
+#                 Release with four executables, SHA256SUMS and attestations;
+#                 X.Y.Z / X.Y.Z-nobrowser from the tested digests (no rebuild);
+#                 publish; verify anonymously; only then move X.Y, latest and
+#                 their -nobrowser forms. A prerelease (vX.Y.Z-rc.1) never moves
+#                 an alias.
+#
+# Write permissions are granted per job: candidate builds can push only their
+# immutable sha-<short> tags; versioned tags, aliases and releases are written
+# by the promotion jobs after every test has passed.
 
 on:
   push:
@@ -23,18 +32,81 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  prepare:
+    name: Validate version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+      stable: ${{ steps.v.outputs.stable }}
+      short: ${{ steps.v.outputs.short }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version, tag and package.json agree; a published version is never reused
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pkg="$(jq -r .version package.json)"
+          short="$(git rev-parse --short=7 HEAD)"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" != tag ]; then
+            printf 'version=%s\nrelease=false\nstable=false\n' "$pkg-dev.$short" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "::error::Tag $REF_NAME is not vMAJOR.MINOR.PATCH[-PRERELEASE]"; exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          if [ "$version" != "$pkg" ]; then
+            echo "::error::Tag $REF_NAME does not match package.json version $pkg"; exit 1
+          fi
+          if gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null | grep -qx false; then
+            echo "::error::Release $REF_NAME is already published. Publish a new patch version instead."; exit 1
+          fi
+          # A draft release means an earlier run of this tag stopped part-way; resuming
+          # it is allowed, and publish only accepts tags already on the tested digests.
+          draft="$(gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null || true)"
+          if [ "$draft" != true ] && docker manifest inspect "$IMAGE:$version" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:$version already exists. Published versions are never overwritten."; exit 1
+          fi
+          stable=true
+          case "$version" in *-*) stable=false ;; esac
+          {
+            echo "version=$version"
+            echo "release=true"
+            echo "stable=$stable"
+          } >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: CI checks
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   image:
-    name: Image (${{ matrix.variant }})
+    name: Candidate image (${{ matrix.variant }})
+    # Builds in parallel with the CI checks: it pushes only the immutable
+    # sha-<short> tag, and every promotion job also needs checks.
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
+      # Pushes only the immutable sha-<short> candidate tag.
       packages: write
       # Build provenance attestation (Sigstore through GitHub OIDC).
       id-token: write
       attestations: write
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - variant: full
@@ -63,25 +135,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Tags and labels
+      - name: Labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
           flavor: |
-            latest=auto
-            suffix=${{ matrix.suffix }},onlatest=true
+            latest=false
+            suffix=${{ matrix.suffix }}
           tags: |
-            type=edge,branch=main
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
             type=sha
           labels: |
             org.opencontainers.image.title=always-on-agents
             org.opencontainers.image.description=Always-on personal agent runtime (Bun, TypeScript)${{ matrix.variant == 'nobrowser' && ', without Chromium' || '' }}
             org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
 
-      - name: Build and push
+      - name: Build and push the candidate
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -93,7 +163,8 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
             INSTALL_BROWSER=${{ matrix.install_browser }}
-            AOA_VERSION=${{ steps.meta.outputs.version }}
+            AOA_VERSION=${{ needs.prepare.outputs.version }}
+            AOA_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=image-${{ matrix.variant }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.variant }}
           provenance: mode=max
@@ -107,3 +178,384 @@ jobs:
           push-to-registry: true
           # Storage records need an organization-owned repository.
           create-storage-record: false
+
+      - name: Record the candidate digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VARIANT: ${{ matrix.variant }}
+        run: echo "$VARIANT candidate $IMAGE@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  candidates:
+    name: Candidate digests
+    needs: [prepare, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      full: ${{ steps.d.outputs.full }}
+      nobrowser: ${{ steps.d.outputs.nobrowser }}
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve the sha-<short> tags to digests once; later jobs use only these
+        id: d
+        env:
+          SHORT: ${{ needs.prepare.outputs.short }}
+        run: |
+          set -euo pipefail
+          for pair in full= nobrowser=-nobrowser; do
+            name="${pair%%=*}" suffix="${pair#*=}"
+            digest="$(docker buildx imagetools inspect "$IMAGE:sha-$SHORT$suffix" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for sha-$SHORT$suffix"; exit 1; }
+            echo "$name=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  image-test:
+    name: Test image (${{ matrix.variant }}, ${{ matrix.arch }})
+    needs: [prepare, candidates]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, nobrowser]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Hardened start, dashboard, sign-in, mock interaction and replacement
+        env:
+          REF: ${{ env.IMAGE }}@${{ matrix.variant == 'full' && needs.candidates.outputs.full || needs.candidates.outputs.nobrowser }}
+          VARIANT: ${{ matrix.variant }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          docker pull --platform "linux/${{ matrix.arch }}" "$REF"
+          scripts/image-smoke.sh "$REF" "$VARIANT" "$VERSION"
+
+  native:
+    name: Executable (${{ matrix.asset }})
+    # Builds in parallel with the CI checks; publish and edge wait for both.
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      ASSET: always-on-${{ needs.prepare.outputs.version }}-${{ matrix.asset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built and tested on a runner of the same OS and CPU.
+          - asset: linux-amd64
+            target: bun-linux-x64-baseline
+            runner: ubuntu-latest
+          - asset: linux-arm64
+            target: bun-linux-arm64
+            runner: ubuntu-24.04-arm
+          - asset: darwin-amd64
+            target: bun-darwin-x64
+            runner: macos-15-intel
+          - asset: darwin-arm64
+            target: bun-darwin-arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Build the dashboard and compile with it embedded
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          bun run build:ui
+          bun scripts/build-native.ts --target "$TARGET" --version "$VERSION" --commit "$GITHUB_SHA" --outfile "dist/native/$ASSET"
+      - name: Run from an empty directory without Bun, Node.js or a checkout
+        run: bun scripts/native-smoke.ts "dist/native/$ASSET" --expect-version "$VERSION" --expect-commit "$GITHUB_SHA"
+      - name: Record runtime requirements
+        run: |
+          {
+            echo "### ${{ matrix.asset }}"
+            echo '```'
+            uname -a
+            if command -v ldd >/dev/null; then ldd --version | head -n 1; fi
+            if command -v sw_vers >/dev/null; then sw_vers; fi
+            ls -l "dist/native/$ASSET"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.asset }}
+          path: dist/native/${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 14
+
+  edge:
+    name: Move edge to the tested digests
+    if: github.ref == 'refs/heads/main'
+    needs: [prepare, checks, candidates, image-test, native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-aliases-edge
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote without rebuilding, unless main has moved on
+        env:
+          FULL: ${{ needs.candidates.outputs.full }}
+          NOBROWSER: ${{ needs.candidates.outputs.nobrowser }}
+        run: |
+          set -euo pipefail
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head, not $GITHUB_SHA: leaving edge for the newer run."; exit 0
+          fi
+          docker buildx imagetools create -t "$IMAGE:edge" "$IMAGE@$FULL"
+          docker buildx imagetools create -t "$IMAGE:edge-nobrowser" "$IMAGE@$NOBROWSER"
+
+  publish:
+    name: Publish release
+    if: needs.prepare.outputs.release == 'true'
+    needs: [prepare, checks, candidates, image-test, native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: release
+          merge-multiple: true
+      - name: Checksums
+        working-directory: release
+        run: |
+          set -euo pipefail
+          ls -l
+          test "$(find . -maxdepth 1 -type f -name 'always-on-*' | wc -l)" -eq 4
+          sha256sum always-on-* > SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest the executables
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+          create-storage-record: false
+      - name: Draft the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          STABLE: ${{ needs.prepare.outputs.stable }}
+          FULL: ${{ needs.candidates.outputs.full }}
+          NOBROWSER: ${{ needs.candidates.outputs.nobrowser }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          ## always-on-agents $VERSION
+
+          Source revision: \`$GITHUB_SHA\`
+
+          ### Docker (linux/amd64, linux/arm64)
+
+          | Variant | Tag | Digest |
+          | --- | --- | --- |
+          | Full (Chromium) | \`$IMAGE:$VERSION\` | \`$FULL\` |
+          | Browser-free | \`$IMAGE:$VERSION-nobrowser\` | \`$NOBROWSER\` |
+
+          ### Executables
+
+          | Platform | Asset | Tested on |
+          | --- | --- | --- |
+          | Linux x86-64 (glibc, x86-64 baseline CPU) | \`always-on-$VERSION-linux-amd64\` | Ubuntu (GitHub ubuntu-latest) |
+          | Linux ARM64 (glibc) | \`always-on-$VERSION-linux-arm64\` | Ubuntu 24.04 ARM |
+          | macOS Intel | \`always-on-$VERSION-darwin-amd64\` | macOS 15 |
+          | macOS Apple Silicon | \`always-on-$VERSION-darwin-arm64\` | macOS 15 |
+
+          The macOS executables are not signed or notarized. After verifying the
+          checksum, clear the download quarantine: \`xattr -d com.apple.quarantine always-on\`.
+          Alpine/musl and Windows are not supported yet. Chromium is not bundled with
+          the executables; set \`BROWSER_EXECUTABLE\` or keep \`BROWSER=false\`.
+
+          ### Verify
+
+          \`\`\`sh
+          asset=always-on-$VERSION-linux-arm64
+          grep -F "  \$asset" SHA256SUMS | sha256sum -c -
+          gh attestation verify "\$asset" --repo $GITHUB_REPOSITORY
+          gh attestation verify oci://$IMAGE:$VERSION --repo $GITHUB_REPOSITORY
+          \`\`\`
+
+          See docs/release-and-distribution.md for upgrade, backup and rollback steps.
+          EOF
+          flags=()
+          if [ "$STABLE" != true ]; then flags+=(--prerelease); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" --notes-file notes.md "${flags[@]}"
+          else
+            gh release create "$TAG" release/* --draft --verify-tag --title "$VERSION" --notes-file notes.md "${flags[@]}"
+          fi
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the tested digests with the version (no rebuild)
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          FULL: ${{ needs.candidates.outputs.full }}
+          NOBROWSER: ${{ needs.candidates.outputs.nobrowser }}
+        run: |
+          set -euo pipefail
+          # Idempotent for a re-run: an existing tag must already be the tested digest.
+          for pair in "$VERSION=$FULL" "$VERSION-nobrowser=$NOBROWSER"; do
+            tag="${pair%%=*}" digest="${pair#*=}"
+            got="$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
+            if [ -z "$got" ]; then
+              docker buildx imagetools create -t "$IMAGE:$tag" "$IMAGE@$digest"
+            elif [ "$got" != "$digest" ]; then
+              echo "::error::$IMAGE:$tag already exists at $got, not the tested $digest"; exit 1
+            fi
+          done
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false
+
+  verify-public:
+    name: Verify public artifacts (${{ matrix.runner }})
+    needs: [prepare, candidates, publish]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - name: Anonymous pull, checksums and attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ github.ref_name }}
+          FULL: ${{ needs.candidates.outputs.full }}
+          NOBROWSER: ${{ needs.candidates.outputs.nobrowser }}
+        run: |
+          set -euo pipefail
+          # No registry login: this is what a user sees.
+          docker logout ghcr.io >/dev/null 2>&1 || true
+          for pair in "$VERSION=$FULL" "$VERSION-nobrowser=$NOBROWSER"; do
+            tag="${pair%%=*}" want="${pair#*=}"
+            got="$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            [ "$got" = "$want" ] || { echo "::error::$IMAGE:$tag is $got, expected $want"; exit 1; }
+            platforms="$(docker buildx imagetools inspect "$IMAGE:$tag" --raw | jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | unique | join(",")')"
+            [ "$platforms" = "amd64,arm64" ] || { echo "::error::$IMAGE:$tag platforms: $platforms"; exit 1; }
+            docker pull "$IMAGE:$tag"
+            gh attestation verify "oci://$IMAGE:$tag" --repo "$GITHUB_REPOSITORY"
+          done
+          mkdir dl && cd dl
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          curl -fsSL --retry 5 --retry-all-errors -O "$base/SHA256SUMS"
+          while read -r _ asset; do
+            curl -fsSL --retry 5 --retry-all-errors -O "$base/$asset"
+          done < SHA256SUMS
+          sha256sum -c SHA256SUMS
+          while read -r _ asset; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA"
+          done < SHA256SUMS
+          case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+          chmod +x "always-on-$VERSION-linux-$arch"
+          [ "$("./always-on-$VERSION-linux-$arch" --version)" = "$VERSION" ]
+
+  aliases:
+    name: Move stable aliases
+    if: needs.prepare.outputs.stable == 'true'
+    needs: [prepare, candidates, verify-public]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One alias update at a time across all releases.
+    concurrency:
+      group: release-aliases-stable
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point X.Y and latest at this release unless a newer one exists
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          FULL: ${{ needs.candidates.outputs.full }}
+          NOBROWSER: ${{ needs.candidates.outputs.nobrowser }}
+        run: |
+          set -euo pipefail
+          minor="${VERSION%.*}"
+          stable_tags() { git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V; }
+          newest="$(stable_tags | tail -n 1)"
+          newest_minor="$(stable_tags | awk -F. -v m="$minor" '$1 "." $2 == m' | tail -n 1)"
+          aliases=()
+          if [ "$newest_minor" = "$VERSION" ]; then aliases+=("$minor"); fi
+          if [ "$newest" = "$VERSION" ]; then aliases+=(latest); fi
+          if [ "${#aliases[@]}" -eq 0 ]; then
+            echo "A newer release than $VERSION exists; aliases unchanged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for pair in "$FULL=" "$NOBROWSER=-nobrowser"; do
+            digest="${pair%%=*}" suffix="${pair#*=}"
+            tags=()
+            for alias in "${aliases[@]}"; do tags+=(-t "$IMAGE:$alias$suffix"); done
+            docker buildx imagetools create "${tags[@]}" "$IMAGE@$digest"
+            for alias in "${aliases[@]}"; do
+              got="$(docker buildx imagetools inspect "$IMAGE:$alias$suffix" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+              [ "$got" = "$digest" ] || { echo "::error::$IMAGE:$alias$suffix is $got, expected $digest"; exit 1; }
+            done
+            echo "Moved ${tags[*]} to $digest" >> "$GITHUB_STEP_SUMMARY"
+          done

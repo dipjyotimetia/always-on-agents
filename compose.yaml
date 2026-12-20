@@ -23,7 +23,8 @@ services:
     # image and build set, `up` pulls the image when it is missing and builds it
     # from build.context only if the pull fails; `up --build` always builds.
     # setup.sh sets AOA_IMAGE=always-on-agents:local when it builds, so a local
-    # build never masquerades as the published tag.
+    # build never masquerades as the published tag. For a pull-only deployment
+    # that never builds implicitly: docker compose pull agent && docker compose up -d --no-build
     image: ${AOA_IMAGE:-ghcr.io/dipjyotimetia/always-on-agents:latest}
     build:
       # A checkout (.) or a Git URL such as
@@ -31,6 +32,8 @@ services:
       context: ${AOA_BUILD_CONTEXT:-.}
       args:
         INSTALL_BROWSER: "${INSTALL_BROWSER:-true}"
+        # Source revision recorded by setup.sh --build; reported by `version`.
+        AOA_COMMIT: "${AOA_BUILD_REVISION:-}"
     restart: unless-stopped
     init: true
     env_file:

@@ -13,6 +13,21 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 
 `serve` listens on `127.0.0.1:8787` by default. Stop a running service before running `once` against the same database, since both commands acquire the worker lease.
 
+### Standalone executable
+
+A release executable (`always-on-X.Y.Z-<os>-<arch>` on the GitHub Release) contains the runtime and the dashboard; it needs no checkout, Bun or Node.js.
+
+```bash
+always-on init     # once: settings, secrets, state directories, operator password
+always-on serve    # or just `always-on`
+```
+
+`init` writes `~/.config/always-on/agent.env` (mode 0600; see `AOA_ENV_FILE` in [Configuration](configuration.md#backup-and-schema)) with generated `APPROVAL_SECRET` and `WEBHOOK_SECRET`, `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`, and keeps state in `~/.local/share/always-on/{data,workspace}` (`$XDG_DATA_HOME`), whatever the current directory. `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
+
+`always-on` with no command serves when the settings file exists. On a terminal without one it runs `init` first. Without a terminal (a service manager) it never prompts: it exits with the missing file and the command to fix it.
+
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found under `installation.browser`. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` lists both. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
+
 ## Operator login
 
 Run `always-on auth setup` as the service account with the same `DATA_DIR`. For Docker use `docker compose exec agent bun dist/cli.js auth setup`. From a source checkout replace `always-on` with `bun src/cli.ts`. Enter at least 15 characters and at most 1024 UTF-8 bytes. The prompt hides input and asks for confirmation. No restart is required.
@@ -38,8 +53,13 @@ Review the pending arguments and choose one decision per approval. Remote comman
 
 ## CLI reference
 
+`always-on --help` lists the commands by group; `always-on <command> --help` (or `always-on help <command>`) shows its arguments and options. Arguments are checked before anything runs: an unknown command, a missing or extra argument, a non-numeric count or an invalid choice prints the error and the usage hint and exits 1.
+
 | Command | What it does |
 | --- | --- |
+| (none) | `serve` when initialized; on a terminal, `init` first. |
+| `init [--provider P] [--port N] [--non-interactive] [--no-password] [--json]` | Create or complete the per-user settings file and state directories. See [Standalone executable](#standalone-executable). |
+| `--version`, `version` | Print the version; `version` prints JSON with the source revision, packaging (`executable`, `container` or `source`), Bun version and platform. |
 | `serve` | Start HTTP, worker, scheduler, dispatcher and any chat adapters and connectors. |
 | `once` | Fire due timers, process one worker batch, drain the outbox. |
 | `ingest <json>` | Insert an inbox event. Fields: `source` (default `cli`), `sourceId` (or `id`), `sessionKey`, `payload`. |

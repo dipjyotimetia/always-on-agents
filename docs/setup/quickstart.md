@@ -82,7 +82,16 @@ The agent's data (SQLite, memory, workspace) lives in the `agent-data` Docker vo
 
 ## Which image it runs
 
-By default the published `ghcr.io/dipjyotimetia/always-on-agents:latest` (or `latest-nobrowser`). If that cannot be pulled, the script tries `edge` (built from `main`), then builds the image locally and records `AOA_IMAGE=always-on-agents:local`. Outside a clone the build uses the GitHub repository at `AOA_REF` as the build context, which needs Git access from the Docker daemon. A build takes several minutes because it installs Chromium. On later `update` runs outside a clone, the script switches back to the published image once it can be pulled. See [Published image](docker.md#published-image).
+By default the published `ghcr.io/dipjyotimetia/always-on-agents:latest` (or `latest-nobrowser`). The script saves an image in `AOA_IMAGE` only after it is on the machine, so a failed pull never changes the saved image or the running stack.
+
+| Situation | What the script does |
+| --- | --- |
+| `latest` cannot be pulled (no release yet, or the registry is offline) | In a terminal it offers: retry, the copy already on this machine, the development channel (`edge`), a source build, or stop. Without a terminal, or with `--yes`, it uses a local copy of the same tag if there is one and otherwise stops with an error. It never switches to `edge` or builds on its own. |
+| An explicit `--image` (a version such as `:0.1.0`, a digest or `edge`) cannot be pulled | Reports the reference and the error, then stops. The previous `AOA_IMAGE` and the running containers stay as they were. |
+| `--build` | Builds `always-on-agents:local` and records `AOA_BUILD_REVISION` (the source commit, with `-dirty` for local changes) and `INSTALL_BROWSER` in `.env`. Outside a clone the build uses the GitHub repository at `AOA_REF`, which needs Git access from the Docker daemon. |
+| The saved image is `edge` | Keeps following `edge` and prints the command that moves to stable releases (`update --image ghcr.io/dipjyotimetia/always-on-agents:latest`). |
+
+With a versioned `--image` such as `:0.1.0`, the files the script downloads (compose files and the script itself) come from the matching `v0.1.0` tag instead of `main`, unless `AOA_REF` is set. On later `update` runs outside a clone after a local build, the script switches back to the published image once it can be pulled. See [Published image](docker.md#published-image).
 
 ## Day to day
 
@@ -98,10 +107,10 @@ docker compose stop                                         # docker compose up 
 ./scripts/setup.sh uninstall                                # asks before deleting data
 ```
 
-`update` is `docker compose pull` plus `docker compose up -d`, with the image fallback above. Without the script:
+`update` is `docker compose pull` plus `docker compose up -d --no-build`, with the image handling above. Without the script, use the pull-only form so Compose never falls back to a source build:
 
 ```bash
-docker compose pull && docker compose up -d
+docker compose pull agent && docker compose up -d --no-build
 docker compose down              # keep the data
 docker compose down --volumes    # delete the data too
 ```
