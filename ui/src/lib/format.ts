@@ -62,7 +62,9 @@ export function usdExact(value: number | null | undefined): string {
 export function bytes(value: number): string {
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  if (value < 1024 ** 3) return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  if (value < 1024 ** 4) return `${(value / 1024 ** 3).toFixed(1)} GB`;
+  return `${(value / 1024 ** 4).toFixed(1)} TB`;
 }
 
 /** Pretty-print JSON given as a value or as JSON text; other text is returned as is. */

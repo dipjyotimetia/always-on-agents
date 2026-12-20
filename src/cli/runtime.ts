@@ -26,6 +26,9 @@ import { errorMessage } from "../util/errors.js";
 import { parseJson, recordOrEmpty } from "../util/json.js";
 import { databaseSummary } from "./data.js";
 import { installationDoctor } from "../ops/installation.js";
+import { gatherExposure } from "../ops/exposure.js";
+import { systemStatus } from "../http/control.js";
+import { SystemMonitor } from "../ops/system.js";
 
 export type Runtime = ReturnType<typeof createRuntime>;
 
@@ -303,12 +306,25 @@ export const doctor = (options: { probe?: boolean }) => withRuntime(async (runti
     runningAsRoot: process.getuid?.() === 0,
     database: databaseSummary(runtime.config),
     tailscale: await tailscaleDoctor(runtime),
+    exposure: await gatherExposure(runtime.config, runtime.tailscale, { sandbox }),
     pricing: pricingDoctor(runtime.config),
     telemetry: {
       ...telemetryStatus(runtime.config),
       ...(probeExporters ? { probe: await probeTelemetry(runtime.config) } : {}),
     },
   }, null, 2));
+});
+
+/** Host, process, storage, queue and remote-access posture, as GET /api/system reports them. */
+export const system = () => withRuntime(async (runtime) => {
+  // Two samples a moment apart, so CPU figures are current rather than since boot.
+  const monitor = new SystemMonitor();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  try {
+    print(await systemStatus({ db: runtime.db, config: runtime.config, tailscale: runtime.tailscale, system: monitor }), true);
+  } finally {
+    monitor.close();
+  }
 });
 
 export const usage = (days: number) => withRuntime((runtime) => print(getUsageReport(runtime.db, days), true));

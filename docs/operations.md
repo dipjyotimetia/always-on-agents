@@ -98,7 +98,7 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
-| `doctor [--probe]` | Check sandbox, workspace, connectors, Tailscale, telemetry and configuration. `--probe` also sends an empty OTLP request to each telemetry destination. |
+| `doctor [--probe]` | Check sandbox, workspace, connectors, Tailscale, remote-access exposure, telemetry and configuration. `--probe` also sends an empty OTLP request to each telemetry destination. |
 | `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.aoa`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
 | `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |
 | `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |
@@ -115,6 +115,8 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `stop` | Create the STOP file: pause processing and stop active calls. |
 | `resume` | Remove the STOP file. |
 | `metrics` | Backlog, STOP state and today's budget use. |
+| `system` | Host CPU, memory, load, swap and disk, this process (memory, CPU, event-loop delay, child processes), the database size, the queue and the [remote-access posture](setup/remote-access.md#check-your-posture). |
+| `remote system [--server URL]` | The same from a running server, through `GET /api/system`. |
 | `silences` | Export recent quiet outcomes for evaluation labeling. |
 
 ## HTTP endpoints
@@ -122,9 +124,9 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | Method and path | Auth | Purpose |
 | --- | --- | --- |
 | `GET /health` | none | Liveness check. |
-| `GET /ready` | none | Readiness: 200 `{ok: true, checks}` or 503. See [Observability](observability.md#readiness-get-ready). |
+| `GET /ready` | none | Readiness: 200 `{ok: true, checks}` or 503. The `checks` detail is only for callers on this machine and operators; tailnet callers get `{ok}`. See [Observability](observability.md#readiness-get-ready). |
 | `GET /metrics` | operator | The same backlog metrics as `always-on metrics`. |
-| `POST /events` | `x-signature` or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
+| `POST /events` | `x-signature` (optionally with `x-timestamp`) or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
 | `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. |
 | `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
 | `GET /ui/assets/<file>` | none | The UI's built scripts and styles (no data). |
@@ -139,6 +141,8 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `POST /api/goals/<slug>/status` | operator | Pause, resume, complete or abandon a goal. JSON body: `status` (`active`, `paused`, `completed` or `abandoned`). 404 for an unknown goal, 409 past the active-goal cap. |
 | `GET /api/outreach` | operator | The outreach budget (allowed now, or why not), its settings, offers in the last 24 hours and recent offers. |
 | `POST /api/outreach/reopen` | operator | Allow offers about a declined topic again. JSON body: `topic`. |
+| `GET /api/system` | operator | Host, process, storage, loop, queue and remote-access status (the System view). Never exposed to the agent's tools. |
+| `GET /api/security` | operator | The remote-access posture alone: listeners, sign-in methods, Tailscale and Funnel state, and findings. |
 
 Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
 
@@ -153,7 +157,16 @@ curl --fail-with-body http://127.0.0.1:8787/events \
   -H 'content-type: application/json' -H "x-signature: $sig" -d "$body"
 ```
 
-- `x-signature` is a hex HMAC-SHA256 over the exact request bytes, optionally prefixed with `sha256=`. The operator's `x-approval-secret` is accepted instead.
+- `x-signature` is a hex HMAC-SHA256 over the exact request bytes, optionally prefixed with `sha256=`. The operator's `x-approval-secret` is accepted instead (never through Tailscale Funnel).
+- To stop replays, also send `x-timestamp` (Unix seconds) and sign `<timestamp>.<body>` instead of the body. The server refuses timestamps more than five minutes off its clock. `WEBHOOK_REQUIRE_TIMESTAMP=true` makes the timestamp mandatory:
+
+  ```bash
+  ts=$(date +%s)
+  sig=$(printf '%s.%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | sed 's/^.* //')
+  curl --fail-with-body http://127.0.0.1:8787/events -H 'content-type: application/json' \
+    -H "x-timestamp: $ts" -H "x-signature: $sig" -d "$body"
+  ```
+
 - `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli` and `operator` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:` or `chat:`.
 - `sourceId` (or `id`) is required. A repeated `source` and `sourceId` is deduplicated.
 - `payload` is what the agent sees; without it the whole body is used.
@@ -235,6 +248,7 @@ Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite i
 - **Schedules**: routines (run now, pause, resume) and pending timers.
 - **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject.
 - **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults), **Secrets** (catalog and access log) and **Logs** (inbox events with retry for dead ones, and the outbox).
+- **System**: host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process (memory, CPU, event-loop delay, child processes), the database and WAL size, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 - A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).
 
 On a phone the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More), tables become stacked cards and lists open their detail as a separate screen with Back.
@@ -249,6 +263,7 @@ If `/ui` says the UI is not built, run `bun run build` (or `bun run build:ui`) a
 curl --fail-with-body http://127.0.0.1:8787/health
 curl --fail-with-body http://127.0.0.1:8787/ready
 always-on remote status  # after login
+always-on system         # host CPU, memory, disk, this process and remote-access posture
 always-on stop          # pause: no new runs, active calls are told to stop
 always-on resume
 always-on silences      # quiet outcomes, for checking the agent stays quiet for the right reasons

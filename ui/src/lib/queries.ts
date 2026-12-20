@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey 
 import type {
   ApprovalsResponse, CatalogResponse, DashboardSnapshot, EventsResponse, GoalsResponse, MemoryFileResponse,
   MemoryResponse, OutboxResponse, OutreachResponse, PolicyView, SchedulesResponse, SecretsView, SessionDetail,
-  SessionsResponse, UsageResponse, WalletView,
+  SessionsResponse, SystemStatus, UsageResponse, WalletView,
 } from "../../../src/http/ui/types.js";
 import { useToast } from "../components/Toasts.js";
 import { apiGet, errorText } from "./api.js";
@@ -25,11 +25,13 @@ export const keys = {
   outbox: ["outbox"],
   goals: ["goals"],
   outreach: ["outreach"],
+  system: ["system"],
 } as const;
 
 /** The shell polls the dashboard on every view: it feeds the paused pill, badges and tab title. */
 export const DASHBOARD_POLL_MS = 6_000;
 export const APPROVALS_POLL_MS = 10_000;
+export const SYSTEM_POLL_MS = 10_000;
 export const SESSION_POLL_MS = 6_000;
 
 export const useDashboard = () => useQuery({
@@ -112,6 +114,12 @@ export const useOutbox = () => useQuery({
 export const useGoals = () => useQuery({
   queryKey: keys.goals,
   queryFn: ({ signal }) => apiGet<GoalsResponse>("/api/goals", signal),
+});
+
+export const useSystem = () => useQuery({
+  queryKey: keys.system,
+  queryFn: ({ signal }) => apiGet<SystemStatus>("/api/system", signal),
+  refetchInterval: SYSTEM_POLL_MS,
 });
 
 export const useOutreach = () => useQuery({

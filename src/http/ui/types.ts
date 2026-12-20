@@ -289,6 +289,115 @@ export type SecretsView = {
   vault: VaultEntryView[];
 };
 
+/* ---------- system status and remote access ---------- */
+
+export type DiskUsage = {
+  /** What lives there: "data" (DATA_DIR) or "workspace" (WORKSPACE_DIR). */
+  label: string;
+  path: string;
+  totalBytes: number;
+  freeBytes: number;
+  usedPercent: number;
+};
+
+export type HostStatus = {
+  hostname: string;
+  platform: string;
+  release: string;
+  arch: string;
+  cpuCount: number;
+  cpuModel: string;
+  /** 1, 5 and 15 minute load averages (zeros on Windows). */
+  loadAverage: [number, number, number];
+  /** Busy share of all CPUs since the previous sample (or since boot on the first). */
+  cpuPercent: number;
+  memory: { totalBytes: number; availableBytes: number; usedPercent: number };
+  swap: { totalBytes: number; freeBytes: number } | null;
+  uptimeSeconds: number;
+  /** Processes on the host (or in the container's PID namespace); null where /proc is missing. */
+  processCount: number | null;
+  /** True in a Docker or Podman container: host figures then describe the container's view. */
+  container: boolean;
+  /** cgroup v2 memory limit and use, when this process runs under one with a limit. */
+  cgroup: { memoryLimitBytes: number | null; memoryUsedBytes: number | null; cpuLimit: number | null } | null;
+};
+
+export type ProcessStatus = {
+  pid: number;
+  uptimeSeconds: number;
+  rssBytes: number;
+  heapUsedBytes: number;
+  heapTotalBytes: number;
+  /** One core is 100. */
+  cpuPercent: number;
+  /** Event-loop delay in milliseconds; null where the runtime cannot measure it. */
+  eventLoopDelayMs: { mean: number; p99: number; max: number } | null;
+  /** Direct child processes (commands, MCP servers, the browser); null where /proc is missing. */
+  childCount: number | null;
+  runningAsRoot: boolean;
+  runtime: string;
+  appVersion: string;
+};
+
+export type LoopStatus = { name: string; ok: boolean; ageMs: number | null; detail: string | null };
+
+export type QueueStatus = {
+  stopped: boolean;
+  events: Record<string, number>;
+  outboxPending: number;
+  deferredPending: number;
+  runsToday: number;
+  tokensToday: number;
+  activeRuns: number;
+};
+
+export type ExposureSeverity = "high" | "warn" | "info";
+
+export type ExposureFinding = {
+  id: string;
+  severity: ExposureSeverity;
+  message: string;
+  /** What to change, when there is something to change. */
+  fix: string | null;
+};
+
+export type ListenerView = {
+  kind: "tcp" | "unix" | "serve-socket";
+  address: string;
+  /** Who can reach it: this machine, the tailnet, the local network, or every interface. */
+  scope: "local" | "tailnet" | "lan" | "all";
+};
+
+export type ExposureReport = {
+  /** ok: nothing to act on; review: warnings; exposed: at least one high finding. */
+  posture: "ok" | "review" | "exposed";
+  listeners: ListenerView[];
+  /** Ways an operator can sign in right now. */
+  operatorAuth: string[];
+  tailscale: {
+    configured: boolean;
+    reachable: boolean | null;
+    node: string | null;
+    users: string[];
+    nodes: string[];
+    funnel: string[] | null;
+    serveTargets: string[] | null;
+  };
+  chat: { discord: boolean; discordApprovals: string; email: boolean };
+  findings: ExposureFinding[];
+};
+
+export type SystemStatus = {
+  at: string;
+  host: HostStatus;
+  process: ProcessStatus;
+  storage: DiskUsage[];
+  database: { bytes: number; walBytes: number };
+  loops: LoopStatus[];
+  queue: QueueStatus;
+  exposure: ExposureReport;
+};
+
 /* ---------- logs ---------- */
 
 export type EventRow = {

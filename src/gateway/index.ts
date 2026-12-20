@@ -19,6 +19,9 @@ export function createChatAdapters(opts: { db: Db; config: Config; onEvent?: () 
       token: config.discordBotToken,
       allowedUserIds: config.discordAllowedUserIds,
       ...(config.discordChannelId ? { defaultChannelId: config.discordChannelId } : {}),
+      allowedChannelIds: config.discordAllowedChannelIds,
+      approvals: config.discordApprovals,
+      rateLimitPerMinute: config.discordRateLimitPerMinute,
       ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
     }));
   }

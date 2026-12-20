@@ -17,10 +17,22 @@ export type TailnetSelf = {
   ips: string[];
 };
 
+/** What `tailscale serve` and `tailscale funnel` publish on this machine. */
+export type TailnetServe = {
+  /** host:port pairs that Funnel exposes to the internet. */
+  funnel: string[];
+  /** host:port pairs served on the tailnet. */
+  web: string[];
+  /** Proxy targets, e.g. http://127.0.0.1:8787 or unix:/run/always-on/serve.sock. */
+  targets: string[];
+};
+
 /** The parts of the tailscaled LocalAPI this runtime uses. Tests pass a fake. */
 export interface TailscaleClient {
   whois(address: string): Promise<TailnetIdentity | undefined>;
   self(): Promise<TailnetSelf | undefined>;
+  /** The serve configuration; optional so that older fakes still fit. */
+  serve?(): Promise<TailnetServe | undefined>;
 }
 
 /** True for addresses tailscale hands out: 100.64.0.0/10 and fd7a:115c:a1e0::/48. */
@@ -46,6 +58,7 @@ export function isLoopbackAddress(address: string): boolean {
 export function createTailscaleClient(socketPath: string, ttlMs = 30_000): TailscaleClient {
   const whoisCache = ttlCache<TailnetIdentity | undefined>(ttlMs);
   const selfCache = ttlCache<TailnetSelf | undefined>(ttlMs);
+  const serveCache = ttlCache<TailnetServe | undefined>(ttlMs);
   const get = (pathname: string) => localApi(socketPath, pathname);
   return {
     whois(address) {
@@ -59,6 +72,12 @@ export function createTailscaleClient(socketPath: string, ttlMs = 30_000): Tails
       return selfCache("self", async () => {
         const body = await get("/localapi/v0/status?peers=false");
         return body ? parseSelf(body) : undefined;
+      });
+    },
+    serve() {
+      return serveCache("serve", async () => {
+        const body = await get("/localapi/v0/serve-config");
+        return body ? parseServeConfig(body) : undefined;
       });
     },
   };
@@ -112,6 +131,25 @@ export function parseSelf(body: unknown): TailnetSelf | undefined {
     dnsName: stringField(fields, "DNSName")?.replace(/\.$/, "").toLowerCase() ?? "",
     ips: Array.isArray(ips) ? ips.filter((ip): ip is string => typeof ip === "string") : [],
   };
+}
+
+/**
+ * Read an ipn.ServeConfig: AllowFunnel maps host:port to true, Web maps host:port
+ * to handlers whose Proxy field is the target.
+ */
+export function parseServeConfig(body: unknown): TailnetServe {
+  const { AllowFunnel: rawFunnel, Web: rawWeb } = recordOrEmpty(body);
+  const funnel = Object.entries(recordOrEmpty(rawFunnel)).filter(([, on]) => on === true).map(([hostPort]) => hostPort);
+  const web = recordOrEmpty(rawWeb);
+  const targets = new Set<string>();
+  for (const site of Object.values(web)) {
+    const { Handlers: handlers } = recordOrEmpty(site);
+    for (const handler of Object.values(recordOrEmpty(handlers))) {
+      const proxy = stringField(recordOrEmpty(handler), "Proxy");
+      if (proxy) targets.add(proxy);
+    }
+  }
+  return { funnel: funnel.sort(), web: Object.keys(web).sort(), targets: [...targets].sort() };
 }
 
 function localApi(socketPath: string, pathname: string): Promise<unknown> {

@@ -898,7 +898,7 @@ export function recordToolMetric(attrs: { tool: string; outcome: string }, durat
 
 export type CounterName =
   | "aoa.lease.lost" | "aoa.brain.fallbacks" | "aoa.delivery.failures" | "aoa.events.dead_lettered"
-  | "aoa.runs.stalled" | "aoa.http.rate_limited";
+  | "aoa.runs.stalled" | "aoa.http.rate_limited" | "aoa.http.funnel_refused";
 
 /** Count a runtime incident. Labels must be low-cardinality (tool, provider, channel, route). */
 export function countIncident(name: CounterName, labels: Record<string, string> = {}): void {

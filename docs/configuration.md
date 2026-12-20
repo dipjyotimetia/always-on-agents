@@ -10,7 +10,7 @@ Annotated templates:
 ## Conventions
 
 - **Booleans** are true for `1`, `true`, `yes` or `on` (any case); anything else is false.
-- **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
+- **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS`, `TAILSCALE_NODES`, `DISCORD_ALLOWED_CHANNEL_IDS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
 - **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
 - An invalid value for `BRAIN`, `ENGINE` or `SANDBOX` stops startup with an error. Unparseable numbers fall back to the default.
 
@@ -28,11 +28,14 @@ Annotated templates:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` | Bind address. `tailscale` binds to this machine's tailnet IPv4 (see [Tailscale](setup/tailscale.md)). Any address other than `127.0.0.1`, `::1` or `localhost` requires an explicit `APPROVAL_SECRET` of at least 24 characters and a `WEBHOOK_SECRET`. |
+| `HOST` | `127.0.0.1` | Bind address. `tailscale` binds to this machine's tailnet IPv4 (see [Tailscale](setup/tailscale.md)). Any address other than `127.0.0.1`, `::1` or `localhost` requires an explicit `APPROVAL_SECRET` of at least 24 characters and a `WEBHOOK_SECRET`. `0.0.0.0` or `::` outside a container also needs `ALLOW_PUBLIC_BIND=true`. See [Remote access](setup/remote-access.md). |
+| `ALLOW_PUBLIC_BIND` | `false` | Allow a wildcard `HOST` outside a container. Only behind a firewall that keeps the port off the internet. |
 | `PORT` | `8787` | TCP port. |
 | `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. The Host header check is skipped on the socket. |
 | `ALLOWED_HOSTS` | empty | Extra `Host` header values accepted besides loopback, for example behind a reverse proxy. Include `:port` if clients send it. |
 | `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |
+| `WEBHOOK_REQUIRE_TIMESTAMP` | `false` | Refuse signed events without `x-timestamp`. With a timestamp, the signature covers `<timestamp>.<body>` and the request must be within five minutes of the server clock. |
+| `ALLOW_FUNNEL_EVENTS` | `false` | Accept signed, timestamped `POST /events` that arrive through Tailscale Funnel. Every other Funnel request is refused either way. |
 | `REQUIRE_WEBHOOK_SECRET` | `true` | When true and `WEBHOOK_SECRET` is empty, `/events` accepts only requests that carry `x-approval-secret`. Set false only for throwaway local tests. |
 | `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
 | `DOCKER_LOOPBACK` | `false` | Compose enables this for its loopback-only published port so the Docker bridge can carry localhost login requests. Keep disabled on externally published ports. |
@@ -46,6 +49,7 @@ Annotated templates:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TAILSCALE_USERS` | empty | Tailnet logins (`you@example.com`) allowed to operate the UI without the operator secret. Empty turns Tailscale sign-in off. |
+| `TAILSCALE_NODES` | empty | Optional device allow-list for Tailscale sign-in: MagicDNS names (`laptop` or `laptop.tailnet.ts.net`) or stable node IDs. Empty allows every untagged device of a listed user. |
 | `TAILSCALE_HOSTNAME` | unset | MagicDNS name the UI is served at, accepted as a `Host` value. `auto` asks tailscaled at startup. |
 | `TAILSCALE_SERVE_SOCKET` | unset | Private Unix socket for `tailscale serve unix:<path>`. Identity headers are read only on this socket. |
 | `TAILSCALE_SOCKET` | `/var/run/tailscale/tailscaled.sock` | tailscaled's LocalAPI socket. |
@@ -160,6 +164,9 @@ Both crons are checked at startup; an invalid expression stops it.
 | `DISCORD_BOT_TOKEN` | unset | Bot token. Turns the Discord adapter on. |
 | `DISCORD_ALLOWED_USER_IDS` | empty | Discord user IDs allowed to talk to the agent and press approval buttons. Required when the token is set. |
 | `DISCORD_CHANNEL_ID` | unset | Channel for notifications and server messages. Unset, the bot listens to DMs only and notifies the first allowed user by DM. |
+| `DISCORD_ALLOWED_CHANNEL_IDS` | empty | Other guild channels the bot listens in. DMs from allowed users and `DISCORD_CHANNEL_ID` are always accepted; other guild channels are ignored. |
+| `DISCORD_APPROVALS` | `on` | `on`: Approve and Deny buttons. `deny-only`: only Deny, approve in the control UI or CLI. `off`: no buttons. Anything but `on` also turns off `!untaint`. |
+| `DISCORD_RATE_LIMIT_PER_MINUTE` | `20` | Messages and button presses per allowed user per minute; extra ones are dropped. |
 
 See [Discord setup](setup/discord.md).
 

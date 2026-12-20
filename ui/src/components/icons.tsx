@@ -55,6 +55,7 @@ export const IconSignOut = () => <Icon><path d="M14 4.5h4a2 2 0 0 1 2 2v11a2 2 0
 export const IconHeart = () => <Icon><path d="M3 12h3.5l2-4 3 8 2-4H21" /></Icon>;
 export const IconMegaphone = () => <Icon><path d="M4 10v4h3l7 4V6L7 10z" /><path d="M17.5 9a4 4 0 0 1 0 6" /></Icon>;
 export const IconTool = () => <Icon size={15}><path d="M14.5 6.5a4 4 0 0 0-5.3 5.2L4 17l3 3 5.3-5.2a4 4 0 0 0 5.2-5.3l-2.5 2.5-2.5-.5-.5-2.5z" /></Icon>;
+export const IconHost = () => <Icon><rect x="4" y="4" width="16" height="7" rx="1.5" /><rect x="4" y="13" width="16" height="7" rx="1.5" /><path d="M8 7.5h.01M8 16.5h.01M12 7.5h4M12 16.5h4" /></Icon>;
 export const IconUser = () => <Icon><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></Icon>;
 
 export const VIEW_ICONS: Record<ViewId, () => ReactNode> = {
@@ -70,4 +71,5 @@ export const VIEW_ICONS: Record<ViewId, () => ReactNode> = {
   policy: IconPolicy,
   secrets: IconSecrets,
   logs: IconLogs,
+  system: IconHost,
 };

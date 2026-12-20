@@ -8,7 +8,9 @@ import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
 import { BASE_HEADERS, createUiHandler, type UiHandler } from "./ui/static.js";
 import type { LiveBus } from "../ops/live.js";
 import type { TailscaleClient } from "./tailscale.js";
-import { requestOperator, authRoute, safeTransport } from "./operator.js";
+import { requestOperator, authRoute, clientKey, safeTransport, viaFunnel } from "./operator.js";
+import { isLoopbackAddress } from "./tailscale.js";
+import type { SystemMonitor } from "../ops/system.js";
 import { verifier } from "../operator/sessions.js";
 import { secretsEqual, type Operator } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
@@ -32,6 +34,8 @@ export type HandlerDeps = {
   secrets?: SecretBroker;
   /** Loop heartbeats for GET /ready; without it /ready checks only the database. */
   health?: Health;
+  /** Host and process sampler for GET /api/system; without it each request samples afresh. */
+  system?: SystemMonitor;
 };
 
 import type { SecretBroker } from "../secrets/broker.js";
@@ -54,7 +58,7 @@ async function handle(
 ): Promise<void> {
   try {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const client = String(req.socket.remoteAddress ?? "unknown");
+    const client = clientKey(deps, req);
 
     // Browsers on this machine can reach loopback. Pin the Host header against DNS
     // rebinding, refuse cross-site requests, and accept only JSON bodies so a web
@@ -65,6 +69,13 @@ async function handle(
       return json(res, 415, { error: "content-type must be application/json" });
     }
 
+    // Funnel puts this listener on the public internet. Only signed webhooks may
+    // come that way, and only when the operator asked for it.
+    if (viaFunnel(req) && !(deps.config.allowFunnelEvents && req.method === "POST" && url.pathname === "/events")) {
+      countIncident("aoa.http.funnel_refused");
+      return json(res, 403, { error: "not available through Tailscale Funnel" });
+    }
+
     if (req.method === "GET" && url.pathname === "/health") {
       return json(res, 200, { ok: true });
     }
@@ -72,7 +83,9 @@ async function handle(
     // Readiness for orchestrators: database, worker lease, scheduler and dispatcher loops.
     if (req.method === "GET" && url.pathname === "/ready") {
       const report = (deps.health ?? new Health()).report(deps.db, deps.config);
-      return json(res, report.ok ? 200 : 503, report);
+      // Loop ages, lease and STOP state are for this machine and operators only.
+      const detailed = localCaller(deps, req) || Boolean(await requestOperator(deps, req));
+      return json(res, report.ok ? 200 : 503, detailed ? report : { ok: report.ok });
     }
 
     if (deps.config.enableUi && req.method === "GET" && url.pathname === "/mcp/oauth/callback") {
@@ -223,13 +236,24 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   }
 
   const raw = await readRawBody(req, deps.config.maxBodyBytes);
-  const operator = secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
+  // Through Funnel only a webhook signature counts: never the operator secret.
+  const operator = !viaFunnel(req) &&
+    secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
+  if (viaFunnel(req) && !deps.config.webhookSecret) return reply(401, { error: "invalid signature" });
   if (deps.config.requireWebhookSecret && !deps.config.webhookSecret && !operator) {
     return reply(401, { error: "set WEBHOOK_SECRET and sign events, or send x-approval-secret" });
   }
   if (deps.config.webhookSecret && !operator) {
     const sig = String(req.headers["x-signature"] ?? "");
-    if (!verifySignature(deps.config.webhookSecret, raw, sig)) {
+    const timestamp = req.headers["x-timestamp"];
+    if (typeof timestamp === "string") {
+      if (!freshTimestamp(timestamp)) return reply(401, { error: "stale or invalid x-timestamp" });
+      if (!verifySignature(deps.config.webhookSecret, Buffer.concat([Buffer.from(`${timestamp}.`), raw]), sig)) {
+        return reply(401, { error: "invalid signature" });
+      }
+    } else if (deps.config.webhookRequireTimestamp || viaFunnel(req)) {
+      return reply(401, { error: "x-timestamp required" });
+    } else if (!verifySignature(deps.config.webhookSecret, raw, sig)) {
       return reply(401, { error: "invalid signature" });
     }
   }
@@ -347,6 +371,26 @@ export function checkRequestOrigin(config: Config, req: IncomingMessage): string
   const site = req.headers["sec-fetch-site"];
   if (site !== undefined && site !== "same-origin" && site !== "none") return "cross-site requests are not allowed";
   return undefined;
+}
+
+/** Signed webhooks may be at most this far from the server clock, either way. */
+export const WEBHOOK_TOLERANCE_SECONDS = 300;
+
+/** Unix seconds within the tolerance window. */
+export function freshTimestamp(value: string, now = Date.now()): boolean {
+  if (!/^\d{9,11}$/.test(value)) return false;
+  return Math.abs(now / 1000 - Number(value)) <= WEBHOOK_TOLERANCE_SECONDS;
+}
+
+/**
+ * A caller on this machine over the main listener: TCP loopback, our own unix
+ * socket, or the Docker bridge in the loopback-published profile. Never the
+ * serve socket, whose callers are tailnet devices.
+ */
+function localCaller(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): boolean {
+  if (deps.serveListener) return false;
+  if (deps.config.socketPath || deps.config.dockerLoopback) return true;
+  return isLoopbackAddress(req.socket.remoteAddress ?? "");
 }
 
 /** HMAC over the raw request body (not re-serialized JSON). */

@@ -1,0 +1,93 @@
+# Remote access: laptop and homelab
+
+Run the agent on your own computer or a homelab box, and reach it from your phone or another machine without putting it on the internet. This page compares the ways to do that, says which one to pick, and shows how to check what you have.
+
+## The short answer
+
+Keep the runtime on `127.0.0.1` and use [Tailscale Serve](tailscale.md) through the private serve socket. Chat with it over [Discord](discord.md), which needs no inbound port at all.
+
+| Way in | Encrypted | Who is the operator | Inbound port | Recommended |
+| --- | --- | --- | --- | --- |
+| Tailscale Serve to `TAILSCALE_SERVE_SOCKET` | HTTPS inside WireGuard | Your tailnet login, per device | none | Yes |
+| `HOST=tailscale` | WireGuard (plain HTTP inside) | Your tailnet login, from whois | none | Fine for a headless box |
+| Discord bot | TLS to Discord | Your Discord user ID | none (outbound websocket) | Yes, for chat and denials |
+| SSH tunnel to `127.0.0.1:8787` | SSH | Password or operator secret | SSH | Fine |
+| WireGuard or LAN with `HOST=<address>` | Only with WireGuard | Operator secret header only | your choice | Only with a firewall |
+| Caddy, nginx, Cloudflare Tunnel | TLS to the proxy | Operator secret header only | depends | Not for the UI yet |
+| Tailscale Funnel | TLS | Nobody: refused | none | Only for signed webhooks |
+
+## Recommended setup
+
+1. Install Tailscale on the box and your devices. In the admin console, turn on MagicDNS and HTTPS certificates.
+2. In the env file:
+
+   ```bash
+   HOST=127.0.0.1
+   TAILSCALE_USERS=you@example.com
+   TAILSCALE_NODES=laptop,phone                      # optional: only these devices
+   TAILSCALE_HOSTNAME=auto
+   TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock
+   WEBHOOK_SECRET=...                                # if anything posts events
+   WEBHOOK_REQUIRE_TIMESTAMP=true                    # once your senders send x-timestamp
+   ```
+
+3. Publish it to your tailnet only: `sudo tailscale serve --bg unix:/run/always-on-agents/ui.sock`.
+4. For chat, set up [Discord](discord.md) and consider `DISCORD_APPROVALS=deny-only`, so approvals happen in the control UI where you see the whole request.
+5. Run `always-on doctor` (or open **System** in the UI) and fix any finding marked high or warn.
+
+### Lock the port down with a Tailscale access rule
+
+Every device on the tailnet can reach Serve. Limit it to your own devices with a grant in the tailnet policy file, for example:
+
+```json
+{
+  "grants": [
+    { "src": ["you@example.com"], "dst": ["tag:homelab"], "ip": ["443"] }
+  ]
+}
+```
+
+Tagged devices are never accepted as an operator, so a tag on the box itself does not let anything on it approve actions. Shared nodes and other users can still reach `/health`, the UI shell and signed `/events` unless the access rules stop them.
+
+## Check your posture
+
+`always-on doctor` prints an `exposure` section, `always-on system` prints it with host and process status, and the **System** view in the UI shows the same. Each finding has a severity and, where there is one, the fix. The service also logs `exposure.finding` lines at startup for anything above info.
+
+It checks:
+
+- what the server listens on (loopback, tailnet, LAN or every interface) and whether that is plain HTTP;
+- whether events are signed and timestamped;
+- whether tailscaled answers, whether Tailscale sign-in has a private serve socket and a device list;
+- whether Tailscale Funnel is on (read from tailscaled's serve configuration);
+- Discord approval mode and the number of Discord users, an open email sender list;
+- `WEB_FETCH_ALLOW_PRIVATE` and `SANDBOX_NETWORK`, which let the agent reach other machines on your LAN or tailnet;
+- running as root.
+
+Posture is `ok` with no warnings, `review` with warnings and `exposed` with a high finding.
+
+## Rules the server enforces
+
+- `HOST=0.0.0.0` or `::` outside a container refuses to start unless `ALLOW_PUBLIC_BIND=true`. Inside a container it is the norm, so publish the port on `127.0.0.1` and set `DOCKER_LOOPBACK=true` as Compose does.
+- Any non-loopback bind needs an explicit `APPROVAL_SECRET` of at least 24 characters and a `WEBHOOK_SECRET`.
+- Requests through Tailscale Funnel are refused, except signed and timestamped `POST /events` with `ALLOW_FUNNEL_EVENTS=true`.
+- Tailscale identity is trusted only on the private serve socket, or from whois on a direct tailnet connection, never from headers on TCP loopback. Tagged devices and this machine never count.
+- Rate limits on the serve socket are per tailnet device.
+- `/ready` detail is for this machine and operators only.
+- `/api/system` is operator-only and is never a tool the agent can call: hostnames, paths and process counts would help a prompt-injected run.
+
+## Other tunnels and reverse proxies
+
+There is no trusted-proxy setting yet. Behind Caddy, nginx or a Cloudflare Tunnel:
+
+- Browser password sign-in and cookies are refused, because the server cannot tell that the connection is safe. Only the `x-approval-secret` header works, which suits scripts but not the UI.
+- A proxy that rewrites `Host` to `127.0.0.1:8787` (nginx's default for `proxy_pass`) makes every remote request look local, so all clients share one rate limit. Keep `Host` and list it in `ALLOWED_HOSTS` instead.
+- MCP OAuth callbacks assume plain HTTP off the serve socket.
+
+If you need a public webhook endpoint, prefer Funnel with `ALLOW_FUNNEL_EVENTS=true` and timestamped signatures, or a tunnel that forwards only `POST /events`. Do not tunnel the UI.
+
+## Homelab notes
+
+- `WEB_FETCH_ALLOW_PRIVATE=false` (the default) keeps `web_fetch` away from your router, NAS and admin panels. Turn it on only for a service the agent needs, and deny the rest in [policy](../configuration.md#policyjson).
+- Keep `SANDBOX_NETWORK=false` unless commands need the network; with it on, sandboxed commands can reach everything the box can.
+- Run as a dedicated user ([systemd unit](linux-systemd.md)), not root.
+- `always-on system` shows CPU, memory, disk and the agent's own footprint, so you can see what it costs a small box. Inside a container it reports the container's view and its cgroup limits.

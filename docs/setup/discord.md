@@ -25,6 +25,20 @@ Restart the service. `always-on doctor` lists `discord` under `chat` when the ad
 
 Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or press approval buttons. Messages from anyone else, and from bots, are ignored.
 
+### Limits for remote use
+
+```bash
+# DISCORD_ALLOWED_CHANNEL_IDS=345678901234567890  # other server channels to listen in
+# DISCORD_APPROVALS=deny-only                      # on | deny-only | off
+# DISCORD_RATE_LIMIT_PER_MINUTE=20
+```
+
+- The bot always accepts DMs from allowed users and `DISCORD_CHANNEL_ID`. Other server channels are ignored unless listed in `DISCORD_ALLOWED_CHANNEL_IDS`, so an allowed user cannot reach the agent from a busy public server by accident.
+- A Discord approval rests on one factor, your Discord account. With `deny-only`, approval requests carry only **Deny** and you approve in the control UI (over Tailscale) or the CLI. `off` removes the buttons. Both also turn off `!untaint`, which lifts approval escalation. Old **Approve** buttons still in the channel are refused.
+- Each allowed user gets `DISCORD_RATE_LIMIT_PER_MINUTE` messages and button presses a minute; extra ones are dropped and logged.
+- Every command and button press is logged with the Discord user ID (`discord.command`, `discord.approval`).
+- If the bot token leaks, the holder can read what the bot sees and post as it, but cannot speak or press buttons as you. Reset the token in the Developer Portal. If your Discord account is taken over, the holder can chat with the agent; `deny-only` keeps them from approving anything.
+
 ## Using it
 
 - Your messages become `chat` events, in one session per channel (`chat:discord:<channel-id>`). Chat is a trusted source.

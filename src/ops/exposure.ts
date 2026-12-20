@@ -1,0 +1,185 @@
+import { isLoopbackHost, isWildcardHost, runningInContainer, type Config } from "../core/config.js";
+import { isTailnetAddress, type TailnetSelf, type TailnetServe, type TailscaleClient } from "../http/tailscale.js";
+import type { ExposureFinding, ExposureReport, ListenerView } from "../http/ui/types.js";
+import { verifier } from "../operator/sessions.js";
+
+/** What the exposure check knows besides config. Everything is optional so tests can pin it. */
+export type ExposureContext = {
+  runningAsRoot?: boolean;
+  inContainer?: boolean;
+  /** The resolved sandbox: bwrap, docker or none. */
+  sandbox?: string;
+  tailscale?: {
+    reachable: boolean;
+    self?: TailnetSelf | undefined;
+    serve?: TailnetServe | undefined;
+  };
+};
+
+const ORDER = { high: 0, warn: 1, info: 2 } as const;
+
+/**
+ * Remote-access posture from configuration and what tailscaled reports. Pure:
+ * it reads nothing itself, so `doctor`, startup and GET /api/system agree.
+ */
+export function assessExposure(config: Config, context: ExposureContext = {}): ExposureReport {
+  const findings: ExposureFinding[] = [];
+  const add = (id: string, severity: ExposureFinding["severity"], message: string, fix: string | null = null) => {
+    findings.push({ id, severity, message, fix });
+  };
+  const inContainer = context.inContainer ?? false;
+  const listeners = listenerViews(config);
+  const tcp = listeners.find((listener) => listener.kind === "tcp");
+
+  if (tcp?.scope === "all") {
+    if (config.dockerLoopback) {
+      add("bind.docker", "info", "Listening on every interface inside the container; Compose publishes the port on host loopback only.");
+    } else if (inContainer) {
+      add("bind.container", "warn", `Listening on ${tcp.address} inside a container. Anyone who reaches the published port gets the API.`,
+        "Publish the port on 127.0.0.1 only (127.0.0.1:8787:8787) and set DOCKER_LOOPBACK=true.");
+    } else {
+      add("bind.public", "high", `Listening on every interface (${tcp.address}): plain HTTP to anyone who can reach this machine.`,
+        "Use HOST=127.0.0.1 with Tailscale Serve, or HOST=tailscale. Keep ALLOW_PUBLIC_BIND only behind a firewall.");
+    }
+  } else if (tcp?.scope === "lan") {
+    add("bind.lan", "warn", `Listening on ${tcp.address}: plain HTTP on the local network, so the operator secret crosses it unencrypted.`,
+      "Prefer HOST=127.0.0.1 with Tailscale Serve (HTTPS), or HOST=tailscale (WireGuard-encrypted).");
+  } else if (tcp?.scope === "tailnet") {
+    add("bind.tailnet", "info", `Listening on the tailnet address ${tcp.address}. Traffic is WireGuard-encrypted; browser sign-in uses Tailscale identity.`);
+  }
+
+  if (!config.webhookSecret) {
+    add("webhook.unsigned", config.requireWebhookSecret ? "info" : "warn",
+      config.requireWebhookSecret
+        ? "WEBHOOK_SECRET is unset: POST /events accepts only callers with the operator secret."
+        : "REQUIRE_WEBHOOK_SECRET=false and WEBHOOK_SECRET unset: any local process can post events.",
+      "Set WEBHOOK_SECRET and sign events (x-signature, x-timestamp).");
+  } else if (!config.webhookRequireTimestamp) {
+    add("webhook.replay", "info", "Signed events without x-timestamp are accepted, so a captured request can be replayed once old events are pruned.",
+      "Send x-timestamp from your webhook senders, then set WEBHOOK_REQUIRE_TIMESTAMP=true.");
+  }
+
+  const ts = context.tailscale;
+  if (config.tailscaleUsers.length > 0) {
+    if (ts && !ts.reachable) {
+      add("tailscale.unreachable", "warn", `tailscaled did not answer at ${config.tailscaleSocket}: Tailscale sign-in will fail.`,
+        "Check that tailscaled runs and TAILSCALE_SOCKET points at its socket.");
+    }
+    if (config.tailscaleNodes.length === 0) {
+      add("tailscale.devices", "info", "Every untagged device of a listed user can operate the agent.",
+        "List trusted devices in TAILSCALE_NODES (MagicDNS names or node ids).");
+    }
+    if (!config.tailscaleServeSocket && isLoopbackHost(config.host)) {
+      add("tailscale.serve_socket", "warn", "TAILSCALE_USERS is set but TAILSCALE_SERVE_SOCKET is not: Serve to TCP loopback carries no trusted identity.",
+        "Set TAILSCALE_SERVE_SOCKET and run `sudo tailscale serve --bg unix:<socket>`.");
+    }
+  }
+  const funnel = ts?.serve?.funnel ?? [];
+  if (funnel.length > 0) {
+    add("tailscale.funnel", config.allowFunnelEvents ? "warn" : "high",
+      `Tailscale Funnel is on for ${funnel.join(", ")}: that service is on the public internet.` +
+        (config.allowFunnelEvents ? " Only signed, timestamped POST /events is accepted from it."
+          : " This server refuses every Funnel request, but other services there are exposed."),
+      config.allowFunnelEvents ? null : "Turn it off with `sudo tailscale funnel reset`, or set ALLOW_FUNNEL_EVENTS=true for webhooks.");
+  }
+
+  if (config.discordBotToken) {
+    if (config.discordApprovals === "on") {
+      add("discord.approvals", "warn", "Approve buttons in Discord: whoever controls an allowed Discord account can approve tool calls.",
+        "Set DISCORD_APPROVALS=deny-only and approve in the control UI, or protect the account with 2FA.");
+    }
+    if (config.discordAllowedUserIds.length > 1) {
+      add("discord.users", "info", `${config.discordAllowedUserIds.length} Discord users can talk to the agent.`);
+    }
+  }
+  if (config.agentmailApiKey && config.agentmailAllowedSenders.length === 0) {
+    add("email.senders", "warn", "AGENTMAIL_ALLOWED_SENDERS is empty: anyone can email the agent (mail is still treated as untrusted).",
+      "List the senders or domains you expect in AGENTMAIL_ALLOWED_SENDERS.");
+  }
+  if (config.webFetchAllowPrivate) {
+    add("web.private", "warn", "WEB_FETCH_ALLOW_PRIVATE=true: the agent can reach services on your LAN and tailnet (routers, NAS, admin panels).",
+      "Leave it off unless the agent needs a local service, and deny the others in policy.");
+  }
+  if (config.sandboxNetwork) {
+    add("sandbox.network", "info", "SANDBOX_NETWORK=true: sandboxed commands can reach the network, including your tailnet and LAN.");
+  }
+  if (context.sandbox === "none") {
+    add("sandbox.none", "warn", "Commands run unsandboxed (every command needs approval).",
+      "Install bubblewrap, or see docs/setup/docker.md for the sandbox profile.");
+  }
+  if (context.runningAsRoot) {
+    add("process.root", inContainer ? "warn" : "high", "The runtime runs as root.",
+      "Run it as an unprivileged user (see deploy/always-on-agents.service).");
+  }
+
+  findings.sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
+  const posture = findings.some((item) => item.severity === "high") ? "exposed"
+    : findings.some((item) => item.severity === "warn") ? "review" : "ok";
+  return {
+    posture,
+    listeners,
+    operatorAuth: [
+      "operator secret (x-approval-secret)",
+      ...(passwordConfigured(config) ? ["password (this machine or Tailscale Serve)"] : []),
+      ...(config.tailscaleUsers.length > 0 ? [`Tailscale identity: ${config.tailscaleUsers.join(", ")}`] : []),
+    ],
+    tailscale: {
+      configured: config.tailscaleUsers.length > 0 || Boolean(config.tailscaleServeSocket) || config.host === "tailscale",
+      reachable: ts ? ts.reachable : null,
+      node: ts?.self?.dnsName || null,
+      users: config.tailscaleUsers,
+      nodes: config.tailscaleNodes,
+      funnel: ts?.serve ? ts.serve.funnel : null,
+      serveTargets: ts?.serve ? ts.serve.targets : null,
+    },
+    chat: {
+      discord: Boolean(config.discordBotToken),
+      discordApprovals: config.discordApprovals,
+      email: Boolean(config.agentmailApiKey),
+    },
+    findings,
+  };
+}
+
+function passwordConfigured(config: Config): boolean {
+  try {
+    return Boolean(verifier(config));
+  } catch {
+    return false;
+  }
+}
+
+function listenerViews(config: Config): ListenerView[] {
+  const listeners: ListenerView[] = [];
+  if (config.socketPath) {
+    listeners.push({ kind: "unix", address: config.socketPath, scope: "local" });
+  } else {
+    const host = config.host.includes(":") && !config.host.startsWith("[") ? `[${config.host}]` : config.host;
+    const scope = isWildcardHost(config.host) ? "all" : isLoopbackHost(config.host) ? "local"
+      : config.host === "tailscale" || isTailnetAddress(config.host) ? "tailnet" : "lan";
+    listeners.push({ kind: "tcp", address: `${host}:${config.port}`, scope });
+  }
+  if (config.tailscaleServeSocket) {
+    listeners.push({ kind: "serve-socket", address: config.tailscaleServeSocket, scope: "tailnet" });
+  }
+  return listeners;
+}
+
+/** Ask tailscaled (when configured) and assess. Never throws: an unreachable tailscaled is a finding. */
+export async function gatherExposure(
+  config: Config, tailscale: TailscaleClient | undefined, context: Omit<ExposureContext, "tailscale"> = {},
+): Promise<ExposureReport> {
+  const base: ExposureContext = {
+    runningAsRoot: process.getuid?.() === 0,
+    inContainer: runningInContainer(),
+    ...context,
+  };
+  if (!tailscale) return assessExposure(config, base);
+  try {
+    const self = await tailscale.self();
+    const serve = await tailscale.serve?.().catch(() => undefined);
+    return assessExposure(config, { ...base, tailscale: { reachable: Boolean(self), self, serve } });
+  } catch {
+    return assessExposure(config, { ...base, tailscale: { reachable: false } });
+  }
+}

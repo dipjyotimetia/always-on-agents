@@ -953,6 +953,81 @@
   visibility: hidden;
 }
 
+/* ---------- meters and findings (system view) ---------- */
+
+.meter-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-variant-numeric: tabular-nums;
+}
+
+.meter {
+  --tone: var(--accent);
+  display: inline-block;
+  width: 96px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--inset);
+  border: 1px solid var(--line);
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--tone);
+}
+
+.meter-ok {
+  --tone: var(--ok);
+}
+
+.meter-warn {
+  --tone: var(--warn);
+}
+
+.meter-bad {
+  --tone: var(--danger);
+}
+
+.findings {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finding {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: var(--s3);
+  align-items: start;
+  padding: 10px var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r1);
+  font-size: 13px;
+}
+
+.finding p {
+  margin: 0;
+}
+
+.finding-bad {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+
+.finding-warn {
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
+}
+
+.loop-chips {
+  margin: var(--s4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* ---------- overlays ---------- */
 
 .dialog {

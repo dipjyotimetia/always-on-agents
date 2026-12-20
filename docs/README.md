@@ -12,6 +12,7 @@ Start with the [project README](../README.md) for the quick start.
 - [Quick start](setup/quickstart.md): one command (`scripts/setup.sh`) that installs and starts it with Docker Compose, with optional Grafana and Langfuse.
 - [Linux with systemd](setup/linux-systemd.md): native install as a dedicated user with the bubblewrap sandbox.
 - [Docker](setup/docker.md): the published image, Compose, the sandbox override, the Tailscale sidecar, and the observability and Langfuse add-ons.
+- [Remote access](setup/remote-access.md): run it on a laptop or homelab box and reach it safely from anywhere, with Tailscale, Discord or a webhook tunnel.
 - [Tailscale](setup/tailscale.md): reach the control UI from your devices with your tailnet identity.
 - [1Password](setup/1password.md): let the agent use secrets without seeing them.
 - [Discord](setup/discord.md): chat, notifications and approval buttons.

@@ -20,6 +20,7 @@ import { Overview } from "./views/Overview.js";
 import { Policy } from "./views/Policy.js";
 import { Schedules } from "./views/Schedules.js";
 import { Secrets } from "./views/Secrets.js";
+import { System } from "./views/System.js";
 import { Usage } from "./views/Usage.js";
 
 const VIEW_COMPONENTS: Record<ViewId, ComponentType<ViewProps>> = {
@@ -35,6 +36,7 @@ const VIEW_COMPONENTS: Record<ViewId, ComponentType<ViewProps>> = {
   policy: Policy,
   secrets: Secrets,
   logs: Logs,
+  system: System,
 };
 
 function Signed() {

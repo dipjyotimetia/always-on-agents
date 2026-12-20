@@ -156,13 +156,14 @@ export async function whoamiCommand(options: ServerOptions): Promise<void> {
   console.log(JSON.stringify(result, null, 2));
 }
 
-export type RemoteAction = { kind: "status" } | { kind: "approvals" } | { kind: "decide"; id: string; decision: "approved" | "denied" };
+export type RemoteAction = { kind: "status" } | { kind: "system" } | { kind: "approvals" } | { kind: "decide"; id: string; decision: "approved" | "denied" };
 
 export async function remoteCommand(action: RemoteAction, options: ServerOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
   const token = await store.get();
   let result: Record<string, unknown>;
   if (action.kind === "status") result = await request("/api/dashboard", token);
+  else if (action.kind === "system") result = await request("/api/system", token);
   else if (action.kind === "approvals") result = await request("/api/approvals?pending=1", token);
   else {
     if (!/^[\w-]+$/.test(action.id)) throw new Error("Invalid approval id.");

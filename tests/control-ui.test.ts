@@ -507,7 +507,8 @@ describe("Tailscale access", () => {
       ];
       for (const headers of cases) {
         const res = await fetch(`${base}/api/dashboard`, { headers });
-        expect(res.status).toBe(401);
+        // Funnel traffic is turned away before authentication.
+        expect(res.status).toBe(headers["tailscale-funnel-request"] ? 403 : 401);
       }
     } finally {
       await close();
