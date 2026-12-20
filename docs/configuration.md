@@ -36,6 +36,7 @@ Annotated templates:
 | `REQUIRE_WEBHOOK_SECRET` | `true` | When true and `WEBHOOK_SECRET` is empty, `/events` accepts only requests that carry `x-approval-secret`. Set false only for throwaway local tests. |
 | `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
 | `ENABLE_UI` | `true` | Serve the control UI at `/` and `/ui`, and the control API under `/api/`. |
+| `UI_DIR` | `dist/ui` beside the server | Directory of the built control UI (`index.html` and `assets/`). Unset finds the build `bun run build` makes. |
 | `MAX_BODY_BYTES` | `256000` | Largest accepted request body. |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per-client limit for `/events`, `/events/approval` and failed sign-ins. |
 

@@ -27,7 +27,7 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - The `Host` header is pinned to loopback, `ALLOWED_HOSTS` and the Tailscale name, against DNS rebinding.
 - Cross-site `Origin` and `Sec-Fetch-Site` values are refused, and every `POST` must be JSON, so a web page cannot post a simple request without a CORS preflight.
 - `/events` needs an HMAC signature or the operator secret. Approvals need the operator secret.
-- Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The UI uses a nonce-based Content-Security-Policy.
+- Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The control UI has no inline script or style, so its Content-Security-Policy allows scripts and styles from the same origin only (`script-src 'self'; style-src 'self'`), with `default-src 'none'` and `frame-ancestors 'none'`. Data is always rendered as text.
 - A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret.
 - `/events`, `/events/approval` and failed sign-ins are rate-limited per client (`RATE_LIMIT_PER_MINUTE`).
 

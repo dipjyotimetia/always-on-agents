@@ -33,14 +33,14 @@ jobs:
         run: bun run typecheck
       - name: Lint
         run: bun run lint
+      - name: Build
+        run: bun run build
       - name: Exercise isolated Docker commands
         run: |
           docker pull alpine:3.22
           TEST_DOCKER_SANDBOX=1 AOA_TEST_CANARY=private bun test tests/docker-sandbox.test.ts
       - name: Run tests
         run: bun run test
-      - name: Build
-        run: bun run build
 
   docker:
     name: Docker image
@@ -66,6 +66,7 @@ jobs:
       - name: Check the runtime, user and browser inside the container
         run: |
           docker exec aoa bun dist/cli.js doctor
+          curl -fsS http://127.0.0.1:8787/ui | grep -q '/ui/assets/'
           test "$(docker exec aoa id -u)" = 10001
           docker exec aoa bun -e "require('playwright-core').chromium.launch().then((b) => b.close()).then(() => console.log('chromium ok'))"
       - name: Show logs
