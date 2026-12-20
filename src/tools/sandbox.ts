@@ -1,8 +1,9 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
-import { dockerCommand, removeContainer } from "./docker.js";
+import { executeRemote } from "./executor-client.js";
+import { runProcess } from "./process.js";
 import { realResolve } from "./fs.js";
 import { span } from "../ops/telemetry.js";
 
@@ -201,64 +202,14 @@ async function runCommandInner(config: Config, opts: RunCommandOptions): Promise
   if (mode === "docker" && (opts.env || opts.network || config.sandboxNetwork)) {
     throw new Error("Docker commands cannot use extra environment variables or networking");
   }
-  const docker = mode === "docker" ? dockerCommand(config, cwd, opts.command, timeoutMs) : undefined;
+  if (mode === "docker") return executeRemote(config, cwd, opts.command, timeoutMs, opts.signal);
   const viaSpawn = Boolean(opts.env && Object.keys(opts.env).length > 0);
-  const [file, argv] = docker ? ["docker", docker.argv] as const : mode === "bwrap"
+  const [file, argv] = mode === "bwrap"
     ? ["bwrap", [...bwrapArgs(config, cwd, viaSpawn ? undefined : env, opts.network ?? config.sandboxNetwork), "/bin/sh", "-c", opts.command]] as const
     : ["/bin/sh", ["-c", opts.command]] as const;
 
-  return await new Promise<CommandResult>((resolve, reject) => {
-    const child = spawn(file, argv, {
-      cwd: docker?.cwd ?? cwd,
-      env: docker?.env ?? (mode === "bwrap" && !viaSpawn ? {} : env),
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-    });
-    const limit = config.maxToolOutputBytes;
-    let truncated = false;
-    let timedOut = false;
-    // Bound bytes per stream, including when UTF-8 spans multiple chunks.
-    const capture = (stream: typeof child.stdout) => {
-      const chunks: Buffer[] = [];
-      let remaining = limit;
-      stream.on("data", (chunk: Buffer) => {
-        if (chunk.length > remaining) truncated = true;
-        if (remaining > 0) chunks.push(chunk.subarray(0, remaining));
-        remaining = Math.max(0, remaining - chunk.length);
-      });
-      return () => Buffer.concat(chunks).toString("utf8");
-    };
-    const stdout = capture(child.stdout);
-    const stderr = capture(child.stderr);
-    let cancelled = false;
-    const kill = () => {
-      cancelled = true;
-      try {
-        if (child.pid) process.kill(-child.pid, "SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      kill();
-    }, timeoutMs);
-    const onAbort = () => kill();
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
-      reject(error);
-    });
-    child.on("close", (exitCode, signal) => {
-      clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
-      const result = { exitCode, signal, stdout: stdout(), stderr: stderr(), timedOut, truncated, sandboxed: mode !== "none" };
-      if (docker && (cancelled || signal || exitCode === 125)) {
-        void removeContainer(docker.name).then(() => resolve(result), reject);
-      } else resolve(result);
-    });
-  });
+  return runProcess(file, argv, cwd, mode === "bwrap" && !viaSpawn ? {} : env, timeoutMs,
+    config.maxToolOutputBytes, mode !== "none", opts.signal);
 }
 
 export function formatCommandResult(result: CommandResult): string {
@@ -280,6 +231,6 @@ export async function checkDocker(config: Config, signal?: AbortSignal): Promise
     timeoutMs: 10000, ...(signal ? { signal } : {}),
   });
   if (result.exitCode !== 0 || result.stdout.trim() !== "ready" || result.timedOut) {
-    throw new Error(`SANDBOX=docker probe failed. Check the local image, daemon and workspace permissions. ${result.stderr.slice(0, 300)}`);
+    throw new Error(`SANDBOX=docker probe failed. Check the executor service, image and workspace permissions. ${result.stderr.slice(0, 300)}`);
   }
 }

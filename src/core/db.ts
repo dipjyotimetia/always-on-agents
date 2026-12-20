@@ -334,9 +334,9 @@ export type Db = Database;
 export function openDb(dbPath: string, opts: MigrateOptions = {}): Db {
   const db = new Database(dbPath, { strict: true });
   try {
-    db.exec("PRAGMA busy_timeout = 5000");
+    db.run("PRAGMA busy_timeout = 5000");
     migrateDatabase(db, dbPath, SCHEMA, opts);
-    db.exec(SEARCH_SCHEMA);
+    db.run(SEARCH_SCHEMA);
     db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")
       .run(randomUUID());
     return db;

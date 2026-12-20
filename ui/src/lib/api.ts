@@ -1,36 +1,13 @@
 import { isRecord, str } from "./guards.js";
 
-/**
- * Fetch wrapper for the control API. Every request carries the CSRF header and,
- * when signed in with it, the operator secret. A 401 anywhere returns to the gate.
- */
+// Remove credentials left by dashboard versions before cookie sessions.
+try {
+  sessionStorage.removeItem("aoa_secret");
+} catch {
+  // Browsers can disable storage.
+}
 
-const SECRET_KEY = "aoa_secret";
-
-let secret = readSecret();
 let unauthorized: () => void = () => {};
-
-function readSecret(): string {
-  try {
-    return sessionStorage.getItem(SECRET_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function getSecret(): string {
-  return secret;
-}
-
-export function setSecret(value: string): void {
-  secret = value;
-  try {
-    if (value) sessionStorage.setItem(SECRET_KEY, value);
-    else sessionStorage.removeItem(SECRET_KEY);
-  } catch {
-    // Storage may be unavailable; the secret then lasts for this page only.
-  }
-}
 
 export function onUnauthorized(handler: () => void): void {
   unauthorized = handler;
@@ -39,7 +16,6 @@ export function onUnauthorized(handler: () => void): void {
 export function authHeaders(json = false): Record<string, string> {
   return {
     "x-aoa-csrf": "1",
-    ...(secret ? { "x-approval-secret": secret } : {}),
     ...(json ? { "content-type": "application/json" } : {}),
   };
 }

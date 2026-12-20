@@ -1,0 +1,85 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { login, revoke, session, SESSION_SECONDS, verifier } from "../operator/sessions.js";
+import { log } from "../ops/log.js";
+import { authenticateOperator } from "./auth.js";
+import { checkRateLimit } from "./ratelimit.js";
+import { isLoopbackAddress } from "./tailscale.js";
+import type { HandlerDeps } from "./server.js";
+
+const cookieName = "aoa_session";
+
+function credential(req: IncomingMessage) {
+  const header = req.headers.authorization;
+  if (header !== undefined) return { cli: true, token: /^Bearer ([a-f0-9]{64})$/i.exec(header)?.[1] };
+  const token = /(?:^|;\s*)aoa_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? "")?.[1];
+  return { cli: false, token };
+}
+
+export function safeTransport(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): boolean {
+  if (deps.serveListener) return req.headers["tailscale-funnel-request"] === undefined;
+  if (!deps.config.dockerLoopback && !isLoopbackAddress(req.socket.remoteAddress ?? "")) return false;
+  // The supplied Docker profile publishes this listener only on host loopback.
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "");
+}
+
+export function activeSession(deps: Pick<HandlerDeps, "db" | "config" | "serveListener">, req: IncomingMessage) {
+  const { token, cli } = credential(req);
+  return token && safeTransport(deps, req) ? session(deps.db, deps.config, token, cli) : undefined;
+}
+
+export async function requestOperator(deps: HandlerDeps, req: IncomingMessage) {
+  // An expired CLI credential must never silently fall back to ambient identity.
+  if (req.headers.authorization !== undefined) return activeSession(deps, req);
+  return activeSession(deps, req) ?? await authenticateOperator(deps.config, req, deps.tailscale, deps.serveListener);
+}
+
+let verifying = 0;
+export async function authRoute(
+  deps: HandlerDeps, req: IncomingMessage, res: ServerResponse, path: string,
+  body: () => Promise<Record<string, unknown>>, reply: (status: number, payload: unknown) => void,
+): Promise<void> {
+  const { db, config } = deps;
+  if (req.method === "GET" && path === "/api/auth/status") {
+    return reply(200, { passwordConfigured: Boolean(verifier(config)), tailscale: config.tailscaleUsers.length > 0 });
+  }
+  if (req.method !== "POST" || !["/api/auth/login", "/api/auth/logout"].includes(path)) {
+    return reply(404, { error: "not found" });
+  }
+  if (!safeTransport(deps, req)) return reply(403, { error: "Use localhost or Tailscale Serve." });
+  if (req.headers["x-aoa-csrf"] !== "1") return reply(403, { error: "missing x-aoa-csrf header" });
+  const cookie = (value: string, age: number) => res.setHeader("Set-Cookie",
+    `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${deps.serveListener ? "; Secure" : ""}`);
+  if (path === "/api/auth/logout") {
+    const { token, cli } = credential(req);
+    if (token) revoke(db, token);
+    if (!cli) cookie("", 0);
+    return reply(200, { ok: true });
+  }
+  const client = req.socket.remoteAddress ?? "socket";
+  if (!checkRateLimit(db, `login:${client}`, Math.min(10, config.rateLimitPerMinute)).allowed ||
+      !checkRateLimit(db, "login-global", 60).allowed || verifying >= 2) {
+    return reply(429, { error: "Too many sign-in attempts. Try again in a minute." });
+  }
+  let input: Record<string, unknown>;
+  try {
+    input = await body();
+  } catch {
+    return reply(400, { error: "Invalid login request." });
+  }
+  const cli = input["client"] === "cli";
+  const password = input["password"];
+  if (typeof password !== "string" || !password || Buffer.byteLength(password) > 1024) {
+    return reply(400, { error: "Invalid login request." });
+  }
+  if (verifying >= 2) return reply(429, { error: "Login busy. Try again shortly." });
+  verifying++;
+  try {
+    const result = await login(db, config, password, cli);
+    log.info("operator_login", { cli, success: Boolean(result) });
+    if (!result) return reply(401, { error: "Sign-in failed." });
+    if (!cli) cookie(result.token, SESSION_SECONDS);
+    return reply(200, cli ? result : { expiresAt: result.expiresAt });
+  } finally {
+    verifying--;
+  }
+}

@@ -1,0 +1,36 @@
+[Unit]
+Description=Restricted Docker command executor for always-on-agents
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=aoa-executor
+Group=aoa-jobs
+SupplementaryGroups=docker
+WorkingDirectory=/opt/always-on-agents
+ExecStart=/usr/local/bin/bun --no-env-file dist/executor.js
+EnvironmentFile=-/etc/aoa-executor/image
+RuntimeDirectory=aoa-executor
+RuntimeDirectoryMode=0750
+StateDirectory=aoa-executor
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/etc/always-on-agents -/var/lib/always-on-agents
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=1G
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

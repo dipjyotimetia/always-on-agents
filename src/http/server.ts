@@ -8,7 +8,9 @@ import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
 import { BASE_HEADERS, createUiHandler, type UiHandler } from "./ui/static.js";
 import type { LiveBus } from "../ops/live.js";
 import type { TailscaleClient } from "./tailscale.js";
-import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
+import { requestOperator, authRoute, safeTransport } from "./operator.js";
+import { verifier } from "../operator/sessions.js";
+import { secretsEqual, type Operator } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpApi, handleMcpOauthCallback } from "../mcp/http.js";
@@ -85,17 +87,24 @@ async function handle(
         rawBody ??= await readRawBody(req, deps.config.maxBodyBytes);
         return parseBody(rawBody);
       };
-      let operator: Operator | undefined = await authenticateOperator(
-        deps.config, req, deps.tailscale, deps.serveListener === true,
-      );
+      if (url.pathname.startsWith("/api/auth/")) {
+        return await authRoute(deps, req, res, url.pathname, body, (status, payload) => json(res, status, payload));
+      }
+      let operator: Operator | undefined = await requestOperator(deps, req);
       // Older clients send the secret in the body of POST /api/control/stop.
       if (!operator && req.method === "POST" && url.pathname === "/api/control/stop") {
         const { secret } = await body();
         if (typeof secret === "string" && secretsEqual(secret, deps.config.approvalSecret)) operator = { via: "secret" };
       }
       if (req.method === "GET" && url.pathname === "/api/whoami") {
+        if (!operator && (req.headers.authorization || req.headers["x-approval-secret"]) &&
+            !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed) {
+          return json(res, 429, { error: "too many failed sign-ins" });
+        }
         return json(res, 200, {
           operator: operator ?? null,
+          passwordConfigured: Boolean(verifier(deps.config)),
+          loginAllowed: safeTransport(deps, req),
           agentName: deps.config.agentName,
           tailscale: { enabled: deps.config.tailscaleUsers.length > 0, hostname: deps.config.tailscaleHostname ?? null },
         });
@@ -107,7 +116,7 @@ async function handle(
       }
       // Tailscale identity is ambient like a cookie, so writes also need a header
       // that a cross-site form or a simple request cannot carry.
-      if (req.method === "POST" && operator.via === "tailscale" && req.headers["x-aoa-csrf"] !== "1") {
+      if (req.method === "POST" && (operator.via === "tailscale" || operator.expiresAt !== undefined) && req.headers["x-aoa-csrf"] !== "1") {
         return json(res, 403, { error: "missing x-aoa-csrf header" });
       }
       if (await handleMcpApi({
@@ -134,6 +143,10 @@ async function handle(
     }
 
     if (req.method === "GET" && url.pathname === "/metrics") {
+      if (!await requestOperator(deps, req)) {
+        const limited = !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed;
+        return json(res, limited ? 429 : 401, { error: "operator authentication required" });
+      }
       const { getBacklogMetrics } = await import("../ops/metrics.js");
       return json(res, 200, getBacklogMetrics(deps.db, deps.config));
     }

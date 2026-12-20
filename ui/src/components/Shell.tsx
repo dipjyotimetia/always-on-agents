@@ -37,9 +37,9 @@ function Identity() {
           {operator.node ? <><br /><span className="muted">on {operator.node}</span></> : null}
         </p>
       ) : (
-        <p>Signed in with the operator secret</p>
+        <p>Signed in with {operator.via === "password" ? "a password" : "the operator secret"}</p>
       )}
-      {operator.via === "secret" ? (
+      {operator.via !== "tailscale" ? (
         <Button variant="ghost" size="small" icon={<IconSignOut />} onClick={signOut}>Sign out</Button>
       ) : null}
     </div>

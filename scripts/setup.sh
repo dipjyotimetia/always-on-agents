@@ -770,7 +770,8 @@ summary() {
   say "${C_BOLD}always-on-agents${C_OFF} in $AOA_DIR"
   say ""
   say "  Control UI     http://localhost:$UI_PORT/ui"
-  say "  Sign in with   APPROVAL_SECRET from $ENV_FILE"
+  say "  Sign in with   Your operator password, or APPROVAL_SECRET from $ENV_FILE if no password is set"
+  say "  Set password   docker compose exec agent bun dist/cli.js auth setup"
   say "  Model          $(env_get BRAIN)"
   if [ "$WITH_OBSERVABILITY" = true ]; then
     say "  Grafana        http://localhost:$GRAFANA_UI_PORT  (user admin, password GRAFANA_ADMIN_PASSWORD in .env)"
@@ -819,6 +820,12 @@ cmd_install() {
   fi
   if [ "$OPT_START" = true ]; then
     start_stack
+    if tty_ok && dc exec -T agent bun dist/cli.js auth status </dev/null 2>/dev/null | grep -q '"passwordConfigured":false'; then
+      case "$(ask 'Create an operator password now (15+ characters)? [Y/n] ')" in
+        n|N|no|NO) ;;
+        *) dc exec agent bun dist/cli.js auth setup </dev/tty >/dev/tty || warn "Password setup incomplete. Run auth setup to retry." ;;
+      esac
+    fi
     summary true
   else
     if have docker && docker compose version >/dev/null 2>&1; then

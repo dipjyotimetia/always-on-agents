@@ -175,12 +175,12 @@ describe("runtime reliability", () => {
         body: JSON.stringify({ deferredId, decision: value }),
       });
       expect((await decision("typo")).status).toBe(400);
-      runtime.db.exec(`CREATE TEMP TRIGGER reject_approval_insert BEFORE INSERT ON events
+      runtime.db.run(`CREATE TEMP TRIGGER reject_approval_insert BEFORE INSERT ON events
         WHEN NEW.source = 'approval' BEGIN SELECT RAISE(ABORT, 'test write failure'); END;`);
       expect((await decision("approved")).status).toBe(500);
       expect(runtime.db.query<{ status: string }, []>("SELECT status FROM deferred_calls").get()?.status)
         .toBe("pending");
-      runtime.db.exec("DROP TRIGGER reject_approval_insert");
+      runtime.db.run("DROP TRIGGER reject_approval_insert");
       expect((await decision("approved")).status).toBe(200);
       expect((await decision("approved")).status).toBe(200);
       await runtime.runOnce();

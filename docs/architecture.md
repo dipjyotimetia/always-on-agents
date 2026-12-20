@@ -52,8 +52,10 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 | [`src/memory`](../src/memory) | File-backed memory (`store.ts`), goals (`goals.ts`), the dreaming buffer (`buffer.ts`), full-text session search (`search.ts`), skills (`skills.ts`), the nightly dream instruction (`dream.ts`) and the progress-file verifier (`verify.ts`). |
 | [`src/ops`](../src/ops) | Backlog, usage and budget metrics (`metrics.ts`), the live run feed for the control UI (`live.ts`), silence outcomes exported for evaluation (`silence.ts`), the OpenTelemetry and Langfuse facade with spans, metrics and the content gate that withholds untrusted content (`telemetry.ts`), personal-data and credential masking for exported text (`redact.ts`), per-model prices and run cost (`pricing.ts`, with the `pricing` command and doctor report in `pricing-report.ts`), its OTLP/HTTP JSON transport (`otlp.ts`), loop heartbeats behind `GET /ready` (`health.ts`) the JSON logger that adds trace ids (`log.ts`) and backup, verify and restore with post-restore reconciliation (`backup.ts`). |
 | [`src/gateway`](../src/gateway) | The `ChatAdapter` and `Connector` interfaces (`types.ts`), their registration and delivery routing (`index.ts`), the Discord adapter (`discord.ts`) and the AgentMail email connector (`agentmail.ts`). |
-| [`src/http`](../src/http) | The HTTP server and ingest routes (`server.ts`), the control API (`control.ts`), operator authentication (`auth.ts`), rate limiting (`ratelimit.ts`), the tailscaled LocalAPI client (`tailscale.ts`) and the control UI's server side in `ui/`: static serving of the built app with its CSP (`static.ts`), read models (`api.ts`), the overview (`snapshot.ts`) and the import-free wire types the browser shares (`types.ts`). |
+| [`src/http`](../src/http) | The HTTP server and ingest routes (`server.ts`), the control API (`control.ts`), operator authentication (`auth.ts`, `operator.ts`), rate limiting (`ratelimit.ts`), the tailscaled LocalAPI client (`tailscale.ts`) and the control UI's server side in `ui/`: static serving of the built app with its CSP (`static.ts`), read models (`api.ts`), the overview (`snapshot.ts`) and the import-free wire types the browser shares (`types.ts`). |
 | [`ui`](../ui) | The control UI: a React 19 single-page app built by Vite into `dist/ui`. `src/lib/` holds the API client, auth, the live-stream client and its pure reducer and SSE parser, hash routes, formatters and query hooks; `src/components/` the shell and shared components; `src/views/` one component per view. |
+| [`src/operator`](../src/operator) | Local administration, remote CLI, application sessions and shared operator controls. Runtime and backup command handlers load separately from [src/cli](../src/cli). |
+| [`src/executor.ts`](../src/executor.ts) | Separate restricted Docker job service. Only the executor account requires Docker permissions. |
 | [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`), web fetch (`web.ts`), the Playwright browser (`browser.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
 | [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
 
@@ -123,14 +125,17 @@ stateDiagram-v2
     [*] --> Pending: Queue message
     Pending --> Sending: Dispatcher claims message
     Sending --> Sent: Receiver returns 2xx
-    Sending --> Pending: Retry with same key
+    Sending --> Pending: Explicit rejection with retries left
+    Sending --> Uncertain: Lost acknowledgement or stale claim
+    Uncertain --> Sent: Operator confirmed delivery
+    Uncertain --> Pending: Operator confirmed missing
     Sending --> Failed: Attempts exhausted
     Sending --> Suppressed: Empty message
 ```
 
 If a receiver accepts a request just before STOP or a network failure, it can still complete the action. Existing `sent` rows from earlier versions may represent console output.
 
-A restore turns rows left in `sending` into `failed` with `meta.uncertain` set, because the message may have been delivered after the backup was taken. The dispatcher never picks them up again; `always-on outbox retry <id>` queues one after you have checked. See [Backup and restore](backup-and-restore.md).
+A restore, stale claim or ambiguous transport failure moves affected rows to `failed` with `meta.uncertain` set, because delivery may have succeeded. The dispatcher never picks them up again; `always-on outbox reconcile <id> missing` queues one after you have checked. See [Backup and restore](backup-and-restore.md).
 
 ## Engines
 

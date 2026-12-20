@@ -1,5 +1,6 @@
+import { activeSession } from "./operator.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
@@ -22,6 +23,7 @@ import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
 export type ControlDeps = {
   db: Db;
   config: Config;
+  serveListener?: boolean;
   live?: LiveBus | undefined;
   onEvent?: (() => void) | undefined;
   secrets?: SecretBroker | undefined;
@@ -66,7 +68,7 @@ export async function handleControl(
     throw new HttpError(400, "malformed path");
   }
   const [section, target, action] = parts;
-  const actor = operator.via === "tailscale" ? `tailscale:${operator.login}` : "operator-secret";
+  const actor = operator.via === "tailscale" ? `tailscale:${operator.login}` : operator.via === "password" ? "operator-password" : "operator-secret";
 
   if (method === "GET") {
     switch (route) {
@@ -83,7 +85,7 @@ export async function handleControl(
         return true;
       }
       case "approvals":
-        reply(200, { approvals: listApprovals(db) });
+        reply(200, { approvals: listApprovals(db, 100, url.searchParams.get("pending") === "1") });
         return true;
       case "schedules":
         reply(200, listSchedules(db));
@@ -135,7 +137,8 @@ export async function handleControl(
         });
         return true;
       case "stream":
-        stream(deps.live, req, res, clampInt(url.searchParams.get("since"), 0, Number.MAX_SAFE_INTEGER, 0));
+        stream(deps.live, req, res, operator.via !== "tailscale" && operator.expiresAt !== undefined
+          ? () => Boolean(activeSession(deps, req)) : undefined, clampInt(url.searchParams.get("since"), 0, Number.MAX_SAFE_INTEGER, 0));
         return true;
       default:
         return false;
@@ -147,8 +150,7 @@ export async function handleControl(
   if (route === "control/stop") {
     const { stop: requested } = await body();
     const stop = requested !== false && requested !== "false";
-    if (stop) writeFileSync(config.stopPath, `stopped via ui by ${actor} at ${new Date().toISOString()}\n`);
-    else if (existsSync(config.stopPath)) unlinkSync(config.stopPath);
+    setStopped(config, stop, actor);
     deps.onEvent?.();
     reply(200, { ok: true, stopped: stop });
     return true;
@@ -269,7 +271,7 @@ export async function handleControl(
   if (route === "sessions/untaint") {
     const { sessionKey: requestedKey } = await body();
     const sessionKey = typeof requestedKey === "string" ? requestedKey : "";
-    const changed = db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(sessionKey).changes;
+    const changed = clearTaint(db, sessionKey);
     if (!changed) throw new HttpError(404, "unknown session");
     reply(200, { ok: true });
     return true;
@@ -279,7 +281,7 @@ export async function handleControl(
 }
 
 /** Server-sent progress events. The UI reads it with fetch, so the auth header still applies. */
-function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResponse, since: number): void {
+function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResponse, authorized: (() => boolean) | undefined, since: number): void {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-store",
@@ -288,6 +290,16 @@ function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResp
   });
   // A client that stops reading is dropped rather than buffered; it reconnects with ?since=.
   const write = (chunk: string) => {
+    if (res.writableEnded) return;
+    try {
+      if (authorized && !authorized()) {
+        res.end();
+        return;
+      }
+    } catch {
+      res.destroy();
+      return;
+    }
     if (!res.write(chunk)) res.destroy();
   };
   const send = (event: LiveEvent) => write(`id: ${event.seq}\nevent: live\ndata: ${JSON.stringify(event)}\n\n`);

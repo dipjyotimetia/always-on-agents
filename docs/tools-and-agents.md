@@ -80,9 +80,17 @@ A subagent saying "done, tests pass" is not evidence, so `delegate` checks it ou
 - **Regression ratchet.** When the check passed before the subagent started and fails at the end, the report's `verification.regression` is true.
 - **Shortcut flags.** For agents that can write, the workspace is checkpointed before the subagent starts and its diff (limited to the `workdir`) is scanned afterwards for skipped or deleted tests, fewer assertions, new mocks and silenced type or lint checks. Flags send the report back as `needs_review` for the parent to look at; they are hints, not proof.
 
-Each report has a `status`: `completed` (check passed, or no check, and nothing flagged), `needs_review`, `verify_failed`, `unverified`, `max_turns` or `error`. The main agent is told to treat everything but `completed` as not done. Parallel subagents that share a `workdir` see each other's changes in their diffs, so give each its own folder when it matters.
+Each report has a `status`: `completed` (check passed, or no check, and nothing flagged), `needs_review`, `verify_failed`, `unverified`, `max_turns` or `error`. The main agent is told to treat everything but `completed` as not done. Only completed candidates can publish changes.
 
 These gates apply to `delegate` in the native engine. The Claude Agent SDK engine runs subagents inside Claude Code and does not use them.
+
+### Workspace snapshots
+
+Native writable delegates, verification checks, background task batches and Docker commands use private copies. Verification side effects are discarded. Delegates publish only after completion and successful configured checks. A durable task publishes at a successful batch boundary, including when it pauses for approval. Nested delegates publish into their parent copy.
+
+Snapshots support 16 MiB of ordinary file contents and 8,192 entries, including directories. The top-level `.git` stays in place. Nested Git metadata, links and special files are refused. Use a dedicated workspace with a writable parent directory on the same filesystem. Keep dependencies in the toolchain image for large projects.
+
+Publication compares contents and modes against the original base under the runtime lock. Another published change causes a conflict. Rerun that job against the updated base. Changed top-level entries are staged and swapped with rollback on an I/O error. This is single-host coordination. Keep other writers out during publication and inspect leftover `.aoa-promote-*` directories after a hard crash. The staging mechanism does not isolate unsandboxed host commands or external tool side effects.
 
 ### Stall guard
 

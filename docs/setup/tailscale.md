@@ -22,7 +22,7 @@ bun dist/cli.js doctor                   # prints the URL, the serve command and
 
 Open `https://<machine>.<tailnet>.ts.net/ui`. You are signed in as your tailnet user.
 
-`unix:` targets need a recent Tailscale release. On an older one, `sudo tailscale serve --bg 8787` still gives you HTTPS on the tailnet; the UI then asks for `APPROVAL_SECRET` once per tab, because identity headers on TCP loopback are never trusted.
+`unix:` targets need a recent Tailscale release. For password login use the private Serve socket or an SSH tunnel to localhost. TCP forwarding alone does not establish a trusted HTTPS origin for the dashboard.
 
 ## Why a Unix socket
 

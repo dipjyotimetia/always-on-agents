@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -159,6 +159,7 @@ describe("verify gate", () => {
       return { type: "message", content: "created repo/done.txt" };
     }));
     expect(report.status).toBe("completed");
+    expect(existsSync(path.join(workspace, "repo/done.txt"))).toBe(true);
     expect(report.verification).toMatchObject({ passed: true, passedBefore: false, regression: false, repairRounds: 1 });
   });
 
@@ -174,6 +175,7 @@ describe("verify gate", () => {
     }), { verifyRepairRounds: 2 });
     expect(replies).toBe(3);
     expect(report.status).toBe("verify_failed");
+    expect(existsSync(path.join(workspace, "broken.txt"))).toBe(false);
     expect(report.verification).toMatchObject({ passed: false, passedBefore: true, regression: true, repairRounds: 2 });
     expect(report.verification?.output).toContain("exit 1");
   });
@@ -213,6 +215,7 @@ describe("verify gate", () => {
       return { type: "message", content: "fixed" };
     }));
     expect(report.status).toBe("needs_review");
+    expect(existsSync(path.join(workspace, "tests/math.test.ts"))).toBe(false);
     expect(report.flags?.join("\n")).toContain("tests/math.test.ts:1: skips or narrows tests");
   });
 });
