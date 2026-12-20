@@ -162,7 +162,9 @@ describe("spend wallet", () => {
 
   it("charges a completed run up to the reserved amount", async () => {
     await runtime.close();
-    runtime = createRuntime({ config: config({ maxBudgetUsdPerRun: 0.01, costPerMTokIn: 1_000, costPerMTokOut: 1_000 }) });
+    runtime = createRuntime({ config: config({ maxBudgetUsdPerRun: 0.01 }) });
+    // The mock brain is free unless pricing.json gives it a price.
+    writeFileSync(path.join(dataDir, "pricing.json"), JSON.stringify({ models: { mock: { input: 1_000, output: 1_000 } } }));
     fundAccount(runtime.db, {
       accountId: account, amount: parseUsd("1"), idempotencyKey: "seed", reason: "seed", actor: "operator",
     });

@@ -1,5 +1,6 @@
 export { loadConfig, type Config } from "./core/config.js";
 export { openDb, type Db } from "./core/db.js";
+export { SCHEMA_VERSION, SchemaTooNewError } from "./core/migrations.js";
 export { createRuntime, type Runtime } from "./core/runtime.js";
 export { insertEvent, claimPendingBatch, type InboxEvent } from "./inbox/store.js";
 export { createFollowup, createSchedule, fireDueTimers } from "./timers/store.js";

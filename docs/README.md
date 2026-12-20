@@ -23,6 +23,7 @@ Start with the [project README](../README.md) for the quick start.
 - [Operating the service](operations.md): the CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
 - [Tools, agents and skills](tools-and-agents.md): what the agent can do, the browser, MCP, custom agents, memory and checkpoints.
 - [Observability](observability.md): OpenTelemetry traces and metrics, Langfuse, what content is captured, and the bundled Grafana and Langfuse stacks.
+- [Backup, restore and schema versions](backup-and-restore.md): what a backup holds, encryption and the vault key, scheduling, the restore procedure, and going back after an upgrade.
 
 ## Change it
 

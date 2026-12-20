@@ -41,7 +41,7 @@ export class BrowserManager {
 
   private async launch(): Promise<BrowserContext> {
     const { chromium } = await import("playwright-core");
-    const profile = path.join(this.config.dataDir, "browser-profile");
+    const profile = this.config.browserProfileDir;
     mkdirSync(profile, { recursive: true, mode: 0o700 });
     const context = await chromium.launchPersistentContext(profile, {
       headless: this.config.browserHeadless,

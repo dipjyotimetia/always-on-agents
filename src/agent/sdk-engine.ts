@@ -21,13 +21,14 @@ import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { summarizeArgs } from "./dispatch.js";
-import { eventsTainted, finishWithoutModel, type RunResult, type RunServices } from "./loop.js";
+import { eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
 import { BUFFER_KINDS, BUFFER_SOURCES } from "../memory/buffer.js";
 import { GOAL_STATUSES } from "../memory/goals.js";
 import { BROWSER_TOOLS, runBrowserTool } from "../tools/browser.js";
 import { argText, executeTool, type ToolContext } from "./tool-registry.js";
-import type { AgentMessage, RunOutcome, TokenUsage, ToolCall } from "./types.js";
+import type { AgentMessage, ModelUsage, RunOutcome, ToolCall } from "./types.js";
+import { callCost, roundUsd } from "../ops/pricing.js";
 import type { Db } from "../core/db.js";
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import type { CredentialStore } from "../permissions/proxy.js";
@@ -59,7 +60,7 @@ export type SdkRunOptions = {
   sessionKey: string;
   events: InboxEvent[];
   onCommit?: (outcome: RunOutcome) => void;
-  onUsage?: (usage: TokenUsage) => void;
+  onUsage?: (usage: ModelUsage) => void;
   signal?: AbortSignal;
   guard?: <T>(work: () => T) => T;
   services?: RunServices;
@@ -220,8 +221,9 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const policy = services.policy ?? DEFAULT_POLICY;
   const agents = services.agents ?? new Map();
   const memory = loadMemorySnapshot(config.memoryDir);
-  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+  const usage: RunUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
   const taint = { value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) };
+  opts.runSpan?.trackTaint(taint);
 
   const sessionRow = db.query<{ sdk_session_id: string | null; sdk_cost_total: number }, [string, string]>(
     "SELECT sdk_session_id, sdk_cost_total FROM sessions WHERE session_key = ? AND inbox_id = ?",
@@ -427,7 +429,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const previousCost = sessionRow?.sdk_cost_total ?? 0;
   let sdkCostTotal: number | undefined;
   let error: string | undefined;
-  const traced = new SdkTrace(agent?.name ?? "main");
+  const traced = new SdkTrace(agent?.name ?? "main", config);
   try {
     for await (const message of (opts.queryImpl ?? query)({ prompt, options })) {
       if ("session_id" in message && typeof message.session_id === "string") sdkSessionId = message.session_id;
@@ -437,16 +439,32 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         sdkCostTotal = message.total_cost_usd;
         // modelUsage covers subagents and side calls too; usage is the main loop only.
         const models = Object.values(message.modelUsage ?? {});
-        const turn = models.length > 0 ? {
+        const tokens = models.length > 0 ? {
           inputTokens: models.reduce((sum, item) => sum + item.inputTokens + item.cacheReadInputTokens + item.cacheCreationInputTokens, 0),
           outputTokens: models.reduce((sum, item) => sum + item.outputTokens, 0),
+          cacheReadTokens: models.reduce((sum, item) => sum + item.cacheReadInputTokens, 0),
+          cacheWriteTokens: models.reduce((sum, item) => sum + item.cacheCreationInputTokens, 0),
         } : {
           inputTokens: (message.usage.input_tokens ?? 0) + (message.usage.cache_read_input_tokens ?? 0) +
             (message.usage.cache_creation_input_tokens ?? 0),
           outputTokens: message.usage.output_tokens ?? 0,
+          cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+          cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
+        };
+        // The SDK's own total is the source of truth for cost. Only when it reports none
+        // is the run priced from the table, at the configured model.
+        const model = agent?.model ?? config.anthropicModel;
+        const turn: ModelUsage = {
+          ...tokens,
+          provider: "anthropic",
+          model,
+          costUsd: sdkCostTotal === undefined
+            ? callCost(config, "anthropic", model, tokens).usd
+            : sdkRunCost(sdkCostTotal, previousCost, Boolean(sessionRow?.sdk_session_id)),
         };
         usage.inputTokens += turn.inputTokens;
         usage.outputTokens += turn.outputTokens;
+        usage.costUsd += turn.costUsd;
         opts.onUsage?.(turn);
         opts.liveRun?.turn(turn);
         if (message.subtype === "success") finalText = message.result;
@@ -463,9 +481,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     opts.signal?.removeEventListener("abort", onAbort);
   }
 
-  // A resumed session reports a running total that includes earlier runs.
-  const costUsd = sdkCostTotal === undefined ? 0
-    : sdkCostTotal >= previousCost && sessionRow?.sdk_session_id ? sdkCostTotal - previousCost : sdkCostTotal;
+  const costUsd = roundUsd(usage.costUsd);
   const outcome: RunOutcome = deferredId
     ? { type: "deferred", deferredId, summary: "approval required" }
     : error ? { type: "error", error: `claude-agent-sdk: ${error}` }
@@ -536,9 +552,11 @@ class SdkTrace {
   private readonly tools = new Map<string, { span: OpenSpan; name: string; at: number }>();
   private readonly seen = new Set<string>();
   private readonly agent: string;
+  private readonly config: Config;
 
-  constructor(agent: string) {
+  constructor(agent: string, config: Config) {
     this.agent = agent;
+    this.config = config;
   }
 
   observe(message: SDKMessage): void {
@@ -561,7 +579,11 @@ class SdkTrace {
         inputTokens: (body.usage.input_tokens ?? 0) + (body.usage.cache_read_input_tokens ?? 0) +
           (body.usage.cache_creation_input_tokens ?? 0),
         outputTokens: body.usage.output_tokens ?? 0,
+        cacheReadTokens: body.usage.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: body.usage.cache_creation_input_tokens ?? 0,
       };
+      // Display only: Langfuse shows a per-generation cost. The run's cost comes from the SDK's total.
+      const { usd } = callCost(this.config, "anthropic", body.model, usage);
       const chat = openSpan(`chat ${body.model}`, {
         kind: "client",
         startTime: this.lastAt,
@@ -578,6 +600,7 @@ class SdkTrace {
           "aoa.depth": depth,
           "langfuse.observation.type": "generation",
           "langfuse.observation.model.name": body.model,
+          "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
         },
       });
       const text = body.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
@@ -634,6 +657,11 @@ class SdkTrace {
     }
     this.tools.clear();
   }
+}
+
+/** A resumed session reports a running total that includes earlier runs. */
+function sdkRunCost(total: number, previous: number, resumed: boolean): number {
+  return resumed && total >= previous ? total - previous : total;
 }
 
 function parse(raw: string): JsonObject | undefined {

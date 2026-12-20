@@ -80,8 +80,8 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
 | `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
-| `COST_PER_MTOK_IN` | `3` | USD per million input tokens, for the `usage` estimate. |
-| `COST_PER_MTOK_OUT` | `15` | USD per million output tokens, for the `usage` estimate. |
+| `COST_PER_MTOK_IN` | `3` | Fallback USD per million input tokens, for a model with no price in the built-in table or `pricing.json`. See [Model prices](#model-prices). |
+| `COST_PER_MTOK_OUT` | `15` | Fallback USD per million output tokens, as above. |
 | `EVENT_MAX_ATTEMPTS` | `3` | Attempts before an inbox event moves to the dead-letter state. |
 | `MIN_FOLLOWUP_SECONDS` | `60` | Shortest delay for a follow-up; an earlier time is moved out to this delay. |
 | `MAX_ACTIVE_FOLLOWUPS` | `20` | Most follow-ups that may be pending at once. |
@@ -207,14 +207,28 @@ Traces and metrics over OTLP/HTTP, and Langfuse as a second trace destination. E
 | `LANGFUSE_SECRET_KEY` | unset | Langfuse secret key (`sk-lf-...`). Accepts `_FILE`. Langfuse export is on when the secret key and either the public key or a project id are set. |
 | `LANGFUSE_PROJECT_ID` | unset | When set, Langfuse gets `Authorization: Bearer <secret key>` and a `langfuse-project-id` header. When unset, `Basic <public:secret>`. |
 | `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` | Langfuse URL; `LANGFUSE_HOST` is accepted as an alias. Spans go to `<url>/api/public/otel/v1/traces`. Use `https://us.cloud.langfuse.com` for the US region or your own host when self-hosting. |
-| `LANGFUSE_CAPTURE_CONTENT` | `true` | Put content on spans sent to Langfuse. |
+| `LANGFUSE_CAPTURE_CONTENT` | `false` | Put content on spans sent to Langfuse. `setup.sh --with-langfuse` writes `true`, since that Langfuse runs on the same machine. |
 | `LANGFUSE_ENVIRONMENT` | unset | `langfuse.environment` on every span, and `deployment.environment.name` on the resource. |
 | `LANGFUSE_RELEASE` | unset | `langfuse.release` on every span. |
 | `LANGFUSE_INGESTION_VERSION` | `4` | Value of the `x-langfuse-ingestion-version` header. Set it empty to send no header (older self-hosted versions). |
 | `TELEMETRY_MAX_CONTENT_CHARS` | `8000` | Captured strings longer than this are cut (100 to 1000000). |
+| `TELEMETRY_CAPTURE_UNTRUSTED` | `false` | Export content of untrusted sessions (webhook, email and other untrusted events, runs that read web pages, MCP output or untrusted browser pages) and untrusted tool results. Off: such content becomes `[withheld: untrusted content, N chars]`. |
+| `TELEMETRY_REDACT_PII` | `true` | Mask e-mail addresses, phone numbers, card numbers, IBANs, IP addresses and credential-shaped strings in exported text, after secret redaction. Best effort. |
+| `TELEMETRY_REDACT_PATTERNS_FILE` | unset | A file of extra masking patterns, one regex per line, optionally `name=regex`. Invalid lines are reported at startup and by `doctor`, not fatal. |
 | `TRACE_URL_TEMPLATE` | unset | An http(s) URL with `{traceId}` in it. The control UI links each run's trace id to it. |
 
-Captured content always passes through secret redaction first. `LANGFUSE_*` keys and OTLP headers are never passed to sandboxed commands, MCP servers or the Claude Agent SDK.
+Captured content always passes through secret redaction first, then personal-data masking. `LANGFUSE_*` keys and OTLP headers are never passed to sandboxed commands, MCP servers or the Claude Agent SDK. [Observability: content and privacy](observability.md#content-and-privacy) has the full rules and recommended settings.
+
+### Backup and schema
+
+Read by `always-on backup`, `backup verify`, `restore` and on start. See [Backup and restore](backup-and-restore.md).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |
+| `BACKUP_PASSPHRASE` | unset | The passphrase itself, when no file is given. At least 12 characters. Pass it to `docker compose exec -e BACKUP_PASSPHRASE` by name; do not put it in `.env`, which the agent receives. |
+| `SCHEMA_MIGRATE_WITHOUT_SNAPSHOT` | `false` | Migrate the database even when the pre-migration snapshot in `DATA_DIR/backups` cannot be written. Without it the runtime refuses to start in that case. |
+| `AOA_VERSION` | set by the image | Build version recorded in `schema_migrations` and backup manifests; `package.json`'s version otherwise. |
 
 ### Docker Compose only
 
@@ -238,13 +252,52 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `policy.json` | Operator tool policy (optional; defaults are built in). |
 | `secrets.json` | The secret catalog (optional). |
 | `mcp.json` | MCP servers to connect (optional). |
+| `pricing.json` | Per-model price overrides (optional). See [Model prices](#model-prices). |
 | `agents/` | Custom agent definitions, one `<name>.md` each. |
 | `skills/` | Approved skills, one `<name>/SKILL.md` each. |
 | `skills-pending/` | Skills the agent proposed, waiting for review. |
 | `checkpoints/` | Shadow git store of workspace snapshots. |
 | `browser-profile/` | Chromium profile, so sites you sign in to stay signed in. |
+| `vault.key` | The local vault key (mode `0600`), unless `VAULT_KEY` is set. |
+| `sdk-home/` | Home directory of Claude Agent SDK runs. |
+| `backups/` | Mode `0700`. Pre-migration snapshots (`pre-migrate-v<old>-to-v<new>-<time>.db`, newest 3 kept), default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
+
+Like the rest of `DATA_DIR`, `backups/` is out of reach of the agent's file tools and hidden from sandboxed commands. Back up with `always-on backup`, not by copying `runtime.db` while the service runs: a copy without its `-wal` file can be missing recent writes. See [Backup and restore](backup-and-restore.md).
 
 When upgrading from the earlier Node runtime, stop the old process and point Bun at the existing data directory. The existing SQLite database opens in place.
+
+## Model prices
+
+Every model call is costed at the price of the provider and model that answered it: the main model, a `BRAIN_FALLBACK` provider that took over, a custom agent's or subagent's `model:`, and the compaction summary. Those costs are summed per run into `run_log.cost_usd`, the `usage` report, the spend wallet's charge (still capped by the run's hold), the `aoa.run.cost` metric and the span attributes. The Claude Agent SDK engine reports its own cost per run, and that number is used as is.
+
+A price is found in this order:
+
+1. `DATA_DIR/pricing.json`, your overrides;
+2. the built-in table in [`src/ops/pricing.ts`](../src/ops/pricing.ts): list prices for current Anthropic, OpenAI and Gemini models, with the pages they came from and the date they were checked (the mock brain is free);
+3. `COST_PER_MTOK_IN` / `COST_PER_MTOK_OUT` for any other model.
+
+A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-4-5-20251001`, `gpt-5.5-2026-04-23`), or, when the id ends in `*`, by prefix; the longest match wins. An unlisted variant does not borrow a sibling's price (`gpt-5.4-nano` is not priced as `gpt-5.4`): it uses the fallback, and `doctor` lists it under `pricing.warnings`. Cached input is priced at the cache rate when the provider reports it (Anthropic cache reads and writes, OpenAI cached input, Gemini cached content), and rows can carry a higher long-prompt tier. Batch, priority, fast-mode and data-residency surcharges are not modelled.
+
+`pricing.json` is re-read whenever it changes, like `policy.json`. A broken edit is logged and the last good copy stays in use. Prices are USD per million tokens; keys are `model`, `model*`, `provider/model` or `provider/model*`:
+
+```json
+{
+  "models": {
+    "anthropic/claude-sonnet-5-5": { "input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5 },
+    "openai/my-finetune-*": { "input": 3, "output": 12, "long": { "aboveInputTokens": 272000, "input": 6, "output": 18 } },
+    "gemini/gemini-3.8-flash": { "input": 1.5, "output": 7.5, "cacheRead": 0.15, "since": "2027-01-01" },
+    "local-llama": { "input": 0, "output": 0 }
+  }
+}
+```
+
+`since` and `until` (ISO dates, inclusive) limit a row to a period, for announced price changes. [`examples/pricing.json`](../examples/pricing.json) has this example.
+
+```bash
+always-on pricing   # every row with its source (override or builtin), whether it applies now, the fallback rates,
+                    # and the models this configuration calls with the source of their price
+always-on doctor    # pricing.warnings: configured models costed at the fallback rate, and pricing.json errors
+```
 
 ## policy.json
 

@@ -108,6 +108,15 @@ docker compose down --volumes    # delete the data too
 
 Shell variables override `.env` for Compose interpolation. The script ignores them for the keys it finds in `.env`, but a plain `docker compose` does not: if you export `PORT` or `COMPOSE_FILE` in your shell, unset them before running Compose here.
 
+## Back up
+
+```bash
+openssl rand -base64 32 > ~/.aoa-backup-pass && chmod 600 ~/.aoa-backup-pass   # once; keep a copy elsewhere
+./scripts/setup.sh backup --passphrase-file ~/.aoa-backup-pass
+```
+
+This saves an encrypted, verified archive of the database, memory, your operator files and the vault key to `backups/` in the install directory. Copy it off the machine. Take one before `update` too: a newer image may migrate the database, and going back to the older image then needs the backup or the snapshot it writes. Restoring, scheduling and what is left out are in [Backup, restore and schema versions](../backup-and-restore.md).
+
 ## See what it is doing
 
 - **Grafana** (`--with-observability`): sign in as `admin` with `GRAFANA_ADMIN_PASSWORD` from `.env`. The home dashboard, *always-on-agents*, shows runs, tool calls, tokens, cost, queue depth and recent traces. Explore → Tempo shows each run as a trace.

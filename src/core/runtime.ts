@@ -33,7 +33,7 @@ import { errorMessage } from "../util/errors.js";
 import { ensureRoutine } from "../timers/routines.js";
 import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
 import { DREAM_INSTRUCTION } from "../memory/dream.js";
-import { configureTelemetry, observeRuntime } from "../ops/telemetry.js";
+import { configureTelemetry, logContentRules, observeRuntime } from "../ops/telemetry.js";
 import { Health } from "../ops/health.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
 import { log } from "../ops/log.js";
@@ -246,6 +246,7 @@ export function createRuntime(opts: {
         } : {}),
         telemetry: telemetry.enabled,
       });
+      logContentRules(config);
       if (sandbox === "none") {
         log.warn("runtime.warning", {
           message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +

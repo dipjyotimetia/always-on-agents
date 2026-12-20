@@ -75,6 +75,21 @@ export interface Brain {
 }
 
 export interface TokenUsage {
+  /** All input tokens, cached ones included. */
   inputTokens: number;
   outputTokens: number;
+  /** Of inputTokens: read from the provider's prompt cache, when it reports them. */
+  cacheReadTokens?: number;
+  /** Of inputTokens: written to the provider's prompt cache (Anthropic), when it reports them. */
+  cacheWriteTokens?: number;
+}
+
+/** One model call's usage as the loops report it: tokens, cost and who answered. */
+export interface ModelUsage extends TokenUsage {
+  /** USD at the price of the provider and model that answered (src/ops/pricing.ts). */
+  costUsd: number;
+  provider?: string;
+  model?: string;
+  /** True when the provider reported no usage and the runtime estimated it. */
+  estimated?: boolean;
 }

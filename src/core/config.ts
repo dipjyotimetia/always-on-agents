@@ -118,6 +118,12 @@ export interface PathsConfig {
   skillsPendingDir: string;
   mcpConfigPath: string;
   checkpointsDir: string;
+  /** Pre-migration snapshots and default backup archives (DATA_DIR/backups, mode 0700). */
+  backupsDir: string;
+  /** Chromium profile of the browser tools; never backed up. */
+  browserProfileDir: string;
+  /** HOME of Claude Agent SDK runs; never backed up. */
+  sdkHomeDir: string;
 }
 
 /** Model provider, engine, and spend estimates. */
@@ -138,8 +144,12 @@ export interface ModelConfig {
   brainFallback: ResolvedBrain[];
   maxBudgetUsdPerRun: number;
   compactWithModel: boolean;
+  /** Fallback USD per million input tokens, for models with no specific price (see src/ops/pricing.ts). */
   costPerMTokIn: number;
+  /** Fallback USD per million output tokens. */
   costPerMTokOut: number;
+  /** Operator price overrides per model (DATA_DIR/pricing.json), re-read when it changes. */
+  pricingPath: string;
 }
 
 /** Per-run, daily, session, and concurrency caps. */
@@ -297,6 +307,15 @@ export interface TelemetryConfig {
   langfuseIngestionVersion: string | undefined;
   /** Captured content strings longer than this are cut. */
   telemetryMaxContentChars: number;
+  /**
+   * Export captured content from untrusted sessions and untrusted tool results. Off by
+   * default: such content is replaced by a placeholder that keeps only its length.
+   */
+  telemetryCaptureUntrusted: boolean;
+  /** Mask e-mail addresses, phone and card numbers, IBANs, IPs and credential-shaped strings in exported text. */
+  telemetryRedactPii: boolean;
+  /** Extra masking patterns, one regex per line (optionally name=regex). */
+  telemetryRedactPatternsFile: string | undefined;
   /** Link for a run's trace in the control UI, with {traceId} in it. */
   traceUrlTemplate: string | undefined;
 }
@@ -333,10 +352,13 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     skillsPendingDir: path.join(dataDir, "skills-pending"),
     mcpConfigPath: path.join(dataDir, "mcp.json"),
     checkpointsDir: path.join(dataDir, "checkpoints"),
+    backupsDir: path.join(dataDir, "backups"),
+    browserProfileDir: path.join(dataDir, "browser-profile"),
+    sdkHomeDir: path.join(dataDir, "sdk-home"),
   };
 }
 
-function modelConfig(overrides: Partial<Config>): ModelConfig {
+function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
   return {
     agentName: overrides.agentName ?? envString("AGENT_NAME") ?? "Personal agent",
     brain: overrides.brain ?? envEnum("BRAIN", BRAINS, "auto"),
@@ -355,6 +377,7 @@ function modelConfig(overrides: Partial<Config>): ModelConfig {
     compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
     costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
     costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
+    pricingPath: path.join(dataDir, "pricing.json"),
   };
 }
 
@@ -520,7 +543,7 @@ function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
       : envString("LANGFUSE_PROJECT_ID")?.trim() || undefined,
     langfuseBaseUrl: overrides.langfuseBaseUrl ??
       (envString("LANGFUSE_BASE_URL")?.trim() || envString("LANGFUSE_HOST")?.trim() || "https://cloud.langfuse.com"),
-    langfuseCaptureContent: overrides.langfuseCaptureContent ?? envBool("LANGFUSE_CAPTURE_CONTENT", true),
+    langfuseCaptureContent: overrides.langfuseCaptureContent ?? envBool("LANGFUSE_CAPTURE_CONTENT", false),
     langfuseEnvironment: "langfuseEnvironment" in overrides ? overrides.langfuseEnvironment
       : envString("LANGFUSE_ENVIRONMENT")?.trim() || undefined,
     langfuseRelease: "langfuseRelease" in overrides ? overrides.langfuseRelease
@@ -528,6 +551,10 @@ function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
     langfuseIngestionVersion: "langfuseIngestionVersion" in overrides ? overrides.langfuseIngestionVersion
       : envString("LANGFUSE_INGESTION_VERSION") === undefined ? "4" : envString("LANGFUSE_INGESTION_VERSION")?.trim() || undefined,
     telemetryMaxContentChars: overrides.telemetryMaxContentChars ?? envInt("TELEMETRY_MAX_CONTENT_CHARS", 8_000),
+    telemetryCaptureUntrusted: overrides.telemetryCaptureUntrusted ?? envBool("TELEMETRY_CAPTURE_UNTRUSTED", false),
+    telemetryRedactPii: overrides.telemetryRedactPii ?? envBool("TELEMETRY_REDACT_PII", true),
+    telemetryRedactPatternsFile: "telemetryRedactPatternsFile" in overrides ? overrides.telemetryRedactPatternsFile
+      : envString("TELEMETRY_REDACT_PATTERNS_FILE")?.trim() || undefined,
     traceUrlTemplate: "traceUrlTemplate" in overrides ? overrides.traceUrlTemplate
       : envString("TRACE_URL_TEMPLATE")?.trim() || undefined,
   };
@@ -644,7 +671,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   const { dataDir, workspaceDir } = resolveDirs(overrides);
   const config: Config = {
     ...pathsConfig(overrides, dataDir, workspaceDir),
-    ...modelConfig(overrides),
+    ...modelConfig(overrides, dataDir),
     ...limitsConfig(overrides),
     ...httpConfig(overrides),
     ...workerConfig(overrides),

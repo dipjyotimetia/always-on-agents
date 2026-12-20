@@ -56,9 +56,16 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
 | `doctor [--probe]` | Check sandbox, workspace, connectors, Tailscale, telemetry and configuration. `--probe` also sends an empty OTLP request to each telemetry destination. |
+| `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.aoa`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
+| `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |
+| `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |
+| `db status` | Stored and supported schema version, applied migrations, pre-migration snapshots and `integrity_check`, without opening the database for writing. |
+| `outbox list` | The 50 most recent outbox rows with status, error and the `uncertain` mark. |
+| `outbox retry <id>` | Queue a `failed` outbox row again, for example an uncertain one after a restore once you have checked it did not arrive. |
 | `telemetry status` | OpenTelemetry and Langfuse settings: endpoints, header names, auth mode and capture flags, never keys. |
 | `telemetry test` | Send one test trace (an agent span with a generation and a tool call), flush it, and print what each destination answered. Exits 1 when a destination refused it or none is configured. |
-| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). |
+| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). Each model call is costed at the price of the model that answered it. |
+| `pricing` | The per-model prices in use and where each came from (`pricing.json`, the built-in table or the `COST_PER_MTOK_*` fallback), and the configured models' price sources. See [Model prices](configuration.md#model-prices). |
 | `stop` | Create the STOP file: pause processing and stop active calls. |
 | `resume` | Remove the STOP file. |
 | `metrics` | Backlog, STOP state and today's budget use. |

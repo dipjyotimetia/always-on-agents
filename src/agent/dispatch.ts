@@ -30,7 +30,7 @@ import { wrapUntrusted } from "./injection.js";
 import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
 import { TOOL_DEFS, argText, executeTool, type ToolContext } from "./tool-registry.js";
-import type { AgentMessage, TokenUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
+import type { AgentMessage, ModelUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
 import { errorMessage } from "../util/errors.js";
 import { executeMcpTool } from "../mcp/bridge.js";
 import { asRecord, numberField, stringField } from "../util/json.js";
@@ -49,7 +49,8 @@ export interface DispatchContext extends ToolContext {
   allowedTools: Set<string> | undefined;
   signal: AbortSignal;
   guard: <T>(work: () => T) => T;
-  onUsage?: (usage: TokenUsage) => void;
+  /** Each model call's tokens and cost, at the price of the model that answered (subagents included). */
+  onUsage?: (usage: ModelUsage) => void;
   /** True once the run's token budget is spent; subagents check it before every turn. */
   budgetExceeded?: () => boolean;
   taint: { value: boolean };
@@ -554,7 +555,8 @@ export async function runSubagent(
         brain, { messages, tools, signal: parent.signal },
         { config: parent.config, agent: def.name, purpose: "subagent", turn: turn + 1, depth: child.depth },
       ));
-      // Providers that omit usage still count against the run's budget.
+      // Providers that omit usage still count against the run's budget. The cost is this
+      // subagent's own model (def.model or a fallback), not the parent's.
       parent.onUsage?.(usage);
       if (output.type === "message") {
         parent.live?.text(output.content, child.depth, def.name);

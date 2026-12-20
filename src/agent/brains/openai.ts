@@ -53,9 +53,11 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
       }, input.signal ? { signal: input.signal } : undefined);
 
       const choice = response.choices[0]?.message;
+      const cached = response.usage?.prompt_tokens_details?.cached_tokens ?? 0;
       const usage = {
         inputTokens: response.usage?.prompt_tokens ?? 0,
         outputTokens: response.usage?.completion_tokens ?? 0,
+        ...(cached > 0 ? { cacheReadTokens: cached } : {}),
       };
       const toolCalls: ToolCall[] = (choice?.tool_calls ?? []).flatMap((call) => {
         if (call.type !== "function") return [];

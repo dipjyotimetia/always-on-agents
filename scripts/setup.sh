@@ -4,6 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/setup.sh | bash
 #   ./scripts/setup.sh [options]            # from a clone
 #   ./scripts/setup.sh update | uninstall
+#   ./scripts/setup.sh backup [--out FILE] [--passphrase-file FILE]
 #
 # It writes .env (mode 0600) with generated secrets and your model choice,
 # records the chosen compose files and profiles in it, pulls or builds the
@@ -48,6 +49,7 @@ usage() {
 Usage: setup.sh [install] [options]
        setup.sh update [--dir DIR]
        setup.sh uninstall [--dir DIR] [--purge] [--yes]
+       setup.sh backup [--dir DIR] [--out FILE] [--passphrase-file FILE]
 
 Installs always-on-agents with Docker Compose: writes .env with generated
 secrets, starts the stack and waits until the agent is ready.
@@ -72,6 +74,10 @@ Options:
   --yes, -y              Do not ask; use defaults (mock when no key is available).
   --show-secret          Print the generated operator secret and passwords at the end.
   --purge                With uninstall: also delete the data volumes.
+  --out FILE             With backup: where to save the archive on this host
+                         (default DIR/backups/always-on-agents-<time>.aoa, mode 0600).
+  --passphrase-file FILE With backup: encrypt with the passphrase in FILE (or set
+                         BACKUP_PASSPHRASE). Without one the vault key is left out.
   -h, --help             Show this help.
 
 Environment: AOA_REF (git ref for downloaded files, default main), AOA_REPO,
@@ -556,6 +562,10 @@ EOF
     env_default LANGFUSE_INIT_USER_EMAIL "${LANGFUSE_INIT_USER_EMAIL:-admin@always-on-agents.local}"
     # Letters, digits and a symbol, as Langfuse's password rules ask.
     env_default LANGFUSE_INIT_USER_PASSWORD "$(rand_hex 12)-Lf1"
+    # Self-hosted, so traces stay on this machine: capture prompts and tool output.
+    # Untrusted content stays withheld (TELEMETRY_CAPTURE_UNTRUSTED). An existing value,
+    # such as false, is kept.
+    env_default LANGFUSE_CAPTURE_CONTENT true
     case "$(env_get LANGFUSE_BASE_URL)" in
       "" | http://langfuse-web:3000) ;;
       *) warn "LANGFUSE_BASE_URL in .env is replaced by http://langfuse-web:3000 while compose.langfuse.yaml is in use." ;;
@@ -790,6 +800,7 @@ summary() {
   say "  docker compose logs -f agent                               # follow the logs"
   say "  docker compose stop                                        # stop (docker compose up -d starts it again)"
   say "  ./scripts/setup.sh update                                  # pull the new image and restart"
+  say "  ./scripts/setup.sh backup --passphrase-file FILE           # encrypted backup saved on this host"
   say "  ./scripts/setup.sh uninstall                               # remove the containers (asks before deleting data)"
   say ""
   say "Docs: https://github.com/$AOA_REPO/blob/main/docs/setup/quickstart.md"
@@ -834,6 +845,37 @@ cmd_update() {
   summary true
 }
 
+cmd_backup() {
+  local out tmp
+  [ -f "$ENV_FILE" ] || die "No .env in $AOA_DIR. Run the install first."
+  preflight_docker
+  refresh_compose_env
+  service_running agent || die "The agent container is not running. Start it with: cd $AOA_DIR && docker compose up -d"
+  out="${OPT_OUT:-$AOA_DIR/backups/always-on-agents-$(date -u +%Y%m%dT%H%M%SZ).aoa}"
+  [ ! -e "$out" ] || die "$out already exists"
+  if [ -n "$OPT_PASSPHRASE_FILE" ]; then
+    [ -r "$OPT_PASSPHRASE_FILE" ] || die "Cannot read $OPT_PASSPHRASE_FILE"
+    BACKUP_PASSPHRASE="$(cat "$OPT_PASSPHRASE_FILE")"
+  fi
+  # Passed to `docker compose exec` by name only, never on a command line.
+  export BACKUP_PASSPHRASE="${BACKUP_PASSPHRASE:-}"
+  [ -n "$BACKUP_PASSPHRASE" ] || warn "No passphrase: the archive is not encrypted and leaves out the vault key. Use --passphrase-file or BACKUP_PASSPHRASE."
+  mkdir -p "$(dirname "$out")"
+  tmp="$out.partial"
+  step "Writing $out"
+  if ! (umask 077 && dc exec -T -e BACKUP_PASSPHRASE agent bun dist/cli.js backup --out - >"$tmp" </dev/null); then
+    rm -f "$tmp"
+    die "The backup failed (see above)."
+  fi
+  chmod 600 "$tmp"
+  mv "$tmp" "$out"
+  step "Verifying the archive"
+  dc exec -T -e BACKUP_PASSPHRASE agent bun dist/cli.js backup verify - <"$out" >/dev/null ||
+    die "$out did not verify (see above)."
+  say ""
+  say "Saved $out (mode 0600). Copy it off this machine; see docs/backup-and-restore.md to restore."
+}
+
 cmd_uninstall() {
   local answer purge="$OPT_PURGE"
   [ -f "$ENV_FILE" ] || die "No .env in $AOA_DIR; nothing to uninstall."
@@ -862,6 +904,7 @@ main() {
   OPT_PROVIDER="" OPT_SANDBOX="" OPT_LANGFUSE="" OPT_OBSERVABILITY=""
   OPT_NO_BROWSER=false OPT_BUILD=false OPT_IMAGE="${AOA_IMAGE:-}" OPT_PORT="" OPT_DIR=""
   OPT_START=true OPT_SHOW_SECRET=false OPT_PURGE=false ASSUME_YES=false
+  OPT_OUT="" OPT_PASSPHRASE_FILE=""
   PROVIDER="" PROVIDER_EXPLICIT=false UI_PORT=8787 GRAFANA_UI_PORT=3000 LANGFUSE_UI_PORT=3100
   WITH_SANDBOX=false WITH_LANGFUSE=false WITH_OBSERVABILITY=false
 
@@ -873,7 +916,7 @@ main() {
       --*=*) val="${arg#*=}" arg="${arg%%=*}" ;;
     esac
     case "$arg" in
-      --provider | --image | --port | --dir)
+      --provider | --image | --port | --dir | --out | --passphrase-file)
         if [ -z "$val" ]; then
           [ $# -ge 2 ] || die "$arg needs a value"
           val="$2"
@@ -882,11 +925,13 @@ main() {
         ;;
     esac
     case "$arg" in
-      install | update | uninstall) COMMAND="$arg" ;;
+      install | update | uninstall | backup) COMMAND="$arg" ;;
       --provider) OPT_PROVIDER="$val" ;;
       --image) OPT_IMAGE="$val" ;;
       --port) OPT_PORT="$val" ;;
       --dir) OPT_DIR="$val" ;;
+      --out) OPT_OUT="$val" ;;
+      --passphrase-file) OPT_PASSPHRASE_FILE="$val" ;;
       --with-observability) OPT_OBSERVABILITY=on ;;
       --without-observability) OPT_OBSERVABILITY=off ;;
       --with-langfuse) OPT_LANGFUSE=on ;;
@@ -910,6 +955,7 @@ main() {
     install) cmd_install ;;
     update) cmd_update ;;
     uninstall) cmd_uninstall ;;
+    backup) cmd_backup ;;
   esac
 }
 

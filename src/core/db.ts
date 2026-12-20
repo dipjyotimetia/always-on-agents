@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
+import { migrateDatabase, type MigrateOptions } from "./migrations.js";
 
 const SCHEMA = `
 PRAGMA busy_timeout = 5000;
@@ -298,21 +299,8 @@ CREATE INDEX IF NOT EXISTS idx_offers_created ON offers (inbox_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_offers_topic ON offers (inbox_id, topic, status);
 `;
 
-/** Columns added after the first release. Each is applied once, if missing. */
-const MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
-  { table: "timers", column: "cron", ddl: "ALTER TABLE timers ADD COLUMN cron TEXT" },
-  { table: "routines", column: "agent", ddl: "ALTER TABLE routines ADD COLUMN agent TEXT" },
-  { table: "sessions", column: "sdk_session_id", ddl: "ALTER TABLE sessions ADD COLUMN sdk_session_id TEXT" },
-  { table: "run_log", column: "agent", ddl: "ALTER TABLE run_log ADD COLUMN agent TEXT" },
-  { table: "run_log", column: "cost_usd", ddl: "ALTER TABLE run_log ADD COLUMN cost_usd REAL" },
-  { table: "sessions", column: "tainted", ddl: "ALTER TABLE sessions ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0" },
-  { table: "sessions", column: "sdk_cost_total", ddl: "ALTER TABLE sessions ADD COLUMN sdk_cost_total REAL NOT NULL DEFAULT 0" },
-  { table: "routines", column: "skill", ddl: "ALTER TABLE routines ADD COLUMN skill TEXT" },
-  // Telemetry: the run's trace id, and the W3C traceparent of whatever queued an event or deferred call.
-  { table: "run_log", column: "trace_id", ddl: "ALTER TABLE run_log ADD COLUMN trace_id TEXT" },
-  { table: "events", column: "trace_parent", ddl: "ALTER TABLE events ADD COLUMN trace_parent TEXT" },
-  { table: "deferred_calls", column: "trace_parent", ddl: "ALTER TABLE deferred_calls ADD COLUMN trace_parent TEXT" },
-];
+// Columns added after the first release, and every later schema change, are
+// numbered migrations in ./migrations.ts. Bump SCHEMA_VERSION there.
 
 /** True once a session has read untrusted content; it stays set for the life of the session. */
 export function isSessionTainted(db: Db, inboxId: string, sessionKey: string): boolean {
@@ -338,21 +326,24 @@ CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(
 
 export type Db = Database;
 
-export function openDb(dbPath: string): Db {
+/**
+ * Open the database and bring it to SCHEMA_VERSION. Throws SchemaTooNewError,
+ * without changing the file, when it was written by a newer build. Before
+ * migrating an existing database it writes a snapshot to DATA_DIR/backups.
+ */
+export function openDb(dbPath: string, opts: MigrateOptions = {}): Db {
   const db = new Database(dbPath, { strict: true });
-  db.exec(SCHEMA);
-  for (const migration of MIGRATIONS) {
-    const columns = db.query<{ name: string }, []>(`PRAGMA table_info(${migration.table})`).all();
-    if (!columns.some((column) => column.name === migration.column)) db.exec(migration.ddl);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    migrateDatabase(db, dbPath, SCHEMA, opts);
+    db.exec(SEARCH_SCHEMA);
+    db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")
+      .run(randomUUID());
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
   }
-  db.exec(SEARCH_SCHEMA);
-  db.prepare(
-    `INSERT INTO schema_meta (key, value) VALUES ('version', '7')
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-  ).run();
-  db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")
-    .run(randomUUID());
-  return db;
 }
 
 export function nowIso(): string {

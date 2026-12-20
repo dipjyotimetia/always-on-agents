@@ -107,15 +107,13 @@ export function holdMicros(config: Pick<Config, "maxBudgetUsdPerRun">): number {
   return micros;
 }
 
-/** Estimated model cost in micro-USD. Zero tokens cost nothing. */
-export function usageMicros(
-  usage: { inputTokens: number; outputTokens: number },
-  config: Pick<Config, "costPerMTokIn" | "costPerMTokOut">,
-): number {
-  const tokens = usage.inputTokens + usage.outputTokens;
-  if (!Number.isFinite(tokens) || tokens <= 0) return 0;
-  const usd = (usage.inputTokens * config.costPerMTokIn + usage.outputTokens * config.costPerMTokOut) / MICRO_USD;
-  return Math.max(1, Math.round(usd * MICRO_USD));
+/**
+ * A run's model cost in micro-USD, from the USD summed per model call at each
+ * answering model's price (src/ops/pricing.ts). Any non-zero cost is at least one micro-USD.
+ */
+export function costMicros(costUsd: number): number {
+  if (!Number.isFinite(costUsd) || costUsd <= 0) return 0;
+  return Math.max(1, Math.round(costUsd * MICRO_USD));
 }
 
 export function walletIsOpen(db: Db, account: string): boolean {

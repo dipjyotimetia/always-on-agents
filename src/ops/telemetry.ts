@@ -14,7 +14,9 @@ import {
 import type { Config, TelemetryConfig } from "../core/config.js";
 import type { AgentMessage, ToolCall } from "../agent/types.js";
 import { errorMessage } from "../util/errors.js";
+import { isRecord } from "../util/json.js";
 import { log } from "./log.js";
+import { createMasker, loadRedactPatterns, type Masker } from "./redact.js";
 import {
   OtlpHttpTransport, OtlpJsonMetricExporter, OtlpJsonSpanExporter, probeOtlp,
   type ExportStatus, type OtlpDestination,
@@ -45,12 +47,24 @@ export interface SpanHandle {
   rename(name: string): void;
   /**
    * Captured content (prompts, completions, tool arguments and results). Dropped
-   * unless a destination captures content; redacted and cut to
-   * TELEMETRY_MAX_CONTENT_CHARS; stripped again for destinations that do not.
+   * unless a destination captures content. Content of an untrusted session, or
+   * marked untrusted, is replaced by a placeholder unless TELEMETRY_CAPTURE_UNTRUSTED
+   * is on. Otherwise secrets are redacted, personal data masked and the text cut
+   * to TELEMETRY_MAX_CONTENT_CHARS; stripped again for destinations that do not capture.
    */
-  content(key: string, value: unknown): void;
+  content(key: string, value: unknown, opts?: { untrusted?: boolean }): void;
+  /**
+   * Short runtime text that every destination receives, such as a silence reason.
+   * Redacted, masked, cut to 300 characters, and withheld in an untrusted session.
+   */
+  note(key: string, text: string | undefined): void;
+  /**
+   * Tie the trust of this span and every span below it to a run's taint flag. Content
+   * recorded while the flag is set counts as untrusted.
+   */
+  trackTaint(taint: { value: boolean }): void;
   event(name: string, attrs?: Attrs): void;
-  /** Mark the span failed. The message is redacted. */
+  /** Mark the span failed. The message is redacted and masked, and withheld like a note in an untrusted session. */
   fail(error: unknown, type?: string): void;
 }
 
@@ -73,6 +87,8 @@ const NOOP_SPAN: SpanHandle = {
   set() {},
   rename() {},
   content() {},
+  note() {},
+  trackTaint() {},
   event() {},
   fail() {},
 };
@@ -85,6 +101,84 @@ const CONTENT_KEYS = new Set([
 ]);
 
 const INHERIT_KEY = createContextKey("aoa.telemetry.inherit");
+const TRUST_KEY = createContextKey("aoa.telemetry.trust");
+
+/** The wrapper src/agent/injection.ts puts around untrusted data (web pages, MCP output, event payloads). */
+export const UNTRUSTED_MARKER = "<<<UNTRUSTED_EVENT_DATA>>>";
+
+/**
+ * One per span, linked to the parent span's node. A run binds its taint flag to
+ * its root span's node (trackTaint), so every span below it, including subagents,
+ * tools and sandbox commands, sees the flag as it is when content is recorded.
+ */
+type TrustNode = { taint?: { value: boolean }; parent: TrustNode | undefined };
+const trustNodes = new WeakSet<object>();
+
+function isTrustNode(value: unknown): value is TrustNode {
+  return typeof value === "object" && value !== null && trustNodes.has(value);
+}
+
+function newTrustNode(parent: TrustNode | undefined): TrustNode {
+  const node: TrustNode = { parent };
+  trustNodes.add(node);
+  return node;
+}
+
+function tainted(node: TrustNode | undefined): boolean {
+  for (let current = node; current; current = current.parent) {
+    if (current.taint?.value) return true;
+  }
+  return false;
+}
+
+/** Attributes that name a session, a source or a tool: masked so they stay stable for grouping. */
+const IDENTIFIER_KEYS = new Set([
+  "gen_ai.conversation.id", "langfuse.session.id", "langfuse.user.id", "langfuse.trace.name", "langfuse.trace.tags",
+  "aoa.event.sources", "aoa.session_key", "gen_ai.tool.name",
+]);
+
+/**
+ * The runtime's own fixed error phrases, which are shown even from an untrusted run.
+ * Any other text there (a thrown message, a silence reason) may echo untrusted input.
+ */
+const RUNTIME_PHRASE = /^(?:the tool returned an error|subagent ended with an error|verify command failed|command timed out|exit [\w-]{1,16}|HTTP \d{3}|run failed|token budget exceeded|runtime stopped|no message produced|empty assistant message|delivery failed)$/;
+const SAFE_LABEL = /^[A-Za-z0-9_.:-]{1,80}$/;
+
+/** Keys of the runtime's own message structure that stay when content is withheld. */
+const STRUCTURAL_KEYS = new Set(["role", "type", "id", "name", "finish_reason"]);
+
+function placeholder(chars: number): string {
+  return `[withheld: untrusted content, ${chars} chars]`;
+}
+
+function jsonLength(value: unknown): number {
+  try {
+    return typeof value === "string" ? value.length : JSON.stringify(value)?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Keep the structure of withheld content (roles, part types, tool names and ids,
+ * list lengths) and replace every piece of text, and every tool argument object,
+ * with a placeholder that only says how long it was.
+ */
+function withhold(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return placeholder(value.length);
+  if (Array.isArray(value)) return depth > 6 ? placeholder(jsonLength(value)) : value.map((item) => withhold(item, depth + 1));
+  if (isRecord(value)) {
+    // A bare object (tool arguments, an MCP result) carries text in its keys too.
+    if (depth === 0 || depth > 6) return placeholder(jsonLength(value));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+      if (STRUCTURAL_KEYS.has(key) && typeof item === "string" && SAFE_LABEL.test(item)) return [key, item];
+      if (key === "arguments") return [key, placeholder(jsonLength(item))];
+      return [key, withhold(item, depth + 1)];
+    }));
+  }
+  return value;
+}
+
 const propagator = new W3CTraceContextPropagator();
 let contextManagerReady = false;
 
@@ -109,7 +203,10 @@ type State = {
   traceTransports: OtlpHttpTransport[];
   metricTransport: OtlpHttpTransport | undefined;
   captureContent: boolean;
+  /** TELEMETRY_CAPTURE_UNTRUSTED: export untrusted content as well. */
+  captureUntrusted: boolean;
   redact: (text: string) => string;
+  masker: Masker;
   base: Attributes;
 };
 
@@ -260,6 +357,8 @@ function startState(
     })],
   }) : undefined;
   const secrets = runtimeSecretValues(config).sort((a, b) => b.length - a.length);
+  const patterns = loadRedactPatterns(config.telemetryRedactPatternsFile);
+  for (const problem of patterns.errors) log.warn("telemetry.redact_pattern_invalid", { error: problem.slice(0, 300) });
   const redact = (text: string): string => {
     let out = redactSecrets ? redactSecrets(text) : text;
     for (const secret of secrets) if (out.includes(secret)) out = out.split(secret).join("[redacted]");
@@ -274,7 +373,9 @@ function startState(
     traceTransports,
     metricTransport,
     captureContent,
+    captureUntrusted: config.telemetryCaptureUntrusted,
     redact,
+    masker: createMasker({ pii: config.telemetryRedactPii, extra: patterns.rules, hashKey: `aoa-telemetry:${config.approvalSecret}` }),
     base: {
       ...(config.langfuseEnvironment ? { "langfuse.environment": config.langfuseEnvironment } : {}),
       ...(config.langfuseRelease ? { "langfuse.release": config.langfuseRelease } : {}),
@@ -283,6 +384,25 @@ function startState(
 }
 
 const SERVICE_VERSION = "0.1.0";
+
+/**
+ * Which destinations get prompts and tool output, and under which rules: one line
+ * when the service starts (not from one-shot CLI commands, whose stdout is JSON).
+ */
+export function logContentRules(config: TelemetryConfig): void {
+  const targets = traceDestinations(config);
+  if (targets.length === 0) return;
+  const destinations = Object.fromEntries(targets.map((target) => {
+    const capture = target.name === "langfuse" ? config.langfuseCaptureContent : config.otelCaptureContent;
+    return [target.name, capture ? config.telemetryCaptureUntrusted ? "all content" : "trusted content only" : "no content"];
+  }));
+  log.info("telemetry.content", {
+    destinations,
+    masking: config.telemetryRedactPii ? "secrets and personal data" : "secrets only",
+    customPatterns: Boolean(config.telemetryRedactPatternsFile),
+    maxChars: config.telemetryMaxContentChars,
+  });
+}
 
 async function stopState(target: State, timeoutMs: number): Promise<void> {
   const work = Promise.allSettled([target.provider?.shutdown(), target.meterProvider?.shutdown()]);
@@ -300,74 +420,140 @@ export function telemetryEnabled(): boolean {
 
 /* ---------- spans ---------- */
 
-function cleanAttrs(attrs: Attrs | undefined): Attributes {
+function cleanAttrs(attrs: Attrs | undefined, current?: State): Attributes {
   const out: Attributes = {};
   if (!attrs) return out;
   for (const [key, value] of Object.entries(attrs)) {
     if (value === undefined || value === null) continue;
     if (typeof value === "number" && !Number.isFinite(value)) continue;
+    if (current && IDENTIFIER_KEYS.has(key)) {
+      out[key] = typeof value === "string" ? identifier(current, value)
+        : Array.isArray(value) ? value.map((item) => identifier(current, item)) : value;
+      continue;
+    }
     out[key] = value;
   }
   return out;
+}
+
+function identifier(current: State, value: string): string {
+  return current.masker.identifier(current.redact(value)).slice(0, 200);
+}
+
+/** A span name with masked identifiers and only plain characters. */
+function spanName(current: State, name: string): string {
+  return identifier(current, name).replace(/[^\w .:/[\]+-]/g, "_").slice(0, 120);
 }
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…[truncated ${text.length - max} chars]` : text;
 }
 
-/** Redact and cut every string in a JSON-like value. */
-function scrubValue(value: unknown, current: State, depth = 0): unknown {
+/** Redact secrets, mask personal data, then cut. Only the kept window is scanned. */
+function scrubText(current: State, text: string, max: number): string {
+  const redacted = current.redact(text);
+  const window = redacted.length > max + 512 ? redacted.slice(0, max + 512) : redacted;
+  const masked = current.masker.text(window);
+  if (redacted.length <= max) return masked.length > max ? clip(masked, max) : masked;
+  return `${masked.slice(0, max)}…[truncated ${redacted.length - max} chars]`;
+}
+
+/**
+ * Scrub every string (and object key) in a JSON-like value. A tool response that
+ * carries the untrusted-data wrapper is withheld on its own, even in a trusted session.
+ */
+function scrubValue(value: unknown, current: State, onWithheld: () => void, depth = 0): unknown {
   const max = current.settings.telemetryMaxContentChars;
-  if (typeof value === "string") return clip(current.redact(value), max);
+  if (typeof value === "string") return scrubText(current, value, max);
   if (depth > 6) return "[nested]";
-  if (Array.isArray(value)) return value.map((item) => scrubValue(item, current, depth + 1));
-  if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubValue(item, current, depth + 1)]));
+  if (Array.isArray(value)) return value.map((item) => scrubValue(item, current, onWithheld, depth + 1));
+  if (isRecord(value)) {
+    const { type, response } = value;
+    if (!current.captureUntrusted && type === "tool_call_response" && typeof response === "string" &&
+        response.includes(UNTRUSTED_MARKER)) {
+      onWithheld();
+      return withhold(value, 1);
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      current.masker.text(current.redact(key)).slice(0, 200), scrubValue(item, current, onWithheld, depth + 1),
+    ]));
   }
   return value;
 }
 
-function makeHandle(span: Span, current: State): SpanHandle {
+/** Tool results that carry the untrusted-data wrapper are untrusted on their own. */
+const RESULT_KEYS = new Set(["gen_ai.tool.call.result", "langfuse.observation.output"]);
+
+function makeHandle(span: Span, current: State, trust: TrustNode): SpanHandle {
   const traceId = span.spanContext().traceId;
+  const withheld = (reason: "untrusted_session" | "untrusted_source") => {
+    span.setAttribute("aoa.content.withheld", reason);
+  };
+  /** Text every destination sees: redacted, masked, cut, and withheld in an untrusted context. */
+  const shortText = (raw: string, max: number): string => {
+    const text = scrubText(current, raw, max);
+    if (current.captureUntrusted || !tainted(trust) || RUNTIME_PHRASE.test(text)) return text;
+    withheld("untrusted_session");
+    return placeholder(raw.length);
+  };
   return {
     recording: span.isRecording(),
     traceId,
     set(attrs) {
       try {
-        span.setAttributes(cleanAttrs(attrs));
+        span.setAttributes(cleanAttrs(attrs, current));
       } catch {
         // never let telemetry break a run
       }
     },
     rename(name) {
       try {
-        span.updateName(name);
+        span.updateName(spanName(current, name));
       } catch {
         // ignored
       }
     },
-    content(key, value) {
+    content(key, value, opts) {
       if (!current.captureContent || !span.isRecording() || value === undefined) return;
       try {
         CONTENT_KEYS.add(key);
-        const text = typeof value === "string"
-          ? clip(current.redact(value), current.settings.telemetryMaxContentChars)
-          : JSON.stringify(scrubValue(value, current));
-        span.setAttribute(key, text);
+        let out: unknown;
+        if (!current.captureUntrusted && tainted(trust)) {
+          withheld("untrusted_session");
+          out = withhold(value);
+        } else if (!current.captureUntrusted && (opts?.untrusted === true ||
+            (RESULT_KEYS.has(key) && typeof value === "string" && value.includes(UNTRUSTED_MARKER)))) {
+          withheld("untrusted_source");
+          out = withhold(value);
+        } else {
+          out = scrubValue(value, current, () => withheld("untrusted_source"));
+        }
+        span.setAttribute(key, typeof out === "string" ? out : JSON.stringify(out));
       } catch {
         // ignored
       }
     },
+    note(key, text) {
+      if (text === undefined || !span.isRecording()) return;
+      try {
+        span.setAttribute(key, shortText(text, 300));
+      } catch {
+        // ignored
+      }
+    },
+    trackTaint(taint) {
+      trust.taint = taint;
+    },
     event(name, attrs) {
       try {
-        span.addEvent(name, cleanAttrs(attrs));
+        span.addEvent(spanName(current, name), cleanAttrs(attrs, current));
       } catch {
         // ignored
       }
     },
     fail(error, type) {
       try {
-        const message = clip(current.redact(typeof error === "string" ? error : errorMessage(error)), 1_000);
+        const message = shortText(typeof error === "string" ? error : errorMessage(error), 1_000);
         span.setStatus({ code: SpanStatusCode.ERROR, message });
         span.setAttribute("error.type", type ?? (error instanceof Error ? error.name : "error"));
         span.setAttribute("langfuse.observation.level", "ERROR");
@@ -388,20 +574,25 @@ function linkFrom(traceparent: string | null | undefined): Link | undefined {
 
 function startSpan(
   current: State, tracer: Tracer, name: string, opts: SpanOptions, extra: { startTime?: number; parentCtx?: Context } = {},
-): { span: Span; ctx: Context } {
+): { span: Span; ctx: Context; trust: TrustNode } {
   let parentCtx = extra.parentCtx ?? (opts.root ? ROOT_CONTEXT : context.active());
   if (opts.parent) parentCtx = propagator.extract(ROOT_CONTEXT, { traceparent: opts.parent }, defaultTextMapGetter);
-  const inheritedValue: unknown = opts.root || opts.parent ? undefined : parentCtx.getValue(INHERIT_KEY);
-  const inherited: Attributes = { ...current.base, ...(isAttributes(inheritedValue) ? inheritedValue : {}), ...cleanAttrs(opts.inherit) };
+  const detached = opts.root === true || opts.parent !== undefined;
+  const inheritedValue: unknown = detached ? undefined : parentCtx.getValue(INHERIT_KEY);
+  const parentTrust: unknown = detached ? undefined : parentCtx.getValue(TRUST_KEY);
+  const trust = newTrustNode(isTrustNode(parentTrust) ? parentTrust : undefined);
+  const inherited: Attributes = {
+    ...current.base, ...(isAttributes(inheritedValue) ? inheritedValue : {}), ...cleanAttrs(opts.inherit, current),
+  };
   const links = (opts.links ?? []).map(linkFrom).filter((link): link is Link => link !== undefined);
-  const span = tracer.startSpan(name, {
+  const span = tracer.startSpan(spanName(current, name), {
     kind: opts.kind === "server" ? SpanKind.SERVER : opts.kind === "client" ? SpanKind.CLIENT : SpanKind.INTERNAL,
-    attributes: { ...inherited, ...cleanAttrs(opts.attributes) },
+    attributes: { ...inherited, ...cleanAttrs(opts.attributes, current) },
     ...(links.length ? { links } : {}),
     ...(extra.startTime !== undefined ? { startTime: extra.startTime } : {}),
   }, parentCtx);
-  const ctx = trace.setSpan(parentCtx, span).setValue(INHERIT_KEY, inherited);
-  return { span, ctx };
+  const ctx = trace.setSpan(parentCtx, span).setValue(INHERIT_KEY, inherited).setValue(TRUST_KEY, trust);
+  return { span, ctx, trust };
 }
 
 function isAttributes(value: unknown): value is Attributes {
@@ -413,13 +604,13 @@ export async function span<T>(name: string, opts: SpanOptions, fn: (span: SpanHa
   const current = state;
   const tracer = current?.tracer;
   if (!current || !tracer) return fn(NOOP_SPAN);
-  let started: { span: Span; ctx: Context };
+  let started: { span: Span; ctx: Context; trust: TrustNode };
   try {
     started = startSpan(current, tracer, name, opts);
   } catch {
     return fn(NOOP_SPAN);
   }
-  const handle = makeHandle(started.span, current);
+  const handle = makeHandle(started.span, current, started.trust);
   try {
     return await context.with(started.ctx, () => fn(handle));
   } catch (error) {
@@ -450,7 +641,7 @@ export function openSpan(name: string, opts: SpanOptions & { startTime?: number;
       ...(parentCtx ? { parentCtx } : {}),
     });
     const handle: OpenSpan = {
-      ...makeHandle(started.span, current),
+      ...makeHandle(started.span, current, started.trust),
       end(endTime) {
         try {
           started.span.end(endTime);
@@ -471,13 +662,13 @@ export function spanSync<T>(name: string, opts: SpanOptions, fn: (span: SpanHand
   const current = state;
   const tracer = current?.tracer;
   if (!current || !tracer) return fn(NOOP_SPAN);
-  let started: { span: Span; ctx: Context };
+  let started: { span: Span; ctx: Context; trust: TrustNode };
   try {
     started = startSpan(current, tracer, name, opts);
   } catch {
     return fn(NOOP_SPAN);
   }
-  const handle = makeHandle(started.span, current);
+  const handle = makeHandle(started.span, current, started.trust);
   try {
     return context.with(started.ctx, () => fn(handle));
   } catch (error) {
@@ -500,7 +691,7 @@ function endQuietly(target: Span): void {
 export function spanEvent(name: string, attrs?: Attrs): void {
   if (!state?.tracer) return;
   try {
-    trace.getSpan(context.active())?.addEvent(name, cleanAttrs(attrs));
+    trace.getSpan(context.active())?.addEvent(name, cleanAttrs(attrs, state));
   } catch {
     // ignored
   }
@@ -510,7 +701,7 @@ export function spanEvent(name: string, attrs?: Attrs): void {
 export function setActiveAttributes(attrs: Attrs): void {
   if (!state?.tracer) return;
   try {
-    trace.getSpan(context.active())?.setAttributes(cleanAttrs(attrs));
+    trace.getSpan(context.active())?.setAttributes(cleanAttrs(attrs, state));
   } catch {
     // ignored
   }
@@ -696,7 +887,8 @@ export function recordToolMetric(attrs: { tool: string; outcome: string }, durat
   if (!instruments) return;
   try {
     // MCP tool names embed a server name; keep them, they are operator-configured and few.
-    const labels = { tool: attrs.tool.slice(0, 80), outcome: attrs.outcome };
+    // A name the model made up (it is model output) collapses to one label.
+    const labels = { tool: SAFE_LABEL.test(attrs.tool) ? attrs.tool : "unknown", outcome: attrs.outcome };
     instruments.toolCalls.add(1, labels);
     instruments.toolDuration.record(durationMs / 1000, labels);
   } catch {
@@ -795,6 +987,10 @@ export type TelemetryStatus = {
   otlp: { traces: string | null; metrics: string | null; headers: string[]; captureContent: boolean };
   langfuse: { host: string | null; auth: "bearer" | "basic" | null; captureContent: boolean; environment: string | null };
   maxContentChars: number;
+  /** Untrusted sessions and tool results are exported as placeholders unless this is on. */
+  captureUntrusted: boolean;
+  redactPii: boolean;
+  redactPatterns: { file: string | null; count: number; errors: string[] };
   sampler: string;
 };
 
@@ -811,6 +1007,7 @@ function hostOf(url: string | undefined): string | null {
 /** What is configured, for doctor. Never includes keys or header values. */
 export function telemetryStatus(config: TelemetryConfig): TelemetryStatus {
   const langfuse = langfuseDestination(config);
+  const patterns = loadRedactPatterns(config.telemetryRedactPatternsFile);
   return {
     enabled: traceDestinations(config).length > 0 || metricDestination(config) !== undefined,
     sdkDisabled: config.otelSdkDisabled,
@@ -828,6 +1025,13 @@ export function telemetryStatus(config: TelemetryConfig): TelemetryStatus {
       environment: config.langfuseEnvironment ?? null,
     },
     maxContentChars: config.telemetryMaxContentChars,
+    captureUntrusted: config.telemetryCaptureUntrusted,
+    redactPii: config.telemetryRedactPii,
+    redactPatterns: {
+      file: config.telemetryRedactPatternsFile ?? null,
+      count: patterns.rules.length,
+      errors: patterns.errors,
+    },
     sampler: config.otelTracesSampler,
   };
 }

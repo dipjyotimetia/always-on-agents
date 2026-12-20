@@ -37,7 +37,7 @@ import {
   placeHold,
   releaseExpiredHolds,
   settleHold,
-  usageMicros,
+  costMicros,
   walletCanCoverRun,
   walletIsOpen,
 } from "../wallet/ledger.js";
@@ -209,6 +209,8 @@ async function processOnce(
           let chargeRun = false;
           let tokensIn = 0;
           let tokensOut = 0;
+          // Summed per model call at the price of the model that answered (or the SDK's own total).
+          let costUsd = 0;
           let runError: string | undefined;
           let agentName = "main";
           try {
@@ -257,6 +259,7 @@ async function processOnce(
               onUsage: (usage) => fenced(() => {
                 tokensIn += usage.inputTokens;
                 tokensOut += usage.outputTokens;
+                costUsd += usage.costUsd;
                 addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens);
               }),
             });
@@ -276,9 +279,7 @@ async function processOnce(
           } finally {
             const settledId = holdId;
             if (settledId !== undefined) {
-              const amount = chargeRun
-                ? Math.min(holdAmount, usageMicros({ inputTokens: tokensIn, outputTokens: tokensOut }, config))
-                : 0;
+              const amount = chargeRun ? Math.min(holdAmount, costMicros(costUsd)) : 0;
               try {
                 fenced(() => settleHold(db, settledId, amount));
                 runSpan.event("aoa.wallet.settle", { "aoa.wallet.hold_id": settledId, "aoa.wallet.amount_usd": amount / 1_000_000 });
@@ -288,16 +289,17 @@ async function processOnce(
             }
           }
           const outcome = committed?.type ?? (runSignal.aborted ? "aborted" : failed ? "error" : "unknown");
-          const cost = usageMicros({ inputTokens: tokensIn, outputTokens: tokensOut }, config) / 1_000_000;
+          const cost = costMicros(costUsd) / 1_000_000;
           runSpan.set({
             "aoa.outcome": outcome,
             "aoa.tokens.total": tokensIn + tokensOut,
             "gen_ai.usage.input_tokens": tokensIn,
             "gen_ai.usage.output_tokens": tokensOut,
             "aoa.cost.estimated_usd": cost,
-            "aoa.silence_reason": committed ? stringField(committed, "reason")?.slice(0, 300) : undefined,
             "aoa.deferred_id": committed ? stringField(committed, "deferredId") : undefined,
           });
+          // Written by the model (record_silence), so it goes through the content rules.
+          runSpan.note("aoa.silence_reason", committed ? stringField(committed, "reason") : undefined);
           if (outcome === "error") {
             runSpan.fail(runError ?? (committed ? stringField(committed, "error") : undefined) ?? "run failed", "run_error");
           }

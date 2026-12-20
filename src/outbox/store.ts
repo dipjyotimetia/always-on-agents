@@ -107,3 +107,36 @@ export function finishOutboxAttempt(
     row.id, row.attempts, row.updated_at);
   return updated.changes === 1;
 }
+
+/**
+ * Rows left `sending` when a backup was taken may or may not have been
+ * delivered. After a restore they become `failed` with `meta.uncertain`, so the
+ * dispatcher never re-sends them on its own; `always-on outbox retry <id>`
+ * queues one again once the operator has checked the receiver.
+ */
+export function markSendingUncertain(db: Db, reason: string): number {
+  return withTransaction(db, () => {
+    const rows = db.query<Pick<OutboxMessage, "id" | "meta">, []>(
+      "SELECT id, meta FROM outbox WHERE status = 'sending'",
+    ).all();
+    const now = nowIso();
+    const update = db.prepare("UPDATE outbox SET status = 'failed', updated_at = ?, meta = ? WHERE id = ? AND status = 'sending'");
+    for (const row of rows) {
+      const meta = recordOrEmpty(tryParseJson(row.meta));
+      update.run(now, JSON.stringify({ ...meta, uncertain: true, error: reason, uncertainAt: now }), row.id);
+    }
+    return rows.length;
+  });
+}
+
+/** Queue a failed message again (operator action). Returns false when the row is not `failed`. */
+export function retryOutbox(db: Db, id: number): boolean {
+  return withTransaction(db, () => {
+    const row = db.query<Pick<OutboxMessage, "meta">, [number]>("SELECT meta FROM outbox WHERE id = ? AND status = 'failed'").get(id);
+    if (!row) return false;
+    const { uncertain: _uncertain, uncertainAt: _at, error: _error, ...meta } = recordOrEmpty(tryParseJson(row.meta));
+    db.prepare("UPDATE outbox SET status = 'pending', attempts = 0, updated_at = ?, meta = ? WHERE id = ? AND status = 'failed'")
+      .run(nowIso(), JSON.stringify({ ...meta, retriedAt: nowIso() }), id);
+    return true;
+  });
+}

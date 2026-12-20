@@ -1,8 +1,9 @@
 import type { Config } from "../core/config.js";
+import { callCost, roundUsd } from "../ops/pricing.js";
 import {
   genAiMessages, genAiOutput, genAiProvider, recordModelMetric, recordToolMetric, span, type SpanHandle,
 } from "../ops/telemetry.js";
-import type { Brain, BrainInput, BrainOutput, TokenUsage, ToolCall, ToolResult } from "./types.js";
+import type { Brain, BrainInput, BrainOutput, ModelUsage, TokenUsage, ToolCall, ToolResult } from "./types.js";
 
 /** Usage a provider reported, or the runtime's estimate when it reported none. */
 export function usageOrEstimate(output: BrainOutput, messages: BrainInput["messages"]): { usage: TokenUsage; estimated: boolean } {
@@ -11,7 +12,7 @@ export function usageOrEstimate(output: BrainOutput, messages: BrainInput["messa
 }
 
 export type ModelCallMeta = {
-  config: Pick<Config, "costPerMTokIn" | "costPerMTokOut">;
+  config: Pick<Config, "costPerMTokIn" | "costPerMTokOut" | "pricingPath">;
   /** gen_ai.agent.name of the loop making the call. */
   agent: string;
   /** main turn, subagent turn or the compaction summary. */
@@ -24,11 +25,12 @@ export type ModelCallMeta = {
  * One model call as a `chat {model}` span (GenAI semantic conventions, plus the
  * attributes Langfuse reads to render a generation). The provider and model on
  * the span are the ones that answered, which differ from the requested ones
- * after a BRAIN_FALLBACK; each failed provider is a span event.
+ * after a BRAIN_FALLBACK; each failed provider is a span event. The call is
+ * costed at the answering model's price; callers sum `usage.costUsd` per run.
  */
 export async function tracedComplete(
   brain: Brain, input: BrainInput, meta: ModelCallMeta,
-): Promise<{ output: BrainOutput; usage: TokenUsage; estimated: boolean }> {
+): Promise<{ output: BrainOutput; usage: ModelUsage; estimated: boolean }> {
   const requestModel = brain.label?.model ?? "unknown";
   const requestProvider = genAiProvider(brain.label?.provider);
   const started = Date.now();
@@ -65,7 +67,8 @@ export async function tracedComplete(
     const { usage, estimated } = usageOrEstimate(output, input.messages);
     const provider = output.provider ? genAiProvider(output.provider) : requestProvider;
     const model = output.model ?? requestModel;
-    const cost = (usage.inputTokens * meta.config.costPerMTokIn + usage.outputTokens * meta.config.costPerMTokOut) / 1_000_000;
+    const servedProvider = output.provider ?? brain.label?.provider;
+    const { usd, price } = callCost(meta.config, servedProvider, model, usage);
     current.set({
       "gen_ai.provider.name": provider,
       "gen_ai.response.model": model,
@@ -76,11 +79,19 @@ export async function tracedComplete(
       "aoa.fallback": provider !== requestProvider || model !== requestModel,
       "aoa.tool_calls": output.type === "tool_calls" ? output.toolCalls.length : 0,
       "langfuse.observation.model.name": model,
-      "langfuse.observation.cost_details": JSON.stringify({ total: Math.round(cost * 1_000_000) / 1_000_000 }),
+      "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
+      "aoa.cost.usd": roundUsd(usd),
+      "aoa.price.source": price.source,
+      ...(usage.cacheReadTokens ? { "gen_ai.usage.cache_read.input_tokens": usage.cacheReadTokens } : {}),
+      ...(usage.cacheWriteTokens ? { "gen_ai.usage.cache_creation.input_tokens": usage.cacheWriteTokens } : {}),
     });
     current.content("gen_ai.output.messages", genAiOutput(output.content, output.type === "tool_calls" ? output.toolCalls : undefined));
     recordModelMetric({ operation: "chat", provider, model }, Date.now() - started, usage);
-    return { output, usage, estimated };
+    return {
+      output,
+      usage: { ...usage, costUsd: usd, model, ...(servedProvider ? { provider: servedProvider } : {}), ...(estimated ? { estimated } : {}) },
+      estimated,
+    };
   });
 }
 

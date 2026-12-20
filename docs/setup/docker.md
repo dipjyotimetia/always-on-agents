@@ -158,10 +158,34 @@ docker compose -f compose.yaml -f compose.langfuse.yaml up -d    # or: setup.sh 
 - Every secret is a required variable: Compose refuses to start until `.env` has `LANGFUSE_POSTGRES_PASSWORD`, `LANGFUSE_CLICKHOUSE_PASSWORD`, `LANGFUSE_REDIS_PASSWORD`, `LANGFUSE_MINIO_PASSWORD`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY` (64 hex characters), `LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_PUBLIC_KEY` (`pk-lf-...`), `LANGFUSE_SECRET_KEY` (`sk-lf-...`), `LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD`. `setup.sh --with-langfuse` generates all of them.
 - On first start Langfuse creates the organization and project `always-on-agents`, the API keys above, and the login (`LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`). These only apply to an empty database.
 - The overlay points the agent at `http://langfuse-web:3000` with the same keys and sets `TRACE_URL_TEMPLATE` to `http://localhost:3100/project/always-on-agents/traces/{traceId}`, so the control UI links each run to Langfuse.
+- `setup.sh --with-langfuse` writes `LANGFUSE_CAPTURE_CONTENT=true` to `.env` when it is not set, so prompts and tool output show in this local Langfuse (the runtime default is off). Content of untrusted runs (webhook and email events, web pages, MCP output) is still withheld unless `TELEMETRY_CAPTURE_UNTRUSTED=true`, and personal data is masked. Set `LANGFUSE_CAPTURE_CONTENT=false` to keep content out; setup leaves an existing value alone. See [Content and privacy](../observability.md#content-and-privacy).
 - MinIO is not published, so media uploads from outside the Compose network do not work. The agent sends spans only, so nothing here needs them.
 - Langfuse's own usage telemetry is off (`LANGFUSE_TELEMETRY_ENABLED=true` turns it on). Data lives in the `langfuse-*` volumes.
 
-Langfuse and the observability profile can run together: traces go to both, metrics only to otel-lgtm. To use Langfuse Cloud instead, skip the overlay and set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` in `.env`. See [Observability](../observability.md).
+Langfuse and the observability profile can run together: traces go to both, metrics only to otel-lgtm. To use Langfuse Cloud instead, skip the overlay and set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` in `.env`; content then stays off unless you set `LANGFUSE_CAPTURE_CONTENT=true`. See [Observability](../observability.md#content-and-privacy).
+
+## Back up
+
+The root filesystem is read-only and the data is in the `agent-data` volume, so stream a backup to the host while the agent runs:
+
+```bash
+./scripts/setup.sh backup --passphrase-file ~/.aoa-backup-pass   # saves backups/always-on-agents-<time>.aoa (0600) and verifies it
+# or
+umask 077
+BACKUP_PASSPHRASE="$(cat ~/.aoa-backup-pass)" \
+  docker compose exec -T -e BACKUP_PASSPHRASE agent bun dist/cli.js backup --out - > aoa.aoa
+```
+
+To restore, stop the agent and run the restore in a one-off container on the same volume; it starts paused:
+
+```bash
+docker compose stop agent
+BACKUP_PASSPHRASE="$(cat ~/.aoa-backup-pass)" docker compose run --rm -T -e BACKUP_PASSPHRASE agent restore - --force < aoa.aoa
+docker compose up -d agent
+docker compose exec agent bun dist/cli.js resume   # after checking approvals and the outbox
+```
+
+A newer image migrates the database on start after writing a snapshot to `/var/lib/always-on-agents/data/backups`; an older image refuses a newer database. See [Backup, restore and schema versions](../backup-and-restore.md).
 
 ## Secrets in `.env`
 

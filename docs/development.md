@@ -102,12 +102,16 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `ui-lib.test.ts` | The UI's SSE parser, live-feed reducer, hash routes, formatters, transcript builder, reconnect backoff and event batcher |
 | `secrets.test.ts` | Secret catalog, broker, redaction and use in runs |
 | `email.test.ts` | `send_external` arguments and the AgentMail connector |
+| `telemetry.test.ts` | Span tree, OTLP and Langfuse export, content capture, withholding of untrusted content, masking in content, names, session ids and errors, cost attributes after a fallback |
+| `redact.test.ts` | The personal-data masker's patterns, its false-positive cases and operator patterns |
+| `pricing.test.ts` | Price resolution order, dated ids, prefixes, `pricing.json` overrides and keep-last-good, and run cost for fallbacks, subagents, unknown models and the mock brain |
+| `backup.test.ts` | Backup, verify and restore round trips, encryption and tampering, the vault key rules, unsafe archive paths, restore refusals and reconciliation, schema migrations, snapshots and the newer-schema guard |
 
 ## Add a tool
 
 1. Add its definition (name, description, JSON schema) to `TOOL_DEFS` in [`src/agent/tool-registry.ts`](../src/agent/tool-registry.ts) and its implementation to the switch in `executeToolInner`. Host tools that read or run things go in `SYSTEM_TOOLS` and `executeSystemTool` in [`src/agent/dispatch.ts`](../src/agent/dispatch.ts) instead, with the implementation under `src/tools/`.
 2. Give it a default in `DEFAULT_POLICY` in [`src/policy/policy.ts`](../src/policy/policy.ts). Without one it defaults to `ask`. If untrusted sessions should need approval, add it to `escalateWhenTainted`.
-3. If its output comes from outside (the web, a third party), set the run's taint and wrap the content with `wrapUntrusted` as `web_fetch` does in `dispatch.ts`.
+3. If its output comes from outside (the web, a third party), set the run's taint and wrap the content with `wrapUntrusted` as `web_fetch` does in `dispatch.ts`. Telemetry then withholds that result and the rest of the run's content by itself.
 4. If subagents must not have it, add it to `PARENT_ONLY` in `dispatch.ts`.
 5. To offer it under the Claude Agent SDK engine, add it to the in-process `runtime` MCP server in [`src/agent/sdk-engine.ts`](../src/agent/sdk-engine.ts).
 6. Add tests and document it in [Tools, agents and skills](tools-and-agents.md).
@@ -118,6 +122,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 2. Add the kind to `BrainKind` and wire it into `resolveBrainKind`, `brainLabel`, `createBrainOfKind` and `providerForModel` in [`factory.ts`](../src/agent/brains/factory.ts).
 3. Add its key, model and base URL to `Config` and `loadConfig` in [`src/core/config.ts`](../src/core/config.ts), and to the `BRAINS` and `RESOLVED_BRAINS` lists.
 4. Document the variables in [Configuration](configuration.md) and `.env.example`, and add mapping tests to `tests/brains.test.ts`.
+5. Report usage in `TokenUsage`, including cached input (`cacheReadTokens`, `cacheWriteTokens`) when the provider returns it, and add its models' list prices to `BUILTIN_PRICES` in [`src/ops/pricing.ts`](../src/ops/pricing.ts) with the source page and the date checked.
 
 ## Add a chat adapter or connector
 
@@ -125,6 +130,12 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 - A **connector** talks to third parties: what it receives becomes untrusted, tainted events, and it delivers only approved `send_external` messages (it decides which with `accepts`). Implement the `Connector` interface.
 
 Register it in `createChatAdapters` or `createConnectors` in [`src/gateway/index.ts`](../src/gateway/index.ts), gated on its configuration, and add that configuration to `src/core/config.ts`. Use outbound connections where you can, so no public endpoint is needed. [`discord.ts`](../src/gateway/discord.ts) and [`agentmail.ts`](../src/gateway/agentmail.ts) are the references, and both accept a fake socket for tests.
+
+## Change the schema
+
+1. New tables and indexes go in `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts) as `CREATE ... IF NOT EXISTS`.
+2. Anything else (a column, a data fix) is a new entry at the end of `MIGRATIONS` in [`src/core/migrations.ts`](../src/core/migrations.ts), numbered one above the last, with `SCHEMA_VERSION` raised to match. Make `up` idempotent (`addColumn` checks first): a database may already have part of it.
+3. Never edit or renumber a released migration. A build that sees a higher version refuses to open the database, so a release with a migration cannot be rolled back without the pre-migration snapshot; say so in the release notes.
 
 ## CI
 

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # always-on-agents container image. See docs/setup/docker.md and compose.yaml.
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 
 # --- Production dependencies only -------------------------------------------------
 FROM oven/bun:${BUN_VERSION}-slim AS deps

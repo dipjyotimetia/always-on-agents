@@ -1,16 +1,18 @@
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { Brain, BrainInput, BrainOutput } from "../src/agent/types.js";
 import { sdkEnv } from "../src/agent/sdk-engine.js";
-import type { Config } from "../src/core/config.js";
+import { withFallback } from "../src/agent/brains/factory.js";
+import { wrapUntrusted } from "../src/agent/injection.js";
+import { loadConfig, type Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { flushTelemetry, telemetryStatus } from "../src/ops/telemetry.js";
+import { flushTelemetry, span, telemetryStatus } from "../src/ops/telemetry.js";
 import { expandEnv } from "../src/tools/mcp.js";
 import { RUNTIME_SECRET_ENV, runCommand, scrubbedEnv } from "../src/tools/sandbox.js";
 import { acquireLease } from "../src/worker/lease.js";
@@ -26,6 +28,12 @@ const received: Received[] = [];
 
 beforeAll(async () => {
   receiver = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/page") {
+      // A web page with personal data and a marker word, fetched by web_fetch in the privacy tests.
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(`${PAGE_WORD} contact bob@example.org or +44 20 7946 0958`);
+      return;
+    }
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
@@ -135,6 +143,7 @@ function metricNames(prefix: string): string[] {
 /* ---------- runtime fixtures ---------- */
 
 const OPERATOR_SECRET = "operator-secret-value-0123456789";
+const PAGE_WORD = "PAGEWORDFROMTHEWEB";
 const LONG_TEXT = "x".repeat(600);
 
 let dataDir: string;
@@ -193,10 +202,16 @@ function telemetryConfig(overrides: Partial<Config> = {}): Partial<Config> {
   };
 }
 
-async function runEvent(config: Partial<Config>, payload: unknown = { text: `please ${OPERATOR_SECRET} ${LONG_TEXT}` }): Promise<Runtime> {
-  const current = createRuntime({ config, brain: scriptedBrain(), deliver: async () => {} });
+async function runEvent(
+  config: Partial<Config>,
+  payload: unknown = { text: `please ${OPERATOR_SECRET} ${LONG_TEXT}` },
+  opts: { source?: string; brain?: Brain; sessionKey?: string } = {},
+): Promise<Runtime> {
+  const current = createRuntime({ config, brain: opts.brain ?? scriptedBrain(), deliver: async () => {} });
   runtime = current;
-  insertEvent(current.db, { source: "user", sourceId: `e-${Date.now()}`, sessionKey: "chat:telemetry", payload });
+  insertEvent(current.db, {
+    source: opts.source ?? "user", sourceId: `e-${Date.now()}`, sessionKey: opts.sessionKey ?? "chat:telemetry", payload,
+  });
   await current.runOnce();
   await flushTelemetry(5_000);
   return current;
@@ -263,7 +278,8 @@ describe("telemetry", () => {
   });
 
   it("keeps content off destinations without capture, and redacts and cuts it where captured", async () => {
-    await runEvent(telemetryConfig());
+    // A trusted (chat) event: an untrusted one would be withheld, see the privacy tests below.
+    await runEvent(telemetryConfig(), undefined, { source: "chat" });
     const contentKeys = ["gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.tool.call.arguments", "langfuse.observation.input"];
 
     // OTEL_CAPTURE_CONTENT=false: no content attributes at all.
@@ -441,5 +457,271 @@ describe("telemetry secrets stay out of child processes", () => {
     expect(leaks(expandEnv({}))).toEqual([]);
     const result = await runCommand(current.config, { command: "env" });
     expect(result.stdout).not.toContain("leak-");
+  });
+});
+
+/* ---------- content privacy ---------- */
+
+const CONTENT_ATTRS = [
+  "gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.system_instructions",
+  "gen_ai.tool.call.arguments", "gen_ai.tool.call.result", "langfuse.observation.input", "langfuse.observation.output",
+];
+const PERSONAL = {
+  email: "jane.doe@example.com",
+  phone: "+1 415 555 0132",
+  card: "4111 1111 1111 1111",
+  bearer: "Bearer abcDEF123456ghiJKL789",
+  jwt: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+  employee: "EMP-424242",
+};
+const ORDINARY = "In 2025 we shipped 3 releases and 42 fixes for order 123456 at 10:30.";
+const UNTRUSTED_WORD = "UNTRUSTEDPAYLOADWORD";
+
+/** notify_user with personal data, a secret and an ordinary sentence, plus nested arguments. */
+function personalBrain(): Brain {
+  let turn = 0;
+  return {
+    async complete(): Promise<BrainOutput> {
+      turn += 1;
+      if (turn === 1) {
+        return {
+          type: "tool_calls",
+          toolCalls: [{
+            id: "call-p",
+            name: "notify_user",
+            arguments: {
+              text: `${ORDINARY} Mail ${PERSONAL.email}, call ${PERSONAL.phone}, card ${PERSONAL.card}, ${PERSONAL.employee} ${OPERATOR_SECRET}`,
+              meta: { contact: { email: PERSONAL.email, headers: [`Authorization: ${PERSONAL.bearer}`], token: PERSONAL.jwt } },
+            },
+          }],
+          usage: { inputTokens: 10, outputTokens: 5 },
+        };
+      }
+      return { type: "message", content: "done", usage: { inputTokens: 10, outputTokens: 5 } };
+    },
+  };
+}
+
+function allAttributeText(spans: FlatSpan[]): string {
+  return spans.map((item) => `${item.name} ${JSON.stringify(item.attributes)}`).join("\n");
+}
+
+function privacyConfig(overrides: Partial<Config> = {}): Partial<Config> {
+  return telemetryConfig({
+    otelTracesEndpoint: undefined, otelMetricsEndpoint: undefined, telemetryMaxContentChars: 4_000,
+    webFetchAllowPrivate: true, sandbox: "none", ...overrides,
+  });
+}
+
+describe("telemetry content privacy", () => {
+  it("sends Langfuse no content unless LANGFUSE_CAPTURE_CONTENT is set", async () => {
+    const { langfuseCaptureContent: _explicit, ...defaults } = privacyConfig();
+    const current = await runEvent(defaults, undefined, { source: "chat", brain: personalBrain() });
+    expect(current.config.langfuseCaptureContent).toBe(false);
+    const spans = spansAt("/lf");
+    expect(spans.length).toBeGreaterThan(0);
+    for (const item of spans) for (const key of CONTENT_ATTRS) expect(item.attributes[key]).toBeUndefined();
+    expect(allAttributeText(spans)).not.toContain(PERSONAL.email);
+  });
+
+  it("masks personal data and credentials in a trusted run, including nested arguments, and keeps ordinary text", async () => {
+    const patterns = path.join(dataDir, "patterns.txt");
+    writeFileSync(patterns, "# operator patterns\nemployee=EMP-\\d{6}\n(a+)+\n");
+    await runEvent(privacyConfig({ telemetryRedactPatternsFile: patterns }), undefined, { source: "chat", brain: personalBrain() });
+    const spans = spansAt("/lf");
+    const text = allAttributeText(spans);
+    for (const value of [...Object.values(PERSONAL), OPERATOR_SECRET, "abcDEF123456ghiJKL789"]) expect(text).not.toContain(value);
+    const tool = spans.find((item) => item.attributes["gen_ai.tool.name"] === "notify_user");
+    const args = String(tool?.attributes["gen_ai.tool.call.arguments"] ?? "");
+    for (const tag of ["[email]", "[phone]", "[card]", "[employee]", "[redacted]", "Bearer [credential]", "[jwt]"]) {
+      expect(args).toContain(tag);
+    }
+    expect(args).toContain(ORDINARY);
+    // Nested string leaves are masked, the structure stays.
+    expect(args).toContain('"contact"');
+    expect(tool?.attributes["aoa.content.withheld"]).toBeUndefined();
+  });
+
+  it("withholds the content of a run started by an untrusted event, unless TELEMETRY_CAPTURE_UNTRUSTED is on", async () => {
+    const payload = { text: `${UNTRUSTED_WORD} from ${PERSONAL.email}` };
+    await runEvent(privacyConfig(), payload, { source: "webhook", brain: personalBrain() });
+    let spans = spansAt("/lf");
+    let text = allAttributeText(spans);
+    expect(text).not.toContain(UNTRUSTED_WORD);
+    expect(text).not.toContain(ORDINARY);
+    expect(text).toContain("[withheld: untrusted content,");
+    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    expect(root?.attributes["aoa.content.withheld"]).toBe("untrusted_session");
+    const chat = spans.find((item) => item.attributes["gen_ai.operation.name"] === "chat");
+    const output = String(chat?.attributes["gen_ai.output.messages"] ?? "");
+    // Structure stays: the role, the tool name and the call id.
+    expect(output).toContain('"role":"assistant"');
+    expect(output).toContain('"name":"notify_user"');
+    expect(output).toContain('"id":"call-p"');
+    const tool = spans.find((item) => item.attributes["gen_ai.tool.name"] === "notify_user");
+    expect(String(tool?.attributes["gen_ai.tool.call.arguments"])).toMatch(/^\[withheld: untrusted content, \d+ chars\]$/);
+
+    await runtime?.close();
+    runtime = undefined;
+    received.length = 0;
+    await runEvent(privacyConfig({ telemetryCaptureUntrusted: true }), payload, { source: "webhook", brain: personalBrain() });
+    spans = spansAt("/lf");
+    text = allAttributeText(spans);
+    expect(text).toContain(UNTRUSTED_WORD);
+    expect(text).not.toContain(PERSONAL.email);
+    expect(text).not.toContain("[withheld");
+  });
+
+  it("withholds a web_fetch result and everything after it in a trusted run", async () => {
+    let turn = 0;
+    const brain: Brain = {
+      async complete(): Promise<BrainOutput> {
+        turn += 1;
+        if (turn === 1) {
+          return { type: "tool_calls", toolCalls: [{ id: "w1", name: "web_fetch", arguments: { url: `${base}/page` } }], usage: { inputTokens: 1, outputTokens: 1 } };
+        }
+        return { type: "message", content: `The page says ${PAGE_WORD}`, usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    };
+    const current = await runEvent(privacyConfig(), { text: "read the page" }, { source: "cli", brain });
+    const tainted = current.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions WHERE tainted = 1").get()?.c;
+    expect(tainted).toBe(1);
+    const spans = spansAt("/lf");
+    expect(allAttributeText(spans)).not.toContain(PAGE_WORD);
+    const fetch = spans.find((item) => item.attributes["gen_ai.tool.name"] === "web_fetch");
+    expect(fetch?.attributes["aoa.content.withheld"]).toBe("untrusted_session");
+    expect(String(fetch?.attributes["gen_ai.tool.call.result"])).toMatch(/^\[withheld: untrusted content, \d+ chars\]$/);
+    // The arguments were recorded while the run was still trusted.
+    expect(String(fetch?.attributes["gen_ai.tool.call.arguments"])).toContain("/page");
+    const chats = spans.filter((item) => item.attributes["gen_ai.operation.name"] === "chat");
+    expect(chats.length).toBe(2);
+    expect(String(chats[1]?.attributes["gen_ai.input.messages"])).toContain("[withheld: untrusted content,");
+  });
+
+  it("keeps personal data out of span names, session ids, events and error text", async () => {
+    const brain: Brain = {
+      async complete(): Promise<BrainOutput> {
+        throw new Error(`provider rejected the prompt for carol@example.net ${OPERATOR_SECRET}`);
+      },
+    };
+    const sessionKey = "email:dave@example.com";
+    await runEvent(privacyConfig(), { text: "hi" }, { source: "chat", brain, sessionKey });
+    let spans = spansAt("/lf");
+    let text = allAttributeText(spans);
+    expect(text).not.toContain("dave@example.com");
+    expect(text).not.toContain("carol@example.net");
+    expect(text).not.toContain(OPERATOR_SECRET);
+    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    const session = String(root?.attributes["langfuse.session.id"]);
+    expect(session).toMatch(/^email:\[email:[0-9a-f]{8}\]$/);
+    // Stable, so Langfuse still groups the session's runs.
+    expect(spans.every((item) => item.attributes["langfuse.session.id"] === undefined || item.attributes["langfuse.session.id"] === session)).toBe(true);
+    expect(root?.statusCode).toBe(2);
+
+    // A model-invented tool name is model output too.
+    await runtime?.close();
+    runtime = undefined;
+    received.length = 0;
+    let turn = 0;
+    const inventive: Brain = {
+      async complete(): Promise<BrainOutput> {
+        turn += 1;
+        if (turn === 1) {
+          return { type: "tool_calls", toolCalls: [{ id: "x1", name: "send_to_erin@example.com", arguments: {} }], usage: { inputTokens: 1, outputTokens: 1 } };
+        }
+        return { type: "message", content: "", usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    };
+    await runEvent(privacyConfig(), { text: "hi" }, { source: "chat", brain: inventive });
+    spans = spansAt("/lf");
+    text = allAttributeText(spans);
+    expect(text).not.toContain("erin@example.com");
+    expect(spans.some((item) => /^execute_tool \[email:[0-9a-f]{8}\]$/.test(item.name))).toBe(true);
+  });
+
+  it("withholds error text in an untrusted run, other than the runtime's own fixed phrases", async () => {
+    const brain: Brain = {
+      async complete(): Promise<BrainOutput> {
+        throw new Error(`model echoed ${UNTRUSTED_WORD} from the page`);
+      },
+    };
+    await runEvent(privacyConfig(), { text: "hi" }, { source: "webhook", brain });
+    const spans = spansAt("/lf");
+    expect(allAttributeText(spans)).not.toContain(UNTRUSTED_WORD);
+    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    expect(String(root?.attributes["langfuse.observation.status_message"])).toMatch(/^\[withheld: untrusted content/);
+    expect(root?.attributes["error.type"]).toBe("run_error");
+  });
+});
+
+describe("telemetry content gate", () => {
+  it("withholds a wrapped tool response on its own, even in a trusted run", async () => {
+    const current = createRuntime({ config: privacyConfig(), deliver: async () => {} });
+    runtime = current;
+    await span("invoke_agent unit", { root: true }, async (root) => {
+      root.trackTaint({ value: false });
+      await span("execute_tool mcp__x__read", {}, async (tool) => {
+        tool.content("gen_ai.tool.call.result", wrapUntrusted(`${UNTRUSTED_WORD} ${PERSONAL.email}`));
+      });
+      await span("chat unit", {}, async (chat) => {
+        chat.content("gen_ai.input.messages", [
+          { role: "user", parts: [{ type: "text", content: "trusted question" }] },
+          { role: "tool", parts: [{ type: "tool_call_response", id: "t1", response: wrapUntrusted(UNTRUSTED_WORD) }] },
+        ]);
+      });
+    });
+    await flushTelemetry(5_000);
+    const spans = spansAt("/lf");
+    expect(allAttributeText(spans)).not.toContain(UNTRUSTED_WORD);
+    const tool = spans.find((item) => item.name === "execute_tool mcp__x__read");
+    expect(tool?.attributes["aoa.content.withheld"]).toBe("untrusted_source");
+    const chat = spans.find((item) => item.name === "chat unit");
+    const input = String(chat?.attributes["gen_ai.input.messages"]);
+    expect(input).toContain("trusted question");
+    expect(input).toContain('"type":"tool_call_response"');
+    expect(input).toContain('"id":"t1"');
+    expect(chat?.attributes["aoa.content.withheld"]).toBe("untrusted_source");
+  });
+
+  it("redacts known secret values before masking, so a secret shaped like an address is still [redacted]", async () => {
+    const secret = "operator.secret.value@example.com";
+    const current = createRuntime({ config: privacyConfig({ approvalSecret: secret }), deliver: async () => {} });
+    runtime = current;
+    await span("invoke_agent unit", { root: true }, async (root) => {
+      root.content("langfuse.observation.input", `use ${secret} and reply to zoe@example.com`);
+    });
+    await flushTelemetry(5_000);
+    const input = String(spansAt("/lf").find((item) => item.name === "invoke_agent unit")?.attributes["langfuse.observation.input"]);
+    expect(input).toBe("use [redacted] and reply to [email]");
+  });
+
+  it("reports invalid redaction patterns without failing", () => {
+    const patterns = path.join(dataDir, "bad-patterns.txt");
+    writeFileSync(patterns, "ok=foo\n[unclosed\n(a+)+\n.*\n");
+    const status = telemetryStatus(loadConfig({ dataDir, approvalSecret: OPERATOR_SECRET, telemetryRedactPatternsFile: patterns }));
+    expect(status.redactPatterns.count).toBe(1);
+    expect(status.redactPatterns.errors.length).toBe(3);
+  });
+});
+
+describe("telemetry cost attributes", () => {
+  it("puts the answering model and its price on the span after a fallback", async () => {
+    const failing: Brain = { label: { provider: "anthropic", model: "claude-sonnet-5-5" }, async complete() { throw new Error("down"); } };
+    const answering: Brain = {
+      label: { provider: "openai", model: "gpt-5.5" },
+      async complete(): Promise<BrainOutput> {
+        return { type: "message", content: "", usage: { inputTokens: 1000, outputTokens: 100 }, provider: "openai", model: "gpt-5.5" };
+      },
+    };
+    await runEvent(privacyConfig(), { text: "hi" }, { source: "chat", brain: withFallback([failing, answering]) });
+    const spans = spansAt("/lf");
+    const chat = spans.find((item) => item.attributes["gen_ai.operation.name"] === "chat");
+    expect(chat?.attributes["gen_ai.request.model"]).toBe("claude-sonnet-5-5");
+    expect(chat?.attributes["gen_ai.response.model"]).toBe("gpt-5.5");
+    expect(chat?.attributes["aoa.fallback"]).toBe(true);
+    expect(chat?.attributes["aoa.price.source"]).toBe("builtin");
+    expect(String(chat?.attributes["langfuse.observation.cost_details"])).toBe(JSON.stringify({ total: 0.008 }));
+    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    expect(root?.attributes["aoa.cost.estimated_usd"]).toBeCloseTo(0.008, 6);
   });
 });
