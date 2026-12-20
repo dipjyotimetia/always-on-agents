@@ -205,6 +205,7 @@ Traces and metrics over OTLP/HTTP, and Langfuse as a second trace destination. E
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports (at least 1000). |
 | `OTEL_CAPTURE_CONTENT` | `false` | Put prompts, replies, tool arguments and results on spans sent to the OTLP endpoint. |
 | `OTEL_SDK_DISABLED` | `false` | Turns every destination off, Langfuse included. |
+| `LANGFUSE_ENABLED` | `true` | Allows export only with configured credentials. Set `false` to skip Langfuse and its key files while keeping other OTLP exports active. |
 | `LANGFUSE_PUBLIC_KEY` | unset | Langfuse public key (`pk-lf-...`). Accepts `_FILE`. |
 | `LANGFUSE_SECRET_KEY` | unset | Langfuse secret key (`sk-lf-...`). Accepts `_FILE`. Langfuse export is on when the secret key and either the public key or a project id are set. |
 | `LANGFUSE_PROJECT_ID` | unset | When set, Langfuse gets `Authorization: Bearer <secret key>` and a `langfuse-project-id` header. When unset, `Basic <public:secret>`. |

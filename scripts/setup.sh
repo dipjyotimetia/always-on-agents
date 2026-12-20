@@ -511,8 +511,15 @@ EOF
     off) files="$(list_remove "$files" : compose.sandbox.yaml)" ;;
   esac
   case "$OPT_LANGFUSE" in
-    on) files="$(list_add "$files" : compose.langfuse.yaml)" ;;
-    off) files="$(list_remove "$files" : compose.langfuse.yaml)" ;;
+    on)
+      files="$(list_add "$files" : compose.langfuse.yaml)"
+      env_set LANGFUSE_ENABLED true
+      ;;
+    off)
+      files="$(list_remove "$files" : compose.langfuse.yaml)"
+      # Keep the project keys for reuse without falling back to Langfuse Cloud.
+      env_set LANGFUSE_ENABLED false
+      ;;
   esac
   case "$OPT_OBSERVABILITY" in
     on) profiles="$(list_add "$profiles" , observability)" ;;
