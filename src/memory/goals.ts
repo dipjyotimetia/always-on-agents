@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "../agent/custom-agents.js";
+import { GOAL_STATUSES, type Goal, type GoalStatus } from "../http/ui/types.js";
 import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type MemoryProvenance } from "./store.js";
 
 /**
@@ -20,26 +21,14 @@ import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type Me
  *   ## Current state
  *   ## Next step
  */
-export const GOAL_STATUSES = ["active", "paused", "completed", "abandoned"] as const;
-export type GoalStatus = (typeof GOAL_STATUSES)[number];
+export { GOAL_STATUSES };
+export type { Goal, GoalStatus };
 
 export const GOAL_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const MAX_ACTIVE_GOALS = 20;
 
 /** Character caps per field. */
 export const GOAL_LIMITS = { outcome: 2_000, doneWhen: 2_000, state: 4_000, nextStep: 1_000 } as const;
-
-export type Goal = {
-  slug: string;
-  status: GoalStatus;
-  created: string;
-  updated: string;
-  provenance: MemoryProvenance;
-  outcome: string;
-  doneWhen: string;
-  state: string;
-  nextStep: string;
-};
 
 export type GoalUpdate = {
   slug: string;

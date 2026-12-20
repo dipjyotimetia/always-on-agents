@@ -16,6 +16,8 @@ import { saveRoutine } from "../src/timers/routines.js";
 import { isTailnetAddress, parseSelf, parseWhois, type TailnetIdentity, type TailscaleClient } from "../src/http/tailscale.js";
 import type { LiveEvent } from "../src/ops/live.js";
 import type { Brain, BrainOutput } from "../src/agent/types.js";
+import { MAX_ACTIVE_GOALS, readGoal, saveGoal } from "../src/memory/goals.js";
+import { recordOffer, resolveOffer } from "../src/outbox/offers.js";
 
 const SECRET = "test-operator-secret-0123456789";
 let root: string;
@@ -108,7 +110,7 @@ describe("control API", () => {
       const who = await fetch(`${base}/api/whoami`);
       expect(who.status).toBe(200);
       expect(z.object({ operator: z.null() }).parse(await who.json()).operator).toBeNull();
-      for (const route of ["sessions", "approvals", "schedules", "catalog", "memory", "usage", "policy", "secrets", "events", "outbox", "live"]) {
+      for (const route of ["sessions", "approvals", "schedules", "catalog", "memory", "usage", "policy", "secrets", "events", "outbox", "live", "goals", "outreach"]) {
         expect((await fetch(`${base}/api/${route}`)).status).toBe(401);
         expect((await fetch(`${base}/api/${route}`, { headers: operator })).status).toBe(200);
       }
@@ -269,6 +271,98 @@ describe("control API", () => {
       expect(ok.status).toBe(200);
       const escaped = await fetch(`${base}/api/memory/file?path=../runtime.db`, { headers: operator });
       expect(escaped.status).toBe(400);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("goals and outreach API", () => {
+  const goal = (slug: string, status: "active" | "paused" = "active") =>
+    saveGoal(runtime.config.memoryDir, { slug, outcome: `Outcome for ${slug}`, doneWhen: "it is done", status }, { provenance: "agent" });
+  const post = (base: string, route: string, body: unknown) =>
+    fetch(`${base}${route}`, { method: "POST", headers: jsonHeaders, body: JSON.stringify(body) });
+
+  it("lists goals with the cap and heartbeat, and changes a goal's status", async () => {
+    goal("tidy-downloads");
+    goal("learn-rust", "paused");
+    const { base, close } = await serve(runtime);
+    try {
+      expect((await fetch(`${base}/api/goals`)).status).toBe(401);
+      const list = z.object({
+        goals: z.array(z.object({ slug: z.string(), status: z.string(), outcome: z.string(), doneWhen: z.string() })),
+        maxActive: z.number(),
+        heartbeat: z.object({ cron: z.string().nullable(), routine: z.unknown() }),
+      }).parse(await (await fetch(`${base}/api/goals`, { headers: operator })).json());
+      expect(list.goals.map((item) => item.slug)).toEqual(["learn-rust", "tidy-downloads"]);
+      expect(list.maxActive).toBe(MAX_ACTIVE_GOALS);
+      expect(list.heartbeat.routine).toBeNull();
+
+      const paused = await post(base, "/api/goals/tidy-downloads/status", { status: "paused" });
+      expect(paused.status).toBe(200);
+      expect(z.object({ goal: z.object({ status: z.string() }) }).parse(await paused.json()).goal.status).toBe("paused");
+      expect(readGoal(runtime.config.memoryDir, "tidy-downloads")?.status).toBe("paused");
+      expect((await post(base, "/api/goals/tidy-downloads/status", { status: "completed" })).status).toBe(200);
+      expect(readGoal(runtime.config.memoryDir, "tidy-downloads")?.status).toBe("completed");
+
+      expect((await post(base, "/api/goals/nope/status", { status: "paused" })).status).toBe(404);
+      expect((await post(base, "/api/goals/learn-rust/status", { status: "done" })).status).toBe(400);
+      expect((await post(base, "/api/goals/learn-rust/status", {})).status).toBe(400);
+      expect((await post(base, "/api/goals/Bad_Slug/status", { status: "active" })).status).toBe(400);
+      expect((await post(base, "/api/goals/..%2Fsecrets/status", { status: "active" })).status).toBe(400);
+      expect((await post(base, "/api/goals/learn-rust/rename", { status: "active" })).status).toBe(404);
+      const unauthenticated = await fetch(`${base}/api/goals/learn-rust/status`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "active" }),
+      });
+      expect(unauthenticated.status).toBe(401);
+      expect(readGoal(runtime.config.memoryDir, "learn-rust")?.status).toBe("paused");
+    } finally {
+      await close();
+    }
+  });
+
+  it("refuses to resume a goal past the active-goal cap with 409", async () => {
+    for (let i = 0; i < MAX_ACTIVE_GOALS; i++) goal(`goal-${i}`);
+    goal("one-more", "paused");
+    const { base, close } = await serve(runtime);
+    try {
+      const res = await post(base, "/api/goals/one-more/status", { status: "active" });
+      expect(res.status).toBe(409);
+      expect(z.object({ error: z.string() }).parse(await res.json()).error).toMatch(/active goals/);
+      expect(readGoal(runtime.config.memoryDir, "one-more")?.status).toBe("paused");
+    } finally {
+      await close();
+    }
+  });
+
+  it("reports the outreach budget and offers, and reopens a declined topic", async () => {
+    recordOffer(runtime.db, { sessionKey: "routine:heartbeat", topic: "tidy-downloads", message: "Shall I tidy Downloads?" });
+    resolveOffer(runtime.db, { topic: "tidy-downloads", outcome: "declined" });
+    const { base, close } = await serve(runtime, { outreachMaxPerDay: 2, outreachHours: { start: 0, end: 24 } });
+    try {
+      expect((await fetch(`${base}/api/outreach`)).status).toBe(401);
+      const view = z.object({
+        state: z.object({ allowed: z.boolean(), reason: z.string().optional() }),
+        config: z.object({ maxPerDay: z.number(), hours: z.object({ start: z.number(), end: z.number() }), backoffDays: z.number() }),
+        sentLast24h: z.number(),
+        offers: z.array(z.object({ topic: z.string(), status: z.string(), created_at: z.string(), resolved_at: z.string().nullable() })),
+      }).parse(await (await fetch(`${base}/api/outreach`, { headers: operator })).json());
+      expect(view.config.maxPerDay).toBe(2);
+      expect(view.sentLast24h).toBe(1);
+      expect(view.offers[0]).toMatchObject({ topic: "tidy-downloads", status: "declined" });
+
+      const reopened = await post(base, "/api/outreach/reopen", { topic: "Tidy Downloads" });
+      expect(reopened.status).toBe(200);
+      expect(z.object({ ok: z.boolean(), reopened: z.number() }).parse(await reopened.json()).reopened).toBe(1);
+      const again = z.object({ reopened: z.number() }).parse(await (await post(base, "/api/outreach/reopen", { topic: "tidy-downloads" })).json());
+      expect(again.reopened).toBe(0);
+      expect((await post(base, "/api/outreach/reopen", { topic: "!!!" })).status).toBe(400);
+      expect((await post(base, "/api/outreach/reopen", {})).status).toBe(400);
+
+      const dash = z.object({ goals: z.object({ active: z.number(), total: z.number() }), offers: z.object({ open: z.number() }) })
+        .parse(await (await fetch(`${base}/api/dashboard`, { headers: operator })).json());
+      expect(dash.offers.open).toBe(0);
+      expect(dash.goals).toEqual({ active: 0, total: 0 });
     } finally {
       await close();
     }

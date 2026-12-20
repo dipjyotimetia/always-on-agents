@@ -3,9 +3,9 @@ import type { IncomingMessage } from "node:http";
 import type { Config } from "../core/config.js";
 import { isTailnetAddress, type TailnetIdentity, type TailscaleClient } from "./tailscale.js";
 
-export type Operator =
-  | { via: "secret" }
-  | { via: "tailscale"; login: string; name: string; node: string };
+import type { Operator } from "./ui/types.js";
+
+export type { Operator };
 
 export function secretsEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a);

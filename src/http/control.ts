@@ -9,9 +9,11 @@ import { submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
-  getPolicyView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals, listCatalog, listEvents,
-  listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
+  getGoalsView, getOutreachView, getPolicyView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals,
+  listCatalog, listEvents, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
+import { GOAL_SLUG, isGoalStatus, readGoal, setGoalStatus } from "../memory/goals.js";
+import { normalizeTopic, reopenTopic } from "../outbox/offers.js";
 import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
@@ -119,6 +121,12 @@ export async function handleControl(
         return true;
       case "outbox":
         reply(200, { outbox: listOutbox(db) });
+        return true;
+      case "goals":
+        reply(200, getGoalsView(db, config));
+        return true;
+      case "outreach":
+        reply(200, getOutreachView(db, config));
         return true;
       case "live":
         reply(200, {
@@ -228,6 +236,33 @@ export async function handleControl(
       if (error instanceof LedgerError) throw new HttpError(error.status, error.message);
       throw error;
     }
+    return true;
+  }
+
+  if (section === "goals" && parts.length === 3 && target !== undefined && action === "status") {
+    if (!GOAL_SLUG.test(target)) throw new HttpError(400, "invalid goal slug");
+    const { status } = await body();
+    if (!isGoalStatus(status)) throw new HttpError(400, "status must be active, paused, completed or abandoned");
+    if (!readGoal(config.memoryDir, target)) throw new HttpError(404, "unknown goal");
+    try {
+      reply(200, { ok: true, goal: setGoalStatus(config.memoryDir, target, status) });
+    } catch (error) {
+      // The only failure left is the active-goal cap on resume.
+      if (error instanceof Error && /active goals/.test(error.message)) throw new HttpError(409, error.message);
+      throw error;
+    }
+    return true;
+  }
+
+  if (route === "outreach/reopen") {
+    const { topic: rawTopic } = await body();
+    let topic: string;
+    try {
+      topic = normalizeTopic(typeof rawTopic === "string" ? rawTopic : "");
+    } catch {
+      throw new HttpError(400, "topic must contain letters or digits");
+    }
+    reply(200, { ok: true, reopened: reopenTopic(db, topic) });
     return true;
   }
 
