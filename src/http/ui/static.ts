@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "../../core/config.js";
+import { embeddedUi, type UiBundle } from "./embedded.js";
 
 /**
  * Serves the built control UI (ui/ compiled by Vite into dist/ui). The page has
@@ -43,9 +44,17 @@ const MISSING_BUILD = `<!doctype html>
 </body></html>
 `;
 
-type Asset = { body: Buffer; type: string };
+type Asset = { body: Uint8Array; type: string };
 
 export type UiHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => boolean;
+
+/** Where the served UI came from; reported by doctor. */
+export type UiSourceKind = "directory" | "embedded" | "missing";
+
+/** Content type for an asset name, or undefined when it may not be served. */
+function assetContentType(name: string): string | undefined {
+  return CONTENT_TYPES.get(path.extname(name));
+}
 
 /**
  * The UI directory: config.uiDir, else dist/ui found from this module, both when
@@ -61,23 +70,49 @@ export function resolveUiDir(config: Pick<Config, "uiDir">): string | undefined 
   return undefined;
 }
 
+/** Read index.html and the servable files of DIR/assets, or undefined without index.html. */
+export function readUiDir(dir: string): UiBundle | undefined {
+  const indexPath = path.join(dir, "index.html");
+  if (!existsSync(indexPath)) return undefined;
+  const assets = new Map<string, Uint8Array>();
+  const assetsDir = path.join(dir, "assets");
+  if (existsSync(assetsDir)) {
+    for (const name of readdirSync(assetsDir)) {
+      const full = path.join(assetsDir, name);
+      if (assetContentType(name) && statSync(full).isFile()) assets.set(name, readFileSync(full));
+    }
+  }
+  return { index: readFileSync(indexPath), assets };
+}
+
+/**
+ * The UI to serve. An explicit UI_DIR wins (development, Docker and overrides),
+ * then files compiled into a standalone executable, then dist/ui on disk.
+ */
+export function loadUi(config: Pick<Config, "uiDir">): { kind: UiSourceKind; bundle: UiBundle | undefined } {
+  if (config.uiDir) {
+    const bundle = readUiDir(config.uiDir);
+    return { kind: bundle ? "directory" : "missing", bundle };
+  }
+  const builtIn = embeddedUi();
+  if (builtIn) return { kind: "embedded", bundle: builtIn };
+  const dir = resolveUiDir(config);
+  const bundle = dir ? readUiDir(dir) : undefined;
+  return { kind: bundle ? "directory" : "missing", bundle };
+}
+
 /**
  * Build the handler for one server. Files are read once, here: an asset is
- * found by looking its name up in a map built from the directory listing, never
- * by joining a request path, so nothing outside dist/ui/assets can be served.
+ * found by looking its name up in a map built from the directory listing (or
+ * the embedded bundle), never by joining a request path, so nothing outside
+ * the UI assets can be served. Both sources use the same names, types and headers.
  */
-export function createUiHandler(config: Pick<Config, "uiDir">): UiHandler {
-  const dir = resolveUiDir(config);
-  const indexPath = dir ? path.join(dir, "index.html") : undefined;
-  const index = indexPath && existsSync(indexPath) ? readFileSync(indexPath) : undefined;
+export function createUiHandler(config: Pick<Config, "uiDir">, source: UiBundle | undefined = loadUi(config).bundle): UiHandler {
+  const index = source?.index;
   const assets = new Map<string, Asset>();
-  const assetsDir = dir ? path.join(dir, "assets") : undefined;
-  if (index && assetsDir && existsSync(assetsDir)) {
-    for (const name of readdirSync(assetsDir)) {
-      const type = CONTENT_TYPES.get(path.extname(name));
-      const full = path.join(assetsDir, name);
-      if (type && statSync(full).isFile()) assets.set(name, { body: readFileSync(full), type });
-    }
+  for (const [name, body] of source?.assets ?? []) {
+    const type = assetContentType(name);
+    if (type) assets.set(name, { body, type });
   }
 
   return (req, res, url) => {
@@ -101,12 +136,12 @@ export function createUiHandler(config: Pick<Config, "uiDir">): UiHandler {
   };
 }
 
-function send(res: ServerResponse, status: number, body: Buffer, type: string, extra: Record<string, string>): void {
+function send(res: ServerResponse, status: number, body: Uint8Array, type: string, extra: Record<string, string>): void {
   res.writeHead(status, {
     ...BASE_HEADERS,
     ...extra,
     "content-type": type,
-    "content-length": body.length,
+    "content-length": body.byteLength,
   });
   res.end(body);
 }

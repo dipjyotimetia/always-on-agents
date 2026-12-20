@@ -58,7 +58,11 @@ function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:
 }
 
 const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisfies readonly BrainKind[];
-const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
+export const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
+/** The variable holding each hosted provider's API key (NAME_FILE also works, see envSecret). */
+export const PROVIDER_KEY_ENV = {
+  anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", gemini: "GEMINI_API_KEY",
+} as const satisfies Record<Exclude<ResolvedBrain, "mock">, string>;
 const ENGINES = ["native", "claude-agent-sdk"] as const;
 const SANDBOX_MODES = ["auto", "bwrap", "docker", "none"] as const;
 
@@ -83,6 +87,12 @@ function envNumber(name: string, fallback: number): number {
 export function operatorConfigDir(): string {
   const base = process.env["XDG_CONFIG_HOME"];
   return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".config"), "always-on");
+}
+
+/** Default home of a native installation's state, independent of the current directory. */
+export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  const base = env["XDG_DATA_HOME"];
+  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".local", "share"), "always-on");
 }
 
 function defaultHiddenPaths(): string[] {

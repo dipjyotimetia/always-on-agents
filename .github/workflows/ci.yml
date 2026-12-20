@@ -5,13 +5,17 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # The release workflow runs these same checks for the exact commit it publishes.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # github.workflow is the caller's name under workflow_call, so a release run
+  # never cancels (or is cancelled by) the CI run for the same commit.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:

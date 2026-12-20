@@ -39,9 +39,18 @@ bun run dev <cmd>    # run src/cli.ts directly, without building
 bun run dev:ui       # Vite dev server for the UI on :5173, proxying /api to the agent
 bun run start <cmd>  # run dist/cli.js
 bun scripts/ui-smoke.ts  # drive the built UI in Chromium (see below)
+bun run build:native     # Vite build, then a standalone executable in dist/native with the UI embedded
+bun run smoke:native dist/native/always-on-linux-arm64   # release checks for an executable
+scripts/image-smoke.sh <image> full|nobrowser [version]  # release checks for an image
 ```
 
+`scripts/build-native.ts` takes `--target bun-linux-x64-baseline|bun-linux-x64|bun-linux-arm64|bun-darwin-x64|bun-darwin-arm64` (default: this machine), `--version`, `--commit` and `--outfile`. It embeds every file in `dist/ui/assets` (source maps excepted) and fails when `index.html`, a stylesheet or a script chunk refers to an asset that is not there. It turns off `.env` and `bunfig.toml` autoloading in the executable, so a service never picks up files from its working directory.
+
 Run `bun run check` and `bun run build` before opening a pull request. `bun run check` does not need a build: the serving tests write their own stand-in for `dist/ui`.
+
+## CLI commands
+
+The command tree is [`src/cli/program.ts`](../src/cli/program.ts), built with [commander](https://github.com/tj/commander.js). Each command declares its arguments, options and parsers there, and its action lazily imports a small function that does the work: [`src/cli/runtime.ts`](../src/cli/runtime.ts) for commands that need the full runtime (each wraps `withRuntime`), [`src/cli/data.ts`](../src/cli/data.ts) for backup, restore and `db` (they must not open or migrate the database first), [`src/operator/local.ts`](../src/operator/local.ts) for local database commands that work while `serve` runs, and [`src/operator/cli.ts`](../src/operator/cli.ts) for `auth`, `login` and `remote`. Add a command by writing its function in the matching module and registering it in `program.ts` under a `commandsGroup`; update the CLI reference in [Operations](operations.md#cli-reference).
 
 ## Control UI
 
@@ -139,7 +148,7 @@ Register it in `createChatAdapters` or `createConnectors` in [`src/gateway/index
 
 ## CI
 
-[GitHub Actions](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`:
+[GitHub Actions](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`, and is called by the [release workflow](../.github/workflows/release.yml) for the commit it publishes (see [Release and distribution](release-and-distribution.md#build-and-publishing-flow)):
 
 - **Bun checks:** install with the lockfile, then typecheck, lint, build (server and UI) and test, with `BRAIN=mock`.
 - **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check `/ui` serves the built UI, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.

@@ -6,7 +6,7 @@
 // (default .temp/ui-smoke). Run `bun run build` first, then
 // `bun scripts/ui-smoke.ts`. Skips itself when no Chromium is installed.
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { freePort } from "./lib/free-port.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -33,18 +33,6 @@ const fail = (message: string) => {
   problems.push(message);
   console.error(`FAIL ${message}`);
 };
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 async function launch(): Promise<Browser | undefined> {
   const candidates = [undefined, process.env["CHROMIUM_PATH"], "/opt/pw-browsers/chromium"];

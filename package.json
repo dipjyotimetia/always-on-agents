@@ -14,6 +14,8 @@
     "build": "bun run build:server && bun run build:ui",
     "build:server": "tsc -p tsconfig.json",
     "build:ui": "vite build --config ui/vite.config.ts",
+    "build:native": "bun run build:ui && bun scripts/build-native.ts",
+    "smoke:native": "bun scripts/native-smoke.ts",
     "start": "bun dist/cli.js",
     "dev": "bun src/cli.ts",
     "dev:ui": "vite --config ui/vite.config.ts",
@@ -51,6 +53,7 @@
     "@opentelemetry/resources": "^3.2.0",
     "@opentelemetry/sdk-metrics": "^3.2.0",
     "@opentelemetry/sdk-trace": "^3.2.0",
+    "commander": "^15.1.0",
     "openai": "^7.80.0",
     "playwright-core": "1.66.1",
     "zod": "^4.6.7"

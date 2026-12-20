@@ -31,16 +31,17 @@ Run any other CLI command the same way: `docker compose exec agent bun dist/cli.
 
 | Tag | Built from |
 | --- | --- |
-| `latest`, `X.Y.Z`, `X.Y` | a `vX.Y.Z` Git tag |
-| `edge` | every push to `main` |
-| `sha-<commit>` | every build |
+| `X.Y.Z` | a `vX.Y.Z` Git tag, after the image and native tests pass. Never overwritten. |
+| `X.Y`, `latest` | moved to `X.Y.Z` only after the published release is verified anonymously, and only when it is the newest release (in that minor) |
+| `edge` | every push to `main`, after its tests pass |
+| `sha-<commit>` | every build (the tested candidate) |
 | the same tags with `-nobrowser` (`latest-nobrowser`, `edge-nobrowser`, ...) | `INSTALL_BROWSER=false`: no Chromium, no `browser_*` tools, a much smaller image |
 
-Each image carries OCI labels (source, version, license), an SBOM and a build provenance attestation; check one with `gh attestation verify oci://ghcr.io/dipjyotimetia/always-on-agents:latest --repo dipjyotimetia/always-on-agents`. The version is also in the container as `AOA_VERSION`.
+Each image carries OCI labels (source, version, license), an SBOM and a build provenance attestation; check one with `gh attestation verify oci://ghcr.io/dipjyotimetia/always-on-agents:latest --repo dipjyotimetia/always-on-agents`. The version and source revision are also in the container as `AOA_VERSION` and `AOA_COMMIT`, and `docker exec <container> bun dist/cli.js version` prints both.
 
 `compose.yaml` uses `${AOA_IMAGE:-ghcr.io/dipjyotimetia/always-on-agents:latest}`. Pin a version with `AOA_IMAGE=ghcr.io/dipjyotimetia/always-on-agents:1.2.3` in `.env`.
 
-**One-time step for the repository owner.** GHCR creates the package as private on the first push. Make it public once under the repository's *Packages* → *always-on-agents* → *Package settings* → *Change visibility*, or nobody else can pull it. Until a first `v*` release exists there is no `latest` tag; `setup.sh` then tries `edge` and otherwise builds locally.
+**One-time step for the repository owner.** GHCR creates the package as private on the first push. Make it public once under the repository's *Packages* → *always-on-agents* → *Package settings* → *Change visibility*, or nobody else can pull it. Until a first `v*` release exists there is no `latest` tag; `setup.sh` then asks whether to use `edge` or build (and stops without a terminal). See [Which image it runs](quickstart.md#which-image-it-runs).
 
 ## Build from source
 

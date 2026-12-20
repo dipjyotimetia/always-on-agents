@@ -1,0 +1,141 @@
+#!/usr/bin/env bun
+/**
+ * Compile the CLI into a standalone executable with the control UI embedded.
+ *
+ *   bun run build:ui
+ *   bun scripts/build-native.ts [--target bun-linux-x64] [--outfile dist/native/always-on]
+ *                               [--version 0.1.0] [--commit <sha>] [--ui-dir dist/ui]
+ *
+ * The UI is read from dist/ui (Vite output). Every file under dist/ui/assets is
+ * embedded, and every asset referenced from index.html, a stylesheet or a script
+ * chunk must be among them, so a missing font, icon or lazy chunk fails the
+ * build rather than a request after release. The version and source revision
+ * are stamped into the executable (always-on --version, always-on version).
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { recordOrEmpty, stringField, tryParseJson } from "../src/util/json.js";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+const ALLOWED = new Set([".js", ".css", ".svg", ".woff2", ".map"]);
+const TARGETS = new Set([
+  "bun-linux-x64", "bun-linux-x64-baseline", "bun-linux-arm64", "bun-darwin-x64", "bun-darwin-x64-baseline", "bun-darwin-arm64",
+]);
+
+function fail(message: string): never {
+  console.error(`build-native: ${message}`);
+  process.exit(1);
+}
+
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  if (i === -1) return undefined;
+  const value = args[i + 1];
+  if (!value || value.startsWith("--")) fail(`${name} needs a value`);
+  return value;
+}
+
+function hostTarget(): string {
+  const os = process.platform === "darwin" ? "darwin" : process.platform === "linux" ? "linux" : undefined;
+  const arch = process.arch === "x64" ? "x64" : process.arch === "arm64" ? "arm64" : undefined;
+  if (!os || !arch) fail(`unsupported host ${process.platform}/${process.arch}; pass --target`);
+  return `bun-${os}-${arch}`;
+}
+
+function packageVersion(): string {
+  return stringField(recordOrEmpty(tryParseJson(readFileSync(path.join(ROOT, "package.json"), "utf8"))), "version") ??
+    fail("package.json has no version");
+}
+
+function gitCommit(): string {
+  if (process.env["GITHUB_SHA"]) return process.env["GITHUB_SHA"];
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Asset names referenced by a text file: assets/NAME (absolute or relative to the base) or ./NAME. */
+export function referencedAssets(text: string): Set<string> {
+  const names = new Set<string>();
+  for (const match of text.matchAll(/(?:\bassets\/|\.\/)([\w.-]+\.(?:js|css|svg|woff2))\b/g)) {
+    if (match[1]) names.add(match[1]);
+  }
+  return names;
+}
+
+export function collectUi(uiDir: string): { index: Buffer; assets: Map<string, Buffer> } {
+  const indexPath = path.join(uiDir, "index.html");
+  if (!existsSync(indexPath)) fail(`${indexPath} is missing; run bun run build:ui first`);
+  const index = readFileSync(indexPath);
+  const assetsDir = path.join(uiDir, "assets");
+  if (!existsSync(assetsDir)) fail(`${assetsDir} is missing`);
+
+  const assets = new Map<string, Buffer>();
+  for (const name of readdirSync(assetsDir)) {
+    const full = path.join(assetsDir, name);
+    if (!statSync(full).isFile()) fail(`unexpected directory ${full}; the server serves a flat assets directory`);
+    if (!ALLOWED.has(path.extname(name))) fail(`${name} has a type the server will not serve (${[...ALLOWED].join(", ")})`);
+    if (path.extname(name) === ".map") continue; // Source maps stay out of release executables.
+    assets.set(name, readFileSync(full));
+  }
+
+  const fromIndex = referencedAssets(index.toString("utf8"));
+  if (fromIndex.size === 0) fail("index.html references no /ui/assets/ files; is this the Vite build?");
+  const missing = new Set<string>();
+  const check = (names: Set<string>) => {
+    for (const name of names) if (!assets.has(name)) missing.add(name);
+  };
+  check(fromIndex);
+  for (const [name, body] of assets) {
+    if (name.endsWith(".js") || name.endsWith(".css")) check(referencedAssets(body.toString("utf8")));
+  }
+  if (missing.size) fail(`referenced assets are missing from ${assetsDir}: ${[...missing].join(", ")}`);
+  return { index, assets };
+}
+
+function main(): void {
+  const args = process.argv.slice(2);
+  const target = flag(args, "--target") ?? hostTarget();
+  if (!TARGETS.has(target)) fail(`unsupported target ${target}; use one of ${[...TARGETS].join(", ")}`);
+  const version = flag(args, "--version") ?? packageVersion();
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) fail(`invalid version ${version}`);
+  const commit = flag(args, "--commit") ?? gitCommit();
+  const uiDir = path.resolve(flag(args, "--ui-dir") ?? path.join(ROOT, "dist/ui"));
+  const outfile = path.resolve(flag(args, "--outfile") ?? path.join(ROOT, "dist/native", `always-on-${target.replace(/^bun-/, "").replace(/-baseline$/, "").replace("x64", "amd64")}`));
+
+  const { index, assets } = collectUi(uiDir);
+  const genDir = path.join(ROOT, ".temp/native");
+  rmSync(genDir, { recursive: true, force: true });
+  mkdirSync(genDir, { recursive: true });
+  const rel = (file: string) => JSON.stringify(path.relative(genDir, path.join(ROOT, file)).split(path.sep).join("/"));
+  const entry = path.join(genDir, "entry.ts");
+  writeFileSync(entry, [
+    "// Generated by scripts/build-native.ts. Do not edit.",
+    `import { registerBuildInfo } from ${rel("src/core/build-info.ts")};`,
+    `import { registerEmbeddedUi } from ${rel("src/http/ui/embedded.ts")};`,
+    `registerBuildInfo(${JSON.stringify({ version, commit, target })});`,
+    `registerEmbeddedUi(${JSON.stringify(index.toString("base64"))}, ${JSON.stringify(
+      [...assets].map(([name, body]) => [name, body.toString("base64")]),
+    )});`,
+    // Dynamic, so registration runs before the CLI module (and its main()) evaluates.
+    `await import(${rel("src/cli.ts")});`,
+    "",
+  ].join("\n"));
+
+  mkdirSync(path.dirname(outfile), { recursive: true });
+  const build = spawnSync("bun", [
+    "build", entry, "--compile", `--target=${target}`, `--outfile=${outfile}`,
+    // A service must not pick up .env or bunfig.toml from whatever directory it starts in.
+    "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig",
+    "--minify-syntax", "--minify-whitespace",
+  ], { cwd: ROOT, stdio: "inherit" });
+  if (build.status !== 0) fail(`bun build exited with ${build.status ?? build.signal}`);
+
+  const sizeMiB = Math.round(statSync(outfile).size / 104857.6) / 10;
+  console.log(JSON.stringify({ outfile, target, version, commit, uiAssets: assets.size, sizeMiB }));
+}
+
+if (import.meta.main) main();
