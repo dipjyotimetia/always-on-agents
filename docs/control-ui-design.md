@@ -1,0 +1,321 @@
+# Control UI design (React)
+
+Status: accepted. Where section 14 differs from an earlier section, section 14 wins. This replaces the single-file page in
+`src/http/ui/page.ts` (809 lines of string-embedded HTML, CSS and JS).
+
+## 1. Decision: React + Vite SPA, not Next.js
+
+The control UI is a private operator console for one person, served by the
+agent's own HTTP server on loopback or a Tailscale unix socket.
+
+| Need | React + Vite (static SPA) | Next.js |
+| --- | --- | --- |
+| Runs inside the existing `node:http` server, one process, one port | Yes: static files in `dist/ui` | No: needs its own Node server, or `output: export` which gives up everything Next adds |
+| Strict CSP with no inline script or style | Yes: `script-src 'self'; style-src 'self'` | App Router streams inline scripts; needs per-request nonces through middleware |
+| Auth is a header (`x-approval-secret`) kept in `sessionStorage`, or Tailscale identity | Works as today | Server components cannot see a `sessionStorage` secret; all data would be client-fetched anyway |
+| SEO, SSR, image optimisation, edge routes | Not needed | The main reasons to pick Next, none apply |
+| Runtime dependency weight in the Docker image | Zero (build-time only) | `next` + React at runtime, larger attack surface next to an agent with shell access |
+| Live feed over a `fetch` stream | Plain client code | Plain client code |
+
+So: **React 19 + Vite + TypeScript, built to static assets and served by the
+existing server.** React and Vite are `devDependencies`; the runtime image
+gains only files.
+
+## 2. Goals and non-goals
+
+Goals
+
+1. Feature parity with the current page: every view, action and keyboard shortcut.
+2. Add **Goals & outreach** (goals, heartbeat, offers and the outreach budget from PR 15).
+3. Real components, typed end to end against the server's read models.
+4. Keep the security posture: no inline code, no third-party origins, same auth and CSRF header, data rendered as text.
+5. Better phone use over Tailscale: bottom tab bar, large approve/deny targets, no horizontal scroll.
+
+Non-goals: changing auth, changing existing API response shapes, adding a
+component library or CSS framework, server-side rendering, i18n.
+
+## 3. Stack
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| View | React 19, function components, hooks | |
+| Build | Vite + `@vitejs/plugin-react` | Hashed assets, fast dev server with an `/api` proxy |
+| Server state | `@tanstack/react-query` | Cache, polling, invalidation after writes and on live events |
+| Routing | Hash routes with a small `useRoute()` hook (no router dependency) | Works at `/` and `/ui` with no server fallback; keeps today's `#/sessions/<key>` links |
+| Styling | Plain CSS files with design tokens as custom properties | No runtime style injection, so `style-src 'self'` holds. Dynamic sizes (chart bars) are set through the `style` prop, which React writes through the CSSOM and CSP allows |
+| Icons | Inline SVG React components in `ui/src/components/icons.tsx` | No icon font or CDN |
+| Types | `import type` from `src/http/ui/api.ts`, `snapshot.ts`, `ops/live.ts` | One definition for server and client; type-only imports are erased |
+| Tests | `bun test` for pure logic; a Playwright smoke script for the built app | No second test runner |
+
+No other runtime packages. Fonts are the system stack already in use.
+
+## 4. Repository layout
+
+```text
+ui/
+  index.html              static shell: <div id="root">, one module script, no inline code
+  vite.config.ts          root ui/, base "/ui/", outDir ../dist/ui, dev proxy /api -> 127.0.0.1:8787
+  tsconfig.json           DOM libs, jsx react-jsx, strict flags matching the root config, noEmit
+  src/
+    main.tsx              createRoot, QueryClientProvider, <App/>
+    App.tsx               auth gate or shell
+    styles/               tokens.css, base.css, components.css, views.css
+    lib/
+      api.ts              fetch wrapper: headers, 401 handling, typed get/post
+      auth.tsx            AuthProvider: secret, whoami, sign in/out
+      stream.ts           SSE-over-fetch client (reconnect, watchdog, since=)
+      sse.ts              pure SSE frame parser
+      live.tsx            LiveProvider: feed reducer, active runs, connection state
+      route.ts            hash parsing/formatting and useRoute()
+      format.ts           relative time, tokens, money, bytes, JSON pretty-print
+      queries.ts          query keys and useQuery/useMutation hooks per endpoint
+    components/           Shell, Sidebar, MobileNav, TopBar, Panel, Stat, Badge, DataTable,
+                          Button, Tabs, EmptyState, ErrorState, Skeleton, JsonBlock, Disclosure,
+                          ConfirmDialog, Toasts, ApprovalCard, RunCard, FeedItem, BarChart, KeyValue
+    views/                Overview, Live, Conversations, Approvals, Goals, Schedules, Agents,
+                          Memory, Usage, Policy, Secrets, Logs
+src/http/ui/
+  api.ts                  read models (adds goals and outreach)
+  snapshot.ts             dashboard snapshot (adds goal and offer counts)
+  static.ts               serves dist/ui with CSP and cache headers (replaces page.ts)
+```
+
+`src/http/ui/page.ts` is deleted.
+
+## 5. Serving and security
+
+`src/http/ui/static.ts` exports `serveUi(req, res, url): boolean`.
+
+- `GET /` and `GET /ui` return `index.html` with `cache-control: no-store`.
+- `GET /ui/assets/<file>` returns a built asset with
+  `cache-control: public, max-age=31536000, immutable` (Vite hashes the names).
+  `vite.config.ts` uses `base: "/ui/"`, so `index.html` references
+  `/ui/assets/...` absolutely and works from both `/` and `/ui`.
+- Only files listed in the directory at startup are served: the name is looked
+  up in a `Map` built from `readdirSync(dist/ui/assets)`, never joined into a
+  path from the request. Anything else is 404. Content types come from a fixed
+  table (`.js`, `.css`, `.svg`, `.woff2`, `.map`).
+- The UI directory is found relative to the module: `dist/ui` beside the
+  compiled server, or `../../dist/ui` when running from `src` with `bun run dev`.
+  An optional `UI_DIR` setting overrides it. If no build is present, `/ui`
+  answers with a short static page that says to run `bun run build`.
+- CSP for the document:
+  `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
+  This is stricter than the nonce policy it replaces, because there is no inline
+  code left to allow. `x-frame-options: DENY`, `x-content-type-options: nosniff`
+  and `referrer-policy: no-referrer` stay as today (BASE_HEADERS).
+- Vite settings that keep this true: `build.modulePreload.polyfill: false`,
+  `build.assetsInlineLimit: 0`, `build.cssCodeSplit: false`, no
+  `dangerouslySetInnerHTML` anywhere, no `eval`-style source maps.
+- Static assets are served without authentication, as the page is today. They
+  contain no data; every `/api/*` call still authenticates.
+- Auth is unchanged: the secret lives in `sessionStorage` (`aoa_secret`) and is
+  sent as `x-approval-secret`; every request carries `x-aoa-csrf: 1`;
+  `/api/whoami` decides between the gate and the shell; a 401 anywhere returns
+  to the gate.
+- The agent name comes from `/api/whoami` and is set as `document.title` in
+  code. Nothing is templated into HTML.
+
+## 6. API changes
+
+Existing routes and shapes are unchanged. Added:
+
+| Route | Returns / does |
+| --- | --- |
+| `GET /api/goals` | `{ goals: Goal[], maxActive, heartbeat: { cron, routine } }` from `listGoals(config.memoryDir)`; `routine` is the heartbeat routine row with its last run, or null |
+| `POST /api/goals/<slug>/status` | body `{ status }`, one of `GOAL_STATUSES`; validates slug with `GOAL_SLUG`; calls `setGoalStatus`; 404 for an unknown goal, 400 for a bad status |
+| `GET /api/outreach` | `{ state: OutreachState, config: { maxPerDay, hours, backoffDays }, sentToday, offers: Offer[] }` from `outreachState` and `listOffers` |
+| `POST /api/outreach/reopen` | body `{ topic }`; calls `reopenTopic`; returns `{ ok, reopened }` |
+| `GET /api/dashboard` | gains `goals: { active, total }` and `offers: { open }` |
+
+The operator may pause, resume, complete or abandon a goal and reopen a declined
+topic. Creating and editing goal text stays with the agent (code owns the file
+format); the UI shows a hint to ask the agent in a conversation.
+
+## 7. Information architecture
+
+Sidebar groups (desktop), in order:
+
+- **Operate**: Overview, Live runs, Conversations, Approvals (badge: pending count)
+- **Plan**: Goals & outreach (new), Schedules
+- **Knowledge**: Agents & skills, Memory
+- **Govern**: Usage, Policy, Secrets, Logs
+
+Routes: `#/overview`, `#/live`, `#/sessions[/<key>]`, `#/approvals`, `#/goals[/<slug>]`,
+`#/schedules`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/secrets`,
+`#/logs`. Unknown hashes go to Overview. Selection that is in component state
+today (memory file, session) moves into the route so the back button works.
+
+Top bar: view title and one-line description, live-feed status pill, runtime
+status pill (running count, or paused), Pause/Resume agent button, theme toggle
+(system, light, dark; stored in `localStorage` as `aoa_theme`, applied as
+`data-theme` on `<html>`).
+
+Mobile (`max-width: 760px`): the sidebar becomes a fixed bottom tab bar with
+Overview, Live, Chat, Approvals (badge) and More. More opens a sheet with the
+other views and Sign out. Split views (Conversations, Memory, Goals) show the
+list first and the detail as a pushed screen with a Back control. Touch targets
+are at least 44px. Tables that do not fit collapse to stacked cards.
+
+## 8. Views
+
+Each view is a component under `views/`, loaded with its own query, and wrapped
+in an error boundary that shows the error and a Retry button without taking
+down the shell. Loading shows skeleton blocks, not a blank panel. Empty states
+say what would make the list non-empty.
+
+| View | Content | Actions |
+| --- | --- | --- |
+| Overview | Stat row (running, approvals, inbox, runs today, spend 14 days, brain, active goals); Running now; Needs your decision; Live activity (last 40 feed items); Recent runs; Goals strip (active goals with next step) | Approve/Deny, open session, open goal |
+| Live runs | Active run cards with turns, tokens, tool calls, current step; full feed with filters (all, tools, text, errors), pause-scroll toggle, subagent items indented by depth | Clear feed, open session |
+| Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Clear taint (confirm dialog) |
+| Approvals | Waiting cards with tool, session, age, expiry and pretty-printed arguments open by default; History table | Approve, Deny (button disabled while its request runs) |
+| Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
+| Schedules | Routines table (cron, status, next due, last run) and one-off timers | Run now, Pause/Resume |
+| Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
+| Memory | File tree with sizes; file content as monospace text | none (read only) |
+| Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (idempotency key kept until success) |
+| Policy | Policy path, custom or default, rules rendered as key/value and JSON | none |
+| Secrets | 1Password status, catalog, vault entries, access audit | none |
+| Logs | Inbox events with status filter; outbox | Retry dead event |
+
+Refresh model: the Overview and Approvals queries refetch every 10 seconds and
+whenever a `run.end` or `tool.end` with `deferred` arrives on the live stream;
+other views refetch on focus and after their own mutations. Mutations
+invalidate the affected query keys and show a toast.
+
+## 9. Live stream
+
+`lib/stream.ts` keeps today's protocol: `GET /api/stream?since=<seq>` read with
+`fetch` (so the auth header applies), `hello` events carry `epoch`, `seq` and
+`active`; a changed epoch resets the feed and sequence; a 45 second watchdog
+drops a silent connection; reconnect backs off from 1 to 15 seconds; 401 signs
+out. `lib/sse.ts` is the pure frame parser. `lib/live.tsx` holds a reducer:
+
+```ts
+type LiveState = {
+  status: "connecting" | "live" | "offline";
+  epoch: string;
+  lastSeq: number;
+  feed: LiveEvent[];              // newest first, capped at 500
+  active: Map<string, ActiveRun>; // by run id, updated from events
+};
+```
+
+Feed items update at most once per animation frame (events are batched) so a
+busy run does not re-render the app per token.
+
+## 10. Visual design
+
+The look is an evolution of the current one, kept as tokens in `tokens.css`:
+
+- Dark default (`--bg #121415`, panels `#1b1e1f`, lime accent `#ddf69b`), light
+  theme (`--bg #f6f6f3`, olive accent `#4f6b12`); semantic `--ok --warn --danger --info`.
+- 4px spacing scale (`--s1`..`--s8`), radii 8/12/16, one elevation for overlays.
+- Type: system sans 14/1.5; mono for numbers, ids, tool names; tabular numerals in tables.
+- Status is never colour alone: badges carry text, feed dots pair with labels.
+- Motion: 120ms fades on overlays and toasts only; all disabled under
+  `prefers-reduced-motion`.
+- Focus: 2px accent outline on `:focus-visible`; dialogs trap focus (native
+  `<dialog>`); the feed is `aria-live="off"` and toasts are `role="status"`.
+- Contrast: text and badge colours meet WCAG AA on their panels in both themes.
+
+Keyboard: `g` then `o l c a g s m u p x` jumps to a view (shown in a `?` help
+dialog); `/` focuses the search box where one exists; `Esc` closes overlays.
+Shortcuts are ignored while typing in an input.
+
+## 11. Build, scripts, CI, Docker
+
+- `package.json` scripts: `build:server` (`tsc -p tsconfig.json`), `build:ui`
+  (`vite build --config ui/vite.config.ts`), `build` runs both, `dev:ui`
+  (`vite --config ui/vite.config.ts`), `typecheck` also runs
+  `tsc -p ui/tsconfig.json`. Biome's `files.includes` gains `ui/src/**/*.ts(x)`.
+- CI runs the build before tests, because the serving test reads `dist/ui`.
+- Dockerfile build stage copies `ui/` and runs `bun run build`; the runtime
+  stage already copies `dist`, which now includes `dist/ui`.
+- Local development: `bun run dev serve` in one terminal, `bun run dev:ui` in
+  another; Vite proxies `/api` to the agent.
+
+## 12. Tests
+
+- `tests/control-ui.test.ts`: the page test now checks the stricter CSP, that
+  `index.html` has no inline script, style or event handler, that a hashed asset
+  is served with an immutable cache header, and that traversal and unknown
+  names are 404. New cases cover the goals and outreach routes, including auth
+  and validation.
+- `tests/ui-lib.test.ts`: SSE parser (split frames, CRLF, comments), live
+  reducer (epoch reset, cap, active-run updates), route parse/format round trip,
+  formatters.
+- `scripts/ui-smoke.ts`: starts the runtime with `BRAIN=mock`, opens the built
+  UI in Chromium through `playwright-core`, signs in, visits every route at
+  desktop and phone widths, fails on any console error or CSP violation, and
+  writes screenshots. It is run by hand and skipped when no browser is installed.
+
+## 13. Rollout
+
+One pull request. The old page is removed in the same change; there is no flag,
+because the API is unchanged and a missing build is reported by `/ui` itself.
+
+## 14. Design review amendments
+
+Findings from the design review, checked against the code. These are binding.
+
+Build and types
+
+1. Wire types live in a new import-free `src/http/ui/types.ts` (row types, the
+   dashboard snapshot, live events, goals, offers, every response shape). The
+   server's read models and the UI both import from it. The UI never imports a
+   module that reaches `node:*` or `bun:sqlite`.
+2. Logic that tests cover is in pure `.ts` files with no React or DOM types:
+   `lib/sse.ts`, `lib/live-reducer.ts`, `lib/route.ts` (parse/format only; the
+   hook is in `lib/use-route.ts`), `lib/format.ts`. `tests/ui-lib.test.ts`
+   imports only those, so `tsconfig.test.json` needs no DOM lib or JSX.
+3. `UI_DIR` becomes `config.uiDir`. The serving test points it at a fixture
+   directory it writes itself, so `bun run check` does not need a build. The
+   asset map is built per server instance, not at module load.
+4. Default UI directory: `../../../dist/ui` from `src/http/ui/static.ts`,
+   `../../ui` from `dist/http/ui/static.js`. Take the first that exists.
+5. `.dockerignore` gains `!ui/` (and the Vite config and UI tsconfig if they sit
+   elsewhere). `devDependencies` gain `react`, `react-dom`, `@types/react`,
+   `@types/react-dom`, `vite`, `@vitejs/plugin-react`, `@tanstack/react-query`;
+   `bun.lock` is updated. Vite sets `build.emptyOutDir: true`.
+6. Static assets are served only when `config.enableUi` is true.
+7. Development: start the agent with `ALLOWED_HOSTS=localhost:5173` so the
+   Host and Origin checks accept the Vite dev server; document it.
+
+Behaviour
+
+8. The shell polls `/api/dashboard` every 6 seconds on every view (it feeds the
+   paused pill, running count, approvals badge and tab title). On `run.end` the
+   client invalidates dashboard, session, sessions, approvals, schedules, logs,
+   goals and outreach. The open conversation also refetches every 6 seconds.
+9. New routes never answer 500 for bad input: unknown goal is 404 (`readGoal`),
+   bad status or slug is 400 (`isGoalStatus`, `GOAL_SLUG`), the active-goal cap
+   on resume is 409, a topic that does not normalise is 400.
+10. `/api/outreach` reports `sentLast24h`, the same rolling count the budget
+    uses. `Offer` keeps its snake_case fields.
+11. Hash routes encode and decode each segment (`encodeURIComponent`); session
+    keys may contain `/` and `#`, and memory paths contain `/`.
+12. `index.html` keeps the `color-scheme` and `theme-color` metas. A stored
+    theme is applied by the first module, with no inline script.
+
+Parity with the current page (all kept)
+
+- Shortcuts: digits `1`-`9`, `0` jump to the first ten views; `g` plus a letter
+  covers all twelve. Ctrl/Cmd+Enter sends a message, Enter makes a new line.
+- Conversations: operator messages unwrapped, "you approved/denied" entries,
+  compacted-summary disclosure, `notify_user` shown as a reply, optimistic
+  "queued" bubble, "Working..." indicator while a run is active, scroll to the
+  newest message, list badges (pending approvals, tainted, cost), engine badge.
+- Overview: Wallet stat. Usage: "By agent" table.
+- Live: per-session filter, `tool.start` folded into its `tool.end`, `turn`
+  events hidden.
+- Shell: pending count in the tab title, confirmation before Pause, Sign out
+  hidden under Tailscale sign-in, identity panel, gate hint for Tailscale and a
+  message for a rejected secret.
+- Approvals: result disclosure in history. Schedules: Agent column, session
+  link, CLI hint. Policy: load-error state, defaults table, tainted-escalation
+  list. Secrets: catalog error and allowed-use column.
+
+Read `src/http/ui/page.ts` at the parent commit as the reference for anything
+not spelled out here.
