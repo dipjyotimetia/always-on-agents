@@ -1,0 +1,98 @@
+import type { LiveEvent, StreamHello } from "../../../src/http/ui/types.js";
+import { authHeaders } from "./api.js";
+import { createBackoff } from "./backoff.js";
+import { isLiveEvent, parseHello, type LiveStatus } from "./live-reducer.js";
+import { createSseParser } from "./sse.js";
+
+/**
+ * The live feed: GET /api/stream?since=<seq> read with fetch, so the auth
+ * header applies. The server pings every 15 seconds; 45 seconds of silence
+ * drops the connection. Reconnects back off from 1 to 15 seconds.
+ */
+
+export type StreamHandlers = {
+  since(): number;
+  onHello(hello: StreamHello): void;
+  onEvent(event: LiveEvent): void;
+  onStatus(status: LiveStatus): void;
+  onUnauthorized(): void;
+};
+
+const WATCHDOG_MS = 45_000;
+const MIN_DELAY_MS = 1_000;
+const MAX_DELAY_MS = 15_000;
+
+export function openStream(handlers: StreamHandlers): () => void {
+  const controller = new AbortController();
+  const { signal } = controller;
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+
+  const backoff = createBackoff(MIN_DELAY_MS, MAX_DELAY_MS);
+
+  const readOnce = async (): Promise<"again" | "stop"> => {
+    handlers.onStatus("connecting");
+    const res = await fetch(`/api/stream?since=${handlers.since()}`, { headers: authHeaders(), signal, cache: "no-store" });
+    if (res.status === 401) {
+      handlers.onUnauthorized();
+      return "stop";
+    }
+    if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
+    backoff.reset();
+    handlers.onStatus("live");
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    const parser = createSseParser();
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        reader.cancel().catch(() => {});
+      }, WATCHDOG_MS);
+    };
+    arm();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        arm();
+        for (const message of parser.push(value)) {
+          let data: unknown;
+          try {
+            data = JSON.parse(message.data);
+          } catch {
+            continue;
+          }
+          if (message.event === "hello") {
+            const hello = parseHello(data);
+            if (hello) handlers.onHello(hello);
+          } else if (message.event === "live" && isLiveEvent(data)) {
+            handlers.onEvent(data);
+          }
+        }
+      }
+    } finally {
+      clearTimeout(watchdog);
+    }
+    return "again";
+  };
+
+  const loop = async () => {
+    while (!signal.aborted) {
+      try {
+        if (await readOnce() === "stop") return;
+      } catch {
+        if (signal.aborted) return;
+      }
+      handlers.onStatus("offline");
+      await sleep(backoff.next());
+    }
+  };
+  void loop();
+  return () => controller.abort();
+}

@@ -4,4 +4,5 @@
 !bun.lock
 !tsconfig.json
 !src/
+!ui/
 !examples/

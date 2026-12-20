@@ -6,27 +6,13 @@ import { listSilences, silenceStats } from "../../ops/silence.js";
 import type { LiveBus } from "../../ops/live.js";
 import { getUsage } from "./api.js";
 import { listMcpServers, listPendingElicitations } from "../../mcp/store.js";
+import { listGoals } from "../../memory/goals.js";
+import type {
+  DashboardSnapshot, SnapshotDeferredRow, SnapshotEventRow, SnapshotOutboxRow, SnapshotRunRow, SnapshotTimerRow,
+} from "./types.js";
 
-type SnapshotEventRow = {
-  id: number; source: string; source_id: string; session_key: string | null; status: string;
-  attempts: number; last_error: string | null; created_at: string;
-};
-type SnapshotRunRow = {
-  id: number; session_key: string | null; outcome: string; silence_reason: string | null;
-  tokens_in: number | null; tokens_out: number | null; created_at: string;
-};
-type SnapshotDeferredRow = {
-  id: string; tool_name: string; status: string; session_key: string; arguments_json: string;
-  expires_at: string; created_at: string;
-};
-type SnapshotOutboxRow = {
-  id: number; channel: string; status: string; body: string; created_at: string; sent_at: string | null;
-};
-type SnapshotTimerRow = {
-  id: number; kind: string; due_at: string; status: string; session_key: string | null; payload: string;
-};
 
-export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus) {
+export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus): DashboardSnapshot {
   const metrics = getBacklogMetrics(db, config);
   const events = db
     .prepare<SnapshotEventRow, []>(
@@ -60,6 +46,10 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus) {
        FROM timers WHERE status = 'active' ORDER BY due_at ASC LIMIT 15`,
     )
     .all();
+  const goals = goalCounts(config.memoryDir);
+  const openOffers = db
+    .prepare<{ c: number }, []>(`SELECT COUNT(*) AS c FROM offers WHERE inbox_id = 'default' AND status = 'sent'`)
+    .get()?.c ?? 0;
 
   return {
     at: new Date().toISOString(),
@@ -78,5 +68,17 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus) {
     agentName: config.agentName,
     tailscale: config.tailscaleUsers.length > 0,
     mcp: { servers: listMcpServers(db), elicitations: listPendingElicitations(db) },
+    goals,
+    offers: { open: openOffers },
   };
+}
+
+/** Goal counts for the dashboard; a goals directory that cannot be listed counts as none. */
+function goalCounts(memoryDir: string): { active: number; total: number } {
+  try {
+    const goals = listGoals(memoryDir);
+    return { active: goals.filter((goal) => goal.status === "active").length, total: goals.length };
+  } catch {
+    return { active: 0, total: 0 };
+  }
 }

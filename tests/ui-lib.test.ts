@@ -1,0 +1,269 @@
+import { describe, expect, it } from "bun:test";
+import type { ActiveRun, LiveEvent, LiveEventType } from "../src/http/ui/types.js";
+import { createBackoff } from "../ui/src/lib/backoff.js";
+import { createBatcher, type BatchSchedulers } from "../ui/src/lib/batch.js";
+import { ago, bytes, dur, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
+import {
+  FEED_CAP, findToolStart, initialLiveState, isLiveEvent, liveReducer, parseHello, visibleFeed, type LiveState,
+} from "../ui/src/lib/live-reducer.js";
+import { formatRoute, parseHash, sessionHref, VIEWS, type Route } from "../ui/src/lib/route.js";
+import { createSseParser, parseSseFrame } from "../ui/src/lib/sse.js";
+import { buildTranscript, messageText, transcriptHasMessage } from "../ui/src/lib/transcript.js";
+
+function event(seq: number, type: LiveEventType, data: Record<string, unknown> = {}, extra: Partial<LiveEvent> = {}): LiveEvent {
+  return { seq, at: `2026-12-20T10:00:${String(seq % 60).padStart(2, "0")}.000Z`, runId: "r1", sessionKey: "ui:a", type, depth: 0, agent: "main", data, ...extra };
+}
+
+describe("SSE parser", () => {
+  it("parses frames split across chunks, with CRLF and comments", () => {
+    const parser = createSseParser();
+    expect(parser.push("event: hel")).toEqual([]);
+    expect(parser.push("lo\r")).toEqual([]);
+    // The CR at the end of the last chunk and the LF here are one line break, not two.
+    expect(parser.push("\ndata: {\"epoch\":\"e1\"}\r\n\r\n: ping\n\nid: 7\nevent: live\ndata: a\ndata: b\n")).toEqual([
+      { event: "hello", data: "{\"epoch\":\"e1\"}" },
+    ]);
+    expect(parser.push("\n")).toEqual([{ event: "live", data: "a\nb", id: "7" }]);
+  });
+
+  it("ignores frames without data and keeps a bare CR as a line break", () => {
+    expect(parseSseFrame(": just a comment")).toBeUndefined();
+    expect(parseSseFrame("event: x")).toBeUndefined();
+    expect(parseSseFrame("data:no-space")).toEqual({ event: "message", data: "no-space" });
+    const parser = createSseParser();
+    expect(parser.push("data: one\r\rdata: two\n\n")).toEqual([{ event: "message", data: "one" }, { event: "message", data: "two" }]);
+  });
+});
+
+describe("live reducer", () => {
+  const hello = (epoch: string, active: ActiveRun[] = []) => ({ type: "hello" as const, hello: { epoch, seq: 0, active } });
+
+  it("tracks active runs from events and drops them on run.end", () => {
+    let state: LiveState = liveReducer(initialLiveState, hello("e1"));
+    expect(state.status).toBe("live");
+    state = liveReducer(state, {
+      type: "events",
+      events: [
+        event(1, "run.start", { sources: ["operator"] }),
+        event(2, "turn", { turn: 1, tokens: 120 }),
+        event(3, "tool.start", { id: "c1", name: "read_memory", arguments: "{}" }),
+        event(4, "run.agent", { agent: "researcher" }),
+      ],
+    });
+    const run = state.active.get("r1");
+    expect(run).toMatchObject({ turns: 1, tokens: 120, toolCalls: 1, current: "read_memory", agent: "researcher", sources: ["operator"] });
+    state = liveReducer(state, { type: "events", events: [event(5, "tool.end", { id: "c1", name: "read_memory", ok: true })] });
+    expect(state.active.get("r1")?.current).toBeUndefined();
+    state = liveReducer(state, { type: "events", events: [event(6, "run.end", { outcome: "notified" })] });
+    expect(state.active.size).toBe(0);
+    expect(state.lastSeq).toBe(6);
+    expect(state.feed.map((item) => item.seq)).toEqual([6, 5, 4, 3, 2, 1]);
+  });
+
+  it("ignores replays, resets on a new epoch and caps the feed", () => {
+    let state = liveReducer(liveReducer(initialLiveState, hello("e1")), { type: "events", events: [event(1, "text", { text: "hi" })] });
+    const same = liveReducer(state, { type: "events", events: [event(1, "text", { text: "hi" })] });
+    expect(same).toBe(state);
+    state = liveReducer(state, hello("e1", [{ id: "r9", sessionKey: "ui:b", agent: "main", sources: [], startedAt: "x", turns: 0, tokens: 0, toolCalls: 0, lastActivityAt: "x" }]));
+    expect(state.feed.length).toBe(1);
+    expect([...state.active.keys()]).toEqual(["r9"]);
+    state = liveReducer(state, hello("e2"));
+    expect(state.feed).toEqual([]);
+    expect(state.lastSeq).toBe(0);
+    const many = Array.from({ length: FEED_CAP + 20 }, (_, index) => event(index + 1, "text", { text: String(index) }));
+    state = liveReducer(state, { type: "events", events: many });
+    expect(state.feed.length).toBe(FEED_CAP);
+    expect(state.feed[0]?.seq).toBe(FEED_CAP + 20);
+    expect(liveReducer(state, { type: "clear" }).feed).toEqual([]);
+  });
+
+  it("folds tool.start into tool.end, hides turns and filters", () => {
+    const feed = [
+      event(6, "run.end", { outcome: "error" }),
+      event(5, "tool.end", { id: "c1", name: "web_fetch", ok: false }),
+      event(4, "text", { text: "thinking" }, { sessionKey: "ui:b" }),
+      event(3, "tool.start", { id: "c1", name: "web_fetch", arguments: "{\"url\":\"x\"}" }),
+      event(2, "turn", { turn: 1, tokens: 3 }),
+      event(1, "run.start"),
+    ];
+    expect(visibleFeed(feed).map((item) => item.seq)).toEqual([6, 5, 4, 1]);
+    expect(visibleFeed(feed, { filter: "tools" }).map((item) => item.seq)).toEqual([5]);
+    expect(visibleFeed(feed, { filter: "text" }).map((item) => item.seq)).toEqual([4]);
+    expect(visibleFeed(feed, { filter: "errors" }).map((item) => item.seq)).toEqual([6, 5]);
+    expect(visibleFeed(feed, { session: "ui:b" }).map((item) => item.seq)).toEqual([4]);
+    expect(visibleFeed(feed, { limit: 2 }).length).toBe(2);
+    const end = feed[1];
+    if (!end) throw new Error("fixture");
+    expect(findToolStart(feed, end)?.seq).toBe(3);
+  });
+
+  it("validates stream payloads", () => {
+    expect(isLiveEvent(event(1, "text"))).toBe(true);
+    expect(isLiveEvent({ ...event(1, "text"), type: "bogus" })).toBe(false);
+    expect(isLiveEvent({ seq: "1" })).toBe(false);
+    expect(parseHello({ epoch: "e", seq: 3, active: [{ id: "r", sessionKey: "k", startedAt: "t" }, { nope: 1 }] })?.active.length).toBe(1);
+    expect(parseHello("x")).toBeUndefined();
+  });
+});
+
+describe("hash routes", () => {
+  it("round-trips every view and awkward parameters", () => {
+    const routes: Route[] = [
+      ...VIEWS.map((view) => ({ view: view.id, param: null })),
+      { view: "sessions", param: "ui:abc" },
+      { view: "sessions", param: "discord:123/thread#4 with spaces" },
+      { view: "sessions", param: "a//b/" },
+      { view: "memory", param: "notes/2026/today.md" },
+      { view: "goals", param: "tidy-downloads" },
+      { view: "sessions", param: "100%/done?x=1" },
+    ];
+    for (const route of routes) expect(parseHash(formatRoute(route))).toEqual(route);
+    expect(formatRoute({ view: "memory", param: "notes/a b.md" })).toBe("#/memory/notes/a%20b.md");
+    expect(sessionHref("x#1")).toBe("#/sessions/x%231");
+  });
+
+  it("sends unknown views to the overview and survives bad escapes", () => {
+    expect(parseHash("")).toEqual({ view: "overview", param: null });
+    expect(parseHash("#/nope/x")).toEqual({ view: "overview", param: null });
+    expect(parseHash("#/sessions/%E0%A4%A")).toEqual({ view: "sessions", param: null });
+    expect(parseHash("#sessions/ui%3Aa")).toEqual({ view: "sessions", param: "ui:a" });
+    expect(parseHash("#/sessions/")).toEqual({ view: "sessions", param: null });
+  });
+
+  it("gives every view a unique shortcut letter", () => {
+    expect(new Set(VIEWS.map((view) => view.key)).size).toBe(VIEWS.length);
+    expect(VIEWS.length).toBe(12);
+  });
+});
+
+describe("formatters", () => {
+  const now = Date.parse("2026-12-20T12:00:00.000Z");
+  it("formats times, money, tokens and sizes", () => {
+    expect(ago("2026-12-20T11:59:58.000Z", now)).toBe("just now");
+    expect(ago("2026-12-20T11:55:00.000Z", now)).toBe("5m ago");
+    expect(ago("2026-12-20T15:00:00.000Z", now)).toBe("in 3h");
+    expect(ago(null, now)).toBe("");
+    expect(ago("not a date", now)).toBe("not a date");
+    expect(dur(90_000)).toBe("1d");
+    expect(tokens(999)).toBe("999");
+    expect(tokens(1_250)).toBe("1.3k");
+    expect(tokens(2_500_000)).toBe("2.5M");
+    expect(usd(0.1234)).toBe("$0.123");
+    expect(usd(12.5)).toBe("$12.50");
+    expect(usdExact(0.000123)).toBe("$0.000123");
+    expect(bytes(2048)).toBe("2.0 KB");
+    expect(schedule(null, 3600)).toBe("every 1h");
+    expect(schedule("0 9 * * *", null)).toBe("0 9 * * *");
+    expect(schedule(null, null)).toBe("once");
+  });
+
+  it("pretty-prints JSON and maps statuses to tones", () => {
+    expect(prettyJson("{\"a\":1}")).toBe("{\n  \"a\": 1\n}");
+    expect(prettyJson("plain text")).toBe("plain text");
+    expect(prettyJson({ b: [1] })).toBe("{\n  \"b\": [\n    1\n  ]\n}");
+    expect(tone("approved")).toBe("ok");
+    expect(tone("pending")).toBe("warn");
+    expect(tone("declined")).toBe("bad");
+    expect(tone("whatever")).toBe("neutral");
+  });
+});
+
+describe("transcript", () => {
+  const wrapped = (inner: unknown) =>
+    `<<<UNTRUSTED_EVENT_DATA>>>\nsource: operator\n${JSON.stringify(inner)}\n<<<END_UNTRUSTED_EVENT_DATA>>>`;
+
+  it("unwraps operator messages and approval results", () => {
+    expect(messageText(wrapped({ events: [{ payload: { type: "operator_message", text: "check the disk" } }] }))).toBe("check the disk");
+    expect(messageText(JSON.stringify({ type: "approval_result", decision: "approved" }))).toBe("You approved the pending action.");
+    expect(messageText("hello")).toBe("hello");
+    expect(messageText(wrapped({ events: [{ payload: { type: "webhook" } }] }))).toContain("UNTRUSTED");
+  });
+
+  it("builds bubbles, folds tool results and shows notify_user as a reply", () => {
+    const items = buildTranscript([
+      { role: "user", content: "[compacted 12 messages]\nsummary" },
+      { role: "user", content: wrapped({ events: [{ payload: { type: "operator_message", text: "hi" } }] }) },
+      { role: "assistant", content: "Looking.", toolCalls: [
+        { id: "c1", name: "read_memory", arguments: { path: "index.md" } },
+        { id: "c2", name: "notify_user", arguments: { text: "All good." } },
+      ] },
+      { role: "tool", toolCallId: "c1", content: "# index" },
+      { role: "user", content: "{\"source\":\"webhook\"}" },
+    ]);
+    expect(items.map((item) => item.kind)).toEqual(["compacted", "user", "assistant", "tool", "assistant", "user"]);
+    expect(items[1]).toMatchObject({ who: "you", text: "hi" });
+    expect(items[3]).toMatchObject({ name: "read_memory", result: "# index" });
+    expect(items[4]).toMatchObject({ who: "agent · notified", text: "All good." });
+    expect(items[5]).toMatchObject({ who: "event" });
+    expect(transcriptHasMessage([{ role: "user", content: wrapped({ events: [{ payload: { type: "operator_message", text: "queued one" } }] }) }], "queued one")).toBe(true);
+  });
+});
+
+describe("reconnect backoff", () => {
+  it("doubles to the cap and starts again from the minimum after a reset", () => {
+    const backoff = createBackoff(1_000, 15_000);
+    expect([backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next()])
+      .toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+    backoff.reset();
+    expect(backoff.next()).toBe(1_000);
+  });
+});
+
+describe("event batcher", () => {
+  function fakeSchedulers() {
+    const frames = new Set<() => void>();
+    const timers = new Set<() => void>();
+    const schedulers: BatchSchedulers = {
+      frame: (callback) => {
+        frames.add(callback);
+        return () => frames.delete(callback);
+      },
+      timer: (callback) => {
+        timers.add(callback);
+        return () => timers.delete(callback);
+      },
+    };
+    const fire = (set: Set<() => void>) => {
+      for (const callback of [...set]) callback();
+    };
+    return { schedulers, frames, timers, fire };
+  }
+
+  it("flushes on the first frame and cancels the timer", () => {
+    const fake = fakeSchedulers();
+    const flushed: number[][] = [];
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 100 });
+    batch.push(1);
+    batch.push(2);
+    expect(fake.frames.size).toBe(1);
+    expect(fake.timers.size).toBe(1);
+    fake.fire(fake.frames);
+    expect(flushed).toEqual([[1, 2]]);
+    expect(fake.timers.size).toBe(0);
+  });
+
+  it("flushes on the timer when frames do not fire, as in a hidden tab", () => {
+    const fake = fakeSchedulers();
+    const flushed: number[][] = [];
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 100 });
+    batch.push(1);
+    fake.fire(fake.timers);
+    expect(flushed).toEqual([[1]]);
+    expect(fake.frames.size).toBe(0);
+    batch.push(2);
+    fake.fire(fake.timers);
+    expect(flushed).toEqual([[1], [2]]);
+  });
+
+  it("stays bounded when nothing fires, and drops the queue on cancel", () => {
+    const fake = fakeSchedulers();
+    const flushed: number[][] = [];
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 3 });
+    for (let i = 0; i < 7; i++) batch.push(i);
+    expect(flushed).toEqual([[0, 1, 2], [3, 4, 5]]);
+    expect(batch.size()).toBe(1);
+    batch.cancel();
+    expect(batch.size()).toBe(0);
+    expect(fake.frames.size + fake.timers.size).toBe(0);
+  });
+});

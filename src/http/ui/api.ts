@@ -14,22 +14,20 @@ import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { listRoutines } from "../../timers/routines.js";
 import { errorMessage } from "../../util/errors.js";
 import { asRecord, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
+import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
+import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
+import { listOffers, outreachState } from "../../outbox/offers.js";
+import type {
+  ApprovalRow, CatalogResponse, EventRow, GoalsResponse, MemoryFileResponse, MemoryFileRow, OutboxRow, OutreachResponse,
+  PolicyView, RoutineWithLastRun, SchedulesResponse, SecretsView, SessionDetail, SessionEventRow, SessionListRow,
+  SessionRunRow, TimerRow, TranscriptEntry, UsageResponse, WalletView,
+} from "./types.js";
+
+export type {
+  ApprovalRow, EventRow, OutboxRow, SessionEventRow, SessionListRow, SessionRunRow, TimerRow, TranscriptEntry,
+} from "./types.js";
 
 /** Read models for the control UI. Everything here is a query; nothing writes. */
-
-export type SessionListRow = {
-  sessionKey: string;
-  inboxId: string;
-  status: string;
-  tainted: number;
-  updatedAt: string;
-  summary: string;
-  messages: number;
-  runs: number;
-  costUsd: number;
-  lastOutcome: string | null;
-  pendingApprovals: number;
-};
 
 type SessionRow = {
   session_key: string;
@@ -41,79 +39,6 @@ type SessionRow = {
   transcript_json: string;
   sdk_session_id: string | null;
 };
-
-export type SessionRunRow = {
-  id: number;
-  outcome: string;
-  silenceReason: string | null;
-  tokensIn: number | null;
-  tokensOut: number | null;
-  costUsd: number | null;
-  agent: string | null;
-  createdAt: string;
-};
-
-export type SessionEventRow = {
-  id: number;
-  source: string;
-  status: string;
-  attempts: number;
-  lastError: string | null;
-  createdAt: string;
-  payload: string;
-};
-
-export type ApprovalRow = {
-  id: string;
-  sessionKey: string;
-  toolName: string;
-  arguments: string;
-  status: string;
-  createdAt: string;
-  expiresAt: string;
-  resolvedAt: string | null;
-  executedAt: string | null;
-  result: string;
-};
-
-export type TimerRow = {
-  id: number;
-  kind: string;
-  dueAt: string;
-  everySeconds: number | null;
-  cron: string | null;
-  status: string;
-  sessionKey: string | null;
-  payload: string;
-  updatedAt: string;
-};
-
-export type EventRow = {
-  id: number;
-  source: string;
-  sourceId: string;
-  sessionKey: string | null;
-  status: string;
-  attempts: number;
-  maxAttempts: number;
-  lastError: string | null;
-  createdAt: string;
-  updatedAt: string;
-  payload: string;
-};
-
-export type OutboxRow = {
-  id: number;
-  channel: string;
-  status: string;
-  attempts: number;
-  body: string;
-  createdAt: string;
-  sentAt: string | null;
-};
-
-/** A transcript entry as the UI shows it: the stored message with its content clipped. */
-export type TranscriptEntry = JsonObject & { content: string };
 
 /** The stored transcript without system prompts; entries that are not messages are skipped. */
 function readTranscript(json: string): TranscriptEntry[] {
@@ -143,7 +68,7 @@ export function listSessions(db: Db, limit = 200): SessionListRow[] {
   ).all(limit);
 }
 
-export function getSessionDetail(db: Db, sessionKey: string) {
+export function getSessionDetail(db: Db, sessionKey: string): SessionDetail | undefined {
   const row = db.query<SessionRow, [string]>(
     `SELECT session_key, inbox_id, status, tainted, updated_at, compact_summary, transcript_json, sdk_session_id
      FROM sessions WHERE session_key = ? ORDER BY updated_at DESC LIMIT 1`,
@@ -184,7 +109,7 @@ export function listApprovals(db: Db, limit = 100): ApprovalRow[] {
   ).all(limit);
 }
 
-export function listSchedules(db: Db) {
+export function listSchedules(db: Db): SchedulesResponse {
   const timers = db.query<TimerRow, []>(
     `SELECT t.id, t.kind, t.due_at AS dueAt, t.every_s AS everySeconds, t.cron, t.status,
             t.session_key AS sessionKey, substr(t.payload, 1, 600) AS payload, t.updated_at AS updatedAt
@@ -192,16 +117,20 @@ export function listSchedules(db: Db) {
      WHERE r.name IS NULL AND t.status = 'active'
      ORDER BY t.due_at ASC LIMIT 100`,
   ).all();
-  const routines = listRoutines(db).map((routine) => ({
+  const routines = listRoutines(db).map((routine) => withLastRun(db, routine));
+  return { routines, timers };
+}
+
+function withLastRun(db: Db, routine: ReturnType<typeof listRoutines>[number]): RoutineWithLastRun {
+  return {
     ...routine,
     lastRun: db.query<{ outcome: string; created_at: string }, [string]>(
       `SELECT outcome, created_at FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 1`,
     ).get(`routine:${routine.name}`) ?? null,
-  }));
-  return { routines, timers };
+  };
 }
 
-export function listCatalog(config: Config) {
+export function listCatalog(config: Config): CatalogResponse {
   const agents = [...loadAgents(config.agentsDir).values()].map((agent) => ({
     name: agent.name,
     description: agent.description,
@@ -226,9 +155,9 @@ export function listCatalog(config: Config) {
   return { agents, skills, pendingSkills };
 }
 
-export function listMemoryFiles(memoryDir: string) {
+export function listMemoryFiles(memoryDir: string): MemoryFileRow[] {
   const root = path.resolve(memoryDir);
-  const files: { path: string; bytes: number; updatedAt: string }[] = [];
+  const files: MemoryFileRow[] = [];
   const walk = (dir: string, depth: number) => {
     if (depth > 4) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -249,11 +178,11 @@ export function listMemoryFiles(memoryDir: string) {
   return files.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-export function readMemory(memoryDir: string, relPath: string) {
+export function readMemory(memoryDir: string, relPath: string): MemoryFileResponse {
   return { path: relPath, content: clip(readMemoryFile(memoryDir, relPath), 200_000) };
 }
 
-export function getUsage(db: Db, days: number) {
+export function getUsage(db: Db, days: number): UsageResponse {
   const rows = getUsageReport(db, days);
   const totals = rows.reduce(
     (sum, row) => ({
@@ -267,7 +196,7 @@ export function getUsage(db: Db, days: number) {
   return { days, rows, totals };
 }
 
-export function getPolicyView(config: Config) {
+export function getPolicyView(config: Config): PolicyView {
   const custom = existsSync(config.policyPath);
   try {
     return { path: config.policyPath, custom, policy: loadPolicy(config.policyPath), error: null };
@@ -276,7 +205,7 @@ export function getPolicyView(config: Config) {
   }
 }
 
-export function getSecretsView(config: Config, db: Db, broker?: SecretBroker) {
+export function getSecretsView(config: Config, db: Db, broker?: SecretBroker): SecretsView {
   let error: string | null = null;
   let catalog: JsonObject[] = [];
   try {
@@ -302,7 +231,7 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker) {
   };
 }
 
-export function getWalletView(db: Db, account = inboxAccount("default")) {
+export function getWalletView(db: Db, account = inboxAccount("default")): WalletView {
   return walletView(db, account);
 }
 
@@ -322,6 +251,34 @@ export function listOutbox(db: Db, limit = 100): OutboxRow[] {
     `SELECT id, channel, status, attempts, substr(body, 1, 2000) AS body, created_at AS createdAt, sent_at AS sentAt
      FROM outbox ORDER BY id DESC LIMIT ?`,
   ).all(limit);
+}
+
+/** Goals for the Goals view, with the heartbeat routine that advances them. */
+export function getGoalsView(db: Db, config: Config): GoalsResponse {
+  const routine = listRoutines(db).find((item) => item.name === HEARTBEAT_ROUTINE);
+  return {
+    goals: listGoals(config.memoryDir),
+    maxActive: MAX_ACTIVE_GOALS,
+    heartbeat: { cron: config.heartbeatCron ?? null, routine: routine ? withLastRun(db, routine) : null },
+  };
+}
+
+/** The outreach budget as offer_help sees it, and the offers made so far. */
+export function getOutreachView(db: Db, config: Config, now: Date = new Date(), inboxId = "default"): OutreachResponse {
+  const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+  const sentLast24h = db.query<{ c: number }, [string, string]>(
+    "SELECT COUNT(*) AS c FROM offers WHERE inbox_id = ? AND created_at > ?",
+  ).get(inboxId, dayAgo)?.c ?? 0;
+  return {
+    state: outreachState(db, config, now, { inboxId }),
+    config: {
+      maxPerDay: config.outreachMaxPerDay,
+      hours: { start: config.outreachHours.start, end: config.outreachHours.end },
+      backoffDays: config.outreachBackoffDays,
+    },
+    sentLast24h,
+    offers: listOffers(db, 50, inboxId),
+  };
 }
 
 function clip(value: string, max: number): string {

@@ -9,6 +9,10 @@ function envString(name: string): string | undefined {
   return process.env[name];
 }
 
+function resolvedPath(raw: string | undefined): string | undefined {
+  return raw ? path.resolve(raw) : undefined;
+}
+
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -170,8 +174,10 @@ export interface HttpConfig {
   deliveryTimeoutMs: number;
   maxBodyBytes: number;
   rateLimitPerMinute: number;
-  /** Serve the lightweight ops dashboard at /ui (and /). */
+  /** Serve the control UI at /ui (and /) and the control API under /api/. */
   enableUi: boolean;
+  /** Built UI directory (index.html and assets/); unset finds dist/ui beside the server. */
+  uiDir: string | undefined;
   /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
   allowedHosts: string[];
   /** Listen on a Unix socket (mode 0600) instead of TCP. */
@@ -349,6 +355,7 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     maxBodyBytes: overrides.maxBodyBytes ?? envInt("MAX_BODY_BYTES", 256_000),
     rateLimitPerMinute: overrides.rateLimitPerMinute ?? envInt("RATE_LIMIT_PER_MINUTE", 120),
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
+    uiDir: "uiDir" in overrides ? overrides.uiDir : resolvedPath(envString("UI_DIR")),
     // Host values may carry a port, so this list splits on commas only.
     allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
     socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),

@@ -71,10 +71,15 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 | `POST /events` | `x-signature` or `x-approval-secret` | Ingest an event. |
 | `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. |
 | `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
+| `GET /ui/assets/<file>` | none | The UI's built scripts and styles (no data). |
 | `GET /api/whoami` | none | Who is signed in, if anyone. |
 | `/api/*` | operator | Control API used by the UI. |
 | `GET /api/wallet` | operator | Wallet balance and recent ledger entries. |
 | `POST /api/wallet/fund` | operator | Add credits. JSON body: `amount`, `note`, `idempotencyKey`, `account`. |
+| `GET /api/goals` | operator | Goals, the active-goal cap and the heartbeat routine with its last run. |
+| `POST /api/goals/<slug>/status` | operator | Pause, resume, complete or abandon a goal. JSON body: `status` (`active`, `paused`, `completed` or `abandoned`). 404 for an unknown goal, 409 past the active-goal cap. |
+| `GET /api/outreach` | operator | The outreach budget (allowed now, or why not), its settings, offers in the last 24 hours and recent offers. |
+| `POST /api/outreach/reopen` | operator | Allow offers about a declined topic again. JSON body: `topic`. |
 
 Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
 
@@ -161,18 +166,23 @@ When Discord is configured, notifications and approval requests go there instead
 
 ## Control UI
 
-Open `http://127.0.0.1:8787/ui`. The control UI is one self-contained page (no build step, no CDN) with:
+Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite into `dist/ui` by `bun run build` and served by the agent itself: no second server, no CDN, no third-party origin. It has:
 
 - **Overview**: what is running now, approvals waiting, inbox backlog, runs and spend, and a live activity feed.
 - **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
 - **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). Untrusted sessions can be cleared here.
 - **Approvals**: approve or deny deferred actions with their exact arguments.
+- **Goals & outreach**: long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat routine (schedule, last run) and the outreach budget (whether an offer is allowed now, and why not), with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
 - **Schedules**: routines (run now, pause, resume) and pending timers.
 - **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject.
 - **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults), **Secrets** (catalog and access log) and **Logs** (inbox events with retry for dead ones, and the outbox).
-- A pause and resume switch for the whole agent (the STOP file).
+- A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).
 
-Sign in with `APPROVAL_SECRET` (kept in the tab's session storage), or with your Tailscale identity (see [Tailscale](setup/tailscale.md)). Set `APPROVAL_SECRET` before startup, since the default is random per process. The page is served with a nonce-based Content-Security-Policy and refuses framing. Every route under `/api/` except `/api/whoami` needs the operator, and failed sign-ins are rate-limited.
+On a phone the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More), tables become stacked cards and lists open their detail as a separate screen with Back.
+
+Sign in with `APPROVAL_SECRET` (kept in the tab's session storage), or with your Tailscale identity (see [Tailscale](setup/tailscale.md)). Set `APPROVAL_SECRET` before startup, since the default is random per process. The page has no inline script or style and is served with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; ...` and `frame-ancestors 'none'`; its hashed assets are cached as immutable. Every route under `/api/` except `/api/whoami` needs the operator, and failed sign-ins are rate-limited.
+
+If `/ui` says the UI is not built, run `bun run build` (or `bun run build:ui`) and restart. `UI_DIR` points the server at another build.
 
 ## Health, metrics and the kill switch
 

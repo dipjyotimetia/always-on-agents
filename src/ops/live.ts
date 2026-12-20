@@ -2,34 +2,9 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { InboxEvent } from "../inbox/store.js";
 import type { TokenUsage, ToolCall } from "../agent/types.js";
+import type { ActiveRun, LiveEvent, LiveEventType } from "../http/ui/types.js";
 
-export type LiveEventType =
-  | "run.start" | "run.agent" | "turn" | "text" | "tool.start" | "tool.end" | "run.end";
-
-export type LiveEvent = {
-  seq: number;
-  at: string;
-  runId: string;
-  sessionKey: string;
-  type: LiveEventType;
-  /** 0 for the run itself, 1+ for its subagents. */
-  depth: number;
-  agent?: string;
-  data: Record<string, unknown>;
-};
-
-export type ActiveRun = {
-  id: string;
-  sessionKey: string;
-  agent: string;
-  sources: string[];
-  startedAt: string;
-  turns: number;
-  tokens: number;
-  toolCalls: number;
-  current?: string;
-  lastActivityAt: string;
-};
+export type { ActiveRun, LiveEvent, LiveEventType };
 
 /** What a run reports while it works. Every method is cheap and never throws. */
 export interface LiveRun {

@@ -17,7 +17,7 @@ Showcase site: <https://dipjyotimetia.github.io/always-on-agents/>
 - **Routines and follow-ups.** Interval and cron routines, each with its own session and history, routines that run an approved skill, and agent-scheduled follow-ups.
 - **Goals, heartbeat and an outreach budget.** Long-horizon goals the agent advances on a code-provisioned heartbeat, and unsolicited suggestions limited in code by a daily cap, quiet hours, declined topics and a backoff. See [Persistent-agent patterns](docs/architecture.md#persistent-agent-patterns).
 - **Custom agents and skills.** Markdown agent definitions for parallel subagents and durable background tasks, operator-approved skills, session search and nightly memory curation.
-- **Control UI.** A self-contained page with live runs, conversations, approvals, schedules, memory, usage, policy, secrets and logs, reachable over Tailscale with your tailnet identity.
+- **Control UI.** A React app served by the agent itself, with live runs, conversations, approvals, goals and outreach, schedules, memory, usage, policy, secrets and logs. It works on a phone and is reachable over Tailscale with your tailnet identity.
 - **Chat and email.** A Discord adapter with approval buttons, and an AgentMail inbox where every outbound email is approved.
 
 ## Quick start

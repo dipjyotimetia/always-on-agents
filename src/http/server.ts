@@ -1,11 +1,11 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:http";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
-import { renderDashboardPage } from "./ui/page.js";
+import { BASE_HEADERS, createUiHandler, type UiHandler } from "./ui/static.js";
 import type { LiveBus } from "../ops/live.js";
 import type { TailscaleClient } from "./tailscale.js";
 import { authenticateOperator, secretsEqual, type Operator } from "./auth.js";
@@ -33,13 +33,16 @@ import { errorMessage } from "../util/errors.js";
 import { isRecord, parseJson } from "../util/json.js";
 
 export function createIngressServer(deps: HandlerDeps): Server {
+  // Built per server, so a test or a second listener can point at its own UI directory.
+  const serveUi = deps.config.enableUi ? createUiHandler(deps.config) : undefined;
   return createServer((req, res) => {
-    void handle(deps, req, res);
+    void handle(deps, serveUi, req, res);
   });
 }
 
 async function handle(
   deps: HandlerDeps,
+  serveUi: UiHandler | undefined,
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
@@ -68,14 +71,7 @@ async function handle(
       },
     })) return;
 
-    if (
-      deps.config.enableUi &&
-      req.method === "GET" &&
-      (url.pathname === "/" || url.pathname === "/ui")
-    ) {
-      const nonce = randomBytes(16).toString("base64");
-      return html(res, 200, renderDashboardPage({ nonce, agentName: deps.config.agentName }), nonce);
-    }
+    if (serveUi?.(req, res, url)) return;
 
     if (deps.config.enableUi && url.pathname.startsWith("/api/")) {
       let rawBody: Buffer | undefined;
@@ -247,13 +243,6 @@ const CONTROL_INPUT_ERRORS = new RegExp([
   "^Unknown routine: ",
 ].join("|"));
 
-/** Sent on every response: no framing (clickjacking), no sniffing, no referrer leaks. */
-const BASE_HEADERS = {
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "referrer-policy": "no-referrer",
-} as const;
-
 function json(res: ServerResponse, status: number, body: unknown): void {
   if (res.headersSent) {
     res.end();
@@ -267,26 +256,6 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     "content-length": Buffer.byteLength(payload),
   });
   res.end(payload);
-}
-
-function html(res: ServerResponse, status: number, body: string, nonce: string): void {
-  res.writeHead(status, {
-    ...BASE_HEADERS,
-    "content-security-policy": [
-      "default-src 'none'",
-      `script-src 'nonce-${nonce}'`,
-      `style-src 'nonce-${nonce}'`,
-      "img-src 'self' data:",
-      "connect-src 'self'",
-      "base-uri 'none'",
-      "form-action 'none'",
-      "frame-ancestors 'none'",
-    ].join("; "),
-    "content-type": "text/html; charset=utf-8",
-    "content-length": Buffer.byteLength(body),
-    "cache-control": "no-store",
-  });
-  res.end(body);
 }
 
 export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {

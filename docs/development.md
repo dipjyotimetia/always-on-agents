@@ -13,7 +13,12 @@ src/
   http/             server, control API, auth, rate limits, tailscaled client, ui/
   tools/            files, bubblewrap sandbox, web fetch, browser, checkpoints, MCP
   util/             error, JSON type guard, lock and abort helpers
+ui/                 the control UI: React + Vite single-page app, built to dist/ui
+  src/lib/          API client, auth, live stream, pure reducer/parser/routes/formatters, query hooks
+  src/components/   shell, navigation and shared components
+  src/views/        one component per view
 tests/              bun:test suites
+scripts/            maintenance scripts, including the UI smoke test (ui-smoke.ts)
 examples/           sample policy, MCP config, secrets catalog, agents and skills
 deploy/             systemd unit, env template, Tailscale serve config for Docker
 docs/               this documentation
@@ -25,16 +30,38 @@ One line per module is in the [module map](architecture.md#module-map).
 
 ```bash
 bun install --frozen-lockfile
-bun run typecheck    # tsc over src and tests (tsconfig.test.json), no output
+bun run typecheck    # tsc over src and tests (tsconfig.test.json), then over the UI (ui/tsconfig.json)
 bun run lint         # Biome, lint rules only (formatting is off)
 bun run test         # bun test
 bun run check        # typecheck, lint and test, in that order
-bun run build        # tsc to dist/
+bun run build        # build:server (tsc to dist/) and build:ui (Vite to dist/ui)
 bun run dev <cmd>    # run src/cli.ts directly, without building
+bun run dev:ui       # Vite dev server for the UI on :5173, proxying /api to the agent
 bun run start <cmd>  # run dist/cli.js
+bun scripts/ui-smoke.ts  # drive the built UI in Chromium (see below)
 ```
 
-Run `bun run check` and `bun run build` before opening a pull request.
+Run `bun run check` and `bun run build` before opening a pull request. `bun run check` does not need a build: the serving tests write their own stand-in for `dist/ui`.
+
+## Control UI
+
+The UI in [`ui/`](../ui) is React 19 with `@tanstack/react-query`, built by Vite to static files in `dist/ui` that [`src/http/ui/static.ts`](../src/http/ui/static.ts) serves. React, Vite and their types are `devDependencies`: the runtime image gains only the built files.
+
+- **Types.** Every response shape lives in [`src/http/ui/types.ts`](../src/http/ui/types.ts), which imports nothing. The server's read models are annotated with these types and the UI imports them, so the two cannot drift. The UI must never import a module that reaches `node:*` or `bun:sqlite`.
+- **Pure logic is tested.** `ui/src/lib/sse.ts`, `live-reducer.ts`, `route.ts`, `format.ts`, `transcript.ts`, `backoff.ts` and `batch.ts` have no React or DOM types; [`tests/ui-lib.test.ts`](../tests/ui-lib.test.ts) covers them with `bun test`.
+- **No inline code.** The page is served with `script-src 'self'; style-src 'self'`. Do not add inline `<script>` or `<style>`, `dangerouslySetInnerHTML`, `eval`, third-party origins or CSS-in-JS that injects `<style>` tags. Dynamic sizes use React's `style` prop, which writes through the CSSOM and is allowed.
+- **Same rules as `src`.** `ui/tsconfig.json` uses the same strict flags as the root config, and Biome lints `ui/`.
+
+To work on the UI with hot reload, run the agent and the Vite dev server side by side:
+
+```bash
+ALLOWED_HOSTS=localhost:5173 APPROVAL_SECRET=dev-secret-0123456789abcdef bun run dev serve
+bun run dev:ui      # open http://localhost:5173/ui/
+```
+
+`ALLOWED_HOSTS=localhost:5173` lets the agent's Host and Origin checks accept requests the Vite proxy forwards.
+
+`bun scripts/ui-smoke.ts` builds nothing: run `bun run build` first. It starts the runtime with `BRAIN=mock` on a temporary data directory, seeds sessions, approvals, goals and offers, signs in with Chromium through `playwright-core`, visits every view at desktop (1440x950) and phone (390x844) sizes in both themes, exercises the main actions, fails on any console error or CSP violation and writes screenshots to `SMOKE_OUT` (default `.temp/ui-smoke`). It skips itself when no Chromium is installed.
 
 ## TypeScript rules
 
@@ -53,7 +80,7 @@ Imports use `.js` extensions (`NodeNext` resolution).
 
 ## Lint rules
 
-[Biome](../biome.json) runs its recommended rules over `src` and `tests`, with these as errors:
+[Biome](../biome.json) runs its recommended rules over `src`, `tests`, `scripts` and `ui`, with these as errors:
 
 - `noExplicitAny`: use `unknown` and narrow it;
 - `noNonNullAssertion` (allowed in tests): no `value!`;
@@ -71,7 +98,8 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `system-agent.test.ts` | Policy, hardened ingest, file tools, checkpoints, sandbox, web fetch, cron, Discord, SDK permission gate, agents and skills |
 | `brains.test.ts` | Anthropic, OpenAI and Gemini request mapping, `BRAIN=auto` selection, usage accounting |
-| `control-ui.test.ts` | Control API and Tailscale sign-in |
+| `control-ui.test.ts` | Control API, goals and outreach routes, serving the built UI and its CSP, and Tailscale sign-in |
+| `ui-lib.test.ts` | The UI's SSE parser, live-feed reducer, hash routes, formatters, transcript builder, reconnect backoff and event batcher |
 | `secrets.test.ts` | Secret catalog, broker, redaction and use in runs |
 | `email.test.ts` | `send_external` arguments and the AgentMail connector |
 
@@ -102,5 +130,5 @@ Register it in `createChatAdapters` or `createConnectors` in [`src/gateway/index
 
 [GitHub Actions](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`:
 
-- **Bun checks:** install with the lockfile, then typecheck, lint, test and build, with `BRAIN=mock`.
-- **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.
+- **Bun checks:** install with the lockfile, then typecheck, lint, build (server and UI) and test, with `BRAIN=mock`.
+- **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check `/ui` serves the built UI, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.

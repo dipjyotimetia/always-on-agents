@@ -9,7 +9,7 @@ COPY package.json bun.lock ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile --production --ignore-scripts
 
-# --- Type-check and compile ---------------------------------------------------------
+# --- Type-check and compile the server; build the control UI into dist/ui ---------
 FROM oven/bun:${BUN_VERSION}-slim AS build
 WORKDIR /app
 COPY package.json bun.lock ./
@@ -17,6 +17,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile --ignore-scripts
 COPY tsconfig.json ./
 COPY src ./src
+COPY ui ./ui
 RUN bun run build
 
 # --- Runtime ------------------------------------------------------------------------
@@ -37,6 +38,7 @@ RUN groupadd --system --gid 10001 aoa \
 
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
+# dist holds the compiled server and the static control UI (dist/ui); React and Vite stay in the build stage.
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY examples ./examples

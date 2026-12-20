@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -445,9 +445,14 @@ describe("always-on architecture acceptance", () => {
   });
 
   it("serves the optional ops UI and dashboard API", async () => {
+    // A stand-in for the Vite build, so this test does not need `bun run build`.
+    const uiDir = path.join(dir, "ui-build");
+    mkdirSync(path.join(uiDir, "assets"), { recursive: true });
+    writeFileSync(path.join(uiDir, "index.html"), '<!doctype html><title>always-on</title><script type="module" src="/ui/assets/index-abc.js"></script>');
+    writeFileSync(path.join(uiDir, "assets", "index-abc.js"), "fetch('/api/dashboard')");
     const server = createIngressServer({
       db: runtime.db,
-      config: { ...runtime.config, enableUi: true },
+      config: { ...runtime.config, enableUi: true, uiDir },
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const addr = server.address();
@@ -459,7 +464,8 @@ describe("always-on architecture acceptance", () => {
     expect(page.headers.get("content-type")).toMatch(/text\/html/);
     const html = await page.text();
     expect(html).toContain("always-on");
-    expect(html).toContain("/api/dashboard");
+    const script = await fetch(`${base}/ui/assets/index-abc.js`);
+    expect(await script.text()).toContain("/api/dashboard");
 
     insertEvent(runtime.db, {
       source: "ui-test",

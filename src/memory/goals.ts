@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "../agent/custom-agents.js";
+import { GOAL_STATUSES, type Goal, type GoalStatus } from "../http/ui/types.js";
 import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type MemoryProvenance } from "./store.js";
 
 /**
@@ -20,26 +21,14 @@ import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type Me
  *   ## Current state
  *   ## Next step
  */
-export const GOAL_STATUSES = ["active", "paused", "completed", "abandoned"] as const;
-export type GoalStatus = (typeof GOAL_STATUSES)[number];
+export { GOAL_STATUSES };
+export type { Goal, GoalStatus };
 
 export const GOAL_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const MAX_ACTIVE_GOALS = 20;
 
 /** Character caps per field. */
 export const GOAL_LIMITS = { outcome: 2_000, doneWhen: 2_000, state: 4_000, nextStep: 1_000 } as const;
-
-export type Goal = {
-  slug: string;
-  status: GoalStatus;
-  created: string;
-  updated: string;
-  provenance: MemoryProvenance;
-  outcome: string;
-  doneWhen: string;
-  state: string;
-  nextStep: string;
-};
 
 export type GoalUpdate = {
   slug: string;
@@ -134,11 +123,23 @@ export function readGoalText(memoryDir: string, slug: string): string {
 export function listGoals(memoryDir: string, status?: GoalStatus): Goal[] {
   const dir = path.join(memoryDir, GOALS_DIR);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((file) => file.endsWith(".md") && GOAL_SLUG.test(file.slice(0, -3)))
-    .sort()
-    .map((file) => parseGoal(file.slice(0, -3), readFileSync(path.join(dir, file), "utf8")))
-    .filter((goal) => status === undefined || goal.status === status);
+  const goals: Goal[] = [];
+  for (const file of readdirSync(dir).filter((name) => name.endsWith(".md") && GOAL_SLUG.test(name.slice(0, -3))).sort()) {
+    // parseGoal never throws; an entry that is not a readable regular file (a
+    // directory named x.md, a dangling link, a permission error) is skipped so
+    // one bad entry cannot take down the heartbeat, the dashboard or the API.
+    let text: string;
+    try {
+      const full = path.join(dir, file);
+      if (!statSync(full).isFile()) continue;
+      text = readFileSync(full, "utf8");
+    } catch {
+      continue;
+    }
+    const goal = parseGoal(file.slice(0, -3), text);
+    if (status === undefined || goal.status === status) goals.push(goal);
+  }
+  return goals;
 }
 
 /**

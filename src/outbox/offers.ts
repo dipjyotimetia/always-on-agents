@@ -1,6 +1,9 @@
 import type { Config, HourRange } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
+import type { Offer, OfferStatus, OutreachState } from "../http/ui/types.js";
 import { enqueueOutbox } from "./store.js";
+
+export type { Offer, OfferStatus, OutreachState };
 
 /**
  * The outreach budget. offer_help is the only way the agent sends an
@@ -8,21 +11,7 @@ import { enqueueOutbox } from "./store.js";
  * a daily cap, local hours, no repeat of a declined topic, and a backoff after
  * an offer the operator has not answered.
  */
-export type OfferStatus = "sent" | "accepted" | "declined" | "reopened";
-
-export type Offer = {
-  id: number;
-  inbox_id: string;
-  topic: string;
-  message: string;
-  status: OfferStatus;
-  created_at: string;
-  resolved_at: string | null;
-};
-
 export type OutreachConfig = Pick<Config, "outreachMaxPerDay" | "outreachHours" | "outreachBackoffDays">;
-
-export type OutreachState = { allowed: boolean; reason?: string };
 
 /** Event sources that mean the operator spoke; one after an offer counts as an answer. */
 const OPERATOR_SOURCES = ["chat", "cli", "operator"] as const;
