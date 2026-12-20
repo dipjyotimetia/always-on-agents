@@ -58,12 +58,20 @@ export interface BrainInput {
   cacheableSystemPrefix?: string;
 }
 
+/** Which provider and model actually answered; set by the brain factory, also after a fallback. */
+export interface BrainServed {
+  provider?: string;
+  model?: string;
+}
+
 export type BrainOutput =
-  | { type: "message"; content: string; usage?: TokenUsage }
-  | { type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage };
+  | ({ type: "message"; content: string; usage?: TokenUsage } & BrainServed)
+  | ({ type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage } & BrainServed);
 
 export interface Brain {
   complete(input: BrainInput): Promise<BrainOutput>;
+  /** The provider and model this brain calls first, for telemetry. */
+  readonly label?: { provider: string; model: string };
 }
 
 export interface TokenUsage {

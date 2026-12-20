@@ -34,6 +34,8 @@ import type { AgentMessage, TokenUsage, ToolCall, ToolDef, ToolResult } from "./
 import { errorMessage } from "../util/errors.js";
 import { executeMcpTool } from "../mcp/bridge.js";
 import { asRecord, numberField, stringField } from "../util/json.js";
+import { countIncident, span, type SpanHandle } from "../ops/telemetry.js";
+import { tracedComplete, tracedTool } from "./traced.js";
 
 export interface DispatchContext extends ToolContext {
   policy: Policy;
@@ -57,6 +59,8 @@ export interface DispatchContext extends ToolContext {
   browserKey?: string;
   /** Progress feed for the control UI; subagents report through their parent's. */
   live?: LiveRun;
+  /** gen_ai.agent.name for telemetry: the custom agent, or main. */
+  agentName?: string;
 }
 
 /** Tools that reach outside the runtime and run outside the database guard. */
@@ -108,11 +112,20 @@ export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "
 
 /** Run one tool call. Any secret value in the result is replaced before the model sees it. */
 export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
-  const result = await dispatchUnredacted(ctx, call);
-  return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
+  return tracedTool(call, { agent: ctx.agentName ?? "main", depth: ctx.depth }, async (traced) => {
+    const result = await dispatchUnredacted(ctx, call, traced);
+    return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
+  });
 }
 
-async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
+function notePolicy(traced: SpanHandle, verdict: PolicyVerdict): void {
+  traced.set({
+    "aoa.policy.decision": verdict.decision,
+    "aoa.policy.escalated": verdict.reason.includes("raised to ask"),
+  });
+}
+
+async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: SpanHandle): Promise<ToolResult> {
   if (call.name.startsWith("mcp_") && !call.name.startsWith("mcp__")) {
     const result = await executeMcpTool({
       db: ctx.db, call, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, signal: ctx.signal, guard: ctx.guard,
@@ -130,11 +143,13 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall): Promise
   }
   if (SECRET_TOOLS.has(call.name) && ctx.secrets &&
       (call.name === "run_with_secret" || ctx.secrets.spec(argText(call.arguments, "credential", "api")))) {
+    traced.set({ "aoa.secret.use": true });
     return await dispatchSecretUse(ctx, ctx.secrets, call);
   }
   if (call.name === "run_with_secret") return fail(call.id, "no secrets are configured");
   if (!POLICY_EXEMPT.has(call.name)) {
     const verdict = policyVerdict(ctx, call);
+    notePolicy(traced, verdict);
     if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
     if (verdict.decision === "ask") {
       if (ctx.subagent) {
@@ -431,7 +446,7 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
   }
   const mcpTools = ctx.mcp ? await ctx.mcp.listTools() : [];
   const reports = await mapWithConcurrency(tasks, ctx.config.subagentConcurrency, (task) =>
-    runSubagent(ctx, (task.agent && ctx.agents.get(task.agent)) || GENERAL_AGENT, task, mcpTools));
+    tracedSubagent(ctx, (task.agent && ctx.agents.get(task.agent)) || GENERAL_AGENT, task, mcpTools));
   return { toolCallId: call.id, ok: true, content: JSON.stringify(reports, null, 1) };
 }
 
@@ -442,12 +457,40 @@ function gateRunner(ctx: DispatchContext): GateRunner {
   }));
 }
 
+/** A subagent run as an `invoke_agent {name}` span below the delegate tool call. */
+function tracedSubagent(
+  parent: DispatchContext, def: AgentDefinition, task: DelegateTask, mcpTools: ToolDef[],
+): Promise<SubagentReport> {
+  return span(`invoke_agent ${def.name}`, {
+    attributes: {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.agent.name": def.name,
+      "aoa.depth": parent.depth + 1,
+      "aoa.subagent": true,
+      ...(def.verify ? { "aoa.verify.configured": true } : {}),
+      "langfuse.observation.type": "agent",
+    },
+  }, async (traced) => {
+    traced.content("langfuse.observation.input", task.goal);
+    const report = await runSubagent(parent, def, task, mcpTools);
+    traced.set({
+      "aoa.subagent.status": report.status,
+      ...(report.verification ? { "aoa.verify.passed": report.verification.passed } : {}),
+      ...(report.flags?.length ? { "aoa.subagent.flags": report.flags.length } : {}),
+    });
+    if (report.status === "error") traced.fail("subagent ended with an error", "subagent_error");
+    traced.content("langfuse.observation.output", report.report);
+    return report;
+  });
+}
+
 export async function runSubagent(
   parent: DispatchContext, def: AgentDefinition, task: DelegateTask, mcpTools: ToolDef[],
 ): Promise<SubagentReport> {
   const tools = subagentToolDefs(parent, def, mcpTools);
   const child: DispatchContext = {
     ...parent,
+    agentName: def.name,
     depth: parent.depth + 1,
     subagent: true,
     allowedTools: new Set(tools.map((tool) => tool.name)),
@@ -507,14 +550,26 @@ export async function runSubagent(
       if (parent.budgetExceeded?.()) {
         return finish("error", `token budget exceeded${last ? `; last progress: ${last}` : ""}`);
       }
-      const output = await abortable(parent.signal, () => brain.complete({ messages, tools, signal: parent.signal }));
+      const { output, usage } = await abortable(parent.signal, () => tracedComplete(
+        brain, { messages, tools, signal: parent.signal },
+        { config: parent.config, agent: def.name, purpose: "subagent", turn: turn + 1, depth: child.depth },
+      ));
       // Providers that omit usage still count against the run's budget.
-      parent.onUsage?.(output.usage ?? { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: 200 });
+      parent.onUsage?.(usage);
       if (output.type === "message") {
         parent.live?.text(output.content, child.depth, def.name);
         const report = output.content.slice(0, 20_000);
         if (!gate?.def.verify || gate.skipped) return finish("completed", report);
-        lastVerify = await verifyOnce(gate.def.verify, gate.workdir, gate.run);
+        const verifyCommand = gate.def.verify;
+        const activeGate = gate;
+        lastVerify = await span("aoa.verify", {
+          attributes: { "gen_ai.agent.name": def.name, "aoa.verify.round": repairRounds, "langfuse.observation.type": "guardrail" },
+        }, async (traced) => {
+          const run = await verifyOnce(verifyCommand, activeGate.workdir, activeGate.run);
+          traced.set({ "aoa.verify.passed": run.passed });
+          if (!run.passed) traced.fail("verify command failed", "verify_failed");
+          return run;
+        });
         parent.live?.text(`verify: ${lastVerify.passed ? "passed" : "failed"}`, child.depth, def.name);
         if (lastVerify.passed || repairRounds >= parent.config.verifyRepairRounds || turn + 1 >= maxTurns) {
           return finish("completed", report);
@@ -546,7 +601,10 @@ export async function runSubagent(
           content: verdict.kind === "warn" ? `${result.content}\n\n${verdict.note}` : result.content,
         });
       }
-      if (stalled) return finish("error", `${stalled}${last ? `; last progress: ${last}` : ""}`);
+      if (stalled) {
+        countIncident("aoa.runs.stalled", { agent: def.name });
+        return finish("error", `${stalled}${last ? `; last progress: ${last}` : ""}`);
+      }
     }
     return finish("max_turns", last || "stopped at the turn limit without a report");
   } catch (error) {

@@ -11,7 +11,7 @@ Annotated templates:
 
 - **Booleans** are true for `1`, `true`, `yes` or `on` (any case); anything else is false.
 - **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
-- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN` and `AGENTMAIL_API_KEY`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
+- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
 - An invalid value for `BRAIN`, `ENGINE` or `SANDBOX` stops startup with an error. Unparseable numbers fall back to the default.
 
 ## Environment variables
@@ -185,6 +185,36 @@ See [Email setup](setup/email.md).
 | `AOA_METHODS_<NAME>` | `GET` | Comma-separated HTTP methods allowed for that credential. |
 
 Under systemd, the token is best passed as a credential named `op_service_account_token` (`LoadCredential=`), which the runtime reads from `$CREDENTIALS_DIRECTORY` before the two variables above. See [1Password setup](setup/1password.md).
+
+### Observability
+
+Traces and metrics over OTLP/HTTP, and Langfuse as a second trace destination. Everything is off until an endpoint or Langfuse keys are set. See [Observability](observability.md) for the span tree, the metric list and setup guides.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Base URL of an OTLP/HTTP receiver, such as `http://localhost:4318`. Traces go to `<base>/v1/traces` and metrics to `<base>/v1/metrics`. Only OTLP/HTTP with JSON bodies is sent; gRPC (`:4317`) is not supported. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | unset | Full traces URL, used as given. Overrides the base for traces. |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | unset | Full metrics URL, used as given. Metrics are exported only when this or the base is set. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | `key=value,key=value` headers for the OTLP endpoint only (never sent to Langfuse). Accepts `_FILE`. Values may be URL-encoded. |
+| `OTEL_SERVICE_NAME` | `always-on-agents` | `service.name` resource attribute. |
+| `OTEL_RESOURCE_ATTRIBUTES` | unset | Extra resource attributes, `key=value,key=value`. |
+| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`. |
+| `OTEL_TRACES_SAMPLER_ARG` | unset | Ratio from 0 to 1 for the `traceidratio` samplers. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports (at least 1000). |
+| `OTEL_CAPTURE_CONTENT` | `false` | Put prompts, replies, tool arguments and results on spans sent to the OTLP endpoint. |
+| `OTEL_SDK_DISABLED` | `false` | Turns every destination off, Langfuse included. |
+| `LANGFUSE_PUBLIC_KEY` | unset | Langfuse public key (`pk-lf-...`). Accepts `_FILE`. |
+| `LANGFUSE_SECRET_KEY` | unset | Langfuse secret key (`sk-lf-...`). Accepts `_FILE`. Langfuse export is on when the secret key and either the public key or a project id are set. |
+| `LANGFUSE_PROJECT_ID` | unset | When set, Langfuse gets `Authorization: Bearer <secret key>` and a `langfuse-project-id` header. When unset, `Basic <public:secret>`. |
+| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` | Langfuse URL; `LANGFUSE_HOST` is accepted as an alias. Spans go to `<url>/api/public/otel/v1/traces`. Use `https://us.cloud.langfuse.com` for the US region or your own host when self-hosting. |
+| `LANGFUSE_CAPTURE_CONTENT` | `true` | Put content on spans sent to Langfuse. |
+| `LANGFUSE_ENVIRONMENT` | unset | `langfuse.environment` on every span, and `deployment.environment.name` on the resource. |
+| `LANGFUSE_RELEASE` | unset | `langfuse.release` on every span. |
+| `LANGFUSE_INGESTION_VERSION` | `4` | Value of the `x-langfuse-ingestion-version` header. Set it empty to send no header (older self-hosted versions). |
+| `TELEMETRY_MAX_CONTENT_CHARS` | `8000` | Captured strings longer than this are cut (100 to 1000000). |
+| `TRACE_URL_TEMPLATE` | unset | An http(s) URL with `{traceId}` in it. The control UI links each run's trace id to it. |
+
+Captured content always passes through secret redaction first. `LANGFUSE_*` keys and OTLP headers are never passed to sandboxed commands, MCP servers or the Claude Agent SDK.
 
 ### Docker Compose only
 

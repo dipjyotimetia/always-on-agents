@@ -4,6 +4,32 @@ A Bun and TypeScript runtime for a personal agent that lives on your Linux machi
 
 Showcase site: <https://dipjyotimetia.github.io/always-on-agents/>
 
+## Install with one command
+
+You need Docker with Compose 2.24 or later. This installs into `~/always-on-agents`, asks for a model provider and key (or uses an offline mock model), and starts the agent:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/setup.sh | bash
+```
+
+Or from a clone:
+
+```bash
+git clone https://github.com/dipjyotimetia/always-on-agents.git && cd always-on-agents
+./scripts/setup.sh
+```
+
+Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (or builds it if that fails), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Then open <http://localhost:8787/ui> and sign in with `APPROVAL_SECRET` from `.env`. Re-running it is safe; `./scripts/setup.sh update` upgrades and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
+
+### See what it is doing
+
+```bash
+./scripts/setup.sh --with-observability   # Grafana, Tempo, Prometheus and Loki in one container
+./scripts/setup.sh --with-langfuse        # self-hosted Langfuse for LLM traces
+```
+
+`--with-observability` adds the Compose `observability` profile: every run, model call and tool call becomes an OpenTelemetry trace, with metrics for runs, tokens, cost and queues on a provisioned dashboard at <http://localhost:3000>. `--with-langfuse` adds a self-hosted Langfuse at <http://localhost:3100> with a project, API keys and a login created for you. Both can run together, and the control UI links each run to its trace. To send to a backend you already run (Grafana Cloud, Honeycomb, Langfuse Cloud), set `OTEL_EXPORTER_OTLP_ENDPOINT` or the `LANGFUSE_*` keys instead; see [Observability](docs/observability.md).
+
 ## Features
 
 - **Durable by design.** A SQLite inbox, timers, outbox and run log. Events are deduplicated, retried with backoff and dead-lettered; a leased worker can crash mid-run and its successor picks up the work.
@@ -20,9 +46,9 @@ Showcase site: <https://dipjyotimetia.github.io/always-on-agents/>
 - **Control UI.** A React app served by the agent itself, with live runs, conversations, approvals, goals and outreach, schedules, memory, usage, policy, secrets and logs. It works on a phone and is reachable over Tailscale with your tailnet identity.
 - **Chat and email.** A Discord adapter with approval buttons, and an AgentMail inbox where every outbound email is approved.
 
-## Quick start
+## Run it from source
 
-Requires Bun 1.4.5 or later, or [Docker](docs/setup/docker.md). Try a single run with the deterministic mock model and a fresh local data directory.
+Requires Bun 1.4.5 or later. Try a single run with the deterministic mock model and a fresh local data directory.
 
 ```bash
 bun install --frozen-lockfile
@@ -47,7 +73,7 @@ To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KE
 | Setup | Use it when | Guide |
 | --- | --- | --- |
 | Linux with systemd | The agent should work with your machine: read your projects, inspect the system, run sandboxed commands. | [Linux with systemd](docs/setup/linux-systemd.md) |
-| Docker Compose | You want an isolated container that sees only its volume and what you mount. | [Docker](docs/setup/docker.md) |
+| Docker Compose | You want an isolated container that sees only its volume and what you mount. | [Quick start](docs/setup/quickstart.md), [Docker](docs/setup/docker.md) |
 
 Add-ons for either setup:
 
@@ -57,6 +83,7 @@ Add-ons for either setup:
 | 1Password | Secrets the agent can use in HTTPS requests and commands without seeing them. | [1Password](docs/setup/1password.md) |
 | Discord | Chat with the agent and approve actions with buttons. | [Discord](docs/setup/discord.md) |
 | AgentMail | An email inbox for the agent, with approved replies. | [Email](docs/setup/email.md) |
+| Observability | OpenTelemetry traces and metrics in Grafana, or LLM traces in Langfuse. | [Observability](docs/observability.md) |
 
 ## How it works
 
@@ -84,13 +111,14 @@ Events land in a durable inbox. A leased worker claims them per session and star
 - [Configuration](docs/configuration.md): every environment variable, `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](docs/operations.md): CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
 - [Tools, agents and skills](docs/tools-and-agents.md): the tool list, browser, MCP, custom agents, memory and checkpoints.
+- [Observability](docs/observability.md): OpenTelemetry, Langfuse, and the bundled Grafana and Langfuse stacks.
 - [Security model and limits](docs/security.md).
-- Setup: [systemd](docs/setup/linux-systemd.md), [Docker](docs/setup/docker.md), [Tailscale](docs/setup/tailscale.md), [1Password](docs/setup/1password.md), [Discord](docs/setup/discord.md), [Email](docs/setup/email.md).
+- Setup: [quick start](docs/setup/quickstart.md), [systemd](docs/setup/linux-systemd.md), [Docker](docs/setup/docker.md), [Tailscale](docs/setup/tailscale.md), [1Password](docs/setup/1password.md), [Discord](docs/setup/discord.md), [Email](docs/setup/email.md).
 - [Development](docs/development.md): scripts, typing and lint rules, tests, extending the runtime, CI.
 
 ## Contributing
 
-Run `bun run check` (typecheck, lint and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks and builds and smoke-tests the Docker image, including the bubblewrap sandbox inside it. See [Development](docs/development.md).
+Run `bun run check` (typecheck, lint and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks, ShellChecks `scripts/setup.sh` and validates every Compose combination it can generate, and builds and smoke-tests the Docker image, including the bubblewrap sandbox and a one-command install with the observability profile. [`release.yml`](.github/workflows/release.yml) publishes the image. See [Development](docs/development.md).
 
 ## License
 

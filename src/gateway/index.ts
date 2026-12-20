@@ -4,6 +4,7 @@ import type { DeliverFn } from "../outbox/dispatcher.js";
 import { createAgentMailConnector } from "./agentmail.js";
 import { createDiscordAdapter } from "./discord.js";
 import type { ChatAdapter, Connector } from "./types.js";
+import { setActiveAttributes } from "../ops/telemetry.js";
 
 export type { ChatAdapter, Connector } from "./types.js";
 
@@ -54,10 +55,14 @@ export function routeDelivery(opts: {
   const { chat, webhook, connectors = [] } = opts;
   if (!chat && !webhook && connectors.length === 0) return undefined;
   return async (message, signal) => {
-    const target = message.channel === "external"
-      ? connectors.find((connector) => connector.accepts(message))?.deliver ?? webhook ?? chat?.deliver
-      : chat?.deliver ?? webhook;
-    if (!target) throw new Error(`no delivery route for channel ${message.channel}`);
-    await target(message, signal);
+    const connector = message.channel === "external" ? connectors.find((item) => item.accepts(message)) : undefined;
+    const route: { kind: string; deliver: DeliverFn } | undefined = connector
+      ? { kind: `connector:${connector.name}`, deliver: connector.deliver }
+      : message.channel === "external"
+        ? webhook ? { kind: "webhook", deliver: webhook } : chat ? { kind: `chat:${chat.name}`, deliver: chat.deliver } : undefined
+        : chat ? { kind: `chat:${chat.name}`, deliver: chat.deliver } : webhook ? { kind: "webhook", deliver: webhook } : undefined;
+    if (!route) throw new Error(`no delivery route for channel ${message.channel}`);
+    setActiveAttributes({ "aoa.delivery.destination": route.kind });
+    await route.deliver(message, signal);
   };
 }

@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { dockerCommand, removeContainer } from "./docker.js";
+import { span } from "../ops/telemetry.js";
 
 export type CommandResult = {
   exitCode: number | null;
@@ -47,9 +48,22 @@ export function hasBwrap(): boolean {
 /** Variables a sandboxed command may inherit. Everything else, including API keys, is dropped. */
 const ENV_ALLOWLIST: readonly string[] = ["PATH", "LANG", "LC_ALL", "TZ", "TERM", "USER", "LOGNAME", "SHELL"];
 
+/**
+ * Variables that hold the runtime's own credentials. None is on the allowlist,
+ * so commands, MCP servers and the Agent SDK never inherit them; the list exists
+ * so tests can check that and so a future allowlist edit cannot let one through.
+ */
+export const RUNTIME_SECRET_ENV: readonly string[] = [
+  "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "DISCORD_BOT_TOKEN", "AGENTMAIL_API_KEY",
+  "WEBHOOK_SECRET", "APPROVAL_SECRET", "VAULT_KEY", "OP_SERVICE_ACCOUNT_TOKEN",
+  "LANGFUSE_SECRET_KEY", "LANGFUSE_PUBLIC_KEY", "OTEL_EXPORTER_OTLP_HEADERS",
+  "OTEL_EXPORTER_OTLP_TRACES_HEADERS", "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+].flatMap((name) => [name, `${name}_FILE`]);
+
 export function scrubbedEnv(config: Config, extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of ENV_ALLOWLIST) {
+    if (RUNTIME_SECRET_ENV.includes(key)) continue;
     const value = process.env[key];
     if (value) env[key] = value;
   }
@@ -133,7 +147,43 @@ export function workspaceCwd(config: Config, requested?: string): string {
   return cwd;
 }
 
-export async function runCommand(
+export type RunCommandOptions = {
+  command: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal;
+  /** Extra variables, such as one brokered secret. */
+  env?: Record<string, string>;
+  /** Override SANDBOX_NETWORK for this command. */
+  network?: boolean;
+  /** Refuse to run without bubblewrap. */
+  requireSandbox?: boolean;
+};
+
+/** Run a command in the workspace sandbox, as an `aoa.sandbox.command` span. */
+export async function runCommand(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
+  return span("aoa.sandbox.command", {
+    attributes: { "aoa.sandbox.mode": resolveSandboxQuietly(config), "aoa.sandbox.network": opts.network ?? config.sandboxNetwork },
+  }, async (traced) => {
+    traced.content("aoa.command", opts.command);
+    const result = await runCommandInner(config, opts);
+    traced.set({
+      "process.exit.code": result.exitCode ?? undefined,
+      "aoa.command.timed_out": result.timedOut,
+      "aoa.command.truncated": result.truncated,
+      "aoa.command.sandboxed": result.sandboxed,
+    });
+    if (result.exitCode !== 0) traced.fail(result.timedOut ? "command timed out" : `exit ${result.exitCode ?? result.signal ?? "none"}`, "command_failed");
+    return result;
+  });
+}
+
+function resolveSandboxQuietly(config: Config): string {
+  try {
+    return resolveSandbox(config);
+  } catch {
+    return "unavailable";
+  }
+}
+
+async function runCommandInner(
   config: Config,
   opts: {
     command: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal;

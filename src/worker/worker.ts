@@ -26,6 +26,10 @@ import {
 import type { CredentialStore } from "../permissions/proxy.js";
 import type { WakeBus } from "./wake.js";
 import { errorMessage } from "../util/errors.js";
+import { log } from "../ops/log.js";
+import { countIncident, genAiProvider, recordRunMetric, span } from "../ops/telemetry.js";
+import type { Health } from "../ops/health.js";
+import { stringField } from "../util/json.js";
 import {
   holdMicros,
   inboxAccount,
@@ -51,6 +55,8 @@ export type WorkerOptions = {
   services?: () => RunServices;
   /** The run engine; defaults to the native loop. */
   runner?: typeof runAgent;
+  /** Readiness heartbeats: the worker beats each time it renews its lease. */
+  health?: Health;
 };
 
 export async function runWorker(opts: WorkerOptions): Promise<{ batches: number }> {
@@ -63,6 +69,7 @@ export async function runWorker(opts: WorkerOptions): Promise<{ batches: number 
   }
 
   const lease = acquired;
+  opts.health?.beat("worker");
   const ownership = new AbortController();
   const signal = opts.signal
     ? AbortSignal.any([opts.signal, ownership.signal])
@@ -72,7 +79,10 @@ export async function runWorker(opts: WorkerOptions): Promise<{ batches: number 
       if (!heartbeatLease(opts.db, lease, opts.config.leaseTtlMs)) {
         throw new Error("lost lease fence");
       }
+      opts.health?.beat("worker");
     } catch (error) {
+      countIncident("aoa.lease.lost");
+      log.error("worker.lease_lost", { inboxId, error: errorMessage(error) });
       ownership.abort(error);
     }
   };
@@ -143,7 +153,7 @@ async function processOnce(
       } catch (error) {
         // A lost lease or a stop ends the whole pass; any other failure stays with its session.
         if (runSignal.aborted || (error instanceof Error && /lease/.test(error.message))) throw error;
-        console.error(`[worker] session ${claim.sessionKey}:`, error instanceof Error ? error.message : error);
+        log.error("worker.session_failed", { sessionKey: claim.sessionKey, error: errorMessage(error) });
       } finally {
         busy.delete(claim.sessionKey);
       }
@@ -165,77 +175,136 @@ async function processOnce(
           }
           return work();
         });
-        const liveRun = services?.live?.begin({ sessionKey, events: batch });
-        let committed: { type: string; [key: string]: unknown } | undefined;
-        let holdId: number | undefined;
-        let holdAmount = 0;
-        let chargeRun = false;
-        let tokensIn = 0;
-        let tokensOut = 0;
-        try {
-          if (walletIsOpen(db, account)) {
-            try {
-              const hold = guard(() => placeHold(db, {
-                accountId: account,
-                amount: reservation,
-                idempotencyKey: randomUUID(),
-                reason: `run ${ids.join(",")}`,
-                actor: "runtime",
-                ttlMs: Math.max(config.maxWallMsPerRun * 2, 60_000),
-              }));
-              holdId = hold.id;
-              holdAmount = hold.amount;
-            } catch (error) {
-              if (error instanceof LedgerError && error.code === "insufficient") return;
-              throw error;
-            }
-          }
-          guard(() => incrementRunsToday(db, inboxId));
-          await (opts.runner ?? runAgent)({
-            db, config, brain: opts.brain, credentials: opts.credentials,
-            inboxId, sessionKey, events: batch, signal: runSignal, guard,
-            ...(services ? { services } : {}),
-            ...(liveRun ? { liveRun } : {}),
-            onCommit: (outcome) => {
-              committed = outcome;
-              if (outcome.type === "error") {
-                failed = true;
-                markEventsFailed(db, ids, outcome.error);
-              } else {
-                markEventsDone(db, ids);
+        const engine = config.engine;
+        const sources = [...new Set(batch.map((event) => event.source))];
+        const started = Date.now();
+        // One root span per run. Events carry the traceparent of whatever queued them (an
+        // ingest request, the run that deferred an approval, a parent task); the run links to each.
+        const ran = await span("invoke_agent main", {
+          root: true,
+          links: batch.map((event) => event.trace_parent),
+          inherit: {
+            "gen_ai.conversation.id": sessionKey,
+            "langfuse.session.id": sessionKey,
+            "langfuse.trace.name": runName(sessionKey, sources),
+            "aoa.inbox.id": inboxId,
+          },
+          attributes: {
+            "gen_ai.operation.name": "invoke_agent",
+            "gen_ai.agent.name": "main",
+            "gen_ai.provider.name": genAiProvider(opts.brain.label?.provider),
+            ...(opts.brain.label ? { "gen_ai.request.model": opts.brain.label.model } : {}),
+            "aoa.engine": engine,
+            "aoa.event.ids": batch.map((event) => String(event.id)),
+            "aoa.event.sources": sources,
+            "aoa.event.count": batch.length,
+            "langfuse.observation.type": "agent",
+            "langfuse.trace.tags": sources,
+          },
+        }, async (runSpan) => {
+          const liveRun = services?.live?.begin({ sessionKey, events: batch });
+          let committed: { type: string; [key: string]: unknown } | undefined;
+          let holdId: number | undefined;
+          let holdAmount = 0;
+          let chargeRun = false;
+          let tokensIn = 0;
+          let tokensOut = 0;
+          let runError: string | undefined;
+          let agentName = "main";
+          try {
+            if (walletIsOpen(db, account)) {
+              try {
+                const hold = guard(() => placeHold(db, {
+                  accountId: account,
+                  amount: reservation,
+                  idempotencyKey: randomUUID(),
+                  reason: `run ${ids.join(",")}`,
+                  actor: "runtime",
+                  ttlMs: Math.max(config.maxWallMsPerRun * 2, 60_000),
+                }));
+                holdId = hold.id;
+                holdAmount = hold.amount;
+                runSpan.event("aoa.wallet.hold", { "aoa.wallet.hold_id": hold.id, "aoa.wallet.amount_usd": hold.amount / 1_000_000 });
+              } catch (error) {
+                if (error instanceof LedgerError && error.code === "insufficient") {
+                  runSpan.event("aoa.wallet.insufficient");
+                  return;
+                }
+                throw error;
               }
-            },
-            onUsage: (usage) => fenced(() => {
-              tokensIn += usage.inputTokens;
-              tokensOut += usage.outputTokens;
-              addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens);
-            }),
-          });
-          chargeRun = true;
-          liveRun?.end(committed ?? { type: "error", error: "run ended without an outcome" });
-        } catch (error) {
-          liveRun?.end(runSignal.aborted
-            ? { type: "aborted", reason: isStopped(config) ? "runtime stopped" : "shutdown" }
-            : { type: "error", error: errorMessage(error) });
-          if (runSignal.aborted) return;
-          failed = true;
-          chargeRun = true;
-          fenced(() => markEventsFailed(
-            db, ids, errorMessage(error),
-          ));
-        } finally {
-          const settledId = holdId;
-          if (settledId !== undefined) {
-            const amount = chargeRun
-              ? Math.min(holdAmount, usageMicros({ inputTokens: tokensIn, outputTokens: tokensOut }, config))
-              : 0;
-            try {
-              fenced(() => settleHold(db, settledId, amount));
-            } catch (error) {
-              console.error(`[worker] wallet settle: ${errorMessage(error)}`);
+            }
+            guard(() => incrementRunsToday(db, inboxId));
+            await (opts.runner ?? runAgent)({
+              db, config, brain: opts.brain, credentials: opts.credentials,
+              inboxId, sessionKey, events: batch, signal: runSignal, guard,
+              ...(services ? { services } : {}),
+              ...(liveRun ? { liveRun } : {}),
+              runSpan,
+              onAgent: (name) => {
+                agentName = name;
+                runSpan.rename(`invoke_agent ${name}`);
+                runSpan.set({ "gen_ai.agent.name": name });
+              },
+              onCommit: (outcome) => {
+                committed = outcome;
+                if (outcome.type === "error") {
+                  failed = true;
+                  markEventsFailed(db, ids, outcome.error);
+                } else {
+                  markEventsDone(db, ids);
+                }
+              },
+              onUsage: (usage) => fenced(() => {
+                tokensIn += usage.inputTokens;
+                tokensOut += usage.outputTokens;
+                addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens);
+              }),
+            });
+            chargeRun = true;
+            liveRun?.end(committed ?? { type: "error", error: "run ended without an outcome" });
+          } catch (error) {
+            liveRun?.end(runSignal.aborted
+              ? { type: "aborted", reason: isStopped(config) ? "runtime stopped" : "shutdown" }
+              : { type: "error", error: errorMessage(error) });
+            if (runSignal.aborted) return;
+            failed = true;
+            chargeRun = true;
+            runError = errorMessage(error);
+            fenced(() => markEventsFailed(
+              db, ids, errorMessage(error),
+            ));
+          } finally {
+            const settledId = holdId;
+            if (settledId !== undefined) {
+              const amount = chargeRun
+                ? Math.min(holdAmount, usageMicros({ inputTokens: tokensIn, outputTokens: tokensOut }, config))
+                : 0;
+              try {
+                fenced(() => settleHold(db, settledId, amount));
+                runSpan.event("aoa.wallet.settle", { "aoa.wallet.hold_id": settledId, "aoa.wallet.amount_usd": amount / 1_000_000 });
+              } catch (error) {
+                log.error("worker.wallet_settle_failed", { error: errorMessage(error) });
+              }
             }
           }
-        }
+          const outcome = committed?.type ?? (runSignal.aborted ? "aborted" : failed ? "error" : "unknown");
+          const cost = usageMicros({ inputTokens: tokensIn, outputTokens: tokensOut }, config) / 1_000_000;
+          runSpan.set({
+            "aoa.outcome": outcome,
+            "aoa.tokens.total": tokensIn + tokensOut,
+            "gen_ai.usage.input_tokens": tokensIn,
+            "gen_ai.usage.output_tokens": tokensOut,
+            "aoa.cost.estimated_usd": cost,
+            "aoa.silence_reason": committed ? stringField(committed, "reason")?.slice(0, 300) : undefined,
+            "aoa.deferred_id": committed ? stringField(committed, "deferredId") : undefined,
+          });
+          if (outcome === "error") {
+            runSpan.fail(runError ?? (committed ? stringField(committed, "error") : undefined) ?? "run failed", "run_error");
+          }
+          recordRunMetric({ outcome, agent: agentName, engine }, Date.now() - started, cost);
+          return true;
+        });
+        if (!ran) return;
         for (const id of ids) unprocessed.delete(id);
         // Later events wait for the failed one's retry, so they never run out of order.
         if (failed) return;
@@ -258,6 +327,12 @@ async function processOnce(
   } finally {
     clearInterval(watchStop);
   }
+}
+
+/** A low-cardinality trace name: the routine, or what kind of event started the run. */
+function runName(sessionKey: string, sources: string[]): string {
+  if (sessionKey.startsWith("routine:")) return sessionKey;
+  return `run ${sources.join("+") || "event"}`;
 }
 
 function splitControlEvents(events: InboxEvent[]): InboxEvent[][] {

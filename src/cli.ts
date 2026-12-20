@@ -18,6 +18,7 @@ import { DREAM_INSTRUCTION } from "./memory/dream.js";
 import { createFollowup, createSchedule } from "./timers/store.js";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { getBacklogMetrics } from "./ops/metrics.js";
+import { probeTelemetry, sendTestTrace, telemetryStatus, traceUrl } from "./ops/telemetry.js";
 import { listSilences, silenceStats } from "./ops/silence.js";
 import { trustsServeHeaders } from "./http/auth.js";
 import { listSecretAccess } from "./secrets/broker.js";
@@ -61,7 +62,10 @@ Usage:
   always-on wallet ledger [account]
   always-on wallet fund <account> <usd> <idempotencyKey> [note]
   always-on wallet transfer <from> <to> <usd> <idempotencyKey> [note]
-  always-on doctor             Check sandbox, workspace and configuration
+  always-on doctor [--probe]   Check sandbox, workspace and configuration
+                               --probe also sends an empty OTLP request to each telemetry destination
+  always-on telemetry status   OpenTelemetry / Langfuse settings (never keys)
+  always-on telemetry test     Send one test trace, flush it, print what each destination accepted
   always-on usage [days]       Tokens and estimated cost by day and agent
   always-on stop               Create STOP kill switch
   always-on resume             Remove STOP kill switch
@@ -329,7 +333,31 @@ async function main(): Promise<void> {
         } else usage();
         break;
       }
+      case "telemetry": {
+        const status = telemetryStatus(runtime.config);
+        if (args[0] === "status") {
+          console.log(JSON.stringify(status, null, 2));
+        } else if (args[0] === "test") {
+          if (!status.enabled) {
+            console.log(JSON.stringify({ ...status, sent: false, hint: "set OTEL_EXPORTER_OTLP_ENDPOINT or LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY" }, null, 2));
+            process.exitCode = 1;
+            break;
+          }
+          const { traceId, results } = await sendTestTrace();
+          const ok = Object.values(results).every((result) => result?.ok === true);
+          console.log(JSON.stringify({
+            sent: true,
+            traceId: traceId ?? null,
+            ...(traceId && runtime.config.traceUrlTemplate ? { traceUrl: traceUrl(runtime.config.traceUrlTemplate, traceId) } : {}),
+            destinations: results,
+            ok,
+          }, null, 2));
+          if (!ok) process.exitCode = 1;
+        } else usage();
+        break;
+      }
       case "doctor": {
+        const probeExporters = args.includes("--probe");
         const sandbox = resolveSandbox(runtime.config);
         let probe = "skipped";
         if (sandbox === "docker") {
@@ -376,6 +404,10 @@ async function main(): Promise<void> {
           skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
           runningAsRoot: process.getuid?.() === 0,
           tailscale: await tailscaleDoctor(runtime),
+          telemetry: {
+            ...telemetryStatus(runtime.config),
+            ...(probeExporters ? { probe: await probeTelemetry(runtime.config) } : {}),
+          },
         }, null, 2));
         break;
       }

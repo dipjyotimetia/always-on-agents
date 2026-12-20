@@ -13,6 +13,7 @@ import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { listRoutines } from "../../timers/routines.js";
 import { errorMessage } from "../../util/errors.js";
+import { traceUrl } from "../../ops/telemetry.js";
 import { asRecord, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
 import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
 import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
@@ -68,16 +69,18 @@ export function listSessions(db: Db, limit = 200): SessionListRow[] {
   ).all(limit);
 }
 
-export function getSessionDetail(db: Db, sessionKey: string): SessionDetail | undefined {
+export function getSessionDetail(
+  db: Db, sessionKey: string, traceUrlTemplate?: string,
+): SessionDetail | undefined {
   const row = db.query<SessionRow, [string]>(
     `SELECT session_key, inbox_id, status, tainted, updated_at, compact_summary, transcript_json, sdk_session_id
      FROM sessions WHERE session_key = ? ORDER BY updated_at DESC LIMIT 1`,
   ).get(sessionKey);
-  const runs = db.query<SessionRunRow, [string]>(
+  const runs: SessionRunRow[] = db.query<Omit<SessionRunRow, "traceUrl">, [string]>(
     `SELECT id, outcome, silence_reason AS silenceReason, tokens_in AS tokensIn, tokens_out AS tokensOut,
-            cost_usd AS costUsd, agent, created_at AS createdAt
+            cost_usd AS costUsd, agent, created_at AS createdAt, trace_id AS traceId
      FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 30`,
-  ).all(sessionKey);
+  ).all(sessionKey).map((run) => ({ ...run, traceUrl: traceUrl(traceUrlTemplate, run.traceId) }));
   const events = db.query<SessionEventRow, [string]>(
     `SELECT id, source, status, attempts, last_error AS lastError, created_at AS createdAt,
             substr(payload, 1, 2000) AS payload

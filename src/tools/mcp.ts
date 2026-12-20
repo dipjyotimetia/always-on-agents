@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord, isStringArray, parseJson, stringField } from "../util/json.js";
+import { log } from "../ops/log.js";
 
 /**
  * MCP servers configured in DATA_DIR/mcp.json:
@@ -115,10 +116,7 @@ export class McpManager {
           }));
           return { client, tools };
         } catch (error) {
-          console.error(JSON.stringify({
-            type: "mcp.connect_failed", server: name,
-            error: errorMessage(error),
-          }));
+          log.error("mcp.connect_failed", { server: name, error: errorMessage(error) });
           this.connected.delete(name);
           return undefined;
         }

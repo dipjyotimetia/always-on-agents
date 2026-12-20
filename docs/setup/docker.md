@@ -4,27 +4,60 @@ To run individual commands in disposable containers from a native Linux service,
 
 Docker gives the agent an isolated container that sees only the image, its data volume and folders you mount. For full host administration (systemd, packages, your home), run it natively under [systemd](linux-systemd.md) instead.
 
-[`compose.yaml`](../../compose.yaml) builds the image from the [`Dockerfile`](../../Dockerfile) (Bun, bubblewrap, git and a headless Chromium matched to Playwright) and runs it as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
+[`compose.yaml`](../../compose.yaml) runs the published image (or builds it from the [`Dockerfile`](../../Dockerfile): Bun, bubblewrap, git and a headless Chromium matched to Playwright) as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
 
 ## Start
 
+The quickest way is [`scripts/setup.sh`](../../scripts/setup.sh), which writes `.env` with generated secrets, starts the stack and waits until it is ready. See [Quick start](quickstart.md).
+
+By hand:
+
 ```bash
 cp .env.example .env     # set APPROVAL_SECRET (24+ characters), WEBHOOK_SECRET and a model key
-docker compose up -d --build
+docker compose up -d     # pulls ghcr.io/dipjyotimetia/always-on-agents:latest
 docker compose exec agent bun dist/cli.js doctor
 docker compose exec agent bun dist/cli.js approval list
 ```
+
+Compose 2.24.0 or later is needed.
 
 The control UI is on `http://127.0.0.1:8787/ui` (loopback only). Inside the container the runtime listens on all interfaces, which is why both secrets are required; Compose refuses to start without them. If you publish a different host port with `PORT`, add `localhost:<port>` to `ALLOWED_HOSTS`.
 
 Run any other CLI command the same way: `docker compose exec agent bun dist/cli.js <command>`. See the [CLI reference](../operations.md#cli-reference).
 
+## Published image
+
+[`.github/workflows/release.yml`](../../.github/workflows/release.yml) builds the Dockerfile for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/dipjyotimetia/always-on-agents`:
+
+| Tag | Built from |
+| --- | --- |
+| `latest`, `X.Y.Z`, `X.Y` | a `vX.Y.Z` Git tag |
+| `edge` | every push to `main` |
+| `sha-<commit>` | every build |
+| the same tags with `-nobrowser` (`latest-nobrowser`, `edge-nobrowser`, ...) | `INSTALL_BROWSER=false`: no Chromium, no `browser_*` tools, a much smaller image |
+
+Each image carries OCI labels (source, version, license), an SBOM and a build provenance attestation; check one with `gh attestation verify oci://ghcr.io/dipjyotimetia/always-on-agents:latest --repo dipjyotimetia/always-on-agents`. The version is also in the container as `AOA_VERSION`.
+
+`compose.yaml` uses `${AOA_IMAGE:-ghcr.io/dipjyotimetia/always-on-agents:latest}`. Pin a version with `AOA_IMAGE=ghcr.io/dipjyotimetia/always-on-agents:1.2.3` in `.env`.
+
+**One-time step for the repository owner.** GHCR creates the package as private on the first push. Make it public once under the repository's *Packages* → *always-on-agents* → *Package settings* → *Change visibility*, or nobody else can pull it. Until a first `v*` release exists there is no `latest` tag; `setup.sh` then tries `edge` and otherwise builds locally.
+
+## Build from source
+
+```bash
+docker compose up -d --build                         # build from this checkout and start
+INSTALL_BROWSER=false docker compose build           # without Chromium; also sets BROWSER=false
+```
+
+When both `image:` and `build:` are set, Compose pulls the image if it is missing and builds it only if the pull fails, and `--build` always builds. A local build is tagged with the `AOA_IMAGE` name, so set `AOA_IMAGE=always-on-agents:local` in `.env` before building to keep it apart from the published tag (`setup.sh --build` does this). `AOA_BUILD_CONTEXT` sets where the source is: `.` (default), another checkout, or a Git URL such as `https://github.com/dipjyotimetia/always-on-agents.git#main`.
+
+The build needs network access to npm, Debian's mirrors and Playwright's download CDN, and takes several minutes with Chromium.
+
 ## The image
 
 - Built in three stages: production dependencies, a type-check and compile stage, and a slim runtime.
 - `DATA_DIR=/var/lib/always-on-agents/data`, `WORKSPACE_DIR=/var/lib/always-on-agents/workspace`, `HOST=0.0.0.0` and `PORT=8787` are fixed by Compose and override the same names in `.env`.
-- A health check polls `/health` every 30 seconds.
-- Build without the browser with `INSTALL_BROWSER=false docker compose build`. This also sets `BROWSER=false`.
+- The health check polls `/ready` every 30 seconds after a 60 second start period. `/ready` answers 503 while the runtime cannot do work; `/health` stays a plain liveness check. An older runtime without `/ready` falls back to `/health`.
 - `/tmp` and the user's home are small tmpfs mounts; shared memory is 1 GB for Chromium; memory is capped at 4 GB and processes at 512.
 
 ## Secrets from files
@@ -88,3 +121,49 @@ echo 'OP_TOKEN_FILE=./op-token' >> .env
 Compose mounts it as a secret at `/run/secrets/op_service_account_token` and sets `OP_SERVICE_ACCOUNT_TOKEN_FILE` to that path; the runtime reads it once at startup. Without `OP_TOKEN_FILE` the secret is empty and 1Password stays off.
 
 Commands run in the bubblewrap sandbox never see `/run`, but without the sandbox an approved command runs as the same user and could read the file, so review command approvals with that in mind or use `compose.sandbox.yaml`. See [1Password](1password.md) for the rest of the setup.
+
+## Observability
+
+```bash
+docker compose --profile observability up -d     # or: setup.sh --with-observability
+```
+
+The `observability` profile adds one [`grafana/otel-lgtm`](https://github.com/grafana/docker-otel-lgtm) container (pinned to `0.44.0`): an OpenTelemetry Collector, Tempo for traces, Prometheus for metrics, Loki for logs and Grafana, meant for development and small installs. Set these in `.env`:
+
+```bash
+COMPOSE_PROFILES=observability
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-lgtm:4318
+GRAFANA_ADMIN_PASSWORD=<12+ random characters>
+# optional: link runs in the control UI to Grafana (setup.sh writes the full URL)
+# TRACE_URL_TEMPLATE=http://localhost:3000/explore?...{traceId}...
+```
+
+- Grafana is on <http://localhost:3000> (`GRAFANA_PORT` to change it), loopback only. Sign in as `admin` with `GRAFANA_ADMIN_PASSWORD`. The image's default `admin`/`admin` login and anonymous Admin access are turned off, and the container refuses to start without a password. Grafana stores the password when it first creates its volume; changing the variable later has no effect.
+- The OTLP ports (4317, 4318) are not published; the agent reaches them on the Compose network. To send telemetry from the host too, add `"127.0.0.1:4318:4318"` to the service's ports in a `compose.override.yaml` and list it in `COMPOSE_FILE`.
+- Data lives in the `otel-lgtm-data` volume.
+- [`deploy/grafana/dashboards/always-on-agents.json`](../../deploy/grafana/dashboards/always-on-agents.json) is provisioned as the home dashboard: runs by outcome, agent and engine, run and model latency, tokens, estimated cost, tool calls, inbox, outbox and approval queues, daily budget, incidents and recent traces. OTLP metric names reach Prometheus with dots turned into underscores and unit suffixes added (`aoa.runs` → `aoa_runs_total`, `aoa.run.duration` → `aoa_run_duration_seconds_bucket`); the panels match names loosely, but adjust a query if a panel stays empty after a newer runtime renames a metric.
+- The agent sends to otel-lgtm only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. If you turn the profile off by hand, remove that line too, or the exporter keeps failing quietly.
+
+To use another backend (Grafana Cloud, Honeycomb, Jaeger, your own collector), leave the profile off and point `OTEL_EXPORTER_OTLP_ENDPOINT` at it. What the runtime emits, and what content it captures, is in [Observability](../observability.md).
+
+## Langfuse
+
+```bash
+docker compose -f compose.yaml -f compose.langfuse.yaml up -d    # or: setup.sh --with-langfuse
+```
+
+[`compose.langfuse.yaml`](../../compose.langfuse.yaml) runs a self-hosted [Langfuse](https://langfuse.com) v4 next to the agent: `langfuse-web`, `langfuse-worker`, Postgres, ClickHouse, Redis and MinIO, adapted from Langfuse's own `docker-compose.yml` (MIT) with pinned versions. Plan for about 4 CPU cores, 8 GB of free memory and 1 GB of images; Langfuse recommends 16 GiB for a dedicated VM.
+
+- Only the web UI is published, on <http://localhost:3100> (`LANGFUSE_PORT`), loopback only. Postgres, ClickHouse, Redis and MinIO are on an internal network that the agent cannot reach and that has no route out. Sign-up is off.
+- Every secret is a required variable: Compose refuses to start until `.env` has `LANGFUSE_POSTGRES_PASSWORD`, `LANGFUSE_CLICKHOUSE_PASSWORD`, `LANGFUSE_REDIS_PASSWORD`, `LANGFUSE_MINIO_PASSWORD`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY` (64 hex characters), `LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_PUBLIC_KEY` (`pk-lf-...`), `LANGFUSE_SECRET_KEY` (`sk-lf-...`), `LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD`. `setup.sh --with-langfuse` generates all of them.
+- On first start Langfuse creates the organization and project `always-on-agents`, the API keys above, and the login (`LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`). These only apply to an empty database.
+- The overlay points the agent at `http://langfuse-web:3000` with the same keys and sets `TRACE_URL_TEMPLATE` to `http://localhost:3100/project/always-on-agents/traces/{traceId}`, so the control UI links each run to Langfuse.
+- MinIO is not published, so media uploads from outside the Compose network do not work. The agent sends spans only, so nothing here needs them.
+- Langfuse's own usage telemetry is off (`LANGFUSE_TELEMETRY_ENABLED=true` turns it on). Data lives in the `langfuse-*` volumes.
+
+Langfuse and the observability profile can run together: traces go to both, metrics only to otel-lgtm. To use Langfuse Cloud instead, skip the overlay and set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` in `.env`. See [Observability](../observability.md).
+
+## Secrets in `.env`
+
+Compose passes `.env` to the agent container as well as using it for interpolation, so the Grafana and Langfuse secrets are in that file too. `compose.yaml` sets them to empty strings for the agent, so the agent process never sees them; the Langfuse API keys are the agent's own and stay. Keep `.env` at mode 0600.
+

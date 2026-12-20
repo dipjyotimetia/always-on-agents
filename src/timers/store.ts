@@ -3,6 +3,7 @@ import { nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { parseJson } from "../util/json.js";
 import { nextCronTime } from "./cron.js";
+import { setActiveAttributes, spanSync } from "../ops/telemetry.js";
 
 export type TimerKind = "followup" | "schedule";
 
@@ -125,7 +126,11 @@ export function fireDueTimers(db: Db, now = new Date()): number {
 
   let fired = 0;
   for (const timer of due) {
-    withTransaction(db, () => {
+    // A short root span per fire; the event it queues stores this traceparent so the run links back.
+    spanSync("aoa.timer.fire", {
+      root: true,
+      attributes: { "aoa.timer.id": timer.id, "aoa.timer.kind": timer.kind, "aoa.timer.due_at": timer.due_at },
+    }, () => withTransaction(db, () => {
       // Re-read under lock to avoid double-fire
       const fresh = getTimer(db, timer.id);
       if (fresh?.status !== "active") return;
@@ -141,6 +146,7 @@ export function fireDueTimers(db: Db, now = new Date()): number {
           ...(routineRow.skill ? { skill: routineRow.skill } : {}),
         }
         : undefined;
+      if (routine) setActiveAttributes({ "aoa.routine": routine.name });
       const sourceId = `${fresh.id}:${fresh.due_at}`;
       insertEvent(db, {
         inboxId: fresh.inbox_id,
@@ -181,7 +187,7 @@ export function fireDueTimers(db: Db, now = new Date()): number {
         ).run(new Date(next).toISOString(), nowIso(), fresh.id);
       }
       fired += 1;
-    });
+    }));
   }
   return fired;
 }

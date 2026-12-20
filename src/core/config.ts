@@ -266,7 +266,42 @@ export interface ProactiveConfig {
   outreachBackoffDays: number;
 }
 
-export interface Config extends PathsConfig, ModelConfig, LimitsConfig, HttpConfig, WorkerConfig, SandboxConfig, GatewayConfig, ProactiveConfig {}
+/** OpenTelemetry and Langfuse export. Both are off unless an endpoint or keys are set. */
+export interface TelemetryConfig {
+  /** OTEL_SDK_DISABLED: turns every telemetry destination off, Langfuse included. */
+  otelSdkDisabled: boolean;
+  otelServiceName: string;
+  /** Extra resource attributes from OTEL_RESOURCE_ATTRIBUTES (key=value,key=value). */
+  otelResourceAttributes: Record<string, string>;
+  /** Full OTLP/HTTP traces URL; unset turns generic trace export off. */
+  otelTracesEndpoint: string | undefined;
+  /** Full OTLP/HTTP metrics URL; unset turns metric export off. */
+  otelMetricsEndpoint: string | undefined;
+  /** Headers sent to the generic OTLP endpoint only (often an API key). */
+  otelHeaders: Record<string, string>;
+  /** Put prompts, completions and tool arguments and results on spans sent to the generic endpoint. */
+  otelCaptureContent: boolean;
+  /** always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off, parentbased_traceidratio. */
+  otelTracesSampler: string;
+  otelTracesSamplerArg: number | undefined;
+  otelMetricExportIntervalMs: number;
+  langfusePublicKey: string | undefined;
+  langfuseSecretKey: string | undefined;
+  /** With a project id, Langfuse gets Bearer auth with the secret key; without one, Basic public:secret. */
+  langfuseProjectId: string | undefined;
+  langfuseBaseUrl: string;
+  langfuseCaptureContent: boolean;
+  langfuseEnvironment: string | undefined;
+  langfuseRelease: string | undefined;
+  /** x-langfuse-ingestion-version header; empty sends none. */
+  langfuseIngestionVersion: string | undefined;
+  /** Captured content strings longer than this are cut. */
+  telemetryMaxContentChars: number;
+  /** Link for a run's trace in the control UI, with {traceId} in it. */
+  traceUrlTemplate: string | undefined;
+}
+
+export interface Config extends PathsConfig, ModelConfig, LimitsConfig, HttpConfig, WorkerConfig, SandboxConfig, GatewayConfig, ProactiveConfig, TelemetryConfig {}
 
 function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
   const dataDir = path.resolve(overrides.dataDir ?? envString("DATA_DIR") ?? "./data");
@@ -434,7 +469,111 @@ function proactiveConfig(overrides: Partial<Config>): ProactiveConfig {
   };
 }
 
+/** Parse key=value,key=value as the OTel spec does for headers and resource attributes. */
+export function parseKeyValueList(raw: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  for (const item of raw.split(",")) {
+    const at = item.indexOf("=");
+    if (at <= 0) continue;
+    const key = decodeOrRaw(item.slice(0, at).trim());
+    const value = decodeOrRaw(item.slice(at + 1).trim());
+    if (key) out[key] = value;
+  }
+  return out;
+}
+
+function decodeOrRaw(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** The signal URL: the per-signal variable as given, else the base endpoint plus /v1/<signal>. */
+function otlpSignalUrl(signal: "TRACES" | "METRICS"): string | undefined {
+  const specific = envString(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`)?.trim();
+  if (specific) return specific;
+  const base = envString("OTEL_EXPORTER_OTLP_ENDPOINT")?.trim();
+  if (!base) return undefined;
+  return `${base.replace(/\/+$/, "")}/v1/${signal.toLowerCase()}`;
+}
+
+function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
+  const samplerArg = envString("OTEL_TRACES_SAMPLER_ARG");
+  return {
+    otelSdkDisabled: overrides.otelSdkDisabled ?? envBool("OTEL_SDK_DISABLED", false),
+    otelServiceName: overrides.otelServiceName ?? (envString("OTEL_SERVICE_NAME")?.trim() || "always-on-agents"),
+    otelResourceAttributes: overrides.otelResourceAttributes ?? parseKeyValueList(envString("OTEL_RESOURCE_ATTRIBUTES")),
+    otelTracesEndpoint: "otelTracesEndpoint" in overrides ? overrides.otelTracesEndpoint : otlpSignalUrl("TRACES"),
+    otelMetricsEndpoint: "otelMetricsEndpoint" in overrides ? overrides.otelMetricsEndpoint : otlpSignalUrl("METRICS"),
+    otelHeaders: overrides.otelHeaders ?? parseKeyValueList(envSecret("OTEL_EXPORTER_OTLP_HEADERS")),
+    otelCaptureContent: overrides.otelCaptureContent ?? envBool("OTEL_CAPTURE_CONTENT", false),
+    otelTracesSampler: overrides.otelTracesSampler ?? (envString("OTEL_TRACES_SAMPLER")?.trim().toLowerCase() || "parentbased_always_on"),
+    otelTracesSamplerArg: "otelTracesSamplerArg" in overrides ? overrides.otelTracesSamplerArg
+      : samplerArg !== undefined && samplerArg.trim() !== "" ? Number(samplerArg) : undefined,
+    otelMetricExportIntervalMs: overrides.otelMetricExportIntervalMs ?? envInt("OTEL_METRIC_EXPORT_INTERVAL", 60_000),
+    langfusePublicKey: "langfusePublicKey" in overrides ? overrides.langfusePublicKey : envSecret("LANGFUSE_PUBLIC_KEY"),
+    langfuseSecretKey: "langfuseSecretKey" in overrides ? overrides.langfuseSecretKey : envSecret("LANGFUSE_SECRET_KEY"),
+    langfuseProjectId: "langfuseProjectId" in overrides ? overrides.langfuseProjectId
+      : envString("LANGFUSE_PROJECT_ID")?.trim() || undefined,
+    langfuseBaseUrl: overrides.langfuseBaseUrl ??
+      (envString("LANGFUSE_BASE_URL")?.trim() || envString("LANGFUSE_HOST")?.trim() || "https://cloud.langfuse.com"),
+    langfuseCaptureContent: overrides.langfuseCaptureContent ?? envBool("LANGFUSE_CAPTURE_CONTENT", true),
+    langfuseEnvironment: "langfuseEnvironment" in overrides ? overrides.langfuseEnvironment
+      : envString("LANGFUSE_ENVIRONMENT")?.trim() || undefined,
+    langfuseRelease: "langfuseRelease" in overrides ? overrides.langfuseRelease
+      : envString("LANGFUSE_RELEASE")?.trim() || undefined,
+    langfuseIngestionVersion: "langfuseIngestionVersion" in overrides ? overrides.langfuseIngestionVersion
+      : envString("LANGFUSE_INGESTION_VERSION") === undefined ? "4" : envString("LANGFUSE_INGESTION_VERSION")?.trim() || undefined,
+    telemetryMaxContentChars: overrides.telemetryMaxContentChars ?? envInt("TELEMETRY_MAX_CONTENT_CHARS", 8_000),
+    traceUrlTemplate: "traceUrlTemplate" in overrides ? overrides.traceUrlTemplate
+      : envString("TRACE_URL_TEMPLATE")?.trim() || undefined,
+  };
+}
+
+function assertHttpUrl(name: string, value: string | undefined): void {
+  if (value === undefined) return;
+  let url: URL;
+  try {
+    url = new URL(value.replace("{traceId}", "0"));
+  } catch {
+    throw new Error(`${name} must be an http(s) URL`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`${name} must be an http(s) URL`);
+  if (url.username || url.password) throw new Error(`${name} must not carry credentials; use headers or keys`);
+}
+
+function assertTelemetry(config: Config): void {
+  assertHttpUrl("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", config.otelTracesEndpoint);
+  assertHttpUrl("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", config.otelMetricsEndpoint);
+  assertHttpUrl("LANGFUSE_BASE_URL", config.langfuseBaseUrl);
+  assertHttpUrl("TRACE_URL_TEMPLATE", config.traceUrlTemplate);
+  if (config.traceUrlTemplate && !config.traceUrlTemplate.includes("{traceId}")) {
+    throw new Error("TRACE_URL_TEMPLATE must contain {traceId}");
+  }
+  if ((config.langfusePublicKey || config.langfuseProjectId) && !config.langfuseSecretKey) {
+    throw new Error("LANGFUSE_SECRET_KEY is required when LANGFUSE_PUBLIC_KEY or LANGFUSE_PROJECT_ID is set");
+  }
+  if (config.langfuseSecretKey && !config.langfusePublicKey && !config.langfuseProjectId) {
+    throw new Error("Set LANGFUSE_PUBLIC_KEY (or LANGFUSE_PROJECT_ID) with LANGFUSE_SECRET_KEY");
+  }
+  if (!Number.isSafeInteger(config.telemetryMaxContentChars) || config.telemetryMaxContentChars < 100 ||
+      config.telemetryMaxContentChars > 1_000_000) {
+    throw new Error("TELEMETRY_MAX_CONTENT_CHARS must be from 100 to 1000000");
+  }
+  if (!Number.isSafeInteger(config.otelMetricExportIntervalMs) || config.otelMetricExportIntervalMs < 1000) {
+    throw new Error("OTEL_METRIC_EXPORT_INTERVAL must be at least 1000 ms");
+  }
+  const arg = config.otelTracesSamplerArg;
+  if (arg !== undefined && !(arg >= 0 && arg <= 1)) throw new Error("OTEL_TRACES_SAMPLER_ARG must be from 0 to 1");
+  const samplers = ["always_on", "always_off", "traceidratio", "parentbased_always_on", "parentbased_always_off", "parentbased_traceidratio"];
+  if (!samplers.includes(config.otelTracesSampler)) throw new Error(`Unknown OTEL_TRACES_SAMPLER value: ${config.otelTracesSampler}`);
+}
+
 function assertConfig(config: Config, overrides: Partial<Config>): void {
+  assertTelemetry(config);
   if (config.sandbox === "docker") {
     if (config.engine !== "native") throw new Error("SANDBOX=docker requires ENGINE=native");
     if (config.sandboxNetwork) throw new Error("SANDBOX=docker requires SANDBOX_NETWORK=false");
@@ -512,6 +651,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...sandboxConfig(overrides),
     ...gatewayConfig(overrides),
     ...proactiveConfig(overrides),
+    ...telemetryConfig(overrides),
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
   assertConfig(config, overrides);

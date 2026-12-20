@@ -308,6 +308,10 @@ const MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   { table: "sessions", column: "tainted", ddl: "ALTER TABLE sessions ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0" },
   { table: "sessions", column: "sdk_cost_total", ddl: "ALTER TABLE sessions ADD COLUMN sdk_cost_total REAL NOT NULL DEFAULT 0" },
   { table: "routines", column: "skill", ddl: "ALTER TABLE routines ADD COLUMN skill TEXT" },
+  // Telemetry: the run's trace id, and the W3C traceparent of whatever queued an event or deferred call.
+  { table: "run_log", column: "trace_id", ddl: "ALTER TABLE run_log ADD COLUMN trace_id TEXT" },
+  { table: "events", column: "trace_parent", ddl: "ALTER TABLE events ADD COLUMN trace_parent TEXT" },
+  { table: "deferred_calls", column: "trace_parent", ddl: "ALTER TABLE deferred_calls ADD COLUMN trace_parent TEXT" },
 ];
 
 /** True once a session has read untrusted content; it stays set for the life of the session. */

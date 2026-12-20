@@ -5,6 +5,8 @@ import { createMockBrain } from "./mock.js";
 import { createOpenAiBrain } from "./openai.js";
 import type { Brain } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
+import { log } from "../../ops/log.js";
+import { countIncident, spanEvent } from "../../ops/telemetry.js";
 
 export type BrainKind = "auto" | "mock" | "anthropic" | "openai" | "gemini";
 export type ResolvedBrain = Exclude<BrainKind, "auto">;
@@ -65,8 +67,33 @@ function requireKey(
   }
 }
 
+/** Tag a brain and its outputs with the provider and model it calls. */
+function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
+  return {
+    label: { provider, model },
+    async complete(input) {
+      const output = await brain.complete(input);
+      return { ...output, provider: output.provider ?? provider, model: output.model ?? model };
+    },
+  };
+}
+
+function modelFor(config: Config, kind: ResolvedBrain, model: string | undefined): string {
+  if (model) return model;
+  switch (kind) {
+    case "anthropic": return config.anthropicModel;
+    case "openai": return config.openaiModel;
+    case "gemini": return config.geminiModel;
+    default: return "mock";
+  }
+}
+
 /** A brain for one provider, with an optional model override. */
 export function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
+  return labeled(createUnlabeledBrain(config, kind, model), kind, modelFor(config, kind, model));
+}
+
+function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: string): Brain {
   switch (kind) {
     case "mock":
       return createMockBrain();
@@ -110,6 +137,7 @@ export function withFallback(brains: Brain[]): Brain {
   const [only] = brains;
   if (only && brains.length === 1) return only;
   return {
+    ...(only?.label ? { label: only.label } : {}),
     async complete(input) {
       let last: unknown;
       for (const brain of brains) {
@@ -118,9 +146,13 @@ export function withFallback(brains: Brain[]): Brain {
         } catch (error) {
           if (input.signal?.aborted) throw error;
           last = error;
-          console.error(JSON.stringify({
-            type: "brain.fallback", error: errorMessage(error),
-          }));
+          const provider = brain.label?.provider ?? "unknown";
+          log.error("brain.fallback", { error: errorMessage(error), provider, model: brain.label?.model });
+          // Recorded on the active chat span, so the trace shows which provider failed before the one that answered.
+          spanEvent("gen_ai.provider.fallback", {
+            "gen_ai.provider.name": provider, "gen_ai.request.model": brain.label?.model, "error.type": errorType(error),
+          });
+          countIncident("aoa.brain.fallbacks", { provider });
         }
       }
       throw last instanceof Error ? last : new Error(String(last));
@@ -150,9 +182,7 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
       } catch (error) {
         // An agent asks for a provider with no API key: use the primary brain and its model.
         if (kind === primary) throw error;
-        console.error(JSON.stringify({
-          type: "brain.model_unavailable", model, error: errorMessage(error),
-        }));
+        log.error("brain.model_unavailable", { model, error: errorMessage(error) });
         kind = primary;
         chosenModel = undefined;
         first = createBrainOfKind(config, kind);
@@ -171,4 +201,11 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
     }
     return brain;
   };
+}
+
+function errorType(error: unknown): string {
+  if (error instanceof Error) {
+    return "status" in error && typeof error.status === "number" ? String(error.status) : error.name;
+  }
+  return "error";
 }

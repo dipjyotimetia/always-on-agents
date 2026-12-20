@@ -33,6 +33,10 @@ import { errorMessage } from "../util/errors.js";
 import { ensureRoutine } from "../timers/routines.js";
 import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
 import { DREAM_INSTRUCTION } from "../memory/dream.js";
+import { configureTelemetry, observeRuntime } from "../ops/telemetry.js";
+import { Health } from "../ops/health.js";
+import { readRuntimeGauges } from "../ops/metrics.js";
+import { log } from "../ops/log.js";
 
 export interface Runtime {
   config: Config;
@@ -49,11 +53,16 @@ export interface Runtime {
   tailscale: TailscaleClient | undefined;
   /** Secrets from DATA_DIR/secrets.json, used for the agent without showing it the values. */
   secrets: SecretBroker;
+  /** Loop heartbeats behind GET /ready. */
+  health: Health;
   services(): RunServices;
   startHttp(): Server;
   runOnce(): Promise<void>;
   startAll(signal?: AbortSignal): Promise<void>;
-  /** Closes the database at once; the promise settles when MCP servers and the browser have shut down. */
+  /**
+   * Closes the database at once; the promise settles when MCP servers and the
+   * browser have shut down and telemetry has flushed (bounded to a few seconds).
+   */
   close(): Promise<void>;
 }
 
@@ -82,6 +91,14 @@ export function createRuntime(opts: {
     resolveVault: (name) => revealVault(db, config, name, { kind: "secret" }),
     cacheMs: config.secretsCacheSeconds * 1000,
   });
+  // Spans carry content only after the broker redacts it; disabled telemetry is a no-op.
+  const telemetry = configureTelemetry(config, { redact: (text) => secrets.redact(text) });
+  let dbOpen = true;
+  observeRuntime(() => {
+    if (!dbOpen) throw new Error("database closed");
+    return readRuntimeGauges(db, config);
+  });
+  const health = new Health();
   const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
   const connectors = opts.connectors ?? createConnectors({ db, config, onEvent: () => wake.signal() });
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
@@ -101,6 +118,7 @@ export function createRuntime(opts: {
     live,
     serveListener,
     secrets,
+    health,
     ...(tailscale ? { tailscale } : {}),
   });
   // Policy and agent files are re-read per batch, so edits apply without a restart.
@@ -121,8 +139,11 @@ export function createRuntime(opts: {
     try {
       return load();
     } catch (error) {
-      console.error(`[runtime] ${label} could not be loaded; keeping the previous copy:`,
-        error instanceof Error ? error.message : error);
+      log.error("runtime.reload_failed", {
+        file: label,
+        message: `${label} could not be loaded; keeping the previous copy`,
+        error: errorMessage(error),
+      });
       return fallback;
     }
   };
@@ -155,6 +176,7 @@ export function createRuntime(opts: {
     live,
     tailscale,
     secrets,
+    health,
     services,
     startHttp() {
       return ingress();
@@ -172,7 +194,7 @@ export function createRuntime(opts: {
       const sandbox = resolveSandbox(config);
       await checkDocker(config, signal);
       for (const item of provisionRoutines(db, config)) {
-        if (item.change !== "unchanged") console.log(JSON.stringify({ type: "routine.provisioned", ...item }));
+        if (item.change !== "unchanged") log.info("routine.provisioned", { ...item });
       }
       if (tailscale) await resolveTailnet(config, tailscale);
       const server = ingress();
@@ -208,8 +230,7 @@ export function createRuntime(opts: {
           });
         });
       }
-      console.log(JSON.stringify({
-        type: "runtime.listening",
+      log.info("runtime.listening", {
         ...(config.socketPath ? { socket: config.socketPath } : { host: config.host, port: config.port }),
         engine: config.engine, brain: label.brain, model: label.model, sandbox,
         workspace: config.workspaceDir, chat: adapters.map((adapter) => adapter.name),
@@ -223,32 +244,33 @@ export function createRuntime(opts: {
             serveSocket: config.tailscaleServeSocket ?? null,
           },
         } : {}),
-      }));
+        telemetry: telemetry.enabled,
+      });
       if (sandbox === "none") {
-        console.warn(JSON.stringify({
-          type: "runtime.warning",
+        log.warn("runtime.warning", {
           message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
             "Install bubblewrap to sandbox commands; under Docker see docs/setup/docker.md.",
-        }));
+        });
       }
 
       // Fetch every secret once so output redaction knows the values from the start.
       if (loadSecrets().size > 0) {
         void secrets.warm().then((errors) => {
-          console.log(JSON.stringify({
-            type: "secrets.ready", count: secrets.size, onePassword: secrets.onePassword,
+          log.info("secrets.ready", {
+            count: secrets.size, onePassword: secrets.onePassword,
             ...(errors.length ? { unavailable: errors.map((error) => error.slice(0, 200)) } : {}),
-          }));
+          });
         });
       }
 
       const shutdown = new AbortController();
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
+      health.expect("worker", "scheduler", "dispatcher");
       const jobs = [
-        runWorker({ db, config, brain, credentials, signal: serviceSignal, wake, services, ...(runner ? { runner } : {}) }),
+        runWorker({ db, config, brain, credentials, signal: serviceSignal, wake, services, health, ...(runner ? { runner } : {}) }),
         ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
-        runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal() }),
-        runDispatcher({ db, config, deliver, signal: serviceSignal }),
+        runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),
+        runDispatcher({ db, config, deliver, signal: serviceSignal, health }),
         sweepApprovals(db, config, serviceSignal),
       ];
       try {
@@ -265,8 +287,9 @@ export function createRuntime(opts: {
       }
     },
     async close() {
+      dbOpen = false;
       db.close();
-      await Promise.allSettled([mcp?.close(), browser?.close()]);
+      await Promise.allSettled([mcp?.close(), browser?.close(), telemetry.shutdown(5_000)]);
     },
   };
 }

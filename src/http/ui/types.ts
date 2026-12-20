@@ -77,6 +77,10 @@ export type SessionRunRow = {
   costUsd: number | null;
   agent: string | null;
   createdAt: string;
+  /** OpenTelemetry trace id of the run, when telemetry was on. */
+  traceId: string | null;
+  /** Link built from TRACE_URL_TEMPLATE, when set. */
+  traceUrl: string | null;
 };
 
 export type SessionEventRow = {
