@@ -102,7 +102,7 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.aoa`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
 | `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |
 | `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |
-| `db status` | Stored and supported schema version, applied migrations, pre-migration snapshots and `integrity_check`, without opening the database for writing. |
+| `db status` | Stored and supported schema version and `integrity_check`, without opening the database for writing. |
 | `outbox list` | The 50 most recent outbox rows with status, error and the `uncertain` mark. |
 | `outbox retry <id>` | Retry a confirmed failure. This refuses uncertain rows. |
 | `outbox uncertain` | List all unresolved deliveries with the stable delivery key for checking the receiver. |

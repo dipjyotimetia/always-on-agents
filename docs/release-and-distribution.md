@@ -205,7 +205,7 @@ Proposed GitHub Release assets for `v0.1.0`:
 | macOS Intel | `always-on-0.1.0-darwin-amd64` |
 | macOS Apple Silicon | `always-on-0.1.0-darwin-arm64` |
 
-Include `SHA256SUMS`, provenance, release notes, supported OS and runtime library versions, known limitations and migration instructions. Record image digests and the full source revision. Prereleases and manual test builds must leave stable aliases unchanged.
+Include `SHA256SUMS`, provenance, release notes, supported OS and runtime library versions, known limitations and whether the schema version changed. Record image digests and the full source revision. Prereleases and manual test builds must leave stable aliases unchanged.
 
 ## Implementation plan
 
@@ -273,11 +273,11 @@ Use disposable state and the mock provider for the baseline suite. Record the ca
 | Dashboard | Check `/health` and `/ready` separately. Fetch `/ui`, reject the fallback page, load referenced assets, sign in and complete a mock interaction. Check a missing asset returns 404. |
 | Persistence | Create a test event and schedule. Replace the container or executable using the same state and verify data, login configuration and scheduled work survive. |
 | Failure handling | Simulate a missing tag, registry outage, incorrect checksum and missing optional browser. A failed upgrade must leave the previous installation recoverable. |
-| Recovery | Back up a working instance, exercise a migration and restore into disposable storage. Verify database integrity, paused state and pending work before resuming. |
+| Recovery | Back up a working instance and restore it into disposable storage. Verify database integrity, paused state and pending work before resuming. |
 
 ### Publication order
 
-1. Freeze the candidate revision and confirm the version, migration notes, known limitations and support matrix. Run the gates above.
+1. Freeze the candidate revision and confirm the version, schema version, known limitations and support matrix. Run the gates above.
 2. Prepare a draft GitHub Release with all four executables and checksums. Verify the versioned image manifests contain both architectures and the correct browser variant.
 3. Publish the fixed image tags and release assets. From a clean client, pull each version anonymously, download the executables and compare their checksums and attestations with the candidate records.
 4. Promote the corresponding minor and latest aliases only after public verification. Check that each alias resolves to its intended versioned digest. Confirm the documented default installer succeeds from an empty directory.
@@ -298,9 +298,9 @@ Stop on any verification failure. Compare the attested source revision with the 
 ## Upgrade and recovery
 
 1. **Record the current installation.** Keep the working executable or image digest, matching Compose files, data paths and schema version from `always-on db status`. For Docker, use `docker exec always-on-agents bun dist/cli.js db status`.
-2. **Back up before migration.** Follow [backup and restore](backup-and-restore.md). Use an encrypted backup to include the vault key and `--include-workspace` when workspace recovery is required. Keep a separate protected copy of the environment and backup passphrase. The archive excludes environment secrets and operator sessions.
+2. **Back up before upgrading.** Follow [backup and restore](backup-and-restore.md). Use an encrypted backup to include the vault key and `--include-workspace` when workspace recovery is required. Keep a separate protected copy of the environment and backup passphrase. The archive excludes environment secrets and operator sessions.
 3. **Stage the replacement.** Verify the new artifact before stopping the old service. Stop the old writer, preserve the named volume or native directories and start one replacement instance. Never run two workers against the same database.
 4. **Validate before resuming work.** Check schema integrity, readiness, dashboard login, stored events, pending approvals, timers and queued deliveries. Confirm the reported version and keep the old artifact until verification succeeds.
-5. **Roll back safely.** Stop the replacement. If the schema is compatible, restart the previous artifact against the preserved state. If a migration advanced the schema, use the older build with its matching backup or pre-migration snapshot as described in the recovery guide. Account for work created after the backup. A restore starts paused. Review pending deliveries and timers before `always-on resume`.
+5. **Roll back safely.** Stop the replacement. Restart the previous artifact against the preserved state. A build refuses a database with another schema version, so if the schema changed, keep the previous `DATA_DIR` or its backup for the previous artifact. Account for work created after the backup. A restore starts paused. Review pending deliveries and timers before `always-on resume`.
 
 **Completion criterion.** A new user can choose a documented Docker or native download, start the service, sign in, complete an offline interaction and preserve state across an upgrade. A maintainer can reproduce the release checks and recover the previous version using the documented artifacts and backup.

@@ -44,7 +44,7 @@ function call(name: string, args: Record<string, unknown>): ToolCall {
 
 function toolCtx(rt: Runtime, tainted = false, sessionKey = "s1"): ToolContext {
   return {
-    db: rt.db, config: rt.config, inboxId: "default", sessionKey, credentials: rt.credentials,
+    db: rt.db, config: rt.config, inboxId: "default", sessionKey,
     taint: { value: tainted },
   };
 }

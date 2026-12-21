@@ -483,22 +483,16 @@ describe("always-on architecture acceptance", () => {
 
     const stop = await fetch(`${base}/api/control/stop`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        secret: runtime.config.approvalSecret,
-        stop: true,
-      }),
+      headers: { "content-type": "application/json", "x-approval-secret": runtime.config.approvalSecret },
+      body: JSON.stringify({ stop: true }),
     });
     expect(stop.status).toBe(200);
     expect(existsSync(runtime.config.stopPath)).toBe(true);
 
     await fetch(`${base}/api/control/stop`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        secret: runtime.config.approvalSecret,
-        stop: false,
-      }),
+      headers: { "content-type": "application/json", "x-approval-secret": runtime.config.approvalSecret },
+      body: JSON.stringify({ stop: false }),
     });
     expect(existsSync(runtime.config.stopPath)).toBe(false);
 

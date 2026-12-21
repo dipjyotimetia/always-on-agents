@@ -10,7 +10,6 @@ import {
 import { verifyProgressFile } from "../memory/verify.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { classifyRisk, createDeferredCall } from "../permissions/defer.js";
-import type { CredentialStore } from "../permissions/proxy.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
@@ -33,7 +32,6 @@ export interface ToolContext {
   config: Config;
   inboxId: string;
   sessionKey: string;
-  credentials: CredentialStore;
   /** Secrets from DATA_DIR/secrets.json (1Password or env); values never reach the model. */
   secrets?: SecretBroker;
   /** Shared by a run and its subagents; set once untrusted content enters the context. */
@@ -108,25 +106,13 @@ function defineSchema<const Name extends string>(
 type CatalogEntry = { readonly def: ToolDef; execute?: ToolHandler["execute"] };
 
 function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
-  const action = call.name === "proxied_request"
-    ? "proxied_request"
-    : argText(call.arguments, "action", "send_external");
-  if (action !== "send_external" && action !== "proxied_request") {
-    return fail(call.id, "unsupported approval action");
-  }
+  const action = argText(call.arguments, "action", "send_external");
+  if (action !== "send_external") return fail(call.id, "unsupported approval action");
   const { args: nested } = call.arguments;
-  const args = call.name === "proxied_request" ? call.arguments : asRecord(nested);
+  const args = asRecord(nested);
   if (!args) return fail(call.id, "approval arguments must be an object");
-  if (action === "send_external") {
-    const problem = parseExternalArgs(args);
-    if (typeof problem === "string") return fail(call.id, problem);
-  }
-  const { url, method, credential } = args;
-  if (action === "proxied_request" &&
-      (typeof url !== "string" || typeof (method ?? "POST") !== "string" ||
-       typeof (credential ?? "api") !== "string")) {
-    return fail(call.id, "proxy requires URL, method and credential name");
-  }
+  const problem = parseExternalArgs(args);
+  if (typeof problem === "string") return fail(call.id, problem);
   const deferred = createDeferredCall(ctx.db, {
     inboxId: ctx.inboxId,
     sessionKey: ctx.sessionKey,
@@ -378,13 +364,13 @@ const CATALOG: readonly CatalogEntry[] = [
     {
       action: {
         type: "string",
-        enum: ["send_external", "proxied_request"],
+        enum: ["send_external"],
         description: "Action to execute after approval. Defaults to send_external.",
       },
       args: {
         type: "object",
         description:
-          "Stored arguments. For send_external include to, subject and body; optional cc. " +
+          "Stored arguments: to, subject and body; optional cc. " +
           "To answer an email, set inReplyTo to its messageId so the reply stays in the thread.",
         additionalProperties: true,
       },
@@ -421,7 +407,7 @@ const CATALOG: readonly CatalogEntry[] = [
       return ok(call.id, `verified complete: ${rel}`);
     },
   ),
-  defineTool(
+  defineSchema(
     "proxied_request",
     "Make an HTTPS call with a named secret that the runtime adds as a header; you never see the value. Use list_secrets for names and allowed URLs. Usually waits for operator approval; secrets are refused once this session has read untrusted content.",
     {
@@ -431,7 +417,6 @@ const CATALOG: readonly CatalogEntry[] = [
       body: { type: "string", description: "Optional request body." },
     },
     ["url"],
-    deferApproval,
   ),
   defineTool(
     "list_secrets",

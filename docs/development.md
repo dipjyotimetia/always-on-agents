@@ -59,7 +59,7 @@ The UI in [`ui/`](../ui) is React 19 with `@tanstack/react-query`, built by Vite
 - **Types.** Every response shape lives in [`src/http/ui/types.ts`](../src/http/ui/types.ts), which imports nothing. The UI must never import a module that reaches `node:*` or `bun:sqlite`.
 - **Contract.** [`src/http/ui/contract.ts`](../src/http/ui/contract.ts) lists every control API route: method, path (`:name` segments are params), `zod/mini` schemas for params, query and body, and the response type. It imports only `zod/mini` and `types.ts`, so the browser bundle can use it. [`src/http/control.ts`](../src/http/control.ts) dispatches through it: each route has one handler that gets the parsed input, and a handler whose return type differs from the contract fails to compile. A failed parse is a 400 with the first problem as `error`. The UI calls routes with `call(api.<route>, { params, query, body })` from [`ui/src/lib/api.ts`](../ui/src/lib/api.ts), and the remote CLI builds its requests from the same table. [`tests/contract.test.ts`](../tests/contract.test.ts) needs an example request for every route.
 - **Add a route.** Add the response type to `types.ts`, the route to `controlRoutes` in `contract.ts`, its handler in `control.ts` (the compiler lists missing handlers), and an example in `tests/contract.test.ts`. MCP settings routes (`/api/mcp/*`) are in the same table. Stores signal bad input by throwing `InputError` from [`src/util/errors.ts`](../src/util/errors.ts) with a status; handlers throw `HttpError` for HTTP-only cases.
-- **Change feed.** `/api/stream` sends `event: changed` frames (`{ topics }`, `ChangeTopic` in `types.ts`) as well as run progress. Database topics come from triggers (migration 10, `CHANGE_TRIGGERS` in [`src/core/migrations.ts`](../src/core/migrations.ts)) that bump a counter in `change_versions` on every write, from any process; [`src/ops/changes.ts`](../src/ops/changes.ts) reads the counters once a second while a UI is connected and also watches the STOP file, the goals directory and the skills directories. `TOPIC_KEYS` in [`ui/src/lib/queries.ts`](../ui/src/lib/queries.ts) maps topics to query keys. A new table the UI shows needs a `CHANGE_TRIGGERS` entry (and a migration); a new query needs a `TOPIC_KEYS` entry. Queries poll at their old intervals only while the stream is down (`usePollInterval`).
+- **Change feed.** `/api/stream` sends `event: changed` frames (`{ topics }`, `ChangeTopic` in `types.ts`) as well as run progress. Database topics come from triggers (`CHANGE_TRIGGERS` in [`src/core/db.ts`](../src/core/db.ts)) that bump a counter in `change_versions` on every write, from any process; [`src/ops/changes.ts`](../src/ops/changes.ts) reads the counters once a second while a UI is connected and also watches the STOP file, the goals directory and the skills directories. `TOPIC_KEYS` in [`ui/src/lib/queries.ts`](../ui/src/lib/queries.ts) maps topics to query keys. A new table the UI shows needs a `CHANGE_TRIGGERS` entry (and a higher `SCHEMA_VERSION`); a new query needs a `TOPIC_KEYS` entry. Queries poll at their old intervals only while the stream is down (`usePollInterval`).
 - **Paged lists.** `/api/sessions`, `/api/events` and `/api/outbox` return newest first with `nextCursor`; pass it back as `?cursor=` (and `?limit=`, 1 to 200, default 50). The UI uses `useInfiniteQuery` and `<LoadMore>`.
 - **Wire casing.** Every response field is camelCase, including dashboard, routine and offer rows. Read models alias columns (`created_at AS createdAt`) or map rows (`routineView`).
 - **Errors.** Every error body is `{ error, code }`. `code` is one of `ErrorCode` in `types.ts` (`invalid_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited` and so on); the message is for people and may change.
@@ -120,7 +120,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `telemetry.test.ts` | Span tree, OTLP and Langfuse export, content capture, withholding of untrusted content, masking in content, names, session ids and errors, cost attributes after a fallback |
 | `redact.test.ts` | The personal-data masker's patterns, its false-positive cases and operator patterns |
 | `pricing.test.ts` | Price resolution order, dated ids, prefixes, `pricing.json` overrides and keep-last-good, and run cost for fallbacks, subagents, unknown models and the mock brain |
-| `backup.test.ts` | Backup, verify and restore round trips, encryption and tampering, the vault key rules, unsafe archive paths, restore refusals and reconciliation, schema migrations, snapshots and the newer-schema guard |
+| `backup.test.ts` | Backup, verify and restore round trips, encryption and tampering, the vault key rules, unsafe archive paths, restore refusals and reconciliation, schema creation and the schema version check |
 
 ## Add a tool
 
@@ -148,9 +148,10 @@ Register it in `createChatAdapters` or `createConnectors` in [`src/gateway/index
 
 ## Change the schema
 
-1. New tables and indexes go in `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts) as `CREATE ... IF NOT EXISTS`.
-2. Anything else (a column, a data fix) is a new entry at the end of `MIGRATIONS` in [`src/core/migrations.ts`](../src/core/migrations.ts), numbered one above the last, with `SCHEMA_VERSION` raised to match. Make `up` idempotent (`addColumn` checks first): a database may already have part of it.
-3. Never edit or renumber a released migration. A build that sees a higher version refuses to open the database, so a release with a migration cannot be rolled back without the pre-migration snapshot; say so in the release notes.
+The whole schema is `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts), created once in an empty database. There are no migrations:
+
+1. Edit the `CREATE` statement in place.
+2. Raise `SCHEMA_VERSION` in [`src/core/schema-version.ts`](../src/core/schema-version.ts). A build refuses a database with another version, so an existing `DATA_DIR` must be recreated; say so in the release notes.
 
 ## CI
 

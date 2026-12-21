@@ -58,7 +58,7 @@ The build needs network access to npm, Debian's mirrors and Playwright's downloa
 
 - Built in three stages: production dependencies, a type-check and compile stage, and a slim runtime.
 - `DATA_DIR=/var/lib/always-on-agents/data`, `WORKSPACE_DIR=/var/lib/always-on-agents/workspace`, `HOST=0.0.0.0` and `PORT=8787` are fixed by Compose and override the same names in `.env`.
-- The health check polls `/ready` every 30 seconds after a 60 second start period. `/ready` answers 503 while the runtime cannot do work; `/health` stays a plain liveness check. An older runtime without `/ready` falls back to `/health`.
+- The health check polls `/ready` every 30 seconds after a 60 second start period. `/ready` answers 503 while the runtime cannot do work; `/health` stays a plain liveness check.
 - `/tmp` and the user's home are small tmpfs mounts; shared memory is 1 GB for Chromium; memory is capped at 4 GB and processes at 512.
 
 ## Secrets from files
@@ -186,7 +186,7 @@ docker compose up -d agent
 docker compose exec agent bun dist/cli.js resume   # after checking approvals and the outbox
 ```
 
-A newer image migrates the database on start after writing a snapshot to `/var/lib/always-on-agents/data/backups`; an older image refuses a newer database. See [Backup, restore and schema versions](../backup-and-restore.md).
+An image opens only a database with its own schema version and refuses any other. See [Backup, restore and schema versions](../backup-and-restore.md).
 
 ## Secrets in `.env`
 

@@ -45,13 +45,13 @@ function post(route: string, data: object, extra: Record<string, string> = {}) {
   return fetch(base + route, { method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify(data) });
 }
 
-it("exchanges the legacy secret for a browser session until setup, then requires the password", async () => {
+it("exchanges the approval secret for a browser session until setup, then requires the password", async () => {
   expect(config.sandboxHidePaths).toContain(operatorConfigDir());
   expect((await fetch(base + "/metrics")).status).toBe(401);
   expect((await fetch(base + "/metrics", { headers: { "x-approval-secret": config.approvalSecret } })).status).toBe(200);
-  const legacy = await post("/api/auth/login", { password: config.approvalSecret });
-  expect(legacy.status).toBe(200);
-  const old = legacy.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const first = await post("/api/auth/login", { password: config.approvalSecret });
+  expect(first.status).toBe(200);
+  const old = first.headers.get("set-cookie")?.split(";")[0] ?? "";
   await setPassword(db, config, "setup", password);
   expect((await fetch(base + "/api/dashboard", { headers: { cookie: old } })).status).toBe(401);
   expect((await post("/api/auth/login", { password: config.approvalSecret })).status).toBe(401);

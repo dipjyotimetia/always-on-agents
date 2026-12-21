@@ -79,8 +79,8 @@ USER aoa
 VOLUME ["/var/lib/always-on-agents"]
 EXPOSE 8787
 # /ready reports whether the runtime can do work (503 otherwise); /health is
-# liveness only. A runtime without /ready (404) falls back to /health.
+# liveness only.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD ["bun", "-e", "const u = 'http://127.0.0.1:' + (process.env.PORT ?? 8787); fetch(u + '/ready').then((r) => r.status === 404 ? fetch(u + '/health') : r).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT ?? 8787) + '/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 ENTRYPOINT ["bun", "dist/cli.js"]
 CMD ["serve"]

@@ -13,9 +13,7 @@ import type { Transform } from "node:stream";
 import { createGunzip, createGzip } from "node:zlib";
 import type { Config } from "../core/config.js";
 import { openDb } from "../core/db.js";
-import {
-  ensurePrivateDir, fileTimestamp, type MigrationResult, SCHEMA_VERSION, storedSchemaVersion, vacuumInto,
-} from "../core/migrations.js";
+import { SCHEMA_VERSION, storedSchemaVersion } from "../core/schema-version.js";
 import { PASSWORD_FILE } from "../operator/sessions.js";
 import { appVersion } from "../core/version.js";
 import { reclaimStaleRunning } from "../inbox/store.js";
@@ -275,6 +273,27 @@ async function* decryptFrames(
       return;
     }
   }
+}
+
+/** A filesystem-safe UTC timestamp, sortable as text. */
+function fileTimestamp(date = new Date()): string {
+  return date.toISOString().replace(/[:.]/g, "-");
+}
+
+/** Create a private directory (0700) or tighten an existing one. */
+function ensurePrivateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+}
+
+/**
+ * A consistent copy of an open database with VACUUM INTO. Safe while other
+ * connections write (WAL), and the copy has no -wal file to carry along.
+ */
+function vacuumInto(db: Database, target: string): void {
+  if (existsSync(target)) throw new Error(`refusing to overwrite ${target}`);
+  db.prepare("VACUUM INTO ?").run(target);
+  chmodSync(target, 0o600);
 }
 
 /* ------------------------------------------------------------------- header */
@@ -940,7 +959,7 @@ export async function verifyBackup(opts: { input: ArchiveInput; passphrase?: str
       files: manifest.files.length,
       bytes,
       integrity: "ok",
-      schema: { archive: archiveSchema, supported: SCHEMA_VERSION, restorable: archiveSchema <= SCHEMA_VERSION },
+      schema: { archive: archiveSchema, supported: SCHEMA_VERSION, restorable: archiveSchema === SCHEMA_VERSION },
     };
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -974,7 +993,6 @@ export type RestoreResult = {
   files: number;
   previousData: string | null;
   stopped: boolean;
-  migration: MigrationResult | null;
   reconciled: ReconcileReport;
   state: {
     pendingEvents: number;
@@ -1097,10 +1115,10 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
     if (!existsSync(restoredDb)) throw new BackupError("archive has no database");
     const integrity = integrityOf(restoredDb);
     if (integrity.join() !== "ok") throw new BackupError(`database failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
-    const archiveSchema = Math.max(schemaOf(restoredDb), manifest.schemaVersion);
-    if (archiveSchema > SCHEMA_VERSION) {
+    const archiveSchema = schemaOf(restoredDb);
+    if (archiveSchema !== SCHEMA_VERSION) {
       throw new BackupError(
-        `the backup has database schema ${archiveSchema}, newer than this build supports (${SCHEMA_VERSION}); restore it with a newer image or binary`,
+        `the backup has database schema ${archiveSchema}, which does not match this build (${SCHEMA_VERSION}); restore it with the build that wrote it`,
       );
     }
     if (opts.stop !== false) writeFileSync(path.join(dataRoot, path.basename(config.stopPath)), `stopped by restore at ${now.toISOString()}\n`);
@@ -1152,14 +1170,7 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
   for (const dir of [config.memoryDir, config.transcriptsDir]) mkdirSync(dir, { recursive: true });
   if (existsSync(vaultKeyPath(config))) chmodSync(vaultKeyPath(config), 0o600);
 
-  // Open (migrating forward if the backup is older, with its own snapshot) and reconcile.
-  let migration: MigrationResult | null = null;
-  const db = openDb(config.dbPath, {
-    backupsDir: config.backupsDir,
-    onMigrated: (result) => {
-      migration = result;
-    },
-  });
+  const db = openDb(config.dbPath);
   try {
     const reconciled = reconcileAfterRestore(db);
     const count = (sql: string) => db.query<{ n: number }, []>(sql).get()?.n ?? 0;
@@ -1191,7 +1202,6 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
       files: manifest.files.length,
       previousData: aside,
       stopped,
-      migration,
       reconciled,
       state: {
         pendingEvents: count("SELECT count(*) AS n FROM events WHERE status = 'pending'"),

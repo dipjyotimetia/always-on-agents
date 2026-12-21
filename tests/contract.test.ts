@@ -15,7 +15,6 @@ import { insertEvent } from "../src/inbox/store.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { setStopped } from "../src/operator/control.js";
 import { ChangeWatcher } from "../src/ops/changes.js";
-import { SCHEMA_VERSION } from "../src/core/migrations.js";
 
 const SECRET = "test-operator-secret-0123456789";
 const headers = { "x-approval-secret": SECRET, "content-type": "application/json" };
@@ -219,13 +218,14 @@ describe("API contract", () => {
     expect(() => routeUrl(api.retryEvent, {})).toThrow("missing path param id");
   });
 
-  it("parses query strings the way the old handlers did", () => {
+  it("parses query strings and applies defaults", () => {
     const usage = (days?: string) => z.parse(controlRoutes.usage.query, days === undefined ? {} : { days }).days;
     expect([usage(), usage("7"), usage("0"), usage("500"), usage("abc")]).toEqual([14, 7, 1, 90, 14]);
     expect(z.parse(controlRoutes.approvals.query, { pending: "1" }).pending).toBe(true);
     expect(z.parse(controlRoutes.approvals.query, {}).pending).toBe(false);
     expect(z.parse(controlRoutes.stop.body, {}).stop).toBe(true);
-    expect(z.parse(controlRoutes.stop.body, { stop: "false" }).stop).toBe(false);
+    expect(z.parse(controlRoutes.stop.body, { stop: false }).stop).toBe(false);
+    expect(z.safeParse(controlRoutes.stop.body, { stop: "false" }).success).toBe(false);
   });
 
   it("pages lists newest first with a cursor", async () => {
@@ -308,7 +308,6 @@ describe("change feed", () => {
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'",
     ).get()?.n;
     expect(triggers).toBe(13 * 3);
-    expect(SCHEMA_VERSION).toBe(11);
   });
 
   it("sends changed frames on the stream", async () => {

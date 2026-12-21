@@ -12,17 +12,13 @@ import { loadVaultKey, open, seal } from "./store.js";
  *
  * A sealed value reads `sealed:v1:<key id>:<nonce>:<tag>:<ciphertext>`. Its
  * context (table, row, field) is authenticated, so a value cannot be moved to
- * another row. Values from before sealing are plain text and still open.
+ * another row.
  */
 const PREFIX = "sealed:v1:";
 const configs = new WeakMap<Db, Config>();
 
 export function bindSealing(db: Db, config: Config): void {
   configs.set(db, config);
-}
-
-export function isSealed(value: string): boolean {
-  return value.startsWith(PREFIX);
 }
 
 export function sealText(db: Db, context: string, plain: string): string {
@@ -34,11 +30,12 @@ export function sealText(db: Db, context: string, plain: string): string {
   return `${PREFIX}${keyId}:${sealed.nonce}:${sealed.tag}:${sealed.ciphertext}`;
 }
 
-/** The plain value, or "" when it cannot be opened (another key), which reads as not set. */
+/** The plain value, or "" when it is not sealed or cannot be opened (another key), which reads as not set. */
 export function openText(db: Db, context: string, stored: string): string {
-  if (!isSealed(stored)) return stored;
+  if (!stored) return "";
   const [keyId = "", nonce = "", tag = "", ciphertext = ""] = stored.slice(PREFIX.length).split(":");
   try {
+    if (!stored.startsWith(PREFIX)) throw new Error("the stored value is not sealed");
     const config = configs.get(db);
     if (!config) throw new Error("no key is bound to this database");
     const current = loadVaultKey(config, false);

@@ -14,7 +14,7 @@ import { isLoopbackAddress } from "./tailscale.js";
 import { fromTrustedProxy, publicHost, viaPublicOrigin } from "./proxy-trust.js";
 import type { SystemMonitor } from "../ops/system.js";
 import { verifier } from "../operator/sessions.js";
-import { secretsEqual, type Operator } from "./auth.js";
+import { secretsEqual } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpOauthCallback } from "../mcp/http.js";
@@ -107,12 +107,7 @@ async function handle(
       if (url.pathname.startsWith("/api/auth/")) {
         return await authRoute(deps, req, res, url.pathname, body, (status, payload) => json(res, status, payload));
       }
-      let operator: Operator | undefined = await requestOperator(deps, req);
-      // Older clients send the secret in the body of POST /api/control/stop.
-      if (!operator && req.method === "POST" && url.pathname === "/api/control/stop") {
-        const { secret } = await body();
-        if (typeof secret === "string" && secretsEqual(secret, deps.config.approvalSecret)) operator = { via: "secret" };
-      }
+      const operator = await requestOperator(deps, req);
       if (req.method === "GET" && url.pathname === "/api/whoami") {
         if (!operator && (req.headers.authorization || req.headers["x-approval-secret"]) &&
             !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed) {

@@ -33,7 +33,6 @@ import type { AgentMessage, ModelUsage, RunOutcome, ToolCall } from "./types.js"
 import { callCost, roundUsd } from "../ops/pricing.js";
 import type { Db } from "../core/db.js";
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
-import type { CredentialStore } from "../permissions/proxy.js";
 import type { Brain } from "./types.js";
 import type { LiveRun } from "../ops/live.js";
 import { errorMessage } from "../util/errors.js";
@@ -57,7 +56,6 @@ export type SdkRunOptions = {
   db: Db;
   config: Config;
   brain: Brain;
-  credentials: CredentialStore;
   inboxId: string;
   sessionKey: string;
   events: InboxEvent[];
@@ -247,7 +245,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     }
     try {
       const execution = await executeApprovedCall({
-        db, credentials: opts.credentials, deferredId: id, inboxId, sessionKey, guard, config,
+        db, deferredId: id, inboxId, sessionKey, guard, config,
         signal: opts.signal ?? new AbortController().signal,
         ...(services.mcp ? { mcp: services.mcp } : {}),
         ...(services.browser ? { browser: services.browser } : {}),
@@ -314,7 +312,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   let notified: string | undefined;
   let silenceReason: string | undefined;
   const toolCtx: ToolContext = {
-    db, config, inboxId, sessionKey, credentials: opts.credentials, taint, eventIds: events.map((event) => event.id),
+    db, config, inboxId, sessionKey, taint, eventIds: events.map((event) => event.id),
   };
   const runTool = async (name: string, args: Record<string, unknown>) => {
     if (BROWSER_TOOLS.has(name)) {

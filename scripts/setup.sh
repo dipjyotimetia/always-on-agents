@@ -814,20 +814,12 @@ ensure_image() {
 }
 
 wait_ready() {
-  local deadline cid code path="" secs="${AOA_WAIT_SECONDS:-180}"
+  local deadline cid secs="${AOA_WAIT_SECONDS:-180}"
   deadline=$(($(date +%s) + secs))
   step "Waiting for the agent to report ready (up to ${secs}s)"
   while [ "$(date +%s)" -lt "$deadline" ]; do
     if have curl; then
-      if [ -z "$path" ]; then
-        code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$UI_PORT/ready" </dev/null || true)"
-        case "$code" in
-          200) return 0 ;;
-          404) path=/health ;; # a runtime without /ready
-        esac
-      else
-        if curl -fs -o /dev/null "http://127.0.0.1:$UI_PORT$path" </dev/null; then return 0; fi
-      fi
+      if curl -fs -o /dev/null "http://127.0.0.1:$UI_PORT/ready" </dev/null; then return 0; fi
     else
       cid="$(dc ps -q agent 2>/dev/null </dev/null || true)"
       if [ -n "$cid" ] && [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)" = healthy ]; then

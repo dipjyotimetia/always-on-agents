@@ -1,6 +1,6 @@
 # Docker command executor
 
-With `ENGINE=native` and `SANDBOX=docker`, the agent sends jobs to a separate Linux service over a group-restricted Unix socket. The executor alone needs access to the Docker daemon. Existing direct Docker installations must install the executor before upgrading. Auto mode still selects bubblewrap when available.
+With `ENGINE=native` and `SANDBOX=docker`, the agent sends jobs to a separate Linux service over a group-restricted Unix socket. The executor alone needs access to the Docker daemon. Auto mode still selects bubblewrap when available.
 
 ## Install on a dedicated Linux host
 

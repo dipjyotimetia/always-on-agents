@@ -381,17 +381,15 @@ describe("MCP credentials", () => {
     runtime.db.query("SELECT secrets_json FROM mcp_secrets").all(), runtime.db.query("SELECT * FROM mcp_tokens").all(),
   ]);
 
-  it("are sealed in the database, and older plain ones are sealed at start", async () => {
+  it("are sealed in the database, and an unsealed value reads as not set", async () => {
     const server = saveMcpServer(runtime.db, { name: "tracker", url: "https://mcp.example.com/mcp", authType: "bearer", token: "plain-bearer-value" });
     saveMcpToken(runtime.db, server.id, { accessToken: "plain-access-value", refreshToken: "plain-refresh-value", scope: "", issuer: "https://auth.example.com" });
     expect(stored()).not.toContain("plain-");
     expect(loadMcpRuntime(runtime.db, server.id)?.secretsMaterial.token).toBe("plain-bearer-value");
 
-    runtime.db.run("UPDATE mcp_secrets SET secrets_json = ?", [JSON.stringify({ token: "plain-old-value", clientSecret: "", privateKeyPem: "" })]);
-    runtime.db.run("UPDATE mcp_tokens SET access_token = 'plain-old-access'");
-    await restart({});
-    expect(stored()).not.toContain("plain-");
-    expect(loadMcpRuntime(runtime.db, server.id)?.secretsMaterial.token).toBe("plain-old-value");
+    runtime.db.run("UPDATE mcp_secrets SET secrets_json = ?", [JSON.stringify({ token: "plain-unsealed-value", clientSecret: "", privateKeyPem: "" })]);
+    runtime.db.run("UPDATE mcp_tokens SET access_token = 'plain-unsealed-access'");
+    expect(loadMcpRuntime(runtime.db, server.id)).toMatchObject({ secretsMaterial: { token: "" }, token: null });
   });
 });
 

@@ -9,9 +9,7 @@ import { createIngressServer } from "../http/server.js";
 import { runWorker } from "../worker/worker.js";
 import { runScheduler } from "../timers/scheduler.js";
 import { createWebhookDelivery, runDispatcher, type DeliverFn } from "../outbox/dispatcher.js";
-import { createCredentialStore, type CredentialStore } from "../permissions/proxy.js";
 import { bindSealing } from "../vault/seal.js";
-import { sealStoredCredentials } from "../mcp/store.js";
 import { expireDeferredCalls } from "../permissions/defer.js";
 import { WakeBus } from "../worker/wake.js";
 import { createBrainResolver } from "../agent/brains/factory.js";
@@ -31,7 +29,7 @@ import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.j
 import { SecretBroker } from "../secrets/broker.js";
 import { revealVault } from "../vault/store.js";
 import { releaseExpiredHolds } from "../wallet/ledger.js";
-import { legacyEnvSpecs, loadSecretCatalog, type SecretCatalog } from "../secrets/catalog.js";
+import { loadSecretCatalog, type SecretCatalog } from "../secrets/catalog.js";
 import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "../secrets/onepassword.js";
 import { errorMessage } from "../util/errors.js";
 import { ensureRoutine } from "../timers/routines.js";
@@ -48,7 +46,6 @@ export interface Runtime {
   config: Config;
   db: Db;
   brain: Brain;
-  credentials: CredentialStore;
   wake: WakeBus;
   adapters: ChatAdapter[];
   /** Third-party connectors such as email: untrusted inbound, approved sends outbound. */
@@ -75,7 +72,6 @@ export interface Runtime {
 export function createRuntime(opts: {
   config?: Partial<Config>;
   brain?: Brain;
-  credentials?: CredentialStore;
   deliver?: DeliverFn;
   adapters?: ChatAdapter[];
   connectors?: Connector[];
@@ -88,13 +84,6 @@ export function createRuntime(opts: {
   const brain = opts.brain ?? createBrain(config);
   const db = openDb(config.dbPath);
   bindSealing(db, config);
-  try {
-    const sealed = sealStoredCredentials(db);
-    if (sealed > 0) log.info("mcp.credentials_sealed", { servers: sealed });
-  } catch (error) {
-    log.warn("mcp.credentials_not_sealed", { error: errorMessage(error) });
-  }
-  const credentials = opts.credentials ?? createCredentialStore();
   const wake = new WakeBus();
   // Taken before anything starts a child process, so none can inherit the token.
   const opToken = takeServiceAccountToken();
@@ -144,11 +133,7 @@ export function createRuntime(opts: {
   let lastAgents = new Map<string, AgentDefinition>();
   let lastSecrets: SecretCatalog = new Map();
   const loadSecrets = (): SecretCatalog => {
-    lastSecrets = reload("secrets.json", () => {
-      const catalog = loadSecretCatalog(config.secretsPath);
-      for (const spec of legacyEnvSpecs()) if (!catalog.has(spec.name)) catalog.set(spec.name, spec);
-      return catalog;
-    }, lastSecrets);
+    lastSecrets = reload("secrets.json", () => loadSecretCatalog(config.secretsPath), lastSecrets);
     secrets.setCatalog(lastSecrets);
     return lastSecrets;
   };
@@ -186,7 +171,6 @@ export function createRuntime(opts: {
     config,
     db,
     brain,
-    credentials,
     wake,
     adapters,
     connectors,
@@ -204,7 +188,7 @@ export function createRuntime(opts: {
       expireDeferredCalls(db);
       releaseExpiredHolds(db);
       await runScheduler({ db, config, once: true });
-      await runWorker({ db, config, brain, credentials, once: true, wake, services, ...(runner ? { runner } : {}) });
+      await runWorker({ db, config, brain, once: true, wake, services, ...(runner ? { runner } : {}) });
       await runDispatcher({ db, config, deliver, once: true });
     },
     async startAll(signal) {
@@ -290,7 +274,7 @@ export function createRuntime(opts: {
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
       health.expect("worker", "scheduler", "dispatcher");
       const jobs = [
-        runWorker({ db, config, brain, credentials, signal: serviceSignal, wake, services, health, ...(runner ? { runner } : {}) }),
+        runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, ...(runner ? { runner } : {}) }),
         ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
         runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),
         runDispatcher({ db, config, deliver, signal: serviceSignal, health }),

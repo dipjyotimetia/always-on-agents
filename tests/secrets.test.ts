@@ -8,7 +8,7 @@ import { insertEvent } from "../src/inbox/store.js";
 import { getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { markSessionTainted } from "../src/core/db.js";
 import { SecretBroker, listSecretAccess } from "../src/secrets/broker.js";
-import { legacyEnvSpecs, loadSecretCatalog, urlAllowed } from "../src/secrets/catalog.js";
+import { loadSecretCatalog, urlAllowed } from "../src/secrets/catalog.js";
 import { takeServiceAccountToken } from "../src/secrets/onepassword.js";
 import { hasBwrap } from "../src/tools/sandbox.js";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
@@ -119,16 +119,6 @@ describe("secret catalog", () => {
       writeCatalog({ s: entry });
       expect(() => loadSecretCatalog(path.join(dataDir, "secrets.json"))).toThrow();
     }
-  });
-
-  it("turns AOA_SECRET_ variables into ask-only, status-only entries", () => {
-    const specs = legacyEnvSpecs({
-      AOA_SECRET_API: "x", AOA_ENDPOINT_API: "https://service.test/v1/write", AOA_METHODS_API: "POST",
-      AOA_SECRET_ORPHAN: "y",
-    });
-    expect(specs.map((spec) => spec.name)).toEqual(["api"]);
-    expect(specs[0]!.approval).toBe("ask");
-    expect(specs[0]!.http?.returnBody).toBe(false);
   });
 });
 

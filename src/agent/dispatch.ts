@@ -82,8 +82,8 @@ function isSystemTool(name: string): name is SystemToolName {
   return SYSTEM_TOOLS.has(name);
 }
 
-/** These tools defer by design, so the policy layer does not wrap them again. */
-const POLICY_EXEMPT = new Set(["request_approval", "proxied_request"]);
+/** Defers by design, so the policy layer does not wrap it again. */
+const POLICY_EXEMPT = new Set(["request_approval"]);
 
 /** Tools that use a secret; the secret broker checks and runs them. */
 export const SECRET_TOOLS = new Set(["proxied_request", "run_with_secret"]);
@@ -159,12 +159,11 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
   if (spawnAgent && !ctx.agents.has(spawnAgent)) {
     return fail(call.id, `unknown agent: ${spawnAgent}`);
   }
-  if (SECRET_TOOLS.has(call.name) && ctx.secrets &&
-      (call.name === "run_with_secret" || ctx.secrets.spec(argText(call.arguments, "credential", "api")))) {
+  if (SECRET_TOOLS.has(call.name)) {
+    if (!ctx.secrets) return fail(call.id, "no secrets are configured");
     traced.set({ "aoa.secret.use": true });
     return await dispatchSecretUse(ctx, ctx.secrets, call);
   }
-  if (call.name === "run_with_secret") return fail(call.id, "no secrets are configured");
   if (!POLICY_EXEMPT.has(call.name)) {
     const verdict = policyVerdict(ctx, call);
     notePolicy(traced, verdict);
@@ -422,7 +421,7 @@ export function agentToolDefs(
   def: AgentDefinition | undefined, mcpTools: ToolDef[], opts: { browser?: boolean; secrets?: boolean } = {},
 ): ToolDef[] {
   const all = [...TOOL_DEFS, ...mcpTools].filter((tool) => (opts.browser || !BROWSER_TOOLS.has(tool.name)) &&
-    (opts.secrets || (tool.name !== "list_secrets" && tool.name !== "run_with_secret")));
+    (opts.secrets || (tool.name !== "list_secrets" && !SECRET_TOOLS.has(tool.name))));
   const patterns = def?.tools;
   if (!patterns) return all;
   return all.filter((tool) => CORE_TOOLS.has(tool.name) ||

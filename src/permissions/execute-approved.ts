@@ -1,6 +1,4 @@
 import type { Db } from "../core/db.js";
-import type { CredentialStore } from "./proxy.js";
-import { proxiedFetch } from "./proxy.js";
 import {
   type DeferredCall,
   getDeferredCall,
@@ -12,7 +10,7 @@ import { formatExternal, parseExternalArgs } from "../outbox/external.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
-import { executeSystemTool, SYSTEM_TOOLS } from "../agent/dispatch.js";
+import { executeSystemTool, SECRET_TOOLS, SYSTEM_TOOLS } from "../agent/dispatch.js";
 import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
 import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
@@ -24,14 +22,6 @@ import { commandsReachNetwork } from "../tools/sandbox.js";
 import { APPROVABLE_RUNTIME_TOOLS, executeTool } from "../agent/tool-registry.js";
 import { completeExchanges, parseTranscript } from "../agent/transcript.js";
 
-/** Stored tool arguments; the fields proxied_request reads are named. */
-type ProxiedRequestArgs = Record<string, unknown> & {
-  credential?: unknown;
-  url?: unknown;
-  method?: unknown;
-  body?: unknown;
-};
-
 /**
  * Execute an approved deferred call using the *stored* arguments only.
  * Never regenerates args from the model.
@@ -42,7 +32,6 @@ export async function executeApprovedCall(opts: {
   sessionKey: string;
   signal: AbortSignal;
   guard: <T>(work: () => T) => T;
-  credentials: CredentialStore;
   deferredId: string;
   config?: Config;
   mcp?: McpManager;
@@ -62,17 +51,15 @@ export async function executeApprovedCall(opts: {
     return { ok: false, result: { error: "expired before execution" } };
   }
 
-  const args: ProxiedRequestArgs = recordOrEmpty(parseJson(row.arguments_json));
+  const args = recordOrEmpty(parseJson(row.arguments_json));
   const idemKey = createHash("sha256")
     .update(`${row.id}:${row.tool_name}:${row.arguments_json}`)
     .digest("hex")
     .slice(0, 24);
 
   const secrets = opts.secrets;
-  const brokered = secrets && (row.tool_name === "run_with_secret" ||
-    (row.tool_name === "proxied_request" && secrets.spec(String(args.credential ?? "api"))));
-  if (brokered) return await executeSecretUse({ ...opts, secrets, row, args, idemKey });
-  if (row.tool_name === "run_with_secret") {
+  if (SECRET_TOOLS.has(row.tool_name)) {
+    if (secrets) return await executeSecretUse({ ...opts, secrets, row, args, idemKey });
     opts.guard(() => markDeferredFailed(opts.db, row.id, "no secrets are configured"));
     return { ok: false, result: { error: "no secrets are configured" } };
   }
@@ -112,24 +99,6 @@ export async function executeApprovedCall(opts: {
         });
         break;
       }
-      case "proxied_request": {
-        const credential = String(args.credential ?? "api");
-        const url = String(args.url ?? "");
-        const claim = opts.guard(() => opts.db.prepare(
-          "INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)",
-        ).run(row.id).changes);
-        if (!claim) throw new Error("previous request outcome unknown; verify at the service");
-        const response = await proxiedFetch(opts.credentials, {
-          credential,
-          url,
-          method: String(args.method ?? "POST"),
-          idempotencyKey: idemKey,
-          signal: opts.signal,
-          body: args.body ? String(args.body) : undefined,
-        });
-        result = response;
-        break;
-      }
       default: {
         if (APPROVABLE_RUNTIME_TOOLS.has(row.tool_name)) {
           if (!opts.config) throw new Error("runtime config unavailable for approved tool");
@@ -142,7 +111,7 @@ export async function executeApprovedCall(opts: {
               "SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?",
             ).get(row.session_key, row.inbox_id);
             const output = executeTool({
-              db: opts.db, config, inboxId: row.inbox_id, sessionKey: row.session_key, credentials: opts.credentials,
+              db: opts.db, config, inboxId: row.inbox_id, sessionKey: row.session_key,
               taint: { value: isSessionTainted(opts.db, row.inbox_id, row.session_key) },
               eventIds: [],
               // A fork approved later copies the session as it was saved when the call was deferred.
