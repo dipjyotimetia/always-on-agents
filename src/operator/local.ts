@@ -48,7 +48,7 @@ export function approvalShowCommand(id: string): void {
 }
 
 export function approvalDecideCommand(id: string, decision: "approved" | "denied"): void {
-  withDb((db) => submitApproval(db, id, decision));
+  withDb((db) => submitApproval(db, id, decision, "cli"));
 }
 
 export function outboxListCommand(uncertain: boolean): void {

@@ -70,9 +70,23 @@ const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
   { re: /\bsudo\b/i, label: "sudo" },
 ];
 
+/** Characters with no meaning to the shell beyond splitting words, quotes included. */
+const PLAIN = "[^;&|<>`$\\\\(){}\\n\\r]";
+/**
+ * One git argument. No quotes or globs, which could spell an option that writes a
+ * file or runs a program without showing it here, except inside the options that take text.
+ */
+const GIT_ARG = "(?:--(?:format|pretty|grep|author|committer|since|until|after|before|date)=" +
+  `(?:"[^"${PLAIN.slice(2)}*"|'[^'${PLAIN.slice(2)}*')|[^\\s"'*?\\[\\];&|<>\`$\\\\(){}]+)`;
+/** Long options that write a file or run a program, and any abbreviation of them. */
+const GIT_REFUSED = "(?!.*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
+
 /** One read-only program and plain arguments, matched against the whole command. */
 export const READ_ONLY_COMMAND =
-  "^(?!.*\\s--?(output|ext-diff|textconv|exec|open-files-in-pager)\\b)(ls|pwd|cat|head|tail|wc|grep|git (status|log|diff|show|branch))( [^;&|<>`$\\\\(){}\\n\\r]*)?$";
+  `^(?:(?:ls|pwd|cat|head|tail|wc|grep)(?: ${PLAIN}*)?` +
+  `|${GIT_REFUSED}git (?:status|log|diff|show)(?: +${GIT_ARG})* *` +
+  // Only flags that list: a name after `git branch` creates a branch, and -D, -f or -m change one.
+  "|git branch(?: +(?:-[arv]+|--(?:all|remotes|list|verbose|show-current|merged|no-merged|no-color|no-column)))* *)$";
 
 /** Tools that write a file at a path the agent chooses (native and Claude Agent SDK names). */
 const FILE_WRITE_TOOLS = ["write_file", "edit_file", "Write", "Edit"] as const;
@@ -82,12 +96,13 @@ export const DEFAULT_POLICY: Policy = {
     // Git runs programs named in .git/config and .git/hooks, and the read-only git
     // commands below run without approval. A write there would turn an allowed
     // `git status` into an unapproved command, so it waits for the operator.
-    ...FILE_WRITE_TOOLS.map((tool): PolicyRule => ({
+    // A file named .git counts too: it points git at another folder.
+    ...FILE_WRITE_TOOLS.flatMap((tool) => ["**/.git", "**/.git/**"].map((target): PolicyRule => ({
       tool,
-      path: "**/.git/**",
+      path: target,
       decision: "ask",
-      reason: "writes inside .git can make git run other programs",
-    })),
+      reason: "writes to .git can make git run other programs",
+    }))),
     {
       tool: "run_command",
       // The whole command must be one read-only program with plain arguments: no shell

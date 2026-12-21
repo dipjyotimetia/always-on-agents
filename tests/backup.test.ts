@@ -132,7 +132,7 @@ describe("backup and restore", () => {
     expect(restored.stopped).toBe(true);
     expect(existsSync(target.stopPath)).toBe(true);
     expect(restored.reconciled).toMatchObject({ eventsRequeued: 1, outboxUncertain: 1, approvalsExpired: 1, holdsReleased: 1 });
-    expect(restored.state).toMatchObject({ pendingEvents: 2, pendingApprovals: 1, queuedOutbox: 1, uncertainOutbox: 1, activeTimers: 1 });
+    expect(restored.state).toMatchObject({ pendingEvents: 3, pendingApprovals: 1, queuedOutbox: 1, uncertainOutbox: 1, activeTimers: 1 });
     expect(restored.vault).toMatchObject({ source: "DATA_DIR/vault.key", active: 1, openable: 1 });
     expect(readFileSync(path.join(target.memoryDir, "notes.md"), "utf8")).toBe("remember the milk\n");
     expect(statSync(path.join(target.dataDir, "vault.key")).mode & 0o777).toBe(0o600);
@@ -333,7 +333,7 @@ describe("schema versioning", () => {
       expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
       expect(db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'version'").get()?.value).toBe(String(SCHEMA_VERSION));
       expect(db.query<{ version: number }, []>("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version))
-        .toEqual([7, 8, 9, 10]);
+        .toEqual([7, 8, 9, 10, 11]);
     } finally {
       db.close();
     }
@@ -372,7 +372,7 @@ describe("schema versioning", () => {
       expect(columns("events")).toContain("trace_parent");
       expect(columns("routines")).toContain("skill");
       expect(db.query<{ version: number; app_version: string }, []>("SELECT version, app_version FROM schema_migrations ORDER BY version").all()
-        .map((row) => row.version)).toEqual([7, 8, 9, 10]);
+        .map((row) => row.version)).toEqual([7, 8, 9, 10, 11]);
       expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
       expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM events").get()?.n).toBe(1);
 

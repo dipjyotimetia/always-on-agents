@@ -1,5 +1,5 @@
 import type { ActiveRun } from "../../../src/http/ui/types.js";
-import { ago, tokens } from "../lib/format.js";
+import { ago, plural, tokens } from "../lib/format.js";
 import { sessionHref } from "../lib/route.js";
 import { EmptyState, Badge } from "./primitives.js";
 
@@ -16,9 +16,9 @@ export function RunCard({ run }: { run: ActiveRun }) {
       </p>
       <p className="run-facts">
         <span>started {ago(run.startedAt)}</span>
-        <span>{run.turns} turns</span>
+        <span>{plural(run.turns, "turn")}</span>
         <span>{tokens(run.tokens)} tokens</span>
-        <span>{run.toolCalls} tool calls</span>
+        <span>{plural(run.toolCalls, "tool call")}</span>
         {run.sources.length ? <span>{run.sources.join(", ")}</span> : null}
       </p>
     </article>

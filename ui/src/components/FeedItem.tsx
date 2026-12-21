@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { LiveEvent } from "../../../src/http/ui/types.js";
-import { clock, tokens } from "../lib/format.js";
+import { clock, plural, tokens } from "../lib/format.js";
 import { bool, num, str, strings } from "../lib/guards.js";
 import { findToolStart, isErrorEvent } from "../lib/live-reducer.js";
 import { sessionHref } from "../lib/route.js";
@@ -37,7 +37,7 @@ function body(event: LiveEvent, feed: readonly LiveEvent[], showSession: boolean
         <>
           <p>
             <b>Run finished</b> <StatusBadge status={str(data, "outcome") ?? "done"} />
-            <span className="meta"> · {num(data, "turns") ?? 0} turns · {tokens(num(data, "tokens"))} tokens</span>
+            <span className="meta"> · {plural(num(data, "turns") ?? 0, "turn")} · {tokens(num(data, "tokens"))} tokens</span>
           </p>
           {detail && detail !== "{}" ? <Disclosure summary="Details"><JsonBlock value={detail} /></Disclosure> : null}
         </>

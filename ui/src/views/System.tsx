@@ -1,24 +1,12 @@
+import { useEffect } from "react";
 import type { ExposureReport, ExposureSeverity, SystemStatus } from "../../../src/http/ui/types.js";
 import { DataTable } from "../components/DataTable.js";
+import { loadTone, Meter } from "../components/Meter.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Hint, KeyValue, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
 import { bytes, count, dur, tokens, type Tone } from "../lib/format.js";
 import { useSystem } from "../lib/queries.js";
-import { formatRoute } from "../lib/route.js";
-
-/** A horizontal bar for a 0-100 share; the number beside it carries the meaning. */
-function Meter({ percent, tone }: { percent: number; tone: Tone }) {
-  const width = Math.min(100, Math.max(0, percent));
-  return (
-    <span className={`meter meter-${tone}`} aria-hidden="true">
-      <i style={{ width: `${width}%` }} />
-    </span>
-  );
-}
-
-function loadTone(percent: number): Tone {
-  return percent >= 90 ? "bad" : percent >= 75 ? "warn" : "ok";
-}
+import { formatRoute, type ViewProps } from "../lib/route.js";
 
 function severityTone(severity: ExposureSeverity): Tone {
   return severity === "high" ? "bad" : severity === "warn" ? "warn" : "info";
@@ -47,7 +35,7 @@ function Overview({ s }: { s: SystemStatus }) {
       <Stat label="Agent CPU" value={`${Math.round(s.process.cpuPercent)}%`} note={s.process.childCount === null ? "children unknown" : `${s.process.childCount} child process${s.process.childCount === 1 ? "" : "es"}`} />
       <Stat label="Event loop" value={loop ? `${loop.p99.toFixed(1)} ms` : "—"} note="p99 delay" attention={loop !== null && loop.p99 > 200} />
       <Stat label="Remote access" value={POSTURE[s.exposure.posture].text} note={`${s.exposure.findings.length} findings`}
-        attention={s.exposure.posture !== "ok"} href="#remote-access" />
+        attention={s.exposure.posture !== "ok"} href={formatRoute({ view: "system", param: "remote-access" })} />
     </Stats>
   );
 }
@@ -197,8 +185,13 @@ function RemoteAccess({ report }: { report: ExposureReport }) {
   );
 }
 
-export function System() {
+export function System({ route }: ViewProps) {
   const system = useSystem();
+  const ready = system.data !== undefined;
+  // The Remote access figure links to its panel; hash routes leave no room for a plain anchor.
+  useEffect(() => {
+    if (ready && route.param) document.getElementById(route.param)?.scrollIntoView({ block: "start" });
+  }, [ready, route.param]);
   return (
     <QueryView query={system} skeleton={<Skeleton lines={8} />}>
       {(s) => (

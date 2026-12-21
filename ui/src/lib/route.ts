@@ -1,7 +1,7 @@
 /** Hash routes: parse and format only (pure). The React hook is in use-route.ts. */
 
 export const VIEW_IDS = [
-  "overview", "live", "sessions", "approvals", "goals", "schedules", "agents", "memory", "usage", "policy", "secrets", "logs", "system",
+  "overview", "live", "sessions", "approvals", "goals", "schedules", "agents", "memory", "mcp", "usage", "policy", "secrets", "logs", "system",
 ] as const;
 
 export type ViewId = (typeof VIEW_IDS)[number];
@@ -11,7 +11,7 @@ export type Route = { view: ViewId; param: string | null };
 /** Props every view receives. */
 export type ViewProps = { route: Route; navigate(route: Route): void };
 
-export type ViewGroup = "Operate" | "Plan" | "Knowledge" | "Govern";
+export type ViewGroup = "Operate" | "Plan" | "Capabilities" | "Govern";
 
 export type ViewMeta = {
   id: ViewId;
@@ -32,8 +32,9 @@ export const VIEWS: readonly ViewMeta[] = [
   { id: "approvals", label: "Approvals", short: "Approvals", description: "Actions waiting for your decision", group: "Operate", key: "a" },
   { id: "goals", label: "Goals & outreach", short: "Goals", description: "Long-running goals, the heartbeat and unsolicited offers", group: "Plan", key: "g" },
   { id: "schedules", label: "Schedules", short: "Schedules", description: "Routines and timers", group: "Plan", key: "s" },
-  { id: "agents", label: "Agents & skills", short: "Agents", description: "Custom agents and the skills they can load", group: "Knowledge", key: "k" },
-  { id: "memory", label: "Memory", short: "Memory", description: "What the agent remembers", group: "Knowledge", key: "m" },
+  { id: "agents", label: "Agents & skills", short: "Agents", description: "Custom agents and the skills they can load", group: "Capabilities", key: "k" },
+  { id: "memory", label: "Memory", short: "Memory", description: "What the agent remembers", group: "Capabilities", key: "m" },
+  { id: "mcp", label: "MCP servers", short: "MCP", description: "Outside tools the agent can use", group: "Capabilities", key: "t" },
   { id: "usage", label: "Usage", short: "Usage", description: "Tokens, estimated spend and the wallet", group: "Govern", key: "u" },
   { id: "policy", label: "Policy", short: "Policy", description: "What tools may do without asking", group: "Govern", key: "p" },
   { id: "secrets", label: "Secrets", short: "Secrets", description: "Secrets the agent may use, and every use", group: "Govern", key: "x" },
@@ -41,7 +42,7 @@ export const VIEWS: readonly ViewMeta[] = [
   { id: "system", label: "System", short: "System", description: "Host resources, this process and remote access", group: "Govern", key: "h" },
 ];
 
-export const VIEW_GROUPS: readonly ViewGroup[] = ["Operate", "Plan", "Knowledge", "Govern"];
+export const VIEW_GROUPS: readonly ViewGroup[] = ["Operate", "Plan", "Capabilities", "Govern"];
 
 export function isViewId(value: string): value is ViewId {
   return VIEW_IDS.some((id) => id === value);

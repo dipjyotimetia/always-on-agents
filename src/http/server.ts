@@ -11,6 +11,7 @@ import type { ChangeWatcher } from "../ops/changes.js";
 import type { TailscaleClient } from "./tailscale.js";
 import { requestOperator, authRoute, clientKey, safeTransport, viaFunnel } from "./operator.js";
 import { isLoopbackAddress } from "./tailscale.js";
+import { fromTrustedProxy, publicHost, viaPublicOrigin } from "./proxy-trust.js";
 import type { SystemMonitor } from "../ops/system.js";
 import { verifier } from "../operator/sessions.js";
 import { secretsEqual, type Operator } from "./auth.js";
@@ -190,7 +191,7 @@ async function handle(
       }
       if (!deferredId) return json(res, 400, { error: "deferredId required" });
 
-      const result = submitApproval(deps.db, deferredId, decision);
+      const result = submitApproval(deps.db, deferredId, decision, "approval-secret");
 
       deps.onEvent?.();
       return json(res, 200, {
@@ -257,12 +258,14 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   const sourceId = String(rawSourceId ?? rawId ?? "");
   if (!sourceId) return reply(400, { error: "sourceId required" });
 
+  // The worker serves one inbox; an event for another would be accepted and never run.
+  if (inboxId !== undefined && inboxId !== "default") return reply(400, { error: "unknown inboxId; leave it out" });
+
   const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
   if (sessionKey && /^(routine|ephemeral|task|chat):/.test(sessionKey)) {
     return reply(400, { error: "reserved session key" });
   }
   const result = insertEvent(deps.db, {
-    inboxId: String(inboxId ?? "default"),
     source,
     sourceId,
     sessionKey,
@@ -327,6 +330,8 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {
   const hosts = new Set<string>(["localhost", "127.0.0.1", "[::1]"].flatMap((host) => [host, `${host}:${port}`]));
   for (const host of config.allowedHosts) hosts.add(host.toLowerCase());
+  const proxied = publicHost(config);
+  if (proxied) hosts.add(proxied);
   const tailnetName = config.tailscaleHostname?.toLowerCase();
   if (tailnetName && tailnetName !== "auto") {
     hosts.add(tailnetName);
@@ -338,14 +343,15 @@ export function allowedHostValues(config: Config, port: number | undefined = con
 /**
  * This server's origin as the caller's browser sees it, taken from a Host header
  * on the allow-list. `tailscale serve` terminates TLS in front of the serve
- * socket; every other listener is plain HTTP.
+ * socket, and a trusted proxy in front of PUBLIC_ORIGIN; every other listener is plain HTTP.
  */
 export function requestOrigin(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): string {
   const host = String(req.headers.host ?? "").toLowerCase();
   if (!allowedHostValues(deps.config, req.socket.localPort ?? deps.config.port).has(host)) {
     throw new HttpError(400, "open the dashboard by a host name this server allows (ALLOWED_HOSTS) and try again");
   }
-  return `${deps.serveListener === true ? "https" : "http"}://${host}`;
+  const https = deps.serveListener === true || viaPublicOrigin(deps.config, req);
+  return `${https ? "https" : "http"}://${host}`;
 }
 
 /** Returns a reason to refuse the request, or undefined when its Host and Origin are acceptable. */
@@ -384,6 +390,8 @@ export function freshTimestamp(value: string, now = Date.now()): boolean {
  */
 function localCaller(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): boolean {
   if (deps.serveListener) return false;
+  // A proxy on this machine connects from loopback on behalf of someone else.
+  if (req.headers["x-forwarded-for"] !== undefined || fromTrustedProxy(deps.config, req)) return false;
   if (deps.config.socketPath || deps.config.dockerLoopback) return true;
   return isLoopbackAddress(req.socket.remoteAddress ?? "");
 }

@@ -7,6 +7,8 @@ import { isStopped } from "../core/stop.js";
 import { claimPendingOutbox, finishOutboxAttempt, reclaimStaleSending } from "./store.js";
 import { countIncident, span } from "../ops/telemetry.js";
 import type { Health } from "../ops/health.js";
+import { errorMessage } from "../util/errors.js";
+import { neverConnected } from "../util/failures.js";
 
 export type Delivery = {
   id: number;
@@ -19,6 +21,18 @@ export type Delivery = {
 
 /** Adapters may opt into automatic retry only when the receiver rejected the send. */
 export class DeliveryRejected extends Error {}
+
+/** The receiver could not be reached at all, so nothing was sent. Retried for longer than a refusal. */
+export class DeliveryUnreachable extends DeliveryRejected {}
+
+/** Rethrow an error that proves no connection was made as DeliveryUnreachable. */
+export function throwIfUnreachable(error: unknown): void {
+  if (neverConnected(error)) throw new DeliveryUnreachable(errorMessage(error).slice(0, 300));
+}
+
+const REJECTED_ATTEMPTS = 5;
+/** With the backoff in claimPendingOutbox, about three hours. */
+const UNREACHABLE_ATTEMPTS = 50;
 
 export type DeliverFn = (message: Delivery, signal: AbortSignal) => Promise<void> | void;
 
@@ -39,6 +53,9 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
       body: JSON.stringify(message),
       redirect: "error",
       signal,
+    }).catch((error: unknown) => {
+      throwIfUnreachable(error);
+      throw error;
     });
     await response.body?.cancel();
     if (!response.ok) throw new DeliveryRejected(`delivery returned HTTP ${response.status}`);
@@ -116,10 +133,11 @@ export async function runDispatcher(opts: {
               return false;
             }
             const reason = error.message;
-            traced.set({ "aoa.outbox.status": row.attempts < 5 ? "retry" : "failed" });
+            const maxAttempts = error instanceof DeliveryUnreachable ? UNREACHABLE_ATTEMPTS : REJECTED_ATTEMPTS;
+            traced.set({ "aoa.outbox.status": row.attempts < maxAttempts ? "retry" : "failed" });
             traced.fail(reason, "delivery_failed");
             countIncident("aoa.delivery.failures", { channel: row.channel });
-            finishOutboxAttempt(db, row, { type: "failed", reason });
+            finishOutboxAttempt(db, row, { type: "failed", reason, maxAttempts });
             return false;
           } finally {
             clearInterval(watcher);

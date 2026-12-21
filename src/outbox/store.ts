@@ -87,10 +87,10 @@ export function reclaimStaleSending(db: Db, olderThanMs = 60_000): number {
 export function finishOutboxAttempt(
   db: Db,
   row: OutboxMessage,
-  result: { type: "uncertain"; reason: string } | { type: "sent" } | { type: "suppressed"; reason: string } | { type: "failed"; reason: string },
+  result: { type: "uncertain"; reason: string } | { type: "sent" } | { type: "suppressed"; reason: string } | { type: "failed"; reason: string; maxAttempts?: number },
 ): boolean {
   const now = nowIso();
-  const status = result.type === "uncertain" ? "failed" : result.type === "failed" && row.attempts < 5 ? "pending" : result.type;
+  const status = result.type === "uncertain" ? "failed" : result.type === "failed" && row.attempts < (result.maxAttempts ?? 5) ? "pending" : result.type;
   const meta = recordOrEmpty(tryParseJson(row.meta));
   if (result.type === "uncertain") Object.assign(meta, { uncertain: true, uncertainAt: now });
   const updated = db.prepare(

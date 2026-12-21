@@ -11,11 +11,17 @@ export type BacklogMetrics = {
   events: Record<string, number>;
   outboxPending: number;
   outboxSending: number;
+  /** Deliveries that gave up or whose outcome is unknown; both wait for the operator. */
+  outboxFailed: number;
   deferredPending: number;
   deferredExpired: number;
   activeFollowups: number;
   runsToday: number;
   tokensToday: number;
+  runsLimit: number;
+  tokensLimit: number;
+  /** No run starts until midnight UTC: a daily limit is used up. */
+  budgetReached: boolean;
   /** False until the operator funds a wallet. Daily caps still apply either way. */
   walletOpen: boolean;
   walletAvailableUsd: number;
@@ -53,6 +59,8 @@ export function getBacklogMetrics(
       `SELECT runs, tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`,
     )
     .get(day, inboxId);
+  const runsToday = budget?.runs ?? 0;
+  const tokensToday = budget?.tokens ?? 0;
   const wallet = walletTotals(db, inboxAccount(inboxId));
 
   return {
@@ -61,11 +69,15 @@ export function getBacklogMetrics(
     events,
     outboxPending: Number(outboxPending),
     outboxSending: Number(outboxSending),
+    outboxFailed: count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'failed'`),
     deferredPending: Number(deferredPending),
     deferredExpired: Number(deferredExpired),
     activeFollowups: Number(activeFollowups),
-    runsToday: budget?.runs ?? 0,
-    tokensToday: budget?.tokens ?? 0,
+    runsToday,
+    tokensToday,
+    runsLimit: config.maxRunsPerDay,
+    tokensLimit: config.maxTokensPerDay,
+    budgetReached: runsToday >= config.maxRunsPerDay || tokensToday >= config.maxTokensPerDay,
     walletOpen: wallet.open,
     walletAvailableUsd: microsToUsd(wallet.availableMicros),
     walletHeldUsd: microsToUsd(wallet.heldMicros),

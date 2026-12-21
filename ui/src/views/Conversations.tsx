@@ -7,13 +7,20 @@ import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
 import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
-import { ago, tokens, usd } from "../lib/format.js";
+import { eventSummary } from "../lib/describe-call.js";
+import { ago, plural, tokens, usd } from "../lib/format.js";
 import { useLive } from "../lib/live.js";
 import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
 import { sessionHref, type ViewProps } from "../lib/route.js";
-import { buildTranscript, transcriptHasMessage, type TranscriptItem } from "../lib/transcript.js";
+import { buildTranscript, countMessage, type TranscriptItem } from "../lib/transcript.js";
 
-type Queued = { key: string; text: string };
+/** `before` is how many copies of the text the transcript held when it was sent, so repeating "yes" still shows. */
+type Queued = { key: string; text: string; before: number; eventId: number | null };
+
+function arrived(queued: Queued, detail: TranscriptSource & Partial<Pick<SessionDetail, "events">>): boolean {
+  return countMessage(detail.transcript, queued.text) > queued.before ||
+    (detail.events?.some((event) => event.id === queued.eventId && event.status === "done") ?? false);
+}
 type DetailTab = "transcript" | "runs" | "events";
 
 function SessionList({ sessions, current, onNew, more }: {
@@ -35,7 +42,7 @@ function SessionList({ sessions, current, onNew, more }: {
         <Button size="small" icon={<IconPlus />} onClick={onNew}>New</Button>
       </header>
       {shown.length === 0 ? (
-        <EmptyState>{sessions.length ? "No conversation matches." : "No conversations yet. Start one with New."}</EmptyState>
+        <EmptyState>{sessions.length ? "No loaded conversation matches. Load more below to search older ones." : "No conversations yet. Start one with New."}</EmptyState>
       ) : (
         <ul className="list">
           {shown.map((row) => (
@@ -48,7 +55,7 @@ function SessionList({ sessions, current, onNew, more }: {
                   {row.pendingApprovals ? (
                     <Badge tone="warn">{row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}</Badge>
                   ) : null}
-                  {row.tainted ? <Badge tone="bad">tainted</Badge> : null}
+                  {row.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
                   <span>{ago(row.updatedAt)}</span>
                   {row.costUsd ? <span>{usd(row.costUsd)}</span> : null}
                 </span>
@@ -89,11 +96,13 @@ function Bubble({ item }: { item: TranscriptItem }) {
 
 type TranscriptSource = Pick<SessionDetail, "sessionKey" | "transcript">;
 
-function Transcript({ detail, queued, working }: { detail: TranscriptSource | null; queued: Queued | null; working: boolean }) {
+function Transcript({ detail, queued, failed, working }: {
+  detail: TranscriptSource | null; queued: Queued | null; failed: boolean; working: boolean;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const items = detail ? buildTranscript(detail.transcript) : [];
-  const showQueued = queued !== null && detail !== null && queued.key === detail.sessionKey && !transcriptHasMessage(detail.transcript, queued.text);
+  const showQueued = queued !== null && detail !== null && queued.key === detail.sessionKey && !arrived(queued, detail);
   const size = items.length + (showQueued ? 1 : 0) + (working ? 1 : 0);
   const sessionKey = detail?.sessionKey ?? "";
 
@@ -125,7 +134,7 @@ function Transcript({ detail, queued, working }: { detail: TranscriptSource | nu
         </EmptyState>
       ) : null}
       {items.map((item) => <Bubble key={item.key} item={item} />)}
-      {showQueued ? <div className="msg msg-user msg-queued"><span className="msg-who">you · queued</span>{queued.text}</div> : null}
+      {showQueued ? <div className="msg msg-user msg-queued"><span className="msg-who">{failed ? "you · could not be handled" : "you · queued"}</span>{queued.text}</div> : null}
       {working ? (
         <div className="msg msg-agent msg-working">
           <span className="msg-who">agent</span>
@@ -197,7 +206,8 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
   const working = sessionKey !== null && [...state.active.values()].some((run) => run.sessionKey === sessionKey);
   // Once the sent message is in the transcript, drop the optimistic copy, so
   // it cannot reappear after compaction removes the original from the transcript.
-  const seen = queued !== null && data !== null && queued.key === data.sessionKey && transcriptHasMessage(data.transcript, queued.text);
+  const seen = queued !== null && data !== null && queued.key === data.sessionKey && arrived(queued, data);
+  const failed = queued !== null && (data?.events.some((event) => event.id === queued.eventId && event.status === "dead") ?? false);
   useEffect(() => {
     if (seen) setQueued(null);
   }, [seen, setQueued]);
@@ -211,8 +221,8 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
           {data ? (
             <p className="list-meta">
               <Badge tone="info">{data.engine}</Badge>
-              {data.tainted ? <Badge tone="bad">tainted</Badge> : null}
-              <span>{data.runs.length} runs · updated {ago(data.updatedAt)}</span>
+              {data.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
+              <span>{plural(data.runs.length, "run")} · updated {ago(data.updatedAt)}</span>
             </p>
           ) : null}
         </div>
@@ -236,7 +246,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
         ) : null}
       </header>
       {data?.tainted ? (
-        <p className="banner banner-bad" role="note">
+        <p className="banner banner-warn" role="note">
           This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for your approval here.
         </p>
       ) : null}
@@ -257,7 +267,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
       {sessionKey && detail.isPending ? <div className="msgs"><Skeleton lines={5} /></div> : null}
       {sessionKey && detail.isError && !missing && !data ? <div className="msgs"><ErrorState error={detail.error} onRetry={() => void detail.refetch()} /></div> : null}
       {(!sessionKey || data || missing) && (tab === "transcript" || !data) ? (
-        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={queued} working={working} />
+        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={queued} failed={failed} working={working} />
       ) : null}
       {data && tab === "runs" ? (
         <div className="chat-table">
@@ -300,7 +310,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
               {
                 header: "Payload",
                 render: (row) => (
-                  <Disclosure summary={<span className="mono small">{row.payload.slice(0, 48)}</span>}>
+                  <Disclosure summary={eventSummary(row.payload)}>
                     <JsonBlock value={row.payload} />
                     {row.lastError ? <pre className="code">{row.lastError}</pre> : null}
                   </Disclosure>
@@ -314,7 +324,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
       <Composer
         sessionKey={sessionKey}
         onSent={(result, text) => {
-          setQueued({ key: result.sessionKey, text });
+          setQueued({ key: result.sessionKey, text, eventId: result.eventId, before: data ? countMessage(data.transcript, text) : 0 });
           setTab("transcript");
           if (!sessionKey) navigate({ view: "sessions", param: result.sessionKey });
         }}

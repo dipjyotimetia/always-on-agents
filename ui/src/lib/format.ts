@@ -81,9 +81,14 @@ export function prettyJson(value: unknown): string {
 export function tone(status: string | null | undefined): Tone {
   const s = String(status ?? "");
   if (["done", "sent", "executed", "executed_approval", "active", "notified", "approved", "completed", "allow", "accepted", "used", "verified", "user"].includes(s)) return "ok";
-  if (["pending", "running", "sending", "deferred", "ask", "silence", "paused", "requested", "reopened", "inferred_untrusted"].includes(s)) return "warn";
+  if (["pending", "running", "sending", "deferred", "ask", "uncertain", "paused", "requested", "reopened", "inferred_untrusted"].includes(s)) return "warn";
   if (["failed", "failed_approval", "dead", "denied", "expired", "error", "cancelled", "deny", "aborted", "declined", "abandoned"].includes(s)) return "bad";
   return "neutral";
+}
+
+/** "1 turn", "3 turns". */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${count(n)} ${n === 1 ? one : many}`;
 }
 
 export function label(status: string | null | undefined): string {

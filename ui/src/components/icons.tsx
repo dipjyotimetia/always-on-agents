@@ -33,6 +33,7 @@ export const IconGoals = () => <Icon><circle cx="12" cy="12" r="8.5" /><circle c
 export const IconSchedules = () => <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Icon>;
 export const IconAgents = () => <Icon><rect x="5" y="7" width="14" height="12" rx="3" /><path d="M12 7V4M9 12.5h.01M15 12.5h.01M9.5 16h5" /></Icon>;
 export const IconMemory = () => <Icon><path d="M5 4.5h10a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z" /><path d="M5 16.5a3 3 0 0 1 3-3h10M9 8h5" /></Icon>;
+export const IconMcp = () => <Icon><path d="M9 7V3.5M15 7V3.5M6.5 7h11v4a5.5 5.5 0 0 1-11 0zM12 16.5v4" /></Icon>;
 export const IconUsage = () => <Icon><path d="M4 20h16M7 16.5V11M12 16.5V6.5M17 16.5v-4" /></Icon>;
 export const IconPolicy = () => <Icon><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8 7.5 9.5 4.3-1.5 7.5-5 7.5-9.5V6z" /><path d="M12 8v5M12 16h.01" /></Icon>;
 export const IconSecrets = () => <Icon><circle cx="8" cy="15" r="4" /><path d="m11 12 8.5-8.5M16 7l2.5 2.5M14 9l2 2" /></Icon>;
@@ -67,6 +68,7 @@ export const VIEW_ICONS: Record<ViewId, () => ReactNode> = {
   schedules: IconSchedules,
   agents: IconAgents,
   memory: IconMemory,
+  mcp: IconMcp,
   usage: IconUsage,
   policy: IconPolicy,
   secrets: IconSecrets,

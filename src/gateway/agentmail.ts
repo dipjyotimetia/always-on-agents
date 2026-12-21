@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
-import { DeliveryRejected, type Delivery } from "../outbox/dispatcher.js";
+import { DeliveryRejected, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
@@ -78,6 +78,8 @@ const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
 const MAX_TEXT = 20_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+/** Polls that may fail on one message before it is skipped. */
+const MAX_FETCH_FAILURES = 5;
 
 export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConnector {
   const { db, config, inboxId } = opts;
@@ -89,6 +91,8 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
   // Set by the websocket when mail arrives; the poll loop checks it before sleeping.
   let nudged = false;
   let wake: (() => void) | undefined;
+  /** Failed downloads by message id. */
+  const fetchFailures = new Map<string, number>();
   const nudge = () => {
     nudged = true;
     wake?.();
@@ -119,7 +123,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     });
     const text = await response.text();
-    if (!response.ok) throw new AgentMailHttpError(`agentmail ${method} ${route} returned ${response.status}: ${text.slice(0, 200)}`);
+    if (!response.ok) throw new AgentMailHttpError(response.status, `agentmail ${method} ${route} returned ${response.status}: ${text.slice(0, 200)}`);
     return text ? parseJson(text) : undefined;
   }
 
@@ -192,7 +196,22 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         if (item.timestamp > newest) newest = item.timestamp;
         if (seen(item.message_id) || item.labels?.includes("sent")) continue;
         // Listings carry a preview only; fetch the message for its body.
-        const raw = await api("GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal });
+        let raw: unknown;
+        try {
+          raw = await api("GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal });
+          fetchFailures.delete(item.message_id);
+        } catch (error) {
+          const failures = (fetchFailures.get(item.message_id) ?? 0) + 1;
+          // A message that is gone, or that keeps failing, must not hold back every later one.
+          const gone = error instanceof AgentMailHttpError && [400, 404, 410, 422].includes(error.status);
+          if (signal?.aborted || (!gone && failures < MAX_FETCH_FAILURES)) {
+            fetchFailures.set(item.message_id, failures);
+            throw error;
+          }
+          fetchFailures.delete(item.message_id);
+          log.error("agentmail.message_skipped", { messageId: item.message_id, error: errorMessage(error) });
+          continue;
+        }
         let full: z.infer<typeof agentMailMessageSchema>;
         try {
           full = expectShape(agentMailMessageSchema, raw, "agentmail message");
@@ -275,8 +294,9 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       }
     } catch (error) {
       // AgentMail answered, and the idempotency key makes a retry safe even after a 5xx.
-      // A network failure or timeout stays uncertain.
+      // A connection lost midway or a timeout stays uncertain.
       if (error instanceof AgentMailHttpError) throw new DeliveryRejected(error.message);
+      throwIfUnreachable(error);
       throw error;
     }
   }
@@ -353,4 +373,10 @@ function sleep(ms: number, signal: AbortSignal, onWake?: (wake: () => void) => v
 }
 
 /** A non-2xx answer from the AgentMail API. */
-class AgentMailHttpError extends Error {}
+class AgentMailHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}

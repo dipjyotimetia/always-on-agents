@@ -153,10 +153,10 @@
   max-width: 100%;
   padding: 0 8px;
   border-radius: 99px;
-  border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent);
-  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone) 22%, transparent);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
   color: var(--tone);
-  font: 500 12px/1.65 var(--mono);
+  font: 600 11.5px/1.7 var(--sans);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -165,8 +165,8 @@
 
 .badge-neutral {
   --tone: var(--soft);
-  border-color: var(--line-2);
-  background: transparent;
+  border-color: var(--line);
+  background: var(--panel-2);
 }
 
 .badge-ok {
@@ -266,6 +266,7 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r2);
+  box-shadow: var(--shadow-panel);
 }
 
 .panel-head {
@@ -274,8 +275,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s2) var(--s3);
-  min-height: 52px;
-  padding: 10px var(--s4);
+  min-height: 48px;
+  padding: 8px var(--s4);
   border-bottom: 1px solid var(--line);
 }
 
@@ -333,6 +334,7 @@
   border-radius: var(--r2);
   color: inherit;
   text-decoration: none;
+  box-shadow: var(--shadow-panel);
 }
 
 .stat-link:hover {
@@ -347,8 +349,8 @@
 }
 
 .stat-value {
-  font: 600 24px/1.3 var(--mono);
-  letter-spacing: -0.04em;
+  font: 650 24px/1.3 var(--sans);
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -445,9 +447,18 @@
   background: color-mix(in srgb, var(--panel-2) 60%, transparent);
 }
 
+.table td a,
+.approval-meta a {
+  text-decoration-color: transparent;
+}
+
+.table td a:hover,
+.approval-meta a:hover {
+  text-decoration-color: currentColor;
+}
+
 .table .num {
   text-align: right;
-  font-family: var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -462,8 +473,25 @@
 }
 
 .table .cell-payload {
-  max-width: 360px;
+  min-width: 220px;
+  max-width: 420px;
 }
+
+.table .cell-status {
+  max-width: 280px;
+}
+
+.cell-error {
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 
 .inline {
   display: inline-flex;
@@ -570,6 +598,73 @@
   background: color-mix(in srgb, var(--warn) 8%, var(--panel));
 }
 
+/* ---------- notices ---------- */
+
+.notices {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace > .notices {
+  margin-bottom: var(--s4);
+}
+
+.notice {
+  --tone: var(--warn);
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 44px;
+  padding: 7px 8px 7px var(--s3);
+  border: 1px solid color-mix(in srgb, var(--tone) 32%, var(--line));
+  border-radius: var(--r2);
+  background: color-mix(in srgb, var(--tone) 7%, var(--panel));
+  font-size: 13.5px;
+}
+
+.notice-bad {
+  --tone: var(--danger);
+}
+
+/* In a view they are one list; above it, each stands alone. */
+.view .notices {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.view .notice {
+  border-width: 0 0 1px;
+  border-color: var(--line);
+  border-radius: 0;
+  background: none;
+  padding: 7px var(--s3) 7px var(--s4);
+}
+
+.view .notice:last-child {
+  border-bottom: 0;
+}
+
+.notice > .icon {
+  color: var(--tone);
+}
+
+.notice p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice p span {
+  color: var(--soft);
+}
+
 /* ---------- code and disclosure ---------- */
 
 .code {
@@ -584,6 +679,15 @@
   overflow-wrap: anywhere;
   font-size: 12.5px;
   line-height: 1.55;
+}
+
+.code-short {
+  max-height: 220px;
+}
+
+.code-prose {
+  font-family: var(--sans);
+  font-size: 13px;
 }
 
 .code-tall {
@@ -672,10 +776,91 @@
   color: var(--soft);
 }
 
-.field input {
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  max-width: none;
   min-height: 40px;
   font-weight: 400;
   color: var(--ink);
+}
+
+.field textarea {
+  resize: vertical;
+}
+
+.field textarea.mono {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.stack-large > .banner {
+  margin: 0;
+}
+
+.form,
+.stack-large {
+  display: grid;
+  gap: var(--s4);
+}
+
+.form .disclosure-body {
+  gap: var(--s4);
+  margin-top: var(--s3);
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+
+.check .hint {
+  display: block;
+}
+
+.checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px var(--s4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.checks legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--soft);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.signin {
+  display: grid;
+  gap: 10px;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--inset);
 }
 
 .search {
@@ -737,6 +922,11 @@
   gap: var(--s2);
 }
 
+.cards-wide {
+  grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr));
+  align-items: start;
+}
+
 /* ---------- approvals ---------- */
 
 .approval {
@@ -760,8 +950,31 @@
   gap: var(--s2);
 }
 
-.tool-name {
-  font: 600 13.5px var(--mono);
+.approval-head h3 {
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
+  gap: var(--s3);
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -855,7 +1068,7 @@
 
 .feed-item time {
   color: var(--muted);
-  font: 12px/1.7 var(--mono);
+  font: 12px/1.7 var(--sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -971,6 +1184,11 @@
   border-radius: 3px;
   background: var(--inset);
   border: 1px solid var(--line);
+}
+
+.meter-wide {
+  display: block;
+  width: 100%;
 }
 
 .meter i {

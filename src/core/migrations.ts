@@ -21,7 +21,7 @@ import { appVersion } from "./version.js";
  * baseline) runs those checks again for any database at version 7 or lower.
  * Every migration must stay idempotent: a database may already have part of it.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /** The version every build before schema versioning wrote. */
 export const BASELINE_VERSION = 7;
@@ -85,6 +85,14 @@ export const MIGRATIONS: readonly Migration[] = [
             BEGIN UPDATE change_versions SET version = version + 1 WHERE topic = '${topic}'; END`);
         }
       }
+    },
+  },
+  {
+    version: 11,
+    name: "outage retries and who decided an approval",
+    up(db) {
+      addColumn(db, "events", "outage_attempts", "INTEGER NOT NULL DEFAULT 0");
+      addColumn(db, "deferred_calls", "resolved_by", "TEXT");
     },
   },
 ];

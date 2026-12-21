@@ -10,7 +10,7 @@
  */
 import * as z from "zod/mini";
 import {
-  GOAL_SLUG, GOAL_STATUSES,
+  DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES,
   type ApprovalDecisionResponse, type ApprovalsResponse, type AuthStatusResponse, type CatalogResponse,
   type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
   type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
@@ -98,6 +98,9 @@ const paging = {
 
 const segment = (error: string) => z.string().check(z.minLength(1, error), z.maxLength(200, error));
 const name = z.object({ name: segment("invalid name") });
+const rowId = (error: string) => z.object({
+  id: z.pipe(z.string().check(z.regex(/^\d{1,15}$/, error)), z.transform((id) => Number.parseInt(id, 10))),
+});
 const mcpIdField = z.string({ error: "id required" }).check(z.minLength(1, "id required"), z.maxLength(200, "invalid id"));
 const mcpId = z.object({ id: mcpIdField });
 
@@ -198,9 +201,13 @@ export const controlRoutes = {
   rejectSkill: route({ method: "POST", path: "/api/skills/:name/reject", params: name, returns: returns<OkResponse>() }),
   retryEvent: route({
     method: "POST", path: "/api/events/:id/retry",
-    params: z.object({
-      id: z.pipe(z.string().check(z.regex(/^\d{1,15}$/, "invalid event id")), z.transform((id) => Number.parseInt(id, 10))),
-    }),
+    params: rowId("invalid event id"),
+    returns: returns<OkResponse>(),
+  }),
+  resolveDelivery: route({
+    method: "POST", path: "/api/outbox/:id/resolve",
+    params: rowId("invalid message id"),
+    body: z.object({ decision: z.enum(DELIVERY_DECISIONS, { error: "decision must be retry, sent or missing" }) }),
     returns: returns<OkResponse>(),
   }),
   fundWallet: route({

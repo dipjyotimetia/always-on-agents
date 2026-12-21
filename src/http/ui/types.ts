@@ -141,6 +141,8 @@ export type ApprovalRow = {
   createdAt: string;
   expiresAt: string;
   resolvedAt: string | null;
+  /** Who decided: an operator identity, "discord:<id>", "cli" or "approval-secret". Null when unknown or expired. */
+  resolvedBy: string | null;
   executedAt: string | null;
   result: string;
 };
@@ -192,7 +194,13 @@ export type AgentCard = {
 
 export type SkillCard = { name: string; description: string; content: string };
 
-export type CatalogResponse = { agents: AgentCard[]; skills: SkillCard[]; pendingSkills: SkillCard[] };
+export type CatalogResponse = {
+  agents: AgentCard[];
+  skills: SkillCard[];
+  pendingSkills: SkillCard[];
+  /** Agent files that could not be read, with why. */
+  problems: string[];
+};
 
 /* ---------- memory ---------- */
 
@@ -431,15 +439,21 @@ export type EventRow = {
 export type OutboxRow = {
   id: number;
   channel: string;
+  /** "uncertain": the connection broke while sending, so it may or may not have arrived. */
   status: string;
   attempts: number;
   body: string;
+  /** Why the last attempt failed. */
+  error: string | null;
   createdAt: string;
   sentAt: string | null;
 };
 
 /** Lists are newest first; pass nextCursor back as ?cursor= for the next page (null on the last). */
 export type EventsResponse = { events: EventRow[]; nextCursor: string | null };
+/** retry: send a failed delivery again. sent / missing: what happened to an uncertain one. */
+export const DELIVERY_DECISIONS = ["retry", "sent", "missing"] as const;
+export type DeliveryDecision = (typeof DELIVERY_DECISIONS)[number];
 export type OutboxResponse = { outbox: OutboxRow[]; nextCursor: string | null };
 
 /* ---------- goals and outreach ---------- */
@@ -626,11 +640,17 @@ export type BacklogMetrics = {
   events: Record<string, number>;
   outboxPending: number;
   outboxSending: number;
+  /** Deliveries that gave up or whose outcome is unknown; both wait for the operator. */
+  outboxFailed: number;
   deferredPending: number;
   deferredExpired: number;
   activeFollowups: number;
   runsToday: number;
   tokensToday: number;
+  runsLimit: number;
+  tokensLimit: number;
+  /** No run starts until midnight UTC: a daily limit is used up. */
+  budgetReached: boolean;
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;

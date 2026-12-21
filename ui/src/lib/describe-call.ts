@@ -1,0 +1,104 @@
+import { isRecord, str } from "./guards.js";
+
+/** Turns a tool call that waits for approval into words an operator can judge at a glance. Pure. */
+
+export type CallSummary = {
+  title: string;
+  facts: { term: string; value: string }[];
+  /** The part to read before deciding: a command, a message or file content. */
+  body?: { text: string; code: boolean };
+};
+
+const MAX_FACT = 160;
+
+function parse(value: unknown): Record<string, unknown> {
+  if (isRecord(value)) return value;
+  if (typeof value !== "string") return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const words = (name: string) => name.replaceAll("_", " ").trim();
+const list = (value: unknown): string => (Array.isArray(value) ? value.filter((item) => typeof item === "string").join(", ") : typeof value === "string" ? value : "");
+
+/**
+ * The arguments not in `used`: short ones as facts, the longest text as the
+ * body unless the caller has one. Every argument shows up, if only cut short,
+ * so a card cannot hide what it is asking for.
+ */
+function rest(args: Record<string, unknown>, used: readonly string[] = [], body?: CallSummary["body"]): Pick<CallSummary, "facts" | "body"> {
+  const entries = Object.entries(args)
+    .filter(([key, value]) => !used.includes(key) && value !== undefined && value !== null && value !== "")
+    .map(([key, value]) => ({ key, text: typeof value === "string" ? value : JSON.stringify(value), code: typeof value !== "string" }));
+  const long = entries.filter(({ text }) => text.length > MAX_FACT || text.includes("\n")).sort((a, b) => b.text.length - a.text.length);
+  const main = body ? undefined : long[0];
+  const facts = entries.filter((entry) => entry !== main).map(({ key, text }) => ({
+    term: words(key), value: text.length > MAX_FACT ? `${text.slice(0, MAX_FACT)}…` : text,
+  }));
+  const shown = body ?? (main ? { text: main.text, code: main.code } : undefined);
+  return { facts, ...(shown ? { body: shown } : {}) };
+}
+
+/** `servers` names MCP servers by id; a call through one stores only the id. */
+export function describeCall(toolName: string, rawArgs: unknown, servers: ReadonlyMap<string, string> = new Map()): CallSummary {
+  const args = parse(rawArgs);
+  const name = toolName.replace(/^sdk:/, "");
+  const command = str(args, "command");
+  const path = str(args, "path") ?? str(args, "file_path");
+
+  if (name === "run_command" || name === "Bash") {
+    return { title: "Run a command", ...rest(args, ["command"], { text: command ?? "", code: true }) };
+  }
+  if (name === "run_with_secret") {
+    return { title: "Run a command with a secret", ...rest(args, ["command"], { text: command ?? "", code: true }) };
+  }
+  if (name === "send_external") {
+    const to = list(args["to"]);
+    const cc = list(args["cc"]);
+    const others = rest(args, [...(to ? ["to"] : []), ...(cc ? ["cc"] : []), "body"], { text: str(args, "body") ?? "", code: false });
+    return { title: `Send a message to ${to || "someone outside"}`, ...others, facts: [...(cc ? [{ term: "cc", value: cc }] : []), ...others.facts] };
+  }
+  if (name === "mcp_tool") {
+    const prepared = parse(args["prepared"]);
+    const params = parse(prepared["params"]);
+    const server = servers.get(str(args, "serverId") ?? "") ?? "an MCP server";
+    const { arguments: inner, name: _name, ...outer } = params;
+    return { title: `Use ${str(prepared, "label") ?? "a tool"} on ${server}`, ...rest({ ...outer, ...parse(inner) }) };
+  }
+  if ((name === "write_file" || name === "Write") && path) {
+    return { title: `Write ${path}`, ...rest(args, ["path", "file_path", "content"], { text: str(args, "content") ?? "", code: true }) };
+  }
+  if ((name === "edit_file" || name === "Edit" || name === "MultiEdit") && path) {
+    return { title: `Edit ${path}`, ...rest(args, ["path", "file_path"]) };
+  }
+  const url = str(args, "url");
+  if (url) return { title: `${str(args, "method") ?? "Open"} ${url.length > 90 ? `${url.slice(0, 90)}…` : url}`, ...rest(args, ["url", "method"]) };
+  const title = words(name.replace(/^mcp_{1,2}/, "").replace("__", ": "));
+  return { title: title.charAt(0).toUpperCase() + title.slice(1), ...rest(args) };
+}
+
+/** Who decided an approval, in words. */
+export function decidedBy(actor: string | null | undefined): string {
+  if (!actor) return "";
+  if (actor.startsWith("discord:")) return `Discord user ${actor.slice(8)}`;
+  if (actor === "cli") return "the command line";
+  if (actor === "approval-secret" || actor === "operator-secret") return "the operator secret";
+  if (actor === "operator-password") return "password sign-in";
+  return actor.replace(/^tailscale:/, "");
+}
+
+/** One line for an inbox event: what was said or happened, not its JSON. */
+export function eventSummary(payload: string): string {
+  const data = parse(payload);
+  const type = str(data, "type");
+  if (type === "approval") return `Approval request ${str(data, "decision") ?? "decided"}`;
+  const issue = parse(data["issue"]);
+  const text = ["text", "subject", "title", "message", "instruction", "note", "report"].map((key) => str(data, key)).find(Boolean) ?? str(issue, "title");
+  const line = text ?? payload;
+  const flat = line.replace(/\s+/g, " ").trim();
+  return flat.length > 90 ? `${flat.slice(0, 90)}…` : flat;
+}

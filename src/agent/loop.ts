@@ -25,8 +25,9 @@ import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { StallDetector } from "./stall.js";
 import {
-  agentToolDefs, dispatchTool, workspaceJob, type DispatchContext,
+  agentToolDefs, dispatchTool, notCopiedNote, workspaceJob, type DispatchContext,
 } from "./dispatch.js";
+import { canWrite } from "./gates.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
 import type { McpManager } from "../tools/mcp.js";
 import { mcpToolDefinitions } from "../mcp/bridge.js";
@@ -98,7 +99,9 @@ export interface RunAgentOptions {
 
 interface ApprovalState {
   deferredId: string;
-  decision: "approved" | "denied";
+  decision: "approved" | "denied" | "expired";
+  /** The tool that was not run, when the decision is denied or expired. */
+  tool?: string;
   ok?: boolean;
   result?: unknown;
 }
@@ -141,8 +144,15 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
   if (preflight.kind === "skip") return finishWithoutModel(opts, preflight.outcome, preflight.effect);
   const prepared = await prepareRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
   // Each durable task batch owns a candidate. Approvals resume in a fresh batch.
-  const { outcome, finalText } = prepared.task
-    ? await workspaceJob(prepared.toolCtx, toolCtx => runTurns({ ...prepared, toolCtx }),
+  // An agent that cannot change files works on the workspace itself.
+  const { outcome, finalText } = prepared.task && canWrite(prepared.agent ?? GENERAL_AGENT)
+    ? await workspaceJob(prepared.toolCtx, (toolCtx) => {
+      const note = notCopiedNote(toolCtx.notCopied);
+      const [system] = prepared.transcript;
+      // In place: the commit and forked tasks read this same array.
+      if (note && system?.role === "system") prepared.transcript[0] = { ...system, content: `${system.content}\n${note}` };
+      return runTurns({ ...prepared, toolCtx });
+    },
       turn => turn.outcome.type !== "error" && turn.outcome.type !== "failed_approval")
     : await runTurns(prepared);
   return commitRun(prepared, outcome, finalText);
@@ -200,7 +210,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     const payload = safeJson(approvalEvent.payload);
     if (!payload || typeof payload !== "object" ||
         !("deferredId" in payload) || typeof payload.deferredId !== "string" ||
-        !("decision" in payload) || (payload.decision !== "approved" && payload.decision !== "denied")) {
+        !("decision" in payload) || (payload.decision !== "approved" && payload.decision !== "denied" && payload.decision !== "expired")) {
       throw new Error("invalid approval event");
     }
     const { deferredId, decision } = payload;
@@ -215,10 +225,11 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
       approval.result = execution.result;
       approval.ok = execution.ok;
     } else {
-      const denied = getDeferredCall(db, deferredId);
-      if (denied?.status !== "denied" || denied.session_key !== sessionKey || denied.inbox_id !== inboxId) {
-        throw new Error("approval event does not match a denied action");
+      const closed = getDeferredCall(db, deferredId);
+      if (closed?.status !== decision || closed.session_key !== sessionKey || closed.inbox_id !== inboxId) {
+        throw new Error(`approval event does not match a ${decision} action`);
       }
+      approval.tool = closed.tool_name;
     }
   }
 
@@ -267,7 +278,9 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
       ...routinePrompt(routine),
       taskPayload ? `You are running a background task for session ${String(taskParent ?? "")}. When finished, reply with a final report (no tool call); it is delivered to that session.` : "",
       taskFork === true ? "This task was forked: the earlier conversation in this session is a copy of the parent session's context. Work only on the task goal; do not continue the parent's other threads." : "",
-      approval ? "An operator decision and action result are present. Continue the task using that result without repeating the action." : "",
+      approval?.decision === "expired"
+        ? "The operator did not answer an approval request in time, so the action did not run. Tell them what is still waiting, or finish without it. Ask again only if it is still needed."
+        : approval ? "An operator decision and action result are present. Continue the task using that result without repeating the action." : "",
       task ? "Work inside the task snapshot using relative paths." : `Workspace (writable): ${config.workspaceDir}. Readable roots: ${config.readRoots.join(", ")}.`,
       "Use tools. Do not claim work is done without evidence — use mark_progress_complete.",
       "For independent subtasks, use delegate to run subagents in parallel; use spawn_task for long jobs that should continue in the background.",
@@ -468,6 +481,23 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
   }
 
+  if (finalText === undefined && !deferredId && !silenceReason && !notified && turns >= config.maxTurnsPerRun) {
+    // The loop ran out before the model finished: say so rather than ending in silence.
+    const lastText = transcript.findLast((message) => message.role === "assistant" && message.content.trim() !== "")?.content.trim();
+    finalText = `I stopped after ${turns} steps, the limit for one run, before finishing.` +
+      (lastText ? ` Last progress: ${lastText.slice(0, 1500)}` : "") +
+      (taskPayload ? "" : " Reply to have me continue.");
+    transcript.push({ role: "assistant", content: finalText });
+    opts.liveRun?.text(finalText);
+    silenceReason = "turn limit reached";
+    if (!taskPayload) {
+      const result = guard(() => executeTool(toolCtx, {
+        id: `turn-limit-${turns}`, name: "notify_user", arguments: { text: finalText },
+      }));
+      if (result.content === "enqueued") notified = finalText;
+    }
+  }
+
   opts.runSpan?.set({ "aoa.turns": turns, ...(stalled ? { "aoa.stalled": true } : {}) });
   if (deferredId) {
     return {
@@ -504,7 +534,8 @@ function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | un
       insertEvent(db, {
         inboxId,
         source: "task_result",
-        sourceId: String(parentTaskId ?? task.id),
+        // One report per batch: a retried task, or one that ran again after a follow-up, reports again.
+        sourceId: `${String(parentTaskId ?? task.id)}:${events.map((event) => event.id).join(",")}`,
         sessionKey: taskParent,
         payload: {
           type: "task_result",

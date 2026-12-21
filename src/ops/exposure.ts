@@ -48,6 +48,10 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
     add("bind.tailnet", "info", `Listening on the tailnet address ${tcp.address}. Traffic is WireGuard-encrypted; browser sign-in uses Tailscale identity.`);
   }
 
+  if (config.publicOrigin) {
+    add("proxy.public_origin", "warn", `The control UI is served at ${config.publicOrigin} through a reverse proxy: anyone who can reach that address can try to sign in.`,
+      "Put an access check in front of it (Cloudflare Access, mTLS, an IP allow-list) unless the address is private.");
+  }
   if (!config.webhookSecret) {
     add("webhook.unsigned", config.requireWebhookSecret ? "info" : "warn",
       config.requireWebhookSecret

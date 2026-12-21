@@ -1,6 +1,7 @@
 import type { AgentCard as Agent, SkillCard } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { QueryView } from "../components/ErrorState.js";
+import { IconAlert } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { keys, useAction, useCatalog } from "../lib/queries.js";
@@ -60,6 +61,15 @@ export function Agents() {
     <QueryView query={catalog} skeleton={<Skeleton lines={8} />}>
       {(data) => (
         <div className="grid">
+          {data.problems.length ? (
+            <div className="error-state" role="alert">
+              <IconAlert />
+              <div>
+                <p className="error-title">Some files could not be loaded</p>
+                {data.problems.map((problem) => <p key={problem} className="muted wrap">{problem}</p>)}
+              </div>
+            </div>
+          ) : null}
           {data.pendingSkills.length ? (
             <Panel title="Skills waiting for review" actions={<Badge tone="warn">{data.pendingSkills.length}</Badge>}>
               <div className="cards">{data.pendingSkills.map((skill) => <Skill key={skill.name} skill={skill} pending />)}</div>

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { ActiveRun, LiveEvent, LiveEventType } from "../src/http/ui/types.js";
+import type { ActiveRun, LiveEvent, LiveEventType, PublicMcpServer } from "../src/http/ui/types.js";
+import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
+import { decidedBy, describeCall, eventSummary } from "../ui/src/lib/describe-call.js";
+import { draftFrom, elicitationAnswers, saveBody, webUrl } from "../ui/src/lib/mcp-form.js";
 import { createBackoff } from "../ui/src/lib/backoff.js";
 import { createBatcher, type BatchSchedulers } from "../ui/src/lib/batch.js";
 import { ago, bytes, dur, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
@@ -8,7 +11,7 @@ import {
 } from "../ui/src/lib/live-reducer.js";
 import { formatRoute, parseHash, sessionHref, VIEWS, type Route } from "../ui/src/lib/route.js";
 import { createSseParser, parseSseFrame } from "../ui/src/lib/sse.js";
-import { buildTranscript, messageText, transcriptHasMessage } from "../ui/src/lib/transcript.js";
+import { buildTranscript, countMessage, messageText } from "../ui/src/lib/transcript.js";
 
 function event(seq: number, type: LiveEventType, data: Record<string, unknown> = {}, extra: Partial<LiveEvent> = {}): LiveEvent {
   return { seq, at: `2026-12-20T10:00:${String(seq % 60).padStart(2, "0")}.000Z`, runId: "r1", sessionKey: "ui:a", type, depth: 0, agent: "main", data, ...extra };
@@ -58,6 +61,16 @@ describe("live reducer", () => {
     expect(state.active.size).toBe(0);
     expect(state.lastSeq).toBe(6);
     expect(state.feed.map((item) => item.seq)).toEqual([6, 5, 4, 3, 2, 1]);
+  });
+
+  it("does not count replayed events again on top of the server's totals", () => {
+    const active: ActiveRun = { id: "r1", sessionKey: "ui:a", agent: "main", sources: [], startedAt: "x", turns: 1, tokens: 50, toolCalls: 2, lastActivityAt: "x" };
+    let state = liveReducer(initialLiveState, { type: "hello", hello: { epoch: "e1", seq: 3, active: [active] } });
+    const replay = [event(1, "tool.start", { id: "c1", name: "a" }), event(2, "tool.start", { id: "c2", name: "b" }), event(3, "turn", { turn: 1, tokens: 50 })];
+    state = liveReducer(state, { type: "events", events: replay });
+    expect(state.active.get("r1")).toMatchObject({ toolCalls: 2, turns: 1, tokens: 50 });
+    state = liveReducer(state, { type: "events", events: [event(4, "tool.start", { id: "c3", name: "c" })] });
+    expect(state.active.get("r1")?.toolCalls).toBe(3);
   });
 
   it("ignores replays, resets on a new epoch and caps the feed", () => {
@@ -132,7 +145,7 @@ describe("hash routes", () => {
 
   it("gives every view a unique shortcut letter", () => {
     expect(new Set(VIEWS.map((view) => view.key)).size).toBe(VIEWS.length);
-    expect(VIEWS.length).toBe(13);
+    expect(VIEWS.length).toBe(14);
   });
 });
 
@@ -195,7 +208,10 @@ describe("transcript", () => {
     expect(items[3]).toMatchObject({ name: "read_memory", result: "# index" });
     expect(items[4]).toMatchObject({ who: "agent · notified", text: "All good." });
     expect(items[5]).toMatchObject({ who: "event" });
-    expect(transcriptHasMessage([{ role: "user", content: wrapped({ events: [{ payload: { type: "operator_message", text: "queued one" } }] }) }], "queued one")).toBe(true);
+    const sent = { role: "user", content: wrapped({ events: [{ payload: { type: "operator_message", text: "yes" } }] }) };
+    expect(countMessage([sent], "yes")).toBe(1);
+    expect(countMessage([sent, { role: "assistant", content: "yes" }, sent], "yes")).toBe(2);
+    expect(messageText(wrapped({ type: "approval_result", decision: "expired" }))).toContain("expired");
   });
 });
 
@@ -265,5 +281,77 @@ describe("event batcher", () => {
     batch.cancel();
     expect(batch.size()).toBe(0);
     expect(fake.frames.size + fake.timers.size).toBe(0);
+  });
+});
+
+describe("approval summaries", () => {
+  it("says what a call does and keeps the part to read", () => {
+    expect(describeCall("run_command", JSON.stringify({ command: "git push", cwd: "app" })))
+      .toEqual({ title: "Run a command", facts: [{ term: "cwd", value: "app" }], body: { text: "git push", code: true } });
+    expect(describeCall("sdk:Bash", { command: "ls" }).title).toBe("Run a command");
+    expect(describeCall("send_external", { to: ["a@example.com", "b@example.com"], subject: "Hi", body: "Hello" }))
+      .toEqual({ title: "Send a message to a@example.com, b@example.com", facts: [{ term: "subject", value: "Hi" }], body: { text: "Hello", code: false } });
+    const mcp = { serverId: "s1", prepared: { label: "create_issue", params: { name: "create_issue", arguments: { title: "Bug" } } } };
+    expect(describeCall("mcp_tool", mcp, new Map([["s1", "tracker"]]))).toEqual({ title: "Use create_issue on tracker", facts: [{ term: "title", value: "Bug" }] });
+    expect(describeCall("proxied_request", { method: "POST", url: "https://example.com/x" }).title).toBe("POST https://example.com/x");
+    expect(describeCall("some_tool", "not json")).toEqual({ title: "Some tool", facts: [] });
+  });
+
+  it("shows no argument as missing when several are long", () => {
+    const summary = describeCall("some_tool", { first: "a".repeat(400), second: "b".repeat(300) });
+    expect(summary.body?.text.startsWith("a")).toBe(true);
+    expect(summary.facts.map((fact) => fact.term)).toEqual(["second"]);
+    const reversed = describeCall("some_tool", { second: "b".repeat(300), first: "a".repeat(400) });
+    expect(reversed.facts.map((fact) => fact.term)).toEqual(["second"]);
+  });
+
+  it("names who decided and what an event says", () => {
+    expect([decidedBy("discord:42"), decidedBy("tailscale:me@example.com"), decidedBy(null)]).toEqual(["Discord user 42", "me@example.com", ""]);
+    expect(eventSummary(JSON.stringify({ type: "operator_message", text: "Hello\n there" }))).toBe("Hello there");
+    expect(eventSummary(JSON.stringify({ issue: { title: "Build fails" } }))).toBe("Build fails");
+    expect(eventSummary("{\"kind\":\"x\"}")).toBe("{\"kind\":\"x\"}");
+  });
+});
+
+describe("notices", () => {
+  const metrics = { stopped: false, budgetReached: false, walletOpen: false, walletAvailableUsd: 0, events: { dead: 2 }, outboxFailed: 1 };
+  const snapshot = (over: Partial<AttentionSource["metrics"]> = {}, servers: AttentionSource["mcp"]["servers"] = []): AttentionSource =>
+    ({ metrics: { ...metrics, ...over }, mcp: { servers, elicitations: [] } });
+
+  it("lists what waits and links to where it is handled", () => {
+    const items = attention(snapshot({}, [{ id: "s1", name: "tracker", enabled: true, lastError: "401" }, { id: "s2", name: "off", enabled: false, lastError: "x" }]));
+    expect(items.map((item) => [item.id, item.href])).toEqual([["dead", "#/logs/dead"], ["outbox", "#/logs/outbox"], ["mcp-s1", "#/mcp/s1"]]);
+  });
+
+  it("says why nothing runs", () => {
+    expect(blockers(snapshot())).toEqual([]);
+    expect(blockers(snapshot({ stopped: true, budgetReached: true })).map((item) => item.id)).toEqual(["stopped", "budget"]);
+    expect(blockers(snapshot({ walletOpen: true })).map((item) => item.id)).toEqual(["wallet"]);
+  });
+});
+
+describe("MCP server form", () => {
+  const server: PublicMcpServer = {
+    id: "s1", name: "tracker", url: "https://a.example/mcp", enabled: true, authType: "bearer", clientId: "", scopes: "", issuer: "", algorithm: "RS256",
+    approval: "writes", logLevel: "", features: { tools: true, resources: false, prompts: false },
+    capabilities: { elicitationForm: true, elicitationUrl: false, roots: true, sampling: false, samplingTools: false },
+    roots: [{ uri: "file:///srv", name: "My files" }], secrets: { bearer: true, clientSecret: false, privateKey: false }, hasToken: false,
+    discovered: null, lastError: null, lastCheckedAt: null,
+  };
+
+  it("round-trips settings and sends a secret only when one was typed", () => {
+    const body = saveBody(draftFrom(server));
+    expect(body).toMatchObject({ id: "s1", roots: server.roots, capabilities: server.capabilities });
+    expect(body).not.toHaveProperty("token");
+    expect(saveBody({ ...draftFrom(server), token: " new " })).toMatchObject({ token: "new" });
+    expect(saveBody({ ...draftFrom(server), token: "new", authType: "none" })).not.toHaveProperty("token");
+    expect(saveBody(draftFrom(null))).not.toHaveProperty("id");
+  });
+
+  it("answers or declines every request, and only links to web addresses", () => {
+    const requests = [{ key: "a", method: "elicitation/create" }, { key: "b", method: "elicitation/create", mode: "url" }];
+    expect(elicitationAnswers(requests, { a: { project: "x" } }, "accept")).toEqual({ a: { project: "x" }, b: { action: "accept" } });
+    expect(elicitationAnswers(requests, {}, "decline")).toEqual({ a: { action: "decline" }, b: { action: "decline" } });
+    expect([webUrl("https://a.example"), webUrl("javascript:alert(1)"), webUrl(undefined)]).toEqual(["https://a.example", undefined, undefined]);
   });
 });

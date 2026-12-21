@@ -108,7 +108,16 @@ export class McpManager {
           });
           const client = new Client({ name: "always-on-agents", version: "0.2.0" });
           await client.connect(transport);
-          const listed = await listAllTools(client);
+          // A server that exits is started again on its next use, not kept as a dead connection.
+          client.onclose = () => {
+            if (this.connected.get(name) !== pending) return;
+            this.connected.delete(name);
+            log.warn("mcp.disconnected", { server: name });
+          };
+          const listed = await listAllTools(client).catch(async (error: unknown) => {
+            await client.close().catch(() => undefined);
+            throw error;
+          });
           const tools: ToolDef[] = listed.map((tool) => ({
             name: `mcp__${name}__${tool.name}`.slice(0, 64),
             description: `[MCP ${name}] ${tool.description ?? tool.name}`.slice(0, 1024),

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "../core/db.js";
-import { nowIso } from "../core/db.js";
+import { nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { currentTraceParent } from "../ops/telemetry.js";
 
@@ -22,6 +22,8 @@ export type DeferredCall = {
   resolved_at: string | null;
   executed_at: string | null;
   result_json: string | null;
+  /** Who decided: an operator identity such as tailscale:<login> or discord:<user id>. */
+  resolved_by?: string | null;
   /** The trace of the run that deferred the call, so the resumed run can link to it. */
   trace_parent?: string | null;
 };
@@ -66,7 +68,7 @@ export class ApprovalConflict extends Error {}
 
 export function resolveDeferredCall(
   db: Db,
-  opts: { id: string; decision: "approved" | "denied" },
+  opts: { id: string; decision: "approved" | "denied"; actor?: string },
 ): DeferredCall {
   const row = getDeferredCall(db, opts.id);
   if (!row) throw new ApprovalConflict("unknown deferred call");
@@ -76,9 +78,9 @@ export function resolveDeferredCall(
   }
   const now = nowIso();
   const result = db.prepare(
-    `UPDATE deferred_calls SET status = ?, resolved_at = ?
+    `UPDATE deferred_calls SET status = ?, resolved_at = ?, resolved_by = ?
      WHERE id = ? AND status = 'pending' AND expires_at > ?`,
-  ).run(opts.decision, now, opts.id, now);
+  ).run(opts.decision, now, opts.actor?.slice(0, 200) ?? null, opts.id, now);
   if (result.changes !== 1) throw new ApprovalConflict("deferred call is no longer pending");
   const resolved = getDeferredCall(db, opts.id);
   if (!resolved) throw new ApprovalConflict("unknown deferred call");
@@ -105,16 +107,37 @@ export function markDeferredFailed(db: Db, id: string, error: string): void {
   ).run(nowIso(), JSON.stringify({ error }), id);
 }
 
-/** Expire pending deferred calls past expires_at. */
+/**
+ * Expire pending calls past expires_at, and wake each session that was waiting
+ * on one, so it can say so or carry on instead of ending in silence.
+ */
 export function expireDeferredCalls(db: Db): number {
-  const result = db
-    .prepare(
-      `UPDATE deferred_calls
-       SET status = 'expired', resolved_at = ?
-       WHERE status = 'pending' AND expires_at <= ?`,
-    )
-    .run(nowIso(), nowIso());
-  return Number(result.changes);
+  return withTransaction(db, () => {
+    const now = nowIso();
+    const expired = db.query<DeferredCall, [string]>(
+      "SELECT * FROM deferred_calls WHERE status = 'pending' AND expires_at <= ?",
+    ).all(now);
+    for (const call of expired) {
+      db.prepare("UPDATE deferred_calls SET status = 'expired', resolved_at = ? WHERE id = ?").run(now, call.id);
+      queueDecision(db, call, "expired");
+    }
+    return expired.length;
+  });
+}
+
+/** Queue the event that resumes the session which asked. */
+function queueDecision(
+  db: Db, deferred: DeferredCall, decision: "approved" | "denied" | "expired",
+): ReturnType<typeof insertEvent> {
+  return insertEvent(db, {
+    inboxId: deferred.inbox_id,
+    source: "approval",
+    sourceId: `${deferred.id}:${decision}`,
+    sessionKey: deferred.session_key,
+    payload: { type: "approval", deferredId: deferred.id, decision },
+    // The resumed run links to the run that asked, not to the approval request.
+    traceParent: deferred.trace_parent ?? null,
+  });
 }
 
 /** Dangerous-action classifier (auto mode stand-in). */
@@ -164,18 +187,12 @@ export function submitApproval(
   db: Db,
   deferredId: string,
   decision: "approved" | "denied",
+  /** Who decided, for the approval history. */
+  actor?: string,
 ): { deferred: DeferredCall; inserted: boolean; eventId: number | null } {
   return db.transaction(() => {
-    const deferred = resolveDeferredCall(db, { id: deferredId, decision });
-    const result = insertEvent(db, {
-      inboxId: deferred.inbox_id,
-      source: "approval",
-      sourceId: `${deferredId}:${decision}`,
-      sessionKey: deferred.session_key,
-      payload: { type: "approval", deferredId, decision },
-      // The resumed run links to the run that asked, not to the approval request.
-      traceParent: deferred.trace_parent ?? null,
-    });
+    const deferred = resolveDeferredCall(db, { id: deferredId, decision, ...(actor ? { actor } : {}) });
+    const result = queueDecision(db, deferred, decision);
     return { deferred, inserted: result.inserted, eventId: result.event?.id ?? null };
   }).immediate();
 }
