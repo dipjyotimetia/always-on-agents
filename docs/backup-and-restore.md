@@ -2,7 +2,7 @@
 
 `always-on backup` writes one archive with everything needed to bring an agent back: a consistent copy of the database, memory, your operator files and, when the archive is encrypted, the vault key. `always-on restore` puts it back into a stopped instance, checks everything first, keeps what it replaces, and leaves the agent paused until you have looked.
 
-The database also records its schema version. A build refuses to open a database written by a newer one, and before it migrates an older one it writes a snapshot you can go back to.
+The database also records its schema version. A build opens only a database with its own schema version; there are no migrations.
 
 ## What a backup holds
 
@@ -126,9 +126,9 @@ A restore:
 
 1. Refuses while a worker lease on the target database is live, that is while the service is running (or within `LEASE_TTL_MS`, 30 s, of a crash).
 2. Refuses when `DATA_DIR` already holds data, unless `--force`.
-3. Extracts everything into `DATA_DIR/.restore-<time>/`, rejecting absolute paths, `..`, links, duplicates and anything outside `data/` and `workspace/`. It checks every file against the manifest, runs `integrity_check` on the database, and refuses a database whose schema is newer than this build. Nothing in `DATA_DIR` has changed yet.
+3. Extracts everything into `DATA_DIR/.restore-<time>/`, rejecting absolute paths, `..`, links, duplicates and anything outside `data/` and `workspace/`. It checks every file against the manifest, runs `integrity_check` on the database, and refuses a database whose schema version is not this build's. Nothing in `DATA_DIR` has changed yet.
 4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/` and `sdk-home/` stay where they are, and so do `checkpoints/` and `vault.key` when the archive has none. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.
-5. Opens the database, migrating it forward if the backup is older (which writes its own pre-migration snapshot), and makes in-flight state safe:
+5. Opens the database and makes in-flight state safe:
 
 | Restored state | After restore | Why |
 | --- | --- | --- |
@@ -173,27 +173,6 @@ docker compose up -d agent
 
 ## Schema versions
 
-The database stores its schema version in `schema_meta.version` and in SQLite's `PRAGMA user_version`; `schema_migrations` records each migration with the time and the app version that applied it. `always-on db status` (and `doctor`, under `database`) shows the stored and supported versions, the applied migrations, the pre-migration snapshots and the result of `integrity_check`.
+The schema is created once, in an empty database, and its version is stored in SQLite's `PRAGMA user_version`. On start, a build refuses a database with any other version, before changing anything, with `database schema N does not match this build (M)`. `always-on db status` (and `doctor`, under `database`) shows the stored and supported versions and the result of `integrity_check`.
 
-On start, a build:
-
-- refuses a database with a higher version than it knows, before changing anything, with `database schema N is newer than this build supports (M)` and the newest pre-migration snapshot;
-- otherwise, if migrations are pending on an existing database, writes `DATA_DIR/backups/pre-migrate-v<old>-to-v<new>-<time>.db` with `VACUUM INTO` (mode 0600; the newest 3 are kept), then applies the migrations in order in one transaction. If the snapshot cannot be written (disk full, permissions) it refuses to migrate; `SCHEMA_MIGRATE_WITHOUT_SNAPSHOT=true` overrides that.
-
-A new database starts at the current version without a snapshot.
-
-### Upgrade and go back
-
-Upgrade: take a backup, then start the new image or binary. If it migrates, the log has a `schema_migrated` line with the snapshot path.
-
-To go back to the previous image after a migration:
-
-1. Stop the service.
-2. Either restore the backup you took with the older image (`restore --force` run by the older image), or put the snapshot back: move `runtime.db`, `runtime.db-wal` and `runtime.db-shm` aside and copy `backups/pre-migrate-v<old>-to-v<new>-<time>.db` to `runtime.db` (mode 0600, owned by the service user).
-3. Start the older image.
-
-Either way you lose what the agent did since the upgrade. Memory files are not versioned and are left as they are.
-
-### Builds from before versioning
-
-Builds before this one did not check the version: they overwrote it with `7` on every start. Migrations from this version onward also install a trigger that makes that overwrite fail, so those older builds stop at start with `database schema is newer than this build` instead of running against a schema they do not know. A build that predates even `schema_meta` is not covered. The check holds from this version onward; it cannot stop an old build opening a database that never ran this one.
+There are no migrations. When a build changes the schema, either keep running the build that wrote the database, or start with an empty `DATA_DIR`. A backup restores only into a build with the same schema version. Memory files are not versioned: copy `memory/` across to keep them.

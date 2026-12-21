@@ -90,7 +90,7 @@ Add a server under **MCP servers** in the control UI: a name, its address, how t
 
 A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer.
 
-Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/vault.key`) and are never sent back to the browser. Credentials saved by an earlier version are encrypted at the next start. If the key changes, enter them again.
+Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/vault.key`) and are never sent back to the browser. If the key changes, enter them again.
 
 ### Workspace snapshots
 

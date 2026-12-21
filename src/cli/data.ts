@@ -1,22 +1,19 @@
 import { loadConfig, type Config } from "../core/config.js";
-import { inspectSchema } from "../core/migrations.js";
+import { inspectSchema } from "../core/schema-version.js";
 import { createBackup, listArchives, readPassphrase, restoreBackup, verifyBackup } from "../ops/backup.js";
 
 /** Schema and backup state for `doctor` and `db status`. */
 export function databaseSummary(config: Config) {
-  const status = inspectSchema(config.dbPath, { backupsDir: config.backupsDir, integrity: true });
-  const last = status.migrations.at(-1);
+  const status = inspectSchema(config.dbPath, { integrity: true });
   const archives = listArchives(config);
   return {
     schema: { stored: status.stored, supported: status.supported, state: status.state },
     integrity: status.integrity?.join("; ") ?? status.error ?? "not checked",
-    lastMigration: last ? { version: last.version, name: last.name, appliedAt: last.applied_at, appVersion: last.app_version } : null,
-    preMigrateSnapshots: status.snapshots.length,
     latestBackup: archives[0] ?? null,
   };
 }
 
-// backup, backup verify, restore and db status: no runtime, so nothing opens or migrates the database.
+// backup, backup verify, restore and db status: no runtime, so nothing here changes the database.
 
 export interface PassphraseOptions {
   passphraseFile?: string;
@@ -29,9 +26,9 @@ function passphraseFrom(options: PassphraseOptions): { passphrase?: string } {
 
 export function dbStatusCommand(): void {
   const config = loadConfig();
-  const status = inspectSchema(config.dbPath, { backupsDir: config.backupsDir, integrity: true });
+  const status = inspectSchema(config.dbPath, { integrity: true });
   console.log(JSON.stringify({ ...status, backups: listArchives(config) }, null, 2));
-  if (status.state === "newer than this build" || status.state === "unreadable" ||
+  if (status.state === "does not match this build" || status.state === "unreadable" ||
       (status.integrity && status.integrity.join() !== "ok")) process.exitCode = 1;
 }
 

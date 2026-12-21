@@ -5,15 +5,12 @@ import {
   readFileSync,
   writeFileSync,
   readdirSync,
-  appendFileSync,
   realpathSync,
   renameSync,
   rmSync,
 } from "node:fs";
 import path from "node:path";
 import { InputError } from "../util/errors.js";
-
-export const MEMORY_LAYOUT_VERSION = 2;
 
 const DEFAULT_INSTRUCTIONS = `# Agent instructions (user-owned — agent must not edit)
 
@@ -27,7 +24,6 @@ const DEFAULT_INSTRUCTIONS = `# Agent instructions (user-owned — agent must no
 `;
 
 const DEFAULT_INDEX = `# Memory index
-layout_version: ${MEMORY_LAYOUT_VERSION}
 
 - notes/preferences.md — user preferences and corrections
 - notes/inferred.md — agent-inferred notes (lower trust)
@@ -73,7 +69,6 @@ export type MemorySnapshot = {
   instructions: string;
   index: string;
   reported: string;
-  layoutVersion: number;
   /** Stable prefix for prompt caching: instructions + index */
   stablePrefix: string;
 };
@@ -88,7 +83,6 @@ export function ensureMemoryLayout(memoryDir: string): void {
     ["instructions.md", DEFAULT_INSTRUCTIONS],
     ["index.md", DEFAULT_INDEX],
     ["reported.md", DEFAULT_REPORTED],
-    ["LAYOUT_VERSION", String(MEMORY_LAYOUT_VERSION)],
     [path.join("notes", "preferences.md"), DEFAULT_PREFERENCES],
     [path.join("notes", "inferred.md"), DEFAULT_INFERRED],
     [BUFFER_FILE, DEFAULT_BUFFER],
@@ -97,16 +91,6 @@ export function ensureMemoryLayout(memoryDir: string): void {
     const full = path.join(memoryDir, rel);
     if (!existsSync(full)) writeFileSync(full, content, "utf8");
   }
-
-  // Migrate index header if layout version file newer than index mentions
-  const ver = Number(readFileSync(path.join(memoryDir, "LAYOUT_VERSION"), "utf8").trim());
-  if (ver < MEMORY_LAYOUT_VERSION) {
-    writeFileSync(path.join(memoryDir, "LAYOUT_VERSION"), String(MEMORY_LAYOUT_VERSION), "utf8");
-    appendFileSync(
-      path.join(memoryDir, "index.md"),
-      `\n\n<!-- migrated to layout_version ${MEMORY_LAYOUT_VERSION} at ${new Date().toISOString()} -->\n`,
-    );
-  }
 }
 
 export function loadMemorySnapshot(memoryDir: string): MemorySnapshot {
@@ -114,14 +98,10 @@ export function loadMemorySnapshot(memoryDir: string): MemorySnapshot {
   const instructions = readFileSync(path.join(memoryDir, "instructions.md"), "utf8");
   const index = readFileSync(path.join(memoryDir, "index.md"), "utf8");
   const reported = readFileSync(path.join(memoryDir, "reported.md"), "utf8");
-  const layoutVersion = Number(
-    readFileSync(path.join(memoryDir, "LAYOUT_VERSION"), "utf8").trim(),
-  );
   return {
     instructions,
     index,
     reported,
-    layoutVersion,
     stablePrefix: `${instructions}\n\n---\n\n${index}`,
   };
 }
@@ -146,7 +126,7 @@ export function writeMemoryFile(
   // Check reserved names before filesystem casing can change the diagnostic.
   const requested = relPath.replaceAll("\\", "/");
   const normalized = path.relative(path.resolve(memoryDir), path.resolve(memoryDir, requested)).split(path.sep).join("/");
-  if (!opts.allowInstructions && ["instructions.md", "index.md", "reported.md", "LAYOUT_VERSION", "notes/preferences.md"].includes(normalized)) {
+  if (!opts.allowInstructions && ["instructions.md", "index.md", "reported.md", "notes/preferences.md"].includes(normalized)) {
     throw new Error("operator-owned memory cannot be modified by the agent");
   }
   if (!opts.allowManaged && isManagedMemoryPath(normalized)) {

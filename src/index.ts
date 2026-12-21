@@ -1,6 +1,6 @@
 export { loadConfig, type Config } from "./core/config.js";
 export { openDb, type Db } from "./core/db.js";
-export { SCHEMA_VERSION, SchemaTooNewError } from "./core/migrations.js";
+export { SCHEMA_VERSION, SchemaMismatchError } from "./core/schema-version.js";
 export { createRuntime, type Runtime } from "./core/runtime.js";
 export { insertEvent, claimPendingBatch, type InboxEvent } from "./inbox/store.js";
 export { createFollowup, createSchedule, fireDueTimers } from "./timers/store.js";
@@ -11,10 +11,6 @@ export {
   expireDeferredCalls,
 } from "./permissions/defer.js";
 export { executeApprovedCall } from "./permissions/execute-approved.js";
-export {
-  createCredentialStore,
-  type CredentialStore,
-} from "./permissions/proxy.js";
 export { SecretBroker, type SecretUse } from "./secrets/broker.js";
 export { loadSecretCatalog, isVaultRef, type SecretSpec } from "./secrets/catalog.js";
 export { listVault, putVault, revealVault, retireVault, type VaultInfo } from "./vault/store.js";

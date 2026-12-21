@@ -7,7 +7,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb } from "../src/core/db.js";
-import { inspectSchema, listSnapshots, SCHEMA_VERSION, SchemaTooNewError } from "../src/core/migrations.js";
+import { inspectSchema, SCHEMA_VERSION, SchemaMismatchError, storedSchemaVersion } from "../src/core/schema-version.js";
 import { createRuntime } from "../src/core/runtime.js";
 import { claimPendingBatch, insertEvent } from "../src/inbox/store.js";
 import {
@@ -240,7 +240,7 @@ describe("backup and restore", () => {
     expect(readdirSync(target.dataDir).some((name) => name.startsWith(".restore-"))).toBe(false);
   });
 
-  it("refuses while a lease is live, over existing data without --force, and newer schemas", async () => {
+  it("refuses while a lease is live, over existing data without --force, and other schemas", async () => {
     const { config } = await seed();
     const out = path.join(root, "backup.aoa");
     await createBackup({ config, out });
@@ -261,7 +261,7 @@ describe("backup and restore", () => {
     expect(result.previousData).not.toBeNull();
     expect(existsSync(path.join(result.previousData ?? "", "runtime.db"))).toBe(true);
 
-    // A backup taken by a newer build is refused before anything moves.
+    // A backup with another schema version is refused before anything moves.
     const newer = path.join(root, "newer.db");
     const raw = new Database(newer);
     raw.run(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
@@ -270,7 +270,7 @@ describe("backup and restore", () => {
     const file = path.join(root, "newer.aoa");
     writeFileSync(file, handMade([{ path: "data/runtime.db", data: readFileSync(newer) }]));
     const fresh = configFor("fresh");
-    await expect(restoreBackup({ config: fresh, input: file })).rejects.toThrow(/newer than this build/);
+    await expect(restoreBackup({ config: fresh, input: file })).rejects.toThrow(/does not match this build/);
     expect(existsSync(fresh.dbPath)).toBe(false);
   });
 
@@ -325,117 +325,42 @@ describe("backup and restore", () => {
 });
 
 describe("schema versioning", () => {
-  it("creates a fresh database at the current version with no snapshot", () => {
+  it("creates the schema once in an empty database and opens it again unchanged", () => {
     const dir = path.join(root, "fresh");
     mkdirSync(dir);
-    const db = openDb(path.join(dir, "runtime.db"));
-    try {
-      expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
-      expect(db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'version'").get()?.value).toBe(String(SCHEMA_VERSION));
-      expect(db.query<{ version: number }, []>("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version))
-        .toEqual([7, 8, 9, 10, 11]);
-    } finally {
-      db.close();
-    }
-    expect(existsSync(path.join(dir, "backups"))).toBe(false);
+    const file = path.join(dir, "runtime.db");
+    const instance = () => {
+      const db = openDb(file);
+      try {
+        expect(storedSchemaVersion(db)).toBe(SCHEMA_VERSION);
+        return db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'instance_id'").get()?.value;
+      } finally {
+        db.close();
+      }
+    };
+    const first = instance();
+    expect(first).toBeTruthy();
+    expect(instance()).toBe(first);
+    expect(inspectSchema(file, { integrity: true })).toMatchObject({ state: "current", stored: SCHEMA_VERSION, integrity: ["ok"] });
     openDb(":memory:").close();
   });
 
-  it("migrates a version-7 database missing later columns, after a snapshot", () => {
-    const dir = path.join(root, "old");
-    mkdirSync(dir);
-    const file = path.join(dir, "runtime.db");
-    // Build the layout an older release left: stamped '7', some columns missing, no versioning tables.
-    const setup = openDb(file);
-    setup.run(`
-      DROP TRIGGER schema_meta_version_no_downgrade;
-      DROP TRIGGER schema_meta_version_no_delete;
-      DROP TABLE schema_migrations;
-      ALTER TABLE run_log DROP COLUMN trace_id;
-      ALTER TABLE events DROP COLUMN trace_parent;
-      ALTER TABLE deferred_calls DROP COLUMN trace_parent;
-      ALTER TABLE routines DROP COLUMN skill;
-      UPDATE schema_meta SET value = '7' WHERE key = 'version';
-      PRAGMA user_version = 0;
-    `);
-    setup.prepare("INSERT INTO events (source, source_id, payload) VALUES ('old', '1', '{}')").run();
-    setup.close();
-    // Old snapshots beyond the newest three are pruned.
-    const backups = path.join(dir, "backups");
-    mkdirSync(backups);
-    for (const day of ["01", "02", "03", "04"]) writeFileSync(path.join(backups, `pre-migrate-v6-to-v7-2020-01-${day}T00-00-00-000Z.db`), "");
-
-    const db = openDb(file);
-    try {
-      const columns = (table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((row) => row.name);
-      expect(columns("run_log")).toContain("trace_id");
-      expect(columns("events")).toContain("trace_parent");
-      expect(columns("routines")).toContain("skill");
-      expect(db.query<{ version: number; app_version: string }, []>("SELECT version, app_version FROM schema_migrations ORDER BY version").all()
-        .map((row) => row.version)).toEqual([7, 8, 9, 10, 11]);
-      expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
-      expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM events").get()?.n).toBe(1);
-
-      // An older build that upserts version '7' on start now stops instead.
-      expect(() => db.prepare(
-        "INSERT INTO schema_meta (key, value) VALUES ('version', '7') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      ).run()).toThrow(/newer than this build/);
-    } finally {
-      db.close();
+  it("refuses a database with another schema version, or none, and leaves it untouched", () => {
+    for (const version of [SCHEMA_VERSION + 1, 0]) {
+      const dir = path.join(root, `other-${version}`);
+      mkdirSync(dir);
+      const file = path.join(dir, "runtime.db");
+      const raw = new Database(file);
+      raw.run("CREATE TABLE something (id INTEGER)");
+      raw.run(`PRAGMA user_version = ${version}`);
+      raw.close();
+      const digest = () => createHash("sha256").update(readFileSync(file)).digest("hex");
+      const before = digest();
+      expect(() => openDb(file)).toThrow(SchemaMismatchError);
+      expect(() => openDb(file)).toThrow(`database schema ${version} does not match this build (${SCHEMA_VERSION})`);
+      expect(digest()).toBe(before);
+      expect(readdirSync(dir)).toEqual(["runtime.db"]);
+      expect(inspectSchema(file).state).toBe("does not match this build");
     }
-    const snapshots = listSnapshots(backups);
-    expect(snapshots).toHaveLength(3);
-    const [snapshot] = snapshots;
-    expect(snapshot?.file).toMatch(new RegExp(`^pre-migrate-v7-to-v${SCHEMA_VERSION}-`));
-    expect(statSync(snapshot?.path ?? "").mode & 0o777).toBe(0o600);
-    const old = new Database(snapshot?.path ?? "", { readonly: true });
-    try {
-      expect(old.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'version'").get()?.value).toBe("7");
-      expect(old.query<{ name: string }, []>("PRAGMA table_info(run_log)").all().map((row) => row.name)).not.toContain("trace_id");
-    } finally {
-      old.close();
-    }
-    // Opening again is a no-op: no new snapshot.
-    openDb(file).close();
-    expect(listSnapshots(backups)).toHaveLength(3);
-  });
-
-  it("refuses a newer database and leaves it untouched", () => {
-    const dir = path.join(root, "newer");
-    mkdirSync(path.join(dir, "backups"), { recursive: true });
-    writeFileSync(path.join(dir, "backups", "pre-migrate-v8-to-v9-2026-01-01T00-00-00-000Z.db"), "");
-    const file = path.join(dir, "runtime.db");
-    const raw = new Database(file);
-    raw.run("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-    raw.run(`INSERT INTO schema_meta VALUES ('version', '${SCHEMA_VERSION + 1}')`);
-    raw.close();
-    const before = createHash("sha256").update(readFileSync(file)).digest("hex");
-    let error: unknown;
-    try {
-      openDb(file).close();
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeInstanceOf(SchemaTooNewError);
-    expect(String(error)).toContain(`database schema ${SCHEMA_VERSION + 1} is newer than this build supports (${SCHEMA_VERSION})`);
-    expect(String(error)).toContain("pre-migrate-v8-to-v9");
-    expect(createHash("sha256").update(readFileSync(file)).digest("hex")).toBe(before);
-    expect(readdirSync(dir).sort()).toEqual(["backups", "runtime.db"]);
-    expect(inspectSchema(file).state).toBe("newer than this build");
-  });
-
-  it("refuses to migrate when the snapshot cannot be written, unless allowed", () => {
-    const dir = path.join(root, "nosnap");
-    mkdirSync(dir);
-    const file = path.join(dir, "runtime.db");
-    const setup = openDb(file);
-    setup.run("DROP TRIGGER schema_meta_version_no_downgrade; UPDATE schema_meta SET value = '7' WHERE key = 'version'; PRAGMA user_version = 7;");
-    setup.close();
-    // A file where the backups directory should be makes the snapshot fail.
-    writeFileSync(path.join(dir, "blocked"), "");
-    expect(() => openDb(file, { backupsDir: path.join(dir, "blocked") })).toThrow(/cannot snapshot the database/);
-    const db = openDb(file, { backupsDir: path.join(dir, "blocked"), allowWithoutSnapshot: true });
-    expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
-    db.close();
   });
 });

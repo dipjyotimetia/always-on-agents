@@ -124,7 +124,7 @@ openssl rand -base64 32 > ~/.aoa-backup-pass && chmod 600 ~/.aoa-backup-pass   #
 ./scripts/setup.sh backup --passphrase-file ~/.aoa-backup-pass
 ```
 
-This saves an encrypted, verified archive of the database, memory, your operator files and the vault key to `backups/` in the install directory. Copy it off the machine. Take one before `update` too: a newer image may migrate the database, and going back to the older image then needs the backup or the snapshot it writes. Restoring, scheduling and what is left out are in [Backup, restore and schema versions](../backup-and-restore.md).
+This saves an encrypted, verified archive of the database, memory, your operator files and the vault key to `backups/` in the install directory. Copy it off the machine. Take one before `update` too. An image that changed the database schema refuses to open the existing one. Restoring, scheduling and what is left out are in [Backup, restore and schema versions](../backup-and-restore.md).
 
 ## See what it is doing
 

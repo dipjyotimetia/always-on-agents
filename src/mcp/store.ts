@@ -4,8 +4,8 @@ import type { Db } from "../core/db.js";
 import type {
   DiscoveredServer, ElicitationField, ElicitationRequestView, PublicElicitation, PublicMcpServer,
 } from "../http/ui/types.js";
-import { nowIso, withTransaction } from "../core/db.js";
-import { isSealed, openText, sealText } from "../vault/seal.js";
+import { nowIso } from "../core/db.js";
+import { openText, sealText } from "../vault/seal.js";
 import {
   asRecord, isRecord, parseJsonObject, recordOrEmpty, stringField, tryParseJson, type JsonObject,
 } from "../util/json.js";
@@ -321,59 +321,6 @@ export function recordMcpStatus(db: Db, id: string, error: string | null, discov
   ).run(error, discovered ? JSON.stringify(discovered) : null, nowIso(), nowIso(), id);
 }
 
-export type OauthState = {
-  state: string;
-  serverId: string;
-  codeVerifier: string;
-  issuer: string;
-  redirectUri: string;
-  resource: string;
-  scopes: string;
-  tokenEndpoint: string;
-  issRequired: boolean;
-};
-
-export function saveOauthState(db: Db, state: OauthState): void {
-  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  db.prepare("DELETE FROM mcp_oauth_states WHERE expires_at <= ?").run(nowIso());
-  db.prepare(
-    `INSERT INTO mcp_oauth_states
-      (state, server_id, code_verifier, issuer, redirect_uri, resource, scopes, token_endpoint, iss_required, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    state.state, state.serverId, sealText(db, sealContext(state.serverId, "codeVerifier"), state.codeVerifier), state.issuer, state.redirectUri, state.resource,
-    state.scopes, state.tokenEndpoint, state.issRequired ? 1 : 0, expires,
-  );
-}
-
-export function takeOauthState(db: Db, state: string): OauthState | null {
-  const row = db.query<{
-    state: string;
-    server_id: string;
-    code_verifier: string;
-    issuer: string;
-    redirect_uri: string;
-    resource: string;
-    scopes: string;
-    token_endpoint: string;
-    iss_required: number;
-  }, [string, string]>(
-    `DELETE FROM mcp_oauth_states WHERE state = ? AND expires_at > ? RETURNING *`,
-  ).get(state, nowIso());
-  if (!row) return null;
-  return {
-    state: row.state,
-    serverId: row.server_id,
-    codeVerifier: openText(db, sealContext(row.server_id, "codeVerifier"), row.code_verifier),
-    issuer: row.issuer,
-    redirectUri: row.redirect_uri,
-    resource: row.resource,
-    scopes: row.scopes,
-    tokenEndpoint: row.token_endpoint,
-    issRequired: row.iss_required === 1,
-  };
-}
-
 export type { ElicitationField, ElicitationRequestView, PublicElicitation };
 
 export function createElicitation(db: Db, input: {
@@ -626,34 +573,6 @@ function sealSecrets(db: Db, id: string, secrets: McpSecrets): McpSecrets {
     clientSecret: sealText(db, sealContext(id, "clientSecret"), secrets.clientSecret),
     privateKeyPem: sealText(db, sealContext(id, "privateKeyPem"), secrets.privateKeyPem),
   };
-}
-
-/** Seal credentials a build before sealing stored as plain text. Returns how many servers changed. */
-export function sealStoredCredentials(db: Db): number {
-  return withTransaction(db, () => {
-    const changed = new Set<string>();
-    for (const row of db.query<{ server_id: string; secrets_json: string }, []>("SELECT server_id, secrets_json FROM mcp_secrets").all()) {
-      const stored = parseJsonObject(row.secrets_json);
-      const values = [stringField(stored, "token"), stringField(stored, "clientSecret"), stringField(stored, "privateKeyPem")];
-      if (!values.some((value) => value && !isSealed(value))) continue;
-      db.prepare("UPDATE mcp_secrets SET secrets_json = ? WHERE server_id = ?")
-        .run(JSON.stringify(sealSecrets(db, row.server_id, readSecrets(db, row.server_id))), row.server_id);
-      changed.add(row.server_id);
-    }
-    for (const row of db.query<{ server_id: string; access_token: string }, []>("SELECT server_id, access_token FROM mcp_tokens").all()) {
-      const token = isSealed(row.access_token) ? null : readToken(db, row.server_id);
-      if (!token) continue;
-      saveMcpToken(db, row.server_id, token);
-      changed.add(row.server_id);
-    }
-    for (const row of db.query<{ server_id: string; tokens_json: string | null; verifier: string | null }, []>(
-      "SELECT server_id, tokens_json, verifier FROM mcp_auth_state").all()) {
-      if (![row.tokens_json, row.verifier].some((value) => value && !isSealed(value))) continue;
-      writePersistedAuth(db, row.server_id, {});
-      changed.add(row.server_id);
-    }
-    return changed.size;
-  });
 }
 
 function readToken(db: Db, id: string): StoredToken | null {

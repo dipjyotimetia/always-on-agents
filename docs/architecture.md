@@ -38,13 +38,13 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 
 | Folder | What it holds |
 | --- | --- |
-| [`src/core`](../src/core) | Configuration from the environment (`config.ts`), the SQLite schema (`db.ts`), numbered migrations, the schema version guard and pre-migration snapshots (`migrations.ts`), the build version (`version.ts`), the runtime that wires every service together (`runtime.ts`), the STOP kill switch (`stop.ts`) and daily budgets (`budgets.ts`). |
+| [`src/core`](../src/core) | Configuration from the environment (`config.ts`), the SQLite schema (`db.ts`), the schema version check (`schema-version.ts`), the build version (`version.ts`), the runtime that wires every service together (`runtime.ts`), the STOP kill switch (`stop.ts`) and daily budgets (`budgets.ts`). |
 | [`src/agent`](../src/agent) | The native run loop (`loop.ts`), the Claude Agent SDK engine (`sdk-engine.ts`), tool dispatch, policy checks and subagents (`dispatch.ts`), tool definitions (`tool-registry.ts`), transcript parsing and compaction (`transcript.ts`), the heartbeat instruction and context (`heartbeat.ts`), routine preflight shared by both engines (`routine-run.ts`), traced model and tool calls shared by the native loop and subagents (`traced.ts`), custom agent files (`custom-agents.ts`), prompt-injection screening (`injection.ts`), shared types (`types.ts`) and the model providers in `brains/` (`anthropic.ts`, `openai.ts`, `gemini.ts`, `mock.ts`, `factory.ts`). |
 | [`src/inbox`](../src/inbox) | Durable inbox events: insert with deduplication, claim per session, retry with backoff, dead-letter. |
 | [`src/outbox`](../src/outbox) | Outbound messages (`store.ts`), the delivery loop and webhook sender (`dispatcher.ts`), approved third-party sends (`external.ts`) and the outreach budget for unsolicited offers (`offers.ts`). |
 | [`src/timers`](../src/timers) | One-shot follow-ups and recurring schedules (`store.ts`), named routines, including code-provisioned ones and routines that run a skill (`routines.ts`), the cron parser (`cron.ts`) and the scheduler loop (`scheduler.ts`). |
 | [`src/worker`](../src/worker) | The worker loop (`worker.ts`), the fenced worker lease (`lease.ts`) and the in-process wake signal (`wake.ts`). |
-| [`src/permissions`](../src/permissions) | Deferred calls and approvals (`defer.ts`), running an approved call exactly once (`execute-approved.ts`), and the legacy environment credential store (`proxy.ts`). |
+| [`src/permissions`](../src/permissions) | Deferred calls and approvals (`defer.ts`) and running an approved call exactly once (`execute-approved.ts`). |
 | [`src/policy`](../src/policy) | The operator tool policy: defaults, rules, the fixed command blocklist and taint escalation. |
 | [`src/secrets`](../src/secrets) | The secret catalog (`catalog.ts`), 1Password resolution (`onepassword.ts`), the broker that injects, redacts and audits values (`broker.ts`) and secret use in requests and commands (`use.ts`). |
 | [`src/vault`](../src/vault) | The local encrypted vault. Catalog entries with `vault:name` open a sealed value here; the model never receives it. |
@@ -133,7 +133,7 @@ stateDiagram-v2
     Sending --> Suppressed: Empty message
 ```
 
-If a receiver accepts a request just before STOP or a network failure, it can still complete the action. Existing `sent` rows from earlier versions may represent console output.
+If a receiver accepts a request just before STOP or a network failure, it can still complete the action.
 
 Adapters report an explicit rejection when the receiver answered and nothing reached you: a Discord 4xx or 429 before the first chunk was posted, any AgentMail HTTP error (sends carry an idempotency key), or no configured route. Those rows go back to `pending` with backoff. A Discord 5xx stays uncertain, because the message may have been posted. When the receiver was never reached (DNS, refused connection), nothing was sent, so the row is retried up to 50 times instead of 5.
 

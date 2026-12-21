@@ -152,7 +152,7 @@ export interface PathsConfig {
   skillsPendingDir: string;
   mcpConfigPath: string;
   checkpointsDir: string;
-  /** Pre-migration snapshots and default backup archives (DATA_DIR/backups, mode 0700). */
+  /** Default backup archives and the data a restore replaced (DATA_DIR/backups, mode 0700). */
   backupsDir: string;
   /** Chromium profile of the browser tools; never backed up. */
   browserProfileDir: string;

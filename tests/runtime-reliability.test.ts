@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Brain } from "../src/agent/types.js";
 import { insertEvent } from "../src/inbox/store.js";
 import type { Delivery } from "../src/outbox/dispatcher.js";
-import { createCredentialStore } from "../src/permissions/proxy.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { fireDueTimers } from "../src/timers/store.js";
 import { listRoutineHistory, saveRoutine, setRoutinePaused, testRoutine } from "../src/timers/routines.js";
@@ -109,14 +108,6 @@ describe("runtime reliability", () => {
     ).get();
     expect(event?.status).toBe("pending");
     expect(event?.next_attempt_at).toBeTruthy();
-  });
-
-  it("scopes credentials to a configured endpoint and method", () => {
-    const store = createCredentialStore({ api: "synthetic-test-token" }, {
-      api: { url: "https://service.example.test/v1/write", methods: ["POST"] },
-    });
-    expect(store.allows("api", new URL("https://service.example.test/v1/write"), "POST")).toBe(true);
-    expect(store.allows("api", new URL("https://service.example.test/v1/write"), "GET")).toBe(false);
   });
 
   it("preserves editable routines, pause state and per-routine history", async () => {

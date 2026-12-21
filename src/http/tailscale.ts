@@ -31,8 +31,7 @@ export type TailnetServe = {
 export interface TailscaleClient {
   whois(address: string): Promise<TailnetIdentity | undefined>;
   self(): Promise<TailnetSelf | undefined>;
-  /** The serve configuration; optional so that older fakes still fit. */
-  serve?(): Promise<TailnetServe | undefined>;
+  serve(): Promise<TailnetServe | undefined>;
 }
 
 /** True for addresses tailscale hands out: 100.64.0.0/10 and fd7a:115c:a1e0::/48. */

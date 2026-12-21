@@ -9,7 +9,6 @@ import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { resolveDeferredCall } from "../src/permissions/defer.js";
-import { createCredentialStore } from "../src/permissions/proxy.js";
 import {
   clearMcpCache,
   executeMcpTool,
@@ -155,7 +154,6 @@ describe("MCP servers", () => {
     resolveDeferredCall(runtime.db, { id: deferred!.deferredId!, decision: "approved" });
     const executed = await executeApprovedCall({
       db: runtime.db,
-      credentials: createCredentialStore(),
       inboxId: "default",
       sessionKey: "session",
       deferredId: deferred!.deferredId!,

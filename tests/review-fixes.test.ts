@@ -59,7 +59,7 @@ function call(name: string, args: Record<string, unknown>): ToolCall {
 function ctx(sessionKey: string, extra: Partial<ToolContext> = {}): ToolContext {
   return {
     db: runtime.db, config: runtime.config, inboxId: "default", sessionKey,
-    credentials: runtime.credentials, taint: { value: false }, ...extra,
+    taint: { value: false }, ...extra,
   };
 }
 
@@ -230,7 +230,7 @@ describe("Claude Agent SDK engine approvals", () => {
       })();
     };
     await runSdkAgent({
-      db: runtime.db, config: runtime.config, brain: runtime.brain, credentials: runtime.credentials,
+      db: runtime.db, config: runtime.config, brain: runtime.brain,
       inboxId: "default", sessionKey: "mail", events, queryImpl,
     });
     expect(getDeferredCall(runtime.db, deferred.id)?.status).toBe("executed");
@@ -253,7 +253,7 @@ describe("Claude Agent SDK engine approvals", () => {
       }),
     });
     await expect(runSdkAgent({
-      db: runtime.db, config: runtime.config, brain: runtime.brain, credentials: runtime.credentials,
+      db: runtime.db, config: runtime.config, brain: runtime.brain,
       inboxId: "default", sessionKey: "hooked", events, queryImpl, signal: stop.signal,
     })).rejects.toThrow();
     expect(isSessionTainted(runtime.db, "default", "hooked")).toBe(true);

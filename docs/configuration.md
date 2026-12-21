@@ -192,9 +192,6 @@ See [Email setup](setup/email.md).
 | `OP_SERVICE_ACCOUNT_TOKEN` | unset | 1Password service account token. Read once at startup and removed from the environment. |
 | `OP_SERVICE_ACCOUNT_TOKEN_FILE` | unset | File holding the token, for Docker and Compose secrets. |
 | `SECRETS_CACHE_SECONDS` | `300` | How long a fetched secret value stays in memory. |
-| `AOA_SECRET_<NAME>` | unset | Older style credential. Becomes a catalog entry when `AOA_ENDPOINT_<NAME>` is set too. |
-| `AOA_ENDPOINT_<NAME>` | unset | The exact HTTPS endpoint that credential is bound to. |
-| `AOA_METHODS_<NAME>` | `GET` | Comma-separated HTTP methods allowed for that credential. |
 
 Under systemd, the token is best passed as a credential named `op_service_account_token` (`LoadCredential=`), which the runtime reads from `$CREDENTIALS_DIRECTORY` before the two variables above. See [1Password setup](setup/1password.md).
 
@@ -240,8 +237,7 @@ Read by `always-on backup`, `backup verify`, `restore` and on start. See [Backup
 | --- | --- | --- |
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |
 | `BACKUP_PASSPHRASE` | unset | The passphrase itself, when no file is given. At least 12 characters. Pass it to `docker compose exec -e BACKUP_PASSPHRASE` by name; do not put it in `.env`, which the agent receives. |
-| `SCHEMA_MIGRATE_WITHOUT_SNAPSHOT` | `false` | Migrate the database even when the pre-migration snapshot in `DATA_DIR/backups` cannot be written. Without it the runtime refuses to start in that case. |
-| `AOA_VERSION` | set by the image | Build version recorded in `schema_migrations` and backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
+| `AOA_VERSION` | set by the image | Build version recorded in backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
 | `AOA_COMMIT` | set by the image | Source revision reported by `always-on version` and `doctor`. |
 | `AOA_ENV_FILE` | `~/.config/always-on/agent.env` (`$XDG_CONFIG_HOME/always-on/agent.env`) | Settings file written by `always-on init`. Every command reads it on start and fills in variables that are not already set, so the environment always wins. `none` turns it off. |
 
@@ -275,11 +271,9 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `browser-profile/` | Chromium profile, so sites you sign in to stay signed in. |
 | `vault.key` | The local vault key (mode `0600`), unless `VAULT_KEY` is set. |
 | `sdk-home/` | Home directory of Claude Agent SDK runs. |
-| `backups/` | Mode `0700`. Pre-migration snapshots (`pre-migrate-v<old>-to-v<new>-<time>.db`, newest 3 kept), default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
+| `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
 
 Like the rest of `DATA_DIR`, `backups/` is out of reach of the agent's file tools and hidden from sandboxed commands. Back up with `always-on backup`, not by copying `runtime.db` while the service runs: a copy without its `-wal` file can be missing recent writes. See [Backup and restore](backup-and-restore.md).
-
-When upgrading from the earlier Node runtime, stop the old process and point Bun at the existing data directory. The existing SQLite database opens in place.
 
 ## Model prices
 

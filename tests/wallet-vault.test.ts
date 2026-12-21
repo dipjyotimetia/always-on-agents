@@ -183,7 +183,7 @@ describe("spend wallet", () => {
       accountId: account, amount: parseUsd("3"), idempotencyKey: "seed", reason: "seed", actor: "operator",
     });
     const result = executeTool({
-      db: runtime.db, config: runtime.config, inboxId: "default", sessionKey: "s", credentials: runtime.credentials,
+      db: runtime.db, config: runtime.config, inboxId: "default", sessionKey: "s",
     }, { id: "bal", name: "wallet_balance", arguments: {} });
     expect(result.ok).toBe(true);
     expect(result.content).toContain('"availableUsd":3');

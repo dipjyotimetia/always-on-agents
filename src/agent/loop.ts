@@ -7,7 +7,6 @@ import { abortable } from "../util/abort.js";
 import { isSessionTainted, markSessionTainted, nowIso } from "../core/db.js";
 import type { InboxEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
-import type { CredentialStore } from "../permissions/proxy.js";
 import { getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { wrapUntrusted } from "./injection.js";
@@ -79,7 +78,6 @@ export interface RunAgentOptions {
   db: Db;
   config: Config;
   brain: Brain;
-  credentials: CredentialStore;
   inboxId: string;
   sessionKey: string;
   events: InboxEvent[];
@@ -180,7 +178,7 @@ export function finishWithoutModel(
 }
 
 async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undefined): Promise<PreparedRun> {
-  const { db, config, brain, credentials, inboxId, sessionKey, events } = opts;
+  const { db, config, brain, inboxId, sessionKey, events } = opts;
   const deadline = AbortSignal.timeout(config.maxWallMsPerRun);
   const signal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
   const guard = <T>(work: () => T): T => {
@@ -217,7 +215,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     approval = { deferredId, decision };
     if (decision === "approved") {
       const execution = await executeApprovedCall({
-        db, credentials, deferredId, inboxId, sessionKey, signal, guard, config,
+        db, deferredId, inboxId, sessionKey, signal, guard, config,
         ...(services.mcp ? { mcp: services.mcp } : {}),
         ...(services.browser ? { browser: services.browser } : {}),
         ...(services.secrets ? { secrets: services.secrets } : {}),
@@ -323,7 +321,6 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     config,
     inboxId,
     sessionKey,
-    credentials,
     policy: services.policy ?? DEFAULT_POLICY,
     mcp: services.mcp,
     browser: services.browser,

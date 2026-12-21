@@ -63,28 +63,6 @@ export function loadSecretCatalog(file: string): SecretCatalog {
   return catalog;
 }
 
-/** Credentials configured the older way: AOA_SECRET_<NAME> with AOA_ENDPOINT_<NAME>. */
-export function legacyEnvSpecs(env: NodeJS.ProcessEnv = process.env): SecretSpec[] {
-  const specs: SecretSpec[] = [];
-  for (const key of Object.keys(env)) {
-    if (!key.startsWith("AOA_SECRET_") || !env[key]) continue;
-    const upper = key.slice("AOA_SECRET_".length);
-    const endpoint = env[`AOA_ENDPOINT_${upper}`];
-    const name = upper.toLowerCase();
-    if (!endpoint || !NAME.test(name)) continue;
-    try {
-      specs.push(parseSpec(name, {
-        ref: `env:${key}`,
-        description: `Credential for ${new URL(endpoint).host}`,
-        http: { urls: [endpoint], methods: (env[`AOA_METHODS_${upper}`] ?? "GET").split(",") },
-      }));
-    } catch {
-      // An invalid legacy endpoint stays unusable, as before.
-    }
-  }
-  return specs;
-}
-
 function parseSpec(name: string, value: unknown): SecretSpec {
   const fail = (why: string): never => {
     throw new Error(`secret ${name}: ${why}`);

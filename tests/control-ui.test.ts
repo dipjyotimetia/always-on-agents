@@ -45,6 +45,7 @@ const PEERS: Record<string, TailnetIdentity> = {
   "100.100.1.1": { login: "me@example.com", displayName: "Me", node: "atlas.tail1234.ts.net", nodeId: "self-node", tagged: false },
 };
 const fakeTailscale: TailscaleClient = {
+  serve: async () => undefined,
   async whois(address) {
     return PEERS[address.replace(/:\d+$/, "")];
   },
@@ -578,6 +579,7 @@ describe("Tailscale access", () => {
     expect(await authenticateOperator(cfg, req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
     // This machine is refused by address even when tailscaled's ids would not match.
     const oddIds: TailscaleClient = {
+      ...fakeTailscale,
       whois: async () => ({ login: "me@example.com", displayName: "Me", node: "atlas", nodeId: "other-id", tagged: false }),
       self: async () => SELF,
     };
@@ -585,7 +587,7 @@ describe("Tailscale access", () => {
     expect(await authenticateOperator(cfg, req("fd7a:115c:a1e0::1"), oddIds)).toBeUndefined();
     expect(await authenticateOperator(cfg, req("192.168.1.9", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
     expect(await authenticateOperator({ ...cfg, tailscaleUsers: [] }, req("100.101.2.3"), fakeTailscale)).toBeUndefined();
-    const broken: TailscaleClient = { whois: () => Promise.reject(new Error("down")), self: async () => SELF };
+    const broken: TailscaleClient = { ...fakeTailscale, whois: () => Promise.reject(new Error("down")), self: async () => SELF };
     expect(await authenticateOperator(cfg, req("100.101.2.3"), broken)).toBeUndefined();
   });
 
@@ -595,7 +597,7 @@ describe("Tailscale access", () => {
     expect(cfg.host).toBe("100.100.1.1");
     expect(cfg.tailscaleHostname).toBe("atlas.tail1234.ts.net");
     expect(cfg.allowedHosts).toContain("100.100.1.1:8787");
-    const offline: TailscaleClient = { whois: async () => undefined, self: () => Promise.reject(new Error("ENOENT")) };
+    const offline: TailscaleClient = { ...fakeTailscale, whois: async () => undefined, self: () => Promise.reject(new Error("ENOENT")) };
     const cfg2 = loadConfig({ ...config(), host: "tailscale", webhookSecret: "hook-secret" });
     await expect(resolveTailnet(cfg2, offline)).rejects.toThrow(/tailscaled/);
   });

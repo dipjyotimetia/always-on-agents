@@ -25,7 +25,6 @@ import {
   heartbeatLease,
   releaseLease,
 } from "./lease.js";
-import type { CredentialStore } from "../permissions/proxy.js";
 import type { WakeBus } from "./wake.js";
 import { errorMessage } from "../util/errors.js";
 import { failureKind, type FailureKind } from "../util/failures.js";
@@ -49,7 +48,6 @@ export type WorkerOptions = {
   db: Db;
   config: Config;
   brain: Brain;
-  credentials: CredentialStore;
   inboxId?: string;
   once?: boolean;
   signal?: AbortSignal;
@@ -253,7 +251,7 @@ async function processOnce(
             }
             guard(() => incrementRunsToday(db, inboxId));
             await (opts.runner ?? runAgent)({
-              db, config, brain: opts.brain, credentials: opts.credentials,
+              db, config, brain: opts.brain,
               inboxId, sessionKey, events: batch, signal: runSignal, guard,
               ...(services ? { services } : {}),
               ...(liveRun ? { liveRun } : {}),

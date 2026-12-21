@@ -6,7 +6,7 @@ import { loadEnvFile } from "./env-file.js";
 /**
  * The always-on command tree (commander). Each action loads its implementation
  * lazily, so `auth` and `login` never construct the runtime and `backup`,
- * `restore` and `db` never open (or migrate) the database first.
+ * `restore` and `db` never open the database for writing first.
  */
 
 const runtime = () => import("./runtime.js");
@@ -348,7 +348,7 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   program.command("db")
     .description("database schema")
     .command("status")
-    .description("schema version, migrations, snapshots, integrity_check")
+    .description("schema version and integrity_check")
     .action(async () => (await data()).dbStatusCommand());
 
   const telemetry = program.command("telemetry").description("OpenTelemetry and Langfuse");

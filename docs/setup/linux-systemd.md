@@ -77,4 +77,4 @@ sudo git pull && sudo bun install --frozen-lockfile && sudo bun run build
 sudo systemctl restart always-on-agents
 ```
 
-The SQLite database in `DATA_DIR` opens in place. When upgrading from the earlier Node runtime, stop the old process and point the service at the existing data directory.
+The SQLite database in `DATA_DIR` opens in place unless the new build changed the schema; then it refuses to start. See [Backup, restore and schema versions](../backup-and-restore.md#schema-versions).

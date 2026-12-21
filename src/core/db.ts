@@ -1,18 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
-import { migrateDatabase, type MigrateOptions } from "./migrations.js";
+import { needsSchema, SCHEMA_VERSION } from "./schema-version.js";
 
+/** The whole schema, created once in an empty database. Raise SCHEMA_VERSION when it changes. */
 const SCHEMA = `
-PRAGMA busy_timeout = 5000;
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
-CREATE TABLE IF NOT EXISTS schema_meta (
+CREATE TABLE schema_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS events (
+CREATE TABLE events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   inbox_id TEXT NOT NULL DEFAULT 'default',
   source TEXT NOT NULL,
@@ -25,20 +22,23 @@ CREATE TABLE IF NOT EXISTS events (
   max_attempts INTEGER NOT NULL DEFAULT 3,
   next_attempt_at TEXT,
   last_error TEXT,
+  trace_parent TEXT,
+  outage_attempts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   UNIQUE (inbox_id, source, source_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_events_pending
+CREATE INDEX idx_events_pending
   ON events (inbox_id, status, COALESCE(next_attempt_at, created_at));
 
-CREATE TABLE IF NOT EXISTS timers (
+CREATE TABLE timers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   inbox_id TEXT NOT NULL DEFAULT 'default',
   kind TEXT NOT NULL CHECK (kind IN ('followup','schedule')),
   due_at TEXT NOT NULL,
   every_s INTEGER,
+  cron TEXT,
   session_key TEXT,
   payload TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active'
@@ -47,16 +47,18 @@ CREATE TABLE IF NOT EXISTS timers (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_timers_due
+CREATE INDEX idx_timers_due
   ON timers (status, due_at);
 
-CREATE TABLE IF NOT EXISTS routines (
+CREATE TABLE routines (
   name TEXT PRIMARY KEY,
   instruction TEXT NOT NULL,
+  agent TEXT,
+  skill TEXT,
   timer_id INTEGER NOT NULL UNIQUE REFERENCES timers(id)
 );
 
-CREATE TABLE IF NOT EXISTS outbox (
+CREATE TABLE outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   inbox_id TEXT NOT NULL DEFAULT 'default',
   channel TEXT NOT NULL DEFAULT 'log',
@@ -72,10 +74,10 @@ CREATE TABLE IF NOT EXISTS outbox (
   UNIQUE (inbox_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_outbox_pending
+CREATE INDEX idx_outbox_pending
   ON outbox (status, created_at);
 
-CREATE TABLE IF NOT EXISTS leases (
+CREATE TABLE leases (
   inbox_id TEXT PRIMARY KEY,
   owner TEXT NOT NULL,
   fence INTEGER NOT NULL DEFAULT 1,
@@ -83,36 +85,41 @@ CREATE TABLE IF NOT EXISTS leases (
   expires_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS deferred_calls (
+CREATE TABLE deferred_calls (
   id TEXT PRIMARY KEY,
   inbox_id TEXT NOT NULL DEFAULT 'default',
   session_key TEXT NOT NULL,
   tool_name TEXT NOT NULL,
   arguments_json TEXT NOT NULL,
+  trace_parent TEXT,
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending','approved','denied','expired','executed','failed')),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   expires_at TEXT NOT NULL,
   resolved_at TEXT,
+  resolved_by TEXT,
   executed_at TEXT,
   result_json TEXT
 );
 
-CREATE TABLE IF NOT EXISTS deferred_execution_attempts (
+CREATE TABLE deferred_execution_attempts (
   deferred_id TEXT PRIMARY KEY REFERENCES deferred_calls(id)
 );
 
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE sessions (
   session_key TEXT PRIMARY KEY,
   inbox_id TEXT NOT NULL DEFAULT 'default',
   transcript_json TEXT NOT NULL DEFAULT '[]',
   compact_summary TEXT,
+  sdk_session_id TEXT,
+  sdk_cost_total REAL NOT NULL DEFAULT 0,
+  tainted INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'open'
     CHECK (status IN ('open','closed')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
-CREATE TABLE IF NOT EXISTS run_log (
+CREATE TABLE run_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   inbox_id TEXT NOT NULL,
   session_key TEXT,
@@ -121,15 +128,18 @@ CREATE TABLE IF NOT EXISTS run_log (
   silence_reason TEXT,
   tokens_in INTEGER,
   tokens_out INTEGER,
+  cost_usd REAL,
+  agent TEXT,
+  trace_id TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
 -- The control UI looks runs, events and approvals up by session.
-CREATE INDEX IF NOT EXISTS idx_run_log_session ON run_log(session_key, id);
-CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_key, id);
-CREATE INDEX IF NOT EXISTS idx_deferred_session ON deferred_calls(session_key, status);
+CREATE INDEX idx_run_log_session ON run_log(session_key, id);
+CREATE INDEX idx_events_session ON events(session_key, id);
+CREATE INDEX idx_deferred_session ON deferred_calls(session_key, status);
 
-CREATE TABLE IF NOT EXISTS daily_budget (
+CREATE TABLE daily_budget (
   day TEXT NOT NULL,
   inbox_id TEXT NOT NULL,
   runs INTEGER NOT NULL DEFAULT 0,
@@ -137,7 +147,7 @@ CREATE TABLE IF NOT EXISTS daily_budget (
   PRIMARY KEY (day, inbox_id)
 );
 
-CREATE TABLE IF NOT EXISTS tool_idempotency (
+CREATE TABLE tool_idempotency (
   key TEXT PRIMARY KEY,
   tool_name TEXT NOT NULL,
   result_json TEXT NOT NULL,
@@ -145,7 +155,7 @@ CREATE TABLE IF NOT EXISTS tool_idempotency (
 );
 
 -- Every request to use a secret and what came of it. Values are never stored.
-CREATE TABLE IF NOT EXISTS secret_access (
+CREATE TABLE secret_access (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   secret TEXT NOT NULL,
@@ -158,13 +168,21 @@ CREATE TABLE IF NOT EXISTS secret_access (
   detail TEXT
 );
 
-CREATE TABLE IF NOT EXISTS rate_limits (
+-- Signed-in browsers and CLIs; only a digest of each token is stored.
+CREATE TABLE operator_sessions (
+  digest TEXT PRIMARY KEY,
+  credential TEXT NOT NULL,
+  client TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE rate_limits (
   bucket TEXT PRIMARY KEY,
   window_start INTEGER NOT NULL,
   count INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS mcp_servers (
+CREATE TABLE mcp_servers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
   url TEXT NOT NULL,
@@ -186,12 +204,12 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
-CREATE TABLE IF NOT EXISTS mcp_secrets (
+CREATE TABLE mcp_secrets (
   server_id TEXT PRIMARY KEY REFERENCES mcp_servers(id) ON DELETE CASCADE,
   secrets_json TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS mcp_tokens (
+CREATE TABLE mcp_tokens (
   server_id TEXT PRIMARY KEY REFERENCES mcp_servers(id) ON DELETE CASCADE,
   access_token TEXT NOT NULL,
   refresh_token TEXT,
@@ -200,7 +218,7 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
   issuer TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS mcp_auth_state (
+CREATE TABLE mcp_auth_state (
   server_id TEXT PRIMARY KEY REFERENCES mcp_servers(id) ON DELETE CASCADE,
   tokens_json TEXT,
   discovery_json TEXT,
@@ -209,21 +227,7 @@ CREATE TABLE IF NOT EXISTS mcp_auth_state (
   redirect_uri TEXT
 );
 
-CREATE TABLE IF NOT EXISTS mcp_oauth_states (
-  state TEXT PRIMARY KEY,
-  server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
-  code_verifier TEXT NOT NULL,
-  issuer TEXT NOT NULL,
-  redirect_uri TEXT NOT NULL,
-  resource TEXT NOT NULL,
-  scopes TEXT NOT NULL DEFAULT '',
-  token_endpoint TEXT NOT NULL,
-  iss_required INTEGER NOT NULL DEFAULT 0 CHECK (iss_required IN (0, 1)),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  expires_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS mcp_elicitations (
+CREATE TABLE mcp_elicitations (
   id TEXT PRIMARY KEY,
   server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
   inbox_id TEXT NOT NULL,
@@ -241,11 +245,11 @@ CREATE TABLE IF NOT EXISTS mcp_elicitations (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_mcp_elicitations_pending
+CREATE INDEX idx_mcp_elicitations_pending
   ON mcp_elicitations (status, created_at);
 
 -- Append-only spend ledger. Amounts are integer micro-USD (1e-6 USD).
-CREATE TABLE IF NOT EXISTS wallet_entries (
+CREATE TABLE wallet_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   account_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('fund','debit','hold','release','commit','transfer_in','transfer_out')),
@@ -259,12 +263,12 @@ CREATE TABLE IF NOT EXISTS wallet_entries (
   UNIQUE (account_id, idempotency_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_wallet_account ON wallet_entries (account_id, id);
-CREATE INDEX IF NOT EXISTS idx_wallet_hold ON wallet_entries (hold_id);
-CREATE INDEX IF NOT EXISTS idx_wallet_hold_expiry ON wallet_entries (kind, expires_at);
+CREATE INDEX idx_wallet_account ON wallet_entries (account_id, id);
+CREATE INDEX idx_wallet_hold ON wallet_entries (hold_id);
+CREATE INDEX idx_wallet_hold_expiry ON wallet_entries (kind, expires_at);
 
 -- Sealed secret values. The catalog (secrets.json) decides where a vault: name may be used.
-CREATE TABLE IF NOT EXISTS vault_entries (
+CREATE TABLE vault_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   inbox_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -281,10 +285,10 @@ CREATE TABLE IF NOT EXISTS vault_entries (
   UNIQUE (inbox_id, name, version)
 );
 
-CREATE INDEX IF NOT EXISTS idx_vault_name ON vault_entries (inbox_id, name, version);
+CREATE INDEX idx_vault_name ON vault_entries (inbox_id, name, version);
 
 -- Unsolicited suggestions sent through offer_help. The outreach budget is computed from these rows.
-CREATE TABLE IF NOT EXISTS offers (
+CREATE TABLE offers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   inbox_id TEXT NOT NULL DEFAULT 'default',
   topic TEXT NOT NULL,
@@ -295,19 +299,45 @@ CREATE TABLE IF NOT EXISTS offers (
   resolved_at TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_offers_created ON offers (inbox_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_offers_topic ON offers (inbox_id, topic, status);
+CREATE INDEX idx_offers_created ON offers (inbox_id, created_at);
+CREATE INDEX idx_offers_topic ON offers (inbox_id, topic, status);
 
--- One counter per control UI topic, bumped by triggers (migration 10) on every
--- write from any process, so the server can tell the UI what changed.
-CREATE TABLE IF NOT EXISTS change_versions (
+-- One counter per control UI topic, bumped by the CHANGE_TRIGGERS triggers on
+-- every write from any process, so the server can tell the UI what changed.
+CREATE TABLE change_versions (
   topic TEXT PRIMARY KEY,
   version INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE VIRTUAL TABLE transcript_fts USING fts5(
+  session_key UNINDEXED, role UNINDEXED, content, at UNINDEXED,
+  tokenize = 'porter unicode61'
+);
 `;
 
-// Columns added after the first release, and every later schema change, are
-// numbered migrations in ./migrations.ts. Bump SCHEMA_VERSION there.
+/**
+ * Tables whose writes bump a change topic (see src/ops/changes.ts). Constants,
+ * not input: they are interpolated into the trigger DDL below.
+ */
+const CHANGE_TRIGGERS: readonly (readonly [table: string, topic: string])[] = [
+  ["events", "events"], ["outbox", "outbox"], ["deferred_calls", "approvals"], ["sessions", "sessions"],
+  ["run_log", "runs"], ["timers", "schedules"], ["routines", "schedules"], ["wallet_entries", "wallet"],
+  ["offers", "outreach"], ["mcp_servers", "mcp"], ["mcp_elicitations", "mcp"], ["secret_access", "secrets"],
+  ["vault_entries", "secrets"],
+];
+
+function createSchema(db: Db): void {
+  db.run(SCHEMA);
+  for (const [table, topic] of CHANGE_TRIGGERS) {
+    db.run("INSERT OR IGNORE INTO change_versions (topic, version) VALUES (?, 0)", [topic]);
+    for (const op of ["INSERT", "UPDATE", "DELETE"]) {
+      db.run(`CREATE TRIGGER changes_${table}_${op.toLowerCase()} AFTER ${op} ON ${table}
+        BEGIN UPDATE change_versions SET version = version + 1 WHERE topic = '${topic}'; END`);
+    }
+  }
+  db.prepare("INSERT INTO schema_meta (key, value) VALUES ('instance_id', ?)").run(randomUUID());
+  db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+}
 
 /** True once a session has read untrusted content; it stays set for the life of the session. */
 export function isSessionTainted(db: Db, inboxId: string, sessionKey: string): boolean {
@@ -324,28 +354,23 @@ export function markSessionTainted(db: Db, inboxId: string, sessionKey: string):
   ).run(sessionKey, inboxId, new Date().toISOString());
 }
 
-const SEARCH_SCHEMA = `
-CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(
-  session_key UNINDEXED, role UNINDEXED, content, at UNINDEXED,
-  tokenize = 'porter unicode61'
-);
-`;
-
 export type Db = Database;
 
 /**
- * Open the database and bring it to SCHEMA_VERSION. Throws SchemaTooNewError,
- * without changing the file, when it was written by a newer build. Before
- * migrating an existing database it writes a snapshot to DATA_DIR/backups.
+ * Open the database, creating the schema when it is empty. Throws
+ * SchemaMismatchError, without changing the file, when another schema version wrote it.
  */
-export function openDb(dbPath: string, opts: MigrateOptions = {}): Db {
+export function openDb(dbPath: string): Db {
   const db = new Database(dbPath, { strict: true });
   try {
     db.run("PRAGMA busy_timeout = 5000");
-    migrateDatabase(db, dbPath, SCHEMA, opts);
-    db.run(SEARCH_SCHEMA);
-    db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('instance_id', ?)")
-      .run(randomUUID());
+    needsSchema(db);
+    db.run("PRAGMA journal_mode = WAL");
+    db.run("PRAGMA foreign_keys = ON");
+    // Checked again under the lock: another process may be creating it too.
+    db.transaction(() => {
+      if (needsSchema(db)) createSchema(db);
+    }).immediate();
     return db;
   } catch (error) {
     db.close();

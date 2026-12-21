@@ -3,13 +3,6 @@ import { issueText, routeUrl, type CallArgs, type ResponseOf, type Route } from 
 import type { ErrorCode } from "../../../src/http/ui/types.js";
 import { isRecord, str } from "./guards.js";
 
-// Remove credentials left by dashboard versions before cookie sessions.
-try {
-  sessionStorage.removeItem("aoa_secret");
-} catch {
-  // Browsers can disable storage.
-}
-
 let unauthorized: () => void = () => {};
 
 export function onUnauthorized(handler: () => void): void {

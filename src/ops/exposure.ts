@@ -181,7 +181,7 @@ export async function gatherExposure(
   if (!tailscale) return assessExposure(config, base);
   try {
     const self = await tailscale.self();
-    const serve = await tailscale.serve?.().catch(() => undefined);
+    const serve = await tailscale.serve().catch(() => undefined);
     return assessExposure(config, { ...base, tailscale: { reachable: Boolean(self), self, serve } });
   } catch {
     return assessExposure(config, { ...base, tailscale: { reachable: false } });

@@ -58,10 +58,6 @@ Each entry's name is lowercase letters, digits and `_`, starting with a letter. 
 - `approval`: `ask` (default) or `allow`.
 - `trustOutput`: treat the output of this secret's uses as trusted (default false).
 
-### Older style credentials
-
-The older `AOA_SECRET_<NAME>`, `AOA_ENDPOINT_<NAME>` and `AOA_METHODS_<NAME>` environment variables still work. Each pair becomes a catalog entry named `<name>` (lowercased) that asks for approval, is bound to that exact endpoint and methods (default `GET`), and returns only the response status. An entry with the same name in `secrets.json` takes precedence.
-
 ## How it is kept safe
 
 - **The model sees names, never values or references.** `list_secrets` shows names, descriptions and allowed targets. The token, `secrets.json` and the cache live outside anything a tool can read.

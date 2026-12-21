@@ -230,7 +230,7 @@ describe("system tools in a run", () => {
   });
 
   it("scrubs secrets from the command environment", async () => {
-    const leakKey = "AOA_SECRET_TESTLEAK";
+    const leakKey = "SERVICE_TOKEN_TESTLEAK";
     process.env[leakKey] = "should-not-leak";
     try {
       const { runCommand } = await import("../src/tools/sandbox.js");
@@ -542,12 +542,12 @@ describe("Claude Agent SDK engine", () => {
     insertEvent(runtime.db, { source: "cli", sourceId: "sdk-1", sessionKey: "sdk", payload: { text: "check" } });
     const events = runtime.db.query<never, []>("SELECT * FROM events").all();
     const first = await runSdkAgent({
-      db: runtime.db, config: runtime.config, brain: runtime.brain, credentials: runtime.credentials,
+      db: runtime.db, config: runtime.config, brain: runtime.brain,
       inboxId: "default", sessionKey: "sdk", events, queryImpl,
     });
     expect(first.outcome.type).toBe("silence");
     await runSdkAgent({
-      db: runtime.db, config: runtime.config, brain: runtime.brain, credentials: runtime.credentials,
+      db: runtime.db, config: runtime.config, brain: runtime.brain,
       inboxId: "default", sessionKey: "sdk", events, queryImpl,
     });
     expect(seen[0]?.resume).toBeUndefined();

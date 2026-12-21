@@ -166,10 +166,8 @@ export const controlRoutes = {
 
   stop: route({
     method: "POST", path: "/api/control/stop",
-    // Anything but false or "false" stops, as before; older clients send no body.
-    body: z.object({
-      stop: z.pipe(z.optional(z.union([z.boolean(), z.string()])), z.transform((raw) => raw !== false && raw !== "false")),
-    }),
+    // Without a body this stops: the kill switch should not depend on getting one right.
+    body: z.object({ stop: z._default(z.boolean(), true) }),
     returns: returns<StopResponse>(),
   }),
   sendMessage: route({
