@@ -1,5 +1,7 @@
 import type { Db } from "../core/db.js";
 import { nowIso, withTransaction } from "../core/db.js";
+import { enqueueOutbox } from "../outbox/store.js";
+import type { FailureKind } from "../util/failures.js";
 import { asRecord, stringField, tryParseJson } from "../util/json.js";
 import { countIncident, currentTraceParent } from "../ops/telemetry.js";
 
@@ -15,6 +17,8 @@ export type InboxEvent = {
   status: EventStatus;
   attempts: number;
   max_attempts: number;
+  /** Attempts lost to an outage; they do not count toward max_attempts. */
+  outage_attempts: number;
   next_attempt_at: string | null;
   last_error: string | null;
   created_at: string;
@@ -95,7 +99,7 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
                updated_at = ?
            WHERE id = ?`,
         ).run(now, event.id);
-        reportDeadTask(db, event, "exceeded max attempts");
+        reportDead(db, event, "the runtime stopped during every attempt");
         countIncident("aoa.events.dead_lettered", { source: event.source });
       } else {
         // Crash reclaim is immediate; soft-fail backoff is applied in markEventsFailed.
@@ -163,32 +167,42 @@ export function markEventsDone(db: Db, ids: number[]): void {
   ).run(nowIso(), ...ids);
 }
 
-/** Soft-fail with backoff; dead-letter after max attempts. */
-export function markEventsFailed(db: Db, ids: number[], error: string): void {
+/** Retries during an outage: 15 s doubling to 15 minutes, for about six hours. */
+const OUTAGE_ATTEMPTS = 30;
+const outageBackoffSec = (attempt: number) => Math.min(900, 15 * 2 ** (attempt - 1));
+/** Outage retries before the operator hears about it, about a minute in. */
+const OUTAGE_NOTICE_AT = 3;
+
+/**
+ * Put failed events back with backoff, or dead-letter them. An outage has its
+ * own long schedule and does not use up the event's attempts; a terminal
+ * failure is not retried. Whoever waits for the event hears when it is dead.
+ */
+export function markEventsFailed(db: Db, ids: number[], error: string, kind: FailureKind = "error"): void {
   if (ids.length === 0) return;
   const now = nowIso();
+  const retry = (row: InboxEvent, seconds: number, attempts: number, outages: number) => db.prepare(
+    `UPDATE events
+     SET status = 'pending', last_error = ?, next_attempt_at = ?, attempts = ?, outage_attempts = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(error, new Date(Date.now() + seconds * 1000).toISOString(), attempts, outages, now, row.id);
   for (const id of ids) {
     const row = db.prepare<InboxEvent, [number]>(`SELECT * FROM events WHERE id = ?`).get(id);
     if (!row) continue;
-    if (row.attempts >= row.max_attempts) {
+    const outages = row.outage_attempts + 1;
+    if (kind === "outage" && outages < OUTAGE_ATTEMPTS) {
+      retry(row, outageBackoffSec(outages), Math.max(0, row.attempts - 1), outages);
+      if (outages === OUTAGE_NOTICE_AT) reportOutage(db, row, error);
+    } else if (kind === "error" && row.attempts < row.max_attempts) {
+      retry(row, Math.min(300, 2 ** row.attempts), row.attempts, row.outage_attempts);
+    } else {
       db.prepare(
         `UPDATE events
          SET status = 'dead', last_error = ?, updated_at = ?, next_attempt_at = NULL
          WHERE id = ?`,
       ).run(error, now, id);
-      reportDeadTask(db, row, error);
+      reportDead(db, row, error);
       countIncident("aoa.events.dead_lettered", { source: row.source });
-    } else {
-      const backoffSec = Math.min(300, 2 ** row.attempts);
-      const next = new Date(Date.now() + backoffSec * 1000).toISOString();
-      db.prepare(
-        `UPDATE events
-         SET status = 'pending',
-             last_error = ?,
-             next_attempt_at = ?,
-             updated_at = ?
-         WHERE id = ?`,
-      ).run(error, next, now, id);
     }
   }
 }
@@ -196,7 +210,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string): void {
 export function reopenDead(db: Db, id: number): boolean {
   return db.prepare(
     `UPDATE events
-     SET status = 'pending', attempts = 0, next_attempt_at = NULL,
+     SET status = 'pending', attempts = 0, outage_attempts = 0, next_attempt_at = NULL,
          last_error = NULL, updated_at = ?
      WHERE id = ? AND status = 'dead'`,
   ).run(nowIso(), id).changes > 0;
@@ -224,21 +238,57 @@ export function groupBySessionKey(events: InboxEvent[]): Map<string, InboxEvent[
   return groups;
 }
 
+/** At most one notice a day that the model provider cannot be reached. */
+function reportOutage(db: Db, event: InboxEvent, error: string): void {
+  enqueueOutbox(db, {
+    inboxId: event.inbox_id,
+    channel: "notification",
+    body: `I cannot reach the model provider right now (${error.slice(0, 200)}). Your messages are queued and I keep trying for about six hours.`,
+    meta: { sessionKey: event.session_key },
+    idempotencyKey: `outage:${nowIso().slice(0, 10)}`,
+  });
+}
+
+/** Tells the operator, once per UTC day, that queued work is waiting for the daily limits or the wallet. */
+export function reportBudgetStop(db: Db, inboxId: string, reason: "daily limit" | "wallet"): void {
+  const waiting = db.query<{ found: number }, [string]>(
+    "SELECT 1 AS found FROM events WHERE inbox_id = ? AND status = 'pending' LIMIT 1",
+  ).get(inboxId);
+  if (!waiting) return;
+  enqueueOutbox(db, {
+    inboxId,
+    channel: "notification",
+    body: reason === "wallet"
+      ? "New work is queued, but the spend wallet cannot cover another run. I start again once you add funds."
+      : "New work is queued, but today's run or token limit is used up. I start again at midnight UTC, or sooner if you raise MAX_RUNS_PER_DAY or MAX_TOKENS_PER_DAY.",
+    idempotencyKey: `budget:${reason}:${nowIso().slice(0, 10)}`,
+  });
+}
+
 /**
- * When a background task's event dies, tell the parent session so it does not
- * wait forever for a report.
+ * An event that will not be tried again must not end in silence. A background
+ * task tells the session that started it; anything else tells the operator.
  */
-function reportDeadTask(db: Db, event: InboxEvent, error: string): void {
-  if (event.source !== "task") return;
-  const payload = asRecord(tryParseJson(event.payload));
-  if (!payload) return;
-  const parentSessionKey = stringField(payload, "parentSessionKey");
-  if (parentSessionKey === undefined) return;
+function reportDead(db: Db, event: InboxEvent, error: string): void {
+  const payload = asRecord(tryParseJson(event.payload)) ?? {};
+  const parentSessionKey = event.source === "task" ? stringField(payload, "parentSessionKey") : undefined;
+  if (parentSessionKey === undefined) {
+    enqueueOutbox(db, {
+      inboxId: event.inbox_id,
+      channel: "notification",
+      body: `I could not handle ${describeEvent(event)} and stopped trying: ${error.slice(0, 300)}\n` +
+        `Retry it from Logs in the control UI (event ${event.id}).`,
+      meta: { sessionKey: event.session_key, eventId: event.id },
+      idempotencyKey: `dead:${event.id}:${nowIso()}`,
+    });
+    return;
+  }
   const { taskId, agent, goal, tainted } = payload;
   insertEvent(db, {
     inboxId: event.inbox_id,
     source: "task_result",
-    sourceId: String(taskId ?? event.id),
+    // Not the id of the report itself: a retried task that works must still deliver it.
+    sourceId: `${String(taskId ?? event.id)}:dead:${nowIso()}`,
     sessionKey: parentSessionKey,
     payload: {
       type: "task_result", taskId, agent: agent ?? "general", goal,
@@ -246,6 +296,21 @@ function reportDeadTask(db: Db, event: InboxEvent, error: string): void {
       tainted: tainted === true,
     },
   });
+}
+
+function describeEvent(event: InboxEvent): string {
+  switch (event.source) {
+    case "chat":
+    case "operator":
+    case "cli": return "your message";
+    case "email": return "an email";
+    case "routine": return `a scheduled run (${event.session_key ?? "routine"})`;
+    case "timer": return "a follow-up";
+    case "approval": return "the result of an approval";
+    case "task": return "a background task";
+    case "task_result": return "a background task's report";
+    default: return `an event from ${event.source.slice(0, 60)}`;
+  }
 }
 
 /** The event that started a background task session, for runs resumed after an approval. */

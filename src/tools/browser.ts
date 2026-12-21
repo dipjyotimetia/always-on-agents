@@ -23,6 +23,9 @@ export const BROWSER_TOOLS = new Set([
   "browser_press", "browser_screenshot", "browser_back", "browser_close",
 ]);
 
+/** Longer than most approvals take, so a click waiting for one still finds its page. */
+const TAB_IDLE_MS = 30 * 60_000;
+
 type Snapshot = { url: string; title: string; text: string; elements: string[] };
 
 /** What SNAPSHOT_SCRIPT returns from the page. */
@@ -31,12 +34,35 @@ const pageSnapshotSchema = z.object({ title: z.string(), text: z.string(), items
 export class BrowserManager {
   private context: Promise<BrowserContext> | undefined;
   private pages = new Map<string, Page>();
+  private lastUsed = new Map<string, number>();
+  /** Sessions whose tab was closed for being idle, so their next call can say so. */
+  private expired = new Set<string>();
+  private closing: Promise<void> | undefined;
+  private readonly sweeper: ReturnType<typeof setInterval>;
   private hostChecks = new Map<string, Promise<boolean>>();
 
   private readonly config: Config;
 
   constructor(config: Config) {
     this.config = config;
+    this.sweeper = setInterval(() => void this.closeIdle(), 60_000);
+    this.sweeper.unref();
+  }
+
+  /** Close tabs nothing has used for a while, and the browser once no tab is left. */
+  async closeIdle(now = Date.now(), idleMs = TAB_IDLE_MS): Promise<number> {
+    const idle = [...this.pages.keys()].filter((key) => now - (this.lastUsed.get(key) ?? 0) >= idleMs);
+    for (const key of idle) {
+      await this.closePage(key);
+      this.expired.add(key);
+    }
+    if (idle.length > 0 && this.pages.size === 0) await this.close();
+    return idle.length;
+  }
+
+  /** True once after this session's tab was closed for being idle. */
+  takeExpired(key: string): boolean {
+    return this.expired.delete(key);
   }
 
   private async launch(): Promise<BrowserContext> {
@@ -84,6 +110,9 @@ export class BrowserManager {
   }
 
   async page(key: string): Promise<Page> {
+    this.lastUsed.set(key, Date.now());
+    // The profile can be open in one browser at a time.
+    await this.closing;
     this.context ??= this.launch().catch((error: unknown) => {
       this.context = undefined;
       throw new Error(`browser unavailable: ${errorMessage(error)}. ` +
@@ -112,6 +141,7 @@ export class BrowserManager {
   async closePage(key: string): Promise<void> {
     const page = this.pages.get(key);
     this.pages.delete(key);
+    this.lastUsed.delete(key);
     await page?.close().catch(() => undefined);
   }
 
@@ -119,7 +149,14 @@ export class BrowserManager {
     const context = this.context;
     this.context = undefined;
     this.pages.clear();
-    if (context !== undefined) await (await context.catch(() => undefined))?.close().catch(() => undefined);
+    this.lastUsed.clear();
+    if (context === undefined) return this.closing;
+    const done = (async () => {
+      await (await context.catch(() => undefined))?.close().catch(() => undefined);
+    })();
+    this.closing = done;
+    await done;
+    if (this.closing === done) this.closing = undefined;
   }
 
   /** Visible text plus numbered interactive elements the agent can click or type into. */
@@ -200,6 +237,9 @@ export async function runBrowserTool(
   if (target) {
     if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error("only http and https URLs");
     await assertPublicUrl(target, config.webFetchAllowPrivate);
+  }
+  if (browser.takeExpired(key) && !target) {
+    throw new Error("this session's tab was closed after 30 minutes without use; open the page again with browser_navigate");
   }
   const page = await browser.page(key);
   const ref = (value: string) => {

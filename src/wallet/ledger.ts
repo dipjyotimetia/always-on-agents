@@ -214,7 +214,9 @@ export function placeHold(
 }
 
 /**
- * Turn a hold into a charge of `commitAmount` and release the rest.
+ * Turn a hold into a charge of `commitAmount` and release the rest. A run can
+ * cost more than was held for it, or outlive its hold; the part the hold does not
+ * cover is debited from the balance, which never goes below zero.
  * A second call finishes or no-ops; it does not charge again.
  * `commitAmount` of 0 releases the whole hold.
  */
@@ -231,7 +233,10 @@ export function settleHold(db: Db, holdId: number, commitAmount: number): void {
     const existingCommit = findKey(db, hold.account_id, commitKey);
     const existingRelease = findKey(db, hold.account_id, releaseKey);
     const already = (existingCommit?.amount ?? 0) + (existingRelease?.amount ?? 0);
-    if (already >= hold.amount) return;
+    if (already >= hold.amount) {
+      if (!existingCommit && existingRelease?.reason === HOLD_EXPIRED) debitOverrun(db, hold, commitAmount);
+      return;
+    }
     const committed = existingCommit?.amount ?? Math.min(commitAmount, hold.amount - already);
     if (!existingCommit && committed > 0) {
       insertEntry(db, {
@@ -256,6 +261,23 @@ export function settleHold(db: Db, holdId: number, commitAmount: number): void {
         holdId: hold.id,
       });
     }
+    if (!existingCommit) debitOverrun(db, hold, commitAmount - committed);
+  });
+}
+
+const HOLD_EXPIRED = "hold expired";
+
+function debitOverrun(db: Db, hold: Entry, owed: number): void {
+  const amount = Math.min(owed, walletTotals(db, hold.account_id).availableMicros);
+  const key = `hold:${hold.id}:overrun`;
+  if (amount <= 0 || findKey(db, hold.account_id, key)) return;
+  insertEntry(db, {
+    accountId: hold.account_id,
+    kind: "debit",
+    amount,
+    idempotencyKey: key,
+    reason: `${hold.reason} (beyond the hold)`,
+    actor: "runtime",
   });
 }
 
@@ -274,7 +296,7 @@ export function releaseExpiredHolds(db: Db, now = nowIso()): number {
         kind: "release",
         amount: remaining,
         idempotencyKey: `hold:${hold.id}:release`,
-        reason: "hold expired",
+        reason: HOLD_EXPIRED,
         actor: "runtime",
         holdId: hold.id,
       });

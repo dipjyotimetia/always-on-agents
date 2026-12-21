@@ -160,7 +160,7 @@ describe("spend wallet", () => {
     expect(walletTotals(runtime.db, account).availableMicros).toBe(500_000);
   });
 
-  it("charges a completed run up to the reserved amount", async () => {
+  it("charges what a completed run cost, also beyond the reserved amount", async () => {
     await runtime.close();
     runtime = createRuntime({ config: config({ maxBudgetUsdPerRun: 0.01 }) });
     // The mock brain is free unless pricing.json gives it a price.
@@ -173,8 +173,7 @@ describe("spend wallet", () => {
     const row = runtime.db.prepare<{ status: string }, []>("SELECT status FROM events").get();
     expect(row?.status).toBe("done");
     const totals = walletTotals(runtime.db, account);
-    expect(totals.spentMicros).toBeGreaterThan(0);
-    expect(totals.spentMicros).toBeLessThanOrEqual(10_000);
+    expect(totals.spentMicros).toBeGreaterThan(10_000);
     expect(totals.heldMicros).toBe(0);
     expect(totals.availableMicros).toBe(1_000_000 - totals.spentMicros);
   });

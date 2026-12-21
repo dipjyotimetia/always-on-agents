@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { Config } from "../core/config.js";
+import { neverConnected } from "../util/failures.js";
 
 /** True for loopback, private, link-local, CGNAT, multicast, metadata and other non-public addresses. */
 export function isPrivateAddress(address: string): boolean {
@@ -48,9 +49,9 @@ function isMetadataAddress(address: string): boolean {
 /**
  * Refuse URLs the agent must not fetch. Private and local addresses are refused
  * unless the operator allowed them; cloud metadata endpoints are refused always,
- * by name and by the address the name resolves to.
+ * by name and by the address the name resolves to. Returns the checked addresses.
  */
-export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<void> {
+export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<string[]> {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("only http and https URLs");
   if (url.username || url.password) throw new Error("credentials in URLs are not allowed");
   const host = url.hostname.replace(/^\[|\]$/g, "");
@@ -61,10 +62,41 @@ export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<
   if (addresses.some((item) => isMetadataAddress(item.address))) {
     throw new Error("cloud metadata endpoints are blocked");
   }
-  if (allowPrivate) return;
-  if (addresses.length === 0 || addresses.some((item) => isPrivateAddress(item.address))) {
+  if (!allowPrivate && (addresses.length === 0 || addresses.some((item) => isPrivateAddress(item.address)))) {
     throw new Error(`refusing to fetch a private or local address (${host})`);
   }
+  return addresses.map((item) => item.address);
+}
+
+/** Whether an HTTP proxy from the environment carries this URL; then the proxy resolves the name. */
+function usesProxy(url: URL): boolean {
+  const { HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy } = process.env;
+  return Boolean(url.protocol === "https:" ? HTTPS_PROXY || https_proxy : HTTP_PROXY || http_proxy);
+}
+
+/**
+ * Fetch from an address that was just checked. Fetching by name would look the
+ * name up again, and a hostile DNS server could answer that second lookup with a
+ * private address. The Host header and the TLS name stay the original ones.
+ */
+export async function fetchChecked(url: URL, addresses: readonly string[], init: RequestInit): Promise<Response> {
+  const name = url.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(name) || usesProxy(url)) return fetch(url, init);
+  let failure: unknown;
+  for (const address of addresses) {
+    const pinned = new URL(url);
+    pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
+    const headers = new Headers(init.headers);
+    headers.set("host", url.host);
+    try {
+      return await fetch(pinned, { ...init, headers, ...(url.protocol === "https:" ? { tls: { serverName: name } } : {}) });
+    } catch (error) {
+      // Try the next address only when this one never answered.
+      if (!neverConnected(error)) throw error;
+      failure = error;
+    }
+  }
+  throw failure instanceof Error ? failure : new Error(`could not reach ${name}`);
 }
 
 export function htmlToText(html: string): string {
@@ -91,8 +123,8 @@ export async function webFetch(
 ): Promise<{ url: string; status: number; contentType: string; text: string }> {
   let url = new URL(rawUrl);
   for (let hop = 0; hop < 6; hop++) {
-    await assertPublicUrl(url, config.webFetchAllowPrivate);
-    const response = await fetch(url, {
+    const addresses = await assertPublicUrl(url, config.webFetchAllowPrivate);
+    const response = await fetchChecked(url, addresses, {
       redirect: "manual",
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
       headers: { "user-agent": "always-on-agents/0.2 (+web_fetch)", accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.5" },

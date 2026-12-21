@@ -14,6 +14,7 @@ import {
   listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
 import { readGoal, setGoalStatus } from "../memory/goals.js";
+import { resolveDelivery } from "../outbox/store.js";
 import { normalizeTopic, reopenTopic } from "../outbox/offers.js";
 import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
@@ -122,10 +123,10 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true, sessionKey, eventId: result.event?.id ?? null };
   },
-  decideApproval: ({ params, body }, { db, deps }) => {
+  decideApproval: ({ params, body }, { db, deps, actor }) => {
     let result: ReturnType<typeof submitApproval>;
     try {
-      result = submitApproval(db, params.id, body.decision);
+      result = submitApproval(db, params.id, body.decision, actor);
     } catch (error) {
       if (error instanceof ApprovalConflict) {
         throw new HttpError(/^unknown deferred call/.test(error.message) ? 404 : 409, error.message);
@@ -152,6 +153,13 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   },
   retryEvent: ({ params }, { db, deps }) => {
     if (!reopenDead(db, params.id)) throw new HttpError(409, "only dead events can be retried");
+    deps.onEvent?.();
+    return { ok: true };
+  },
+  resolveDelivery: ({ params, body }, { db, deps }) => {
+    if (!resolveDelivery(db, params.id, body.decision)) {
+      throw new HttpError(409, "this message changed state, so that no longer applies; reload the list");
+    }
     deps.onEvent?.();
     return { ok: true };
   },
@@ -310,6 +318,9 @@ export async function handleControl(
   return false;
 }
 
+/** Unsent bytes a stream client may have waiting before it counts as gone. */
+const STREAM_BUFFER_LIMIT = 8 * 1024 * 1024;
+
 /** Server-sent progress events. The UI reads it with fetch, so the auth header still applies. */
 function stream(live: LiveBus | undefined, changes: ChangeWatcher, req: IncomingMessage, res: ServerResponse, authorized: (() => boolean) | undefined, since: number): void {
   res.writeHead(200, {
@@ -318,9 +329,12 @@ function stream(live: LiveBus | undefined, changes: ChangeWatcher, req: Incoming
     "x-accel-buffering": "no",
     connection: "keep-alive",
   });
-  // A client that stops reading is dropped rather than buffered; it reconnects with ?since=.
+  // A slow client is buffered up to STREAM_BUFFER_LIMIT and then dropped; it reconnects
+  // with ?since=. The first replay is bounded by the live bus, so it never counts as slow:
+  // dropping a client over it would only make it ask for the same replay again.
+  let replaying = true;
   const write = (chunk: string) => {
-    if (res.writableEnded) return;
+    if (res.writableEnded || res.destroyed) return;
     try {
       if (authorized && !authorized()) {
         res.end();
@@ -330,12 +344,14 @@ function stream(live: LiveBus | undefined, changes: ChangeWatcher, req: Incoming
       res.destroy();
       return;
     }
-    if (!res.write(chunk)) res.destroy();
+    res.write(chunk);
+    if (!replaying && res.writableLength > STREAM_BUFFER_LIMIT) res.destroy();
   };
   const send = (event: LiveEvent) => write(`id: ${event.seq}\nevent: live\ndata: ${JSON.stringify(event)}\n\n`);
   // The epoch changes on restart, so clients know to reset their sequence numbers.
   write(`event: hello\ndata: ${JSON.stringify({ epoch: live?.epoch ?? "", seq: live?.seq ?? 0, active: live?.active() ?? [] })}\n\n`);
   for (const event of live?.recent(since) ?? []) send(event);
+  replaying = false;
   const unsubscribe = live?.subscribe(send);
   // No id: a "changed" frame is not replayed. A reconnecting client refetches everything after hello.
   const unwatch = changes.subscribe((topics) => {

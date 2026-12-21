@@ -10,6 +10,8 @@ import { runWorker } from "../worker/worker.js";
 import { runScheduler } from "../timers/scheduler.js";
 import { createWebhookDelivery, runDispatcher, type DeliverFn } from "../outbox/dispatcher.js";
 import { createCredentialStore, type CredentialStore } from "../permissions/proxy.js";
+import { bindSealing } from "../vault/seal.js";
+import { sealStoredCredentials } from "../mcp/store.js";
 import { expireDeferredCalls } from "../permissions/defer.js";
 import { WakeBus } from "../worker/wake.js";
 import { createBrainResolver } from "../agent/brains/factory.js";
@@ -85,6 +87,13 @@ export function createRuntime(opts: {
   ensureMemoryLayout(config.memoryDir);
   const brain = opts.brain ?? createBrain(config);
   const db = openDb(config.dbPath);
+  bindSealing(db, config);
+  try {
+    const sealed = sealStoredCredentials(db);
+    if (sealed > 0) log.info("mcp.credentials_sealed", { servers: sealed });
+  } catch (error) {
+    log.warn("mcp.credentials_not_sealed", { error: errorMessage(error) });
+  }
   const credentials = opts.credentials ?? createCredentialStore();
   const wake = new WakeBus();
   // Taken before anything starts a child process, so none can inherit the token.

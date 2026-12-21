@@ -13,7 +13,7 @@ Keep the runtime on `127.0.0.1` and use [Tailscale Serve](tailscale.md) through 
 | Discord bot | TLS to Discord | Your Discord user ID | none (outbound websocket) | Yes, for chat and denials |
 | SSH tunnel to `127.0.0.1:8787` | SSH | Password or operator secret | SSH | Fine |
 | WireGuard or LAN with `HOST=<address>` | Only with WireGuard | Operator secret header only | your choice | Only with a firewall |
-| Caddy, nginx, Cloudflare Tunnel | TLS to the proxy | Operator secret header only | depends | Not for the UI yet |
+| Caddy, nginx, Cloudflare Tunnel | TLS to the proxy | Password, with `TRUSTED_PROXIES` and `PUBLIC_ORIGIN` | depends | Only if Tailscale is not an option |
 | Tailscale Funnel | TLS | Nobody: refused | none | Only for signed webhooks |
 
 ## Recommended setup
@@ -77,13 +77,31 @@ Posture is `ok` with no warnings, `review` with warnings and `exposed` with a hi
 
 ## Other tunnels and reverse proxies
 
-There is no trusted-proxy setting yet. Behind Caddy, nginx or a Cloudflare Tunnel:
+Tell the agent which proxy to believe and which address it serves:
 
-- Browser password sign-in and cookies are refused, because the server cannot tell that the connection is safe. Only the `x-approval-secret` header works, which suits scripts but not the UI.
-- A proxy that rewrites `Host` to `127.0.0.1:8787` (nginx's default for `proxy_pass`) makes every remote request look local, so all clients share one rate limit. Keep `Host` and list it in `ALLOWED_HOSTS` instead.
-- MCP OAuth callbacks assume plain HTTP off the serve socket.
+```bash
+TRUSTED_PROXIES=127.0.0.1                 # where the proxy connects from; an address or CIDR range
+PUBLIC_ORIGIN=https://agent.example.com   # the one origin it serves
+```
 
-If you need a public webhook endpoint, prefer Funnel with `ALLOW_FUNNEL_EVENTS=true` and timestamped signatures, or a tunnel that forwards only `POST /events`. Do not tunnel the UI.
+The proxy must keep the `Host` header, set `X-Forwarded-Proto` to `https` and append the client to `X-Forwarded-For`. Caddy does all three by default:
+
+```
+agent.example.com {
+  reverse_proxy 127.0.0.1:8787
+}
+```
+
+For nginx add `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-Proto $scheme;`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_buffering off;` (for the live feed). Cloudflare Tunnel keeps the host and sets both headers; `TRUSTED_PROXIES` is then where `cloudflared` runs.
+
+With both settings, password sign-in works with a `Secure` cookie, rate limits count the real client, and MCP OAuth redirects use the public address. Forwarded headers from any other address are ignored. Without them:
+
+- Browser sign-in is refused, because the server cannot tell that the connection is safe. Only the `x-approval-secret` header works, which suits scripts but not the UI.
+- A proxy that rewrites `Host` to `127.0.0.1:8787` (nginx's default for `proxy_pass`) makes every remote request look local, so all clients share one rate limit.
+
+A password is then all that stands between the internet and your agent. Put the proxy's own login (or Cloudflare Access) in front if you can; `always-on system` keeps a finding open as a reminder.
+
+If you need a public webhook endpoint, prefer Funnel with `ALLOW_FUNNEL_EVENTS=true` and timestamped signatures, or a tunnel that forwards only `POST /events`.
 
 ## Homelab notes
 

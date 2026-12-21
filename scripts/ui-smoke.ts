@@ -15,6 +15,8 @@ import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { readGoal, saveGoal } from "../src/memory/goals.js";
 import { writeMemoryFile } from "../src/memory/store.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
+import { createElicitation, loadMcpRuntimeByName, recordMcpStatus, saveMcpServer } from "../src/mcp/store.js";
+import { enqueueOutbox } from "../src/outbox/store.js";
 import { recordOffer, resolveOffer } from "../src/outbox/offers.js";
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { saveRoutine } from "../src/timers/routines.js";
@@ -70,6 +72,13 @@ function seed(runtime: Runtime): { goalSlug: string; approvalId: string } {
     markEventsFailed(db, [dead.id], "upstream returned 502");
   }
 
+  const stuck = (key: string, body: string, meta: Record<string, unknown>) => {
+    enqueueOutbox(db, { channel: "notification", body, idempotencyKey: key });
+    db.prepare("UPDATE outbox SET status = 'failed', attempts = 5, meta = ? WHERE idempotency_key = ?").run(JSON.stringify(meta), key);
+  };
+  stuck("smoke-failed", "The nightly backup finished.", { error: "webhook answered HTTP 500" });
+  stuck("smoke-uncertain", "Invoice 2290 was paid today.", { error: "The socket connection was closed unexpectedly", uncertain: true });
+
   const goal = (slug: string, status: "active" | "paused" | "completed", outcome: string, nextStep: string) =>
     saveGoal(config.memoryDir, {
       slug, status, outcome, nextStep,
@@ -97,6 +106,32 @@ function seed(runtime: Runtime): { goalSlug: string; approvalId: string } {
   mkdirSync(config.agentsDir, { recursive: true });
   writeFileSync(path.join(config.agentsDir, "researcher.md"), "---\nname: researcher\ndescription: Reads the web and summarises sources.\ntools: web_fetch, read_memory\nmaxTurns: 8\n---\nYou research a question and cite every source.\n");
   return { goalSlug: "vendor-invoices", approvalId: approval.id };
+}
+
+/** Seeded after the first runs, which would otherwise try to reach these made-up servers. */
+function seedMcp({ db }: Runtime): void {
+  const tracker = saveMcpServer(db, { name: "tracker", url: "https://mcp.tracker.example/mcp", authType: "bearer", token: "smoke-token" });
+  recordMcpStatus(db, tracker.id, null, {
+    protocolVersion: "2025-11-25", supportedVersions: ["2025-11-25"], server: { name: "Tracker", version: "2.4.0" },
+    capabilities: ["tools", "logging"], toolCount: 12,
+  });
+  const calendar = saveMcpServer(db, { name: "calendar", url: "https://calendar.example/mcp", authType: "oauth", clientId: "atlas" });
+  recordMcpStatus(db, calendar.id, "sign-in is required", null);
+  createElicitation(db, {
+    serverId: tracker.id, inboxId: "default", sessionKey: "ui:vendor", method: "elicitation/create", params: {}, auto: {},
+    manual: {
+      ask: {
+        method: "elicitation/create",
+        params: {
+          message: "Which project should the new issue go to?",
+          requestedSchema: {
+            type: "object", required: ["project"],
+            properties: { project: { type: "string", title: "Project", enum: ["Billing", "Platform"] }, urgent: { type: "boolean", title: "Mark as urgent" } },
+          },
+        },
+      },
+    },
+  });
 }
 
 function watch(page: Page, label: string): void {
@@ -189,6 +224,37 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: { goalS
   await page.locator(".pill", { hasText: "paused" }).waitFor({ state: "detached", timeout: 8_000 });
   if (existsSync(runtime.config.stopPath)) fail("resume: STOP file still there");
 
+  // Say what happened to two stuck deliveries.
+  await page.goto(`${base}/ui#/logs/outbox`);
+  await settle(page);
+  await page.getByRole("row", { name: /Invoice 2290/ }).getByRole("button", { name: "It arrived" }).click();
+  await toast("Marked as delivered");
+  await page.getByRole("row", { name: /nightly backup/ }).getByRole("button", { name: "Send again" }).click();
+  await toast("Sending again");
+  const failed = runtime.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM outbox WHERE status = 'failed'").get()?.c;
+  if (failed !== 0) fail(`deliveries: ${failed} still failed`);
+
+  // Add, edit and remove an MCP server.
+  await page.goto(`${base}/ui#/mcp/new`);
+  await settle(page);
+  await page.getByLabel("Name", { exact: false }).first().fill("notes");
+  await page.getByRole("textbox", { name: "Address" }).fill("https://notes.example/mcp");
+  await page.getByLabel("Sign-in").selectOption("bearer");
+  await page.getByRole("textbox", { name: "Token" }).fill("smoke-notes-token");
+  await page.getByRole("button", { name: "Add server" }).click();
+  await toast("Saved notes");
+  await page.waitForURL(/#\/mcp\/[0-9a-f-]{36}$/, { timeout: 8_000 });
+  await page.getByRole("region", { name: "MCP server notes" }).getByLabel("Approval").selectOption("always");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.locator(".toast", { hasText: "Saved notes" }).nth(1).waitFor({ timeout: 8_000 });
+  const notes = loadMcpRuntimeByName(runtime.db, "notes");
+  if (notes?.approval !== "always" || notes.secretsMaterial.token !== "smoke-notes-token") fail("mcp: edit lost a setting or the token");
+  await shot(page, "action-mcp-saved", false);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove server" }).click();
+  await toast("Removed notes");
+  if (loadMcpRuntimeByName(runtime.db, "notes")) fail("mcp: server still there");
+
   // Change a goal's status, then put it back.
   await page.goto(`${base}/ui#/goals/${ids.goalSlug}`);
   await settle(page);
@@ -252,6 +318,7 @@ async function main(): Promise<number> {
   }
   // Let the worker answer the seeded messages so transcripts and runs exist.
   await new Promise((resolve) => setTimeout(resolve, 2_500));
+  seedMcp(runtime);
 
   const contexts: BrowserContext[] = [];
   try {
@@ -278,7 +345,7 @@ async function main(): Promise<number> {
           await shot(page, `${prefix}-gate`, false);
         }
         await signIn(page, base);
-        const extra = ["sessions/ui%3Avendor", `goals/${ids.goalSlug}`, "memory/notes/vendors.md"];
+        const extra = ["sessions/ui%3Avendor", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new"];
         await visitAll(page, base, prefix, extra, size.fullPage);
         if (size.name === "phone") {
           await page.goto(`${base}/ui#/overview`);

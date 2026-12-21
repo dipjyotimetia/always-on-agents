@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -9,6 +10,7 @@ import { loadConfig, runningInContainer, type Config } from "../src/core/config.
 import { createIngressServer, freshTimestamp } from "../src/http/server.js";
 import { nodeAllowed } from "../src/http/auth.js";
 import { clientKey } from "../src/http/operator.js";
+import { setPassword } from "../src/operator/sessions.js";
 import { parseServeConfig, type TailnetIdentity, type TailscaleClient } from "../src/http/tailscale.js";
 import { assessExposure } from "../src/ops/exposure.js";
 import { parseMeminfo, SystemMonitor } from "../src/ops/system.js";
@@ -218,16 +220,69 @@ describe("readiness detail", () => {
   });
 });
 
+describe("webhook inbox", () => {
+  it("refuses an inbox no worker reads instead of storing the event for nobody", async () => {
+    const { base, close } = await serve({ webhookSecret: HOOK });
+    try {
+      const post = (body: string) => fetch(`${base}/events`, { method: "POST", headers: signed(body), body });
+      expect((await post(JSON.stringify({ source: "hook", sourceId: "a", inboxId: "other", payload: {} }))).status).toBe(400);
+      expect((await post(JSON.stringify({ source: "hook", sourceId: "b", inboxId: "default", payload: {} }))).ok).toBe(true);
+      expect(runtime.db.query("SELECT source_id FROM events").all()).toEqual([{ source_id: "b" }]);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("behind a reverse proxy", () => {
+  const PASSWORD = "a long enough test password";
+  const signIn = (base: string, extra: Record<string, string> = {}) => new Promise<{ status: number; cookie: string }>((resolve, reject) => {
+    const body = JSON.stringify({ password: PASSWORD });
+    const req = httpRequest(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        host: "agent.example.com", origin: "https://agent.example.com", "content-type": "application/json", "x-aoa-csrf": "1",
+        "content-length": String(body.length), "x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.9", ...extra,
+      },
+    }, (res) => {
+      res.resume();
+      resolve({ status: res.statusCode ?? 0, cookie: String(res.headers["set-cookie"] ?? "") });
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+
+  it("signs in with a secure cookie, only through a trusted proxy over HTTPS", async () => {
+    await setPassword(runtime.db, runtime.config, "setup", PASSWORD);
+    const proxied = await serve({ trustedProxies: ["127.0.0.1"], publicOrigin: "https://agent.example.com" });
+    try {
+      const good = await signIn(proxied.base);
+      expect(good.status).toBe(200);
+      expect(good.cookie).toContain("Secure");
+      expect((await signIn(proxied.base, { "x-forwarded-proto": "http" })).status).toBeGreaterThanOrEqual(400);
+    } finally {
+      await proxied.close();
+    }
+    const untrusted = await serve({ trustedProxies: ["10.0.0.1"], publicOrigin: "https://agent.example.com" });
+    try {
+      expect((await signIn(untrusted.base)).status).toBeGreaterThanOrEqual(400);
+    } finally {
+      await untrusted.close();
+    }
+  });
+});
+
 describe("rate-limit keys", () => {
   const req = (headers: Record<string, string>, remoteAddress?: string) =>
     ({ headers, socket: { remoteAddress } });
 
   it("names the tailnet device behind the serve socket", () => {
-    expect(clientKey({ serveListener: true }, req({ "x-forwarded-for": "1.2.3.4, 100.101.2.3" }))).toBe("tailnet:100.101.2.3");
-    expect(clientKey({ serveListener: true }, req({ "x-forwarded-for": "203.0.113.9", "tailscale-funnel-request": "?1" })))
+    const settings = loadConfig(config());
+    expect(clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "1.2.3.4, 100.101.2.3" }))).toBe("tailnet:100.101.2.3");
+    expect(clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "203.0.113.9", "tailscale-funnel-request": "?1" })))
       .toBe("funnel:203.0.113.9");
-    expect(clientKey({ serveListener: true }, req({ "x-forwarded-for": "203.0.113.9" }))).toBe("serve");
-    expect(clientKey({ serveListener: false }, req({ "x-forwarded-for": "100.101.2.3" }, "127.0.0.1"))).toBe("127.0.0.1");
+    expect(clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "203.0.113.9" }))).toBe("serve");
+    expect(clientKey({ config: settings, serveListener: false }, req({ "x-forwarded-for": "100.101.2.3" }, "127.0.0.1"))).toBe("127.0.0.1");
   });
 });
 

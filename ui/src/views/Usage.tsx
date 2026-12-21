@@ -118,7 +118,7 @@ function UsageBody({ usage, wallet, days, setDays }: { usage: UsageResponse; wal
         actions={<Tabs<Range> label="Range" value={days} onChange={setDays} options={RANGES.map((value) => ({ value, label: `${value} days` }))} />}
       >
         <BarChart bars={spendBars(usage.rows, days)} label={`Estimated spend per day, last ${days} days`} />
-        <p className="hint-block">Estimates use COST_PER_MTOK_IN and COST_PER_MTOK_OUT, or the SDK-reported cost.</p>
+        <p className="hint-block">Estimates use each model’s list price, which DATA_DIR/pricing.json can override, or the cost the Agent SDK reports.</p>
       </Panel>
       <div className="grid cols-even">
         <Panel title="By agent" flush>

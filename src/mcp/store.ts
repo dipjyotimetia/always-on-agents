@@ -4,7 +4,8 @@ import type { Db } from "../core/db.js";
 import type {
   DiscoveredServer, ElicitationField, ElicitationRequestView, PublicElicitation, PublicMcpServer,
 } from "../http/ui/types.js";
-import { nowIso } from "../core/db.js";
+import { nowIso, withTransaction } from "../core/db.js";
+import { isSealed, openText, sealText } from "../vault/seal.js";
 import {
   asRecord, isRecord, parseJsonObject, recordOrEmpty, stringField, tryParseJson, type JsonObject,
 } from "../util/json.js";
@@ -224,7 +225,7 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   db.prepare(
     `INSERT INTO mcp_secrets (server_id, secrets_json) VALUES (?, ?)
      ON CONFLICT(server_id) DO UPDATE SET secrets_json = excluded.secrets_json`,
-  ).run(id, JSON.stringify(secrets));
+  ).run(id, JSON.stringify(sealSecrets(db, id, secrets)));
   if (identityChanged) {
     db.prepare("DELETE FROM mcp_tokens WHERE server_id = ?").run(id);
     db.prepare("DELETE FROM mcp_auth_state WHERE server_id = ?").run(id);
@@ -249,7 +250,8 @@ export function saveMcpToken(db: Db, serverId: string, token: StoredToken): void
        expires_at = excluded.expires_at,
        scope = excluded.scope,
        issuer = excluded.issuer`,
-  ).run(serverId, token.accessToken, token.refreshToken ?? null, token.expiresAt ?? null, token.scope, token.issuer);
+  ).run(serverId, sealText(db, sealContext(serverId, "accessToken"), token.accessToken),
+    token.refreshToken ? sealText(db, sealContext(serverId, "refreshToken"), token.refreshToken) : null, token.expiresAt ?? null, token.scope, token.issuer);
 }
 
 export function clearMcpToken(db: Db, serverId: string): void {
@@ -277,12 +279,14 @@ export function readPersistedAuth(db: Db, serverId: string): PersistedAuth {
   ).get(serverId);
   if (!row) return {};
   // A corrupt column reads as absent, which sends the operator back through sign-in.
-  const tokens = row.tokens_json ? tryParseJson(row.tokens_json) : undefined;
+  const tokensText = row.tokens_json ? openText(db, sealContext(serverId, "tokens"), row.tokens_json) : "";
+  const tokens = tokensText ? tryParseJson(tokensText) : undefined;
+  const verifier = row.verifier ? openText(db, sealContext(serverId, "verifier"), row.verifier) : "";
   const discovery = row.discovery_json ? tryParseJson(row.discovery_json) : undefined;
   return {
     ...(tokens !== undefined ? { tokens } : {}),
     ...(discovery !== undefined ? { discovery } : {}),
-    ...(row.verifier ? { verifier: row.verifier } : {}),
+    ...(verifier ? { verifier } : {}),
     ...(row.oauth_state ? { oauthState: row.oauth_state } : {}),
     ...(row.redirect_uri ? { redirectUri: row.redirect_uri } : {}),
   };
@@ -302,9 +306,9 @@ export function writePersistedAuth(db: Db, serverId: string, patch: PersistedAut
        redirect_uri = excluded.redirect_uri`,
   ).run(
     serverId,
-    next.tokens === undefined ? null : JSON.stringify(next.tokens),
+    next.tokens === undefined ? null : sealText(db, sealContext(serverId, "tokens"), JSON.stringify(next.tokens)),
     next.discovery === undefined ? null : JSON.stringify(next.discovery),
-    next.verifier ?? null,
+    next.verifier ? sealText(db, sealContext(serverId, "verifier"), next.verifier) : null,
     next.oauthState ?? null,
     next.redirectUri ?? null,
   );
@@ -337,7 +341,7 @@ export function saveOauthState(db: Db, state: OauthState): void {
       (state, server_id, code_verifier, issuer, redirect_uri, resource, scopes, token_endpoint, iss_required, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    state.state, state.serverId, state.codeVerifier, state.issuer, state.redirectUri, state.resource,
+    state.state, state.serverId, sealText(db, sealContext(state.serverId, "codeVerifier"), state.codeVerifier), state.issuer, state.redirectUri, state.resource,
     state.scopes, state.tokenEndpoint, state.issRequired ? 1 : 0, expires,
   );
 }
@@ -360,7 +364,7 @@ export function takeOauthState(db: Db, state: string): OauthState | null {
   return {
     state: row.state,
     serverId: row.server_id,
-    codeVerifier: row.code_verifier,
+    codeVerifier: openText(db, sealContext(row.server_id, "codeVerifier"), row.code_verifier),
     issuer: row.issuer,
     redirectUri: row.redirect_uri,
     resource: row.resource,
@@ -605,10 +609,51 @@ function readSecrets(db: Db, id: string): McpSecrets {
   ).get(id);
   const parsed = row ? parseJsonObject(row.secrets_json) : {};
   return {
-    token: stringField(parsed, "token") ?? "",
-    clientSecret: stringField(parsed, "clientSecret") ?? "",
-    privateKeyPem: stringField(parsed, "privateKeyPem") ?? "",
+    token: openText(db, sealContext(id, "token"), stringField(parsed, "token") ?? ""),
+    clientSecret: openText(db, sealContext(id, "clientSecret"), stringField(parsed, "clientSecret") ?? ""),
+    privateKeyPem: openText(db, sealContext(id, "privateKeyPem"), stringField(parsed, "privateKeyPem") ?? ""),
   };
+}
+
+function sealContext(serverId: string, field: string): string {
+  return `mcp:${serverId}:${field}`;
+}
+
+/** Each value is sealed on its own, so listing servers can tell which are set without the key. */
+function sealSecrets(db: Db, id: string, secrets: McpSecrets): McpSecrets {
+  return {
+    token: sealText(db, sealContext(id, "token"), secrets.token),
+    clientSecret: sealText(db, sealContext(id, "clientSecret"), secrets.clientSecret),
+    privateKeyPem: sealText(db, sealContext(id, "privateKeyPem"), secrets.privateKeyPem),
+  };
+}
+
+/** Seal credentials a build before sealing stored as plain text. Returns how many servers changed. */
+export function sealStoredCredentials(db: Db): number {
+  return withTransaction(db, () => {
+    const changed = new Set<string>();
+    for (const row of db.query<{ server_id: string; secrets_json: string }, []>("SELECT server_id, secrets_json FROM mcp_secrets").all()) {
+      const stored = parseJsonObject(row.secrets_json);
+      const values = [stringField(stored, "token"), stringField(stored, "clientSecret"), stringField(stored, "privateKeyPem")];
+      if (!values.some((value) => value && !isSealed(value))) continue;
+      db.prepare("UPDATE mcp_secrets SET secrets_json = ? WHERE server_id = ?")
+        .run(JSON.stringify(sealSecrets(db, row.server_id, readSecrets(db, row.server_id))), row.server_id);
+      changed.add(row.server_id);
+    }
+    for (const row of db.query<{ server_id: string; access_token: string }, []>("SELECT server_id, access_token FROM mcp_tokens").all()) {
+      const token = isSealed(row.access_token) ? null : readToken(db, row.server_id);
+      if (!token) continue;
+      saveMcpToken(db, row.server_id, token);
+      changed.add(row.server_id);
+    }
+    for (const row of db.query<{ server_id: string; tokens_json: string | null; verifier: string | null }, []>(
+      "SELECT server_id, tokens_json, verifier FROM mcp_auth_state").all()) {
+      if (![row.tokens_json, row.verifier].some((value) => value && !isSealed(value))) continue;
+      writePersistedAuth(db, row.server_id, {});
+      changed.add(row.server_id);
+    }
+    return changed.size;
+  });
 }
 
 function readToken(db: Db, id: string): StoredToken | null {
@@ -622,9 +667,12 @@ function readToken(db: Db, id: string): StoredToken | null {
     "SELECT access_token, refresh_token, expires_at, scope, issuer FROM mcp_tokens WHERE server_id = ?",
   ).get(id);
   if (!row) return null;
+  const accessToken = openText(db, sealContext(id, "accessToken"), row.access_token);
+  if (!accessToken) return null;
+  const refreshToken = row.refresh_token ? openText(db, sealContext(id, "refreshToken"), row.refresh_token) : "";
   return {
-    accessToken: row.access_token,
-    ...(row.refresh_token ? { refreshToken: row.refresh_token } : {}),
+    accessToken,
+    ...(refreshToken ? { refreshToken } : {}),
     ...(row.expires_at ? { expiresAt: row.expires_at } : {}),
     scope: row.scope,
     issuer: row.issuer,

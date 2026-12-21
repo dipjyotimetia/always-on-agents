@@ -5,6 +5,7 @@ import { log } from "../ops/log.js";
 import { authenticateOperator } from "./auth.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { isLoopbackAddress, isTailnetAddress } from "./tailscale.js";
+import { fromTrustedProxy, proxiedClient, viaPublicOrigin } from "./proxy-trust.js";
 import type { HandlerDeps } from "./server.js";
 import * as z from "zod/mini";
 import { authRoutes } from "./ui/contract.js";
@@ -22,10 +23,11 @@ function credential(req: IncomingMessage) {
 /**
  * The caller for rate limits. On the serve socket every connection comes from
  * tailscaled, so the address it forwards (and only a tailnet one) names the
- * device; elsewhere the socket peer does. Unix sockets have no peer address.
+ * device; elsewhere the socket peer does, or the address a trusted reverse
+ * proxy forwards. Unix sockets have no peer address.
  */
 export function clientKey(
-  deps: Pick<HandlerDeps, "serveListener">,
+  deps: Pick<HandlerDeps, "serveListener" | "config">,
   req: { headers: IncomingHttpHeaders; socket: { remoteAddress?: string | undefined } },
 ): string {
   if (deps.serveListener) {
@@ -35,7 +37,8 @@ export function clientKey(
     // Funnel callers are public addresses, still forwarded by tailscaled itself.
     return last && viaFunnel(req) && isIP(last) ? `funnel:${last}` : "serve";
   }
-  return String(req.socket.remoteAddress ?? "socket");
+  const proxied = proxiedClient(deps.config, req);
+  return proxied ? `proxied:${proxied}` : String(req.socket.remoteAddress ?? "socket");
 }
 
 /** True when Tailscale Funnel (the public internet) proxied this request. */
@@ -46,6 +49,8 @@ export function viaFunnel(req: { headers: IncomingHttpHeaders }): boolean {
 export function safeTransport(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): boolean {
   if (viaFunnel(req)) return false;
   if (deps.serveListener) return true;
+  // The proxy ends TLS, and the cookie is marked Secure for it.
+  if (viaPublicOrigin(deps.config, req)) return true;
   if (!deps.config.dockerLoopback && !isLoopbackAddress(req.socket.remoteAddress ?? "")) return false;
   // The supplied Docker profile publishes this listener only on host loopback.
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "");
@@ -59,7 +64,9 @@ export function activeSession(deps: Pick<HandlerDeps, "db" | "config" | "serveLi
 export async function requestOperator(deps: HandlerDeps, req: IncomingMessage) {
   // An expired CLI credential must never silently fall back to ambient identity.
   if (req.headers.authorization !== undefined) return activeSession(deps, req);
-  return activeSession(deps, req) ?? await authenticateOperator(deps.config, req, deps.tailscale, deps.serveListener);
+  // Behind a proxy the peer is the proxy, so its tailnet identity says nothing about the caller.
+  const tailscale = fromTrustedProxy(deps.config, req) ? undefined : deps.tailscale;
+  return activeSession(deps, req) ?? await authenticateOperator(deps.config, req, tailscale, deps.serveListener);
 }
 
 let verifying = 0;
@@ -75,10 +82,10 @@ export async function authRoute(
   if (req.method !== "POST" || !["/api/auth/login", "/api/auth/logout"].includes(path)) {
     return reply(404, { error: "not found" });
   }
-  if (!safeTransport(deps, req)) return reply(403, { error: "Use localhost or Tailscale Serve." });
+  if (!safeTransport(deps, req)) return reply(403, { error: "Use localhost, Tailscale Serve or PUBLIC_ORIGIN." });
   if (req.headers["x-aoa-csrf"] !== "1") return reply(403, { error: "missing x-aoa-csrf header" });
   const cookie = (value: string, age: number) => res.setHeader("Set-Cookie",
-    `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${deps.serveListener ? "; Secure" : ""}`);
+    `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${deps.serveListener || viaPublicOrigin(config, req) ? "; Secure" : ""}`);
   if (path === "/api/auth/logout") {
     const { token, cli } = credential(req);
     if (token) revoke(db, token);

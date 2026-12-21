@@ -15,6 +15,7 @@ import { Conversations } from "./views/Conversations.js";
 import { Goals } from "./views/Goals.js";
 import { Live } from "./views/Live.js";
 import { Logs } from "./views/Logs.js";
+import { McpServers } from "./views/McpServers.js";
 import { Memory } from "./views/Memory.js";
 import { Overview } from "./views/Overview.js";
 import { Policy } from "./views/Policy.js";
@@ -32,6 +33,7 @@ const VIEW_COMPONENTS: Record<ViewId, ComponentType<ViewProps>> = {
   schedules: Schedules,
   agents: Agents,
   memory: Memory,
+  mcp: McpServers,
   usage: Usage,
   policy: Policy,
   secrets: Secrets,

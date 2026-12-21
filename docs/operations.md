@@ -240,14 +240,15 @@ When Discord is configured, notifications and approval requests go there instead
 
 Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite into `dist/ui` by `bun run build` and served by the agent itself: no second server, no CDN, no third-party origin. It has:
 
-- **Overview**: what is running now, approvals waiting, inbox backlog, runs and spend, and a live activity feed.
+- **Overview**: what the agent is doing, how much of today's run and token limits is used, everything that waits for you (approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries), goals, recent runs and a live activity feed. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every view.
 - **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
 - **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). Untrusted sessions can be cleared here.
-- **Approvals**: approve or deny deferred actions with their exact arguments.
+- **Approvals**: approve or deny deferred actions. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided.
 - **Goals & outreach**: long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat routine (schedule, last run) and the outreach budget (whether an offer is allowed now, and why not), with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
 - **Schedules**: routines (run now, pause, resume) and pending timers.
-- **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject.
-- **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults), **Secrets** (catalog and access log) and **Logs** (inbox events with retry for dead ones, and the outbox).
+- **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject. Agent files that cannot be loaded are named.
+- **MCP servers**: add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
+- **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults), **Secrets** (catalog and access log) and **Logs** (inbox events, with retry for those it gave up on; outgoing messages, with the reason a delivery failed and buttons to send it again or say whether it arrived).
 - **System**: host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process (memory, CPU, event-loop delay, child processes), the database and WAL size, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 - A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).
 

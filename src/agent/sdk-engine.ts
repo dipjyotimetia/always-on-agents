@@ -17,6 +17,7 @@ import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
 import { checkpointAsync } from "../tools/checkpoint.js";
 import { resolveForRead, resolveForWrite } from "../tools/fs.js";
+import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
@@ -104,20 +105,27 @@ function precheck(
   opts: { config: Config; policy: Policy; taint: { value: boolean } },
   name: string, input: Record<string, unknown>,
 ): Precheck {
+  let resolvedPath: string | undefined;
   try {
     const target = stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
     if (WRITE_TOOLS.has(name)) {
       if (!target) return { decision: "deny", reason: "missing file path" };
-      resolveForWrite(opts.config, target);
+      resolvedPath = resolveForWrite(opts.config, target);
     } else if (READ_TOOLS.has(name) && target) {
-      resolveForRead(opts.config, target);
+      resolvedPath = resolveForRead(opts.config, target);
     }
   } catch (error) {
     return { decision: "deny", reason: errorMessage(error) };
   }
-  const verdict = evaluatePolicy(opts.policy, { tool: name, args: input, tainted: opts.taint.value });
+  // Path rules match the real target, so a symlink or a relative path cannot dodge them.
+  const args = resolvedPath === undefined ? input : { ...input, resolvedPath };
+  const verdict = evaluatePolicy(opts.policy, { tool: name, args, tainted: opts.taint.value });
   if (name === "Bash" && verdict.decision === "allow" && resolveSandbox(opts.config) === "none") {
     return { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox is available` };
+  }
+  if (name === "Bash" && verdict.decision === "allow" && startsGit(argText(input, "command"))) {
+    const problem = untrustedGitDir(opts.config);
+    if (problem) return { decision: "ask", reason: `${verdict.reason}; raised to ask because ${problem}` };
   }
   return verdict;
 }
@@ -570,7 +578,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       db.prepare(
         `INSERT OR IGNORE INTO events (inbox_id, source, source_id, session_key, payload, max_attempts)
          VALUES (?, 'task_result', ?, ?, ?, ?)`,
-      ).run(inboxId, String(parentTaskId ?? task.id), parentSessionKey, JSON.stringify({
+      ).run(inboxId, `${String(parentTaskId ?? task.id)}:${events.map((event) => event.id).join(",")}`, parentSessionKey, JSON.stringify({
         type: "task_result", taskId: parentTaskId, agent: agent?.name ?? "general",
         goal: taskGoal, outcome: outcome.type, report: finalText.slice(0, 20_000), tainted: taint.value,
       }), config.eventMaxAttempts);

@@ -27,6 +27,11 @@ export function incrementRunsToday(db: Db, inboxId: string): number {
   return getRunsToday(db, inboxId);
 }
 
+/** Give back a run that never reached the model, so an outage does not use up the day. */
+export function refundRunToday(db: Db, inboxId: string): void {
+  db.prepare("UPDATE daily_budget SET runs = MAX(0, runs - 1) WHERE day = ? AND inbox_id = ?").run(dayKey(), inboxId);
+}
+
 export function addTokensToday(db: Db, inboxId: string, tokens: number): number {
   const day = dayKey();
   db.prepare(

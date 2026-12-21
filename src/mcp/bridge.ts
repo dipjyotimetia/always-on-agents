@@ -460,7 +460,7 @@ function deferCall(db: Db, server: RuntimeMcpServer, prepared: PreparedCall, inb
     inboxId,
     channel: "approval",
     body: `Approval required for MCP ${server.name} ${prepared.label} (${row.id})`,
-    meta: { deferredId: row.id, toolName: "mcp_tool" },
+    meta: { deferredId: row.id, toolName: "mcp_tool", sessionKey },
     idempotencyKey: `approval:${row.id}`,
   });
   return row;

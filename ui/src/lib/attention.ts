@@ -1,0 +1,66 @@
+import type { BacklogMetrics, PublicElicitation, PublicMcpServer } from "../../../src/http/ui/types.js";
+import { plural } from "./format.js";
+import type { LiveStatus } from "./live-reducer.js";
+import { formatRoute, type Route } from "./route.js";
+
+/** What waits for the operator, besides approvals (which have their own cards). Pure. */
+
+export type Notice = { id: string; tone: "warn" | "bad"; title: string; detail: string; href?: string; action?: string };
+
+/** The parts of the dashboard snapshot this reads. */
+export type AttentionSource = {
+  metrics: Pick<BacklogMetrics, "stopped" | "budgetReached" | "walletOpen" | "walletAvailableUsd" | "events" | "outboxFailed">;
+  mcp: {
+    servers: readonly Pick<PublicMcpServer, "id" | "name" | "enabled" | "lastError">[];
+    elicitations: readonly Pick<PublicElicitation, "id" | "serverId" | "serverName">[];
+  };
+};
+
+const link = (view: Route["view"], param: string | null = null) => formatRoute({ view, param });
+
+export const deadEvents = (d: AttentionSource): number => d.metrics.events["dead"] ?? 0;
+
+/** Things that stop all work; shown above every view. */
+export function blockers(d: AttentionSource): Notice[] {
+  const m = d.metrics;
+  const out: Notice[] = [];
+  if (m.stopped) out.push({ id: "stopped", tone: "warn", title: "The agent is paused.", detail: "New work is queued and starts when you resume." });
+  if (m.budgetReached) {
+    out.push({
+      id: "budget", tone: "bad", title: "Today's limit is used up.",
+      detail: "Work starts again at midnight UTC, or after you raise the daily limits.", href: link("usage"), action: "See usage",
+    });
+  } else if (m.walletOpen && m.walletAvailableUsd <= 0) {
+    out.push({ id: "wallet", tone: "bad", title: "The spend wallet is empty.", detail: "No run starts until you add funds.", href: link("usage"), action: "Add funds" });
+  }
+  return out;
+}
+
+export function attention(d: AttentionSource): Notice[] {
+  const out: Notice[] = [];
+  const dead = deadEvents(d);
+  for (const item of d.mcp.elicitations) {
+    out.push({ id: item.id, tone: "warn", title: `${item.serverName} asks a question`, detail: "A run waits for your answer.", href: link("mcp", item.serverId), action: "Answer" });
+  }
+  if (dead) {
+    out.push({ id: "dead", tone: "bad", title: `${plural(dead, "event")} could not be handled`, detail: "The agent stopped trying. Read the error, then retry.", href: link("logs", "dead"), action: "Review" });
+  }
+  if (d.metrics.outboxFailed) {
+    out.push({
+      id: "outbox", tone: "bad", title: `${plural(d.metrics.outboxFailed, "message was", "messages were")} not confirmed as delivered`,
+      detail: "Send again, or say whether it arrived.", href: link("logs", "outbox"), action: "Review",
+    });
+  }
+  for (const server of d.mcp.servers) {
+    if (server.enabled && server.lastError) {
+      out.push({ id: `mcp-${server.id}`, tone: "warn", title: `MCP server ${server.name} has a problem`, detail: server.lastError.slice(0, 160), href: link("mcp", server.id), action: "Open" });
+    }
+  }
+  return out;
+}
+
+export function streamNotice(status: LiveStatus): Notice | undefined {
+  return status === "offline"
+    ? { id: "stream", tone: "warn", title: "Live updates are off.", detail: "Reconnecting. Until then this page refreshes every few seconds." }
+    : undefined;
+}

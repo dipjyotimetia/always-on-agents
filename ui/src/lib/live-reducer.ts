@@ -9,6 +9,8 @@ export type LiveState = {
   status: LiveStatus;
   epoch: string;
   lastSeq: number;
+  /** The server's sequence at hello. Its active runs already count events up to here. */
+  helloSeq: number;
   /** Newest first, capped at FEED_CAP. */
   feed: LiveEvent[];
   /** Active runs by run id. */
@@ -27,6 +29,7 @@ export const initialLiveState: LiveState = {
   status: "connecting",
   epoch: "",
   lastSeq: 0,
+  helloSeq: 0,
   feed: [],
   active: new Map(),
 };
@@ -103,6 +106,7 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
         ...state,
         status: "live",
         epoch: hello.epoch,
+        helloSeq: hello.seq,
         lastSeq: restarted ? 0 : state.lastSeq,
         feed: restarted ? [] : state.feed,
         active: new Map(hello.active.map((run) => [run.id, run])),
@@ -116,6 +120,8 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
         if (event.seq <= lastSeq) continue;
         lastSeq = event.seq;
         fresh.push(event);
+        // Replayed history: shown in the feed, already counted in the runs hello listed.
+        if (event.seq <= state.helloSeq) continue;
         const run = applyToRun(active.get(event.runId), event);
         if (run) active.set(event.runId, run);
         else active.delete(event.runId);

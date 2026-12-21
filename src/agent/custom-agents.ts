@@ -49,14 +49,25 @@ function parseList(value: string | undefined): string[] | undefined {
     .filter(Boolean);
 }
 
-export function loadAgents(dir: string): Map<string, AgentDefinition> {
+export function loadAgents(dir: string, onError?: (file: string, error: unknown) => void): Map<string, AgentDefinition> {
   const agents = new Map<string, AgentDefinition>();
   if (!existsSync(dir)) return agents;
   for (const file of readdirSync(dir).filter((item) => item.endsWith(".md")).sort()) {
-    const { meta, body } = parseFrontmatter(readFileSync(path.join(dir, file), "utf8"));
+    let parsed: ReturnType<typeof parseFrontmatter>;
+    try {
+      parsed = parseFrontmatter(readFileSync(path.join(dir, file), "utf8"));
+    } catch (error) {
+      if (!onError) throw error;
+      onError(file, error);
+      continue;
+    }
+    const { meta, body } = parsed;
     const { name: metaName, description, model, max_turns: rawMaxTurns, tools: rawTools, verify } = meta;
     const name = metaName ?? file.replace(/\.md$/, "");
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) continue;
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) {
+      onError?.(file, new Error(`"${name.slice(0, 80)}" is not a valid agent name: use letters, digits, - and _`));
+      continue;
+    }
     const maxTurns = rawMaxTurns ? Number(rawMaxTurns) : undefined;
     const tools = parseList(rawTools);
     agents.set(name, {

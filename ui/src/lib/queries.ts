@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api } from "../../../src/http/ui/contract.js";
 import type { ChangeTopic } from "../../../src/http/ui/types.js";
@@ -41,6 +42,12 @@ export const useDashboard = () => useQuery({
   queryFn: ({ signal }) => call(api.dashboard, {}, signal),
   refetchInterval: usePollInterval(DASHBOARD_POLL_MS),
 });
+
+/** MCP server names by id. */
+export function useMcpNames(): ReadonlyMap<string, string> {
+  const servers = useDashboard().data?.mcp.servers;
+  return useMemo(() => new Map((servers ?? []).map((server) => [server.id, server.name])), [servers]);
+}
 
 /** Paged lists: newest first, one page fetched per "Load more". A refetch reloads every loaded page. */
 export const useSessions = () => useInfiniteQuery({

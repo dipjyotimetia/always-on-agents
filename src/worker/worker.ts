@@ -5,6 +5,7 @@ import { withTransaction, type Db } from "../core/db.js";
 import {
   underDailyBudget,
   incrementRunsToday,
+  refundRunToday,
   addTokensToday,
 } from "../core/budgets.js";
 import {
@@ -12,6 +13,7 @@ import {
   markEventsDone,
   markEventsFailed,
   reclaimStaleRunning,
+  reportBudgetStop,
   type InboxEvent,
 } from "../inbox/store.js";
 import { isStopped } from "../core/stop.js";
@@ -26,6 +28,7 @@ import {
 import type { CredentialStore } from "../permissions/proxy.js";
 import type { WakeBus } from "./wake.js";
 import { errorMessage } from "../util/errors.js";
+import { failureKind, type FailureKind } from "../util/failures.js";
 import { log } from "../ops/log.js";
 import { countIncident, genAiProvider, recordRunMetric, span } from "../ops/telemetry.js";
 import type { Health } from "../ops/health.js";
@@ -137,10 +140,13 @@ async function processOnce(
   const account = inboxAccount(inboxId);
   const reservation = holdMicros(config);
   releaseExpiredHolds(db);
-  const withinBudget = () => underDailyBudget(
-    db, inboxId, config.maxRunsPerDay, config.maxTokensPerDay,
-  ) && walletCanCoverRun(db, account, reservation);
-  if (!canRun() || !withinBudget()) return false;
+  const underLimits = () => underDailyBudget(db, inboxId, config.maxRunsPerDay, config.maxTokensPerDay);
+  const withinBudget = () => underLimits() && walletCanCoverRun(db, account, reservation);
+  if (!canRun()) return false;
+  if (!withinBudget()) {
+    fenced(() => reportBudgetStop(db, inboxId, underLimits() ? "wallet" : "daily limit"));
+    return false;
+  }
 
   const stop = new AbortController();
   const runSignal = AbortSignal.any([signal, stop.signal]);
@@ -214,14 +220,16 @@ async function processOnce(
           const liveRun = services?.live?.begin({ sessionKey, events: batch });
           let committed: { type: string; [key: string]: unknown } | undefined;
           let holdId: number | undefined;
-          let holdAmount = 0;
-          let chargeRun = false;
           let tokensIn = 0;
           let tokensOut = 0;
           // Summed per model call at the price of the model that answered (or the SDK's own total).
           let costUsd = 0;
           let runError: string | undefined;
           let agentName = "main";
+          const settleFailure = (error: string, kind: FailureKind) => {
+            markEventsFailed(db, ids, error, kind);
+            if (kind === "outage" && tokensIn + tokensOut === 0) refundRunToday(db, inboxId);
+          };
           try {
             if (walletIsOpen(db, account)) {
               try {
@@ -234,7 +242,6 @@ async function processOnce(
                   ttlMs: Math.max(config.maxWallMsPerRun * 2, 60_000),
                 }));
                 holdId = hold.id;
-                holdAmount = hold.amount;
                 runSpan.event("aoa.wallet.hold", { "aoa.wallet.hold_id": hold.id, "aoa.wallet.amount_usd": hold.amount / 1_000_000 });
               } catch (error) {
                 if (error instanceof LedgerError && error.code === "insufficient") {
@@ -260,7 +267,7 @@ async function processOnce(
                 committed = outcome;
                 if (outcome.type === "error") {
                   failed = true;
-                  markEventsFailed(db, ids, outcome.error);
+                  settleFailure(outcome.error, failureKind(outcome.error));
                 } else {
                   markEventsDone(db, ids);
                 }
@@ -272,7 +279,6 @@ async function processOnce(
                 addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens);
               }),
             });
-            chargeRun = true;
             liveRun?.end(committed ?? { type: "error", error: "run ended without an outcome" });
           } catch (error) {
             liveRun?.end(runSignal.aborted
@@ -280,15 +286,13 @@ async function processOnce(
               : { type: "error", error: errorMessage(error) });
             if (runSignal.aborted) return;
             failed = true;
-            chargeRun = true;
             runError = errorMessage(error);
-            fenced(() => markEventsFailed(
-              db, ids, errorMessage(error),
-            ));
+            fenced(() => settleFailure(errorMessage(error), failureKind(error)));
           } finally {
             const settledId = holdId;
             if (settledId !== undefined) {
-              const amount = chargeRun ? Math.min(holdAmount, costMicros(costUsd)) : 0;
+              // Whatever the models already billed is charged, also when the run was cut short.
+              const amount = costMicros(costUsd);
               try {
                 fenced(() => settleHold(db, settledId, amount));
                 runSpan.event("aoa.wallet.settle", { "aoa.wallet.hold_id": settledId, "aoa.wallet.amount_usd": amount / 1_000_000 });

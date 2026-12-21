@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -69,6 +69,7 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   approveSkill: { params: { name: "missing" } },
   rejectSkill: { params: { name: "missing" } },
   retryEvent: { params: { id: "999999" } },
+  resolveDelivery: { params: { id: "999999" }, body: { decision: "retry" } },
   fundWallet: { body: { amount: "1.00", account: "inbox:default" } },
   setGoalStatus: { params: { slug: "tidy" }, body: { status: "paused" } },
   reopenOutreach: { body: { topic: "weather" } },
@@ -109,6 +110,72 @@ describe("API contract", () => {
       const paused = z.object({ routine: z.object({ name: z.string(), status: z.string() }) })
         .parse(await (await request("pauseRoutine", base)).json());
       expect(paused.routine.status).toBe("cancelled");
+    } finally {
+      await close();
+    }
+  });
+
+  it("resolves deliveries and shows why they failed", async () => {
+    const { base, close } = await serve();
+    try {
+      const add = (key: string, meta: Record<string, unknown>) => {
+        enqueueOutbox(runtime.db, { channel: "notification", body: key, idempotencyKey: key });
+        runtime.db.run("UPDATE outbox SET status = 'failed', attempts = 5, meta = ? WHERE body = ?", [JSON.stringify(meta), key]);
+        return z.object({ id: z.number() }).parse(runtime.db.query("SELECT id FROM outbox WHERE body = ?").get(key)).id;
+      };
+      const failed = add("failed", { error: "HTTP 500" });
+      const unknown = add("unknown", { error: "socket closed", uncertain: true });
+      const rows = z.object({ outbox: z.array(z.object({ status: z.string(), error: z.string().nullable() })) })
+        .parse(await (await fetch(`${base}/api/outbox`, { headers })).json()).outbox;
+      expect(rows).toEqual([{ status: "uncertain", error: "socket closed" }, { status: "failed", error: "HTTP 500" }]);
+      const resolve = async (id: number, decision: string) =>
+        (await fetch(`${base}/api/outbox/${id}/resolve`, { method: "POST", headers, body: JSON.stringify({ decision }) })).status;
+      expect(await resolve(unknown, "retry")).toBe(409); // an unknown outcome needs an answer, not a retry
+      expect(await resolve(unknown, "sent")).toBe(200);
+      expect(await resolve(failed, "retry")).toBe(200);
+      expect(await resolve(failed, "later")).toBe(400);
+      expect(runtime.db.query("SELECT status FROM outbox ORDER BY id").all()).toEqual([{ status: "pending" }, { status: "sent" }]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("keeps a slow reader connected while it replays a long feed", async () => {
+    const { base, close } = await serve();
+    const run = runtime.live.begin({ sessionKey: "ui:long", events: [] });
+    for (let i = 0; i < 300; i++) run.text("y".repeat(1_500));
+    const total = runtime.live.recent(0).length;
+    const stop = new AbortController();
+    try {
+      const res = await fetch(`${base}/api/stream?since=0`, { headers, signal: stop.signal });
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      let text = "";
+      while ((text.match(/event: live/g) ?? []).length < total) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("the server closed the stream");
+        text += decoder.decode(value, { stream: true });
+      }
+      run.text("still here");
+      while (!text.includes("still here")) text += decoder.decode((await reader.read()).value, { stream: true });
+    } finally {
+      stop.abort();
+      await close();
+    }
+  });
+
+  it("lists the catalog when one agent file is broken", async () => {
+    mkdirSync(runtime.config.agentsDir, { recursive: true });
+    writeFileSync(path.join(runtime.config.agentsDir, "good.md"), "---\nname: good\ndescription: Works.\n---\nPrompt\n");
+    writeFileSync(path.join(runtime.config.agentsDir, "misnamed.md"), "---\nname: not a name\n---\nPrompt\n");
+    mkdirSync(path.join(runtime.config.agentsDir, "bad.md")); // cannot be read as a file
+    const { base, close } = await serve();
+    try {
+      const data = z.object({ agents: z.array(z.object({ name: z.string() })), problems: z.array(z.string()) })
+        .parse(await (await fetch(`${base}/api/catalog`, { headers })).json());
+      expect(data.agents).toEqual([{ name: "good" }]);
+      expect(data.problems.join()).toMatch(/bad\.md.*misnamed\.md/);
     } finally {
       await close();
     }
@@ -241,7 +308,7 @@ describe("change feed", () => {
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'",
     ).get()?.n;
     expect(triggers).toBe(13 * 3);
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(11);
   });
 
   it("sends changed frames on the stream", async () => {

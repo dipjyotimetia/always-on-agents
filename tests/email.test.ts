@@ -36,6 +36,7 @@ type Call = { method: string; url: URL; headers: Headers; body: unknown };
 /** A fake AgentMail API holding one inbox. */
 function fakeAgentMail(messages: Array<Record<string, unknown>>) {
   const calls: Call[] = [];
+  const broken = new Map<string, number>();
   const impl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const call: Call = {
@@ -51,12 +52,14 @@ function fakeAgentMail(messages: Array<Record<string, unknown>>) {
       const after = url.searchParams.get("after") ?? "";
       return json({ count: 0, messages: messages.filter((m) => String(stringField(m, "timestamp")) > after).map(({ text: _text, ...item }) => item) });
     }
+    const failure = one ? broken.get(decodeURIComponent(one[1]!)) : undefined;
+    if (failure) return new Response("no", { status: failure });
     if (call.method === "GET" && one) return json(messages.find((m) => stringField(m, "message_id") === decodeURIComponent(one[1]!)));
     if (call.method === "POST") return json({ message_id: "sent-1", thread_id: "t-1" });
     return new Response("not found", { status: 404 });
   };
   const fetchImpl: typeof fetch = Object.assign(impl, { preconnect: fetch.preconnect });
-  return { calls, fetchImpl };
+  return { calls, broken, fetchImpl };
 }
 
 const inbound = (id: string, from: string, timestamp: string, extra: Record<string, unknown> = {}) => ({
@@ -102,6 +105,21 @@ describe("send_external arguments", () => {
 });
 
 describe("agentmail connector", () => {
+  it("skips a message that cannot be fetched instead of holding back later mail", async () => {
+    const mail = [inbound("gone", "ann@example.com", "2999-01-01T00:00:01.000Z"), inbound("next", "ann@example.com", "2999-01-01T00:00:02.000Z")];
+    const api = fakeAgentMail(mail);
+    const connector = createAgentMailConnector({
+      db: runtime.db, config: runtime.config, apiKey: "am_test", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
+    });
+    await connector.poll();
+    api.broken.set("<gone@mail.example.com>", 404);
+    expect(await connector.poll()).toBe(1);
+    mail.push(inbound("flaky", "ann@example.com", "2999-01-01T00:00:03.000Z"), inbound("last", "ann@example.com", "2999-01-01T00:00:04.000Z"));
+    api.broken.set("<flaky@mail.example.com>", 500);
+    for (let i = 0; i < 4; i++) await expect(connector.poll()).rejects.toThrow("500");
+    expect(await connector.poll()).toBe(1);
+  });
+
   it("starts from now, then turns new received mail into tainted email events once", async () => {
     const mail = [
       inbound("m1", "Ann <ann@example.com>", "2999-01-01T00:00:01.000Z"),

@@ -189,7 +189,7 @@ function aad(inboxId: string, name: string, version: number, kind: string): Buff
   return Buffer.from(`${inboxId}\0${name}\0${version}\0${kind}`, "utf8");
 }
 
-function seal(key: Buffer, aadBytes: Buffer, plaintext: string): { ciphertext: string; nonce: string; tag: string } {
+export function seal(key: Buffer, aadBytes: Buffer, plaintext: string): { ciphertext: string; nonce: string; tag: string } {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(aadBytes);
@@ -201,7 +201,7 @@ function seal(key: Buffer, aadBytes: Buffer, plaintext: string): { ciphertext: s
   };
 }
 
-function open(key: Buffer, aadBytes: Buffer, row: Row): string {
+export function open(key: Buffer, aadBytes: Buffer, row: Pick<Row, "nonce" | "tag" | "ciphertext">): string {
   const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(row.nonce, "base64"));
   decipher.setAAD(aadBytes);
   decipher.setAuthTag(Buffer.from(row.tag, "base64"));
@@ -212,7 +212,7 @@ function open(key: Buffer, aadBytes: Buffer, row: Row): string {
   return plain.toString("utf8");
 }
 
-function loadVaultKey(config: Config, create: boolean): { key: Buffer; keyId: string } {
+export function loadVaultKey(config: Config, create: boolean): { key: Buffer; keyId: string } {
   if (config.vaultKey) return keyFromHex(config.vaultKey);
   const file = vaultKeyPath(config);
   if (!existsSync(file)) {

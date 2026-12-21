@@ -1,4 +1,6 @@
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Config } from "../core/config.js";
@@ -22,17 +24,30 @@ export function validateName(name: string) {
   }
 }
 
-export function snapshot(root: string, omitGit = false): Tree {
+/** Installed dependencies: large, full of links, and rebuilt from a lockfile. Never copied or published. */
+const DEPENDENCIES = "node_modules";
+
+/**
+ * Read a folder into a tree. A job's result is read strictly: a link or special
+ * file in it is refused. The original workspace is read with `skipped`, which
+ * collects what a copy cannot hold (links, special files, nested repositories'
+ * .git, dependencies) and leaves those paths alone instead of failing the job.
+ */
+export function snapshot(root: string, skipped?: string[]): Tree {
   const entries: Tree = [];
   let bytes = 0;
   function visit(dir: string) {
     for (const item of readdirSync(path.join(root, dir)).sort()) {
-      if (!dir && omitGit && item === ".git") continue;
       const name = dir ? dir + "/" + item : item;
-      validateName(name);
       const file = path.join(root, name);
       const stat = lstatSync(file);
-      if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1)) throw new Error("Snapshots reject links and special files");
+      const ordinary = stat.isDirectory() || (stat.isFile() && stat.nlink === 1);
+      if (item === DEPENDENCIES || (skipped && (!ordinary || item.toLowerCase() === ".git"))) {
+        skipped?.push(name);
+        continue;
+      }
+      validateName(name);
+      if (!ordinary) throw new Error("Snapshots reject links and special files");
       if (stat.isFile()) bytes += stat.size;
       if (bytes > MAX_BYTES || entries.length >= MAX_ENTRIES) throw new Error("Workspace snapshot exceeds limits");
       entries.push({ name, mode: stat.mode & 0o777, data: stat.isDirectory() ? null : readFileSync(file).toString("base64") });
@@ -64,7 +79,7 @@ export function unpack(root: string, tree: Tree) {
   }
 }
 
-export function captureWorkspace(config: Config) {
+export function captureWorkspace(config: Config, skipped: string[] = []): Tree {
   const root = realpathSync(config.workspaceDir);
   for (const target of [config.dataDir, ...config.sandboxHidePaths]) {
     const hidden = realResolve(path.resolve(target));
@@ -72,19 +87,32 @@ export function captureWorkspace(config: Config) {
       throw new Error("Workspace overlaps a protected path");
     }
   }
-  return snapshot(config.workspaceDir, true);
+  return snapshot(config.workspaceDir, skipped);
 }
 
-function same(a: Tree, b: Tree) {
-  return a.length === b.length && a.every((item, i) => {
-    const other = b[i];
-    return item.name === other?.name && item.mode === other.mode && item.data === other.data;
-  });
+type Entry = Tree[number];
+
+function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined && a.mode === b.mode && a.data === b.data);
 }
 
-/** Called synchronously while holding the runtime workspace lock. Stage every byte before changing the base. */
+const byName = (tree: Tree) => new Map(tree.map((entry) => [entry.name, entry]));
+const depth = (name: string) => name.split("/").length;
+
+/**
+ * Publish a job's result into the workspace it was copied from. Called
+ * synchronously while holding the runtime workspace lock.
+ *
+ * Only the paths the job changed are touched, so jobs that ran side by side can
+ * each publish. A path that also changed in the workspace meanwhile, to
+ * something else, is a conflict: nothing is applied. Every byte is staged
+ * before the workspace changes, and an I/O error rolls back.
+ */
 export function promote(config: Config, before: Tree, after: Tree) {
-  if (same(before, after)) return;
+  const old = byName(before);
+  const next = byName(after);
+  const changed = [...new Set([...old.keys(), ...next.keys()])].filter((name) => !sameEntry(old.get(name), next.get(name)));
+  if (changed.length === 0) return;
   const root = config.workspaceDir;
   const work = mkdtempSync(path.join(path.dirname(root), ".aoa-promote-"));
   const staged = path.join(work, "new");
@@ -94,19 +122,66 @@ export function promote(config: Config, before: Tree, after: Tree) {
   try {
     mkdirSync(staged);
     mkdirSync(saved);
+    // Also validates names, order and limits of a tree that came from the executor.
     unpack(staged, after);
-    if (!same(before, captureWorkspace(config))) throw new Error("Workspace changed during job. No changes applied.");
-    const byRoot = (tree: Tree) => Object.groupBy(tree, entry => entry.name.split("/")[0] ?? "");
-    const oldNames = byRoot(before);
-    const newNames = byRoot(after);
-    const move = (from: string, to: string) => {
-      renameSync(from, to);
-      undo.push(() => renameSync(to, from));
-    };
-    for (const name of new Set([...Object.keys(oldNames), ...Object.keys(newNames)])) {
-      if (same(oldNames[name] ?? [], newNames[name] ?? [])) continue;
-      if (oldNames[name]) move(path.join(root, name), path.join(saved, name));
-      if (newNames[name]) move(path.join(staged, name), path.join(root, name));
+    const skipped: string[] = [];
+    const current = byName(captureWorkspace(config, skipped));
+    const conflict = (name: string) => new Error(`Workspace changed during job (${name}). No changes applied.`);
+    const apply = changed.filter((name) => {
+      const now = current.get(name);
+      if (sameEntry(now, next.get(name)) && !skipped.includes(name)) return false;
+      if (!sameEntry(now, old.get(name)) || skipped.includes(name)) throw conflict(name);
+      return true;
+    });
+
+    const inBase = (name: string) => path.join(root, name);
+    // Children before parents: files move aside, then folders that are left empty go.
+    const removed = apply.filter((name) => {
+      const was = old.get(name);
+      return was && (!next.has(name) || was.data !== null || next.get(name)?.data !== null);
+    }).sort((a, b) => depth(b) - depth(a));
+    for (const [index, name] of removed.entries()) {
+      if (old.get(name)?.data !== null) {
+        const aside = path.join(saved, String(index));
+        renameSync(inBase(name), aside);
+        undo.push(() => renameSync(aside, inBase(name)));
+      } else if (readdirSync(inBase(name)).length === 0) {
+        const mode = old.get(name)?.mode ?? 0o700;
+        rmdirSync(inBase(name));
+        undo.push(() => {
+          mkdirSync(inBase(name));
+          chmodSync(inBase(name), mode);
+        });
+      } else if (next.has(name)) {
+        throw conflict(name); // a file would replace a folder that still holds something
+      }
+      // Otherwise the folder holds files the job never saw, so it stays.
+    }
+    const added = apply.filter((name) => next.has(name)).sort((a, b) => depth(a) - depth(b));
+    const modes: Array<{ name: string; from: number; to: number }> = [];
+    for (const name of added) {
+      const entry = next.get(name);
+      if (!entry) continue;
+      const parent = path.dirname(name);
+      if (parent !== "." && !lstatSync(inBase(parent), { throwIfNoEntry: false })?.isDirectory()) throw conflict(name);
+      if (entry.data !== null) {
+        const source = path.join(staged, name);
+        chmodSync(path.dirname(source), 0o700);
+        renameSync(source, inBase(name));
+        undo.push(() => rmSync(inBase(name)));
+      } else {
+        const existed = old.get(name)?.data === null;
+        if (!existed) {
+          mkdirSync(inBase(name), { mode: 0o700 });
+          undo.push(() => rmdirSync(inBase(name)));
+        }
+        modes.push({ name, from: existed ? old.get(name)?.mode ?? 0o700 : 0o700, to: entry.mode });
+      }
+    }
+    // Last and deepest first, so a folder made read-only does not block its own contents.
+    for (const { name, from, to } of modes.toReversed()) {
+      chmodSync(inBase(name), to);
+      undo.push(() => chmodSync(inBase(name), from));
     }
   } catch (error) {
     try {
@@ -122,7 +197,8 @@ export function promote(config: Config, before: Tree, after: Tree) {
 }
 
 export function stageWorkspace(config: Config) {
-  const before = captureWorkspace(config);
+  const skipped: string[] = [];
+  const before = captureWorkspace(config, skipped);
   const work = mkdtempSync(path.join(path.dirname(config.workspaceDir), ".aoa-job-"));
   const workspaceDir = path.join(work, "workspace");
   const close = () => rmSync(work, { recursive: true, force: true });
@@ -134,7 +210,7 @@ export function stageWorkspace(config: Config) {
       readRoots: [workspaceDir, ...config.readRoots.filter(root => root !== config.workspaceDir)],
       sandboxHidePaths: [...config.sandboxHidePaths, config.workspaceDir],
     };
-    return { config: child, close, promote: () => promote(config, before, snapshot(workspaceDir)) };
+    return { config: child, skipped: skipped.filter((name) => name !== ".git"), close, promote: () => promote(config, before, snapshot(workspaceDir)) };
   } catch (error) {
     close();
     throw error;

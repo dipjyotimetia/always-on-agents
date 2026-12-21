@@ -24,6 +24,7 @@ export function messageText(content: string): string {
     if (events.length > 0 && payloads.every((payload) => isRecord(payload) && payload["type"] === "operator_message")) {
       return payloads.map((payload) => (isRecord(payload) ? str(payload, "text") ?? "" : "")).join("\n\n");
     }
+    if (parsed["type"] === "approval_result" && parsed["decision"] === "expired") return "The approval request expired before you answered.";
     if (parsed["type"] === "approval_result") return `You ${str(parsed, "decision") ?? "decided"} the pending action.`;
   } catch {
     // Not JSON: plain text.
@@ -68,7 +69,7 @@ export function buildTranscript(entries: readonly TranscriptEntry[]): Transcript
   return out;
 }
 
-/** Whether the transcript already holds a message the operator queued. */
-export function transcriptHasMessage(entries: readonly TranscriptEntry[], text: string): boolean {
-  return entries.some((entry) => entry["role"] === "user" && messageText(entry.content).includes(text));
+/** How many user turns hold this text. A queued message is in once the count passes what it was when sent. */
+export function countMessage(entries: readonly TranscriptEntry[], text: string): number {
+  return entries.filter((entry) => entry["role"] === "user" && messageText(entry.content).includes(text)).length;
 }

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
+import { proxyList } from "../http/proxy-trust.js";
 import { nextCronTime } from "../timers/cron.js";
 
 function envString(name: string): string | undefined {
@@ -240,6 +241,10 @@ export interface HttpConfig {
   uiDir: string | undefined;
   /** Extra Host header values accepted besides loopback, e.g. behind a reverse proxy. */
   allowedHosts: string[];
+  /** Addresses or CIDR ranges of reverse proxies whose x-forwarded-* headers are believed. */
+  trustedProxies: string[];
+  /** The https origin those proxies serve, such as https://agent.example.com. */
+  publicOrigin: string | undefined;
   /** Listen on a Unix socket (mode 0600) instead of TCP. */
   socketPath: string | undefined;
   /**
@@ -488,6 +493,8 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     uiDir: "uiDir" in overrides ? overrides.uiDir : resolvedPath(envString("UI_DIR")),
     // Host values may carry a port, so this list splits on commas only.
     allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
+    trustedProxies: overrides.trustedProxies ?? envList("TRUSTED_PROXIES", [], /,/),
+    publicOrigin: overrides.publicOrigin ?? (envString("PUBLIC_ORIGIN") || undefined),
     socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
     tailscaleUsers: (overrides.tailscaleUsers ?? envList("TAILSCALE_USERS", [], /,/)).map((login) => login.toLowerCase()),
     tailscaleNodes: (overrides.tailscaleNodes ?? envList("TAILSCALE_NODES", [], /,/)).map((node) => node.toLowerCase().replace(/\.$/, "")),
@@ -741,6 +748,16 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (!Number.isSafeInteger(config.discordRateLimitPerMinute) || config.discordRateLimitPerMinute < 1) {
     throw new Error("DISCORD_RATE_LIMIT_PER_MINUTE must be 1 or more");
+  }
+  proxyList(config.trustedProxies);
+  if (config.publicOrigin !== undefined) {
+    if (!URL.canParse(config.publicOrigin) || new URL(config.publicOrigin).origin !== config.publicOrigin ||
+        !config.publicOrigin.startsWith("https://")) {
+      throw new Error("PUBLIC_ORIGIN must be an https origin with no path, such as https://agent.example.com");
+    }
+    if (config.trustedProxies.length === 0) {
+      throw new Error("PUBLIC_ORIGIN needs TRUSTED_PROXIES: the address your reverse proxy connects from, such as 127.0.0.1");
+    }
   }
   if (isWildcardHost(config.host) && !config.allowPublicBind && !config.dockerLoopback && !runningInContainer()) {
     throw new Error(

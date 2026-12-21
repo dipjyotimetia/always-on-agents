@@ -31,7 +31,7 @@ export function Panel({
   title, actions, children, flush, className, id,
 }: { title: ReactNode; actions?: ReactNode; children: ReactNode; flush?: boolean; className?: string; id?: string }) {
   return (
-    <section className={`panel ${className ?? ""}`} aria-labelledby={id ? `${id}-title` : undefined}>
+    <section id={id} className={`panel ${className ?? ""}`} aria-labelledby={id ? `${id}-title` : undefined}>
       <header className="panel-head">
         <h2 id={id ? `${id}-title` : undefined}>{title}</h2>
         {actions ? <div className="panel-actions">{actions}</div> : null}

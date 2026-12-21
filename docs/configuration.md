@@ -33,6 +33,8 @@ Annotated templates:
 | `PORT` | `8787` | TCP port. |
 | `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. The Host header check is skipped on the socket. |
 | `ALLOWED_HOSTS` | empty | Extra `Host` header values accepted besides loopback, for example behind a reverse proxy. Include `:port` if clients send it. |
+| `TRUSTED_PROXIES` | empty | Addresses or CIDR ranges your reverse proxy connects from, such as `127.0.0.1`. Its `X-Forwarded-For` then names the client for rate limits. Headers from any other address are ignored. See [reverse proxies](setup/remote-access.md#other-tunnels-and-reverse-proxies). |
+| `PUBLIC_ORIGIN` | unset | The one `https://` origin that proxy serves, such as `https://agent.example.com`. Turns on browser sign-in through it. Needs `TRUSTED_PROXIES`. |
 | `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |
 | `WEBHOOK_REQUIRE_TIMESTAMP` | `false` | Refuse signed events without `x-timestamp`. With a timestamp, the signature covers `<timestamp>.<body>` and the request must be within five minutes of the server clock. |
 | `ALLOW_FUNNEL_EVENTS` | `false` | Accept signed, timestamped `POST /events` that arrive through Tailscale Funnel. Every other Funnel request is refused either way. |
@@ -81,16 +83,16 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `MAX_TURNS_PER_RUN` | `40` | Model turns per run. |
 | `MAX_TOKENS_PER_RUN` | `400000` | Tokens per run. |
 | `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds. |
-| `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. |
+| `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. When this or the token limit is used up, queued work waits until midnight UTC; you get one message about it and the control UI shows it. |
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
 | `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
 | `COST_PER_MTOK_IN` | `3` | Fallback USD per million input tokens, for a model with no price in the built-in table or `pricing.json`. See [Model prices](#model-prices). |
 | `COST_PER_MTOK_OUT` | `15` | Fallback USD per million output tokens, as above. |
-| `EVENT_MAX_ATTEMPTS` | `3` | Attempts before an inbox event moves to the dead-letter state. |
+| `EVENT_MAX_ATTEMPTS` | `3` | Attempts before an inbox event moves to the dead-letter state. When the model provider cannot be reached, is overloaded or limits the rate, the try does not count: the event is retried for about six hours first. Errors a retry cannot fix, such as a spent token budget, are not retried. |
 | `MIN_FOLLOWUP_SECONDS` | `60` | Shortest delay for a follow-up; an earlier time is moved out to this delay. |
 | `MAX_ACTIVE_FOLLOWUPS` | `20` | Most follow-ups that may be pending at once. |
-| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log and the secret audit are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
+| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log and the secret audit are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
 | `SESSION_MAX_MESSAGES` | `40` | Messages in a session before older ones are compacted. |
 | `SESSION_KEEP_RECENT` | `12` | Recent messages kept verbatim when compacting. |
 | `AUTO_NOTIFY_BARE_TEXT` | `false` | Turn a run's bare final text into a notification. Off by default: the agent must call `notify_user`. |
@@ -281,7 +283,7 @@ When upgrading from the earlier Node runtime, stop the old process and point Bun
 
 ## Model prices
 
-Every model call is costed at the price of the provider and model that answered it: the main model, a `BRAIN_FALLBACK` provider that took over, a custom agent's or subagent's `model:`, and the compaction summary. Those costs are summed per run into `run_log.cost_usd`, the `usage` report, the spend wallet's charge (still capped by the run's hold), the `aoa.run.cost` metric and the span attributes. The Claude Agent SDK engine reports its own cost per run, and that number is used as is.
+Every model call is costed at the price of the provider and model that answered it: the main model, a `BRAIN_FALLBACK` provider that took over, a custom agent's or subagent's `model:`, and the compaction summary. Those costs are summed per run into `run_log.cost_usd`, the `usage` report, the spend wallet's charge (a run that costs more than its hold takes the rest from the wallet, down to zero), the `aoa.run.cost` metric and the span attributes. The Claude Agent SDK engine reports its own cost per run, and that number is used as is.
 
 A price is found in this order:
 
@@ -349,7 +351,7 @@ If an edited file fails to load, the runtime logs the error and keeps the last g
 
 ## mcp.json
 
-MCP servers to start over stdio. See [`examples/mcp.json`](../examples/mcp.json).
+MCP servers to start over stdio; remote ones are added [in the control UI](tools-and-agents.md#remote-mcp-servers). See [`examples/mcp.json`](../examples/mcp.json).
 
 ```json
 {
@@ -363,7 +365,7 @@ MCP servers to start over stdio. See [`examples/mcp.json`](../examples/mcp.json)
 }
 ```
 
-The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`. `${VAR}` in `env` values is expanded from the runtime's environment. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. Tools appear as `mcp__<server>__<tool>` and default to `ask`.
+The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`. `${VAR}` in `env` values is expanded from the runtime's environment. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. Tools appear as `mcp__<server>__<tool>` and default to `ask`.
 
 MCP servers run as the service user outside the sandbox. Only configure servers you trust.
 

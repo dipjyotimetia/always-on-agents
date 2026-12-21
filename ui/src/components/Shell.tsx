@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import { call } from "../lib/api.js";
+import { blockers, deadEvents, streamNotice } from "../lib/attention.js";
 import { useSession } from "../lib/auth.js";
 import { useLive } from "../lib/live.js";
 import { useAction, useDashboard } from "../lib/queries.js";
@@ -10,6 +11,7 @@ import { useConfirm } from "./ConfirmDialog.js";
 import {
   IconHelp, IconMoon, IconMore, IconPause, IconPlay, IconSignOut, IconSun, IconSystem, VIEW_ICONS,
 } from "./icons.js";
+import { NoticeList } from "./Notices.js";
 import { Button } from "./primitives.js";
 
 const MOBILE_TABS: readonly ViewId[] = ["overview", "live", "sessions", "approvals"];
@@ -66,7 +68,10 @@ function NavLink({ id, current, badge, onNavigate }: { id: ViewId; current: View
   );
 }
 
-function Sidebar({ view, pending, name }: { view: ViewId; pending: number; name: string }) {
+/** What waits in each view, shown as a count beside it. */
+type Waiting = Partial<Record<ViewId, number>>;
+
+function Sidebar({ view, waiting, name }: { view: ViewId; waiting: Waiting; name: string }) {
   return (
     <aside className="sidebar" aria-label="Main">
       <Brand name={name} />
@@ -75,7 +80,7 @@ function Sidebar({ view, pending, name }: { view: ViewId; pending: number; name:
           <div key={group} className="nav-group">
             <p className="nav-group-label">{group}</p>
             {VIEWS.filter((meta) => meta.group === group).map((meta) => (
-              <NavLink key={meta.id} id={meta.id} current={view} badge={meta.id === "approvals" ? pending : 0} />
+              <NavLink key={meta.id} id={meta.id} current={view} badge={waiting[meta.id] ?? 0} />
             ))}
           </div>
         ))}
@@ -126,12 +131,13 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
         <p className="muted">{meta.description}</p>
       </div>
       <div className="topbar-actions">
-        <span className={`pill pill-${streamTone}`} title="Live feed connection">{streamLabel}</span>
+        <span className={`pill pill-${streamTone} pill-stream`} title="Live feed connection"><span className="pill-text">{streamLabel}</span></span>
         <span className={`pill ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}>
           {stopped ? "paused" : running ? `${running} running` : "idle"}
         </span>
         <Button
-          variant={stopped ? "ok" : "warn"}
+          variant={stopped ? "primary" : "default"}
+          className="pause-btn"
           icon={stopped ? <IconPlay /> : <IconPause />}
           disabled={toggle.isPending}
           onClick={async () => {
@@ -159,16 +165,17 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
   );
 }
 
-function MobileNav({ view, pending }: { view: ViewId; pending: number }) {
+function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
   const sheet = useRef<HTMLDialogElement>(null);
   const moreActive = !MOBILE_TABS.includes(view);
+  const elsewhere = VIEWS.reduce((sum, meta) => sum + (MOBILE_TABS.includes(meta.id) ? 0 : waiting[meta.id] ?? 0), 0);
   const close = () => sheet.current?.close();
   return (
     <>
       <nav className="mobile-nav" aria-label="Views">
         {MOBILE_TABS.map((id) => {
           const Icon = VIEW_ICONS[id];
-          const badge = id === "approvals" ? pending : 0;
+          const badge = waiting[id] ?? 0;
           return (
             <a key={id} href={formatRoute({ view: id, param: null })} className="tab" aria-current={id === view ? "page" : undefined}>
               <span className="tab-icon"><Icon />{badge > 0 ? <span className="tab-badge">{badge}<span className="sr-only"> waiting</span></span> : null}</span>
@@ -183,7 +190,7 @@ function MobileNav({ view, pending }: { view: ViewId; pending: number }) {
           aria-haspopup="dialog"
           onClick={() => sheet.current?.showModal()}
         >
-          <span className="tab-icon"><IconMore /></span>
+          <span className="tab-icon"><IconMore />{elsewhere > 0 ? <span className="tab-badge">{elsewhere}<span className="sr-only"> waiting</span></span> : null}</span>
           <span>More</span>
         </button>
       </nav>
@@ -196,7 +203,7 @@ function MobileNav({ view, pending }: { view: ViewId; pending: number }) {
             return (
               <div key={group} className="nav-group">
                 <p className="nav-group-label">{group}</p>
-                {items.map((meta) => <NavLink key={meta.id} id={meta.id} current={view} badge={0} onNavigate={close} />)}
+                {items.map((meta) => <NavLink key={meta.id} id={meta.id} current={view} badge={waiting[meta.id] ?? 0} onNavigate={close} />)}
               </div>
             );
           })}
@@ -294,7 +301,14 @@ export function Shell({ route, navigate, children }: { route: Route; navigate(ro
   const dashboard = useDashboard();
   const [help, setHelp] = useState(false);
   const openHelp = useCallback(() => setHelp(true), []);
-  const pending = dashboard.data?.metrics.deferredPending ?? 0;
+  const { state } = useLive();
+  const data = dashboard.data;
+  const pending = data?.metrics.deferredPending ?? 0;
+  const waiting: Waiting = data ? {
+    approvals: pending, mcp: data.mcp.elicitations.length, logs: deadEvents(data) + data.metrics.outboxFailed,
+  } : {};
+  const stream = streamNotice(state.status);
+  const notices = [...(data ? blockers(data) : []), ...(stream ? [stream] : [])];
   const name = dashboard.data?.agentName ?? whoami.agentName;
   useShortcuts(navigate, openHelp);
 
@@ -305,12 +319,13 @@ export function Shell({ route, navigate, children }: { route: Route; navigate(ro
   return (
     <div className="shell">
       <button type="button" className="skip-link" onClick={() => document.getElementById("main")?.focus()}>Skip to content</button>
-      <Sidebar view={route.view} pending={pending} name={name} />
+      <Sidebar view={route.view} waiting={waiting} name={name} />
       <div className="workspace">
         <TopBar view={route.view} onHelp={openHelp} />
+        <NoticeList label="Status" items={notices} />
         <main id="main" className="view" tabIndex={-1}>{children}</main>
       </div>
-      <MobileNav view={route.view} pending={pending} />
+      <MobileNav view={route.view} waiting={waiting} />
       <HelpDialog open={help} onClose={() => setHelp(false)} />
     </div>
   );

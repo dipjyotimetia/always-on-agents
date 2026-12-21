@@ -132,7 +132,7 @@ export function getSessionDetail(
 export function listApprovals(db: Db, limit = 100, pendingOnly = false): ApprovalRow[] {
   return db.query<ApprovalRow, [number]>(
     `SELECT id, session_key AS sessionKey, tool_name AS toolName, arguments_json AS arguments, status,
-            created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt,
+            created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt, resolved_by AS resolvedBy,
             executed_at AS executedAt, substr(COALESCE(result_json, ''), 1, 2000) AS result
      FROM deferred_calls ${pendingOnly ? "WHERE status = 'pending'" : ""}
      ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT ?`,
@@ -169,7 +169,10 @@ function withLastRun(db: Db, routine: Routine): RoutineWithLastRun {
 }
 
 export function listCatalog(config: Config): CatalogResponse {
-  const agents = [...loadAgents(config.agentsDir).values()].map((agent) => ({
+  const problems: string[] = [];
+  // One unreadable file must not hide every other agent.
+  const onError = (file: string, error: unknown) => { problems.push(`${file}: ${errorMessage(error)}`); };
+  const agents = [...loadAgents(config.agentsDir, onError).values()].map((agent) => ({
     name: agent.name,
     description: agent.description,
     tools: agent.tools ?? null,
@@ -190,7 +193,7 @@ export function listCatalog(config: Config): CatalogResponse {
   const pendingSkills = listSkills(config.skillsPendingDir).map((skill) => ({
     name: skill.name, description: skill.description, content: readSkillFile(skill.dir),
   }));
-  return { agents, skills, pendingSkills };
+  return { agents, skills, pendingSkills, problems };
 }
 
 export function listMemoryFiles(memoryDir: string): MemoryFileRow[] {
@@ -291,7 +294,8 @@ export function listOutbox(db: Db, limit = 100, cursor?: string): Page<OutboxRow
   const before = idCursor(cursor);
   const rows = db.query<OutboxRow, number[]>(
     `SELECT id, channel, CASE WHEN json_extract(meta, '$.uncertain') THEN 'uncertain' ELSE status END AS status,
-            attempts, substr(body, 1, 2000) AS body, created_at AS createdAt, sent_at AS sentAt
+            attempts, substr(body, 1, 2000) AS body,
+            CASE WHEN status = 'sent' THEN NULL ELSE substr(json_extract(meta, '$.error'), 1, 500) END AS error, created_at AS createdAt, sent_at AS sentAt
      FROM outbox ${before !== undefined ? "WHERE id < ?" : ""} ORDER BY id DESC LIMIT ?`,
   ).all(...(before !== undefined ? [before] : []), limit + 1);
   return page(rows, limit, (row) => String(row.id));

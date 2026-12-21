@@ -137,7 +137,7 @@ function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
     inboxId: ctx.inboxId,
     channel: "approval",
     body: `Approval required for ${action} (${deferred.id}): ${argText(call.arguments, "reason")}`,
-    meta: { deferredId: deferred.id, toolName: action, arguments: args },
+    meta: { deferredId: deferred.id, toolName: action, arguments: args, sessionKey: ctx.sessionKey },
     idempotencyKey: `approval:${deferred.id}`,
   });
   return {

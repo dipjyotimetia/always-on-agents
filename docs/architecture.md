@@ -85,14 +85,14 @@ Goals feed a trusted routine, so `set_goal` needs approval in untrusted sessions
 1. **Ingest.** An event arrives from `POST /events`, `always-on ingest`, a Discord message, an email, a control UI message, a fired timer or routine, an approval decision, or a background task. It is written to the inbox in one transaction. A second event with the same inbox ID, source and source ID is not inserted again.
 2. **Claim.** The worker holds a lease on the inbox and renews it while a model call is active. It claims ready events grouped by session and keeps up to `WORKER_CONCURRENCY` sessions running at once. A slot that finishes takes the next waiting session right away. Events within one session run in order, and a failed event holds back the later ones in its session until it is retried.
 3. **Run.** The run loads the session transcript and the memory prefix, calls the model, and executes tool calls through the operator policy. Runs are bounded by wall time (`MAX_WALL_MS_PER_RUN`), turns (`MAX_TURNS_PER_RUN`) and tokens (`MAX_TOKENS_PER_RUN`), and the worker stops starting runs once a daily budget (`MAX_RUNS_PER_DAY`, `MAX_TOKENS_PER_DAY`) is spent. Daily budgets are tracked in UTC. When a spend wallet has been funded, the worker also reserves `MAX_BUDGET_USD_PER_RUN` before the run and charges the estimated token cost when it finishes. An unfunded wallet does not change this step.
-4. **Commit.** Results are written in transactions that first check the worker still owns its lease (a fenced lease), so a worker that lost the lease cannot overwrite its successor's work. If the worker exits mid-run, its successor can reclaim the event. Creating the STOP file aborts active runs. Processing failures back off before retrying and move to the dead-letter state after `EVENT_MAX_ATTEMPTS`.
+4. **Commit.** Results are written in transactions that first check the worker still owns its lease (a fenced lease), so a worker that lost the lease cannot overwrite its successor's work. If the worker exits mid-run, its successor can reclaim the event. Creating the STOP file aborts active runs. Processing failures back off before retrying and move to the dead-letter state after `EVENT_MAX_ATTEMPTS`. A provider outage is told apart: the event waits with growing delays (15 seconds to 15 minutes, about six hours in total) without using its attempts or the day's runs, and you get one message a day about it. Nothing ends in silence: a run that reaches its turn limit says so, an event that is given up on is reported, and a background task reports to the session that started it.
 5. **Deliver.** The dispatcher sends outbox messages independently of runs, each with an idempotency key. Notifications and approval requests go to the first chat adapter (Discord) when one is configured, otherwise to `DELIVERY_WEBHOOK_URL`. Approved external sends go to the first connector that accepts them (email for email addresses), then the delivery webhook, then the chat. With no receiver at all, messages stay queued.
 
 A run that has nothing to report records a quiet outcome instead of messaging you (`record_silence`). Bare assistant text is not turned into a notification unless `AUTO_NOTIFY_BARE_TEXT=true`.
 
 ### Approvals
 
-When a tool call needs approval, the run saves the proposed action, queues an approval notification, and ends. Other events continue while you review the request.
+When a tool call needs approval, the run saves the proposed action, queues an approval notification, and ends. Other events continue while you review the request. An approval that expires wakes its session too, so the agent can say so or ask again. Each decision records who made it.
 
 ```mermaid
 sequenceDiagram
@@ -135,9 +135,9 @@ stateDiagram-v2
 
 If a receiver accepts a request just before STOP or a network failure, it can still complete the action. Existing `sent` rows from earlier versions may represent console output.
 
-Adapters report an explicit rejection when the receiver answered and nothing reached you: a Discord 4xx or 429 before the first chunk was posted, any AgentMail HTTP error (sends carry an idempotency key), or no configured route. Those rows go back to `pending` with backoff. A Discord 5xx stays uncertain, because the message may have been posted.
+Adapters report an explicit rejection when the receiver answered and nothing reached you: a Discord 4xx or 429 before the first chunk was posted, any AgentMail HTTP error (sends carry an idempotency key), or no configured route. Those rows go back to `pending` with backoff. A Discord 5xx stays uncertain, because the message may have been posted. When the receiver was never reached (DNS, refused connection), nothing was sent, so the row is retried up to 50 times instead of 5.
 
-A restore, stale claim or ambiguous transport failure moves affected rows to `failed` with `meta.uncertain` set, because delivery may have succeeded. The dispatcher never picks them up again; `always-on outbox reconcile <id> missing` queues one after you have checked. See [Backup and restore](backup-and-restore.md).
+A restore, stale claim or ambiguous transport failure moves affected rows to `failed` with `meta.uncertain` set, because delivery may have succeeded. The dispatcher never picks them up again; `always-on outbox reconcile <id> missing` queues one after you have checked, as does **Logs → Outbox** in the control UI. See [Backup and restore](backup-and-restore.md).
 
 ## Engines
 

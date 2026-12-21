@@ -6,7 +6,7 @@ import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
-import { DeliveryRejected, type Delivery } from "../outbox/dispatcher.js";
+import { DeliveryRejected, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
 import { z } from "zod";
 import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
@@ -244,7 +244,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     log.info("discord.approval", { deferredId, decision, user: user.id });
     let note: string;
     try {
-      submitApproval(opts.db, deferredId, decision);
+      submitApproval(opts.db, deferredId, decision, `discord:${user.id}`);
       opts.onEvent?.();
       note = decision === "approved" ? "Approved" : "Denied";
     } catch (error) {
@@ -445,6 +445,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         await deliverTo(message, signal, () => { posted = true; });
       } catch (error) {
         if (!posted && definitelyRefused(error)) throw new DeliveryRejected(errorMessage(error));
+        if (!posted) throwIfUnreachable(error);
         throw error;
       }
     },
