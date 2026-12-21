@@ -2,6 +2,7 @@ import type { Config, HourRange } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
 import type { Offer, OfferStatus, OutreachState } from "../http/ui/types.js";
 import { enqueueOutbox } from "./store.js";
+import { InputError } from "../util/errors.js";
 
 export type { Offer, OfferStatus, OutreachState };
 
@@ -22,7 +23,7 @@ export const MAX_OFFER_MESSAGE = 1_500;
 export function normalizeTopic(raw: string): string {
   const topic = raw.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64)
     .replace(/-+$/, "");
-  if (!topic) throw new Error("topic must contain letters or digits");
+  if (!topic) throw new InputError("topic must contain letters or digits");
   return topic;
 }
 

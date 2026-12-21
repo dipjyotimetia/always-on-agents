@@ -1,0 +1,336 @@
+/**
+ * The control API as data: one entry per route with its method, path, zod
+ * schemas for path params, query and body, and its response type. The server
+ * dispatches through this table (src/http/control.ts), so a handler that
+ * returns the wrong shape fails to compile; the UI and the remote CLI build
+ * their requests from it, so paths and bodies cannot drift from the server.
+ *
+ * Browser-safe: it imports only zod/mini (small and tree-shakable) and
+ * types.ts, never node:* or bun:sqlite.
+ */
+import * as z from "zod/mini";
+import {
+  GOAL_SLUG, GOAL_STATUSES,
+  type ApprovalDecisionResponse, type ApprovalsResponse, type AuthStatusResponse, type CatalogResponse,
+  type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
+  type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
+  type McpServerResponse, type McpTestResponse, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
+  type OkResponse, type OutboxResponse, type OutreachResponse, type PolicyView, type ReopenResponse,
+  type RoutineRunResponse, type RoutineToggleResponse, type SchedulesResponse, type SecretsView,
+  type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
+  type SystemStatus, type UsageResponse, type WalletView, type WhoamiResponse,
+} from "./types.js";
+
+/* ---------- route definitions ---------- */
+
+/** Carries a route's response type. The value is empty; only the type matters. */
+export type Returns<T> = { readonly response?: T };
+const returns = <T>(): Returns<T> => ({});
+
+type Schema = z.ZodMiniType;
+type Method = "GET" | "POST";
+type ApiPath = `/api/${string}`;
+
+/** No input: parses any object to {}. */
+const NONE = z.object({});
+type None = typeof NONE;
+
+type RouteSpec = {
+  method: Method;
+  /** `:name` segments are path params, parsed by `params`. */
+  path: ApiPath;
+  params?: Schema;
+  query?: Schema;
+  body?: Schema;
+  returns: Returns<unknown>;
+};
+
+export type Route = {
+  method: Method;
+  path: ApiPath;
+  params: Schema;
+  query: Schema;
+  body: Schema;
+  returns: Returns<unknown>;
+};
+
+type Part<D, K extends string> = D extends Record<K, infer S extends Schema> ? S : None;
+
+type Normalized<D extends RouteSpec> = {
+  method: D["method"];
+  path: D["path"];
+  params: Part<D, "params">;
+  query: Part<D, "query">;
+  body: Part<D, "body">;
+  returns: D["returns"];
+};
+
+function route<const D extends RouteSpec>(spec: D): Normalized<D>;
+function route(spec: RouteSpec): Route {
+  return { ...spec, params: spec.params ?? NONE, query: spec.query ?? NONE, body: spec.body ?? NONE };
+}
+
+/* ---------- shared field schemas ---------- */
+
+/** Session keys the operator may write to. Task and ephemeral sessions belong to the runtime. */
+export const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.#@/-]{0,199}$/;
+export const MAX_MESSAGE_CHARS = 20_000;
+
+/** A query integer, clamped into range; anything unparsable is the fallback. */
+function int(min: number, max: number, fallback: number) {
+  return z.pipe(z.optional(z.union([z.number(), z.string()])), z.transform((raw) => {
+    const value = typeof raw === "number" ? Math.trunc(raw) : raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+    return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+  }));
+}
+
+/** A query flag: true for true, "1" or "true". */
+const flag = z.pipe(z.optional(z.union([z.boolean(), z.string()])), z.transform((raw) => raw === true || raw === "1" || raw === "true"));
+
+/** An optional string where "" means absent. */
+const optionalText = z.pipe(z.optional(z.string()), z.transform((raw) => raw || undefined));
+
+/** One page of a list: ?cursor= from the previous page's nextCursor, ?limit= rows (default 50). */
+const paging = {
+  cursor: z.optional(z.string().check(z.maxLength(400, "invalid cursor"))),
+  limit: int(1, 200, 50),
+};
+
+const segment = (error: string) => z.string().check(z.minLength(1, error), z.maxLength(200, error));
+const name = z.object({ name: segment("invalid name") });
+const mcpIdField = z.string({ error: "id required" }).check(z.minLength(1, "id required"), z.maxLength(200, "invalid id"));
+const mcpId = z.object({ id: mcpIdField });
+
+/* ---------- the control API ---------- */
+
+/** Every route of the authenticated control API, dispatched by src/http/control.ts. */
+export const controlRoutes = {
+  dashboard: route({ method: "GET", path: "/api/dashboard", returns: returns<DashboardSnapshot>() }),
+  sessions: route({
+    method: "GET", path: "/api/sessions",
+    query: z.object(paging),
+    returns: returns<SessionsResponse>(),
+  }),
+  session: route({
+    method: "GET", path: "/api/session",
+    query: z.object({ key: segment("key required") }),
+    returns: returns<SessionDetail>(),
+  }),
+  approvals: route({
+    method: "GET", path: "/api/approvals",
+    query: z.object({ pending: flag }),
+    returns: returns<ApprovalsResponse>(),
+  }),
+  schedules: route({ method: "GET", path: "/api/schedules", returns: returns<SchedulesResponse>() }),
+  catalog: route({ method: "GET", path: "/api/catalog", returns: returns<CatalogResponse>() }),
+  memory: route({ method: "GET", path: "/api/memory", returns: returns<MemoryResponse>() }),
+  memoryFile: route({
+    method: "GET", path: "/api/memory/file",
+    query: z.object({ path: z.string().check(z.minLength(1, "path required"), z.maxLength(1_000, "path too long")) }),
+    returns: returns<MemoryFileResponse>(),
+  }),
+  usage: route({
+    method: "GET", path: "/api/usage",
+    query: z.object({ days: int(1, 90, 14) }),
+    returns: returns<UsageResponse>(),
+  }),
+  wallet: route({
+    method: "GET", path: "/api/wallet",
+    query: z.object({ account: optionalText }),
+    returns: returns<WalletView>(),
+  }),
+  policy: route({ method: "GET", path: "/api/policy", returns: returns<PolicyView>() }),
+  secrets: route({ method: "GET", path: "/api/secrets", returns: returns<SecretsView>() }),
+  system: route({ method: "GET", path: "/api/system", returns: returns<SystemStatus>() }),
+  security: route({ method: "GET", path: "/api/security", returns: returns<ExposureReport>() }),
+  events: route({
+    method: "GET", path: "/api/events",
+    query: z.object({ status: optionalText, ...paging }),
+    returns: returns<EventsResponse>(),
+  }),
+  outbox: route({
+    method: "GET", path: "/api/outbox",
+    query: z.object(paging),
+    returns: returns<OutboxResponse>(),
+  }),
+  goals: route({ method: "GET", path: "/api/goals", returns: returns<GoalsResponse>() }),
+  outreach: route({ method: "GET", path: "/api/outreach", returns: returns<OutreachResponse>() }),
+  live: route({
+    method: "GET", path: "/api/live",
+    query: z.object({ since: int(0, Number.MAX_SAFE_INTEGER, 0) }),
+    returns: returns<LiveSnapshot>(),
+  }),
+
+  stop: route({
+    method: "POST", path: "/api/control/stop",
+    // Anything but false or "false" stops, as before; older clients send no body.
+    body: z.object({
+      stop: z.pipe(z.optional(z.union([z.boolean(), z.string()])), z.transform((raw) => raw !== false && raw !== "false")),
+    }),
+    returns: returns<StopResponse>(),
+  }),
+  sendMessage: route({
+    method: "POST", path: "/api/messages",
+    body: z.object({
+      text: z.string({ error: "text required" }).check(
+        z.trim(), z.minLength(1, "text required"), z.maxLength(MAX_MESSAGE_CHARS, "text too long"),
+      ),
+      sessionKey: z.pipe(
+        z.optional(z.string({ error: "invalid session key" }).check(z.refine(
+          (key) => key === "" || (SESSION_KEY.test(key) && !/^(task|ephemeral):/.test(key)),
+          "invalid session key",
+        ))),
+        z.transform((key) => key || undefined),
+      ),
+    }),
+    returns: returns<SendMessageResponse>(),
+  }),
+  decideApproval: route({
+    method: "POST", path: "/api/approvals/:id",
+    params: z.object({ id: segment("invalid approval id") }),
+    body: z.object({ decision: z.enum(["approved", "denied"], { error: "decision must be approved or denied" }) }),
+    returns: returns<ApprovalDecisionResponse>(),
+  }),
+  pauseRoutine: route({ method: "POST", path: "/api/routines/:name/pause", params: name, returns: returns<RoutineToggleResponse>() }),
+  resumeRoutine: route({ method: "POST", path: "/api/routines/:name/resume", params: name, returns: returns<RoutineToggleResponse>() }),
+  runRoutine: route({ method: "POST", path: "/api/routines/:name/run", params: name, returns: returns<RoutineRunResponse>() }),
+  approveSkill: route({ method: "POST", path: "/api/skills/:name/approve", params: name, returns: returns<OkResponse>() }),
+  rejectSkill: route({ method: "POST", path: "/api/skills/:name/reject", params: name, returns: returns<OkResponse>() }),
+  retryEvent: route({
+    method: "POST", path: "/api/events/:id/retry",
+    params: z.object({
+      id: z.pipe(z.string().check(z.regex(/^\d{1,15}$/, "invalid event id")), z.transform((id) => Number.parseInt(id, 10))),
+    }),
+    returns: returns<OkResponse>(),
+  }),
+  fundWallet: route({
+    method: "POST", path: "/api/wallet/fund",
+    body: z.object({
+      amount: z.pipe(z.union([z.string(), z.number()], { error: "amount required" }), z.transform(String)),
+      note: z.optional(z.string().check(z.maxLength(500, "note too long"))),
+      idempotencyKey: optionalText,
+      account: optionalText,
+    }),
+    returns: returns<FundWalletResponse>(),
+  }),
+  setGoalStatus: route({
+    method: "POST", path: "/api/goals/:slug/status",
+    params: z.object({ slug: z.string().check(z.regex(GOAL_SLUG, "invalid goal slug")) }),
+    body: z.object({ status: z.enum(GOAL_STATUSES, { error: "status must be active, paused, completed or abandoned" }) }),
+    returns: returns<GoalStatusResponse>(),
+  }),
+  reopenOutreach: route({
+    method: "POST", path: "/api/outreach/reopen",
+    body: z.object({ topic: z.string({ error: "topic must contain letters or digits" }).check(z.maxLength(200, "topic too long")) }),
+    returns: returns<ReopenResponse>(),
+  }),
+  untaintSession: route({
+    method: "POST", path: "/api/sessions/untaint",
+    body: z.object({ sessionKey: z.string({ error: "invalid session key" }).check(z.regex(SESSION_KEY, "invalid session key")) }),
+    returns: returns<OkResponse>(),
+  }),
+
+  /* MCP server settings. Store and bridge errors become 400 (bad settings) or 502 (the server failed). */
+  saveMcpServer: route({
+    method: "POST", path: "/api/mcp/servers",
+    // The store validates the settings themselves: it owns defaults, secret handling and URL checks.
+    body: z.record(z.string(), z.unknown()),
+    returns: returns<McpServerResponse>(),
+  }),
+  deleteMcpServer: route({ method: "POST", path: "/api/mcp/servers/delete", body: mcpId, returns: returns<OkResponse>() }),
+  testMcpServer: route({ method: "POST", path: "/api/mcp/servers/test", body: mcpId, returns: returns<McpTestResponse>() }),
+  startMcpOauth: route({ method: "POST", path: "/api/mcp/oauth/start", body: mcpId, returns: returns<McpOauthStartResponse>() }),
+  answerMcpElicitation: route({
+    method: "POST", path: "/api/mcp/elicitations",
+    body: z.object({ id: mcpIdField, answers: z.optional(z.unknown()) }),
+    returns: returns<McpElicitationResponse>(),
+  }),
+} as const;
+
+export type ControlRoutes = typeof controlRoutes;
+export type ControlRouteName = keyof ControlRoutes;
+
+export function isControlRouteName(value: string): value is ControlRouteName {
+  return Object.hasOwn(controlRoutes, value);
+}
+
+/** Server-sent progress events, read with fetch (src/http/control.ts streams it). The first frame is StreamHello. */
+export const streamRoute = route({
+  method: "GET", path: "/api/stream",
+  query: z.object({ since: int(0, Number.MAX_SAFE_INTEGER, 0) }),
+  returns: returns<StreamHello>(),
+});
+
+/* ---------- sign-in (src/http/server.ts and src/http/operator.ts) ---------- */
+
+export const authRoutes = {
+  whoami: route({ method: "GET", path: "/api/whoami", returns: returns<WhoamiResponse>() }),
+  status: route({ method: "GET", path: "/api/auth/status", returns: returns<AuthStatusResponse>() }),
+  login: route({
+    method: "POST", path: "/api/auth/login",
+    body: z.object({
+      password: z.string().check(
+        z.minLength(1), z.refine((value) => new TextEncoder().encode(value).length <= 1024),
+      ),
+      /** "cli" returns the bearer token instead of setting a cookie. */
+      client: z.optional(z.string()),
+    }),
+    returns: returns<LoginResponse>(),
+  }),
+  logout: route({ method: "POST", path: "/api/auth/logout", returns: returns<OkResponse>() }),
+} as const;
+
+/** Every route a client can call. */
+export const api = { ...controlRoutes, ...authRoutes } as const;
+
+/* ---------- types derived from a route ---------- */
+
+export type ResponseOf<R extends Route> = R["returns"] extends Returns<infer T> ? T : never;
+
+/** What a handler receives: the parsed and transformed input. */
+export type HandlerInput<R extends Route> = {
+  params: z.output<R["params"]>;
+  query: z.output<R["query"]>;
+  body: z.output<R["body"]>;
+};
+
+type ArgPart<K extends string, S extends Schema> = [keyof z.input<S>] extends [never] ? unknown
+  : Record<string, never> extends z.input<S> ? { [P in K]?: z.input<S> }
+  : { [P in K]: z.input<S> };
+
+type Merged<R extends Route> = ArgPart<"params", R["params"]> & ArgPart<"query", R["query"]> & ArgPart<"body", R["body"]>;
+
+/** What a client sends: the schemas' input types, with only the parts the route takes. */
+export type CallArgs<R extends Route> = unknown extends Merged<R> ? Record<string, never> : Merged<R>;
+
+/* ---------- request building, shared by the UI and the CLI ---------- */
+
+function entries(value: unknown): [string, unknown][] {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.entries(value) : [];
+}
+
+/** The path with params filled in and the query appended. Throws on a missing param. */
+export function routeUrl(route: Route, args: { params?: unknown; query?: unknown } = {}): string {
+  const params = new Map(entries(args.params));
+  const path = route.path.replace(/:([A-Za-z]+)/g, (_match, key: string) => {
+    const value = params.get(key);
+    if (typeof value !== "string" && typeof value !== "number") throw new Error(`missing path param ${key}`);
+    return encodeURIComponent(String(value));
+  });
+  const search = new URLSearchParams();
+  for (const [key, value] of entries(args.query)) {
+    if (value === undefined || value === null || value === "") continue;
+    search.set(key, typeof value === "boolean" ? (value ? "1" : "0") : String(value));
+  }
+  const query = search.toString();
+  return query ? `${path}?${query}` : path;
+}
+
+/** The first problem a schema found, as one line for an error body or a toast. */
+export function issueText(error: z.core.$ZodError): string {
+  const [issue] = error.issues;
+  if (!issue) return "invalid request";
+  const where = issue.path.map(String).join(".");
+  // Custom messages already say which field; zod's defaults need the path.
+  return where && /^Invalid|^Too (big|small)/.test(issue.message) ? `${where}: ${issue.message}` : issue.message;
+}

@@ -24,6 +24,7 @@ import { DEFAULT_POLICY, loadPolicy } from "../policy/policy.js";
 import { checkDocker, probeBwrap, resolveSandbox } from "../tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import { LiveBus } from "../ops/live.js";
+import { ChangeWatcher } from "../ops/changes.js";
 import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.js";
 import { SecretBroker } from "../secrets/broker.js";
 import { revealVault } from "../vault/store.js";
@@ -111,6 +112,7 @@ export function createRuntime(opts: {
   const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
   const browser = config.browser ? new BrowserManager(config) : undefined;
   const live = new LiveBus();
+  const changes = new ChangeWatcher(db, config);
   const usesTailscale = config.tailscaleUsers.length > 0 || Boolean(config.tailscaleHostname) ||
     Boolean(config.tailscaleServeSocket) || config.host === "tailscale";
   const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
@@ -120,6 +122,7 @@ export function createRuntime(opts: {
     config,
     onEvent: () => wake.signal(),
     live,
+    changes,
     serveListener,
     secrets,
     health,
@@ -299,6 +302,7 @@ export function createRuntime(opts: {
     },
     async close() {
       system.close();
+      changes.close();
       dbOpen = false;
       db.close();
       await Promise.allSettled([mcp?.close(), browser?.close(), telemetry.shutdown(5_000)]);

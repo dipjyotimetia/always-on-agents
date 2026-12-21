@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { OkResponse, SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
+import { api } from "../../../src/http/ui/contract.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
-import { ErrorState, QueryView } from "../components/ErrorState.js";
+import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
 import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
-import { ApiError, apiPost } from "../lib/api.js";
+import { ApiError, call } from "../lib/api.js";
 import { ago, tokens, usd } from "../lib/format.js";
 import { useLive } from "../lib/live.js";
 import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
@@ -15,7 +16,9 @@ import { buildTranscript, transcriptHasMessage, type TranscriptItem } from "../l
 type Queued = { key: string; text: string };
 type DetailTab = "transcript" | "runs" | "events";
 
-function SessionList({ sessions, current, onNew }: { sessions: readonly SessionListRow[]; current: string | null; onNew(): void }) {
+function SessionList({ sessions, current, onNew, more }: {
+  sessions: readonly SessionListRow[]; current: string | null; onNew(): void; more: ReactNode;
+}) {
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const shown = needle
@@ -54,6 +57,7 @@ function SessionList({ sessions, current, onNew }: { sessions: readonly SessionL
           ))}
         </ul>
       )}
+      {more}
     </section>
   );
 }
@@ -135,7 +139,7 @@ function Transcript({ detail, queued, working }: { detail: TranscriptSource | nu
 function Composer({ sessionKey, onSent }: { sessionKey: string | null; onSent(result: SendMessageResponse, text: string): void }) {
   const [text, setText] = useState("");
   const send = useAction({
-    run: (message: string) => apiPost<SendMessageResponse>("/api/messages", { text: message, ...(sessionKey ? { sessionKey } : {}) }),
+    run: (message: string) => call(api.sendMessage, { body: { text: message, ...(sessionKey ? { sessionKey } : {}) } }),
     success: "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
     onSuccess: (result, message) => {
@@ -184,7 +188,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
   const confirm = useConfirm();
   const [tab, setTab] = useState<DetailTab>("transcript");
   const untaint = useAction({
-    run: (key: string) => apiPost<OkResponse>("/api/sessions/untaint", { sessionKey: key }),
+    run: (key: string) => call(api.untaintSession, { body: { sessionKey: key } }),
     success: "Session marked as trusted",
     invalidates: [keys.sessions, ["session"]],
   });
@@ -332,6 +336,7 @@ export function Conversations({ route, navigate }: ViewProps) {
           <SessionList
             sessions={data.sessions}
             current={key}
+            more={<LoadMore query={sessions} />}
             onNew={() => {
               setComposing(true);
               navigate({ view: "sessions", param: null });

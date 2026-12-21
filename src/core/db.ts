@@ -297,6 +297,13 @@ CREATE TABLE IF NOT EXISTS offers (
 
 CREATE INDEX IF NOT EXISTS idx_offers_created ON offers (inbox_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_offers_topic ON offers (inbox_id, topic, status);
+
+-- One counter per control UI topic, bumped by triggers (migration 10) on every
+-- write from any process, so the server can tell the UI what changed.
+CREATE TABLE IF NOT EXISTS change_versions (
+  topic TEXT PRIMARY KEY,
+  version INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 // Columns added after the first release, and every later schema change, are

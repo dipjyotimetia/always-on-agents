@@ -6,14 +6,14 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
-import { submitApproval } from "../permissions/defer.js";
+import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
   getGoalsView, getOutreachView, getPolicyView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals,
-  listCatalog, listEvents, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
+  listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
-import { GOAL_SLUG, isGoalStatus, readGoal, setGoalStatus } from "../memory/goals.js";
+import { readGoal, setGoalStatus } from "../memory/goals.js";
 import { normalizeTopic, reopenTopic } from "../outbox/offers.js";
 import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
@@ -23,7 +23,18 @@ import type { TailscaleClient } from "./tailscale.js";
 import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
 import { gatherExposure } from "../ops/exposure.js";
-import type { SystemStatus } from "./ui/types.js";
+import type { ErrorCode, StreamChanged, SystemStatus } from "./ui/types.js";
+import { ChangeWatcher } from "../ops/changes.js";
+import * as z from "zod/mini";
+import {
+  controlRoutes, isControlRouteName, issueText, streamRoute,
+  type ControlRouteName, type ControlRoutes, type HandlerInput, type ResponseOf, type Route,
+} from "./ui/contract.js";
+import { InputError } from "../util/errors.js";
+import { beginOauth, submitElicitation, testMcpServer } from "../mcp/bridge.js";
+import { McpConfigError } from "../mcp/protocol.js";
+import { safeMcpMessage } from "../mcp/sdk.js";
+import { deleteMcpServer, saveMcpServer } from "../mcp/store.js";
 
 export type ControlDeps = {
   db: Db;
@@ -33,29 +44,229 @@ export type ControlDeps = {
   health?: Health | undefined;
   system?: SystemMonitor | undefined;
   live?: LiveBus | undefined;
+  changes?: ChangeWatcher | undefined;
   onEvent?: (() => void) | undefined;
   secrets?: SecretBroker | undefined;
 };
 
 type Reply = (status: number, body: unknown) => void;
 
-/** Session keys the operator may write to. Task and ephemeral sessions belong to the runtime. */
-const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.#@/-]{0,199}$/;
-
 export class HttpError extends Error {
   readonly status: number;
+  readonly code: ErrorCode | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: ErrorCode) {
     super(message);
     this.name = "HttpError";
     this.status = status;
+    this.code = code;
   }
 }
 
+type Ctx = {
+  deps: ControlDeps; db: Db; config: Config; actor: string;
+  /** This server's own origin as the operator's browser reaches it, for the MCP OAuth redirect. */
+  origin(): string;
+};
+type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf<R> | Promise<ResponseOf<R>>;
+
+/** One handler per contract route; a missing route or a wrong response shape fails to compile. */
+const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
+  dashboard: (_, { db, config, deps }) => getDashboardSnapshot(db, config, deps.live),
+  sessions: ({ query }, { db }) => {
+    const { rows, nextCursor } = listSessions(db, query.limit, query.cursor);
+    return { sessions: rows, nextCursor };
+  },
+  session: ({ query }, { db, config }) => {
+    const detail = getSessionDetail(db, query.key, config.traceUrlTemplate);
+    if (!detail) throw new HttpError(404, "unknown session");
+    return detail;
+  },
+  approvals: ({ query }, { db }) => ({ approvals: listApprovals(db, 100, query.pending) }),
+  schedules: (_, { db }) => listSchedules(db),
+  catalog: (_, { config }) => listCatalog(config),
+  memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),
+  memoryFile: ({ query }, { config }) => readMemory(config.memoryDir, query.path),
+  usage: ({ query }, { db }) => getUsage(db, query.days),
+  wallet: ({ query }, { db }) => ledger(() => query.account ? getWalletView(db, query.account) : getWalletView(db)),
+  policy: (_, { config }) => getPolicyView(config),
+  secrets: (_, { config, db, deps }) => getSecretsView(config, db, deps.secrets),
+  system: (_, { deps }) => systemStatus(deps),
+  security: (_, { config, deps }) => gatherExposure(config, deps.tailscale),
+  events: ({ query }, { db }) => {
+    const { rows, nextCursor } = listEvents(db, query.status, query.limit, query.cursor);
+    return { events: rows, nextCursor };
+  },
+  outbox: ({ query }, { db }) => {
+    const { rows, nextCursor } = listOutbox(db, query.limit, query.cursor);
+    return { outbox: rows, nextCursor };
+  },
+  goals: (_, { db, config }) => getGoalsView(db, config),
+  outreach: (_, { db, config }) => getOutreachView(db, config),
+  live: ({ query }, { deps }) => ({ active: deps.live?.active() ?? [], events: deps.live?.recent(query.since) ?? [] }),
+
+  stop: ({ body }, { config, deps, actor }) => {
+    setStopped(config, body.stop, actor);
+    deps.onEvent?.();
+    return { ok: true, stopped: body.stop };
+  },
+  sendMessage: ({ body }, { db, config, deps, actor }) => {
+    const sessionKey = body.sessionKey ?? `ui:${randomUUID().slice(0, 8)}`;
+    const result = insertEvent(db, {
+      source: "operator",
+      sourceId: `ui:${randomUUID()}`,
+      sessionKey,
+      payload: { type: "operator_message", text: body.text, from: actor },
+      maxAttempts: config.eventMaxAttempts,
+    });
+    deps.onEvent?.();
+    return { ok: true, sessionKey, eventId: result.event?.id ?? null };
+  },
+  decideApproval: ({ params, body }, { db, deps }) => {
+    let result: ReturnType<typeof submitApproval>;
+    try {
+      result = submitApproval(db, params.id, body.decision);
+    } catch (error) {
+      if (error instanceof ApprovalConflict) {
+        throw new HttpError(/^unknown deferred call/.test(error.message) ? 404 : 409, error.message);
+      }
+      throw error;
+    }
+    deps.onEvent?.();
+    return { ok: true, status: result.deferred.status, eventId: result.eventId };
+  },
+  pauseRoutine: ({ params }, { db }) => ({ ok: true, routine: routineView(setRoutinePaused(db, params.name, true)) }),
+  resumeRoutine: ({ params }, { db }) => ({ ok: true, routine: routineView(setRoutinePaused(db, params.name, false)) }),
+  runRoutine: ({ params }, { db, deps }) => {
+    const event = testRoutine(db, params.name);
+    deps.onEvent?.();
+    return { ok: true, eventId: event.id };
+  },
+  approveSkill: ({ params }, { config }) => {
+    approveSkill(config.skillsDir, config.skillsPendingDir, params.name);
+    return { ok: true };
+  },
+  rejectSkill: ({ params }, { config }) => {
+    rejectSkill(config.skillsPendingDir, params.name);
+    return { ok: true };
+  },
+  retryEvent: ({ params }, { db, deps }) => {
+    if (!reopenDead(db, params.id)) throw new HttpError(409, "only dead events can be retried");
+    deps.onEvent?.();
+    return { ok: true };
+  },
+  fundWallet: ({ body }, { db }) => ledger(() => {
+    const accountId = body.account ?? "inbox:default";
+    fundAccount(db, {
+      accountId,
+      amount: parseUsd(body.amount),
+      idempotencyKey: body.idempotencyKey ?? randomUUID(),
+      reason: body.note ?? "",
+      actor: "operator",
+    });
+    return { ok: true, wallet: getWalletView(db, accountId) };
+  }),
+  setGoalStatus: ({ params, body }, { config }) => {
+    if (!readGoal(config.memoryDir, params.slug)) throw new HttpError(404, "unknown goal");
+    return { ok: true, goal: setGoalStatus(config.memoryDir, params.slug, body.status) };
+  },
+  reopenOutreach: ({ body }, { db }) => ({ ok: true, reopened: reopenTopic(db, normalizeTopic(body.topic)) }),
+  untaintSession: ({ body }, { db }) => {
+    if (!clearTaint(db, body.sessionKey)) throw new HttpError(404, "unknown session");
+    return { ok: true };
+  },
+
+  saveMcpServer: ({ body }, { db }) => mcp(() => ({ ok: true, server: saveMcpServer(db, body) })),
+  deleteMcpServer: ({ body }, { db }) => mcp(() => {
+    deleteMcpServer(db, body.id);
+    return { ok: true };
+  }),
+  testMcpServer: ({ body }, { db }) => mcp(async () => ({
+    ok: true, discovered: await testMcpServer(db, body.id, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)),
+  })),
+  startMcpOauth: ({ body }, { db, origin }) => mcp(async () => {
+    const redirectUri = `${origin()}/mcp/oauth/callback`;
+    const started = await beginOauth(db, body.id, redirectUri, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS));
+    return { ok: true, url: started.url, redirectUri };
+  }),
+  answerMcpElicitation: ({ body }, { db, deps }) => mcp(() => {
+    const result = submitElicitation(db, body.id, body.answers);
+    deps.onEvent?.();
+    return { ok: true, pending: result.pending };
+  }),
+};
+
+const MCP_CALL_TIMEOUT_MS = 20_000;
+
+/** MCP settings errors are the operator's (400); anything else came from the server (502, message made safe). */
+async function mcp<T>(run: () => T | Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof McpConfigError) throw new HttpError(400, error.message);
+    if (error instanceof HttpError || error instanceof InputError) throw error;
+    throw new HttpError(502, safeMcpMessage(error));
+  }
+}
+
+function ledger<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof LedgerError) throw new HttpError(error.status, error.message);
+    throw error;
+  }
+}
+
+/** Parses with a contract schema; a failure is a 400 naming the first problem. */
+function parse<S extends z.ZodMiniType>(schema: S, value: unknown): z.output<S> {
+  const result = z.safeParse(schema, value);
+  if (!result.success) throw new HttpError(400, issueText(result.error), "invalid_request");
+  return result.data;
+}
+
+type Bound = {
+  method: string;
+  segments: string[];
+  run(raw: { params: Record<string, string>; query: Record<string, string>; body: () => Promise<Record<string, unknown>> }, ctx: Ctx): Promise<unknown>;
+};
+
+function bind<R extends Route>(def: R, handler: Handler<R>): Bound {
+  return {
+    method: def.method,
+    segments: def.path.split("/").slice(2),
+    async run(raw, ctx) {
+      const input: HandlerInput<R> = {
+        params: parse<R["params"]>(def.params, raw.params),
+        query: parse<R["query"]>(def.query, raw.query),
+        body: parse<R["body"]>(def.body, def.method === "POST" ? await raw.body() : {}),
+      };
+      return await handler(input, ctx);
+    },
+  };
+}
+
+const bindRoute = <K extends ControlRouteName>(name: K): Bound => bind<ControlRoutes[K]>(controlRoutes[name], handlers[name]);
+
+const ROUTES: readonly Bound[] = Object.keys(controlRoutes).filter(isControlRouteName).map(bindRoute);
+
+/** Path params when `parts` matches a route's segments, else undefined. */
+function match(segments: readonly string[], parts: readonly string[]): Record<string, string> | undefined {
+  if (segments.length !== parts.length) return undefined;
+  const params: Record<string, string> = {};
+  for (const [index, segment] of segments.entries()) {
+    const part = parts[index] ?? "";
+    if (segment.startsWith(":")) params[segment.slice(1)] = part;
+    else if (segment !== part) return undefined;
+  }
+  return params;
+}
+
 /**
- * The authenticated control API behind the UI. Returns false when the path is
- * not one of its routes. Callers have already checked Host, Origin and the
- * JSON content type, and authenticated the operator.
+ * The authenticated control API behind the UI, dispatched through the route
+ * table in ./ui/contract.ts. Returns false when the path is not one of its
+ * routes. Callers have already checked Host, Origin and the JSON content type,
+ * and authenticated the operator.
  */
 export async function handleControl(
   deps: ControlDeps,
@@ -65,237 +276,42 @@ export async function handleControl(
   operator: Operator,
   body: () => Promise<Record<string, unknown>>,
   reply: Reply,
+  origin: () => string,
 ): Promise<boolean> {
   const { db, config } = deps;
   const method = req.method ?? "GET";
-  const route = url.pathname.replace(/^\/api\//, "");
   let parts: string[];
   try {
-    parts = route.split("/").map((part) => decodeURIComponent(part));
+    parts = url.pathname.split("/").slice(2).map((part) => decodeURIComponent(part));
   } catch {
-    throw new HttpError(400, "malformed path");
+    throw new HttpError(400, "malformed path", "invalid_request");
   }
-  const [section, target, action] = parts;
   const actor = operator.via === "tailscale" ? `tailscale:${operator.login}` : operator.via === "password" ? "operator-password" : "operator-secret";
 
-  if (method === "GET") {
-    switch (route) {
-      case "dashboard":
-        reply(200, getDashboardSnapshot(db, config, deps.live));
-        return true;
-      case "sessions":
-        reply(200, { sessions: listSessions(db) });
-        return true;
-      case "session": {
-        const detail = getSessionDetail(db, url.searchParams.get("key") ?? "", config.traceUrlTemplate);
-        if (!detail) throw new HttpError(404, "unknown session");
-        reply(200, detail);
-        return true;
-      }
-      case "approvals":
-        reply(200, { approvals: listApprovals(db, 100, url.searchParams.get("pending") === "1") });
-        return true;
-      case "schedules":
-        reply(200, listSchedules(db));
-        return true;
-      case "catalog":
-        reply(200, listCatalog(config));
-        return true;
-      case "memory":
-        reply(200, { files: listMemoryFiles(config.memoryDir) });
-        return true;
-      case "memory/file":
-        reply(200, readMemory(config.memoryDir, url.searchParams.get("path") ?? ""));
-        return true;
-      case "usage":
-        reply(200, getUsage(db, clampInt(url.searchParams.get("days"), 1, 90, 14)));
-        return true;
-      case "wallet": {
-        const account = url.searchParams.get("account");
-        try {
-          reply(200, account ? getWalletView(db, account) : getWalletView(db));
-        } catch (error) {
-          if (error instanceof LedgerError) throw new HttpError(error.status, error.message);
-          throw error;
-        }
-        return true;
-      }
-      case "policy":
-        reply(200, getPolicyView(config));
-        return true;
-      case "secrets":
-        reply(200, getSecretsView(config, db, deps.secrets));
-        return true;
-      case "system":
-        reply(200, await systemStatus(deps));
-        return true;
-      case "security":
-        reply(200, await gatherExposure(config, deps.tailscale));
-        return true;
-      case "events":
-        reply(200, { events: listEvents(db, url.searchParams.get("status") ?? undefined) });
-        return true;
-      case "outbox":
-        reply(200, { outbox: listOutbox(db) });
-        return true;
-      case "goals":
-        reply(200, getGoalsView(db, config));
-        return true;
-      case "outreach":
-        reply(200, getOutreachView(db, config));
-        return true;
-      case "live":
-        reply(200, {
-          active: deps.live?.active() ?? [],
-          events: deps.live?.recent(clampInt(url.searchParams.get("since"), 0, Number.MAX_SAFE_INTEGER, 0)) ?? [],
-        });
-        return true;
-      case "stream":
-        stream(deps.live, req, res, operator.via !== "tailscale" && operator.expiresAt !== undefined
-          ? () => Boolean(activeSession(deps, req)) : undefined, clampInt(url.searchParams.get("since"), 0, Number.MAX_SAFE_INTEGER, 0));
-        return true;
-      default:
-        return false;
-    }
-  }
-
-  if (method !== "POST") return false;
-
-  if (route === "control/stop") {
-    const { stop: requested } = await body();
-    const stop = requested !== false && requested !== "false";
-    setStopped(config, stop, actor);
-    deps.onEvent?.();
-    reply(200, { ok: true, stopped: stop });
+  if (method === "GET" && url.pathname === streamRoute.path) {
+    const { since } = parse(streamRoute.query, Object.fromEntries(url.searchParams));
+    stream(deps.live, changeWatcher(deps), req, res, operator.via !== "tailscale" && operator.expiresAt !== undefined
+      ? () => Boolean(activeSession(deps, req)) : undefined, since);
     return true;
   }
 
-  if (route === "messages") {
-    const { text: rawText, sessionKey: requestedKey } = await body();
-    const text = typeof rawText === "string" ? rawText.trim() : "";
-    if (!text) throw new HttpError(400, "text required");
-    if (text.length > 20_000) throw new HttpError(400, "text too long");
-    const sessionKey = typeof requestedKey === "string" && requestedKey ? requestedKey : `ui:${randomUUID().slice(0, 8)}`;
-    if (!SESSION_KEY.test(sessionKey) || /^(task|ephemeral):/.test(sessionKey)) {
-      throw new HttpError(400, "invalid session key");
-    }
-    const result = insertEvent(db, {
-      source: "operator",
-      sourceId: `ui:${randomUUID()}`,
-      sessionKey,
-      payload: { type: "operator_message", text, from: actor },
-      maxAttempts: config.eventMaxAttempts,
-    });
-    deps.onEvent?.();
-    reply(200, { ok: true, sessionKey, eventId: result.event?.id ?? null });
-    return true;
-  }
-
-  if (section === "approvals" && parts.length === 2 && target !== undefined) {
-    const { decision } = await body();
-    if (decision !== "approved" && decision !== "denied") {
-      throw new HttpError(400, "decision must be approved or denied");
-    }
-    const result = submitApproval(db, target, decision);
-    deps.onEvent?.();
-    reply(200, { ok: true, status: result.deferred.status, eventId: result.eventId });
-    return true;
-  }
-
-  if (section === "routines" && parts.length === 3 && target !== undefined) {
-    const name = target;
-    switch (action) {
-      case "pause":
-      case "resume":
-        reply(200, { ok: true, routine: setRoutinePaused(db, name, action === "pause") });
-        return true;
-      case "run": {
-        const event = testRoutine(db, name);
-        deps.onEvent?.();
-        reply(200, { ok: true, eventId: event.id });
-        return true;
-      }
-    }
-  }
-
-  if (section === "skills" && parts.length === 3 && target !== undefined && (action === "approve" || action === "reject")) {
-    if (action === "approve") approveSkill(config.skillsDir, config.skillsPendingDir, target);
-    else rejectSkill(config.skillsPendingDir, target);
-    reply(200, { ok: true });
-    return true;
-  }
-
-  if (section === "events" && parts.length === 3 && target !== undefined && action === "retry") {
-    const id = Number.parseInt(target, 10);
-    if (!Number.isSafeInteger(id)) throw new HttpError(400, "invalid event id");
-    if (!reopenDead(db, id)) throw new HttpError(409, "only dead events can be retried");
-    deps.onEvent?.();
-    reply(200, { ok: true });
-    return true;
-  }
-
-  if (route === "wallet/fund") {
-    const { amount, note, idempotencyKey, account } = await body();
-    const usd = typeof amount === "string" || typeof amount === "number" ? String(amount) : "";
-    const key = typeof idempotencyKey === "string" && idempotencyKey ? idempotencyKey : randomUUID();
-    const accountId = typeof account === "string" && account ? account : "inbox:default";
+  for (const route of ROUTES) {
+    if (route.method !== method) continue;
+    const params = match(route.segments, parts);
+    if (!params) continue;
     try {
-      fundAccount(db, {
-        accountId,
-        amount: parseUsd(usd),
-        idempotencyKey: key,
-        reason: typeof note === "string" ? note : "",
-        actor: "operator",
-      });
-      reply(200, { ok: true, wallet: getWalletView(db, accountId) });
+      reply(200, await route.run({ params, query: Object.fromEntries(url.searchParams), body }, { deps, db, config, actor, origin }));
     } catch (error) {
-      if (error instanceof LedgerError) throw new HttpError(error.status, error.message);
+      if (error instanceof InputError) throw new HttpError(error.status, error.message);
       throw error;
     }
     return true;
   }
-
-  if (section === "goals" && parts.length === 3 && target !== undefined && action === "status") {
-    if (!GOAL_SLUG.test(target)) throw new HttpError(400, "invalid goal slug");
-    const { status } = await body();
-    if (!isGoalStatus(status)) throw new HttpError(400, "status must be active, paused, completed or abandoned");
-    if (!readGoal(config.memoryDir, target)) throw new HttpError(404, "unknown goal");
-    try {
-      reply(200, { ok: true, goal: setGoalStatus(config.memoryDir, target, status) });
-    } catch (error) {
-      // The only failure left is the active-goal cap on resume.
-      if (error instanceof Error && /active goals/.test(error.message)) throw new HttpError(409, error.message);
-      throw error;
-    }
-    return true;
-  }
-
-  if (route === "outreach/reopen") {
-    const { topic: rawTopic } = await body();
-    let topic: string;
-    try {
-      topic = normalizeTopic(typeof rawTopic === "string" ? rawTopic : "");
-    } catch {
-      throw new HttpError(400, "topic must contain letters or digits");
-    }
-    reply(200, { ok: true, reopened: reopenTopic(db, topic) });
-    return true;
-  }
-
-  if (route === "sessions/untaint") {
-    const { sessionKey: requestedKey } = await body();
-    const sessionKey = typeof requestedKey === "string" ? requestedKey : "";
-    const changed = clearTaint(db, sessionKey);
-    if (!changed) throw new HttpError(404, "unknown session");
-    reply(200, { ok: true });
-    return true;
-  }
-
   return false;
 }
 
 /** Server-sent progress events. The UI reads it with fetch, so the auth header still applies. */
-function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResponse, authorized: (() => boolean) | undefined, since: number): void {
+function stream(live: LiveBus | undefined, changes: ChangeWatcher, req: IncomingMessage, res: ServerResponse, authorized: (() => boolean) | undefined, since: number): void {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-store",
@@ -321,20 +337,33 @@ function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResp
   write(`event: hello\ndata: ${JSON.stringify({ epoch: live?.epoch ?? "", seq: live?.seq ?? 0, active: live?.active() ?? [] })}\n\n`);
   for (const event of live?.recent(since) ?? []) send(event);
   const unsubscribe = live?.subscribe(send);
+  // No id: a "changed" frame is not replayed. A reconnecting client refetches everything after hello.
+  const unwatch = changes.subscribe((topics) => {
+    const frame: StreamChanged = { topics };
+    write(`event: changed\ndata: ${JSON.stringify(frame)}\n\n`);
+  });
   const heartbeat = setInterval(() => write(": ping\n\n"), 15_000);
   heartbeat.unref?.();
   const close = () => {
     clearInterval(heartbeat);
     unsubscribe?.();
+    unwatch();
   };
   req.on("close", close);
   res.on("close", close);
 }
 
-function clampInt(raw: string | null, min: number, max: number, fallback: number): number {
-  const value = raw === null ? Number.NaN : Number.parseInt(raw, 10);
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, value));
+/** Used when the runtime did not pass a watcher (tests): one per database. */
+const fallbackWatchers = new WeakMap<Db, ChangeWatcher>();
+
+function changeWatcher(deps: ControlDeps): ChangeWatcher {
+  if (deps.changes) return deps.changes;
+  let watcher = fallbackWatchers.get(deps.db);
+  if (!watcher) {
+    watcher = new ChangeWatcher(deps.db, deps.config);
+    fallbackWatchers.set(deps.db, watcher);
+  }
+  return watcher;
 }
 
 /** Shared by requests when the runtime did not pass a monitor (tests, `once`). */

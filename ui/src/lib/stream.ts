@@ -1,8 +1,10 @@
-import type { LiveEvent, StreamHello } from "../../../src/http/ui/types.js";
+import { CHANGE_TOPICS, type ChangeTopic, type LiveEvent, type StreamHello } from "../../../src/http/ui/types.js";
+import { isRecord } from "./guards.js";
 import { authHeaders } from "./api.js";
 import { createBackoff } from "./backoff.js";
 import { isLiveEvent, parseHello, type LiveStatus } from "./live-reducer.js";
 import { createSseParser } from "./sse.js";
+import { routeUrl, streamRoute } from "../../../src/http/ui/contract.js";
 
 /**
  * The live feed: GET /api/stream?since=<seq> read with fetch, so the auth
@@ -14,6 +16,7 @@ export type StreamHandlers = {
   since(): number;
   onHello(hello: StreamHello): void;
   onEvent(event: LiveEvent): void;
+  onChanged(topics: ChangeTopic[]): void;
   onStatus(status: LiveStatus): void;
   onUnauthorized(): void;
 };
@@ -38,7 +41,7 @@ export function openStream(handlers: StreamHandlers): () => void {
 
   const readOnce = async (): Promise<"again" | "stop"> => {
     handlers.onStatus("connecting");
-    const res = await fetch(`/api/stream?since=${handlers.since()}`, { headers: authHeaders(), signal, cache: "no-store" });
+    const res = await fetch(routeUrl(streamRoute, { query: { since: handlers.since() } }), { headers: authHeaders(), signal, cache: "no-store" });
     if (res.status === 401) {
       handlers.onUnauthorized();
       return "stop";
@@ -73,6 +76,9 @@ export function openStream(handlers: StreamHandlers): () => void {
             if (hello) handlers.onHello(hello);
           } else if (message.event === "live" && isLiveEvent(data)) {
             handlers.onEvent(data);
+          } else if (message.event === "changed") {
+            const topics = parseChanged(data);
+            if (topics.length > 0) handlers.onChanged(topics);
           }
         }
       }
@@ -95,4 +101,12 @@ export function openStream(handlers: StreamHandlers): () => void {
   };
   void loop();
   return () => controller.abort();
+}
+
+/** The known topics of a "changed" frame; unknown ones are dropped. */
+export function parseChanged(data: unknown): ChangeTopic[] {
+  if (!isRecord(data)) return [];
+  const { topics } = data;
+  if (!Array.isArray(topics)) return [];
+  return CHANGE_TOPICS.filter((topic) => topics.includes(topic));
 }

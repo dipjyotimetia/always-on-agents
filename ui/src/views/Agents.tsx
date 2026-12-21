@@ -1,7 +1,8 @@
-import type { AgentCard as Agent, OkResponse, SkillCard } from "../../../src/http/ui/types.js";
+import type { AgentCard as Agent, SkillCard } from "../../../src/http/ui/types.js";
+import { api } from "../../../src/http/ui/contract.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton } from "../components/primitives.js";
-import { apiPost } from "../lib/api.js";
+import { call } from "../lib/api.js";
 import { keys, useAction, useCatalog } from "../lib/queries.js";
 
 function AgentCard({ agent }: { agent: Agent }) {
@@ -24,14 +25,13 @@ function AgentCard({ agent }: { agent: Agent }) {
 }
 
 function Skill({ skill, pending }: { skill: SkillCard; pending: boolean }) {
-  const path = `/api/skills/${encodeURIComponent(skill.name)}`;
   const install = useAction({
-    run: () => apiPost<OkResponse>(`${path}/approve`),
+    run: () => call(api.approveSkill, { params: { name: skill.name } }),
     success: `Installed ${skill.name}`,
     invalidates: [keys.catalog],
   });
   const reject = useAction({
-    run: () => apiPost<OkResponse>(`${path}/reject`),
+    run: () => call(api.rejectSkill, { params: { name: skill.name } }),
     success: `Rejected ${skill.name}`,
     invalidates: [keys.catalog],
   });

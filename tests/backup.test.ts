@@ -333,7 +333,7 @@ describe("schema versioning", () => {
       expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
       expect(db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'version'").get()?.value).toBe(String(SCHEMA_VERSION));
       expect(db.query<{ version: number }, []>("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version))
-        .toEqual([7, 8, 9]);
+        .toEqual([7, 8, 9, 10]);
     } finally {
       db.close();
     }
@@ -372,7 +372,7 @@ describe("schema versioning", () => {
       expect(columns("events")).toContain("trace_parent");
       expect(columns("routines")).toContain("skill");
       expect(db.query<{ version: number; app_version: string }, []>("SELECT version, app_version FROM schema_migrations ORDER BY version").all()
-        .map((row) => row.version)).toEqual([7, 8, 9]);
+        .map((row) => row.version)).toEqual([7, 8, 9, 10]);
       expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(SCHEMA_VERSION);
       expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM events").get()?.n).toBe(1);
 
@@ -386,7 +386,7 @@ describe("schema versioning", () => {
     const snapshots = listSnapshots(backups);
     expect(snapshots).toHaveLength(3);
     const [snapshot] = snapshots;
-    expect(snapshot?.file).toMatch(/^pre-migrate-v7-to-v9-/);
+    expect(snapshot?.file).toMatch(new RegExp(`^pre-migrate-v7-to-v${SCHEMA_VERSION}-`));
     expect(statSync(snapshot?.path ?? "").mode & 0o777).toBe(0o600);
     const old = new Database(snapshot?.path ?? "", { readonly: true });
     try {

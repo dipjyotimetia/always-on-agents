@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Operator, WhoamiResponse } from "../../../src/http/ui/types.js";
-import { authHeaders, onUnauthorized } from "./api.js";
+import { api } from "../../../src/http/ui/contract.js";
+import { ApiError, call, onUnauthorized } from "./api.js";
 import { isRecord } from "./guards.js";
 
 export type AuthState =
@@ -23,8 +24,8 @@ function isWhoami(value: unknown): value is WhoamiResponse {
 
 async function fetchWhoami(): Promise<WhoamiResponse | null> {
   try {
-    const res = await fetch("/api/whoami", { headers: authHeaders(), cache: "no-store" });
-    const body: unknown = await res.json();
+    // Checked at runtime too: this is the first response, and it decides between the gate and the shell.
+    const body: unknown = await call(api.whoami, {});
     return isWhoami(body) ? body : null;
   } catch {
     return null;
@@ -53,8 +54,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/logout", { method: "POST", headers: authHeaders(true), body: "{}" });
-      if (res.ok) return lock(null);
+      await call(api.logout, {});
+      return lock(null);
     } catch {
       // A local lock cannot revoke an HttpOnly cookie while offline.
     }
@@ -65,16 +66,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (state.phase !== "gate") return;
     setState({ phase: "loading" });
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST", headers: authHeaders(true), body: JSON.stringify({ password }),
-      });
-      if (res.ok) return await boot();
-      const error = res.status === 429 ? "Too many attempts. Try again in a minute."
-        : res.status === 403 ? "Open this page through localhost or Tailscale Serve."
+      await call(api.login, { body: { password } });
+      return await boot();
+    } catch (failure) {
+      const error = !(failure instanceof ApiError) ? "Cannot reach the server. Try again."
+        : failure.is("rate_limited") ? "Too many attempts. Try again in a minute."
+        : failure.is("forbidden") ? "Open this page through localhost or Tailscale Serve."
         : "Sign-in failed. Check your credentials and try again.";
       setState({ ...state, error });
-    } catch {
-      setState({ ...state, error: "Cannot reach the server. Try again." });
     }
   }, [boot, state]);
 

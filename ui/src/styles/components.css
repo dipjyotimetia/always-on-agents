@@ -1137,3 +1137,8 @@ fieldset.tabs {
   margin: 0;
   min-width: 0;
 }
+
+.actions-center {
+  justify-content: center;
+  padding: var(--s2);
+}

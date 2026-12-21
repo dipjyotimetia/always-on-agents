@@ -6,48 +6,13 @@ export const CLIENT_VERSION = "0.1.0";
 export const OAUTH_CLIENT_CREDENTIALS =
   "io.modelcontextprotocol/oauth-client-credentials";
 
-export const AUTH_TYPES = [
-  "none",
-  "bearer",
-  "oauth",
-  "client_credentials",
-  "private_key_jwt",
-] as const;
-export type AuthType = (typeof AUTH_TYPES)[number];
+import type { McpCapabilityConfig, McpFeatures } from "../http/ui/types.js";
 
-export const APPROVAL_MODES = ["always", "writes", "never"] as const;
-export type ApprovalMode = (typeof APPROVAL_MODES)[number];
-
-export const LOG_LEVELS = [
-  "debug",
-  "info",
-  "notice",
-  "warning",
-  "error",
-  "critical",
-  "alert",
-  "emergency",
-] as const;
-export type LogLevel = (typeof LOG_LEVELS)[number];
-
-export const JWT_ALGS = ["RS256", "PS256", "ES256"] as const;
-export type JwtAlg = (typeof JWT_ALGS)[number];
-
-export type McpFeatures = {
-  tools: boolean;
-  resources: boolean;
-  prompts: boolean;
-};
-
-export type McpCapabilityConfig = {
-  elicitationForm: boolean;
-  elicitationUrl: boolean;
-  roots: boolean;
-  sampling: boolean;
-  samplingTools: boolean;
-};
-
-export type McpRoot = { uri: string; name?: string };
+/** The settings unions are wire types too; they live with the control UI's types. */
+export {
+  APPROVAL_MODES, AUTH_TYPES, JWT_ALGS, LOG_LEVELS,
+  type ApprovalMode, type AuthType, type JwtAlg, type LogLevel, type McpCapabilityConfig, type McpFeatures, type McpRoot,
+} from "../http/ui/types.js";
 
 export class McpConfigError extends Error {}
 

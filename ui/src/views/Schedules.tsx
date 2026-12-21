@@ -1,22 +1,22 @@
-import type { OkResponse, RoutineWithLastRun } from "../../../src/http/ui/types.js";
+import type { RoutineWithLastRun } from "../../../src/http/ui/types.js";
+import { api } from "../../../src/http/ui/contract.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
-import { apiPost } from "../lib/api.js";
+import { call } from "../lib/api.js";
 import { ago, schedule } from "../lib/format.js";
 import { keys, useAction, useSchedules } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
 
 function RoutineActions({ routine }: { routine: RoutineWithLastRun }) {
   const active = routine.status === "active";
-  const path = `/api/routines/${encodeURIComponent(routine.name)}`;
   const run = useAction({
-    run: () => apiPost<OkResponse>(`${path}/run`),
+    run: () => call(api.runRoutine, { params: { name: routine.name } }),
     success: `Routine ${routine.name} queued`,
     invalidates: [keys.schedules],
   });
   const toggle = useAction({
-    run: () => apiPost<OkResponse>(`${path}/${active ? "pause" : "resume"}`),
+    run: () => call(active ? api.pauseRoutine : api.resumeRoutine, { params: { name: routine.name } }),
     success: active ? `Paused ${routine.name}` : `Resumed ${routine.name}`,
     invalidates: [keys.schedules],
   });
@@ -46,12 +46,12 @@ export function Schedules() {
               empty="No routines yet. Save one with the CLI and it runs on its schedule."
               columns={[
                 { header: "Name", render: (row) => <a href={sessionHref(`routine:${row.name}`)}>{row.name}</a> },
-                { header: "Schedule", className: "mono", render: (row) => schedule(row.cron, row.every_s) },
+                { header: "Schedule", className: "mono", render: (row) => schedule(row.cron, row.everySeconds) },
                 { header: "Agent", render: (row) => row.agent ?? "—" },
-                { header: "Next", className: "nowrap", render: (row) => (row.status === "active" ? ago(row.due_at) : "—") },
+                { header: "Next", className: "nowrap", render: (row) => (row.status === "active" ? ago(row.dueAt) : "—") },
                 {
                   header: "Last run",
-                  render: (row) => row.lastRun ? <span className="inline"><StatusBadge status={row.lastRun.outcome} /> <span className="muted small">{ago(row.lastRun.created_at)}</span></span> : "—",
+                  render: (row) => row.lastRun ? <span className="inline"><StatusBadge status={row.lastRun.outcome} /> <span className="muted small">{ago(row.lastRun.createdAt)}</span></span> : "—",
                 },
                 { header: "Status", render: (row) => <StatusBadge status={row.status === "active" ? "active" : "paused"} /> },
                 { header: "Actions", bare: true, render: (row) => <RoutineActions routine={row} /> },

@@ -1,12 +1,13 @@
 import type {
-  Goal, GoalStatus, GoalStatusResponse, GoalsResponse, OutreachResponse, ReopenResponse,
+  Goal, GoalStatus, GoalsResponse, OutreachResponse,
 } from "../../../src/http/ui/types.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { IconBack, IconHeart, IconMegaphone } from "../components/icons.js";
 import { Badge, Button, EmptyState, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
-import { apiPost } from "../lib/api.js";
+import { api } from "../../../src/http/ui/contract.js";
+import { call } from "../lib/api.js";
 import { ago, dateTime, schedule } from "../lib/format.js";
 import { keys, useAction, useGoals, useOutreach } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
@@ -78,7 +79,7 @@ function GoalDetail({ goal, maxActive, activeCount, onBack }: { goal: Goal; maxA
   const confirm = useConfirm();
   const change = useAction({
     run: (status: GoalStatus) =>
-      apiPost<GoalStatusResponse>(`/api/goals/${encodeURIComponent(goal.slug)}/status`, { status }),
+      call(api.setGoalStatus, { params: { slug: goal.slug }, body: { status } }),
     success: (result) => `Goal ${result.goal.slug} is now ${result.goal.status}`,
     invalidates: [keys.goals],
   });
@@ -153,11 +154,11 @@ function HeartbeatCard({ data }: { data: GoalsResponse }) {
       {routine ? (
         <KeyValue
           items={[
-            { term: "Schedule", value: schedule(routine.cron, routine.every_s), mono: true },
-            { term: "Next run", value: routine.status === "active" ? ago(routine.due_at) : "paused" },
+            { term: "Schedule", value: schedule(routine.cron, routine.everySeconds), mono: true },
+            { term: "Next run", value: routine.status === "active" ? ago(routine.dueAt) : "paused" },
             {
               term: "Last run",
-              value: routine.lastRun ? <><StatusBadge status={routine.lastRun.outcome} /> {ago(routine.lastRun.created_at)}</> : "never",
+              value: routine.lastRun ? <><StatusBadge status={routine.lastRun.outcome} /> {ago(routine.lastRun.createdAt)}</> : "never",
             },
             { term: "Session", value: <a href={sessionHref(`routine:${routine.name}`)}>routine:{routine.name}</a> },
           ]}
@@ -195,7 +196,7 @@ function OutreachCard({ data }: { data: OutreachResponse }) {
 function Offers({ data }: { data: OutreachResponse }) {
   const confirm = useConfirm();
   const reopen = useAction({
-    run: (topic: string) => apiPost<ReopenResponse>("/api/outreach/reopen", { topic }),
+    run: (topic: string) => call(api.reopenOutreach, { body: { topic } }),
     success: (result, topic) => (result.reopened ? `Offers about ${topic} are allowed again` : `Nothing to reopen for ${topic}`),
     invalidates: [keys.outreach],
   });
@@ -209,8 +210,8 @@ function Offers({ data }: { data: OutreachResponse }) {
           { header: "Topic", className: "mono", render: (row) => row.topic },
           { header: "Message", className: "wrap cell-message", render: (row) => row.message },
           { header: "Status", render: (row) => <StatusBadge status={row.status} /> },
-          { header: "Sent", className: "nowrap muted", render: (row) => ago(row.created_at) },
-          { header: "Answered", className: "nowrap muted", render: (row) => (row.resolved_at ? ago(row.resolved_at) : "—") },
+          { header: "Sent", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+          { header: "Answered", className: "nowrap muted", render: (row) => (row.resolvedAt ? ago(row.resolvedAt) : "—") },
           {
             header: "Actions",
             bare: true,

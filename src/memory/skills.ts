@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "../agent/custom-agents.js";
+import { InputError } from "../util/errors.js";
 
 /**
  * Skills are folders holding a SKILL.md with name and description frontmatter.
@@ -24,9 +25,9 @@ export function listSkills(dir: string): Skill[] {
 }
 
 export function readSkill(dir: string, name: string): string {
-  if (!NAME.test(name)) throw new Error("invalid skill name");
+  if (!NAME.test(name)) throw new InputError("invalid skill name");
   const file = path.join(dir, name, "SKILL.md");
-  if (!existsSync(file)) throw new Error(`unknown skill: ${name}`);
+  if (!existsSync(file)) throw new InputError(`unknown skill: ${name}`);
   return readFileSync(file, "utf8");
 }
 
@@ -53,9 +54,9 @@ export function proposeSkill(pendingDir: string, name: string, content: string):
 }
 
 export function approveSkill(skillsDir: string, pendingDir: string, name: string): void {
-  if (!NAME.test(name)) throw new Error("invalid skill name");
+  if (!NAME.test(name)) throw new InputError("invalid skill name");
   const from = path.join(pendingDir, name);
-  if (!existsSync(from)) throw new Error(`no pending skill named ${name}`);
+  if (!existsSync(from)) throw new InputError(`no pending skill named ${name}`);
   mkdirSync(skillsDir, { recursive: true });
   const to = path.join(skillsDir, name);
   rmSync(to, { recursive: true, force: true });
@@ -63,6 +64,6 @@ export function approveSkill(skillsDir: string, pendingDir: string, name: string
 }
 
 export function rejectSkill(pendingDir: string, name: string): void {
-  if (!NAME.test(name)) throw new Error("invalid skill name");
+  if (!NAME.test(name)) throw new InputError("invalid skill name");
   rmSync(path.join(pendingDir, name), { recursive: true, force: true });
 }

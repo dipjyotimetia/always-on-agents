@@ -21,7 +21,7 @@ import { appVersion } from "./version.js";
  * baseline) runs those checks again for any database at version 7 or lower.
  * Every migration must stay idempotent: a database may already have part of it.
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /** The version every build before schema versioning wrote. */
 export const BASELINE_VERSION = 7;
@@ -73,6 +73,32 @@ export const MIGRATIONS: readonly Migration[] = [
       )`);
     },
   },
+  {
+    version: 10,
+    name: "change counters for the control UI",
+    up(db) {
+      db.run(`CREATE TABLE IF NOT EXISTS change_versions (topic TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0)`);
+      for (const [table, topic] of CHANGE_TRIGGERS) {
+        db.run("INSERT OR IGNORE INTO change_versions (topic, version) VALUES (?, 0)", [topic]);
+        for (const op of ["INSERT", "UPDATE", "DELETE"]) {
+          db.run(`CREATE TRIGGER IF NOT EXISTS changes_${table}_${op.toLowerCase()} AFTER ${op} ON ${table}
+            BEGIN UPDATE change_versions SET version = version + 1 WHERE topic = '${topic}'; END`);
+        }
+      }
+    },
+  },
+];
+
+/**
+ * Tables whose writes bump a change topic (see src/ops/changes.ts). Constants,
+ * not input: they are interpolated into the trigger DDL above. Append only;
+ * a new pair needs a new migration.
+ */
+export const CHANGE_TRIGGERS: readonly (readonly [table: string, topic: string])[] = [
+  ["events", "events"], ["outbox", "outbox"], ["deferred_calls", "approvals"], ["sessions", "sessions"],
+  ["run_log", "runs"], ["timers", "schedules"], ["routines", "schedules"], ["wallet_entries", "wallet"],
+  ["offers", "outreach"], ["mcp_servers", "mcp"], ["mcp_elicitations", "mcp"], ["secret_access", "secrets"],
+  ["vault_entries", "secrets"],
 ];
 
 const TOO_NEW_MESSAGE = "database schema is newer than this build; upgrade the image or binary, " +

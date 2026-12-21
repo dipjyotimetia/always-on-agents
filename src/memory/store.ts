@@ -11,6 +11,7 @@ import {
   rmSync,
 } from "node:fs";
 import path from "node:path";
+import { InputError } from "../util/errors.js";
 
 export const MEMORY_LAYOUT_VERSION = 2;
 
@@ -127,7 +128,7 @@ export function loadMemorySnapshot(memoryDir: string): MemorySnapshot {
 
 export function readMemoryFile(memoryDir: string, relPath: string): string {
   const resolved = resolveSafe(memoryDir, relPath);
-  if (!existsSync(resolved)) throw new Error(`memory file not found: ${relPath}`);
+  if (!existsSync(resolved)) throw new InputError(`memory file not found: ${relPath}`);
   return readFileSync(resolved, "utf8");
 }
 
@@ -209,17 +210,17 @@ function resolveSafe(root: string, relPath: string): string {
   const resolved = path.resolve(root, relPath);
   const rootResolved = path.resolve(root);
   if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) {
-    throw new Error("path escapes memory directory");
+    throw new InputError("path escapes memory directory");
   }
   const rootReal = realpathSync(rootResolved);
   let ancestor = resolved;
   while (!existsSync(ancestor)) ancestor = path.dirname(ancestor);
   const ancestorReal = realpathSync(ancestor);
   if (ancestorReal !== rootReal && !ancestorReal.startsWith(rootReal + path.sep)) {
-    throw new Error("memory path escapes through a symlink");
+    throw new InputError("memory path escapes through a symlink");
   }
   if (ancestorReal !== path.join(rootReal, path.relative(rootResolved, ancestor))) {
-    throw new Error("memory paths cannot contain symlinks");
+    throw new InputError("memory paths cannot contain symlinks");
   }
   return resolved;
 }

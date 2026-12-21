@@ -16,19 +16,22 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus): Da
   const metrics = getBacklogMetrics(db, config);
   const events = db
     .prepare<SnapshotEventRow, []>(
-      `SELECT id, source, source_id, session_key, status, attempts, last_error, created_at
+      `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts, last_error AS lastError,
+              created_at AS createdAt
        FROM events ORDER BY id DESC LIMIT 25`,
     )
     .all();
   const runs = db
     .prepare<SnapshotRunRow, []>(
-      `SELECT id, session_key, outcome, silence_reason, tokens_in, tokens_out, created_at
+      `SELECT id, session_key AS sessionKey, outcome, silence_reason AS silenceReason, tokens_in AS tokensIn,
+              tokens_out AS tokensOut, created_at AS createdAt
        FROM run_log ORDER BY id DESC LIMIT 25`,
     )
     .all();
   const deferred = db
     .prepare<SnapshotDeferredRow, []>(
-      `SELECT id, tool_name, status, session_key, arguments_json, expires_at, created_at
+      `SELECT id, tool_name AS toolName, status, session_key AS sessionKey, arguments_json AS argumentsJson,
+              expires_at AS expiresAt, created_at AS createdAt
        FROM deferred_calls
        WHERE status IN ('pending','approved','executed','failed','denied','expired')
        ORDER BY created_at DESC LIMIT 20`,
@@ -36,13 +39,13 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus): Da
     .all();
   const outbox = db
     .prepare<SnapshotOutboxRow, []>(
-      `SELECT id, channel, status, substr(body, 1, 160) AS body, created_at, sent_at
+      `SELECT id, channel, status, substr(body, 1, 160) AS body, created_at AS createdAt, sent_at AS sentAt
        FROM outbox ORDER BY id DESC LIMIT 20`,
     )
     .all();
   const timers = db
     .prepare<SnapshotTimerRow, []>(
-      `SELECT id, kind, due_at, status, session_key, payload
+      `SELECT id, kind, due_at AS dueAt, status, session_key AS sessionKey, payload
        FROM timers WHERE status = 'active' ORDER BY due_at ASC LIMIT 15`,
     )
     .all();
@@ -56,7 +59,9 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus): Da
     ...brainLabel(config),
     metrics,
     silence: silenceStats(db),
-    recentSilences: listSilences(db, { limit: 10 }),
+    recentSilences: listSilences(db, { limit: 10 }).map((row) => ({
+      id: row.id, sessionKey: row.session_key, silenceReason: row.silence_reason, createdAt: row.created_at,
+    })),
     events,
     runs,
     deferred,

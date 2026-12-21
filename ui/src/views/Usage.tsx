@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import type { FundWalletResponse, UsageResponse, UsageRow, WalletView } from "../../../src/http/ui/types.js";
+import type { UsageResponse, UsageRow, WalletView } from "../../../src/http/ui/types.js";
+import { api } from "../../../src/http/ui/contract.js";
 import { BarChart, type Bar } from "../components/BarChart.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../components/primitives.js";
-import { apiPost } from "../lib/api.js";
+import { call } from "../lib/api.js";
 import { ago, count, tokens, usd, usdExact } from "../lib/format.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
 
@@ -47,8 +48,8 @@ function FundForm() {
   // One key per intended deposit: a retry after a lost response is not counted twice.
   const idempotencyKey = useRef(crypto.randomUUID());
   const fund = useAction({
-    run: () => apiPost<FundWalletResponse>("/api/wallet/fund", {
-      amount: amount.trim(), note: note.trim(), idempotencyKey: idempotencyKey.current, account: "inbox:default",
+    run: () => call(api.fundWallet, {
+      body: { amount: amount.trim(), note: note.trim(), idempotencyKey: idempotencyKey.current, account: "inbox:default" },
     }),
     success: (result) => `Wallet funded: ${usdExact(result.wallet.availableUsd)} available`,
     invalidates: [keys.wallet],
