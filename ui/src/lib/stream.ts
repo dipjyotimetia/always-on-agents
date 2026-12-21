@@ -3,6 +3,7 @@ import { authHeaders } from "./api.js";
 import { createBackoff } from "./backoff.js";
 import { isLiveEvent, parseHello, type LiveStatus } from "./live-reducer.js";
 import { createSseParser } from "./sse.js";
+import { routeUrl, streamRoute } from "../../../src/http/ui/contract.js";
 
 /**
  * The live feed: GET /api/stream?since=<seq> read with fetch, so the auth
@@ -38,7 +39,7 @@ export function openStream(handlers: StreamHandlers): () => void {
 
   const readOnce = async (): Promise<"again" | "stop"> => {
     handlers.onStatus("connecting");
-    const res = await fetch(`/api/stream?since=${handlers.since()}`, { headers: authHeaders(), signal, cache: "no-store" });
+    const res = await fetch(routeUrl(streamRoute, { query: { since: handlers.since() } }), { headers: authHeaders(), signal, cache: "no-store" });
     if (res.status === 401) {
       handlers.onUnauthorized();
       return "stop";

@@ -38,7 +38,7 @@ Key cross-cutting ideas:
 - **Taint**: sessions that read untrusted content (webhooks, email, web, MCP) are tainted; tools in `escalateWhenTainted` then need approval, and telemetry withholds their content. Wrap external output with `wrapUntrusted` (see `web_fetch` in `src/agent/dispatch.ts`).
 - **Secrets**: the model never sees values; `src/secrets/broker.ts` injects, redacts and audits (1Password, env, or local `vault:` entries).
 - **Wiring**: `src/core/runtime.ts` constructs and connects every service; `src/core/config.ts` is a flat `Config` built from env.
-- **UI/server contract**: `src/http/ui/types.ts` holds every response shape and imports nothing; both server read models and `ui/` use it. The UI must never import anything reaching `node:*` or `bun:sqlite`.
+- **UI/server contract**: `src/http/ui/types.ts` holds every response shape and imports nothing; `src/http/ui/contract.ts` is the route table (method, path, `zod/mini` schemas for params/query/body, response type) that `src/http/control.ts` dispatches through and the UI (`call(api.<route>, …)`) and remote CLI call through. New routes go in the contract first. The UI must never import anything reaching `node:*` or `bun:sqlite`.
 
 ## Rules that are easy to break
 

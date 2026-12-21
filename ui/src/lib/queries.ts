@@ -1,11 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import type {
-  ApprovalsResponse, CatalogResponse, DashboardSnapshot, EventsResponse, GoalsResponse, MemoryFileResponse,
-  MemoryResponse, OutboxResponse, OutreachResponse, PolicyView, SchedulesResponse, SecretsView, SessionDetail,
-  SessionsResponse, SystemStatus, UsageResponse, WalletView,
-} from "../../../src/http/ui/types.js";
+import { api } from "../../../src/http/ui/contract.js";
 import { useToast } from "../components/Toasts.js";
-import { apiGet, errorText } from "./api.js";
+import { call, errorText } from "./api.js";
 
 /** Query keys, one per endpoint. Prefixes (["session"], ["events"]) invalidate every variant. */
 export const keys = {
@@ -36,18 +32,18 @@ export const SESSION_POLL_MS = 6_000;
 
 export const useDashboard = () => useQuery({
   queryKey: keys.dashboard,
-  queryFn: ({ signal }) => apiGet<DashboardSnapshot>("/api/dashboard", signal),
+  queryFn: ({ signal }) => call(api.dashboard, {}, signal),
   refetchInterval: DASHBOARD_POLL_MS,
 });
 
 export const useSessions = () => useQuery({
   queryKey: keys.sessions,
-  queryFn: ({ signal }) => apiGet<SessionsResponse>("/api/sessions", signal),
+  queryFn: ({ signal }) => call(api.sessions, {}, signal),
 });
 
 export const useSessionDetail = (key: string | null) => useQuery({
   queryKey: keys.session(key ?? ""),
-  queryFn: ({ signal }) => apiGet<SessionDetail>(`/api/session?key=${encodeURIComponent(key ?? "")}`, signal),
+  queryFn: ({ signal }) => call(api.session, { query: { key: key ?? "" } }, signal),
   enabled: key !== null,
   refetchInterval: SESSION_POLL_MS,
   retry: false,
@@ -55,76 +51,76 @@ export const useSessionDetail = (key: string | null) => useQuery({
 
 export const useApprovals = () => useQuery({
   queryKey: keys.approvals,
-  queryFn: ({ signal }) => apiGet<ApprovalsResponse>("/api/approvals", signal),
+  queryFn: ({ signal }) => call(api.approvals, {}, signal),
   refetchInterval: APPROVALS_POLL_MS,
 });
 
 export const useSchedules = () => useQuery({
   queryKey: keys.schedules,
-  queryFn: ({ signal }) => apiGet<SchedulesResponse>("/api/schedules", signal),
+  queryFn: ({ signal }) => call(api.schedules, {}, signal),
 });
 
 export const useCatalog = () => useQuery({
   queryKey: keys.catalog,
-  queryFn: ({ signal }) => apiGet<CatalogResponse>("/api/catalog", signal),
+  queryFn: ({ signal }) => call(api.catalog, {}, signal),
 });
 
 export const useMemoryFiles = () => useQuery({
   queryKey: keys.memory,
-  queryFn: ({ signal }) => apiGet<MemoryResponse>("/api/memory", signal),
+  queryFn: ({ signal }) => call(api.memory, {}, signal),
 });
 
 export const useMemoryFile = (path: string | null) => useQuery({
   queryKey: keys.memoryFile(path ?? ""),
-  queryFn: ({ signal }) => apiGet<MemoryFileResponse>(`/api/memory/file?path=${encodeURIComponent(path ?? "")}`, signal),
+  queryFn: ({ signal }) => call(api.memoryFile, { query: { path: path ?? "" } }, signal),
   enabled: path !== null,
   retry: false,
 });
 
 export const useUsage = (days: number) => useQuery({
   queryKey: keys.usage(days),
-  queryFn: ({ signal }) => apiGet<UsageResponse>(`/api/usage?days=${days}`, signal),
+  queryFn: ({ signal }) => call(api.usage, { query: { days } }, signal),
 });
 
 export const useWallet = () => useQuery({
   queryKey: keys.wallet,
-  queryFn: ({ signal }) => apiGet<WalletView>("/api/wallet", signal),
+  queryFn: ({ signal }) => call(api.wallet, {}, signal),
 });
 
 export const usePolicy = () => useQuery({
   queryKey: keys.policy,
-  queryFn: ({ signal }) => apiGet<PolicyView>("/api/policy", signal),
+  queryFn: ({ signal }) => call(api.policy, {}, signal),
 });
 
 export const useSecrets = () => useQuery({
   queryKey: keys.secrets,
-  queryFn: ({ signal }) => apiGet<SecretsView>("/api/secrets", signal),
+  queryFn: ({ signal }) => call(api.secrets, {}, signal),
 });
 
 export const useEvents = (status: string) => useQuery({
   queryKey: keys.events(status),
-  queryFn: ({ signal }) => apiGet<EventsResponse>(`/api/events${status ? `?status=${encodeURIComponent(status)}` : ""}`, signal),
+  queryFn: ({ signal }) => call(api.events, { query: { status } }, signal),
 });
 
 export const useOutbox = () => useQuery({
   queryKey: keys.outbox,
-  queryFn: ({ signal }) => apiGet<OutboxResponse>("/api/outbox", signal),
+  queryFn: ({ signal }) => call(api.outbox, {}, signal),
 });
 
 export const useGoals = () => useQuery({
   queryKey: keys.goals,
-  queryFn: ({ signal }) => apiGet<GoalsResponse>("/api/goals", signal),
+  queryFn: ({ signal }) => call(api.goals, {}, signal),
 });
 
 export const useSystem = () => useQuery({
   queryKey: keys.system,
-  queryFn: ({ signal }) => apiGet<SystemStatus>("/api/system", signal),
+  queryFn: ({ signal }) => call(api.system, {}, signal),
   refetchInterval: SYSTEM_POLL_MS,
 });
 
 export const useOutreach = () => useQuery({
   queryKey: keys.outreach,
-  queryFn: ({ signal }) => apiGet<OutreachResponse>("/api/outreach", signal),
+  queryFn: ({ signal }) => call(api.outreach, {}, signal),
 });
 
 /** What a finished run can change. */

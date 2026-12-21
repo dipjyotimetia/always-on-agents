@@ -431,6 +431,8 @@ export type OutboxResponse = { outbox: OutboxRow[] };
 
 export const GOAL_STATUSES = ["active", "paused", "completed", "abandoned"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
+/** A goal's file name under memory/goals/, without the .md. */
+export const GOAL_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export const MEMORY_PROVENANCES = ["user", "agent", "inferred_untrusted", "verified"] as const;
 export type MemoryProvenance = (typeof MEMORY_PROVENANCES)[number];
@@ -552,4 +554,18 @@ export type DashboardSnapshot = {
 export type OkResponse = { ok: true };
 export type StopResponse = { ok: true; stopped: boolean };
 export type ApprovalDecisionResponse = { ok: true; status: string; eventId: number | null };
-export type ErrorResponse = { error: string };
+export type RoutineToggleResponse = { ok: true; routine: RoutineRow };
+export type RoutineRunResponse = { ok: true; eventId: number };
+
+/** GET /api/live: the runs in flight and the buffered events after ?since=. */
+export type LiveSnapshot = { active: ActiveRun[]; events: LiveEvent[] };
+
+/** Browsers get the cookie and the expiry; the CLI (client "cli") also gets the bearer token. */
+export type LoginResponse = { expiresAt: number; token?: string };
+export type AuthStatusResponse = { passwordConfigured: boolean; tailscale: boolean };
+
+/** Machine-readable failure class; the message is for people. */
+export type ErrorCode =
+  | "invalid_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "payload_too_large"
+  | "unsupported_media_type" | "rate_limited" | "internal" | "error";
+export type ErrorResponse = { error: string; code?: ErrorCode };

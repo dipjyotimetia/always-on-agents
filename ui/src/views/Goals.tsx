@@ -1,12 +1,13 @@
 import type {
-  Goal, GoalStatus, GoalStatusResponse, GoalsResponse, OutreachResponse, ReopenResponse,
+  Goal, GoalStatus, GoalsResponse, OutreachResponse,
 } from "../../../src/http/ui/types.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { IconBack, IconHeart, IconMegaphone } from "../components/icons.js";
 import { Badge, Button, EmptyState, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
-import { apiPost } from "../lib/api.js";
+import { api } from "../../../src/http/ui/contract.js";
+import { call } from "../lib/api.js";
 import { ago, dateTime, schedule } from "../lib/format.js";
 import { keys, useAction, useGoals, useOutreach } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
@@ -78,7 +79,7 @@ function GoalDetail({ goal, maxActive, activeCount, onBack }: { goal: Goal; maxA
   const confirm = useConfirm();
   const change = useAction({
     run: (status: GoalStatus) =>
-      apiPost<GoalStatusResponse>(`/api/goals/${encodeURIComponent(goal.slug)}/status`, { status }),
+      call(api.setGoalStatus, { params: { slug: goal.slug }, body: { status } }),
     success: (result) => `Goal ${result.goal.slug} is now ${result.goal.status}`,
     invalidates: [keys.goals],
   });
@@ -195,7 +196,7 @@ function OutreachCard({ data }: { data: OutreachResponse }) {
 function Offers({ data }: { data: OutreachResponse }) {
   const confirm = useConfirm();
   const reopen = useAction({
-    run: (topic: string) => apiPost<ReopenResponse>("/api/outreach/reopen", { topic }),
+    run: (topic: string) => call(api.reopenOutreach, { body: { topic } }),
     success: (result, topic) => (result.reopened ? `Offers about ${topic} are allowed again` : `Nothing to reopen for ${topic}`),
     invalidates: [keys.outreach],
   });

@@ -1,9 +1,10 @@
 import { useState } from "react";
-import type { EventRow, OkResponse } from "../../../src/http/ui/types.js";
+import type { EventRow } from "../../../src/http/ui/types.js";
+import { api } from "../../../src/http/ui/contract.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Disclosure, JsonBlock, Panel, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
-import { apiPost } from "../lib/api.js";
+import { call } from "../lib/api.js";
 import { ago } from "../lib/format.js";
 import { useAction, useEvents, useOutbox } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
@@ -13,7 +14,7 @@ type StatusFilter = (typeof STATUSES)[number];
 
 function RetryButton({ event }: { event: EventRow }) {
   const retry = useAction({
-    run: () => apiPost<OkResponse>(`/api/events/${event.id}/retry`),
+    run: () => call(api.retryEvent, { params: { id: String(event.id) } }),
     success: `Event ${event.id} requeued`,
     invalidates: [["events"]],
   });

@@ -7,6 +7,8 @@ import { loadConfig, operatorConfigDir } from "../core/config.js";
 import { openDb } from "../core/db.js";
 import { isRecord, parseJsonObject } from "../util/json.js";
 import { revoke, setPassword, verifier } from "./sessions.js";
+import * as z from "zod/mini";
+import { api, issueText, routeUrl, type CallArgs, type Route } from "../http/ui/contract.js";
 
 export async function prompt(label: string): Promise<string> {
   if (!process.stdin.isTTY) throw new Error("Use --password-stdin for non-interactive input.");
@@ -106,11 +108,15 @@ function credentials(origin: string) {
 function remoteClient(server: string | undefined) {
   const origin = serverOrigin(server ?? process.env["AOA_SERVER"] ?? "http://localhost:8787");
   const store = credentials(origin);
-  async function request(route: string, token?: string, data?: object) {
-    const response = await fetch(origin + route, {
-      method: data ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(15000),
+  async function request<R extends Route>(route: R, args: CallArgs<R>, token?: string) {
+    const parts: { params?: unknown; query?: unknown; body?: unknown } = isRecord(args) ? args : {};
+    const checked = z.safeParse(route.body, parts.body ?? {});
+    if (!checked.success) throw new Error(issueText(checked.error));
+    const post = route.method === "POST";
+    const response = await fetch(origin + routeUrl(route, parts), {
+      method: route.method, redirect: "error", signal: AbortSignal.timeout(15000),
       headers: { "x-aoa-csrf": "1", "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
-      ...(data ? { body: JSON.stringify(data) } : {}),
+      ...(post ? { body: JSON.stringify(parts.body ?? {}) } : {}),
     });
     if (response.status === 401) throw new Error("Authentication failed. Check your password or log in again.");
     if (response.status === 429) throw new Error("Too many attempts. Retry in a minute.");
@@ -131,7 +137,7 @@ export async function loginCommand(options: ServerOptions & { passwordStdin?: bo
   const stdin = options.passwordStdin === true;
   if (!stdin) console.error(`Signing in to ${origin}`);
   const { password } = await passwords(stdin, "login");
-  const result = await request("/api/auth/login", undefined, { password, client: "cli" });
+  const result = await request(api.login, { body: { password, client: "cli" } });
   const token = result["token"];
   if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid session response.");
   await store.put(token);
@@ -142,7 +148,7 @@ export async function logoutCommand(options: ServerOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
   const token = await store.get();
   try {
-    await request("/api/auth/logout", token, {});
+    await request(api.logout, {}, token);
   } finally {
     await store.clear();
   }
@@ -151,7 +157,7 @@ export async function logoutCommand(options: ServerOptions): Promise<void> {
 
 export async function whoamiCommand(options: ServerOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
-  const result = await request("/api/whoami", await store.get());
+  const result = await request(api.whoami, {}, await store.get());
   if (!result["operator"]) throw new Error("Session expired. Run always-on login again.");
   console.log(JSON.stringify(result, null, 2));
 }
@@ -162,12 +168,12 @@ export async function remoteCommand(action: RemoteAction, options: ServerOptions
   const { store, request } = remoteClient(options.server);
   const token = await store.get();
   let result: Record<string, unknown>;
-  if (action.kind === "status") result = await request("/api/dashboard", token);
-  else if (action.kind === "system") result = await request("/api/system", token);
-  else if (action.kind === "approvals") result = await request("/api/approvals?pending=1", token);
+  if (action.kind === "status") result = await request(api.dashboard, {}, token);
+  else if (action.kind === "system") result = await request(api.system, {}, token);
+  else if (action.kind === "approvals") result = await request(api.approvals, { query: { pending: true } }, token);
   else {
     if (!/^[\w-]+$/.test(action.id)) throw new Error("Invalid approval id.");
-    result = await request("/api/approvals/" + action.id, token, { decision: action.decision });
+    result = await request(api.decideApproval, { params: { id: action.id }, body: { decision: action.decision } }, token);
   }
   console.log(JSON.stringify(result, null, 2));
 }

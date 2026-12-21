@@ -1,5 +1,6 @@
-import type { ApprovalDecisionResponse, ApprovalRow } from "../../../src/http/ui/types.js";
-import { apiPost } from "../lib/api.js";
+import type { ApprovalRow } from "../../../src/http/ui/types.js";
+import { api } from "../../../src/http/ui/contract.js";
+import { call } from "../lib/api.js";
 import { ago } from "../lib/format.js";
 import { keys, useAction } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
@@ -17,7 +18,7 @@ export function ApprovalCard({ item, compact }: { item: ApprovalItem; compact?: 
   const pending = item.status === "pending";
   const decide = useAction({
     run: (decision: "approved" | "denied") =>
-      apiPost<ApprovalDecisionResponse>(`/api/approvals/${encodeURIComponent(item.id)}`, { decision }),
+      call(api.decideApproval, { params: { id: item.id }, body: { decision } }),
     success: (_result, decision) => (decision === "approved" ? `Approved ${item.toolName}` : `Denied ${item.toolName}`),
     invalidates: [keys.approvals, keys.sessions, keys.session(item.sessionKey)],
   });

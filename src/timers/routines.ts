@@ -3,6 +3,7 @@ import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, type InboxEvent } from "../inbox/store.js";
 import { createSchedule } from "./store.js";
 import { nextCronTime } from "./cron.js";
+import { InputError } from "../util/errors.js";
 
 export type Routine = {
   name: string;
@@ -26,7 +27,7 @@ export function listRoutines(db: Db): Routine[] {
 
 function getRoutine(db: Db, name: string): Routine {
   const routine = db.query<Routine, [string]>(`${selectRoutine} WHERE r.name = ?`).get(name);
-  if (!routine) throw new Error(`Unknown routine: ${name}`);
+  if (!routine) throw new InputError(`Unknown routine: ${name}`);
   return routine;
 }
 

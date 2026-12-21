@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { StopResponse } from "../../../src/http/ui/types.js";
-import { apiPost } from "../lib/api.js";
+import { api } from "../../../src/http/ui/contract.js";
+import { call } from "../lib/api.js";
 import { useSession } from "../lib/auth.js";
 import { useLive } from "../lib/live.js";
 import { useAction, useDashboard } from "../lib/queries.js";
@@ -113,7 +113,7 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
   const stopped = dashboard.data?.metrics.stopped ?? false;
   const running = state.active.size;
   const toggle = useAction({
-    run: (stop: boolean) => apiPost<StopResponse>("/api/control/stop", { stop }),
+    run: (stop: boolean) => call(api.stop, { body: { stop } }),
     success: (result) => (result.stopped ? "Agent paused" : "Agent resumed"),
     invalidates: [],
   });

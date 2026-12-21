@@ -6,6 +6,9 @@ import { authenticateOperator } from "./auth.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { isLoopbackAddress, isTailnetAddress } from "./tailscale.js";
 import type { HandlerDeps } from "./server.js";
+import * as z from "zod/mini";
+import { authRoutes } from "./ui/contract.js";
+import type { AuthStatusResponse, LoginResponse } from "./ui/types.js";
 
 const cookieName = "aoa_session";
 
@@ -66,7 +69,8 @@ export async function authRoute(
 ): Promise<void> {
   const { db, config } = deps;
   if (req.method === "GET" && path === "/api/auth/status") {
-    return reply(200, { passwordConfigured: Boolean(verifier(config)), tailscale: config.tailscaleUsers.length > 0 });
+    const status: AuthStatusResponse = { passwordConfigured: Boolean(verifier(config)), tailscale: config.tailscaleUsers.length > 0 };
+    return reply(200, status);
   }
   if (req.method !== "POST" || !["/api/auth/login", "/api/auth/logout"].includes(path)) {
     return reply(404, { error: "not found" });
@@ -92,11 +96,10 @@ export async function authRoute(
   } catch {
     return reply(400, { error: "Invalid login request." });
   }
-  const cli = input["client"] === "cli";
-  const password = input["password"];
-  if (typeof password !== "string" || !password || Buffer.byteLength(password) > 1024) {
-    return reply(400, { error: "Invalid login request." });
-  }
+  const parsed = z.safeParse(authRoutes.login.body, input);
+  if (!parsed.success) return reply(400, { error: "Invalid login request." });
+  const { password } = parsed.data;
+  const cli = parsed.data.client === "cli";
   if (verifying >= 2) return reply(429, { error: "Login busy. Try again shortly." });
   verifying++;
   try {
@@ -104,7 +107,8 @@ export async function authRoute(
     log.info("operator_login", { cli, success: Boolean(result) });
     if (!result) return reply(401, { error: "Sign-in failed." });
     if (!cli) cookie(result.token, SESSION_SECONDS);
-    return reply(200, cli ? result : { expiresAt: result.expiresAt });
+    const response: LoginResponse = cli ? result : { expiresAt: result.expiresAt };
+    return reply(200, response);
   } finally {
     verifying--;
   }

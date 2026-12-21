@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "../agent/custom-agents.js";
-import { GOAL_STATUSES, type Goal, type GoalStatus } from "../http/ui/types.js";
+import { GOAL_SLUG, GOAL_STATUSES, type Goal, type GoalStatus } from "../http/ui/types.js";
 import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type MemoryProvenance } from "./store.js";
+import { InputError } from "../util/errors.js";
 
 /**
  * Long-horizon goals: one file per goal at memory/goals/<slug>.md. Code owns the
@@ -21,10 +22,9 @@ import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type Me
  *   ## Current state
  *   ## Next step
  */
-export { GOAL_STATUSES };
+export { GOAL_SLUG, GOAL_STATUSES };
 export type { Goal, GoalStatus };
 
-export const GOAL_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const MAX_ACTIVE_GOALS = 20;
 
 /** Character caps per field. */
@@ -171,7 +171,7 @@ export function saveGoal(
   const status = update.status ?? existing?.status ?? "active";
   if (status === "active" && existing?.status !== "active" &&
       listGoals(memoryDir, "active").length >= MAX_ACTIVE_GOALS) {
-    throw new Error(`there are already ${MAX_ACTIVE_GOALS} active goals; complete, pause or abandon one first`);
+    throw new InputError(`there are already ${MAX_ACTIVE_GOALS} active goals; complete, pause or abandon one first`, 409);
   }
   const provenance: MemoryProvenance = existing?.provenance === "inferred_untrusted" ? "inferred_untrusted" : opts.provenance;
   const pick = (key: (typeof SECTIONS)[number][0]) => (update[key] ?? existing?.[key] ?? "").trim();

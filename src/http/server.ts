@@ -40,7 +40,8 @@ export type HandlerDeps = {
 
 import type { SecretBroker } from "../secrets/broker.js";
 import { errorMessage } from "../util/errors.js";
-import { isRecord, parseJson } from "../util/json.js";
+import { isRecord, parseJson, stringField } from "../util/json.js";
+import type { ErrorCode, WhoamiResponse } from "./ui/types.js";
 
 export function createIngressServer(deps: HandlerDeps): Server {
   // Built per server, so a test or a second listener can point at its own UI directory.
@@ -114,13 +115,14 @@ async function handle(
             !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed) {
           return json(res, 429, { error: "too many failed sign-ins" });
         }
-        return json(res, 200, {
+        const whoami: WhoamiResponse = {
           operator: operator ?? null,
           passwordConfigured: Boolean(verifier(deps.config)),
           loginAllowed: safeTransport(deps, req),
           agentName: deps.config.agentName,
           tailscale: { enabled: deps.config.tailscaleUsers.length > 0, hostname: deps.config.tailscaleHostname ?? null },
-        });
+        };
+        return json(res, 200, whoami);
       }
       if (!operator) {
         const limited = !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed;
@@ -137,21 +139,7 @@ async function handle(
         origin: () => requestOrigin(deps, req),
         reply: (status, payload) => json(res, status, payload),
       })) return;
-      try {
-        const handled = await handleControl(
-          deps, req, res, url, operator, body, (status, payload) => json(res, status, payload),
-        );
-        if (handled) return;
-      } catch (error) {
-        if (error instanceof ApprovalConflict && /^unknown deferred call/.test(error.message)) {
-          throw new HttpError(404, error.message);
-        }
-        if (error instanceof HttpError || error instanceof ApprovalConflict || error instanceof SyntaxError) throw error;
-        // Known validation messages from the skill, memory and routine stores.
-        const message = errorMessage(error);
-        if (CONTROL_INPUT_ERRORS.test(message)) throw new HttpError(400, message.slice(0, 200));
-        throw error;
-      }
+      if (await handleControl(deps, req, res, url, operator, body, (status, payload) => json(res, status, payload))) return;
       return json(res, 404, { error: "not found" });
     }
 
@@ -219,7 +207,10 @@ async function handle(
     const message = errorMessage(err);
     const status = err instanceof HttpError ? err.status : err instanceof SyntaxError ? 400
       : message === "body too large" ? 413 : err instanceof ApprovalConflict ? 409 : 500;
-    json(res, status, { error: status === 500 ? "internal server error" : message });
+    json(res, status, {
+      error: status === 500 ? "internal server error" : message,
+      ...(err instanceof HttpError && err.code ? { code: err.code } : {}),
+    });
   }
 }
 
@@ -308,18 +299,23 @@ function parseBody(raw: Buffer): Record<string, unknown> {
   return parsed;
 }
 
-const CONTROL_INPUT_ERRORS = new RegExp([
-  "^invalid skill name$", "^unknown skill: ", "^no pending skill named ",
-  "^memory file not found: ", "^path escapes memory directory$", "^memory path", "^memory paths cannot",
-  "^Unknown routine: ",
-].join("|"));
+const ERROR_CODES: Record<number, ErrorCode> = {
+  400: "invalid_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
+  413: "payload_too_large", 415: "unsupported_media_type", 429: "rate_limited", 500: "internal",
+};
+
+/** Every error body is { error, code }: the message for people, the code for clients. */
+function withErrorCode(status: number, body: unknown): unknown {
+  if (!isRecord(body) || stringField(body, "error") === undefined || "code" in body) return body;
+  return { ...body, code: ERROR_CODES[status] ?? "error" };
+}
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   if (res.headersSent) {
     res.end();
     return;
   }
-  const payload = JSON.stringify(body);
+  const payload = JSON.stringify(status >= 400 ? withErrorCode(status, body) : body);
   res.writeHead(status, {
     ...BASE_HEADERS,
     "content-type": "application/json",
