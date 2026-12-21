@@ -13,7 +13,8 @@ import {
   GOAL_SLUG, GOAL_STATUSES,
   type ApprovalDecisionResponse, type ApprovalsResponse, type AuthStatusResponse, type CatalogResponse,
   type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
-  type GoalsResponse, type LiveSnapshot, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
+  type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
+  type McpServerResponse, type McpTestResponse, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
   type OkResponse, type OutboxResponse, type OutreachResponse, type PolicyView, type ReopenResponse,
   type RoutineRunResponse, type RoutineToggleResponse, type SchedulesResponse, type SecretsView,
   type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
@@ -89,15 +90,27 @@ const flag = z.pipe(z.optional(z.union([z.boolean(), z.string()])), z.transform(
 /** An optional string where "" means absent. */
 const optionalText = z.pipe(z.optional(z.string()), z.transform((raw) => raw || undefined));
 
+/** One page of a list: ?cursor= from the previous page's nextCursor, ?limit= rows (default 50). */
+const paging = {
+  cursor: z.optional(z.string().check(z.maxLength(400, "invalid cursor"))),
+  limit: int(1, 200, 50),
+};
+
 const segment = (error: string) => z.string().check(z.minLength(1, error), z.maxLength(200, error));
 const name = z.object({ name: segment("invalid name") });
+const mcpIdField = z.string({ error: "id required" }).check(z.minLength(1, "id required"), z.maxLength(200, "invalid id"));
+const mcpId = z.object({ id: mcpIdField });
 
 /* ---------- the control API ---------- */
 
 /** Every route of the authenticated control API, dispatched by src/http/control.ts. */
 export const controlRoutes = {
   dashboard: route({ method: "GET", path: "/api/dashboard", returns: returns<DashboardSnapshot>() }),
-  sessions: route({ method: "GET", path: "/api/sessions", returns: returns<SessionsResponse>() }),
+  sessions: route({
+    method: "GET", path: "/api/sessions",
+    query: z.object(paging),
+    returns: returns<SessionsResponse>(),
+  }),
   session: route({
     method: "GET", path: "/api/session",
     query: z.object({ key: segment("key required") }),
@@ -132,10 +145,14 @@ export const controlRoutes = {
   security: route({ method: "GET", path: "/api/security", returns: returns<ExposureReport>() }),
   events: route({
     method: "GET", path: "/api/events",
-    query: z.object({ status: optionalText }),
+    query: z.object({ status: optionalText, ...paging }),
     returns: returns<EventsResponse>(),
   }),
-  outbox: route({ method: "GET", path: "/api/outbox", returns: returns<OutboxResponse>() }),
+  outbox: route({
+    method: "GET", path: "/api/outbox",
+    query: z.object(paging),
+    returns: returns<OutboxResponse>(),
+  }),
   goals: route({ method: "GET", path: "/api/goals", returns: returns<GoalsResponse>() }),
   outreach: route({ method: "GET", path: "/api/outreach", returns: returns<OutreachResponse>() }),
   live: route({
@@ -211,6 +228,22 @@ export const controlRoutes = {
     method: "POST", path: "/api/sessions/untaint",
     body: z.object({ sessionKey: z.string({ error: "invalid session key" }).check(z.regex(SESSION_KEY, "invalid session key")) }),
     returns: returns<OkResponse>(),
+  }),
+
+  /* MCP server settings. Store and bridge errors become 400 (bad settings) or 502 (the server failed). */
+  saveMcpServer: route({
+    method: "POST", path: "/api/mcp/servers",
+    // The store validates the settings themselves: it owns defaults, secret handling and URL checks.
+    body: z.record(z.string(), z.unknown()),
+    returns: returns<McpServerResponse>(),
+  }),
+  deleteMcpServer: route({ method: "POST", path: "/api/mcp/servers/delete", body: mcpId, returns: returns<OkResponse>() }),
+  testMcpServer: route({ method: "POST", path: "/api/mcp/servers/test", body: mcpId, returns: returns<McpTestResponse>() }),
+  startMcpOauth: route({ method: "POST", path: "/api/mcp/oauth/start", body: mcpId, returns: returns<McpOauthStartResponse>() }),
+  answerMcpElicitation: route({
+    method: "POST", path: "/api/mcp/elicitations",
+    body: z.object({ id: mcpIdField, answers: z.optional(z.unknown()) }),
+    returns: returns<McpElicitationResponse>(),
   }),
 } as const;
 

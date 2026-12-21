@@ -440,7 +440,7 @@ describe("goals and outreach API", () => {
         state: z.object({ allowed: z.boolean(), reason: z.string().optional() }),
         config: z.object({ maxPerDay: z.number(), hours: z.object({ start: z.number(), end: z.number() }), backoffDays: z.number() }),
         sentLast24h: z.number(),
-        offers: z.array(z.object({ topic: z.string(), status: z.string(), created_at: z.string(), resolved_at: z.string().nullable() })),
+        offers: z.array(z.object({ topic: z.string(), status: z.string(), createdAt: z.string(), resolvedAt: z.string().nullable() })),
       }).parse(await (await fetch(`${base}/api/outreach`, { headers: operator })).json());
       expect(view.config.maxPerDay).toBe(2);
       expect(view.sentLast24h).toBe(1);

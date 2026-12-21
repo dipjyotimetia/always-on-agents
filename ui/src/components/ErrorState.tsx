@@ -1,5 +1,4 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import type { UseQueryResult } from "@tanstack/react-query";
 import { errorText } from "../lib/api.js";
 import { IconAlert } from "./icons.js";
 import { Button, Skeleton } from "./primitives.js";
@@ -48,10 +47,27 @@ export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
  * Loading skeleton, error with Retry, or the data. Keeps showing data already
  * loaded while a background refetch fails.
  */
+/** What QueryView reads; plain and infinite queries both fit. */
+type ViewableQuery<T> = { data: T | undefined; isError: boolean; error: unknown; refetch(): unknown };
+
 export function QueryView<T>({
   query, children, skeleton,
-}: { query: UseQueryResult<T>; children(data: T): ReactNode; skeleton?: ReactNode }) {
+}: { query: ViewableQuery<T>; children(data: T): ReactNode; skeleton?: ReactNode }) {
   if (query.data !== undefined) return <>{children(query.data)}</>;
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   return <>{skeleton ?? <Skeleton lines={4} />}</>;
+}
+
+/** "Load more" under a paged list; nothing once the last page is in. */
+export function LoadMore({ query }: {
+  query: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage(): unknown };
+}) {
+  if (!query.hasNextPage) return null;
+  return (
+    <div className="actions actions-center">
+      <Button size="small" variant="ghost" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+        {query.isFetchingNextPage ? "Loading…" : "Load more"}
+      </Button>
+    </div>
+  );
 }

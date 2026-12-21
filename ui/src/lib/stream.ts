@@ -1,4 +1,5 @@
-import type { LiveEvent, StreamHello } from "../../../src/http/ui/types.js";
+import { CHANGE_TOPICS, type ChangeTopic, type LiveEvent, type StreamHello } from "../../../src/http/ui/types.js";
+import { isRecord } from "./guards.js";
 import { authHeaders } from "./api.js";
 import { createBackoff } from "./backoff.js";
 import { isLiveEvent, parseHello, type LiveStatus } from "./live-reducer.js";
@@ -15,6 +16,7 @@ export type StreamHandlers = {
   since(): number;
   onHello(hello: StreamHello): void;
   onEvent(event: LiveEvent): void;
+  onChanged(topics: ChangeTopic[]): void;
   onStatus(status: LiveStatus): void;
   onUnauthorized(): void;
 };
@@ -74,6 +76,9 @@ export function openStream(handlers: StreamHandlers): () => void {
             if (hello) handlers.onHello(hello);
           } else if (message.event === "live" && isLiveEvent(data)) {
             handlers.onEvent(data);
+          } else if (message.event === "changed") {
+            const topics = parseChanged(data);
+            if (topics.length > 0) handlers.onChanged(topics);
           }
         }
       }
@@ -96,4 +101,12 @@ export function openStream(handlers: StreamHandlers): () => void {
   };
   void loop();
   return () => controller.abort();
+}
+
+/** The known topics of a "changed" frame; unknown ones are dropped. */
+export function parseChanged(data: unknown): ChangeTopic[] {
+  if (!isRecord(data)) return [];
+  const { topics } = data;
+  if (!Array.isArray(topics)) return [];
+  return CHANGE_TOPICS.filter((topic) => topics.includes(topic));
 }

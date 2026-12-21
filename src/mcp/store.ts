@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../core/db.js";
+import type {
+  DiscoveredServer, ElicitationField, ElicitationRequestView, PublicElicitation, PublicMcpServer,
+} from "../http/ui/types.js";
 import { nowIso } from "../core/db.js";
 import {
   asRecord, isRecord, parseJsonObject, recordOrEmpty, stringField, tryParseJson, type JsonObject,
@@ -14,9 +17,6 @@ import {
   JWT_ALGS,
   LOG_LEVELS,
   McpConfigError,
-  type ApprovalMode,
-  type AuthType,
-  type JwtAlg,
   type LogLevel,
   type McpCapabilityConfig,
   type McpFeatures,
@@ -38,7 +38,7 @@ export type StoredToken = {
 };
 
 /** What a server said about itself the last time it was reached; read back from a JSON column. */
-const discoveredServerSchema = z.object({
+const discoveredServerSchema: z.ZodType<DiscoveredServer> = z.object({
   protocolVersion: z.string(),
   supportedVersions: z.array(z.string()),
   server: z.object({ name: z.string().optional(), version: z.string().optional() }).optional(),
@@ -47,29 +47,7 @@ const discoveredServerSchema = z.object({
   toolCount: z.number().optional(),
 });
 
-export type DiscoveredServer = z.infer<typeof discoveredServerSchema>;
-
-export type PublicMcpServer = {
-  id: string;
-  name: string;
-  url: string;
-  enabled: boolean;
-  authType: AuthType;
-  clientId: string;
-  scopes: string;
-  issuer: string;
-  algorithm: JwtAlg;
-  approval: ApprovalMode;
-  logLevel: LogLevel | "";
-  features: McpFeatures;
-  capabilities: McpCapabilityConfig;
-  roots: McpRoot[];
-  secrets: { bearer: boolean; clientSecret: boolean; privateKey: boolean };
-  hasToken: boolean;
-  discovered: DiscoveredServer | null;
-  lastError: string | null;
-  lastCheckedAt: string | null;
-};
+export type { DiscoveredServer, PublicMcpServer };
 
 export type RuntimeMcpServer = PublicMcpServer & {
   secretsMaterial: McpSecrets;
@@ -392,33 +370,7 @@ export function takeOauthState(db: Db, state: string): OauthState | null {
   };
 }
 
-export type ElicitationField = {
-  name: string;
-  type: string;
-  required: boolean;
-  title?: string;
-  enumValues?: string[];
-};
-
-export type ElicitationRequestView = {
-  key: string;
-  method: string;
-  mode?: string;
-  message?: string;
-  url?: string;
-  prompt?: string;
-  fields?: ElicitationField[];
-};
-
-export type PublicElicitation = {
-  id: string;
-  serverId: string;
-  serverName: string;
-  sessionKey: string;
-  createdAt: string;
-  error: string | null;
-  requests: ElicitationRequestView[];
-};
+export type { ElicitationField, ElicitationRequestView, PublicElicitation };
 
 export function createElicitation(db: Db, input: {
   serverId: string;

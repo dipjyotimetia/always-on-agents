@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
-import { ErrorState, QueryView } from "../components/ErrorState.js";
+import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
 import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
@@ -16,7 +16,9 @@ import { buildTranscript, transcriptHasMessage, type TranscriptItem } from "../l
 type Queued = { key: string; text: string };
 type DetailTab = "transcript" | "runs" | "events";
 
-function SessionList({ sessions, current, onNew }: { sessions: readonly SessionListRow[]; current: string | null; onNew(): void }) {
+function SessionList({ sessions, current, onNew, more }: {
+  sessions: readonly SessionListRow[]; current: string | null; onNew(): void; more: ReactNode;
+}) {
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const shown = needle
@@ -55,6 +57,7 @@ function SessionList({ sessions, current, onNew }: { sessions: readonly SessionL
           ))}
         </ul>
       )}
+      {more}
     </section>
   );
 }
@@ -333,6 +336,7 @@ export function Conversations({ route, navigate }: ViewProps) {
           <SessionList
             sessions={data.sessions}
             current={key}
+            more={<LoadMore query={sessions} />}
             onNew={() => {
               setComposing(true);
               navigate({ view: "sessions", param: null });

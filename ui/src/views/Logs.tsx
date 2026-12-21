@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { EventRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { DataTable } from "../components/DataTable.js";
-import { QueryView } from "../components/ErrorState.js";
+import { LoadMore, QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Disclosure, JsonBlock, Panel, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { ago } from "../lib/format.js";
@@ -60,6 +60,7 @@ export function Logs() {
             />
           )}
         </QueryView>
+        <LoadMore query={events} />
       </Panel>
       <Panel title="Outbox" flush>
         <QueryView query={outbox} skeleton={<Skeleton lines={6} />}>
@@ -78,6 +79,7 @@ export function Logs() {
             />
           )}
         </QueryView>
+        <LoadMore query={outbox} />
       </Panel>
     </div>
   );

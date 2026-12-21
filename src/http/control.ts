@@ -11,7 +11,7 @@ import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
   getGoalsView, getOutreachView, getPolicyView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals,
-  listCatalog, listEvents, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
+  listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
 import { readGoal, setGoalStatus } from "../memory/goals.js";
 import { normalizeTopic, reopenTopic } from "../outbox/offers.js";
@@ -23,13 +23,18 @@ import type { TailscaleClient } from "./tailscale.js";
 import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
 import { gatherExposure } from "../ops/exposure.js";
-import type { ErrorCode, SystemStatus } from "./ui/types.js";
+import type { ErrorCode, StreamChanged, SystemStatus } from "./ui/types.js";
+import { ChangeWatcher } from "../ops/changes.js";
 import * as z from "zod/mini";
 import {
   controlRoutes, isControlRouteName, issueText, streamRoute,
   type ControlRouteName, type ControlRoutes, type HandlerInput, type ResponseOf, type Route,
 } from "./ui/contract.js";
 import { InputError } from "../util/errors.js";
+import { beginOauth, submitElicitation, testMcpServer } from "../mcp/bridge.js";
+import { McpConfigError } from "../mcp/protocol.js";
+import { safeMcpMessage } from "../mcp/sdk.js";
+import { deleteMcpServer, saveMcpServer } from "../mcp/store.js";
 
 export type ControlDeps = {
   db: Db;
@@ -39,6 +44,7 @@ export type ControlDeps = {
   health?: Health | undefined;
   system?: SystemMonitor | undefined;
   live?: LiveBus | undefined;
+  changes?: ChangeWatcher | undefined;
   onEvent?: (() => void) | undefined;
   secrets?: SecretBroker | undefined;
 };
@@ -57,13 +63,20 @@ export class HttpError extends Error {
   }
 }
 
-type Ctx = { deps: ControlDeps; db: Db; config: Config; actor: string };
+type Ctx = {
+  deps: ControlDeps; db: Db; config: Config; actor: string;
+  /** This server's own origin as the operator's browser reaches it, for the MCP OAuth redirect. */
+  origin(): string;
+};
 type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf<R> | Promise<ResponseOf<R>>;
 
 /** One handler per contract route; a missing route or a wrong response shape fails to compile. */
 const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   dashboard: (_, { db, config, deps }) => getDashboardSnapshot(db, config, deps.live),
-  sessions: (_, { db }) => ({ sessions: listSessions(db) }),
+  sessions: ({ query }, { db }) => {
+    const { rows, nextCursor } = listSessions(db, query.limit, query.cursor);
+    return { sessions: rows, nextCursor };
+  },
   session: ({ query }, { db, config }) => {
     const detail = getSessionDetail(db, query.key, config.traceUrlTemplate);
     if (!detail) throw new HttpError(404, "unknown session");
@@ -80,8 +93,14 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   secrets: (_, { config, db, deps }) => getSecretsView(config, db, deps.secrets),
   system: (_, { deps }) => systemStatus(deps),
   security: (_, { config, deps }) => gatherExposure(config, deps.tailscale),
-  events: ({ query }, { db }) => ({ events: listEvents(db, query.status) }),
-  outbox: (_, { db }) => ({ outbox: listOutbox(db) }),
+  events: ({ query }, { db }) => {
+    const { rows, nextCursor } = listEvents(db, query.status, query.limit, query.cursor);
+    return { events: rows, nextCursor };
+  },
+  outbox: ({ query }, { db }) => {
+    const { rows, nextCursor } = listOutbox(db, query.limit, query.cursor);
+    return { outbox: rows, nextCursor };
+  },
   goals: (_, { db, config }) => getGoalsView(db, config),
   outreach: (_, { db, config }) => getOutreachView(db, config),
   live: ({ query }, { deps }) => ({ active: deps.live?.active() ?? [], events: deps.live?.recent(query.since) ?? [] }),
@@ -116,8 +135,8 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true, status: result.deferred.status, eventId: result.eventId };
   },
-  pauseRoutine: ({ params }, { db }) => ({ ok: true, routine: setRoutinePaused(db, params.name, true) }),
-  resumeRoutine: ({ params }, { db }) => ({ ok: true, routine: setRoutinePaused(db, params.name, false) }),
+  pauseRoutine: ({ params }, { db }) => ({ ok: true, routine: routineView(setRoutinePaused(db, params.name, true)) }),
+  resumeRoutine: ({ params }, { db }) => ({ ok: true, routine: routineView(setRoutinePaused(db, params.name, false)) }),
   runRoutine: ({ params }, { db, deps }) => {
     const event = testRoutine(db, params.name);
     deps.onEvent?.();
@@ -156,7 +175,39 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     if (!clearTaint(db, body.sessionKey)) throw new HttpError(404, "unknown session");
     return { ok: true };
   },
+
+  saveMcpServer: ({ body }, { db }) => mcp(() => ({ ok: true, server: saveMcpServer(db, body) })),
+  deleteMcpServer: ({ body }, { db }) => mcp(() => {
+    deleteMcpServer(db, body.id);
+    return { ok: true };
+  }),
+  testMcpServer: ({ body }, { db }) => mcp(async () => ({
+    ok: true, discovered: await testMcpServer(db, body.id, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)),
+  })),
+  startMcpOauth: ({ body }, { db, origin }) => mcp(async () => {
+    const redirectUri = `${origin()}/mcp/oauth/callback`;
+    const started = await beginOauth(db, body.id, redirectUri, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS));
+    return { ok: true, url: started.url, redirectUri };
+  }),
+  answerMcpElicitation: ({ body }, { db, deps }) => mcp(() => {
+    const result = submitElicitation(db, body.id, body.answers);
+    deps.onEvent?.();
+    return { ok: true, pending: result.pending };
+  }),
 };
+
+const MCP_CALL_TIMEOUT_MS = 20_000;
+
+/** MCP settings errors are the operator's (400); anything else came from the server (502, message made safe). */
+async function mcp<T>(run: () => T | Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof McpConfigError) throw new HttpError(400, error.message);
+    if (error instanceof HttpError || error instanceof InputError) throw error;
+    throw new HttpError(502, safeMcpMessage(error));
+  }
+}
 
 function ledger<T>(run: () => T): T {
   try {
@@ -225,6 +276,7 @@ export async function handleControl(
   operator: Operator,
   body: () => Promise<Record<string, unknown>>,
   reply: Reply,
+  origin: () => string,
 ): Promise<boolean> {
   const { db, config } = deps;
   const method = req.method ?? "GET";
@@ -238,7 +290,7 @@ export async function handleControl(
 
   if (method === "GET" && url.pathname === streamRoute.path) {
     const { since } = parse(streamRoute.query, Object.fromEntries(url.searchParams));
-    stream(deps.live, req, res, operator.via !== "tailscale" && operator.expiresAt !== undefined
+    stream(deps.live, changeWatcher(deps), req, res, operator.via !== "tailscale" && operator.expiresAt !== undefined
       ? () => Boolean(activeSession(deps, req)) : undefined, since);
     return true;
   }
@@ -248,7 +300,7 @@ export async function handleControl(
     const params = match(route.segments, parts);
     if (!params) continue;
     try {
-      reply(200, await route.run({ params, query: Object.fromEntries(url.searchParams), body }, { deps, db, config, actor }));
+      reply(200, await route.run({ params, query: Object.fromEntries(url.searchParams), body }, { deps, db, config, actor, origin }));
     } catch (error) {
       if (error instanceof InputError) throw new HttpError(error.status, error.message);
       throw error;
@@ -259,7 +311,7 @@ export async function handleControl(
 }
 
 /** Server-sent progress events. The UI reads it with fetch, so the auth header still applies. */
-function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResponse, authorized: (() => boolean) | undefined, since: number): void {
+function stream(live: LiveBus | undefined, changes: ChangeWatcher, req: IncomingMessage, res: ServerResponse, authorized: (() => boolean) | undefined, since: number): void {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-store",
@@ -285,14 +337,33 @@ function stream(live: LiveBus | undefined, req: IncomingMessage, res: ServerResp
   write(`event: hello\ndata: ${JSON.stringify({ epoch: live?.epoch ?? "", seq: live?.seq ?? 0, active: live?.active() ?? [] })}\n\n`);
   for (const event of live?.recent(since) ?? []) send(event);
   const unsubscribe = live?.subscribe(send);
+  // No id: a "changed" frame is not replayed. A reconnecting client refetches everything after hello.
+  const unwatch = changes.subscribe((topics) => {
+    const frame: StreamChanged = { topics };
+    write(`event: changed\ndata: ${JSON.stringify(frame)}\n\n`);
+  });
   const heartbeat = setInterval(() => write(": ping\n\n"), 15_000);
   heartbeat.unref?.();
   const close = () => {
     clearInterval(heartbeat);
     unsubscribe?.();
+    unwatch();
   };
   req.on("close", close);
   res.on("close", close);
+}
+
+/** Used when the runtime did not pass a watcher (tests): one per database. */
+const fallbackWatchers = new WeakMap<Db, ChangeWatcher>();
+
+function changeWatcher(deps: ControlDeps): ChangeWatcher {
+  if (deps.changes) return deps.changes;
+  let watcher = fallbackWatchers.get(deps.db);
+  if (!watcher) {
+    watcher = new ChangeWatcher(deps.db, deps.config);
+    fallbackWatchers.set(deps.db, watcher);
+  }
+  return watcher;
 }
 
 /** Shared by requests when the runtime did not pass a monitor (tests, `once`). */

@@ -7,6 +7,7 @@ import { insertEvent } from "../inbox/store.js";
 import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
 import { BASE_HEADERS, createUiHandler, type UiHandler } from "./ui/static.js";
 import type { LiveBus } from "../ops/live.js";
+import type { ChangeWatcher } from "../ops/changes.js";
 import type { TailscaleClient } from "./tailscale.js";
 import { requestOperator, authRoute, clientKey, safeTransport, viaFunnel } from "./operator.js";
 import { isLoopbackAddress } from "./tailscale.js";
@@ -15,7 +16,7 @@ import { verifier } from "../operator/sessions.js";
 import { secretsEqual, type Operator } from "./auth.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
-import { handleMcpApi, handleMcpOauthCallback } from "../mcp/http.js";
+import { handleMcpOauthCallback } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
 import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
 
@@ -26,6 +27,7 @@ export type HandlerDeps = {
   onEvent?: () => void;
   /** Live run progress for the control UI. */
   live?: LiveBus;
+  changes?: ChangeWatcher;
   /** tailscaled LocalAPI, for Tailscale identity auth. */
   tailscale?: TailscaleClient;
   /** True for the private socket `tailscale serve` proxies to; only there are identity headers read. */
@@ -134,12 +136,9 @@ async function handle(
       if (req.method === "POST" && (operator.via === "tailscale" || operator.expiresAt !== undefined) && req.headers["x-aoa-csrf"] !== "1") {
         return json(res, 403, { error: "missing x-aoa-csrf header" });
       }
-      if (await handleMcpApi({
-        deps, method: req.method ?? "GET", path: url.pathname, readJson: body,
-        origin: () => requestOrigin(deps, req),
-        reply: (status, payload) => json(res, status, payload),
-      })) return;
-      if (await handleControl(deps, req, res, url, operator, body, (status, payload) => json(res, status, payload))) return;
+      if (await handleControl(
+        deps, req, res, url, operator, body, (status, payload) => json(res, status, payload), () => requestOrigin(deps, req),
+      )) return;
       return json(res, 404, { error: "not found" });
     }
 
@@ -301,7 +300,7 @@ function parseBody(raw: Buffer): Record<string, unknown> {
 
 const ERROR_CODES: Record<number, ErrorCode> = {
   400: "invalid_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
-  413: "payload_too_large", 415: "unsupported_media_type", 429: "rate_limited", 500: "internal",
+  413: "payload_too_large", 415: "unsupported_media_type", 429: "rate_limited", 500: "internal", 502: "bad_gateway",
 };
 
 /** Every error body is { error, code }: the message for people, the code for clients. */

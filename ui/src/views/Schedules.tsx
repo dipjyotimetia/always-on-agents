@@ -46,12 +46,12 @@ export function Schedules() {
               empty="No routines yet. Save one with the CLI and it runs on its schedule."
               columns={[
                 { header: "Name", render: (row) => <a href={sessionHref(`routine:${row.name}`)}>{row.name}</a> },
-                { header: "Schedule", className: "mono", render: (row) => schedule(row.cron, row.every_s) },
+                { header: "Schedule", className: "mono", render: (row) => schedule(row.cron, row.everySeconds) },
                 { header: "Agent", render: (row) => row.agent ?? "—" },
-                { header: "Next", className: "nowrap", render: (row) => (row.status === "active" ? ago(row.due_at) : "—") },
+                { header: "Next", className: "nowrap", render: (row) => (row.status === "active" ? ago(row.dueAt) : "—") },
                 {
                   header: "Last run",
-                  render: (row) => row.lastRun ? <span className="inline"><StatusBadge status={row.lastRun.outcome} /> <span className="muted small">{ago(row.lastRun.created_at)}</span></span> : "—",
+                  render: (row) => row.lastRun ? <span className="inline"><StatusBadge status={row.lastRun.outcome} /> <span className="muted small">{ago(row.lastRun.createdAt)}</span></span> : "—",
                 },
                 { header: "Status", render: (row) => <StatusBadge status={row.status === "active" ? "active" : "paused"} /> },
                 { header: "Actions", bare: true, render: (row) => <RoutineActions routine={row} /> },

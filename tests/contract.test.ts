@@ -11,6 +11,11 @@ import {
 } from "../src/http/ui/contract.js";
 import { saveRoutine } from "../src/timers/routines.js";
 import { saveGoal } from "../src/memory/goals.js";
+import { insertEvent } from "../src/inbox/store.js";
+import { enqueueOutbox } from "../src/outbox/store.js";
+import { setStopped } from "../src/operator/control.js";
+import { ChangeWatcher } from "../src/ops/changes.js";
+import { SCHEMA_VERSION } from "../src/core/migrations.js";
 
 const SECRET = "test-operator-secret-0123456789";
 const headers = { "x-approval-secret": SECRET, "content-type": "application/json" };
@@ -68,6 +73,11 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   setGoalStatus: { params: { slug: "tidy" }, body: { status: "paused" } },
   reopenOutreach: { body: { topic: "weather" } },
   untaintSession: { body: { sessionKey: "ui:none" } },
+  saveMcpServer: { body: {} },
+  deleteMcpServer: { body: { id: "missing" } },
+  testMcpServer: { body: { id: "missing" } },
+  startMcpOauth: { body: { id: "missing" } },
+  answerMcpElicitation: { body: { id: "missing", answers: {} } },
 };
 
 function request(name: ControlRouteName, base: string): Promise<Response> {
@@ -149,5 +159,114 @@ describe("API contract", () => {
     expect(z.parse(controlRoutes.approvals.query, {}).pending).toBe(false);
     expect(z.parse(controlRoutes.stop.body, {}).stop).toBe(true);
     expect(z.parse(controlRoutes.stop.body, { stop: "false" }).stop).toBe(false);
+  });
+
+  it("pages lists newest first with a cursor", async () => {
+    for (let index = 0; index < 5; index++) {
+      insertEvent(runtime.db, { source: "hook", sourceId: `p${index}`, sessionKey: `ui:page${index}`, payload: { index }, maxAttempts: 1 });
+    }
+    const { base, close } = await serve();
+    try {
+      const page = z.object({ events: z.array(z.object({ id: z.number() })), nextCursor: z.string().nullable() });
+      const get = async (query: Record<string, string | number>) =>
+        page.parse(await (await fetch(base + routeUrl(api.events, { query }), { headers })).json());
+      const first = await get({ limit: 2 });
+      expect(first.events.map((row) => row.id)).toEqual([5, 4]);
+      expect(first.nextCursor).toBe("4");
+      const second = await get({ limit: 2, cursor: first.nextCursor ?? "" });
+      expect(second.events.map((row) => row.id)).toEqual([3, 2]);
+      const last = await get({ limit: 2, cursor: second.nextCursor ?? "" });
+      expect(last).toEqual({ events: [{ ...last.events[0]!, id: 1 }], nextCursor: null });
+
+      const sessions = z.object({ sessions: z.array(z.object({ sessionKey: z.string() })), nextCursor: z.string().nullable() });
+      const seen: string[] = [];
+      let cursor: string | null = "";
+      while (cursor !== null) {
+        const res = sessions.parse(await (await fetch(
+          base + routeUrl(api.sessions, { query: { limit: 2, ...(cursor ? { cursor } : {}) } }), { headers },
+        )).json());
+        seen.push(...res.sessions.map((row) => row.sessionKey));
+        cursor = res.nextCursor;
+      }
+      // insertEvent does not create sessions; only runs and taint do. Every row is seen once whatever the count.
+      expect(new Set(seen).size).toBe(seen.length);
+
+      enqueueOutbox(runtime.db, { channel: "notify", body: "one", idempotencyKey: "o1" });
+      enqueueOutbox(runtime.db, { channel: "notify", body: "two", idempotencyKey: "o2" });
+      const outbox = z.object({ outbox: z.array(z.object({ body: z.string() })), nextCursor: z.string().nullable() })
+        .parse(await (await fetch(base + routeUrl(api.outbox, { query: { limit: 1 } }), { headers })).json());
+      expect(outbox.outbox.map((row) => row.body)).toEqual(["two"]);
+      expect(outbox.nextCursor).not.toBeNull();
+    } finally {
+      await close();
+    }
+  });
+
+  it("serves dashboard rows in camelCase", async () => {
+    insertEvent(runtime.db, { source: "hook", sourceId: "c1", sessionKey: "ui:camel", payload: {}, maxAttempts: 1 });
+    const { base, close } = await serve();
+    try {
+      const body: unknown = await (await fetch(`${base}/api/dashboard`, { headers })).json();
+      expect(JSON.stringify(body)).not.toMatch(/"(session_key|source_id|created_at|last_error|tool_name|due_at)"/);
+      const dashboard = z.object({ events: z.array(z.object({ sessionKey: z.string().nullable(), sourceId: z.string(), createdAt: z.string() })) })
+        .parse(body);
+      expect(dashboard.events[0]?.sourceId).toBe("c1");
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("change feed", () => {
+  it("bumps topics from database triggers and files", () => {
+    const watcher = new ChangeWatcher(runtime.db, runtime.config);
+    const seen: string[][] = [];
+    const stop = watcher.subscribe((topics) => seen.push(topics));
+    try {
+      expect(watcher.check()).toEqual([]);
+      insertEvent(runtime.db, { source: "hook", sourceId: "w1", payload: {}, maxAttempts: 1 });
+      expect(watcher.check()).toEqual(["events"]);
+      saveRoutine(runtime.db, { name: "brief", instruction: "summarise", everySeconds: 3600 });
+      expect(watcher.check()).toEqual(["schedules"]);
+      setStopped(runtime.config, true, "test");
+      expect(watcher.check()).toEqual(["control"]);
+      saveGoal(runtime.config.memoryDir, { slug: "tidy", outcome: "Tidy", doneWhen: "done", status: "active" }, { provenance: "agent" });
+      expect(watcher.check()).toEqual(["goals"]);
+      expect(watcher.check()).toEqual([]);
+      expect(seen).toEqual([["events"], ["schedules"], ["control"], ["goals"]]);
+    } finally {
+      stop();
+    }
+    const triggers = runtime.db.query<{ n: number }, []>(
+      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'",
+    ).get()?.n;
+    expect(triggers).toBe(13 * 3);
+    expect(SCHEMA_VERSION).toBe(10);
+  });
+
+  it("sends changed frames on the stream", async () => {
+    const { base, close } = await serve();
+    const controller = new AbortController();
+    try {
+      const res = await fetch(base + routeUrl(streamRoute, {}), { headers, signal: controller.signal });
+      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let text = "";
+      const until = async (needle: string) => {
+        const deadline = Date.now() + 5_000;
+        while (!text.includes(needle)) {
+          if (Date.now() > deadline) throw new Error(`no ${needle} in ${text}`);
+          const { value, done } = await reader.read();
+          if (done) throw new Error("stream ended");
+          text += value;
+        }
+      };
+      await until("event: hello");
+      insertEvent(runtime.db, { source: "hook", sourceId: "s1", payload: {}, maxAttempts: 1 });
+      await until("event: changed");
+      expect(text).toContain('data: {"topics":["events"]}');
+    } finally {
+      controller.abort();
+      await close();
+    }
   });
 });

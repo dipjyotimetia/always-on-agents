@@ -11,7 +11,7 @@ import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
 import { listVault } from "../../vault/store.js";
 import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
-import { listRoutines } from "../../timers/routines.js";
+import { listRoutines, type Routine } from "../../timers/routines.js";
 import { errorMessage } from "../../util/errors.js";
 import { traceUrl } from "../../ops/telemetry.js";
 import { asRecord, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
@@ -20,7 +20,7 @@ import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
 import { listOffers, outreachState } from "../../outbox/offers.js";
 import type {
   ApprovalRow, CatalogResponse, EventRow, GoalsResponse, MemoryFileResponse, MemoryFileRow, OutboxRow, OutreachResponse,
-  PolicyView, RoutineWithLastRun, SchedulesResponse, SecretsView, SessionDetail, SessionEventRow, SessionListRow,
+  PolicyView, RoutineRow, RoutineWithLastRun, SchedulesResponse, SecretsView, SessionDetail, SessionEventRow, SessionListRow,
   SessionRunRow, TimerRow, TranscriptEntry, UsageResponse, WalletView,
 } from "./types.js";
 
@@ -54,8 +54,26 @@ function readTranscript(json: string): TranscriptEntry[] {
   });
 }
 
-export function listSessions(db: Db, limit = 200): SessionListRow[] {
-  return db.query<SessionListRow, [number]>(
+/** A page of a list, newest first, and the cursor of the next page (null on the last). */
+export type Page<T> = { rows: T[]; nextCursor: string | null };
+
+function page<T>(rows: T[], limit: number, cursorOf: (row: T) => string): Page<T> {
+  const more = rows.length > limit;
+  const kept = more ? rows.slice(0, limit) : rows;
+  const last = kept.at(-1);
+  return { rows: kept, nextCursor: more && last !== undefined ? cursorOf(last) : null };
+}
+
+/** Sessions cursor: "<updatedAt>|<sessionKey>" of the last row (neither can hold "|"). */
+function sessionCursor(cursor: string | undefined): [string, string] | undefined {
+  if (!cursor) return undefined;
+  const at = cursor.indexOf("|");
+  return at > 0 ? [cursor.slice(0, at), cursor.slice(at + 1)] : undefined;
+}
+
+export function listSessions(db: Db, limit = 100, cursor?: string): Page<SessionListRow> {
+  const after = sessionCursor(cursor);
+  const rows = db.query<SessionListRow, (string | number)[]>(
     `SELECT s.session_key AS sessionKey, s.inbox_id AS inboxId, s.status, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
             CASE WHEN json_valid(s.transcript_json) THEN json_array_length(s.transcript_json) ELSE 0 END AS messages,
@@ -65,8 +83,17 @@ export function listSessions(db: Db, limit = 200): SessionListRow[] {
             (SELECT outcome FROM run_log r WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id
               ORDER BY r.id DESC LIMIT 1) AS lastOutcome,
             (SELECT COUNT(*) FROM deferred_calls d WHERE d.session_key = s.session_key AND d.status = 'pending') AS pendingApprovals
-     FROM sessions s ORDER BY s.updated_at DESC LIMIT ?`,
-  ).all(limit);
+     FROM sessions s
+     ${after ? "WHERE s.updated_at < ? OR (s.updated_at = ? AND s.session_key < ?)" : ""}
+     ORDER BY s.updated_at DESC, s.session_key DESC LIMIT ?`,
+  ).all(...(after ? [after[0], after[0], after[1], limit + 1] : [limit + 1]));
+  return page(rows, limit, (row) => `${row.updatedAt}|${row.sessionKey}`);
+}
+
+/** Id cursor: the last row's id; rows after it have smaller ids. */
+function idCursor(cursor: string | undefined): number | undefined {
+  const id = cursor && /^\d{1,15}$/.test(cursor) ? Number.parseInt(cursor, 10) : undefined;
+  return id;
 }
 
 export function getSessionDetail(
@@ -124,11 +151,19 @@ export function listSchedules(db: Db): SchedulesResponse {
   return { routines, timers };
 }
 
-function withLastRun(db: Db, routine: ReturnType<typeof listRoutines>[number]): RoutineWithLastRun {
+/** A routine as the UI reads it. */
+export function routineView(routine: Routine): RoutineRow {
   return {
-    ...routine,
-    lastRun: db.query<{ outcome: string; created_at: string }, [string]>(
-      `SELECT outcome, created_at FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 1`,
+    name: routine.name, instruction: routine.instruction, timerId: routine.timer_id, dueAt: routine.due_at,
+    everySeconds: routine.every_s, cron: routine.cron, agent: routine.agent, skill: routine.skill, status: routine.status,
+  };
+}
+
+function withLastRun(db: Db, routine: Routine): RoutineWithLastRun {
+  return {
+    ...routineView(routine),
+    lastRun: db.query<{ outcome: string; createdAt: string }, [string]>(
+      `SELECT outcome, created_at AS createdAt FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 1`,
     ).get(`routine:${routine.name}`) ?? null,
   };
 }
@@ -238,23 +273,28 @@ export function getWalletView(db: Db, account = inboxAccount("default")): Wallet
   return walletView(db, account);
 }
 
-export function listEvents(db: Db, status: string | undefined, limit = 100): EventRow[] {
+export function listEvents(db: Db, status: string | undefined, limit = 100, cursor?: string): Page<EventRow> {
   const statuses: readonly string[] = ["pending", "running", "done", "failed", "dead"];
   const filter = status && statuses.includes(status) ? status : undefined;
-  return db.query<EventRow, (string | number)[]>(
+  const before = idCursor(cursor);
+  const where = [...(filter ? ["status = ?"] : []), ...(before !== undefined ? ["id < ?"] : [])];
+  const rows = db.query<EventRow, (string | number)[]>(
     `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts,
             max_attempts AS maxAttempts, last_error AS lastError, created_at AS createdAt,
             updated_at AS updatedAt, substr(payload, 1, 1200) AS payload
-     FROM events ${filter ? "WHERE status = ?" : ""} ORDER BY id DESC LIMIT ?`,
-  ).all(...(filter ? [filter, limit] : [limit]));
+     FROM events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,
+  ).all(...(filter ? [filter] : []), ...(before !== undefined ? [before] : []), limit + 1);
+  return page(rows, limit, (row) => String(row.id));
 }
 
-export function listOutbox(db: Db, limit = 100): OutboxRow[] {
-  return db.query<OutboxRow, [number]>(
+export function listOutbox(db: Db, limit = 100, cursor?: string): Page<OutboxRow> {
+  const before = idCursor(cursor);
+  const rows = db.query<OutboxRow, number[]>(
     `SELECT id, channel, CASE WHEN json_extract(meta, '$.uncertain') THEN 'uncertain' ELSE status END AS status,
             attempts, substr(body, 1, 2000) AS body, created_at AS createdAt, sent_at AS sentAt
-     FROM outbox ORDER BY id DESC LIMIT ?`,
-  ).all(limit);
+     FROM outbox ${before !== undefined ? "WHERE id < ?" : ""} ORDER BY id DESC LIMIT ?`,
+  ).all(...(before !== undefined ? [before] : []), limit + 1);
+  return page(rows, limit, (row) => String(row.id));
 }
 
 /** Goals for the Goals view, with the heartbeat routine that advances them. */
@@ -281,7 +321,10 @@ export function getOutreachView(db: Db, config: Config, now: Date = new Date(), 
       backoffDays: config.outreachBackoffDays,
     },
     sentLast24h,
-    offers: listOffers(db, 50, inboxId),
+    offers: listOffers(db, 50, inboxId).map((offer) => ({
+      id: offer.id, topic: offer.topic, message: offer.message, status: offer.status,
+      createdAt: offer.created_at, resolvedAt: offer.resolved_at,
+    })),
   };
 }
 

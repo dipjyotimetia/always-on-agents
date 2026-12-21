@@ -40,6 +40,20 @@ export type ActiveRun = {
 /** First frame of /api/stream. */
 export type StreamHello = { epoch: string; seq: number; active: ActiveRun[] };
 
+/**
+ * What a "changed" frame of /api/stream can name. The database topics come
+ * from triggers, so writes from any process count; "control", "goals" and
+ * "catalog" come from files.
+ */
+export const CHANGE_TOPICS = [
+  "events", "outbox", "approvals", "sessions", "runs", "schedules", "wallet", "outreach", "mcp", "secrets",
+  "control", "goals", "catalog",
+] as const;
+export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
+
+/** A "changed" frame: refetch what shows these topics. */
+export type StreamChanged = { topics: ChangeTopic[] };
+
 /* ---------- auth ---------- */
 
 export type Operator =
@@ -112,7 +126,7 @@ export type SessionDetail = {
   events: SessionEventRow[];
 };
 
-export type SessionsResponse = { sessions: SessionListRow[] };
+export type SessionsResponse = { sessions: SessionListRow[]; nextCursor: string | null };
 
 export type SendMessageResponse = { ok: true; sessionKey: string; eventId: number | null };
 
@@ -150,16 +164,16 @@ export type TimerRow = {
 export type RoutineRow = {
   name: string;
   instruction: string;
-  timer_id: number;
-  due_at: string;
-  every_s: number | null;
+  timerId: number;
+  dueAt: string;
+  everySeconds: number | null;
   cron: string | null;
   agent: string | null;
   skill: string | null;
   status: "active" | "cancelled";
 };
 
-export type LastRun = { outcome: string; created_at: string };
+export type LastRun = { outcome: string; createdAt: string };
 
 export type RoutineWithLastRun = RoutineRow & { lastRun: LastRun | null };
 
@@ -424,8 +438,9 @@ export type OutboxRow = {
   sentAt: string | null;
 };
 
-export type EventsResponse = { events: EventRow[] };
-export type OutboxResponse = { outbox: OutboxRow[] };
+/** Lists are newest first; pass nextCursor back as ?cursor= for the next page (null on the last). */
+export type EventsResponse = { events: EventRow[]; nextCursor: string | null };
+export type OutboxResponse = { outbox: OutboxRow[]; nextCursor: string | null };
 
 /* ---------- goals and outreach ---------- */
 
@@ -459,7 +474,7 @@ export type GoalStatusResponse = { ok: true; goal: Goal };
 
 export type OfferStatus = "sent" | "accepted" | "declined" | "reopened";
 
-/** Kept in the offers table's snake_case. */
+/** A row of the offers table (server side); the wire shape is OfferView. */
 export type Offer = {
   id: number;
   inbox_id: string;
@@ -470,6 +485,16 @@ export type Offer = {
   resolved_at: string | null;
 };
 
+/** An offer as the UI reads it. */
+export type OfferView = {
+  id: number;
+  topic: string;
+  message: string;
+  status: OfferStatus;
+  createdAt: string;
+  resolvedAt: string | null;
+};
+
 export type OutreachState = { allowed: boolean; reason?: string };
 
 export type OutreachResponse = {
@@ -477,10 +502,121 @@ export type OutreachResponse = {
   config: { maxPerDay: number; hours: { start: number; end: number }; backoffDays: number };
   /** Offers made in the last 24 hours: the rolling count the budget uses. */
   sentLast24h: number;
-  offers: Offer[];
+  offers: OfferView[];
 };
 
 export type ReopenResponse = { ok: true; reopened: number };
+
+/* ---------- MCP servers (settings under /api/mcp) ---------- */
+
+export const AUTH_TYPES = [
+  "none",
+  "bearer",
+  "oauth",
+  "client_credentials",
+  "private_key_jwt",
+] as const;
+export type AuthType = (typeof AUTH_TYPES)[number];
+
+export const APPROVAL_MODES = ["always", "writes", "never"] as const;
+export type ApprovalMode = (typeof APPROVAL_MODES)[number];
+
+export const LOG_LEVELS = [
+  "debug",
+  "info",
+  "notice",
+  "warning",
+  "error",
+  "critical",
+  "alert",
+  "emergency",
+] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export const JWT_ALGS = ["RS256", "PS256", "ES256"] as const;
+export type JwtAlg = (typeof JWT_ALGS)[number];
+
+export type McpFeatures = {
+  tools: boolean;
+  resources: boolean;
+  prompts: boolean;
+};
+
+export type McpCapabilityConfig = {
+  elicitationForm: boolean;
+  elicitationUrl: boolean;
+  roots: boolean;
+  sampling: boolean;
+  samplingTools: boolean;
+};
+
+export type McpRoot = { uri: string; name?: string };
+
+/** What a server said about itself the last time it was reached. */
+export type DiscoveredServer = {
+  protocolVersion: string;
+  supportedVersions: string[];
+  server?: { name?: string | undefined; version?: string | undefined } | undefined;
+  capabilities: string[];
+  instructions?: string | undefined;
+  toolCount?: number | undefined;
+};
+
+/** A configured MCP server without its secrets. */
+export type PublicMcpServer = {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  authType: AuthType;
+  clientId: string;
+  scopes: string;
+  issuer: string;
+  algorithm: JwtAlg;
+  approval: ApprovalMode;
+  logLevel: LogLevel | "";
+  features: McpFeatures;
+  capabilities: McpCapabilityConfig;
+  roots: McpRoot[];
+  secrets: { bearer: boolean; clientSecret: boolean; privateKey: boolean };
+  hasToken: boolean;
+  discovered: DiscoveredServer | null;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+};
+
+export type ElicitationField = {
+  name: string;
+  type: string;
+  required: boolean;
+  title?: string;
+  enumValues?: string[];
+};
+
+export type ElicitationRequestView = {
+  key: string;
+  method: string;
+  mode?: string;
+  message?: string;
+  url?: string;
+  prompt?: string;
+  fields?: ElicitationField[];
+};
+
+export type PublicElicitation = {
+  id: string;
+  serverId: string;
+  serverName: string;
+  sessionKey: string;
+  createdAt: string;
+  error: string | null;
+  requests: ElicitationRequestView[];
+};
+
+export type McpServerResponse = { ok: true; server: PublicMcpServer };
+export type McpTestResponse = { ok: true; discovered: DiscoveredServer };
+export type McpOauthStartResponse = { ok: true; url: string; redirectUri: string };
+export type McpElicitationResponse = { ok: true; pending: boolean };
 
 /* ---------- dashboard ---------- */
 
@@ -501,23 +637,25 @@ export type BacklogMetrics = {
 };
 
 export type SnapshotEventRow = {
-  id: number; source: string; source_id: string; session_key: string | null; status: string;
-  attempts: number; last_error: string | null; created_at: string;
+  id: number; source: string; sourceId: string; sessionKey: string | null; status: string;
+  attempts: number; lastError: string | null; createdAt: string;
 };
 export type SnapshotRunRow = {
-  id: number; session_key: string | null; outcome: string; silence_reason: string | null;
-  tokens_in: number | null; tokens_out: number | null; created_at: string;
+  id: number; sessionKey: string | null; outcome: string; silenceReason: string | null;
+  tokensIn: number | null; tokensOut: number | null; createdAt: string;
 };
 export type SnapshotDeferredRow = {
-  id: string; tool_name: string; status: string; session_key: string; arguments_json: string;
-  expires_at: string; created_at: string;
+  id: string; toolName: string; status: string; sessionKey: string; argumentsJson: string;
+  expiresAt: string; createdAt: string;
 };
 export type SnapshotOutboxRow = {
-  id: number; channel: string; status: string; body: string; created_at: string; sent_at: string | null;
+  id: number; channel: string; status: string; body: string; createdAt: string; sentAt: string | null;
 };
 export type SnapshotTimerRow = {
-  id: number; kind: string; due_at: string; status: string; session_key: string | null; payload: string;
+  id: number; kind: string; dueAt: string; status: string; sessionKey: string | null; payload: string;
 };
+
+export type SilenceRow = { id: number; sessionKey: string | null; silenceReason: string | null; createdAt: string };
 
 export type SilenceStats = {
   totalRuns: number;
@@ -533,7 +671,7 @@ export type DashboardSnapshot = {
   model: string;
   metrics: BacklogMetrics;
   silence: SilenceStats;
-  recentSilences: unknown[];
+  recentSilences: SilenceRow[];
   events: SnapshotEventRow[];
   runs: SnapshotRunRow[];
   deferred: SnapshotDeferredRow[];
@@ -544,7 +682,7 @@ export type DashboardSnapshot = {
   engine: string;
   agentName: string;
   tailscale: boolean;
-  mcp: { servers: unknown[]; elicitations: unknown[] };
+  mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[] };
   goals: { active: number; total: number };
   offers: { open: number };
 };
@@ -567,5 +705,5 @@ export type AuthStatusResponse = { passwordConfigured: boolean; tailscale: boole
 /** Machine-readable failure class; the message is for people. */
 export type ErrorCode =
   | "invalid_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "payload_too_large"
-  | "unsupported_media_type" | "rate_limited" | "internal" | "error";
+  | "unsupported_media_type" | "rate_limited" | "internal" | "bad_gateway" | "error";
 export type ErrorResponse = { error: string; code?: ErrorCode };

@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
-import type { LiveEvent } from "../../../src/http/ui/types.js";
+import type { ChangeTopic, LiveEvent } from "../../../src/http/ui/types.js";
 import { createBatcher } from "./batch.js";
-import { bool } from "./guards.js";
 import { initialLiveState, liveReducer, type LiveState } from "./live-reducer.js";
-import { invalidate, keys, RUN_END_KEYS } from "./queries.js";
+import { invalidate, RUN_END_KEYS, topicKeys } from "./queries.js";
+import { StreamStatusContext } from "./stream-status.js";
 import { openStream } from "./stream.js";
 
 type LiveContextValue = { state: LiveState; clear(): void };
@@ -45,17 +45,19 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
       { fallbackMs: FLUSH_FALLBACK_MS, maxQueued: MAX_QUEUED },
     );
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-    let deferredOnly = true;
+    const pending = new Set<ChangeTopic>();
+    let runEnded = false;
 
-    // Several runs ending together refresh once.
-    const scheduleRefresh = (runEnded: boolean) => {
-      if (runEnded) deferredOnly = false;
+    // A burst of changes (a run writing events, outbox and usage) refetches once.
+    const scheduleRefresh = () => {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
-        invalidate(client, deferredOnly ? [keys.dashboard, keys.approvals, keys.sessions] : RUN_END_KEYS);
-        deferredOnly = true;
-      }, 400);
+        invalidate(client, [...topicKeys([...pending]), ...(runEnded ? RUN_END_KEYS : [])]);
+        pending.clear();
+        runEnded = false;
+      }, 300);
     };
+    let connected = false;
 
     const stop = openStream({
       since: () => lastSeq,
@@ -64,6 +66,9 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
       onHello: (hello) => {
         batch.flush();
         if (epoch && epoch !== hello.epoch) lastSeq = 0;
+        // "changed" frames are not replayed, so a reconnect refetches everything.
+        if (connected) void client.invalidateQueries();
+        connected = true;
         epoch = hello.epoch;
         dispatch({ type: "hello", hello });
       },
@@ -71,8 +76,14 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
         if (event.seq <= lastSeq) return;
         lastSeq = event.seq;
         batch.push(event);
-        if (event.type === "run.end") scheduleRefresh(true);
-        else if (event.type === "tool.end" && bool(event.data, "deferred")) scheduleRefresh(false);
+        if (event.type === "run.end") {
+          runEnded = true;
+          scheduleRefresh();
+        }
+      },
+      onChanged: (topics) => {
+        for (const topic of topics) pending.add(topic);
+        scheduleRefresh();
       },
     });
     return () => {
@@ -83,7 +94,11 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
   }, [client]);
 
   const value = useMemo(() => ({ state, clear: () => dispatch({ type: "clear" }) }), [state]);
-  return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
+  return (
+    <LiveContext.Provider value={value}>
+      <StreamStatusContext.Provider value={state.status}>{children}</StreamStatusContext.Provider>
+    </LiveContext.Provider>
+  );
 }
 
 export function useLive(): LiveContextValue {

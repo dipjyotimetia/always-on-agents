@@ -13,8 +13,8 @@ import { formatRoute, sessionHref } from "../lib/route.js";
 
 function toApproval(row: SnapshotDeferredRow): ApprovalItem {
   return {
-    id: row.id, sessionKey: row.session_key, toolName: row.tool_name, arguments: row.arguments_json,
-    status: row.status, createdAt: row.created_at, expiresAt: row.expires_at,
+    id: row.id, sessionKey: row.sessionKey, toolName: row.toolName, arguments: row.argumentsJson,
+    status: row.status, createdAt: row.createdAt, expiresAt: row.expiresAt,
   };
 }
 
@@ -101,10 +101,10 @@ export function Overview() {
                     rowKey={(row) => row.id}
                     empty="No runs yet."
                     columns={[
-                      { header: "Session", render: (row) => row.session_key ? <a className="wrap" href={sessionHref(row.session_key)}>{row.session_key}</a> : "—" },
+                      { header: "Session", render: (row) => row.sessionKey ? <a className="wrap" href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—" },
                       { header: "Outcome", render: (row) => <StatusBadge status={row.outcome} /> },
-                      { header: "Tokens", num: true, render: (row) => tokens((row.tokens_in ?? 0) + (row.tokens_out ?? 0)) },
-                      { header: "When", className: "nowrap muted", render: (row) => ago(row.created_at) },
+                      { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
+                      { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
                     ]}
                   />
                 </Panel>

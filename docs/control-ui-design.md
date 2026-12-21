@@ -283,15 +283,16 @@ Build and types
 
 Behaviour
 
-8. The shell polls `/api/dashboard` every 6 seconds on every view (it feeds the
-   paused pill, running count, approvals badge and tab title). On `run.end` the
-   client invalidates dashboard, session, sessions, approvals, schedules, logs,
-   goals and outreach. The open conversation also refetches every 6 seconds.
+8. Superseded by the change feed (see Development, "Control UI"): `/api/stream`
+   sends `changed` frames naming topics, and the client refetches only the
+   queries those topics affect. Polling at the old intervals (dashboard and
+   open conversation 6 s, approvals 10 s) happens only while the stream is down;
+   while it is up they poll once a minute as a safety net.
 9. New routes never answer 500 for bad input: unknown goal is 404 (`readGoal`),
    bad status or slug is 400 (`isGoalStatus`, `GOAL_SLUG`), the active-goal cap
    on resume is 409, a topic that does not normalise is 400.
 10. `/api/outreach` reports `sentLast24h`, the same rolling count the budget
-    uses. `Offer` keeps its snake_case fields.
+    uses. Offers are sent as camelCase `OfferView`.
 11. Hash routes encode and decode each segment (`encodeURIComponent`); session
     keys may contain `/` and `#`, and memory paths contain `/`.
 12. `index.html` keeps the `color-scheme` and `theme-color` metas. A stored

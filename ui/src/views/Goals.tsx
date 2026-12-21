@@ -154,11 +154,11 @@ function HeartbeatCard({ data }: { data: GoalsResponse }) {
       {routine ? (
         <KeyValue
           items={[
-            { term: "Schedule", value: schedule(routine.cron, routine.every_s), mono: true },
-            { term: "Next run", value: routine.status === "active" ? ago(routine.due_at) : "paused" },
+            { term: "Schedule", value: schedule(routine.cron, routine.everySeconds), mono: true },
+            { term: "Next run", value: routine.status === "active" ? ago(routine.dueAt) : "paused" },
             {
               term: "Last run",
-              value: routine.lastRun ? <><StatusBadge status={routine.lastRun.outcome} /> {ago(routine.lastRun.created_at)}</> : "never",
+              value: routine.lastRun ? <><StatusBadge status={routine.lastRun.outcome} /> {ago(routine.lastRun.createdAt)}</> : "never",
             },
             { term: "Session", value: <a href={sessionHref(`routine:${routine.name}`)}>routine:{routine.name}</a> },
           ]}
@@ -210,8 +210,8 @@ function Offers({ data }: { data: OutreachResponse }) {
           { header: "Topic", className: "mono", render: (row) => row.topic },
           { header: "Message", className: "wrap cell-message", render: (row) => row.message },
           { header: "Status", render: (row) => <StatusBadge status={row.status} /> },
-          { header: "Sent", className: "nowrap muted", render: (row) => ago(row.created_at) },
-          { header: "Answered", className: "nowrap muted", render: (row) => (row.resolved_at ? ago(row.resolved_at) : "—") },
+          { header: "Sent", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+          { header: "Answered", className: "nowrap muted", render: (row) => (row.resolvedAt ? ago(row.resolvedAt) : "—") },
           {
             header: "Actions",
             bare: true,
