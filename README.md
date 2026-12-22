@@ -23,6 +23,10 @@ One Bun and TypeScript process that runs a personal agent around the clock. It r
 <td width="50%" valign="top"><img src="docs/assets/live.gif" alt="The live view while three subagents work in parallel, then stopping a background task" width="100%"><br><b>Fan out, and watch</b><br>One question becomes three parallel subagents. Every model turn and tool call shows up live, and a background task stops with one button.</td>
 <td width="50%" valign="top"><img src="docs/assets/browser.gif" alt="Taking over the agent's browser to type a sign-in code, then handing it back" width="100%"><br><b>Take over the browser</b><br>The agent meets a sign-in code. You type it into its browser, hand the page back, and it carries on. What you type is not stored.</td>
 </tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/assets/undo.gif" alt="Restoring a deleted draft from a checkpoint" width="100%"><br><b>Undo what it did to your files</b><br>The workspace is saved before every change. See what a command did, and bring back one file or everything.</td>
+<td width="50%" valign="top"><img src="docs/assets/webhook.gif" alt="Adding a GitLab webhook, copying its secret, and starting a routine on its events" width="100%"><br><b>Let your services wake it</b><br>Pick GitHub, GitLab, Stripe or another service, paste the address and secret there, and start a routine on its events.</td>
+</tr>
 </table>
 
 <table>
@@ -58,7 +62,13 @@ The control UI works on a phone, over [Tailscale](docs/setup/tailscale.md) with 
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/policy-light.webp"><img src="docs/assets/policy-dark.webp" alt="The policy page" width="100%"></picture><br><b>Policy</b><br>What it may do alone, what it must ask about and what it may never do.</td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/live-light.webp"><img src="docs/assets/live-dark.webp" alt="The live view with a list of background tasks" width="100%"></picture><br><b>Background tasks</b><br>Work that goes on by itself for hours or days. See where each task is, and stop the ones you no longer need.</td>
 </tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/webhooks-light.webp"><img src="docs/assets/webhooks-dark.webp" alt="The webhooks page" width="100%"></picture><br><b>Webhooks</b><br>Signed events from other services, with when the last one came and what it starts.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/checkpoints-light.webp"><img src="docs/assets/checkpoints-dark.webp" alt="The checkpoints page" width="100%"></picture><br><b>Checkpoints</b><br>Every change to its files since each saved state, line by line.</td>
+</tr>
 </table>
+
+<p align="center"><b><a href="docs/control-ui.md">See all 19 screens</a></b></p>
 
 <p align="center"><sub>Recorded from the real control UI with made-up data and a scripted model, by <a href="scripts/readme-media.ts">scripts/readme-media.ts</a>. The screenshots follow your GitHub theme.</sub></p>
 
@@ -246,6 +256,7 @@ Add-ons for either setup:
 - [Plugins](docs/plugins.md): follow accounts on [X](docs/setup/x.md), or write your own.
 - [Configuration](docs/configuration.md): every environment variable, `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](docs/operations.md): CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
+- [Control UI, screen by screen](docs/control-ui.md): every screen with a picture.
 - [Tools, agents and skills](docs/tools-and-agents.md): the tool list, browser, MCP, custom agents, memory and checkpoints.
 - [Observability](docs/observability.md): OpenTelemetry, Langfuse, and the bundled Grafana and Langfuse stacks.
 - [Security model and limits](docs/security.md).

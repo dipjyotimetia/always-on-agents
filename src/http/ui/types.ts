@@ -42,12 +42,13 @@ export type StreamHello = { epoch: string; seq: number; active: ActiveRun[] };
 
 /**
  * What a "changed" frame of /api/stream can name. The database topics come
- * from triggers, so writes from any process count; "control", "goals" and
- * "catalog" come from files.
+ * from triggers, so writes from any process count; "control", "goals",
+ * "catalog", "webhooks" and "checkpoints" come from files.
  */
 export const CHANGE_TOPICS = [
   "events", "outbox", "approvals", "sessions", "runs", "schedules", "wallet", "outreach", "mcp", "secrets",
   "rules", "audit", "tool_calls", "control", "goals", "catalog",
+  "webhooks", "checkpoints",
 ] as const;
 export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 
@@ -73,6 +74,8 @@ export type WhoamiResponse = {
 
 export type SessionListRow = {
   sessionKey: string;
+  /** What started it, in a few words; null when its first event says nothing or is gone. */
+  title: string | null;
   tainted: number;
   updatedAt: string;
   summary: string;
@@ -111,6 +114,7 @@ export type TranscriptEntry = JsonObject & { content: string };
 
 export type SessionDetail = {
   sessionKey: string;
+  title: string | null;
   inboxId: string;
   status: string;
   tainted: boolean;
@@ -213,7 +217,17 @@ export type TaskRow = {
 };
 export type TasksResponse = { tasks: TaskRow[] };
 
+/** A routine the runtime brings itself. The operator turns it on and picks its times. */
+export type ManagedRoutine = {
+  name: string;
+  description: string;
+  defaultCron: string;
+  /** The environment variable that sets its times, when one does; it then wins at every start. */
+  setBy: string | null;
+};
+
 export type SchedulesResponse = {
+  managed: ManagedRoutine[];
   routines: RoutineWithLastRun[];
   timers: TimerRow[];
   /** Event sources seen so far, to choose what a routine starts on. */
@@ -559,7 +573,12 @@ export type EventsResponse = { events: EventRow[]; nextCursor: string | null };
 /** retry: send a failed delivery again. sent / missing: what happened to an uncertain one. */
 export const DELIVERY_DECISIONS = ["retry", "sent", "missing"] as const;
 export type DeliveryDecision = (typeof DELIVERY_DECISIONS)[number];
-export type OutboxResponse = { outbox: OutboxRow[]; nextCursor: string | null };
+export type OutboxResponse = {
+  outbox: OutboxRow[];
+  nextCursor: string | null;
+  /** False when no chat, email or delivery webhook is set up, so messages wait here. */
+  receiver: boolean;
+};
 
 /* ---------- goals and outreach ---------- */
 
@@ -784,6 +803,10 @@ export type DashboardSnapshot = {
   mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[] };
   goals: { active: number; total: number };
   offers: { open: number };
+  /** Skills the agent proposed that wait for a decision. */
+  pendingSkills: number;
+  plugins: PluginProblem[];
+  webhookProblems: string[];
 };
 
 /* ---------- plugins ---------- */
@@ -804,7 +827,76 @@ export type PluginStatus = {
   facts: { label: string; value: string; problem?: boolean }[];
 };
 
+/** A plugin that is turned on and does not work. */
+export type PluginProblem = Pick<PluginStatus, "name" | "error"> & { state: "failing" | "broken" };
+
 export type PluginsResponse = { plugins: PluginStatus[]; configPath: string };
+
+/* ---------- webhooks ---------- */
+
+/** Services whose signature scheme is built in, then two generic ones for everything else. */
+export const WEBHOOK_TYPES = ["github", "gitlab", "stripe", "slack", "linear", "sentry", "standard", "hmac", "token"] as const;
+export type WebhookType = (typeof WEBHOOK_TYPES)[number];
+export const WEBHOOK_ENCODINGS = ["hex", "base64"] as const;
+export type WebhookEncoding = (typeof WEBHOOK_ENCODINGS)[number];
+
+/** Here you choose the secret and give it to the service; the other services show you theirs. */
+export const OWN_SECRET_TYPES: ReadonlySet<WebhookType> = new Set(["github", "gitlab", "hmac", "token"]);
+
+export type WebhookRow = {
+  /** Also the source of its events. */
+  name: string;
+  type: WebhookType;
+  enabled: boolean;
+  /** Event names it takes; empty takes all. */
+  events: string[];
+  header: string | null;
+  prefix: string | null;
+  encoding: WebhookEncoding | null;
+  /** Where the secret is kept, never the secret. */
+  secretRef: string;
+  /** Why the secret cannot be read, so every request is refused. */
+  secretProblem: string | null;
+  /** What the service sends its requests to. */
+  url: string;
+  lastEventAt: string | null;
+};
+
+export type WebhooksResponse = {
+  webhooks: WebhookRow[];
+  /** Entries of the file that are not in use, and why. */
+  problems: string[];
+  configPath: string;
+  /** Tailscale Funnel lets services on the internet reach these addresses. */
+  funnel: boolean;
+};
+
+/** `secret` is there once, when the agent made it: the service needs it and it is not shown again. */
+export type WebhookSavedResponse = { ok: true; webhook: WebhookRow; secret: string | null };
+
+/* ---------- workspace checkpoints ---------- */
+
+export type CheckpointRow = { id: string; at: string; label: string };
+export type CheckpointsResponse = {
+  enabled: boolean;
+  /** Why there are none when there should be, such as a missing git. */
+  problem: string | null;
+  workspace: string;
+  checkpoints: CheckpointRow[];
+};
+
+/** `added`: the file is newer than the checkpoint. Line counts are null for a file that is not text. */
+export type CheckpointFile = { path: string; change: "added" | "changed" | "deleted"; added: number | null; removed: number | null };
+
+/** What changed in the workspace since a checkpoint. */
+export type CheckpointDetail = CheckpointRow & {
+  files: CheckpointFile[];
+  /** Files past the ones listed. */
+  moreFiles: number;
+  /** Null when it is too large to show. */
+  patch: string | null;
+};
+export type CheckpointRestoredResponse = { ok: true; /** Holds the state from before. */ savedAs: string | null };
 
 /* ---------- the agent's browser ---------- */
 

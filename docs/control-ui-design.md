@@ -136,12 +136,12 @@ Sidebar groups (desktop), in order:
 
 - **Operate**: Overview, Live runs, Conversations, Approvals (badge: pending count)
 - **Plan**: Goals & outreach (new), Schedules
-- **Capabilities**: Agents & skills, Memory, MCP servers (badge: open questions)
-- **Govern**: Usage, Policy, Audit log, Secrets, Logs (badge: given-up events and unconfirmed deliveries), System
+- **Capabilities**: Agents & skills, Memory, MCP servers (badge: open questions), Plugins, Webhooks (badges: what does not work); Agents & skills has a badge for skills to review
+- **Govern**: Usage, Policy, Audit log, Secrets, Logs (badge: given-up events and unconfirmed deliveries), Checkpoints, System
 
 Routes: `#/overview`, `#/live`, `#/sessions[/<key>]`, `#/approvals`, `#/goals[/<slug>]`,
 `#/schedules`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/audit`, `#/secrets`,
-`#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/system`. Unknown hashes go to Overview. Selection that is in component state
+`#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/plugins`, `#/webhooks[/<name>|/new webhook]`, `#/checkpoints[/<id>]`, `#/system`. Unknown hashes go to Overview. Selection that is in component state
 today (memory file, session) moves into the route so the back button works.
 
 Top bar: view title and one-line description, live-feed status pill, runtime
@@ -169,7 +169,7 @@ say what would make the list non-empty.
 | Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Clear taint (confirm dialog) |
 | Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command or message open and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
 | Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
-| Schedules | Routines table (when it runs, status, next due, last run), routine detail with form and recent runs, one-off timers | New, Save, Run now, Pause/Resume, Delete (confirm) |
+| Schedules | Routines table (when it runs, in words; status, next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, Save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
 | Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
 | Memory | File tree with sizes; file content as monospace text | none (read only) |
 | Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (idempotency key kept until success) |
@@ -178,6 +178,8 @@ say what would make the list non-empty.
 | Secrets | 1Password status, catalog, vault entries, access audit | none |
 | Logs | Inbox events in words with a status filter and the last error; outbox with the reason a delivery failed | Retry a given-up event; send a failed message again; say whether an uncertain one arrived |
 | MCP servers | Server list with state; detail with what the server offers and its settings (stored secrets are never shown); open questions | Add, save, test, sign in, remove (confirm), answer, decline |
+| Webhooks | Services with state and last event; detail with the address, how to set it up, the routines that start on it and its settings; a new secret once; entries with a mistake | Add, save, turn off, remove (confirm), new routine |
+| Checkpoints | Saved states of the workspace; files that differ from now, with their patch | Restore a file or everything (confirm; saves the current state first) |
 
 Refresh model: the Overview and Approvals queries refetch every 10 seconds and
 whenever a `run.end` or `tool.end` with `deferred` arrives on the live stream;
@@ -220,7 +222,7 @@ The look is an evolution of the current one, kept as tokens in `tokens.css`:
   `<dialog>`); the feed is `aria-live="off"` and toasts are `role="status"`.
 - Contrast: text and badge colours meet WCAG AA on their panels in both themes.
 
-Keyboard: `g` then `o l c a g s m u p x` jumps to a view (shown in a `?` help
+Keyboard: `g` then a letter (`key` in `lib/route.ts`) jumps to a view (shown in a `?` help
 dialog); `/` focuses the search box where one exists; `Esc` closes overlays.
 Shortcuts are ignored while typing in an input.
 

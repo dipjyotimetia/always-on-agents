@@ -1,7 +1,6 @@
-import { randomBytes } from "node:crypto";
 import { loadConfig, type Config } from "../core/config.js";
-import { createTailscaleClient } from "../http/tailscale.js";
-import { loadWebhooks, parseWebhook, writeWebhook, type WebhookType } from "../webhooks/config.js";
+import { OWN_SECRET_TYPES, type WebhookType } from "../http/ui/types.js";
+import { listWebhooks, removeWebhook, saveWebhook } from "../webhooks/manage.js";
 import { openDb, type Db } from "../core/db.js";
 import { ensureMemoryLayout } from "../memory/store.js";
 import { bindSealing } from "../vault/seal.js";
@@ -12,7 +11,7 @@ import {
   type Routine,
 } from "../timers/routines.js";
 import { approveSkill, listSkills, rejectSkill, skillExists, skillFromUntrusted, skillSchedule } from "../memory/skills.js";
-import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
+import { HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
 import { goalLine, listGoals, readGoalText, setGoalStatus, isGoalStatus } from "../memory/goals.js";
 import { listOffers, outreachState, reopenTopic } from "../outbox/offers.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
@@ -23,10 +22,10 @@ import {
 } from "../policy/rules.js";
 import { listAudit, recordAudit } from "../ops/audit.js";
 import { listToolCalls, verifyLogs } from "../ops/tool-log.js";
+import { enableManagedRoutine } from "../timers/managed.js";
 import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
 import { getUsageReport } from "../ops/metrics.js";
 import { pricingReport } from "../ops/pricing-report.js";
-import { DREAM_INSTRUCTION } from "../memory/dream.js";
 import { createFollowup, createSchedule } from "../timers/store.js";
 import { listSilences, silenceStats } from "../ops/silence.js";
 import { listSecretAccess } from "../secrets/broker.js";
@@ -160,17 +159,13 @@ export const routineHistory = (name: string, options: OutputOptions) => withStor
   ], { ...options, empty: "no runs yet" });
 });
 
-export const dreamEnable = (cron: string) => withStore((store) => {
-  print(saveRoutine(store.db, { name: "dream", cron: cron || "30 3 * * *", instruction: DREAM_INSTRUCTION }));
-  audit(store, "routine.save", "dream", cron);
+const enableManaged = (name: string, cron: string) => withStore((store) => {
+  const routine = enableManagedRoutine(store.db, store.config, name, cron);
+  print(routine);
+  audit(store, "routine.save", name, routine.cron ?? undefined);
 });
-
-export const heartbeatEnable = (given: string) => withStore((store) => {
-  const cron = given.replace(/^cron:/, "").trim() || "0 * * * *";
-  saveRoutine(store.db, { name: HEARTBEAT_ROUTINE, cron, instruction: HEARTBEAT_INSTRUCTION });
-  print(setRoutinePaused(store.db, HEARTBEAT_ROUTINE, false));
-  audit(store, "routine.save", HEARTBEAT_ROUTINE, cron);
-});
+export const dreamEnable = (cron: string) => enableManaged("dream", cron);
+export const heartbeatEnable = (cron: string) => enableManaged(HEARTBEAT_ROUTINE, cron);
 
 export const heartbeatDisable = () => withStore((store) => {
   if (!findRoutine(store.db, HEARTBEAT_ROUTINE)) throw new Error("the heartbeat routine does not exist");
@@ -251,17 +246,18 @@ export const skillScheduleRoutine = (name: string, given: string) => withStore((
   audit(store, "routine.save", name, cron);
 });
 
-export const checkpointList = (options: OutputOptions) => withStore((store) => {
-  printRows(listCheckpoints(store.config), [
+export const checkpointList = (options: OutputOptions) => withStore(async (store) => {
+  printRows(await listCheckpoints(store.config), [
     { header: "ID", value: (row) => row.id },
     { header: "WHEN", value: (row) => when(row.at) },
     { header: "BEFORE", value: (row) => row.label, fill: true },
   ], { ...options, empty: "no checkpoints yet" });
 });
-export const checkpointDiff = (id: string) => withStore((store) => console.log(diffCheckpoint(store.config, id)));
+export const checkpointDiff = (id: string) => withStore(async (store) => console.log(await diffCheckpoint(store.config, id)));
 export const checkpointRollback = (id: string, file: string | undefined) =>
-  withStore((store) => {
-    console.log(rollback(store.config, id, file));
+  withStore(async (store) => {
+    const { savedAs } = await rollback(store.config, id, file);
+    console.log(`restored ${file ?? "workspace"} to ${id}${savedAs ? ` (previous state saved as ${savedAs})` : ""}`);
     audit(store, "checkpoint.rollback", id, file);
   });
 
@@ -361,46 +357,28 @@ export type WebhookAddOptions = {
   header?: string; prefix?: string; encoding?: "hex" | "base64";
 };
 
-/** Here you choose the secret and give it to the service; the other services show you theirs. */
-const OWN_SECRET: ReadonlySet<WebhookType> = new Set(["github", "gitlab", "hmac", "token"]);
-const sealedName = (name: string) => `webhook-${name}`;
-
 export const webhookAdd = (name: string, options: WebhookAddOptions) => withStore(async (store) => {
-  const file = store.config.webhooksConfigPath;
   const { type, header, prefix, encoding } = options;
   if (options.secret && options.secretStdin) throw new Error("use --secret or --secret-stdin, not both");
-  const events = options.events?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
-  const entry = {
-    type, secret: options.secret ?? `vault:${sealedName(name)}`,
-    ...(events.length ? { events } : {}), ...(header ? { header } : {}), ...(prefix ? { prefix } : {}), ...(encoding ? { encoding } : {}),
-  };
-  // Checked before anything is sealed.
-  parseWebhook(name, entry);
-  let created: string | undefined;
-  if (!options.secret) {
-    if (!options.secretStdin && !OWN_SECRET.has(type)) {
-      throw new Error(`${type} shows you the signing secret when you add the webhook there: pass it with --secret-stdin`);
-    }
-    if (!options.secretStdin) created = randomBytes(32).toString("hex");
-    const secret = (created ?? await readSecretStdin()).trim();
-    if (!secret) throw new Error("the secret on stdin is empty");
-    putVault(store.db, store.config, { name: sealedName(name), kind: "secret", label: `Signing secret of the ${name} webhook`, secret });
+  if (!options.secret && !options.secretStdin && !OWN_SECRET_TYPES.has(type)) {
+    throw new Error(`${type} shows you the signing secret when you add the webhook there: pass it with --secret-stdin`);
   }
-  writeWebhook(file, name, entry);
-  audit(store, "webhook.add", name, type);
+  const { secret } = saveWebhook(store, {
+    name, type, events: options.events?.split(",") ?? [], header, prefix, encoding,
+    ...(options.secretStdin ? { secret: await readSecretStdin() } : options.secret ? { secretRef: options.secret } : { newSecret: true }),
+  });
+  audit(store, "webhook.save", name, type);
+  const saved = (await listWebhooks(store)).webhooks.find((row) => row.name === name);
   print({
-    webhook: name, type, url: await webhookUrl(store.config, name), ...(events.length ? { events } : {}),
-    ...(created ? { secret: created, note: "Give the service this secret now: it is sealed in the vault and not shown again." } : {}),
+    webhook: name, type, url: saved?.url, ...(saved?.events.length ? { events: saved.events } : {}),
+    ...(secret ? { secret, note: "Give the service this secret now: it is sealed in the vault and not shown again." } : {}),
     ...(store.config.allowFunnelEvents ? {} : { reachable: "Only from this machine and your tailnet. For services on the internet see docs/setup/webhooks.md." }),
   }, true);
 });
 
 export const webhookList = (options: OutputOptions) => withStore(async (store) => {
-  const { webhooks, problems } = loadWebhooks(store.config.webhooksConfigPath);
-  const rows = await Promise.all([...webhooks].map(async ([name, hook]) => ({
-    name, type: hook.type, enabled: hook.enabled, events: hook.events, url: await webhookUrl(store.config, name),
-  })));
-  printRows(rows, [
+  const { webhooks, problems } = await listWebhooks(store);
+  printRows(webhooks, [
     { header: "NAME", value: (row) => row.name },
     { header: "TYPE", value: (row) => (row.enabled ? row.type : `${row.type} (off)`) },
     { header: "EVENTS", value: (row) => row.events.join(", ") || "all" },
@@ -411,22 +389,10 @@ export const webhookList = (options: OutputOptions) => withStore(async (store) =
 });
 
 export const webhookRemove = (name: string) => withStore((store) => {
-  const hook = loadWebhooks(store.config.webhooksConfigPath).webhooks.get(name);
-  if (!hook) throw new Error(`there is no webhook named ${name}`);
-  writeWebhook(store.config.webhooksConfigPath, name, undefined);
-  if (hook.secret === `vault:${sealedName(name)}`) retireVault(store.db, sealedName(name));
+  removeWebhook(store, name);
   audit(store, "webhook.remove", name);
   print({ removed: name });
 });
-
-/** Where the service sends its requests: the Funnel address when there is one, else this machine's own. */
-async function webhookUrl(config: Config, name: string): Promise<string> {
-  const target = config.tailscaleServeSocket;
-  const serve = target ? await createTailscaleClient(config.tailscaleSocket).serve().catch(() => undefined) : undefined;
-  const funnel = config.allowFunnelEvents ? serve?.funnel[0] : undefined;
-  const origin = funnel ? `https://${funnel.replace(/:443$/, "")}` : config.publicOrigin ?? `http://${config.host}:${config.port}`;
-  return `${origin}/hooks/${name}`;
-}
 
 export const walletShow = (account: string | undefined) => withStore((store) => {
   print(walletView(store.db, account ?? inboxAccount("default")), true);

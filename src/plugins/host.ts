@@ -3,7 +3,7 @@ import type { Config } from "../core/config.js";
 import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
 import type { Connector } from "../gateway/types.js";
-import type { PluginStatus } from "../http/ui/types.js";
+import type { PluginProblem, PluginStatus } from "../http/ui/types.js";
 import { insertEvent } from "../inbox/store.js";
 import { log } from "../ops/log.js";
 import { enqueueOutbox } from "../outbox/store.js";
@@ -289,6 +289,14 @@ export class PluginHost {
     } catch (error) {
       throw new InputError(this.secrets.redact(errorMessage(error)).slice(0, 500), 409);
     }
+  }
+
+  /** Plugins that are turned on and do not work, without the queries of status(). */
+  notWorking(): PluginProblem[] {
+    return [
+      ...[...this.running].flatMap(([name, item]): PluginProblem[] => (item.error !== undefined && !item.waiting ? [{ name, state: "failing", error: item.error }] : [])),
+      ...[...this.broken].map(([name, { error }]): PluginProblem => ({ name, state: "broken", error })),
+    ];
   }
 
   /** Every plugin the operator could use, running or not, for the control UI and the CLI. */

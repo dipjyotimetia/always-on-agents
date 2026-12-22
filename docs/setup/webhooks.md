@@ -4,6 +4,10 @@ Let GitHub, GitLab, Stripe, Slack, Linear, Sentry and most other services send e
 
 ## Add one
 
+In the control UI, open [**Webhooks**](../control-ui.md#webhooks) and press **Add**: choose the service and its events, then copy the address and the secret into the service. The secret is shown once.
+
+Or in the terminal:
+
 ```bash
 always-on webhook add github --type github --events issues.opened,pull_request.opened
 ```
@@ -36,7 +40,7 @@ For example, Shopify is `--type hmac --header X-Shopify-Hmac-SHA256 --encoding b
 
 Every event the agent takes starts a model run, so name the ones you want with `--events`. `issues` takes every issue event and `issues.opened` only that one. Other events are answered with 200 and dropped. Choosing fewer events at the service works too.
 
-Then say what to do with them. The webhook's name is the events' source, so a [routine can start on it](../operations.md#start-on-an-event):
+Then say what to do with them. The webhook's name is the events' source, so a [routine can start on it](../operations.md#start-on-an-event). Press **New routine for these events** on the webhook, or:
 
 ```bash
 always-on routine save --on github --where "event=issues.opened" --where "data.repository.full_name=me/app" \
@@ -75,7 +79,7 @@ The commands edit `DATA_DIR/webhooks.json`, which you can also write yourself. S
 | `enabled` | `false` turns it off and keeps the entry. |
 | `header`, `prefix`, `encoding` | For `hmac` and `token`, as above. |
 
-Names are up to 30 lowercase letters, digits and hyphens. An entry with a mistake is left out and the others keep working; `always-on webhook list` and `always-on doctor` say what is wrong.
+Names are up to 30 lowercase letters, digits and hyphens. An entry with a mistake is left out and the others keep working; `always-on webhook list`, `always-on doctor` and **Webhooks** in the control UI say what is wrong.
 
 ## When it does not work
 

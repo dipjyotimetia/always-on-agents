@@ -32,6 +32,11 @@ export class Health {
     this.idle.set(loop, reason);
   }
 
+  /** Why a loop is deliberately not running, or undefined. */
+  idleReason(loop: LoopName): string | undefined {
+    return this.idle.get(loop);
+  }
+
   report(db: Db, config: Config, inboxId = "default"): ReadyReport {
     const checks = new Map<string, ReadyCheck & Record<string, unknown>>();
     try {

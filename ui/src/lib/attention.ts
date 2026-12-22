@@ -1,4 +1,4 @@
-import type { BacklogMetrics, PublicElicitation, PublicMcpServer } from "../../../src/http/ui/types.js";
+import type { BacklogMetrics, PluginProblem, PublicElicitation, PublicMcpServer } from "../../../src/http/ui/types.js";
 import { plural } from "./format.js";
 import type { LiveStatus } from "./live-reducer.js";
 import { formatRoute, type Route } from "./route.js";
@@ -14,6 +14,9 @@ export type AttentionSource = {
     servers: readonly Pick<PublicMcpServer, "id" | "name" | "enabled" | "lastError">[];
     elicitations: readonly Pick<PublicElicitation, "id" | "serverId" | "serverName">[];
   };
+  pendingSkills: number;
+  plugins: readonly PluginProblem[];
+  webhookProblems: readonly string[];
 };
 
 const link = (view: Route["view"], param: string | null = null) => formatRoute({ view, param });
@@ -55,6 +58,25 @@ export function attention(d: AttentionSource): Notice[] {
     out.push({
       id: "outbox", tone: "bad", title: `${plural(d.metrics.outboxFailed, "message was", "messages were")} not confirmed as delivered`,
       detail: "Send again, or say whether it arrived.", href: link("logs", "outbox"), action: "Review",
+    });
+  }
+  if (d.pendingSkills) {
+    out.push({
+      id: "skills", tone: "warn", title: `${plural(d.pendingSkills, "skill waits", "skills wait")} for your review`,
+      detail: "The agent wrote it down to use again. It loads it only after you approve.", href: link("agents"), action: "Review",
+    });
+  }
+  for (const plugin of d.plugins) {
+    out.push({
+      id: `plugin-${plugin.name}`, tone: plugin.state === "broken" ? "bad" : "warn",
+      title: plugin.state === "broken" ? `The ${plugin.name} plugin could not start` : `The ${plugin.name} plugin has a problem`,
+      detail: (plugin.error ?? "").slice(0, 160), href: link("plugins"), action: "Open",
+    });
+  }
+  if (d.webhookProblems.length) {
+    out.push({
+      id: "webhooks", tone: "warn", title: `${plural(d.webhookProblems.length, "webhook setting is", "webhook settings are")} not in use`,
+      detail: (d.webhookProblems[0] ?? "").slice(0, 160), href: link("webhooks"), action: "Open",
     });
   }
   for (const server of d.mcp.servers) {

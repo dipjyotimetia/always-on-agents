@@ -58,7 +58,7 @@ export function outreachState(
     "SELECT COUNT(*) AS c FROM offers WHERE inbox_id = ? AND created_at > ?",
   ).get(inboxId, dayAgo)?.c ?? 0;
   if (recent >= config.outreachMaxPerDay) {
-    return { allowed: false, reason: `${recent} offer(s) already made in the last 24 hours (limit ${config.outreachMaxPerDay})` };
+    return { allowed: false, reason: `${recent} ${recent === 1 ? "offer" : "offers"} already made in the last 24 hours (limit ${config.outreachMaxPerDay})` };
   }
   const last = db.query<Offer, [string]>(
     "SELECT * FROM offers WHERE inbox_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",

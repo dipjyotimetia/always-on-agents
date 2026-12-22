@@ -1,0 +1,185 @@
+# Control UI, screen by screen
+
+The agent serves its own control UI at `http://127.0.0.1:8787/ui`: no second server, no CDN and no third-party origin. This page shows every screen. For signing in from other devices, see [Tailscale](setup/tailscale.md) and the [operator password](operations.md#operator-login).
+
+The pictures come from the real UI with made-up data and a scripted model, by [`scripts/readme-media.ts`](../scripts/readme-media.ts).
+
+| Group | Screens |
+| --- | --- |
+| Operate | [Overview](#overview), [Live runs](#live-runs), [Conversations](#conversations), [Approvals](#approvals), [Browser](#browser) |
+| Plan | [Goals & outreach](#goals--outreach), [Schedules](#schedules) |
+| Capabilities | [Agents & skills](#agents--skills), [Memory](#memory), [MCP servers](#mcp-servers), [Plugins](#plugins), [Webhooks](#webhooks) |
+| Govern | [Usage](#usage), [Policy](#policy), [Secrets](#secrets), [Audit log](#audit-log), [Logs](#logs), [Checkpoints](#checkpoints), [System](#system) |
+
+## Everywhere
+
+- **Pause agent** in the top bar stops new runs and tells active ones to stop, until you resume (the STOP file).
+- The theme is light, dark or the system's.
+- Keyboard: `?` lists the shortcuts. `g` then a letter jumps to a screen, `1` to `0` to the first ten, and `/` focuses search.
+- Lists update by themselves while the page is open.
+- On a tablet the sidebar shrinks to a rail of icons with short labels. In portrait, lists open their detail as a separate screen with Back; in landscape the list and the detail sit side by side. On a phone, upright or on its side, the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More). A table turns into stacked cards when its panel is too narrow for the columns, and controls are larger on any touch screen.
+
+## Operate
+
+### Overview
+
+What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen.
+
+In the terminal: `always-on metrics`.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/overview-light.webp"><img src="assets/overview-dark.webp" alt="The overview page" width="100%"></picture>
+
+### Live runs
+
+Every model turn, assistant message and tool call as it happens, including fan-out subagents. It also lists background tasks, with a button to [stop one](tools-and-agents.md#stopping-a-task).
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/live-light.webp"><img src="assets/live-dark.webp" alt="The live view with a list of background tasks" width="100%"></picture>
+
+### Conversations
+
+Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). When a run ended without a message, the list says so and the run says why. Untrusted sessions can be cleared here.
+
+In the terminal: `always-on chat`.
+
+<img src="assets/sessions-dark.webp" alt="A conversation and the list of sessions" width="100%">
+
+### Approvals
+
+Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided and links to the audit log.
+
+In the terminal: `always-on approval list`.
+
+<img src="assets/approvals-dark.webp" alt="A command waiting for approval" width="100%">
+
+### Browser
+
+The pages the agent has open. Watch one, or [take it over](tools-and-agents.md#take-over-the-browser) to sign in or get past a CAPTCHA, also from a phone.
+
+<img src="assets/browser-dark.webp" alt="The page the agent has open" width="100%">
+
+## Plan
+
+### Goals & outreach
+
+Long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat that works on them, with a button to turn it on, and the outreach budget: whether an offer is allowed now, and why not, with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
+
+In the terminal: `always-on goal list`, `always-on offers`.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/goals-light.webp"><img src="assets/goals-dark.webp" alt="The goals page" width="100%"></picture>
+
+### Schedules
+
+Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it. The heartbeat and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on here; when `HEARTBEAT_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers and follow-ups are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
+
+In the terminal: `always-on routine list`, `always-on heartbeat enable`, `always-on dream enable`.
+
+<img src="assets/schedules-dark.webp" alt="Routines and timers" width="100%">
+
+## Capabilities
+
+### Agents & skills
+
+Custom agents, installed skills, and skills the agent proposed, which you read and then install or reject. Agent files that cannot be loaded are named.
+
+In the terminal: `always-on skill pending`.
+
+<img src="assets/agents-dark.webp" alt="A skill waiting for review, and the custom agents" width="100%">
+
+### Memory
+
+What the agent remembers, file by file. It is read-only: the agent edits its memory, so ask it to correct something.
+
+<img src="assets/memory-dark.webp" alt="A memory file" width="100%">
+
+### MCP servers
+
+Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
+
+<img src="assets/mcp-dark.webp" alt="The settings of an MCP server" width="100%">
+
+### Plugins
+
+What [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now.
+
+In the terminal: `always-on plugin list`.
+
+<img src="assets/plugins-dark.webp" alt="A plugin with its last and next check" width="100%">
+
+### Webhooks
+
+[Services that send events](setup/webhooks.md): add one, choose its events, and copy its address and secret. Each shows when the last event came, whether its secret can be read, and which routines start on it, with a shortcut to make one. Entries with a mistake are listed under **Not in use**. A secret made here is shown once.
+
+In the terminal: `always-on webhook add`, `list` and `remove`.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/webhooks-light.webp"><img src="assets/webhooks-dark.webp" alt="A GitHub webhook with its address and events" width="100%"></picture>
+
+Connecting a service takes a minute:
+
+<img src="assets/webhook.gif" alt="Adding a GitLab webhook, copying its secret, and starting a routine on its events" width="100%">
+
+## Govern
+
+### Usage
+
+Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet.
+
+In the terminal: `always-on usage 7`.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/usage-light.webp"><img src="assets/usage-dark.webp" alt="Spend by day and agent" width="100%"></picture>
+
+### Policy
+
+[Permission rules](configuration.md#permission-rules) to add and remove, and what `policy.json` says.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/policy-light.webp"><img src="assets/policy-dark.webp" alt="Permission rules and the policy file" width="100%"></picture>
+
+### Secrets
+
+The catalog the agent may use, the local vault with expiry dates, and every use. Values are never shown, and they are not entered here.
+
+In the terminal: `always-on vault put`.
+
+<img src="assets/secrets-dark.webp" alt="The secret catalog and the local vault" width="100%">
+
+### Audit log
+
+Who changed what, [every tool call](operations.md#tool-calls-and-suspicious-activity) with the suspicious ones marked, and whether the logs are intact.
+
+In the terminal: `always-on audit verify`.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/audit-light.webp"><img src="assets/audit-dark.webp" alt="Tool calls, one of them refused" width="100%"></picture>
+
+### Logs
+
+Inbox events, with a retry for those the agent gave up on, and outgoing messages with when they were delivered or why not, and buttons to send one again or say whether it arrived. It says so when nothing is set up to deliver them.
+
+<img src="assets/logs-dark.webp" alt="The inbox" width="100%">
+
+### Checkpoints
+
+What the agent changed in its [workspace](tools-and-agents.md#memory-skills-and-checkpoints) since each checkpoint. Restore one file or all of it. The workspace is saved first, so a restore can be undone. It does not undo commands, messages or anything outside the workspace.
+
+In the terminal: `always-on checkpoint list`, `diff` and `rollback`.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/checkpoints-light.webp"><img src="assets/checkpoints-dark.webp" alt="What changed in the workspace since a checkpoint" width="100%"></picture>
+
+Bringing back a file a command deleted:
+
+<img src="assets/undo.gif" alt="Restoring a deleted draft from a checkpoint" width="100%">
+
+### System
+
+Host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
+
+In the terminal: `always-on system`, `always-on doctor`.
+
+<img src="assets/system-dark.webp" alt="Host resources and remote access. This one warns that the agent runs as root" width="100%">
+
+## Only in the terminal
+
+These need a terminal on the machine, so a browser session alone cannot do them:
+
+- secret values (`always-on vault put` and `reveal`), except a webhook's signing secret, which you can set but not read back;
+- the operator password and the settings in `.env` (`always-on config`);
+- [backups and restores](backup-and-restore.md), and updates (`always-on update`);
+- `policy.json`, `plugins.json`, custom agents and the secret catalog, which are files in `DATA_DIR`.

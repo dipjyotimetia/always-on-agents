@@ -1,5 +1,5 @@
 import type { Config } from "../core/config.js";
-import { checkpointAsync, diffPatch } from "../tools/checkpoint.js";
+import { checkpoint, diffPatch } from "../tools/checkpoint.js";
 import type { CommandResult } from "../tools/sandbox.js";
 import { resolveSandbox, workspaceCwd } from "../tools/sandbox.js";
 import type { AgentDefinition } from "./custom-agents.js";
@@ -67,7 +67,7 @@ export async function openGate(
   const writes = canWrite(def);
   if (!def.verify && !writes) return undefined;
   const workdir = workspaceCwd(config, requestedWorkdir);
-  const baseline = writes ? await checkpointAsync(config, `before subagent ${def.name}`) : undefined;
+  const baseline = writes ? await checkpoint(config, `before subagent ${def.name}`) : undefined;
   const skipped = def.verify ? whyNotVerify(config) : undefined;
   const before = def.verify && !skipped ? await verifyOnce(def.verify, workdir, run) : undefined;
   return { def, workdir, baseline, before, skipped, run, config };
@@ -125,9 +125,9 @@ export function summarize(gate: Gate, last: VerifyRun | undefined, repairRounds:
 }
 
 /** Flags for the subagent's changes since the gate opened. */
-export function shortcutFlags(gate: Gate): string[] {
+export async function shortcutFlags(gate: Gate): Promise<string[]> {
   if (!gate.baseline) return [];
-  const patch = diffPatch(gate.config, gate.baseline, gate.workdir);
+  const patch = await diffPatch(gate.config, gate.baseline, gate.workdir);
   return patch ? scanPatch(patch) : [];
 }
 

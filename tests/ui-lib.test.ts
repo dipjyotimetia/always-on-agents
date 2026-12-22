@@ -2,13 +2,15 @@ import { describe, expect, it } from "bun:test";
 import { eventsPrompt } from "../src/agent/injection.js";
 import type { ActiveRun, LiveEvent, LiveEventType, PublicMcpServer } from "../src/http/ui/types.js";
 import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
-import { decidedBy, describeCall, eventSummary } from "../ui/src/lib/describe-call.js";
+import { decidedBy, describeCall, eventSummary, summaryText } from "../ui/src/lib/describe-call.js";
 import { draftFrom, elicitationAnswers, saveBody, webUrl } from "../ui/src/lib/mcp-form.js";
 import { actorName, auditWords } from "../ui/src/lib/audit.js";
 import { addCondition, routineBody, routineDraft, startsWhen } from "../ui/src/lib/routine-form.js";
 import { createBackoff } from "../ui/src/lib/backoff.js";
 import { createBatcher, type BatchSchedulers } from "../ui/src/lib/batch.js";
-import { ago, bytes, dur, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
+import { splitPatch } from "../ui/src/lib/patch.js";
+import { secretWays, webhookBody, webhookDraft, withType } from "../ui/src/lib/webhook-form.js";
+import { ago, bytes, cronWords, dur, eventStatus, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
 import {
   FEED_CAP, initialLiveState, isLiveEvent, liveReducer, parseHello, toolStarts, visibleFeed, type LiveState,
 } from "../ui/src/lib/live-reducer.js";
@@ -150,7 +152,7 @@ describe("hash routes", () => {
 
   it("gives every view a unique shortcut letter", () => {
     expect(new Set(VIEWS.map((view) => view.key)).size).toBe(VIEWS.length);
-    expect(VIEWS.length).toBe(17);
+    expect(VIEWS.length).toBe(19);
   });
 });
 
@@ -171,7 +173,8 @@ describe("formatters", () => {
     expect(usdExact(0.000123)).toBe("$0.000123");
     expect(bytes(2048)).toBe("2.0 KB");
     expect(schedule(null, 3600)).toBe("every 1h");
-    expect(schedule("0 9 * * *", null)).toBe("0 9 * * *");
+    expect(schedule("0 9 * * *", null)).toBe("every day at 09:00");
+    expect(schedule("0 9 1 1 *", null)).toBe("0 9 1 1 *");
     expect(schedule(null, null)).toBe("once");
   });
 
@@ -317,13 +320,30 @@ describe("approval summaries", () => {
     expect(eventSummary(JSON.stringify({ type: "operator_message", text: "Hello\n there" }))).toBe("Hello there");
     expect(eventSummary(JSON.stringify({ issue: { title: "Build fails" } }))).toBe("Build fails");
     expect(eventSummary("{\"kind\":\"x\"}")).toBe("{\"kind\":\"x\"}");
+    expect(eventSummary(JSON.stringify({ type: "task", taskId: "t1", goal: "Index the photos" }))).toBe("Index the photos");
+    expect(eventSummary(JSON.stringify({ type: "task_result", goal: "Index the photos", outcome: "error" }))).toBe("Task failed: Index the photos");
+    expect(eventSummary(JSON.stringify({ timerId: 3, kind: "followup", body: { note: "Check the prices" } }))).toBe("Check the prices");
+    expect(eventSummary(JSON.stringify({ type: "webhook", webhook: "github", event: "issues.opened", data: { action: "opened", issue: { title: "Build fails" } } })))
+      .toBe("github issues.opened: Build fails");
+  });
+
+  it("reads an event whose payload was cut off", () => {
+    const long = JSON.stringify({ type: "webhook", webhook: "github", event: "issues.opened", data: { issue: { title: "Say \"hi\"", body: "x".repeat(3_000) } } });
+    expect(eventSummary(long.slice(0, 1_200))).toBe('github issues.opened: Say "hi"');
+    expect(eventSummary(JSON.stringify({ type: "email", subject: "Invoice", text: "y".repeat(3_000) }).slice(0, 1_200))).toMatch(/^y+…$/);
+  });
+
+  it("drops the markers from a session summary", () => {
+    expect(summaryText("assistant: Two items\nare left.\ntool: enqueued\nassistant: Done.")).toBe("Two items\nare left. Done.");
+    expect(summaryText("tool: enqueued")).toBe("");
+    expect(summaryText("Written by the model.")).toBe("Written by the model.");
   });
 });
 
 describe("notices", () => {
   const metrics = { stopped: false, budgetReached: false, walletOpen: false, walletAvailableUsd: 0, events: { dead: 2 }, outboxFailed: 1, suspiciousCalls: 0 };
   const snapshot = (over: Partial<AttentionSource["metrics"]> = {}, servers: AttentionSource["mcp"]["servers"] = []): AttentionSource =>
-    ({ metrics: { ...metrics, ...over }, mcp: { servers, elicitations: [] } });
+    ({ metrics: { ...metrics, ...over }, mcp: { servers, elicitations: [] }, pendingSkills: 0, plugins: [], webhookProblems: [] });
 
   it("lists what waits and links to where it is handled", () => {
     const items = attention(snapshot({}, [{ id: "s1", name: "tracker", enabled: true, lastError: "401" }, { id: "s2", name: "off", enabled: false, lastError: "x" }]));
@@ -331,10 +351,68 @@ describe("notices", () => {
     expect(attention(snapshot({ suspiciousCalls: 2 }))[0]).toMatchObject({ id: "suspicious", href: "#/audit/flagged" });
   });
 
+  it("names skills, plugins and webhooks that need a look", () => {
+    const items = attention({
+      ...snapshot({ events: {}, outboxFailed: 0 }), pendingSkills: 1, webhookProblems: ["shop: secret: must be a reference"],
+      plugins: [{ name: "x", state: "failing", error: "HTTP 503" }, { name: "mine", state: "broken", error: "no such file" }],
+    });
+    expect(items.map((item) => [item.id, item.tone, item.href])).toEqual([
+      ["skills", "warn", "#/agents"], ["plugin-x", "warn", "#/plugins"], ["plugin-mine", "bad", "#/plugins"], ["webhooks", "warn", "#/webhooks"],
+    ]);
+    expect(items[0]?.title).toBe("1 skill waits for your review");
+  });
+
   it("says why nothing runs", () => {
     expect(blockers(snapshot())).toEqual([]);
     expect(blockers(snapshot({ stopped: true, budgetReached: true })).map((item) => item.id)).toEqual(["stopped", "budget"]);
     expect(blockers(snapshot({ walletOpen: true })).map((item) => item.id)).toEqual(["wallet"]);
+  });
+});
+
+describe("cron in words", () => {
+  const cases: [string, string | undefined][] = [
+    ["0 * * * *", "every hour"], ["@hourly", "every hour"], ["15,45 * * * *", "every hour at :15 and :45"], ["* * * * *", "every minute"],
+    ["*/15 * * * *", "every 15 minutes"], ["0 */6 * * *", "every 6 hours"], ["30 3 * * *", "every day at 03:30"], ["0 9,17 * * *", "every day at 09:00 and 17:00"],
+    ["0 9 * * 1-5", "weekdays at 09:00"], ["0 10 * * 0,6", "weekends at 10:00"], ["0 9 * * 1", "every Monday at 09:00"], ["@weekly", "every Sunday at 00:00"],
+    ["0 8 1 * *", "on day 1 of every month at 08:00"],
+    // These restart at each full hour, or say more than a few words can.
+    ["*/7 * * * *", undefined], ["0 */5 * * *", undefined], ["0 9 1 * 1", undefined], ["0 9 * 6 *", undefined], ["61 9 * * *", undefined], ["nonsense", undefined], ["", undefined],
+  ];
+  it.each(cases)("%s", (cron, words) => expect(cronWords(cron)).toBe(words));
+
+  it("words an event's status as the Logs filter does", () => {
+    expect(["pending", "failed", "dead", "done"].map(eventStatus)).toEqual(["waiting", "trying again", "gave up", "done"]);
+  });
+});
+
+describe("webhook form", () => {
+  it("offers a new secret only where the service takes ours", () => {
+    expect(secretWays("github", false)).toEqual(["make", "paste", "reference"]);
+    expect(secretWays("stripe", true)).toEqual(["keep", "paste", "reference"]);
+    const stripe = withType(webhookDraft(), "stripe");
+    expect(stripe).toMatchObject({ name: "stripe", way: "paste" });
+    expect(withType({ ...stripe, name: "shop" }, "hmac")).toMatchObject({ name: "shop", way: "paste" });
+  });
+
+  it("sends only what the type and the choice need", () => {
+    const draft = { ...webhookDraft(), name: " github ", events: "issues.opened,\n push ,", header: "x-left-over", secret: "typed then changed" };
+    expect(webhookBody(draft, true)).toEqual({ name: "github", type: "github", enabled: true, create: true, events: ["issues.opened", "push"], newSecret: true });
+    const saved = webhookDraft({
+      name: "shop", type: "hmac", enabled: false, events: [], header: "x-sig", prefix: null, encoding: "base64", secretRef: "vault:webhook-shop",
+      secretProblem: null, url: "", lastEventAt: null,
+    });
+    expect(webhookBody(saved, false)).toEqual({ name: "shop", type: "hmac", enabled: false, create: false, events: [], header: "x-sig", prefix: "", encoding: "base64" });
+  });
+});
+
+describe("checkpoint patches", () => {
+  it("splits the lines by file, without the headers", () => {
+    const files = splitPatch([
+      "diff --git a/notes/a b.md b/notes/a b.md", "index 1..2 100644", "--- a/notes/a b.md", "+++ b/notes/a b.md", "@@ -1 +1 @@", "-one", "+two",
+      "diff --git a/logo.png b/logo.png", "Binary files a/logo.png and b/logo.png differ", "",
+    ].join("\n"));
+    expect(files.get("notes/a b.md")?.map((line) => [line.kind, line.text])).toEqual([["hunk", "@@ -1 +1 @@"], ["remove", "-one"], ["add", "+two"]]);
+    expect(files.get("logo.png")).toEqual([]);
   });
 });
 

@@ -15,7 +15,7 @@ import { approveSkill, proposeSkill, skillFromUntrusted } from "../src/memory/sk
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { DEFAULT_POLICY, evaluatePolicy, loadPolicy, type Policy } from "../src/policy/policy.js";
-import { checkpointAsync, diffCheckpoint, diffPatch, rollback } from "../src/tools/checkpoint.js";
+import { checkpoint, diffCheckpoint, diffPatch, rollback } from "../src/tools/checkpoint.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { assertPublicUrl, isPrivateAddress } from "../src/tools/web.js";
@@ -110,14 +110,14 @@ describe("checkpoints", () => {
     const ran = path.join(root, "ran");
     git("config", "core.fsmonitor", `touch ${ran}; false`);
     put("plain", "before");
-    const first = await checkpointAsync(runtime.config, "first");
+    const first = await checkpoint(runtime.config, "first");
     expect(first).toBeDefined();
     put("nested/file", "2");
     put("plain", "after");
-    expect(await checkpointAsync(runtime.config, "second")).toBeDefined();
-    expect(diffPatch(runtime.config, first ?? "")).toContain("+after");
-    expect(diffCheckpoint(runtime.config, first ?? "")).toContain("plain");
-    rollback(runtime.config, first ?? "", "plain");
+    expect(await checkpoint(runtime.config, "second")).toBeDefined();
+    expect(await diffPatch(runtime.config, first ?? "")).toContain("+after");
+    expect(await diffCheckpoint(runtime.config, first ?? "")).toContain("plain");
+    await rollback(runtime.config, first ?? "", "plain");
     expect(readFileSync(path.join(workspace, "plain"), "utf8")).toBe("before");
     expect(existsSync(ran)).toBe(false);
   });

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { RoutineWithLastRun, SchedulesResponse } from "../../../src/http/ui/types.js";
+import type { ManagedRoutine, RoutineWithLastRun, SchedulesResponse, TimerRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
@@ -7,17 +7,13 @@ import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
-import { Badge, Button, EmptyState, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
+import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
-import { schedule } from "../lib/format.js";
+import { cronWords, schedule } from "../lib/format.js";
+import { eventSummary } from "../lib/describe-call.js";
 import { keys, useAction, useCatalog, useRoutineHistory, useSchedules } from "../lib/queries.js";
 import { addCondition, CONDITION_OPS, routineBody, routineDraft, START_LABELS, STARTS, startsWhen, type RoutineDraft } from "../lib/routine-form.js";
-import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
-
-/** Set up by the runtime: they can be paused, but their instruction is not the operator's to edit. */
-const MANAGED = new Set(["heartbeat", "dream"]);
-/** Not a routine name: those have no spaces. */
-const NEW = "new routine";
+import { formatRoute, NEW_ROUTINE, sessionHref, type ViewProps } from "../lib/route.js";
 
 const routineHref = (name: string) => formatRoute({ view: "schedules", param: name });
 
@@ -46,7 +42,7 @@ function EventFields({ draft, sources, change }: { draft: RoutineDraft; sources:
   return (
     <>
       <div className="form-row">
-        <Field label="Event source" hint="email, plugin, or the source your webhook sends.">
+        <Field label="Event source" hint="email, plugin, or the name of a webhook.">
           <input required list="event-sources" maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_.:\-]*" autoComplete="off" spellCheck={false} value={draft.source} onChange={(event) => change({ source: event.target.value })} />
         </Field>
         <datalist id="event-sources">{sources.map((source) => <option key={source} value={source} />)}</datalist>
@@ -73,15 +69,26 @@ function EventFields({ draft, sources, change }: { draft: RoutineDraft; sources:
         <div className="actions"><Button size="small" icon={<IconPlus />} onClick={() => change({ where: addCondition(draft.where, draft.source) })}>Add a condition</Button></div>
       ) : null}
       <p className="hint-block">
-        An email has from, to, subject and text; a sender can be an address or @example.com. A plugin event has plugin, type and title. The event stays
-        untrusted: conditions choose which events start the routine, they do not vouch for them, so risky steps still ask you.
+        An email has from, to, subject and text; a sender can be an address or @example.com. A plugin event has plugin, type and title. A webhook event has event, such as issues.opened, and data with what the service sent, such as
+        data.repository.full_name. The event stays untrusted: conditions choose which events start the routine, they do not vouch for them, so risky steps still ask you.
       </p>
     </>
   );
 }
 
-function RoutineForm({ routine, sources, onSaved }: { routine: RoutineWithLastRun | undefined; sources: readonly string[]; onSaved(name: string): void }) {
-  const [draft, setDraft] = useState(() => routineDraft(routine));
+function CronField({ value, onChange }: { value: string; onChange(value: string): void }) {
+  const words = cronWords(value);
+  return (
+    <Field label="Times" hint={<>{words ? <b>{words.charAt(0).toUpperCase() + words.slice(1)}. </b> : null}Cron: minute hour day month weekday. 0 9 * * 1-5 is weekdays at 9:00, in the agent's time zone.</>}>
+      <input required className="mono" maxLength={200} autoComplete="off" spellCheck={false} value={value} onChange={(event) => onChange(event.target.value)} />
+    </Field>
+  );
+}
+
+function RoutineForm({ routine, source, sources, onSaved }: {
+  routine: RoutineWithLastRun | undefined; source: string | undefined; sources: readonly string[]; onSaved(name: string): void;
+}) {
+  const [draft, setDraft] = useState(() => routineDraft(routine, source));
   const change = (patch: Partial<RoutineDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const catalog = useCatalog().data;
   const agents = ["", ...new Set([...(catalog?.agents ?? []).map((item) => item.name), ...(draft.agent ? [draft.agent] : [])])];
@@ -108,9 +115,7 @@ function RoutineForm({ routine, sources, onSaved }: { routine: RoutineWithLastRu
         )}
         <Field label="Runs"><Select value={draft.start} options={STARTS} labels={START_LABELS} onChange={(start) => change({ start })} /></Field>
         {draft.start === "cron" ? (
-          <Field label="Times" hint="Cron: minute hour day month weekday. 0 9 * * 1-5 is weekdays at 9:00, in the agent's time zone.">
-            <input required className="mono" maxLength={200} autoComplete="off" spellCheck={false} value={draft.cron} onChange={(event) => change({ cron: event.target.value })} />
-          </Field>
+          <CronField value={draft.cron} onChange={(cron) => change({ cron })} />
         ) : null}
         {draft.start === "every" ? (
           <Field label="Minutes between runs"><input required type="number" min={1} step="any" max={525_600} value={draft.minutes} onChange={(event) => change({ minutes: event.target.value })} /></Field>
@@ -152,6 +157,29 @@ function History({ name }: { name: string }) {
   );
 }
 
+/** Change when a routine the agent brings runs; saving also turns it on. */
+function ManagedForm({ managed, routine }: { managed: ManagedRoutine; routine: RoutineWithLastRun | undefined }) {
+  const [cron, setCron] = useState(routine?.cron ?? managed.defaultCron);
+  const save = useAction({
+    run: () => call(api.enableRoutine, { params: { name: managed.name }, body: { cron } }),
+    success: `${managed.name} runs ${cronWords(cron) ?? cron}`,
+    invalidates: [keys.schedules, keys.goals],
+  });
+  if (managed.setBy) return <p className="hint-block"><span className="mono">{managed.setBy}</span> in the agent's settings says when it runs. Change it there and restart the agent.</p>;
+  return (
+    <form
+      className="form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!save.isPending) save.mutate(undefined);
+      }}
+    >
+      <CronField value={cron} onChange={setCron} />
+      <div className="actions"><Button type="submit" variant="primary" disabled={save.isPending}>{routine?.status === "active" ? "Save" : "Turn on"}</Button></div>
+    </form>
+  );
+}
+
 function RoutineDetail({ name, data, navigate }: { name: string; data: SchedulesResponse; navigate: ViewProps["navigate"] }) {
   const confirm = useConfirm();
   const routine = data.routines.find((item) => item.name === name);
@@ -162,9 +190,10 @@ function RoutineDetail({ name, data, navigate }: { name: string; data: Schedules
     invalidates: [keys.schedules],
     onSuccess: list,
   });
+  const managed = data.managed.find((item) => item.name === name);
+  const adding = name === NEW_ROUTINE || name.startsWith(`${NEW_ROUTINE}/`);
   const back = <a className="btn btn-ghost btn-small" href={formatRoute({ view: "schedules", param: null })}><IconBack /><span>All routines</span></a>;
-  if (!routine && name !== NEW) return <EmptyState action={back}>There is no routine named {name}.</EmptyState>;
-  const managed = routine !== undefined && MANAGED.has(routine.name);
+  if (!routine && !adding && !managed) return <EmptyState action={back}>There is no routine named {name}.</EmptyState>;
   const askRemove = async () => {
     if (await confirm({ title: `Delete ${name}?`, body: "It stops running. Its past conversations stay.", confirm: "Delete", tone: "danger" })) remove.mutate(undefined);
   };
@@ -172,15 +201,24 @@ function RoutineDetail({ name, data, navigate }: { name: string; data: Schedules
     <div className="grid">
       <div>{back}</div>
       <Panel
-        title={routine?.name ?? "New routine"}
+        title={managed?.name ?? routine?.name ?? "New routine"}
         actions={routine ? <RoutineActions routine={routine} /> : undefined}
       >
         <div className="stack-large">
           {routine?.status === "cancelled" ? <p className="banner banner-warn">Paused. It does not run until you resume it.</p> : null}
-          {managed
-            ? <p className="hint-block">{routine.instruction}</p>
-            : <RoutineForm key={name} routine={routine} sources={data.eventSources} onSaved={(saved) => navigate({ view: "schedules", param: saved })} />}
-          {managed ? <p className="hint-block">This routine is set up by the agent itself, so you can pause it here but not edit it.</p> : null}
+          {managed ? (
+            <>
+              <p>{managed.description}</p>
+              <ManagedForm key={routine?.cron} managed={managed} routine={routine} />
+              {routine ? <Disclosure summary="What it is told to do"><p className="prose">{routine.instruction}</p></Disclosure> : null}
+              <p className="hint">The agent brings this routine, so its instruction is fixed.</p>
+            </>
+          ) : (
+            <RoutineForm
+              key={name} routine={routine} source={adding ? name.slice(NEW_ROUTINE.length + 1) || undefined : undefined}
+              sources={data.eventSources} onSaved={(saved) => navigate({ view: "schedules", param: saved })}
+            />
+          )}
           {routine && !managed ? <div className="actions"><Button variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>Delete routine</Button></div> : null}
         </div>
       </Panel>
@@ -188,6 +226,41 @@ function RoutineDetail({ name, data, navigate }: { name: string; data: Schedules
       {routine && !remove.isPending && !remove.isSuccess ? <History name={routine.name} /> : null}
     </div>
   );
+}
+
+/** Routines the agent brings that were never turned on. */
+function Available({ managed }: { managed: readonly ManagedRoutine[] }) {
+  if (managed.length === 0) return null;
+  return (
+    <Panel title="Not turned on">
+      <ul className="problems">
+        {managed.map((item) => (
+          <li key={item.name}>
+            <span><b>{item.name}</b> <span className="muted">{item.description}</span></span>
+            <a className="btn btn-small" href={routineHref(item.name)}>Set up</a>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function CancelTimer({ timer }: { timer: TimerRow }) {
+  const confirm = useConfirm();
+  const cancel = useAction({
+    run: () => call(api.cancelTimer, { params: { id: String(timer.id) } }),
+    success: "Timer cancelled",
+    invalidates: [keys.schedules],
+  });
+  // The task's own Stop button drops its timer with it.
+  if (timer.sessionKey?.startsWith("task:")) return <a className="small nowrap" href={formatRoute({ view: "live", param: null })}>part of a task</a>;
+  const ask = async () => {
+    const ok = await confirm({
+      title: "Cancel this timer?", body: "The agent is not told, and does not come back to this by itself. This cannot be undone.", confirm: "Cancel timer", tone: "danger",
+    });
+    if (ok) cancel.mutate(undefined);
+  };
+  return <Button size="small" variant="ghost" disabled={cancel.isPending} onClick={() => void ask()}>Cancel</Button>;
 }
 
 export function Schedules({ route, navigate }: ViewProps) {
@@ -199,7 +272,7 @@ export function Schedules({ route, navigate }: ViewProps) {
           <Panel
             title="Routines"
             flush
-            actions={<Button size="small" icon={<IconPlus />} onClick={() => navigate({ view: "schedules", param: NEW })}>New routine</Button>}
+            actions={<Button size="small" icon={<IconPlus />} onClick={() => navigate({ view: "schedules", param: NEW_ROUTINE })}>New routine</Button>}
           >
             <DataTable
               wide
@@ -208,7 +281,7 @@ export function Schedules({ route, navigate }: ViewProps) {
               empty="No routines yet. Add one here, or ask the agent to propose one."
               columns={[
                 { header: "Name", render: (row) => <a href={routineHref(row.name)}>{row.name}</a> },
-                { header: "Runs", className: "wrap", render: (row) => (row.trigger ? startsWhen(row) : <span className="mono">{startsWhen(row)}</span>) },
+                { header: "Runs", className: "wrap", render: (row) => <span title={row.cron ?? undefined}>{startsWhen(row)}</span> },
                 { header: "Agent", render: (row) => row.agent ?? "—" },
                 { header: "Next", className: "nowrap", render: (row) => (row.status !== "active" ? "—" : row.trigger ? "on an event" : <Ago at={row.dueAt} />) },
                 {
@@ -220,6 +293,7 @@ export function Schedules({ route, navigate }: ViewProps) {
               ]}
             />
           </Panel>
+          <Available managed={data.managed.filter((item) => !data.routines.some((routine) => routine.name === item.name))} />
           <Panel title="Timers and follow-ups" flush>
             <DataTable
               rows={data.timers}
@@ -228,9 +302,10 @@ export function Schedules({ route, navigate }: ViewProps) {
               columns={[
                 { header: "Kind", render: (row) => <Badge tone="info">{row.kind}</Badge> },
                 { header: "Due", className: "nowrap", render: (row) => <Ago at={row.dueAt} /> },
-                { header: "Repeats", className: "mono", render: (row) => schedule(row.cron, row.everySeconds) },
+                { header: "Repeats", render: (row) => schedule(row.cron, row.everySeconds) },
                 { header: "Session", className: "wrap", render: (row) => (row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—") },
-                { header: "Payload", className: "mono small wrap", render: (row) => row.payload },
+                { header: "What for", className: "wrap", render: (row) => eventSummary(row.payload) },
+                { header: "Actions", bare: true, render: (row) => <CancelTimer timer={row} /> },
               ]}
             />
           </Panel>

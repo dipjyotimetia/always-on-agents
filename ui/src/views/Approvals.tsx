@@ -5,7 +5,7 @@ import { QueryView } from "../components/ErrorState.js";
 import { Badge, Disclosure, EmptyState, JsonBlock, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
 import { useApprovals, useMcpNames } from "../lib/queries.js";
-import { sessionHref } from "../lib/route.js";
+import { formatRoute, sessionHref } from "../lib/route.js";
 
 export function Approvals() {
   const approvals = useApprovals();
@@ -14,7 +14,7 @@ export function Approvals() {
     <QueryView query={approvals} skeleton={<div className="grid cols-even"><Skeleton lines={6} /><Skeleton lines={6} /></div>}>
       {({ approvals: rows }) => {
         const pending = rows.filter((row) => row.status === "pending");
-        const history = rows.filter((row) => row.status !== "pending").slice(0, 60);
+        const history = rows.filter((row) => row.status !== "pending");
         return (
           <div className="grid">
             <Panel title="Waiting for you" actions={pending.length ? <Badge tone="warn">{pending.length}</Badge> : null}>
@@ -24,7 +24,7 @@ export function Approvals() {
                 <EmptyState>Nothing needs your decision. Tool calls the policy marks “ask” wait here.</EmptyState>
               )}
             </Panel>
-            <Panel title="History" flush>
+            <Panel title="History" flush actions={<a className="small" href={formatRoute({ view: "audit", param: null })}>Older decisions are in the audit log</a>}>
               <DataTable
                 rows={history}
                 rowKey={(row) => row.id}

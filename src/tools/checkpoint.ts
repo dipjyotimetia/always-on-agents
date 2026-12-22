@@ -1,7 +1,11 @@
-import { execFile, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
+import type { CheckpointDetail, CheckpointFile, CheckpointRow } from "../http/ui/types.js";
+import { InputError } from "../util/errors.js";
+
+const storeDir = (config: Config) => path.join(config.checkpointsDir, "store.git");
 
 /**
  * Shadow-git checkpoints of the workspace, taken before the agent writes a file.
@@ -9,7 +13,7 @@ import type { Config } from "../core/config.js";
  * and the workspace's own .git is never touched.
  */
 function gitArgs(config: Config, args: string[]): string[] {
-  return [`--git-dir=${path.join(config.checkpointsDir, "store.git")}`, `--work-tree=${config.workspaceDir}`, ...args];
+  return ["-c", "core.quotePath=false", `--git-dir=${storeDir(config)}`, `--work-tree=${config.workspaceDir}`, ...args];
 }
 
 function gitOptions(config: Config, maxBuffer = 16_000_000) {
@@ -30,23 +34,36 @@ function gitOptions(config: Config, maxBuffer = 16_000_000) {
   };
 }
 
-type GitResult = { ok: boolean; out: string };
+type GitResult = { ok: boolean; out: string; stdout: string };
 
-function git(config: Config, args: string[], input = ""): GitResult {
-  const result = spawnSync("git", gitArgs(config, args), { ...gitOptions(config, bufferFor(args)), input });
-  if (result.error) return { ok: false, out: result.error.message };
-  return { ok: result.status === 0, out: `${result.stdout}${result.stderr}`.trim() };
+/** Never synchronous: a large workspace can take seconds, and a blocked event loop would miss lease renewals. */
+function git(config: Config, args: string[], input = ""): Promise<GitResult> {
+  return runGit(config, gitArgs(config, args), args, input);
 }
 
-/** Like git(), without blocking the event loop (lease renewal, HTTP) while it runs. */
-function gitAsync(config: Config, args: string[], input = ""): Promise<GitResult> {
+function runGit(config: Config, argv: string[], args: string[], input = ""): Promise<GitResult> {
   return new Promise((resolve) => {
-    const child = execFile("git", gitArgs(config, args), gitOptions(config, bufferFor(args)), (error, stdout, stderr) => {
-      resolve({ ok: !error, out: `${stdout}${stderr}`.trim() || (error ? error.message : "") });
+    const child = execFile("git", argv, gitOptions(config, bufferFor(args)), (error, stdout, stderr) => {
+      resolve({ ok: !error, stdout, out: `${stdout}${stderr}`.trim() || (error ? error.message : "") });
     });
     child.stdin?.on("error", () => undefined); // git may exit before it reads; its status says why
     child.stdin?.end(input);
   });
+}
+
+/**
+ * git keeps one lock on the store's index, and a second command that needs it fails.
+ * One at a time, so looking at a checkpoint never costs the agent the one before its next change.
+ */
+const queues = new Map<string, Promise<unknown>>();
+
+function exclusive<T>(config: Config, run: () => Promise<T>): Promise<T> {
+  const next = (queues.get(config.checkpointsDir) ?? Promise.resolve()).then(run, run);
+  const settled = next.catch(() => undefined).then(() => {
+    if (queues.get(config.checkpointsDir) === settled) queues.delete(config.checkpointsDir);
+  });
+  queues.set(config.checkpointsDir, settled);
+  return next;
 }
 
 /** The listing has a line for every file in the workspace. */
@@ -73,97 +90,142 @@ function* updateIndex(): Generator<[args: string[], input?: string], boolean, Gi
   return true;
 }
 
-function stage(config: Config): boolean {
+async function stage(config: Config): Promise<boolean> {
   const steps = updateIndex();
   let next = steps.next();
-  while (!next.done) next = steps.next(git(config, ...next.value));
+  while (!next.done) next = steps.next(await git(config, ...next.value));
   return next.value;
 }
 
-async function stageAsync(config: Config): Promise<boolean> {
-  const steps = updateIndex();
-  let next = steps.next();
-  while (!next.done) next = steps.next(await gitAsync(config, ...next.value));
-  return next.value;
-}
+/** Changes with every checkpoint; the control UI watches it. */
+export const checkpointRefs = (config: Config) => path.join(storeDir(config), "refs", "heads");
 
-function ensureStore(config: Config): boolean {
+async function ensureStore(config: Config): Promise<boolean> {
   mkdirSync(config.checkpointsDir, { recursive: true });
-  const probe = git(config, ["rev-parse", "--git-dir"]);
-  if (probe.ok) return true;
-  const init = spawnSync("git", ["init", "--bare", "--quiet", path.join(config.checkpointsDir, "store.git")], {
-    encoding: "utf8",
-  });
-  if (init.status !== 0) return false;
+  if ((await git(config, ["rev-parse", "--git-dir"])).ok) return true;
+  if (!(await runGit(config, ["init", "--bare", "--quiet", storeDir(config)], [])).ok) return false;
   // Never descend into the workspace's own repositories or huge build folders.
-  git(config, ["config", "core.excludesFile", "/dev/null"]);
-  mkdirSync(path.join(config.checkpointsDir, "store.git", "info"), { recursive: true });
-  writeFileSync(path.join(config.checkpointsDir, "store.git", "info", "exclude"), ".git/\nnode_modules/\n");
+  await git(config, ["config", "core.excludesFile", "/dev/null"]);
+  mkdirSync(path.join(storeDir(config), "info"), { recursive: true });
+  writeFileSync(path.join(storeDir(config), "info", "exclude"), ".git/\nnode_modules/\n");
   return true;
 }
 
-/** Snapshot the workspace. Returns the commit id, or undefined when nothing changed or git is missing. */
-export function checkpoint(config: Config, label: string): string | undefined {
-  if (!config.checkpoints || !ensureStore(config)) return undefined;
-  if (!stage(config)) return undefined;
-  const commit = git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
+/** Snapshot the workspace. Returns the commit id, or undefined when checkpoints are off or git fails. */
+export function checkpoint(config: Config, label: string): Promise<string | undefined> {
+  return config.checkpoints ? exclusive(config, () => snapshot(config, label)) : Promise.resolve(undefined);
+}
+
+async function snapshot(config: Config, label: string): Promise<string | undefined> {
+  if (!(await ensureStore(config)) || !(await stage(config))) return undefined;
+  const commit = await git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
   if (!commit.ok) return undefined;
-  const head = git(config, ["rev-parse", "--short", "HEAD"]);
+  const head = await git(config, ["rev-parse", "--short", "HEAD"]);
   return head.ok ? head.out : undefined;
+}
+
+const FORMAT = "--format=%h%x09%cI%x09%s";
+
+function readRow(line: string): CheckpointRow {
+  const [id = "", at = "", ...label] = line.split("\t");
+  return { id, at, label: label.join("\t") };
+}
+
+/** Newest first. Empty before the first one; throws when git itself does not run. */
+export async function listCheckpoints(config: Config, limit = 20): Promise<CheckpointRow[]> {
+  if (!existsSync(storeDir(config))) return [];
+  const log = await git(config, ["log", `-${limit}`, FORMAT]);
+  if (log.ok) return log.stdout.split("\n").filter(Boolean).map(readRow);
+  if (/ENOENT/.test(log.out)) throw new Error("git is not installed, so the workspace cannot be checkpointed");
+  return [];
+}
+
+function assertId(id: string): void {
+  if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new InputError("checkpoint id must be a commit hash");
+}
+
+async function findCheckpoint(config: Config, id: string): Promise<CheckpointRow> {
+  assertId(id);
+  const found = existsSync(storeDir(config)) ? await git(config, ["log", "-1", FORMAT, id, "--"]) : undefined;
+  if (!found?.ok || !found.stdout.trim()) throw new InputError(`there is no checkpoint ${id}`, 404);
+  return readRow(found.stdout.trim());
 }
 
 /**
- * checkpoint() for the agent's tool paths: a large workspace can take seconds to
- * snapshot, and a blocked event loop would miss lease renewals.
+ * Restore the workspace (or one file) to a checkpoint. A new checkpoint is taken first,
+ * and without it nothing is changed. Files created since the checkpoint stay.
  */
-export async function checkpointAsync(config: Config, label: string): Promise<string | undefined> {
-  if (!config.checkpoints) return undefined;
-  mkdirSync(config.checkpointsDir, { recursive: true });
-  if (!(await gitAsync(config, ["rev-parse", "--git-dir"])).ok && !ensureStore(config)) return undefined;
-  if (!(await stageAsync(config))) return undefined;
-  const commit = await gitAsync(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
-  if (!commit.ok) return undefined;
-  const head = await gitAsync(config, ["rev-parse", "--short", "HEAD"]);
-  return head.ok ? head.out : undefined;
-}
-
-export function listCheckpoints(config: Config, limit = 20): Array<{ id: string; at: string; label: string }> {
-  if (!ensureStore(config)) return [];
-  const log = git(config, ["log", `-${limit}`, "--format=%h%x09%cI%x09%s"]);
-  if (!log.ok) return [];
-  return log.out.split("\n").filter(Boolean).map((line) => {
-    const [id = "", at = "", ...label] = line.split("\t");
-    return { id, at, label: label.join("\t") };
+export function rollback(config: Config, id: string, file?: string): Promise<{ savedAs: string | null }> {
+  return exclusive(config, async () => {
+    await findCheckpoint(config, id);
+    const savedAs = config.checkpoints ? await snapshot(config, `before rollback to ${id}`) : null;
+    if (savedAs === undefined) throw new InputError("the workspace as it is now could not be saved first, so nothing was restored", 409);
+    const result = await git(config, ["--literal-pathspecs", "checkout", id, "--", file ?? "."]);
+    if (!result.ok) throw new InputError(result.out || "the checkpoint could not be restored", 409);
+    return { savedAs };
   });
 }
 
-/** Restore the workspace (or one file) to a checkpoint. A new checkpoint is taken first. */
-export function rollback(config: Config, id: string, file?: string): string {
-  if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
-  if (!ensureStore(config)) throw new Error("checkpoint store unavailable (is git installed?)");
-  const safety = checkpoint(config, `before rollback to ${id}`);
-  const args = file ? ["checkout", id, "--", file] : ["checkout", id, "--", "."];
-  const result = git(config, args);
-  if (!result.ok) throw new Error(result.out || "rollback failed");
-  return `restored ${file ?? "workspace"} to ${id}${safety ? ` (previous state saved as ${safety})` : ""}`;
+/** The size of each change since a checkpoint, as text. */
+export function diffCheckpoint(config: Config, id: string): Promise<string> {
+  return exclusive(config, async () => {
+    await findCheckpoint(config, id);
+    return await stage(config) ? (await git(config, ["diff", ...PLAIN_DIFF, "--stat", id])).out : "";
+  });
 }
 
-export function diffCheckpoint(config: Config, id: string): string {
-  if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
-  if (!ensureStore(config)) return "";
-  if (!stage(config)) return "";
-  return git(config, ["diff", "--stat", id]).out;
+/** No program a file in the workspace could name, and no colours. */
+const PLAIN_DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+const MAX_FILES = 300;
+const MAX_PATCH = 200_000;
+
+/** What changed since a checkpoint, file by file. */
+export function describeCheckpoint(config: Config, id: string): Promise<CheckpointDetail> {
+  return exclusive(config, async () => {
+    const row = await findCheckpoint(config, id);
+    if (!(await stage(config))) throw new InputError("the workspace could not be compared with this checkpoint", 409);
+    const counts = await git(config, ["diff", ...PLAIN_DIFF, "--numstat", "-z", id]);
+    const kinds = await git(config, ["diff", ...PLAIN_DIFF, "--name-status", "-z", id]);
+    if (!counts.ok || !kinds.ok) throw new InputError("the workspace could not be compared with this checkpoint", 409);
+    const files = readChanges(counts.stdout, kinds.stdout);
+    const patch = await git(config, ["diff", ...PLAIN_DIFF, id]);
+    return {
+      ...row, files: files.slice(0, MAX_FILES), moreFiles: Math.max(0, files.length - MAX_FILES),
+      patch: patch.ok && patch.stdout.length <= MAX_PATCH ? patch.stdout : null,
+    };
+  });
+}
+
+/** `git diff -z`: "3\t1\tpath" per file, and the letter and the path as fields of their own. */
+function readChanges(numstat: string, nameStatus: string): CheckpointFile[] {
+  const lines = new Map(numstat.split("\0").flatMap((entry) => {
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry);
+    if (!match) return [];
+    const [, added = "-", removed = "-", file = ""] = match;
+    const count = (text: string) => (text === "-" ? null : Number(text));
+    return [[file, { added: count(added), removed: count(removed) }] as const];
+  }));
+  const fields = nameStatus.split("\0");
+  const files: CheckpointFile[] = [];
+  for (let at = 0; at + 1 < fields.length; at += 2) {
+    const [letter = "", file = ""] = fields.slice(at, at + 2);
+    const change = letter === "A" ? "added" : letter === "D" ? "deleted" : "changed";
+    files.push({ path: file, change, ...(lines.get(file) ?? { added: null, removed: null }) });
+  }
+  return files;
 }
 
 /**
  * The full patch from a checkpoint to the workspace as it is now, optionally
  * limited to one folder. Undefined when checkpoints are off or git fails.
  */
-export function diffPatch(config: Config, id: string, folder?: string): string | undefined {
-  if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
-  if (!config.checkpoints || !ensureStore(config)) return undefined;
-  if (!stage(config)) return undefined;
-  const pathspec = folder ? path.relative(config.workspaceDir, folder) || "." : ".";
-  const result = git(config, ["diff", "--no-color", "--no-ext-diff", "-U0", id, "--", pathspec]);
-  return result.ok ? result.out : undefined;
+export async function diffPatch(config: Config, id: string, folder?: string): Promise<string | undefined> {
+  assertId(id);
+  if (!config.checkpoints) return undefined;
+  return exclusive(config, async () => {
+    if (!(await ensureStore(config)) || !(await stage(config))) return undefined;
+    const pathspec = folder ? path.relative(config.workspaceDir, folder) || "." : ".";
+    const result = await git(config, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "-U0", id, "--", pathspec]);
+    return result.ok ? result.out : undefined;
+  });
 }

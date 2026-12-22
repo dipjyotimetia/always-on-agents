@@ -62,6 +62,9 @@ export const IconTool = () => <Icon size={15}><path d="M14.5 6.5a4 4 0 0 0-5.3 5
 export const IconHost = () => <Icon><rect x="4" y="4" width="16" height="7" rx="1.5" /><rect x="4" y="13" width="16" height="7" rx="1.5" /><path d="M8 7.5h.01M8 16.5h.01M12 7.5h4M12 16.5h4" /></Icon>;
 export const IconUser = () => <Icon><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></Icon>;
 
+export const IconWebhooks = () => <Icon><circle cx="6" cy="17" r="2.5" /><circle cx="18" cy="17" r="2.5" /><circle cx="12" cy="6.5" r="2.5" /><path d="M10.8 8.8 7.3 14.8M13.2 8.8l3.5 6M8.5 17h7" /></Icon>;
+export const IconCheckpoints = () => <Icon><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5L4.5 8.7" /><path d="M4.5 4.5v4.2h4.2M12 8v4.2l2.8 1.8" /></Icon>;
+
 export const VIEW_ICONS: Record<ViewId, () => ReactNode> = {
   overview: IconOverview,
   live: IconLive,
@@ -74,10 +77,12 @@ export const VIEW_ICONS: Record<ViewId, () => ReactNode> = {
   memory: IconMemory,
   mcp: IconMcp,
   plugins: IconPlugins,
+  webhooks: IconWebhooks,
   usage: IconUsage,
   policy: IconPolicy,
   secrets: IconSecrets,
   audit: IconAudit,
   logs: IconLogs,
+  checkpoints: IconCheckpoints,
   system: IconHost,
 };

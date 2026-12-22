@@ -151,12 +151,18 @@ function GoalDetail({ goal, maxActive, activeCount, onBack }: { goal: Goal; maxA
 
 function HeartbeatCard({ data }: { data: GoalsResponse }) {
   const { routine, cron } = data.heartbeat;
+  const turnOn = useAction({
+    run: () => call(api.enableRoutine, { params: { name: "heartbeat" }, body: {} }),
+    success: (result) => `The heartbeat runs ${schedule(result.routine.cron, result.routine.everySeconds)}`,
+    invalidates: [keys.goals, keys.schedules],
+  });
+  const settings = formatRoute({ view: "schedules", param: "heartbeat" });
   return (
     <Panel title={<><IconHeart /> Heartbeat</>} actions={routine ? <StatusBadge status={routine.status === "active" ? "active" : "paused"} /> : <Badge>off</Badge>}>
       {routine ? (
         <KeyValue
           items={[
-            { term: "Schedule", value: schedule(routine.cron, routine.everySeconds), mono: true },
+            { term: "Schedule", value: <>{schedule(routine.cron, routine.everySeconds)}, <a href={settings}>change</a></> },
             { term: "Next run", value: routine.status === "active" ? <Ago at={routine.dueAt} /> : "paused" },
             {
               term: "Last run",
@@ -166,10 +172,15 @@ function HeartbeatCard({ data }: { data: GoalsResponse }) {
           ]}
         />
       ) : (
-        <p className="muted">
-          Not set up{cron ? ` (HEARTBEAT_CRON is ${cron})` : ""}. Set <span className="mono">HEARTBEAT_CRON</span> or run{" "}
-          <span className="mono">always-on heartbeat enable</span> so the agent advances active goals on its own.
-        </p>
+        <div className="stack">
+          <p className="muted">
+            Not turned on, so nothing works on active goals by itself.{cron ? " HEARTBEAT_CRON is set, so it starts with the agent." : " It runs every hour unless you choose other times."}
+          </p>
+          <div className="actions">
+            <Button variant="primary" disabled={turnOn.isPending} onClick={() => turnOn.mutate(undefined)}>Turn on</Button>
+            <a className="btn btn-ghost" href={settings}>Choose the times</a>
+          </div>
+        </div>
       )}
     </Panel>
   );

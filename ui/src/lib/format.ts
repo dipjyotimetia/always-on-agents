@@ -86,6 +86,13 @@ export function tone(status: string | null | undefined): Tone {
   return "neutral";
 }
 
+const EVENT_STATUS: Readonly<Record<string, string>> = { pending: "waiting", failed: "trying again", dead: "gave up" };
+
+/** What an inbox event's status means; the words the Logs filter uses. */
+export function eventStatus(status: string): string {
+  return EVENT_STATUS[status] ?? label(status);
+}
+
 /** "1 turn", "3 turns". */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${count(n)} ${n === 1 ? one : many}`;
@@ -95,8 +102,59 @@ export function label(status: string | null | undefined): string {
   return String(status ?? "").replaceAll("_", " ");
 }
 
-/** "every 1h" for a routine or timer interval, or its cron. */
+/** "every 1h" for a routine or timer interval, or its cron in words. */
 export function schedule(cron: string | null, everySeconds: number | null): string {
-  if (cron) return cron;
+  if (cron) return cronWords(cron) ?? cron;
   return everySeconds ? `every ${dur(everySeconds)}` : "once";
+}
+
+const CRON_ALIASES: Readonly<Record<string, string>> = {
+  "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *",
+};
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const and = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`);
+
+/** "3" or "1,15" as numbers in range, or undefined for anything else. */
+function numbers(field: string, max: number): number[] | undefined {
+  if (!/^\d+(,\d+)*$/.test(field)) return undefined;
+  const values = field.split(",").map(Number);
+  return values.every((value) => value <= max) ? values : undefined;
+}
+
+/** A cron expression in words, for the usual ones; undefined when only the expression says it exactly. */
+export function cronWords(expression: string): string | undefined {
+  const text = expression.trim().toLowerCase();
+  const [minute = "", hour = "", day = "", month, weekday = "", ...extra] = (CRON_ALIASES[text] ?? text).split(/\s+/);
+  if (month !== "*" || extra.length > 0) return undefined;
+  const step = (field: string, max: number) => {
+    const value = field === "*" ? 1 : Number(/^\*\/(\d+)$/.exec(field)?.[1]);
+    // Every 7 minutes would start again at each full hour.
+    return value >= 1 && max % value === 0 ? value : undefined;
+  };
+  const minutes = numbers(minute, 59);
+  const everyDay = day === "*" && weekday === "*";
+  if (everyDay && hour === "*") {
+    const every = step(minute, 60);
+    if (every !== undefined) return every === 1 ? "every minute" : `every ${every} minutes`;
+    if (minutes) return minutes.length === 1 && minutes[0] === 0 ? "every hour" : `every hour at ${and(minutes.map((value) => `:${String(value).padStart(2, "0")}`))}`;
+    return undefined;
+  }
+  if (minutes?.length !== 1) return undefined;
+  const at = `:${String(minutes[0]).padStart(2, "0")}`;
+  const hours = numbers(hour, 23);
+  if (!hours) {
+    const every = step(hour, 24);
+    return everyDay && every !== undefined ? `every ${every} hours${at === ":00" ? "" : ` at ${at}`}` : undefined;
+  }
+  const times = and(hours.map((value) => `${String(value).padStart(2, "0")}${at}`));
+  if (everyDay) return `every day at ${times}`;
+  if (day === "*") {
+    if (weekday === "1-5") return `weekdays at ${times}`;
+    const days = numbers(weekday, 7);
+    if (!days) return undefined;
+    return [0, 6].every((value) => days.some((item) => item % 7 === value)) && days.length === 2
+      ? `weekends at ${times}` : `every ${and(days.map((value) => WEEKDAYS[value] ?? ""))} at ${times}`;
+  }
+  const days = weekday === "*" ? numbers(day, 31) : undefined;
+  return days ? `on day ${and(days.map(String))} of every month at ${times}` : undefined;
 }

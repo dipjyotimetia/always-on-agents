@@ -150,7 +150,7 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 - **Compaction.** Long sessions are compacted with a model-written summary, and the agent is told to save what it needs to memory first.
 - **Dreaming.** `always-on dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
 - **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
-- **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`.
+- **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`, or [**Checkpoints**](control-ui.md#checkpoints) in the control UI. A rollback saves the workspace as it is first, and stops if it cannot.
 - **Usage.** `always-on usage 7` shows runs, tokens and estimated cost per day and agent.
 
 ## Goals and the heartbeat

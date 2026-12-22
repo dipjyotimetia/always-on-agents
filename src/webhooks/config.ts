@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { z } from "zod";
+import { WEBHOOK_ENCODINGS, WEBHOOK_TYPES } from "../http/ui/types.js";
 import { isSecretRef } from "../secrets/catalog.js";
 import { isRecord, parseJson } from "../util/json.js";
 
@@ -15,10 +16,6 @@ export const RESERVED_SOURCES: ReadonlySet<string> = new Set([
   "approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator", "email", "plugin",
 ]);
 
-/** Services whose signature scheme is built in, then two generic ones for everything else. */
-export const WEBHOOK_TYPES = ["github", "gitlab", "stripe", "slack", "linear", "sentry", "standard", "hmac", "token"] as const;
-export type WebhookType = (typeof WEBHOOK_TYPES)[number];
-
 const HEADER = z.string().regex(/^[A-Za-z0-9-]{1,64}$/, "must be a header name").transform((name) => name.toLowerCase());
 
 const entrySchema = z.strictObject({
@@ -32,7 +29,7 @@ const entrySchema = z.strictObject({
   /** hmac: text before the signature, such as "sha256=". */
   prefix: z.string().max(20).optional(),
   /** hmac: how the signature is written. */
-  encoding: z.enum(["hex", "base64"]).optional(),
+  encoding: z.enum(WEBHOOK_ENCODINGS).optional(),
 }).superRefine((entry, context) => {
   const generic = entry.type === "hmac" || entry.type === "token";
   if (generic && !entry.header) context.addIssue({ code: "custom", path: ["header"], message: `type ${entry.type} needs the header the service sends` });
@@ -58,7 +55,7 @@ export function parseWebhook(name: string, value: unknown): Webhook {
 }
 
 /** The entries as written, for reading and for editing one without touching the others. */
-function readEntries(file: string): Record<string, unknown> {
+export function readEntries(file: string): Record<string, unknown> {
   if (!existsSync(file)) return {};
   const raw = parseJson(readFileSync(file, "utf8"));
   const { webhooks } = isRecord(raw) ? raw : {};

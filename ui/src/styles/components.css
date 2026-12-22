@@ -1540,3 +1540,91 @@ fieldset.tabs {
 /* Tool calls: short names stay on one line, and flags stack with a gap. */
 .tool-name { min-width: 8.5rem; }
 .flags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+
+/* A value to take elsewhere, with its button. */
+.copy {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r1);
+  background: var(--inset);
+}
+
+.copy > code {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.secret-once {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line));
+  border-radius: var(--r1);
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+}
+
+.secret-once p {
+  margin: 0;
+}
+
+/* Rows of text with one button each. */
+.problems,
+.file-changes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problems > li,
+.file-change {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.problems > li:first-child,
+.file-change:first-child {
+  border-top: 0;
+}
+
+.problems > li {
+  align-items: center;
+}
+
+.problems + .hint {
+  margin-top: var(--s2);
+}
+
+.file-change > .disclosure {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-change summary {
+  flex-wrap: wrap;
+}
+
+/* A patch: the sign at the start of each line says the same as its colour. */
+.patch > span {
+  display: block;
+}
+
+.patch-add {
+  color: var(--ok);
+}
+
+.patch-remove {
+  color: var(--danger);
+}
+
+.patch-hunk {
+  color: var(--muted);
+}
