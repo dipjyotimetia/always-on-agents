@@ -37,6 +37,8 @@ export interface DoctorFacts {
   secretProblems?: readonly string[];
   /** Plugins in plugins.json that cannot run, and why. */
   pluginProblems?: readonly string[];
+  /** Entries of webhooks.json that are not in use, and why. */
+  webhookProblems?: readonly string[];
   /** Also ask the model provider and the telemetry destinations. */
   probe: boolean;
 }
@@ -150,6 +152,7 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   }
   for (const problem of facts.secretProblems ?? []) checks.push({ status: "fail", name: "Secrets", detail: problem, fix: `edit ${config.secretsPath}, then always-on secrets check` });
   for (const problem of facts.pluginProblems ?? []) checks.push({ status: "fail", name: "Plugins", detail: problem, fix: `edit ${config.pluginsConfigPath}, then restart the agent` });
+  for (const problem of facts.webhookProblems ?? []) checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });
   if (config.enableUi && !passwordSet(config) && config.tailscaleUsers.length === 0) {
     checks.push({ status: "warn", name: "Dashboard", detail: "no operator password yet", fix: "always-on auth setup" });
   }

@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { z } from "zod";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { loadConfig, runningInContainer, type Config } from "../src/core/config.js";
-import { createIngressServer, freshTimestamp } from "../src/http/server.js";
+import { createIngressServer } from "../src/http/server.js";
+import { freshTimestamp } from "../src/webhooks/verify.js";
 import { nodeAllowed } from "../src/http/auth.js";
 import { clientKey } from "../src/http/operator.js";
 import { setPassword } from "../src/operator/sessions.js";
@@ -309,6 +310,11 @@ describe("exposure check", () => {
     expect(ids({ discordBotToken: "t", discordAllowedUserIds: ["1"], discordApprovals: "deny-only" })).not.toContain("warn:discord.approvals");
     expect(ids({}, { runningAsRoot: true })).toContain("high:process.root");
     expect(ids({ tailscaleUsers: ["me@example.com"] })).toEqual(expect.arrayContaining(["warn:tailscale.serve_socket", "info:tailscale.devices"]));
+    const socket = { tailscaleUsers: ["me@example.com"], tailscaleServeSocket: "/run/aoa/ui.sock" };
+    const served = (target: string) => ({ tailscale: { reachable: true, serve: { funnel: [], web: [], targets: [target] } } });
+    expect(ids(socket, served("http://127.0.0.1:8787"))).toEqual(expect.arrayContaining(["warn:tailscale.serve_target", "warn:tailscale.hostname"]));
+    const right = ids({ ...socket, tailscaleHostname: "auto" }, served("unix:/run/aoa/ui.sock"));
+    expect(right.filter((id) => id.startsWith("warn:tailscale"))).toEqual([]);
     const report = assessExposure(loadConfig({ ...config(), host: "0.0.0.0", allowPublicBind: true }));
     expect(report.posture).toBe("exposed");
     expect(report.findings[0]?.severity).toBe("high");
@@ -321,6 +327,15 @@ describe("exposure check", () => {
       AllowFunnel: { "atlas.ts.net:443": true, "atlas.ts.net:8443": false },
     });
     expect(parsed).toEqual({ funnel: ["atlas.ts.net:443"], web: ["atlas.ts.net:443"], targets: ["http://127.0.0.1:8787"] });
+    // `tailscale funnel` without --bg, a Tailscale Service, and a TCP forward.
+    expect(parseServeConfig({
+      Foreground: { session1: { AllowFunnel: { "atlas.ts.net:8443": true }, Web: { "atlas.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } } },
+      Services: { "svc:agent": { Web: { "agent.ts.net:443": { Handlers: { "/": { Proxy: "unix:/run/a.sock" } } } } } },
+      TCP: { "2222": { TCPForward: "127.0.0.1:22" } },
+    })).toEqual({
+      funnel: ["atlas.ts.net:8443"], web: ["agent.ts.net:443", "atlas.ts.net:8443"],
+      targets: ["127.0.0.1:22", "http://127.0.0.1:3000", "unix:/run/a.sock"],
+    });
     expect(parseServeConfig(null)).toEqual({ funnel: [], web: [], targets: [] });
   });
 });

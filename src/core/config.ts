@@ -193,6 +193,8 @@ export interface PathsConfig {
   mcpConfigPath: string;
   /** Which plugins run, with their settings (DATA_DIR/plugins.json). */
   pluginsConfigPath: string;
+  /** Services that may send events to POST /hooks/<name> (DATA_DIR/webhooks.json). */
+  webhooksConfigPath: string;
   /** The operator's own plugins (DATA_DIR/plugins). Their code runs inside this process. */
   pluginsDir: string;
   checkpointsDir: string;
@@ -281,7 +283,7 @@ export interface HttpConfig {
   /** Allow HOST=0.0.0.0 or :: outside a container. Off: such a bind refuses to start. */
   allowPublicBind: boolean;
   /**
-   * Accept signed POST /events that arrive through Tailscale Funnel. Every other
+   * Accept signed POST /events and POST /hooks/<name> through Tailscale Funnel. Every other
    * request carrying Tailscale-Funnel-Request is refused, whatever this says.
    */
   allowFunnelEvents: boolean;
@@ -496,6 +498,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     skillsPendingDir: path.join(dataDir, "skills-pending"),
     mcpConfigPath: path.join(dataDir, "mcp.json"),
     pluginsConfigPath: path.join(dataDir, "plugins.json"),
+    webhooksConfigPath: path.join(dataDir, "webhooks.json"),
     pluginsDir: path.join(dataDir, "plugins"),
     checkpointsDir: path.join(dataDir, "checkpoints"),
     backupsDir: path.join(dataDir, "backups"),

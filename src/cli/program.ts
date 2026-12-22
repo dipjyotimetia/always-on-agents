@@ -1,8 +1,9 @@
 import type { OutputOptions } from "./output.js";
-import type { RoutineSaveOptions } from "./store.js";
+import type { RoutineSaveOptions, WebhookAddOptions } from "./store.js";
 import { Argument, Command, InvalidArgumentError, Option } from "commander";
 import { RESOLVED_BRAINS } from "../core/config.js";
 import { appVersion, buildReport } from "../core/version.js";
+import { WEBHOOK_TYPES } from "../webhooks/config.js";
 import { loadEnvFile } from "./env-file.js";
 
 /**
@@ -396,6 +397,22 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   program.command("plugin").description("plugins from DATA_DIR/plugins.json")
     .command("list").description("every plugin, whether it is on, and what is wrong with it")
     .action(async () => (await runtime()).pluginList());
+
+  const webhook = program.command("webhook").description("services that may send events to the agent (DATA_DIR/webhooks.json)");
+  webhook.command("add").argument("<name>", "also the source of its events, such as github")
+    .description("accept a service's webhooks; prints the address and, where you choose it, the secret")
+    .addOption(new Option("--type <type>", "how the service signs its requests").choices(WEBHOOK_TYPES).makeOptionMandatory())
+    .option("--events <names>", "only these, separated by commas, such as issues.opened,push")
+    .option("--secret <ref>", "use vault:<name>, env:<NAME> or op://... instead of sealing a new one")
+    .option("--secret-stdin", "read the secret the service shows you from stdin")
+    .option("--header <name>", "for hmac and token: the header the service sends")
+    .option("--prefix <text>", "for hmac: text before the signature, such as sha256=")
+    .addOption(new Option("--encoding <encoding>", "for hmac").choices(["hex", "base64"]))
+    .action(async (name: string, options: WebhookAddOptions) => (await store()).webhookAdd(name, options));
+  jsonOption(webhook.command("list")).description("webhooks and their addresses")
+    .action(async (options: OutputOptions) => (await store()).webhookList(options));
+  webhook.command("remove").argument("<name>").description("stop accepting a service's webhooks")
+    .action(async (name: string) => (await store()).webhookRemove(name));
 
   const secrets = program.command("secrets").description("secret catalog (values are never printed)");
   secrets.command("list").description("catalog").action(async () => (await runtime()).secretsList());

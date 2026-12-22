@@ -51,7 +51,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `PUBLIC_ORIGIN` | unset | The one `https://` origin that proxy serves, such as `https://agent.example.com`. Turns on browser sign-in through it. Needs `TRUSTED_PROXIES`. |
 | `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |
 | `WEBHOOK_REQUIRE_TIMESTAMP` | `false` | Refuse signed events without `x-timestamp`. With a timestamp, the signature covers `<timestamp>.<body>` and the request must be within five minutes of the server clock. |
-| `ALLOW_FUNNEL_EVENTS` | `false` | Accept signed, timestamped `POST /events` that arrive through Tailscale Funnel. Every other Funnel request is refused either way. |
+| `ALLOW_FUNNEL_EVENTS` | `false` | Accept signed webhooks that arrive through Tailscale Funnel: timestamped `POST /events`, and `POST /hooks/<name>` for the services in [`webhooks.json`](setup/webhooks.md). Every other Funnel request is refused either way. |
 | `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
 | `DOCKER_LOOPBACK` | `false` | Compose enables this for its loopback-only published port so the Docker bridge can carry localhost login requests. Keep disabled on externally published ports. |
 | `ENABLE_UI` | `true` | Serve the control UI at `/` and `/ui`, and the control API under `/api/`. |
@@ -258,6 +258,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `policy.json` | Operator tool policy (optional; defaults are built in). |
 | `secrets.json` | The secret catalog (optional). |
 | `mcp.json` | MCP servers to connect (optional). |
+| `webhooks.json` | Services that may [send events](setup/webhooks.md) (optional). |
 | `plugins.json` | Which [plugins](plugins.md) run, with their settings (optional). |
 | `plugins/` | Your own plugins, one `<name>.ts` or `<name>/index.ts` each. Their code runs inside the agent's process. |
 | `pricing.json` | Per-model price overrides (optional). See [Model prices](#model-prices). |
@@ -386,6 +387,10 @@ MCP servers run as the service user outside the sandbox. Only configure servers 
 ## plugins.json
 
 Which plugins run, with their settings. It is read when the agent starts. See [Plugins](plugins.md) for the format and [X (Twitter)](setup/x.md) for the built-in one.
+
+## webhooks.json
+
+The services that may send events to `POST /hooks/<name>`, each with its signature type and a reference to its secret. It is read on every request. See [Webhooks from other services](setup/webhooks.md).
 
 ## agents/
 

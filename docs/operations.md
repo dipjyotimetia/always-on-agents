@@ -164,6 +164,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `metrics` | Backlog, STOP state and today's budget use. |
 | `system` | Host CPU, memory, load, swap and disk, this process (memory, CPU, event-loop delay, child processes), the database size, the queue and the [remote-access posture](setup/remote-access.md#check-your-posture). |
 | `remote system [--server URL]` | The same from a running server, through `GET /api/system`. |
+| `webhook add\|list\|remove` | [Webhooks from other services](setup/webhooks.md). |
 | `silences` | Export recent quiet outcomes for evaluation labeling. |
 
 ## HTTP endpoints
@@ -174,6 +175,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `GET /ready` | none | Readiness: 200 `{ok: true, checks}` or 503. The `checks` detail is only for callers on this machine and operators; tailnet callers get `{ok}`. See [Observability](observability.md#readiness-get-ready). |
 | `GET /metrics` | operator | The same backlog metrics as `always-on metrics`. |
 | `POST /events` | `x-signature` (optionally with `x-timestamp`) or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
+| `POST /hooks/<name>` | the service's own signature | Ingest an event from [another service](setup/webhooks.md) in `webhooks.json`. |
 | `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. |
 | `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
 | `GET /ui/assets/<file>` | none | The UI's built scripts and styles (no data). |
@@ -200,6 +202,8 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
 
 ## Ingest events
+
+This is for your own scripts. For GitHub, Stripe, Slack and other services, see [Webhooks from other services](setup/webhooks.md).
 
 With `serve` running, send an event to the inbox over HTTP.
 
@@ -321,7 +325,7 @@ A routine can start on incoming events instead of a schedule: an email, a plugin
 ```bash
 always-on routine save --on email --where "from=@vendor.example" --where "subject~invoice" \
   invoices "Save the attached invoice and add a line to invoices.md."
-always-on routine save --on github --where "issue.labels.name=bug" triage "Suggest a severity and an owner."
+always-on routine save --on github --where "data.issue.labels.name=bug" triage "Suggest a severity and an owner."
 ```
 
 - `field=value` is an exact match and `field~value` means contains; both ignore case. All conditions must hold, at most five. A dot reaches into the payload, and a list matches when any of its items does.

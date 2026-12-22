@@ -576,7 +576,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
     }
 
     // What a backup holds, from the paths the runtime owns.
-    const files = [config.policyPath, config.secretsPath, config.mcpConfigPath, config.pricingPath, config.pluginsConfigPath];
+    const files = [config.policyPath, config.secretsPath, config.mcpConfigPath, config.pricingPath, config.pluginsConfigPath, config.webhooksConfigPath];
     const dirs = [config.memoryDir, config.transcriptsDir, config.agentsDir, config.skillsDir, config.skillsPendingDir, config.pluginsDir];
     if (opts.includeWorkspace) dirs.push(config.checkpointsDir);
     const rel = (file: string) => path.relative(config.dataDir, file).split(path.sep).join("/");

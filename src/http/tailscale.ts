@@ -133,22 +133,34 @@ export function parseSelf(body: unknown): TailnetSelf | undefined {
 }
 
 /**
- * Read an ipn.ServeConfig: AllowFunnel maps host:port to true, Web maps host:port
- * to handlers whose Proxy field is the target.
+ * Read an ipn.ServeConfig: AllowFunnel maps host:port to true, Web maps host:port to
+ * handlers whose Proxy field is the target, and TCP ports may forward straight to one.
+ * Commands run without --bg keep their part under Foreground, and Tailscale Services
+ * under Services; both are as reachable as the rest.
  */
 export function parseServeConfig(body: unknown): TailnetServe {
-  const { AllowFunnel: rawFunnel, Web: rawWeb } = recordOrEmpty(body);
-  const funnel = Object.entries(recordOrEmpty(rawFunnel)).filter(([, on]) => on === true).map(([hostPort]) => hostPort);
-  const web = recordOrEmpty(rawWeb);
+  const funnel = new Set<string>();
+  const web = new Set<string>();
   const targets = new Set<string>();
-  for (const site of Object.values(web)) {
-    const { Handlers: handlers } = recordOrEmpty(site);
-    for (const handler of Object.values(recordOrEmpty(handlers))) {
-      const proxy = stringField(recordOrEmpty(handler), "Proxy");
-      if (proxy) targets.add(proxy);
+  const read = (value: unknown): void => {
+    const { AllowFunnel: rawFunnel, Web: rawWeb, TCP: rawTcp, Foreground: foreground, Services: services } = recordOrEmpty(value);
+    for (const [hostPort, on] of Object.entries(recordOrEmpty(rawFunnel))) if (on === true) funnel.add(hostPort);
+    for (const [hostPort, site] of Object.entries(recordOrEmpty(rawWeb))) {
+      web.add(hostPort);
+      const { Handlers: handlers } = recordOrEmpty(site);
+      for (const handler of Object.values(recordOrEmpty(handlers))) {
+        const proxy = stringField(recordOrEmpty(handler), "Proxy");
+        if (proxy) targets.add(proxy);
+      }
     }
-  }
-  return { funnel: funnel.sort(), web: Object.keys(web).sort(), targets: [...targets].sort() };
+    for (const port of Object.values(recordOrEmpty(rawTcp))) {
+      const forward = stringField(recordOrEmpty(port), "TCPForward");
+      if (forward) targets.add(forward);
+    }
+    for (const nested of [foreground, services]) Object.values(recordOrEmpty(nested)).forEach(read);
+  };
+  read(body);
+  return { funnel: [...funnel].sort(), web: [...web].sort(), targets: [...targets].sort() };
 }
 
 function localApi(socketPath: string, pathname: string): Promise<unknown> {

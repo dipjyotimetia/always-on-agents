@@ -21,7 +21,7 @@ import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpOauthCallback } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
 import type { BrowserManager } from "../tools/browser.js";
-import { PLUGIN_SOURCE, type PluginHost } from "../plugins/host.js";
+import type { PluginHost } from "../plugins/host.js";
 import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
 
 export type HandlerDeps = {
@@ -49,6 +49,10 @@ export type HandlerDeps = {
 };
 
 import type { SecretBroker } from "../secrets/broker.js";
+import { isOpRef } from "../secrets/catalog.js";
+import { log } from "../ops/log.js";
+import { loadWebhooks, RESERVED_SOURCES } from "../webhooks/config.js";
+import { freshTimestamp, readWebhook, verifyWebhook, wantsEvent } from "../webhooks/verify.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord, parseJson, stringField } from "../util/json.js";
 import type { ErrorCode, WhoamiResponse } from "./ui/types.js";
@@ -74,15 +78,17 @@ async function handle(
     // Browsers on this machine can reach loopback. Pin the Host header against DNS
     // rebinding, refuse cross-site requests, and accept only JSON bodies so a web
     // page cannot post a "simple" request without a CORS preflight.
-    const rejection = checkRequestOrigin(deps.config, req);
+    const rejection = checkRequestOrigin(deps, req);
     if (rejection) return json(res, 403, { error: rejection });
     if (req.method === "POST" && !/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
       return json(res, 415, { error: "content-type must be application/json" });
     }
 
+    const hook = req.method === "POST" ? /^\/hooks\/([a-z0-9-]{1,30})$/.exec(url.pathname)?.[1] : undefined;
+
     // Funnel puts this listener on the public internet. Only signed webhooks may
     // come that way, and only when the operator asked for it.
-    if (viaFunnel(req) && !(deps.config.allowFunnelEvents && req.method === "POST" && url.pathname === "/events")) {
+    if (viaFunnel(req) && !(deps.config.allowFunnelEvents && req.method === "POST" && (url.pathname === "/events" || hook !== undefined))) {
       countIncident("aoa.http.funnel_refused");
       return json(res, 403, { error: "not available through Tailscale Funnel" });
     }
@@ -154,16 +160,17 @@ async function handle(
       return json(res, 200, getBacklogMetrics(deps.db, deps.config));
     }
 
-    if (req.method === "POST" && url.pathname === "/events") {
+    if (req.method === "POST" && (url.pathname === "/events" || hook !== undefined)) {
       // A server span that continues the caller's trace (W3C traceparent). The event
       // stores this span's context, so the run that handles it links back here.
       const { traceparent } = req.headers;
-      return await span("POST /events", {
+      const route = hook === undefined ? "/events" : "/hooks/<name>";
+      return await span(`POST ${route}`, {
         kind: "server",
         parent: parseTraceParent(traceparent),
-        attributes: { "http.request.method": "POST", "http.route": "/events", "url.path": "/events" },
+        attributes: { "http.request.method": "POST", "http.route": route, "url.path": url.pathname },
       }, async (traced) => {
-        const status = await ingestEvent(deps, req, res, client);
+        const status = hook === undefined ? await ingestEvent(deps, req, res, client) : await ingestWebhook(deps, req, res, client, hook);
         traced.set({ "http.response.status_code": status });
         if (status >= 500) traced.fail(`HTTP ${status}`, String(status));
       });
@@ -254,7 +261,7 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   const body = parseBody(raw);
   const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
   const source = String(rawSource ?? "webhook");
-  if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator", "email", PLUGIN_SOURCE].includes(source)) {
+  if (RESERVED_SOURCES.has(source)) {
     return reply(400, { error: "reserved event source" });
   }
   const sourceId = String(rawSourceId ?? rawId ?? "");
@@ -281,6 +288,55 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
     inserted: result.inserted,
     eventId: result.event?.id ?? null,
   });
+}
+
+/** Larger than the limit elsewhere: a service decides how much it sends, not the operator. */
+const MAX_WEBHOOK_BYTES = 1_000_000;
+
+/**
+ * POST /hooks/<name>: an event from a service in webhooks.json, signed its own way.
+ * The event's source is the webhook's name, so routines can start on it, and like
+ * every webhook it is untrusted. Returns the HTTP status sent.
+ */
+async function ingestWebhook(
+  deps: HandlerDeps, req: IncomingMessage, res: ServerResponse, client: string, name: string,
+): Promise<number> {
+  const reply = (status: number, body: unknown): number => {
+    json(res, status, body);
+    return status;
+  };
+  if (!checkRateLimit(deps.db, `events:${client}`, deps.config.rateLimitPerMinute).allowed) {
+    countIncident("aoa.http.rate_limited", { route: "/hooks" });
+    return reply(429, { error: "rate limit exceeded" });
+  }
+  const hook = loadWebhooks(deps.config.webhooksConfigPath).webhooks.get(name);
+  if (!hook?.enabled) return reply(404, { error: "unknown webhook" });
+  const raw = await readRawBody(req, Math.max(deps.config.maxBodyBytes, MAX_WEBHOOK_BYTES));
+  let secret: string;
+  try {
+    if (!deps.secrets) throw new Error("no secret broker");
+    // Local references are read each time, so a new secret works at once; 1Password limits reads.
+    secret = await deps.secrets.resolveRef(hook.secret, `webhook:${name}`, { fresh: !isOpRef(hook.secret) });
+  } catch (error) {
+    log.error("webhook.secret_unavailable", { webhook: name, error: errorMessage(error) });
+    return reply(503, { error: "this webhook's secret is not available" });
+  }
+  const request = { headers: req.headers, raw };
+  if (!verifyWebhook(hook, secret, request)) {
+    log.warn("webhook.refused", { webhook: name, type: hook.type });
+    return reply(401, { error: "invalid signature" });
+  }
+  const content = readWebhook(hook, request, parseBody(raw));
+  if ("reply" in content) return reply(200, content.reply);
+  if ("refuse" in content) return reply(401, { error: content.refuse });
+  const { event, id, data } = content.event;
+  // Answered as accepted, or the service would send it again.
+  if (!wantsEvent(hook, event)) return reply(200, { ok: true, ignored: event });
+  const result = insertEvent(deps.db, {
+    source: name, sourceId: id, payload: { type: "webhook", webhook: name, event, data }, maxAttempts: deps.config.eventMaxAttempts,
+  });
+  deps.onEvent?.();
+  return reply(200, { ok: true, inserted: result.inserted, eventId: result.event?.id ?? null });
 }
 
 async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
@@ -346,19 +402,36 @@ export function allowedHostValues(config: Config, port: number | undefined = con
  * socket, and a trusted proxy in front of PUBLIC_ORIGIN; every other listener is plain HTTP.
  */
 export function requestOrigin(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): string {
-  const host = String(req.headers.host ?? "").toLowerCase();
-  if (!allowedHostValues(deps.config, req.socket.localPort ?? deps.config.port).has(host)) {
+  const host = requestHost(deps, req);
+  if (!hostAllowed(deps, req, host)) {
     throw new HttpError(400, "open the dashboard by a host name this server allows (ALLOWED_HOSTS) and try again");
   }
   const https = deps.serveListener === true || viaPublicOrigin(deps.config, req);
   return `${https ? "https" : "http"}://${host}`;
 }
 
+/**
+ * The host the caller asked for. For a `unix:` target `tailscale serve` sends
+ * `Host: localhost` and puts the real one in X-Forwarded-Host, replacing whatever the
+ * client sent. That header is believed only on the serve socket, where only tailscaled connects.
+ */
+function requestHost(deps: Pick<HandlerDeps, "serveListener">, req: IncomingMessage): string {
+  const { "x-forwarded-host": forwarded } = req.headers;
+  return (deps.serveListener && typeof forwarded === "string" ? forwarded : String(req.headers.host ?? "")).toLowerCase();
+}
+
+function hostAllowed(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage, host: string): boolean {
+  const { config } = deps;
+  if (allowedHostValues(config, req.socket.localPort ?? config.port).has(host)) return true;
+  // Serve and Funnel can publish on another port, such as 8443.
+  return deps.serveListener === true && Boolean(config.tailscaleHostname) &&
+    host.replace(/:\d{1,5}$/, "") === config.tailscaleHostname?.toLowerCase();
+}
+
 /** Returns a reason to refuse the request, or undefined when its Host and Origin are acceptable. */
-export function checkRequestOrigin(config: Config, req: IncomingMessage): string | undefined {
-  const allowed = allowedHostValues(config, req.socket.localPort ?? config.port);
-  const host = String(req.headers.host ?? "").toLowerCase();
-  if (!config.socketPath && !allowed.has(host)) return "unexpected Host header";
+export function checkRequestOrigin(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): string | undefined {
+  const host = requestHost(deps, req);
+  if ((deps.serveListener || !deps.config.socketPath) && !hostAllowed(deps, req, host)) return "unexpected Host header";
   const origin = req.headers.origin;
   if (origin !== undefined) {
     let originHost: string;
@@ -367,20 +440,11 @@ export function checkRequestOrigin(config: Config, req: IncomingMessage): string
     } catch {
       return "invalid Origin header";
     }
-    if (originHost !== host || !allowed.has(originHost)) return "cross-origin requests are not allowed";
+    if (originHost !== host || !hostAllowed(deps, req, originHost)) return "cross-origin requests are not allowed";
   }
   const site = req.headers["sec-fetch-site"];
   if (site !== undefined && site !== "same-origin" && site !== "none") return "cross-site requests are not allowed";
   return undefined;
-}
-
-/** Signed webhooks may be at most this far from the server clock, either way. */
-export const WEBHOOK_TOLERANCE_SECONDS = 300;
-
-/** Unix seconds within the tolerance window. */
-export function freshTimestamp(value: string, now = Date.now()): boolean {
-  if (!/^\d{9,11}$/.test(value)) return false;
-  return Math.abs(now / 1000 - Number(value)) <= WEBHOOK_TOLERANCE_SECONDS;
 }
 
 /**

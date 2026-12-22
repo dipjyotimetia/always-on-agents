@@ -78,11 +78,22 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
         "Set TAILSCALE_SERVE_SOCKET and run `sudo tailscale serve --bg unix:<socket>`.");
     }
   }
+  if (config.tailscaleServeSocket) {
+    const target = `unix:${config.tailscaleServeSocket}`;
+    if (!config.tailscaleHostname) {
+      add("tailscale.hostname", "warn", "TAILSCALE_HOSTNAME is not set: requests from your tailnet are refused.",
+        "Set TAILSCALE_HOSTNAME=auto.");
+    }
+    if (ts?.serve && !ts.serve.targets.includes(target)) {
+      add("tailscale.serve_target", "warn", "Tailscale Serve does not point at TAILSCALE_SERVE_SOCKET, so your devices cannot sign in through it.",
+        `Run \`sudo tailscale serve --bg ${target}\`.`);
+    }
+  }
   const funnel = ts?.serve?.funnel ?? [];
   if (funnel.length > 0) {
     add("tailscale.funnel", config.allowFunnelEvents ? "warn" : "high",
       `Tailscale Funnel is on for ${funnel.join(", ")}: that service is on the public internet.` +
-        (config.allowFunnelEvents ? " Only signed, timestamped POST /events is accepted from it."
+        (config.allowFunnelEvents ? " Only signed webhooks (POST /events and /hooks/<name>) are accepted from it."
           : " This server refuses every Funnel request, but other services there are exposed."),
       config.allowFunnelEvents ? null : "Turn it off with `sudo tailscale funnel reset`, or set ALLOW_FUNNEL_EVENTS=true for webhooks.");
   }

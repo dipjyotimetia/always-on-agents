@@ -16,6 +16,7 @@ import { describeChecks, healthChecks } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/control.js";
 import { SystemMonitor } from "../ops/system.js";
+import { loadWebhooks } from "../webhooks/config.js";
 
 type Runtime = ReturnType<typeof createRuntime>;
 
@@ -118,6 +119,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) => withRunt
     config: runtime.config, db: runtime.db, installation, database, exposure, pricing, sandbox, sandboxProbe: probe,
     ...(setupProblem ? { setupProblem } : {}), ...(telemetryProbe ? { telemetryProbe } : {}), probe: probeExporters,
     secretProblems: runtime.secrets.problems, pluginProblems: runtime.plugins.problems,
+    webhookProblems: await webhookProblems(runtime),
   });
   const ok = !checks.some((check) => check.status === "fail");
   if (!ok) process.exitCode = 1;
@@ -179,6 +181,16 @@ export const system = () => withRuntime(async (runtime) => {
     monitor.close();
   }
 });
+
+/** Webhooks that cannot work: a bad entry, or a secret that cannot be read. */
+async function webhookProblems(runtime: Runtime): Promise<string[]> {
+  const { webhooks, problems } = loadWebhooks(runtime.config.webhooksConfigPath);
+  for (const [name, hook] of webhooks) {
+    if (!hook.enabled) continue;
+    await runtime.secrets.resolveRef(hook.secret, `webhook:${name}`).catch((error: unknown) => problems.push(`${name}: ${errorMessage(error)}`));
+  }
+  return problems;
+}
 
 /** What the control UI looks like from the tailnet, and the command that publishes it. */
 async function tailscaleDoctor(runtime: Runtime) {
