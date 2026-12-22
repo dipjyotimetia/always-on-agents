@@ -12,15 +12,17 @@ export type Column<T> = {
 };
 
 /**
- * A table that becomes stacked cards on a phone: each cell carries its column
- * name in data-label and the stylesheet shows it when the header row is hidden.
+ * A table that becomes stacked cards when its panel is too narrow for columns:
+ * each cell carries its column name in data-label and the stylesheet shows it
+ * when the header row is hidden. Set `wide` on tables with long text or many
+ * columns, which need more room and so turn into cards sooner.
  */
 export function DataTable<T>({
-  columns, rows, rowKey, empty, caption,
-}: { columns: readonly Column<T>[]; rows: readonly T[]; rowKey(row: T): string | number; empty: ReactNode; caption?: string }) {
+  columns, rows, rowKey, empty, caption, wide,
+}: { columns: readonly Column<T>[]; rows: readonly T[]; rowKey(row: T): string | number; empty: ReactNode; caption?: string; wide?: boolean }) {
   if (rows.length === 0) return <EmptyState>{empty}</EmptyState>;
   return (
-    <div className="table-wrap">
+    <div className={wide ? "table-wrap table-wide" : "table-wrap"}>
       <table className="table">
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>

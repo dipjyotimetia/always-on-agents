@@ -247,7 +247,8 @@ Shortcuts are ignored while typing in an input.
   formatters.
 - `scripts/ui-smoke.ts`: starts the runtime with `BRAIN=mock`, opens the built
   UI in Chromium through `playwright-core`, signs in, visits every route at
-  desktop and phone widths, fails on any console error or CSP violation, and
+  desktop, tablet and phone sizes, fails on any console error, CSP violation,
+  overflow or touch target that is too small, and
   writes screenshots. It is run by hand and skipped when no browser is installed.
 
 ## 13. Rollout

@@ -1,8 +1,9 @@
 // Drives the built control UI in Chromium: starts the runtime with the mock
 // brain on a temporary data directory, seeds sessions, approvals, goals and
-// offers, signs in, visits every view at desktop and phone sizes in both
-// themes, exercises the main actions, and fails on any console error, page
-// error, CSP violation or horizontal overflow. Screenshots go to SMOKE_OUT
+// offers, signs in, visits every view at desktop, tablet and phone
+// sizes (desktop and phone in both themes), exercises the main actions, and
+// fails on any console error, page error, CSP violation, horizontal overflow or
+// control too small to touch. Screenshots go to SMOKE_OUT
 // (default .temp/ui-smoke). Run `bun run build` first, then
 // `bun scripts/ui-smoke.ts`. Skips itself when no Chromium is installed.
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -165,6 +166,28 @@ async function checkLayout(page: Page, label: string): Promise<void> {
   if (Array.isArray(overflow) && overflow.length) fail(`${label}: horizontal overflow ${overflow.join(", ")}`);
 }
 
+/** On a touch screen: targets big enough to tap, no iOS zoom on focus, no squashed buttons or sideways tables. */
+async function checkTouch(page: Page, label: string): Promise<void> {
+  const found: unknown = await page.evaluate(`(() => {
+    const out = [];
+    const name = (el) => el.tagName.toLowerCase() + " " + (el.getAttribute("aria-label") || el.textContent || el.id || "").trim().slice(0, 24);
+    for (const el of document.querySelectorAll(".btn, .icon-btn, .nav-link, .list-item, .tab, .tabs button, input, select, textarea, summary")) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0) continue;
+      const target = el.closest(".check, .search") ?? el;
+      const height = target.getBoundingClientRect().height;
+      if (height < 40) out.push("only " + Math.round(height) + "px tall: " + name(el));
+      if (el.matches(".btn") && el.scrollWidth > el.clientWidth + 1) out.push("squashed: " + name(el));
+      if (el.matches("input:not([type=checkbox]), select, textarea") && parseFloat(getComputedStyle(el).fontSize) < 16) out.push("text under 16px: " + name(el));
+    }
+    for (const el of document.querySelectorAll(".table-wrap")) {
+      if (el.scrollWidth > el.clientWidth + 1) out.push("table scrolls sideways");
+    }
+    return [...new Set(out)].slice(0, 4);
+  })()`);
+  if (Array.isArray(found) && found.length) fail(`${label}: ${found.join("; ")}`);
+}
+
 async function shot(page: Page, name: string, fullPage: boolean): Promise<void> {
   await page.screenshot({ path: path.join(outDir, `${name}.png`), fullPage });
 }
@@ -177,13 +200,14 @@ async function signIn(page: Page, base: string): Promise<void> {
   await settle(page);
 }
 
-async function visitAll(page: Page, base: string, prefix: string, extra: readonly string[], fullPage: boolean): Promise<void> {
+async function visitAll(page: Page, base: string, prefix: string, extra: readonly string[], size: { fullPage: boolean; isMobile: boolean }): Promise<void> {
   const routes = [...VIEWS.map((view) => view.id), ...extra];
   for (const route of routes) {
     await page.goto(`${base}/ui#/${route}`);
     await settle(page);
     await checkLayout(page, `${prefix} #/${route}`);
-    await shot(page, `${prefix}-${route.replaceAll("/", "_").replaceAll("%", "")}`, fullPage);
+    if (size.isMobile) await checkTouch(page, `${prefix} #/${route}`);
+    await shot(page, `${prefix}-${route.replaceAll("/", "_").replaceAll("%", "")}`, size.fullPage);
   }
 }
 
@@ -323,11 +347,17 @@ async function main(): Promise<number> {
   const contexts: BrowserContext[] = [];
   try {
     const sizes = [
-      { name: "desktop", viewport: { width: 1440, height: 950 }, isMobile: false, fullPage: true },
-      { name: "phone", viewport: { width: 390, height: 844 }, isMobile: true, fullPage: false },
+      { name: "desktop", viewport: { width: 1440, height: 950 }, isMobile: false, fullPage: true, themes: ["dark", "light"] },
+      { name: "phone", viewport: { width: 390, height: 844 }, isMobile: true, fullPage: false, themes: ["dark", "light"] },
+      // The layout does not depend on the theme, so one is enough for the other sizes.
+      { name: "small-phone", viewport: { width: 320, height: 568 }, isMobile: true, fullPage: false, themes: ["dark"] },
+      { name: "phone-landscape", viewport: { width: 844, height: 390 }, isMobile: true, fullPage: false, themes: ["dark"] },
+      { name: "tablet", viewport: { width: 820, height: 1180 }, isMobile: true, fullPage: false, themes: ["dark"] },
+      { name: "tablet-landscape", viewport: { width: 1024, height: 768 }, isMobile: true, fullPage: false, themes: ["dark"] },
     ] as const;
     for (const theme of ["dark", "light"] as const) {
       for (const size of sizes) {
+        if (!size.themes.some((name) => name === theme)) continue;
         const context = await browser.newContext({
           viewport: size.viewport, deviceScaleFactor: 2, isMobile: size.isMobile, hasTouch: size.isMobile, colorScheme: theme,
         });
@@ -346,7 +376,7 @@ async function main(): Promise<number> {
         }
         await signIn(page, base);
         const extra = ["sessions/ui%3Avendor", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new"];
-        await visitAll(page, base, prefix, extra, size.fullPage);
+        await visitAll(page, base, prefix, extra, size);
         if (size.name === "phone") {
           await page.goto(`${base}/ui#/overview`);
           await settle(page);
@@ -356,6 +386,15 @@ async function main(): Promise<number> {
           await shot(page, `${prefix}-more-sheet`, false);
           await page.getByRole("dialog", { name: "More views" }).getByRole("link", { name: /Goals/ }).click();
           await page.waitForURL(/#\/goals$/, { timeout: 4_000 }).catch(() => fail(`${prefix}: More sheet did not navigate`));
+        }
+        if (size.name === "phone" || size.name === "tablet") {
+          // One column: a list opens its detail as a screen, and Back returns to the list.
+          await page.goto(`${base}/ui#/sessions`);
+          await settle(page);
+          await page.locator(".split-list .list-item", { hasText: "ui:vendor" }).tap();
+          await page.locator(".split-list").waitFor({ state: "hidden", timeout: 4_000 });
+          await page.locator(".split-detail").getByRole("button", { name: "Back" }).tap();
+          await page.locator(".split-list").waitFor({ state: "visible", timeout: 4_000 });
         }
         if (theme === "dark" && size.name === "desktop") await exercise(page, base, runtime, ids);
         if (size.name === "desktop") {

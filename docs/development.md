@@ -76,7 +76,7 @@ bun run dev:ui      # open http://localhost:5173/ui/
 
 `ALLOWED_HOSTS=localhost:5173` lets the agent's Host and Origin checks accept requests the Vite proxy forwards.
 
-`bun scripts/ui-smoke.ts` builds nothing: run `bun run build` first. It starts the runtime with `BRAIN=mock` on a temporary data directory, seeds sessions, approvals, goals and offers, signs in with Chromium through `playwright-core`, visits every view at desktop (1440x950) and phone (390x844) sizes in both themes, exercises the main actions, fails on any console error or CSP violation and writes screenshots to `SMOKE_OUT` (default `.temp/ui-smoke`). It skips itself when no Chromium is installed.
+`bun scripts/ui-smoke.ts` builds nothing: run `bun run build` first. It starts the runtime with `BRAIN=mock` on a temporary data directory, seeds sessions, approvals, goals and offers, signs in with Chromium through `playwright-core`, visits every view at desktop (1440x950) and phone (390x844) sizes in both themes and at small-phone, phone-landscape and tablet sizes in dark, exercises the main actions, fails on any console error, CSP violation, sideways overflow or touch target that is too small, and writes screenshots to `SMOKE_OUT` (default `.temp/ui-smoke`). It skips itself when no Chromium is installed.
 
 ## TypeScript rules
 

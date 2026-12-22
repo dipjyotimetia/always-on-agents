@@ -78,6 +78,7 @@ export function Secrets() {
           </Panel>
           <Panel title="Access log" flush>
             <DataTable
+              wide
               rows={view.audit}
               rowKey={(row) => row.id}
               empty="No secret has been requested yet."

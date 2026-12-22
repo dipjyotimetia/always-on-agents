@@ -203,6 +203,7 @@ function Offers({ data }: { data: OutreachResponse }) {
   return (
     <Panel title="Offers" flush actions={<span className="hint">The agent suggests through offer_help only; a declined topic is not raised again.</span>}>
       <DataTable
+        wide
         rows={data.offers}
         rowKey={(row) => row.id}
         empty="No offers yet. When the budget allows, the heartbeat may suggest something you would want."
