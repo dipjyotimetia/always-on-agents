@@ -193,6 +193,14 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   if (authType !== "bearer") secrets.token = "";
   if (authType !== "oauth" && authType !== "client_credentials") secrets.clientSecret = "";
   if (authType !== "private_key_jwt") secrets.privateKeyPem = "";
+  if (existing && new URL(existing.url).origin !== url.origin) {
+    // A stored credential was given for one address; it must not go to another unseen.
+    if (secrets.token && !input.token) throw new McpConfigError("the server's address changed: enter the token again");
+    // A client secret goes to the issuer, so it may stay while that is named and the same.
+    if (secrets.clientSecret && !input.clientSecret && !(issuer && issuer === existing.issuer)) {
+      throw new McpConfigError("the server's address changed: enter the client secret again");
+    }
+  }
   if (authType === "bearer" && !secrets.token) throw new McpConfigError("bearer token is required");
   if (authType === "client_credentials" && !secrets.clientSecret) throw new McpConfigError("client secret is required");
   if (authType === "private_key_jwt") {

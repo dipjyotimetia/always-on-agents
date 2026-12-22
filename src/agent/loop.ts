@@ -463,6 +463,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
         role: "tool",
         toolCallId: result.toolCallId,
         content: verdict.kind === "warn" ? `${result.content}\n\n${verdict.note}` : result.content,
+        ...(result.ok ? {} : { failed: true as const }),
       });
 
       if (call.name === "record_silence" && result.ok) {
@@ -617,7 +618,8 @@ function seenLinks(events: readonly InboxEvent[], prior: readonly AgentMessage[]
   for (const message of prior) {
     if (message.role === "assistant") {
       for (const call of message.toolCalls ?? []) if (WEB_RESULT_TOOLS.has(call.name)) webCalls.add(call.id);
-    } else if (message.role === "tool" && webCalls.has(message.toolCallId)) {
+    } else if (message.role === "tool" && message.failed !== true && webCalls.has(message.toolCallId)) {
+      // An error can quote the call, and so an address the model composed.
       links.add(message.content);
     }
   }

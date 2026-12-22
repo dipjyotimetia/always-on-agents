@@ -1,3 +1,4 @@
+import { showHidden } from "../http/ui/text.js";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -157,7 +158,7 @@ async function converse(db: Db, sessionKey: string, hooks: ChatHooks, abort: Abo
       while (turn.approvals.length > 0) {
         const [approval] = turn.approvals;
         if (!approval) break;
-        console.log(`\nThe agent asks to run ${approval.tool_name}:\n${printable(JSON.stringify(parseJson(approval.arguments_json), null, 2))}`);
+        console.log(`\nThe agent asks to run ${approval.tool_name}:\n${printable(showHidden(JSON.stringify(parseJson(approval.arguments_json), null, 2)))}`);
         const answer = (await rl.question("Allow it? Type yes to run it, no to refuse, or press Enter to decide later: ", { signal })).trim().toLowerCase();
         if (!answer) {
           console.log("Left waiting. Decide in the dashboard or with `always-on approval list`.");

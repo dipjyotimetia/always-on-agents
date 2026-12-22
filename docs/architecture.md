@@ -236,7 +236,7 @@ Every session carries a trust mark. Events from trusted sources (`cli`, `routine
 
 A session also becomes untrusted during a run when it reads:
 
-- a `web_fetch` or `web_search` result, or an email attachment;
+- a `web_fetch` or `web_search` result, or an email attachment, also when a file tool or a command later reads it from the workspace's `attachments/` folder;
 - the output of any MCP or plugin tool;
 - a browser page whose host, or the host of a frame in it, does not match `BROWSER_TRUSTED_HOSTS`;
 - the response body or networked command output of a secret use, unless that secret has `trustOutput: true`;

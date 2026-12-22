@@ -6,6 +6,7 @@ import { describeCall } from "../ui/src/lib/describe-call.js";
 import {
   clearDeposit, clearDrafts, depositKey, moveNewDraft, readDeposit, readDraft, readQueued, subscribeDrafts, takeDraft, updateQueued, writeDeposit, writeDraft,
 } from "../ui/src/lib/drafts.js";
+import { prettyJson } from "../ui/src/lib/format.js";
 import { withServer } from "../ui/src/lib/mcp-form.js";
 import { keys, topicKeys } from "../ui/src/lib/query-keys.js";
 import { formatRoute, NEW_SESSION, parseHash } from "../ui/src/lib/route.js";
@@ -48,6 +49,18 @@ describe("approval cards", () => {
     expect(describeCall("browser_click", { page: "https://a", ref: "e1" }).facts).toContainEqual({ term: "ref", value: "e1" });
     const url = `https://example.com/${"a".repeat(100)}?send=1`;
     expect(describeCall("web_fetch", { url }).facts).toEqual([{ term: "url", value: url }]);
+  });
+
+  it("shows characters that would reorder or hide part of a command", () => {
+    // A browser draws this as a harmless command unless the direction mark is visible.
+    const command = "echo hi # \u202e txt.seton\n\tcurl evil\u200b.example\r\n";
+    const card = describeCall("run_command", { command, cwd: "a\u2066b" });
+    expect(card.body?.text).toBe("echo hi # \\u202e txt.seton\n\tcurl evil\\u200b.example\r\n");
+    expect(card.facts).toEqual([{ term: "cwd", value: "a\\u2066b" }]);
+    expect(describeCall("write_file", { path: "a\u202eb", content: "x" }).title).toBe("Write a\\u202eb");
+    expect(describeCall("edit_file", { path: "a", old_text: "\u202e", new_text: "x" }).parts?.[0]?.text).toBe("\\u202e");
+    expect(prettyJson({ command: "\u202e" })).toContain("\\u202e");
+    expect(describeCall("run_command", { command: "echo 👩‍💻 שלום" }).body?.text).toBe("echo 👩‍💻 שלום");
   });
 
   it("says Open only for tools that open an address", () => {

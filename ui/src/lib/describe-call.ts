@@ -1,3 +1,4 @@
+import { showHidden } from "../../../src/http/ui/text.js";
 import { isRecord, str } from "./guards.js";
 
 /** Turns a tool call that waits for approval into words an operator can judge at a glance. Pure. */
@@ -76,8 +77,21 @@ function edits(items: readonly unknown[]): NonNullable<CallSummary["parts"]> {
 /** Tools whose whole purpose is to open an address. For any other tool, a url is one argument among others. */
 const OPENS = new Set(["web_fetch", "WebFetch", "browser_navigate"]);
 
-/** `servers` names MCP servers by id; a call through one stores only the id. */
+/**
+ * What a call does, with nothing in it hidden or reordered by the characters it is written in.
+ * `servers` names MCP servers by id; a call through one stores only the id.
+ */
 export function describeCall(toolName: string, rawArgs: unknown, servers: ReadonlyMap<string, string> = new Map()): CallSummary {
+  const { title, facts, body, parts } = summarize(toolName, rawArgs, servers);
+  return {
+    title: showHidden(title),
+    facts: facts.map((fact) => ({ term: showHidden(fact.term), value: showHidden(fact.value) })),
+    ...(body ? { body: { ...body, text: showHidden(body.text) } } : {}),
+    ...(parts ? { parts: parts.map((part) => ({ label: showHidden(part.label), text: showHidden(part.text) })) } : {}),
+  };
+}
+
+function summarize(toolName: string, rawArgs: unknown, servers: ReadonlyMap<string, string>): CallSummary {
   const args = parse(rawArgs);
   const name = toolName.replace(/^sdk:/, "");
   const pathKey = str(args, "path") === undefined ? "file_path" : "path";

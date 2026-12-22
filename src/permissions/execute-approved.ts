@@ -13,7 +13,7 @@ import type { ToolCallOutcome } from "../http/ui/types.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
-import { executeSystemTool, resultText, SECRET_TOOLS, SYSTEM_TOOLS, targetCheck } from "../agent/dispatch.js";
+import { executeSystemTool, resultText, returnsUntrusted, SECRET_TOOLS, SYSTEM_TOOLS, targetCheck } from "../agent/dispatch.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
 import { describeUse, parseSecretFill, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
@@ -23,7 +23,6 @@ import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
 import { isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
 import { saveAttachment, type AttachmentReader } from "../tools/attachments.js";
-import { commandsReachNetwork } from "../tools/sandbox.js";
 import { APPROVABLE_RUNTIME_TOOLS, executeTool } from "../agent/tool-registry.js";
 import { completeExchanges, parseTranscript } from "../agent/transcript.js";
 
@@ -194,8 +193,7 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
           const refused = row.tool_name === "search_files" || row.tool_name === "web_fetch"
             ? targetCheck({ db: opts.db, config, policy: loadPolicy(config.policyPath) }, row.tool_name, true) : undefined;
           const output = await executeSystemTool(config, row.tool_name, args, opts.signal, refused);
-          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" || row.tool_name === "web_search" ||
-            (row.tool_name === "run_command" && commandsReachNetwork(config)) };
+          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: returnsUntrusted(config, row.tool_name, args, output) };
         }
         break;
       }

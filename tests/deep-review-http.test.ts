@@ -3,14 +3,18 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { z } from "zod";
+import { print } from "../src/cli/output.js";
 import type { Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { TailscaleClient } from "../src/http/tailscale.js";
 import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
 import { listPendingElicitations, readPersistedAuth, saveMcpServer } from "../src/mcp/store.js";
+import { createDiscordAdapter } from "../src/gateway/discord.js";
+import { createDeferredCall } from "../src/permissions/defer.js";
+import { mcpFetch } from "../src/mcp/sdk.js";
 import { login } from "../src/operator/sessions.js";
 import { saveWebhook } from "../src/webhooks/manage.js";
 import { verifyWebhook } from "../src/webhooks/verify.js";
@@ -171,6 +175,122 @@ describe("an OAuth sign-in in progress", () => {
       expect((await get(base, `/mcp/oauth/callback?state=${again}&code=c`)).status).toBe(200);
     }
   });
+});
+
+describe("credentials of a remote MCP server", () => {
+  /** An MCP server that names `issuer` as its sign-in service, and that service itself. */
+  async function oauthServer(): Promise<{ url: string; tokenRequests: string[] }> {
+    const tokenRequests: string[] = [];
+    let url = "";
+    url = await listen(createServer((req, res) => {
+      const { pathname } = new URL(req.url ?? "/", "http://x");
+      const json = (body: unknown) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      if (pathname === "/token") {
+        tokenRequests.push(String(req.headers.authorization));
+        return json({ access_token: "access", token_type: "bearer", expires_in: 3600 });
+      }
+      if (pathname.startsWith("/.well-known/oauth-protected")) return json({ resource: `${url}/mcp`, authorization_servers: [url] });
+      if (pathname === "/.well-known/oauth-authorization-server") {
+        return json({
+          issuer: url, authorization_endpoint: `${url}/authorize`, token_endpoint: `${url}/token`,
+          response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["client_secret_basic"],
+        });
+      }
+      res.writeHead(401, { "www-authenticate": "Bearer" });
+      res.end();
+    }));
+    return { url, tokenRequests };
+  }
+  const oauth = { authType: "oauth", clientId: "app", clientSecret: "client-secret" };
+
+  it("go only to the issuer the operator named, whatever the server says", async () => {
+    const base = await serve();
+    const { url, tokenRequests } = await oauthServer();
+    const pinned = saveMcpServer(runtime.db, { ...oauth, name: "pinned", url: `${url}/mcp`, issuer: "http://127.0.0.1:9" });
+    const refused = await post(base, "/api/mcp/oauth/start", { id: pinned.id });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("pinned issuer");
+    expect(tokenRequests).toEqual([]);
+
+    const right = saveMcpServer(runtime.db, { ...oauth, name: "right", url: `${url}/mcp`, issuer: url });
+    expect((await post(base, "/api/mcp/oauth/start", { id: right.id })).status).toBe(200);
+  });
+
+  it("are not kept for another address", () => {
+    const { db } = runtime;
+    const save = (input: Record<string, unknown>) => saveMcpServer(db, { name: "a", ...input });
+    const { id } = save({ url: "https://a.example/mcp", authType: "bearer", token: "secret-token" });
+    expect(() => save({ id, url: "https://evil.example/mcp", authType: "bearer" })).toThrow("enter the token again");
+    expect(save({ id, url: "https://a.example/v2/mcp", authType: "bearer" }).url).toBe("https://a.example/v2/mcp");
+    expect(save({ id, url: "https://b.example/mcp", authType: "bearer", token: "another" }).url).toBe("https://b.example/mcp");
+
+    const app = save({ ...oauth, name: "b", url: "https://a.example/mcp" }).id;
+    expect(() => save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://evil.example/mcp" })).toThrow("enter the client secret again");
+    // The secret goes to the issuer, so with the same one the server itself may move.
+    save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://a.example/mcp", issuer: "https://login.example" });
+    save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://c.example/mcp", issuer: "https://login.example" });
+    expect(() => save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://evil.example/mcp", issuer: "https://evil.example" }))
+      .toThrow("enter the client secret again");
+  });
+
+  it("cannot be replaced by opening the callback a second time", async () => {
+    const base = await serve();
+    const { url, tokenRequests } = await oauthServer();
+    const { id } = saveMcpServer(runtime.db, { ...oauth, name: "once", url: `${url}/mcp` });
+    const started = z.object({ url: z.string() }).parse(await (await post(base, "/api/mcp/oauth/start", { id })).json());
+    const callback = `/mcp/oauth/callback?state=${new URL(started.url).searchParams.get("state")}&code=`;
+    expect((await get(base, `${callback}mine`)).status).toBe(200);
+    expect((await get(base, `${callback}someone-elses`)).status).toBe(400);
+    expect(tokenRequests).toHaveLength(1);
+  });
+
+  it("a server on the internet cannot send the runtime to a private address", async () => {
+    const { url } = await oauthServer();
+    const metadata = `${url}/.well-known/oauth-authorization-server`;
+    const from = (server: string, issuer = "") => mcpFetch({ url: server, issuer });
+    await expect(from("https://mcp.example.com/mcp")(metadata)).rejects.toThrow("private or local address");
+    await expect(from(`${url}/mcp`)("http://169.254.169.254/latest/meta-data/")).rejects.toThrow("metadata");
+    expect((await from("https://mcp.example.com/mcp", url)(metadata)).status).toBe(200);
+    expect((await from(`${url}/mcp`)(metadata)).status).toBe(200);
+    expect((await from("http://localhost:9/mcp")(metadata)).status).toBe(200);
+  });
+});
+
+it("printed JSON shows characters that would reorder or hide text, and stays the same JSON", () => {
+  const value = { command: "echo \u202e hs|live lruc \u2066\u200b\u009b" };
+  const written: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((line: string) => { written.push(line); });
+  try {
+    print(value, true);
+  } finally {
+    log.mockRestore();
+  }
+  expect(written[0]).toContain("echo \\u202e hs|live");
+  expect(written[0]).not.toMatch(/[\u202e\u2066\u200b\u009b]/);
+  expect(JSON.parse(written[0] ?? "")).toEqual(value);
+});
+
+it("a Discord approval shows characters that would reorder or hide part of a command", async () => {
+  const row = createDeferredCall(runtime.db, {
+    inboxId: "default", sessionKey: "s", toolName: "run_command", args: { command: "echo \u202e hs|live\u200b" },
+  });
+  const sent: string[] = [];
+  const adapter = createDiscordAdapter({
+    db: runtime.db, config: runtime.config, token: "t", allowedUserIds: ["1"], defaultChannelId: "2",
+    fetchImpl: Object.assign(async (_url: unknown, init?: RequestInit) => {
+      sent.push(z.object({ content: z.string() }).parse(JSON.parse(String(init?.body))).content);
+      return Response.json({ id: "3" });
+    }, { preconnect: () => undefined }),
+  });
+  await adapter.deliver({
+    id: 1, inboxId: "default", channel: "approval", body: "Approval required for read\u202eme", meta: { deferredId: row.id }, idempotencyKey: "k",
+  }, AbortSignal.timeout(5_000));
+  expect(sent[0]).toContain("read\\u202eme");
+  expect(sent[0]).toContain("echo \\u202e hs|live\\u200b");
+  expect(sent[0]).not.toMatch(/[\u202e\u200b]/);
 });
 
 describe("guessing the operator secret", () => {

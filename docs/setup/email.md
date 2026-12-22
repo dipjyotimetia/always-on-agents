@@ -33,7 +33,7 @@ Each message becomes an `email` event in a session per email thread, with the se
 
 ## Attachments
 
-`read_email_attachment` saves one attachment of a received message (up to 20 MB) to `attachments/` in the workspace and gives the agent its text, when AgentMail could extract some or the file is text. Attachments are untrusted like the message, and nothing in them is run.
+`read_email_attachment` saves one attachment of a received message (up to 20 MB) to `attachments/` in the workspace and gives the agent its text, when AgentMail could extract some or the file is text. Attachments are untrusted like the message, and nothing in them is run. That stays true of the saved file: a session that reads it from `attachments/` later becomes untrusted too.
 
 ## Outbound mail always needs approval
 

@@ -131,6 +131,8 @@ A server may also ask you something during a call, if you allow that under **Mor
 
 Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/vault.key`) and are never sent back to the browser. If the key changes, enter them again.
 
+A saved token or client secret is not sent to a new address: when you change the server's address, enter it again (a client secret stays while the issuer you entered is the same). With OAuth, the server itself names the sign-in service. Fill in **Issuer** to accept only the one you expect; the sign-in is refused when the server names another. A server on the internet cannot point the runtime at a private or local address. If your own server's sign-in service has one, enter it as the issuer.
+
 ### Workspace snapshots
 
 Native writable delegates, verification checks, background task batches and Docker commands use private copies. Verification side effects are discarded. Delegates publish only after completion and successful configured checks. A durable task publishes at a successful batch boundary, including when it pauses for approval. Nested delegates publish into their parent copy.

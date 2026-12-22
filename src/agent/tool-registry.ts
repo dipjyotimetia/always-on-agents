@@ -112,14 +112,18 @@ const REF_PROPERTY = { type: "string", description: "Element ref from the latest
 
 type CatalogEntry = { readonly def: ToolDef; execute?: ToolHandler["execute"] };
 
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
 function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
   const action = argText(call.arguments, "action", "send_external");
   if (action !== "send_external") return fail(call.id, "unsupported approval action");
   const { args: nested } = call.arguments;
   const args = asRecord(nested);
   if (!args) return fail(call.id, "approval arguments must be an object");
-  const problem = parseExternalArgs(args);
-  if (typeof problem === "string") return fail(call.id, problem);
+  const message = parseExternalArgs(args);
+  if (typeof message === "string") return fail(call.id, message);
   const deferred = createDeferredCall(ctx.db, {
     inboxId: ctx.inboxId,
     sessionKey: ctx.sessionKey,
@@ -129,7 +133,9 @@ function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
   enqueueOutbox(ctx.db, {
     inboxId: ctx.inboxId,
     channel: "approval",
-    body: `Approval required for ${action} (${deferred.id}): ${argText(call.arguments, "reason")}`,
+    // Who it goes to comes from the stored call; the reason is only the agent's word.
+    body: `Approval required for ${action} (${deferred.id}): ${oneLine(`to ${[...message.to, ...message.cc].join(", ")}, subject "${message.subject}"`)}. ` +
+      `${ctx.taint?.value ? "Careful: this conversation has read untrusted content. " : ""}The agent's reason: ${oneLine(argText(call.arguments, "reason"))}`,
     meta: { deferredId: deferred.id, toolName: action, arguments: args, sessionKey: ctx.sessionKey },
     idempotencyKey: `approval:${deferred.id}`,
   });

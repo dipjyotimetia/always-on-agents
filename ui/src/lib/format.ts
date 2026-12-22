@@ -1,3 +1,5 @@
+import { showHidden } from "../../../src/http/ui/text.js";
+
 /** Formatters shared by every view. Pure; `now` is a parameter so tests are stable. */
 
 export type Tone = "ok" | "warn" | "bad" | "info" | "neutral";
@@ -67,13 +69,13 @@ export function bytes(value: number): string {
   return `${(value / 1024 ** 4).toFixed(1)} TB`;
 }
 
-/** Pretty-print JSON given as a value or as JSON text; other text is returned as is. */
+/** Pretty-print JSON given as a value or as JSON text; other text keeps its layout. Nothing in it stays hidden. */
 export function prettyJson(value: unknown): string {
-  if (typeof value !== "string") return JSON.stringify(value, null, 2) ?? "";
+  if (typeof value !== "string") return showHidden(JSON.stringify(value, null, 2) ?? "");
   try {
-    return JSON.stringify(JSON.parse(value), null, 2) ?? value;
+    return showHidden(JSON.stringify(JSON.parse(value), null, 2) ?? value);
   } catch {
-    return value;
+    return showHidden(value);
   }
 }
 

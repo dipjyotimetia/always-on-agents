@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { numberField, stringField } from "../util/json.js";
-import { lockWorkspace, writeWorkspaceFile } from "./fs.js";
+import { lockWorkspace, realResolve, within, writeWorkspaceFile } from "./fs.js";
 import { textWindow } from "./web.js";
 
 /** An email attachment as its provider serves it. */
@@ -17,6 +18,23 @@ export type AttachmentReader = (messageId: string, attachmentId: string, signal:
 
 const FOLDER = "attachments";
 const TEXT_TYPE = /^text\/|[/+](json|xml|yaml|csv)\b/i;
+
+/** A saved attachment, wherever its path shows up. */
+const SAVED = new RegExp(`\\b${FOLDER}/[0-9a-f]{8}-`);
+
+/**
+ * Whether a file tool or command read saved attachments, going by the paths it named and
+ * printed. They are a stranger's words in every session, not only the one that saved them.
+ */
+export function readsAttachments(config: Config, args: Record<string, unknown>, output: string, cwd = stringField(args, "cwd") ?? "."): boolean {
+  const folder = path.join(realResolve(config.workspaceDir), FOLDER);
+  if (!existsSync(folder)) return false;
+  const from = path.resolve(config.workspaceDir, cwd);
+  const named = stringField(args, "path") ?? stringField(args, "file_path") ?? ".";
+  const target = realResolve(path.resolve(from, named));
+  return within(target, folder) || SAVED.test(target) || SAVED.test(output) ||
+    new RegExp(`\\b${FOLDER}\\b`).test(stringField(args, "command") ?? "");
+}
 
 /** Save an attachment in the workspace's attachments folder and return its text, if it has any. */
 export async function saveAttachment(

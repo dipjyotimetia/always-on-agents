@@ -21,7 +21,8 @@ export type AgentMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
   | { role: "assistant"; content: string; toolCalls?: ToolCall[] }
-  | { role: "tool"; toolCallId: string; content: string };
+  /** `failed`: the call was refused or went wrong, so the text may repeat what the model asked for. */
+  | { role: "tool"; toolCallId: string; content: string; failed?: true };
 
 export type RunOutcome =
   | { type: "notified"; body: string }

@@ -16,7 +16,9 @@ import {
 } from "@modelcontextprotocol/client";
 import type { Db } from "../core/db.js";
 import { isRecord } from "../util/json.js";
+import { assertPublicUrl, fetchChecked, isPrivateAddress } from "../tools/web.js";
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import {
   CLIENT_NAME,
   CLIENT_VERSION,
@@ -81,7 +83,7 @@ export function transportFor(
 ): StreamableHTTPClientTransport {
   const provider = authProvider(db, server, redirectUri, onRedirect);
   return new StreamableHTTPClientTransport(new URL(server.url), {
-    fetch: cappedFetch,
+    fetch: mcpFetch(server),
     redirectPolicy: "same-origin",
     ...(provider ? { authProvider: provider } : {}),
   });
@@ -90,8 +92,24 @@ export function transportFor(
 /** Far more than a run ever reads of one answer; without a limit a server could fill the memory. */
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
-async function cappedFetch(url: string | URL, init?: RequestInit): Promise<Response> {
-  const response = await fetch(url, init);
+/**
+ * Fetch for one server. Its metadata may name any address as its sign-in service, so an
+ * origin the operator did not enter must be public, unless the server itself is on this
+ * machine or a private address.
+ */
+export function mcpFetch(server: Pick<RuntimeMcpServer, "url" | "issuer">): (url: string | URL, init?: RequestInit) => Promise<Response> {
+  const own = new URL(server.url);
+  const entered = new Set([own.origin, ...(server.issuer ? [new URL(server.issuer).origin] : [])]);
+  const host = own.hostname.replace(/^\[|\]$/g, "");
+  const allowPrivate = host === "localhost" || (isIP(host) !== 0 && isPrivateAddress(host));
+  return async (url, init) => {
+    const target = new URL(url);
+    return capped(entered.has(target.origin) ? await fetch(target, init)
+      : await fetchChecked(target, await assertPublicUrl(target, allowPrivate), init ?? {}));
+  };
+}
+
+function capped(response: Response): Response {
   if (!response.body) return response;
   let size = 0;
   const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -123,6 +141,8 @@ export async function finishInteractiveAuth(
     }
     throw error;
   }
+  // Used up: opening the callback again must not replace this sign-in with another account's.
+  if (readPersistedAuth(db, server.id).oauthState === saved.oauthState) writePersistedAuth(db, server.id, { oauthState: "" });
 }
 
 export function safeMcpMessage(error: unknown): string {
@@ -262,7 +282,8 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
 
   clientInformation(ctx?: { issuer: string }): StoredOAuthClientInformation | undefined {
     if (!this.#server.clientId) return undefined;
-    const issuer = ctx?.issuer || this.#server.issuer;
+    // The operator's issuer first: the SDK compares it with the one the server names, and refuses another.
+    const issuer = this.#server.issuer || ctx?.issuer;
     return {
       client_id: this.#server.clientId,
       ...(this.#server.secretsMaterial.clientSecret

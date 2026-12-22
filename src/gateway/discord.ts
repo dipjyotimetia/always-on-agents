@@ -15,6 +15,7 @@ import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
 import { expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
 import { log } from "../ops/log.js";
+import { showHidden } from "../http/ui/text.js";
 
 /**
  * Discord adapter. Inbound messages arrive over the Discord Gateway websocket
@@ -385,8 +386,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const deferredId = stringField(message.meta, "deferredId");
     if (message.channel === "approval" && deferredId !== undefined) {
       const deferred = getDeferredCall(opts.db, deferredId);
-      const header = (message.body.split("\n")[0] ?? "").slice(0, 300);
-      const args = deferred ? JSON.stringify(parseJson(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
+      const header = showHidden(message.body.split("\n")[0] ?? "").slice(0, 300);
+      const args = deferred ? showHidden(JSON.stringify(parseJson(deferred.arguments_json), null, 1)).replaceAll("```", "'''") : "";
       // The operator must see everything they approve. When the arguments do not
       // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
       const fits = args.length <= APPROVAL_DETAIL_LIMIT;

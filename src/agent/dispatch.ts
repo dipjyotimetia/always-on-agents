@@ -24,7 +24,7 @@ import { StallDetector } from "./stall.js";
 import { webFetch } from "../tools/web.js";
 import { BROWSER_TOOLS, browserTarget, runBrowserTool, secretFillTarget, type BrowserManager } from "../tools/browser.js";
 import { searchConfigured, webSearch } from "../tools/search.js";
-import { saveAttachment, type AttachmentReader } from "../tools/attachments.js";
+import { readsAttachments, saveAttachment, type AttachmentReader } from "../tools/attachments.js";
 import { SeenLinks } from "./seen-links.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -314,7 +314,7 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     }
     if (SYSTEM_TOOLS.has(call.name)) {
       const content = await executeSystemTool(ctx.config, call.name, call.arguments, ctx.signal, targetCheck(ctx, call.name));
-      if (call.name === "web_fetch" || call.name === "web_search" || (call.name === "run_command" && commandsReachNetwork(ctx.config))) {
+      if (returnsUntrusted(ctx.config, call.name, call.arguments, content)) {
         ctx.taint.value = true;
         return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
       }
@@ -394,7 +394,7 @@ async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, cal
         channel: "approval",
         body: `Approval required to use secret "${spec.name}" (${deferred.id})${reason ? `: ${reason}` : ""}
 ` +
-          `${describeUse(use).slice(0, 1500)}
+          `${clip(describeUse(use), 1500)}
 from ${spec.ref}`,
         meta: { deferredId: deferred.id, toolName: call.name, arguments: args, sessionKey: ctx.sessionKey, secret: spec.name },
         idempotencyKey: `approval:${deferred.id}`,
@@ -522,6 +522,13 @@ export function targetCheck(
   }, approved);
 }
 
+/** Whether a system tool's result holds text from outside. */
+export function returnsUntrusted(config: Config, name: string, args: Record<string, unknown>, output: string): boolean {
+  if (name === "web_fetch" || name === "web_search") return true;
+  if (name === "write_file" || name === "edit_file") return false;
+  return (name === "run_command" && commandsReachNetwork(config)) || readsAttachments(config, args, output);
+}
+
 /** Execute a system tool with the given arguments. Also used to run approved deferred calls. */
 export async function executeSystemTool(
   config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal, refused?: TargetCheck,
@@ -611,11 +618,19 @@ function waiting(toolCallId: string, deferredId: string): ToolResult {
 export function approvalSummary(db: Db, name: string, args: Record<string, unknown>, tainted: boolean): string {
   if (name !== "save_routine") return summarizeArgs(name, args);
   const origin = tainted ? "Careful: this conversation has read untrusted content, which may have shaped this routine.\n" : "";
-  return `${origin}${describeRoutineRequest(db, args)}`.slice(0, 1800);
+  return clip(`${origin}${describeRoutineRequest(db, args)}`, 1800);
+}
+
+/** Cut a request for a message, and say so: what is missing may be the part that matters. */
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n[cut: ${text.length - max} more characters; read the full request before you approve]` : text;
 }
 
 export function summarizeArgs(name: string, args: Record<string, unknown>): string {
-  if (name === "run_command") return `$ ${argText(args, "command")}`.slice(0, 1500);
+  if (name === "run_command") {
+    const cwd = stringField(args, "cwd");
+    return `${clip(`$ ${argText(args, "command")}`, 1500)}${cwd ? `\nin ${cwd}` : ""}`;
+  }
   if (name === "write_file") return `write ${argText(args, "path")} (${argText(args, "content").length} chars)`;
   if (name === "edit_file") return `edit ${argText(args, "path")}`;
   if (name === "outline_file") return `outline ${argText(args, "path")}`;
@@ -628,9 +643,9 @@ export function summarizeArgs(name: string, args: Record<string, unknown>): stri
     const { page: _page, element: _element, ref: _ref, ...rest } = args;
     const what = stringField(args, "element");
     const more = Object.keys(rest).length > 0 ? ` with ${JSON.stringify(rest)}` : "";
-    return `${name.replace("browser_", "")}${what ? ` ${what}` : ""}${more}\non ${page}`.slice(0, 1500);
+    return clip(`${name.replace("browser_", "")}${what ? ` ${what}` : ""}${more}\non ${page}`, 1500);
   }
-  return JSON.stringify(args).slice(0, 1500);
+  return clip(JSON.stringify(args), 1500);
 }
 
 function stripIdempotency(args: Record<string, unknown>): Record<string, unknown> {

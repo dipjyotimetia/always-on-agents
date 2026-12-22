@@ -34,7 +34,7 @@ import { prepareRoutine, routinePrompt } from "./routine-run.js";
 import { BUFFER_KINDS, BUFFER_SOURCES } from "../memory/buffer.js";
 import { GOAL_STATUSES } from "../memory/goals.js";
 import { BROWSER_TOOLS, browserTarget, runBrowserTool, storedTarget, type BrowserManager, type BrowserTarget } from "../tools/browser.js";
-import { saveAttachment } from "../tools/attachments.js";
+import { readsAttachments, saveAttachment } from "../tools/attachments.js";
 import type { SeenLinks } from "./seen-links.js";
 import { argText, executeTool, type ToolContext } from "./tool-registry.js";
 import type { AgentMessage, ModelUsage, RunOutcome, ToolCall } from "./types.js";
@@ -451,7 +451,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const agents = services.agents ?? new Map();
   const memory = loadMemorySnapshot(config.memoryDir);
   const usage: RunUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
-  const taint = { value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) };
+  const taint = savedTaint(db, inboxId, sessionKey, isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events));
   opts.runSpan?.trackTaint(taint);
 
   const sessionRow = db.query<{ sdk_session_id: string | null; sdk_cost_total: number; sdk_tokens_total: string }, [string, string]>(
@@ -719,6 +719,14 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     db, config, inboxId, sessionKey, agent: agent?.name ?? "main", ...(secrets ? { redact: (text: string) => secrets.redact(text) } : {}),
   });
   const logResult = calls.resultHook((name) => readsUntrusted(name, config) || BROWSER_TOOLS.has(name) || name === "read_email_attachment");
+  // Which files a search or a command read shows only in its result.
+  const noteAttachments: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolUseFailure") return {};
+    if (input.tool_name !== "Bash" && !READ_TOOLS.has(input.tool_name)) return {};
+    const output = input.hook_event_name === "PostToolUse" ? JSON.stringify(input.tool_response ?? null) : input.error;
+    if (readsAttachments(config, recordOrEmpty(input.tool_input), output, input.cwd)) taint.value = true;
+    return {};
+  };
   const options: Options = {
     abortController: abort,
     cwd: config.workspaceDir,
@@ -731,10 +739,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       // Search results list addresses the model may open next. WebFetch answers are
       // written by a model, so they do not count.
       PostToolUse: [{ matcher: "WebSearch", hooks: [async (input) => {
-        if (input.hook_event_name === "PostToolUse" && input.tool_name === "WebSearch") links.add(JSON.stringify(input.tool_response));
+        if (input.hook_event_name === "PostToolUse" && input.tool_name === "WebSearch") links.add(searchHits(input.tool_response));
         return {};
-      }] }, { hooks: [logResult] }],
-      PostToolUseFailure: [{ hooks: [logResult] }],
+      }] }, { hooks: [logResult, noteAttachments] }],
+      PostToolUseFailure: [{ hooks: [logResult, noteAttachments] }],
     },
     canUseTool: createPermissionGate({
       db, config, policy, inboxId, sessionKey, taint, taints, agentTools, links, guard, grants, folders, calls, ...(services.browser ? { browser: services.browser } : {}), onDeferred: (id) => { deferredId = id; },
@@ -842,9 +850,6 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     chargeCutOff();
   } catch (caught) {
     if (opts.signal?.aborted) {
-      // The SDK's resumed session already holds whatever untrusted text was read, so
-      // the mark must outlive this aborted run. Setting it is monotonic, safe unfenced.
-      if (taint.value) markSessionTainted(db, inboxId, sessionKey);
       chargeCutOff();
       if (resume !== undefined && charged !== stored.total) {
         guard(() => db.prepare("UPDATE sessions SET sdk_cost_total = ?, sdk_tokens_total = ? WHERE session_key = ? AND inbox_id = ?")
@@ -904,6 +909,29 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     opts.onCommit?.(outcome);
   });
   return { outcome, transcript, eventIds: events.map((event) => event.id), usage };
+}
+
+/**
+ * The session's untrusted mark, saved the moment it turns on: the SDK's own transcript and a
+ * follow-up made next both outlive a run that crashes. Setting it is monotonic, safe unfenced.
+ */
+function savedTaint(db: Db, inboxId: string, sessionKey: string, initial: boolean): { value: boolean } {
+  let on = false;
+  const taint = {
+    get value() { return on; },
+    set value(next: boolean) {
+      if (next && !on) markSessionTainted(db, inboxId, sessionKey);
+      on ||= next;
+    },
+  };
+  taint.value = initial;
+  return taint;
+}
+
+/** What a search found, without the query and the comments, which a model wrote. */
+function searchHits(response: unknown): string {
+  const { results } = recordOrEmpty(response);
+  return JSON.stringify(Array.isArray(results) ? results.map((item) => recordOrEmpty(item)["content"] ?? null) : []);
 }
 
 /**

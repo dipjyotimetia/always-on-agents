@@ -1,7 +1,9 @@
+import { showHidden } from "../http/ui/text.js";
+
 /** How local and remote commands print: JSON for programs, a table for a person at a terminal. */
 
 export function print(value: unknown, pretty = false): void {
-  console.log(pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value));
+  console.log(showHidden((pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value)) ?? ""));
 }
 
 export type Column<T> = {
