@@ -117,7 +117,9 @@ export function readGoal(memoryDir: string, slug: string): Goal | undefined {
 /** Raw file text of a goal, as the heartbeat shows it to the model. */
 export function readGoalText(memoryDir: string, slug: string): string {
   assertSlug(slug);
-  return readFileSync(path.join(memoryDir, GOALS_DIR, `${slug}.md`), "utf8");
+  const file = path.join(memoryDir, GOALS_DIR, `${slug}.md`);
+  if (!existsSync(file)) throw new Error(`no goal named ${slug}`);
+  return readFileSync(file, "utf8");
 }
 
 export function listGoals(memoryDir: string, status?: GoalStatus): Goal[] {

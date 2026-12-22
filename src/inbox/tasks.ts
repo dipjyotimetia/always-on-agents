@@ -13,7 +13,7 @@ import { findTaskEvent, insertEvent } from "./store.js";
  */
 
 const STOPPED = "stopped by ";
-/** Newest tasks looked at for a list, and how many of them are returned. */
+/** Newest tasks looked at for a list besides the open ones, and how many are returned. */
 const SCAN = 500;
 const LISTED = 50;
 
@@ -30,7 +30,7 @@ const SELECT_TASKS = `
     (SELECT MIN(f.due_at) FROM timers f WHERE f.session_key = t.session_key AND f.status = 'active') AS due_at,
     EXISTS (SELECT 1 FROM events e WHERE e.session_key = t.session_key AND e.status = 'dead') AS dead,
     (SELECT MAX(e.updated_at) FROM events e WHERE e.session_key = t.session_key) AS updated_at
-  FROM events t WHERE t.inbox_id = ? AND t.source = 'task'`;
+  FROM events t WHERE t.inbox_id = ?1 AND t.source = 'task'`;
 
 function stateOf(row: Row): TaskState {
   if (row.last_error?.startsWith(STOPPED)) return "stopped";
@@ -57,14 +57,22 @@ function taskRow(row: Row): TaskRow {
 
 /** Open tasks first, then the newest finished ones; only those one session started, when given. */
 export function listTasks(db: Db, inboxId: string, parentSessionKey?: string): TaskRow[] {
-  const mine = parentSessionKey === undefined ? "" : " AND json_extract(t.payload, '$.parentSessionKey') = ?";
-  const tasks = db.query<Row, string[]>(`${SELECT_TASKS}${mine} ORDER BY t.id DESC LIMIT ${SCAN}`)
-    .all(inboxId, ...(parentSessionKey === undefined ? [] : [parentSessionKey])).map(taskRow);
+  const mine = parentSessionKey === undefined ? "" : " AND json_extract(t.payload, '$.parentSessionKey') = ?2";
+  // The newest, and older ones with something open. Picked by id first: the rest of each row takes seven lookups.
+  const tasks = db.query<Row, string[]>(
+    `${SELECT_TASKS}${mine} AND t.id IN (
+       SELECT id FROM (SELECT id FROM events t WHERE t.inbox_id = ?1 AND t.source = 'task'${mine} ORDER BY id DESC LIMIT ${SCAN})
+       UNION SELECT id FROM events WHERE session_key LIKE 'task:%' AND session_key IN (
+         SELECT session_key FROM timers WHERE status = 'active'
+         UNION SELECT session_key FROM deferred_calls WHERE status = 'pending'
+         UNION SELECT session_key FROM events WHERE inbox_id = ?1 AND status IN ('pending','running','failed')))
+     ORDER BY t.id DESC`,
+  ).all(inboxId, ...(parentSessionKey === undefined ? [] : [parentSessionKey])).map(taskRow);
   return [...tasks.filter((task) => task.open), ...tasks.filter((task) => !task.open)].slice(0, LISTED);
 }
 
 function findTask(db: Db, inboxId: string, taskId: string): TaskRow | undefined {
-  const row = db.query<Row, [string, string]>(`${SELECT_TASKS} AND t.source_id = ?`).get(inboxId, taskId);
+  const row = db.query<Row, [string, string]>(`${SELECT_TASKS} AND t.source_id = ?2`).get(inboxId, taskId);
   return row ? taskRow(row) : undefined;
 }
 
@@ -105,7 +113,7 @@ export function stopTask(db: Db, request: StopRequest): TaskRow {
 }
 
 function listOpenChildren(db: Db, inboxId: string, sessionKey: string): string[] {
-  return db.query<Row, [string, string]>(`${SELECT_TASKS} AND json_extract(t.payload, '$.parentSessionKey') = ?`)
+  return db.query<Row, [string, string]>(`${SELECT_TASKS} AND json_extract(t.payload, '$.parentSessionKey') = ?2`)
     .all(inboxId, sessionKey).map(taskRow).filter((task) => task.open).map((task) => task.sessionKey);
 }
 

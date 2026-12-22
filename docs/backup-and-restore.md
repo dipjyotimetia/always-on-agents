@@ -60,7 +60,7 @@ The vault's entries are sealed with a key from `VAULT_KEY` or `DATA_DIR/vault.ke
 - **Unencrypted archive:** it is left out, with a warning. Copy it separately, or pass `--include-vault-key` to put it in anyway (another warning: anyone with the file can then open every vault entry).
 - **Key from `VAULT_KEY`:** it is never written to an archive. The manifest records `"vaultKey": "env"` and a restore reminds you to set the same `VAULT_KEY`.
 
-After a restore, the summary says how many active vault entries the available key can open.
+After a restore, the summary says how many active vault entries the available key can open, and warns when MCP server credentials, sealed with the same key, need another one.
 
 ## Back up
 
@@ -121,7 +121,7 @@ A restore:
 1. Refuses while a worker lease on the target database is live, that is while the service is running (or within 30 seconds of a crash).
 2. Refuses when `DATA_DIR` already holds data, unless `--force`.
 3. Extracts everything into `DATA_DIR/.restore-<time>/`, rejecting absolute paths, `..`, links, duplicates and anything outside `data/` and `workspace/`. It checks every file against the manifest, runs `integrity_check` on the database, and refuses a database whose schema version is not this build's. Nothing in `DATA_DIR` has changed yet.
-4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/` and `sdk-home/` stay where they are, and so do `checkpoints/` and `vault.key` when the archive has none. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.
+4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/`, `sdk-home/` and `update.json` stay where they are, and so do `checkpoints/` and `vault.key` when the archive has none. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.
 5. Opens the database and makes in-flight state safe:
 
 | Restored state | After restore | Why |

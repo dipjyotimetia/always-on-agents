@@ -419,7 +419,9 @@ async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Prom
       lastPrune = Date.now();
       try {
         const pruned = pruneHistory(db, config);
-        if (Object.values(pruned).some((count) => count > 0)) log.info("retention.pruned", pruned);
+        if (Object.values(pruned).some((count) => Number(count) > 0)) log.info("retention.pruned", pruned);
+        // The rest at the next pass, so runs and requests get their turn in between.
+        if (pruned.more) lastPrune = 0;
       } catch (error) {
         log.warn("retention.failed", { error: errorMessage(error) });
       }

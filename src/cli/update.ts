@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadConfig, type Config } from "../core/config.js";
@@ -115,7 +115,25 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
   if (options.scheduled) tellOperator(config, `I updated from ${current} to ${latest}.`, `updated:${current}:${latest}`);
 }
 
+/** Downloads that an interrupted update left behind. Call with the update lock held. */
+function removeLeftovers(executable: string): void {
+  const dir = path.dirname(executable);
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(`${path.basename(executable)}.new-`)) rmSync(path.join(dir, name), { force: true });
+  }
+}
+
+/** The version EXECUTABLE reports; undefined when it does not run. */
+function reportedVersion(executable: string): string | undefined {
+  try {
+    return Bun.spawnSync([executable, "--version"]).stdout.toString().trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function install(deps: UpdateDeps, config: Config, executable: string, current: string, latest: string): Promise<void> {
+  removeLeftovers(executable);
   const next = `${executable}.new-${randomBytes(4).toString("hex")}`;
   try {
     console.log(`Downloading ${latest}...`);
@@ -149,14 +167,15 @@ async function rollbackCommand(deps: UpdateDeps): Promise<void> {
   await withUpdateLock(executable, async () => {
     const previous = previousPath(executable);
     if (!existsSync(previous)) throw new UpdateError("there is no previous version to go back to");
-    const { stdout } = Bun.spawnSync([previous, "--version"]);
-    const version = stdout.toString().trim();
+    const version = reportedVersion(previous) ?? "";
+    // Not appVersion(): with a broken update, it is always-on.previous that runs this.
+    const left = reportedVersion(executable) ?? await deps.latest().catch(() => undefined) ?? appVersion();
     deps.checkCandidate(previous, version);
     const managed = deps.serviceActive();
     if (managed) await waitForIdle(config);
     swapBack(executable);
     // The nightly update would otherwise bring the version you just left straight back.
-    writeFileSync(statePath(config), `${JSON.stringify({ failed: appVersion(), at: new Date().toISOString() })}\n`, { mode: 0o600 });
+    writeFileSync(statePath(config), `${JSON.stringify({ failed: left, at: new Date().toISOString() })}\n`, { mode: 0o600 });
     if (managed && !await deps.restart(config)) throw new UpdateError(`went back to ${version}, but it did not start; see \`always-on service logs\``);
     console.log(`Went back to ${version}.${!managed && liveLeases(config.dbPath).length > 0 ? " Restart the running agent to use it." : ""}`);
   });

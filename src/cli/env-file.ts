@@ -37,6 +37,12 @@ export function readEnvFile(file: string): Map<string, string> | undefined {
   return parseEnvFile(readFileSync(file, "utf8"));
 }
 
+/** KEY=VALUE as parseEnvFile reads it back: a value with its own quotes or spaces around it needs another pair. */
+function envLine(key: string, value: string): string {
+  const plain = `${key}=${value}`;
+  return parseEnvFile(plain).get(key) === value ? plain : `${key}="${value}"`;
+}
+
 const HEADER = "# always-on settings written by `always-on init`. Keep private (mode 0600).";
 
 /**
@@ -58,9 +64,9 @@ export function updateEnvFile(file: string, updates: ReadonlyMap<string, string 
     if (!pending.has(key)) return []; // a later duplicate of a replaced key
     pending.delete(key);
     const value = updates.get(key);
-    return value === undefined ? [] : [`${key}=${value}`];
+    return value === undefined ? [] : [envLine(key, value)];
   });
-  for (const [key, value] of pending) if (value !== undefined) out.push(`${key}=${value}`);
+  for (const [key, value] of pending) if (value !== undefined) out.push(envLine(key, value));
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomBytes(6).toString("hex")}`;
   writeFileSync(temp, out.join("\n") + "\n", { mode: 0o600, flag: "wx" });

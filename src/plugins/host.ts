@@ -385,7 +385,7 @@ export class PluginHost {
       everySeconds: item.parts.poll?.everySeconds ?? null,
       lastCheckAt: item.lastCheckAt, nextCheckAt: item.nextCheckAt,
       lastEventAt: this.db.query<{ at: string | null }, [string]>(
-        "SELECT MAX(created_at) AS at FROM events WHERE source = 'plugin' AND substr(source_id, 1, instr(source_id, ':') - 1) = ?",
+        "SELECT MAX(created_at) AS at FROM events WHERE inbox_id = 'default' AND source = 'plugin' AND substr(source_id, 1, instr(source_id, ':') - 1) = ?",
       ).get(name)?.at ?? null,
       tools: (item.parts.tools ?? []).map((tool) => toolName(name, tool.name)),
       facts: facts(item),

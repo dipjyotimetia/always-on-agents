@@ -1,7 +1,7 @@
 /** Strict settings, the config and doctor commands, chat, daily backups, the background service and self-update. */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { printable, sendMessage, waitForReply } from "../src/cli/chat.js";
@@ -360,6 +360,10 @@ describe("release checks", () => {
     const file = path.join(root, "program");
     await withUpdateLock(file, () => expect(withUpdateLock(file, () => Promise.resolve())).rejects.toThrow("another update is running"));
     writeFileSync(`${file}.update-lock`, "999999999");
+    expect(await withUpdateLock(file, () => Promise.resolve("ran"))).toBe("ran");
+    // The pid of a program that happens to be running now, in a lock from long ago.
+    writeFileSync(`${file}.update-lock`, String(process.pid));
+    utimesSync(`${file}.update-lock`, new Date(0), new Date(0));
     expect(await withUpdateLock(file, () => Promise.resolve("ran"))).toBe("ran");
   });
 });

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { errorMessage } from "../util/errors.js";
@@ -162,6 +162,8 @@ export function swapBack(executable: string): void {
   swapIn(executable, next);
 }
 
+const LOCK_STALE_MS = 2 * 3_600_000;
+
 /** One update at a time. A lock left by a process that is gone is taken over. */
 export async function withUpdateLock<T>(executable: string, work: () => Promise<T>): Promise<T> {
   const lock = `${executable}.update-lock`;
@@ -175,7 +177,9 @@ export async function withUpdateLock<T>(executable: string, work: () => Promise<
   } catch (error) {
     if (!existsSync(lock)) throw new UpdateError(`cannot create ${lock}: ${errorMessage(error)}`);
     const pid = Number(readFileSync(lock, "utf8"));
-    if (Number.isInteger(pid) && pid > 0 && alive(pid)) throw new UpdateError("another update is running");
+    // After a power cut another program can have the same pid, and no update takes this long.
+    const stale = Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS;
+    if (!stale && Number.isInteger(pid) && pid > 0 && alive(pid)) throw new UpdateError("another update is running");
     rmSync(lock, { force: true });
     take();
   }

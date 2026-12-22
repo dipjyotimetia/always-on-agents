@@ -131,7 +131,7 @@ export async function chatCommand(message: string, options: { session: string })
   const abort = new AbortController();
   const hooks: ChatHooks = {
     signal: abort.signal,
-    onRetry: (reason) => console.error(`Trying again after: ${reason}`),
+    onRetry: (reason) => console.error(`Trying again after: ${printable(reason)}`),
   };
   const interrupt = () => abort.abort();
   try {
@@ -142,7 +142,7 @@ export async function chatCommand(message: string, options: { session: string })
       const turn = await sendMessage(db, options.session, text, hooks);
       show(turn);
       for (const approval of turn.approvals) {
-        console.error(`Waiting for your approval: ${approval.tool_name} ${printable(approval.arguments_json)}\n  always-on approval approve ${approval.id}\n  always-on approval deny ${approval.id}`);
+        console.error(`Waiting for your approval: ${approval.tool_name} ${printable(showHidden(approval.arguments_json))}\n  always-on approval approve ${approval.id}\n  always-on approval deny ${approval.id}`);
       }
       if (turn.error) process.exitCode = 1;
       return;

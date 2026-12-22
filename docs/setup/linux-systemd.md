@@ -49,8 +49,8 @@ To let the agent read your projects, add them to `FS_READ_ROOTS` (colon- or comm
 
 - `ProtectSystem=strict` with `ReadWritePaths=/var/lib/always-on-agents`, so the service can write only its data and workspace;
 - `ProtectHome=read-only`, `PrivateTmp`, `PrivateDevices`, `NoNewPrivileges` and an empty capability set; the agent user never needs `sudo`;
-- kernel, clock, hostname and control group protections, a native-only system call architecture, and limits of 4 GB memory and 512 tasks;
-- `RestrictNamespaces=no`, because bubblewrap needs to create namespaces;
+- kernel module, clock, hostname and control group protections, a native-only system call architecture, and limits of 4 GB memory and 512 tasks;
+- `RestrictNamespaces=no`, because bubblewrap needs to create namespaces, and no `ProtectKernelTunables` or `ProtectKernelLogs`, because with either bubblewrap cannot mount `/proc` and the service refuses to start;
 - `RuntimeDirectory=always-on-agents` (`/run/always-on-agents`, mode 0700), which holds the private socket for `tailscale serve`.
 
 The unit orders itself after `tailscaled.service` but does not require it.

@@ -409,6 +409,8 @@ CREATE INDEX IF NOT EXISTS read_sessions_recent ON sessions(updated_at, session_
 CREATE INDEX IF NOT EXISTS read_run_log_day ON run_log(inbox_id, created_at, tokens_in, tokens_out, cost_usd);
 CREATE INDEX IF NOT EXISTS read_events_session ON events(session_key, status);
 CREATE INDEX IF NOT EXISTS read_deferred_recent ON deferred_calls(status, created_at);
+CREATE INDEX IF NOT EXISTS read_wallet_sums ON wallet_entries(account_id, kind, amount);
+CREATE INDEX IF NOT EXISTS read_outbox_reported ON outbox(json_extract(meta, '$.sessionKey'), id) WHERE channel = 'notification' AND status = 'sent';
 `;
 
 /**

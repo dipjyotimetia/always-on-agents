@@ -101,7 +101,8 @@ export class SecretBroker {
     const hard = hardlineViolation(use.command);
     if (hard) return `hardline block: ${hard}`;
     if (/[\n\r]/.test(use.command)) return "the command must be one line";
-    if (!new RegExp(spec.command.pattern).test(use.command)) {
+    // Wrapped, because in ^a|b$ each anchor holds for one branch only.
+    if (!new RegExp(`^(?:${spec.command.pattern})$`).test(use.command)) {
       return `command does not match the pattern for ${spec.name}: ${spec.command.pattern}`;
     }
     return undefined;
@@ -210,8 +211,20 @@ export class SecretBroker {
   redactValue(value: unknown): unknown {
     if (this.known.size === 0 || value === undefined) return value;
     const text = JSON.stringify(value);
-    const clean = this.redact(text);
-    return clean === text ? value : parseJson(clean);
+    // Not on the JSON text: a value found in a number or across an escape would leave it broken.
+    return this.redact(text) === text ? value : this.redactParsed(parseJson(text));
+  }
+
+  private redactParsed(value: unknown): unknown {
+    if (typeof value === "string") return this.redact(value);
+    if (typeof value === "number") {
+      const clean = this.redact(String(value));
+      return clean === String(value) ? value : clean;
+    }
+    if (Array.isArray(value)) return value.map((item) => this.redactParsed(item));
+    const record = asRecord(value);
+    if (!record) return value;
+    return Object.fromEntries(Object.entries(record).map(([key, item]) => [this.redact(key), this.redactParsed(item)]));
   }
 }
 

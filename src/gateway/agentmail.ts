@@ -182,7 +182,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     "INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   ).run(key, value);
   const seen = (messageId: string) => Boolean(db.query<{ id: number }, [string]>(
-    "SELECT id FROM events WHERE source = 'email' AND source_id = ?",
+    "SELECT id FROM events WHERE inbox_id = 'default' AND source = 'email' AND source_id = ?",
   ).get(`agentmail:${messageId}`));
 
   function senderAllowed(from: string): boolean {

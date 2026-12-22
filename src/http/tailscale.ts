@@ -169,6 +169,9 @@ function localApi(socketPath: string, pathname: string): Promise<unknown> {
     const req = request({ socketPath, path: pathname, method: "GET", headers: { host: "local-tailscaled.sock" }, timeout: 3_000 }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      // tailscaled restarted halfway through its answer: there is no "end" then.
+      res.on("error", reject);
+      res.on("close", () => reject(new Error("tailscaled closed the connection")));
       res.on("end", () => {
         if (res.statusCode === 404) return resolve(undefined);
         if (res.statusCode !== 200) return reject(new Error(`tailscaled answered ${res.statusCode}`));

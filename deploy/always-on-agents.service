@@ -33,9 +33,10 @@ ProtectHome=read-only
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes
-ProtectKernelTunables=yes
+# ProtectKernelTunables= and ProtectKernelLogs= stay off: they mount over parts of /proc, and the
+# kernel then refuses bubblewrap the fresh /proc it needs. Without root and capabilities the
+# service cannot change /proc/sys anyway.
 ProtectKernelModules=yes
-ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes

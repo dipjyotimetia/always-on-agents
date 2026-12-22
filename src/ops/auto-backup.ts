@@ -23,8 +23,9 @@ function archivesIn(dir: string): string[] {
   return readdirSync(dir).filter((name) => /^backup-.+\.aoa$/.test(name)).sort().reverse().map((name) => path.join(dir, name));
 }
 
-function prune(archives: string[], keep: number): string[] {
-  const old = archives.slice(Math.max(1, keep));
+/** Keeps the archive just written, whatever date the names of the others give. */
+function prune(archives: string[], keep: number, written: string): string[] {
+  const old = archives.filter((file) => path.basename(file) !== path.basename(written)).slice(Math.max(0, keep - 1));
   for (const file of old) rmSync(file, { force: true });
   return old;
 }
@@ -39,12 +40,19 @@ function sweepLeftovers(dir: string, now = Date.now()): void {
   }
 }
 
+function filesSize(dir: string): number {
+  if (!existsSync(dir)) return 0;
+  return readdirSync(dir, { withFileTypes: true, recursive: true })
+    .reduce((sum, item) => sum + (item.isFile() ? statSync(path.join(item.parentPath, item.name), { throwIfNoEntry: false })?.size ?? 0 : 0), 0);
+}
+
 /** Refuse before writing: filling the disk would stop the agent itself. The snapshot, archive and check each need a copy. */
-function assertSpace(config: Pick<Config, "dataDir" | "dbPath">): void {
+function assertSpace(config: Config): void {
   if (!existsSync(config.dbPath)) return;
   const stats = statfsSync(config.dataDir);
   const free = stats.bavail * stats.bsize;
-  const need = statSync(config.dbPath).size * 3 + SPARE_BYTES;
+  // The transcripts, a file for each run, can outgrow the database. They go into the archive only.
+  const need = statSync(config.dbPath).size * 3 + filesSize(config.transcriptsDir) + filesSize(config.memoryDir) + SPARE_BYTES;
   if (free < need) {
     throw new BackupError(`not enough free disk space for a backup: ${Math.floor(free / 1e6)} MB free, about ${Math.ceil(need / 1e6)} MB needed`);
   }
@@ -70,7 +78,7 @@ function copyArchive(root: string, instanceId: string | null, archive: string, k
     throw new BackupError(`the copy in ${dir} is incomplete`);
   }
   renameSync(partial, target);
-  prune(archivesIn(dir), keep);
+  prune(archivesIn(dir), keep, target);
   return target;
 }
 
@@ -95,19 +103,23 @@ export async function managedBackup(config: Config, passphrase: string | undefin
     ? copyArchive(config.backupCopyDir, result.manifest.instanceId, result.out, keep) : null;
   return {
     out: result.out, bytes: result.bytes, encrypted: result.manifest.encrypted, copy,
-    pruned: prune(listArchives(config), keep), warnings: result.warnings,
+    pruned: prune(listArchives(config), keep, result.out), warnings: result.warnings,
   };
 }
 
-/** Age of the newest archive in milliseconds, or null without one. */
+/** Up to here a time ahead of the clock is a small correction of it, not an archive from a wrong date. */
+const CLOCK_SLACK_MS = 3_600_000;
+
+/**
+ * Age of the newest archive in milliseconds, or null without one. An archive written while
+ * the clock was wrong and ahead does not count, or no other would be made until that date.
+ */
 export function latestBackupAge(config: Pick<Config, "backupsDir">, now = Date.now()): number | null {
-  const [latest] = listArchives(config);
-  if (!latest) return null;
-  try {
-    return Math.max(0, now - statSync(latest).mtimeMs);
-  } catch {
-    return null;
-  }
+  const ages = listArchives(config).flatMap((file) => {
+    const written = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+    return written === undefined || written > now + CLOCK_SLACK_MS ? [] : [Math.max(0, now - written)];
+  });
+  return ages.length > 0 ? Math.min(...ages) : null;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,8 +10,9 @@ import { loadConfig, type Config } from "../src/core/config.js";
 import { markSessionTainted, openDb, type Db } from "../src/core/db.js";
 import { claimSessionBatch, findTaskEvent, insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { listTasks } from "../src/inbox/tasks.js";
-import { createBackup, restoreBackup } from "../src/ops/backup.js";
-import { pruneHistory } from "../src/ops/retention.js";
+import { backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
+import { createBackup, listArchives, restoreBackup } from "../src/ops/backup.js";
+import { PRUNE_BATCH, pruneHistory } from "../src/ops/retention.js";
 import { runDispatcher } from "../src/outbox/dispatcher.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
@@ -19,6 +20,10 @@ import { nextCronTime } from "../src/timers/cron.js";
 import { createFollowup, createSchedule, fireDueTimers } from "../src/timers/store.js";
 import { fundAccount, inboxAccount, placeHold, releaseExpiredHolds, settleHold, walletTotals } from "../src/wallet/ledger.js";
 import { createRuntime } from "../src/core/runtime.js";
+import { saveMcpServer } from "../src/mcp/store.js";
+import { searchTranscripts } from "../src/memory/search.js";
+import { putVault } from "../src/vault/store.js";
+import { BrowserManager, runBrowserTool } from "../src/tools/browser.js";
 import { DEFAULT_POLICY } from "../src/policy/policy.js";
 import { checkpoint } from "../src/tools/checkpoint.js";
 import { lockWorkspace } from "../src/tools/fs.js";
@@ -504,5 +509,140 @@ describe("the sender of an email", () => {
       "attacker@evil.example; <x@corp.example>", "<attacker@evil.example,x@corp.example>", "attacker@evil.example,x@corp.example",
       "\"a\" <attacker@evil.example>, \"b\" <x@corp.example>", "(\") attacker@evil.example, (\") <x@corp.example>", "attacker@evil.example@corp.example", "",
     ]) expect([from, fromMatches(from, "@corp.example")]).toEqual([from, false]);
+  });
+});
+
+describe("years of data", () => {
+  const old = "2020-01-01T00:00:00.000Z";
+
+  it("prunes a long history in batches, the search index before the sessions that mark it untrusted", () => {
+    const config = configWith({ retentionDays: 30 });
+    const add = db.prepare("INSERT INTO transcript_fts (session_key, role, content, at) VALUES ('default/task:a', 'user', 'zebra', ?)");
+    db.transaction(() => { for (let i = 0; i < PRUNE_BATCH + 5; i++) add.run(old); })();
+    add.run(new Date().toISOString());
+    markSessionTainted(db, "default", "task:a");
+    db.run("UPDATE sessions SET updated_at = ?", [old]);
+    expect(pruneHistory(db, config)).toMatchObject({ transcriptIndex: PRUNE_BATCH, sessions: 0, more: true });
+    expect(searchTranscripts(db, "default", "zebra").every((hit) => hit.tainted)).toBe(true);
+    expect(pruneHistory(db, config)).toMatchObject({ transcriptIndex: 5, sessions: 1, more: false });
+    expect(db.query("SELECT 1 FROM transcript_fts").all()).toHaveLength(1);
+
+    const event = db.prepare("INSERT INTO events (source, source_id, payload, status, updated_at) VALUES ('chat', ?, '{}', 'done', ?)");
+    db.transaction(() => { for (let i = 0; i < PRUNE_BATCH + 5; i++) event.run(`old-${i}`, old); })();
+    expect(pruneHistory(db, config)).toMatchObject({ events: PRUNE_BATCH, more: true });
+    expect(pruneHistory(db, config)).toMatchObject({ events: 5, more: false });
+  });
+
+  it("lists a task that still waits behind hundreds of newer ones", () => {
+    const task = (id: string) => insertEvent(db, {
+      source: "task", sourceId: id, sessionKey: `task:${id}`, payload: { taskId: id, goal: "g", parentSessionKey: "chat" },
+    });
+    task("waits");
+    createFollowup(db, { dueAt: new Date(Date.now() + 86_400_000), sessionKey: "task:waits", note: "n", minFollowupSeconds: 0, maxActiveFollowups: 5 });
+    db.transaction(() => { for (let i = 0; i < 510; i++) task(`t${i}`); })();
+    db.run("UPDATE events SET status = 'done'");
+    expect(listTasks(db, "default")[0]).toMatchObject({ id: "waits", state: "waiting" });
+    expect(listTasks(db, "default", "chat")[0]).toMatchObject({ id: "waits" });
+    expect(listTasks(db, "default", "other")).toEqual([]);
+  });
+
+  it("reads the wallet and what a session was told from an index", () => {
+    const plan = (sql: string) => JSON.stringify(db.query(`EXPLAIN QUERY PLAN ${sql}`).all());
+    expect(plan("SELECT SUM(amount) FROM wallet_entries WHERE account_id = 'a' AND kind IN ('debit','commit')")).toContain("COVERING INDEX read_wallet_sums");
+    expect(plan(`SELECT body FROM outbox WHERE inbox_id = 'default' AND channel = 'notification' AND status = 'sent'
+      AND json_extract(meta, '$.sessionKey') = 's' ORDER BY id DESC LIMIT 5`)).toContain("read_outbox_reported");
+  });
+
+  it("releases each expired hold once, also after the clock was set back", () => {
+    const accountId = inboxAccount("default");
+    fundAccount(db, { accountId, amount: 100, idempotencyKey: "f", reason: "", actor: "operator" });
+    const hold = (key: string) => placeHold(db, { accountId, amount: 10, idempotencyKey: key, reason: "run", actor: "runtime", ttlMs: 1_000 });
+    const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+    try {
+      hold("a");
+      expect(releaseExpiredHolds(db)).toBe(0);
+      expect(releaseExpiredHolds(db, later(2_000))).toBe(1);
+      hold("b");
+      setSystemTime(new Date(Date.now() + 2_000));
+      expect([releaseExpiredHolds(db), releaseExpiredHolds(db)]).toEqual([1, 0]);
+      setSystemTime(new Date(Date.now() - 86_400_000));
+      hold("c");
+      expect(releaseExpiredHolds(db)).toBe(0);
+      setSystemTime(new Date(Date.now() + 2_000));
+      expect(releaseExpiredHolds(db)).toBe(1);
+      expect(walletTotals(db, accountId)).toMatchObject({ availableMicros: 100, heldMicros: 0 });
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it("does not let an archive from a wrong clock stop the daily backup or push out the new one", async () => {
+    const config = configWith({ backupKeep: 1 });
+    mkdirSync(config.backupsDir, { recursive: true });
+    const wrong = path.join(config.backupsDir, "backup-2099-01-01T00-00-00-000Z.aoa");
+    writeFileSync(wrong, "x");
+    utimesSync(wrong, new Date("2099-01-01"), new Date("2099-01-01"));
+    expect(latestBackupAge(config)).toBeNull();
+    const run = async () => { await managedBackup(config, undefined); };
+    expect(await backupTick({ db, config, signal: new AbortController().signal, run })).toBe("done");
+    expect(listArchives(config).map((file) => path.basename(file) === path.basename(wrong))).toEqual([false]);
+    expect(await backupTick({ db, config, signal: new AbortController().signal, run })).toBe("fresh");
+  });
+
+  it("counts the transcripts in the disk space a backup needs", async () => {
+    mkdirSync(config.transcriptsDir, { recursive: true });
+    // Sparse: a size, and no blocks on the disk.
+    const file = path.join(config.transcriptsDir, "run.json");
+    writeFileSync(file, "");
+    truncateSync(file, 2 ** 43);
+    await expect(managedBackup(config, undefined)).rejects.toThrow("not enough free disk space");
+  });
+
+  it("says when a restore leaves MCP credentials that the vault key here cannot open", async () => {
+    const source = createRuntime({ config: configWith({ dataDir: path.join(root, "source") }) });
+    saveMcpServer(source.db, { name: "tracker", url: "https://mcp.example.com/mcp", authType: "bearer", token: "value" });
+    await source.close();
+    const input = path.join(root, "backup.aoa");
+    await createBackup({ config: source.config, out: input });
+    const target = configWith({ dataDir: path.join(root, "target") });
+    const own = openDb(target.dbPath);
+    putVault(own, target, { name: "mine", kind: "secret", label: "Mine", secret: "s" });
+    own.close();
+    const { warnings } = await restoreBackup({ config: target, input, force: true });
+    expect(warnings.join()).toContain("credentials of 1 MCP server were sealed with another vault key");
+  });
+});
+
+describe("a browser tab the operator takes over while a tool runs", () => {
+  /** A page that hands itself to the operator during one step. */
+  const setup = async (during: "click" | "snapshot" | "none") => {
+    const browser = new BrowserManager(config);
+    const take = () => browser.takeOver("s", { width: 400, height: 700 });
+    let clicks = 0;
+    const page = {
+      setDefaultTimeout: () => undefined, on: () => undefined, isClosed: () => false, url: () => "about:blank", title: async () => "Bank",
+      setViewportSize: async () => undefined, waitForLoadState: async () => undefined, frames: () => [], close: async () => undefined,
+      getByRef: () => ({ count: async () => 1, click: async () => { clicks++; if (during === "click") await take(); } }),
+      ariaSnapshot: async () => { if (during === "snapshot") await take(); return "- textbox: typed by the operator"; },
+      evaluate: async () => "about:blank",
+    };
+    Object.assign(browser, { context: Promise.resolve({ newPage: async () => page, close: async () => undefined }) });
+    await browser.open("s");
+    return { browser, clicks: () => clicks };
+  };
+
+  for (const during of ["click", "snapshot"] as const) {
+    it(`shows the model nothing of it (${during})`, async () => {
+      const { browser, clicks } = await setup(during);
+      await expect(runBrowserTool(config, browser, "s", "browser_click", { ref: "e1" })).rejects.toThrow("took over this tab while the action ran");
+      expect(clicks()).toBe(1);
+      await browser.close();
+    });
+  }
+
+  it("still shows the page when nobody took it over", async () => {
+    const { browser } = await setup("none");
+    expect((await runBrowserTool(config, browser, "s", "browser_click", { ref: "e1" })).content).toContain("typed by the operator");
+    await browser.close();
   });
 });

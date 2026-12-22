@@ -429,7 +429,7 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .description("seal a value read from stdin (never from argv)")
     .argument("<name>")
     .addArgument(new Argument("<kind>").choices(["secret", "note"]))
-    .argument("[label...]")
+    .argument("<label...>", "what it is, for you and the agent")
     .action(async (name: string, kind: string, label: string[]) => (await store()).vaultPut(name, kind, words(label)));
   jsonOption(vault.command("list")).description("entries")
     .action(async (options: OutputOptions) => (await store()).vaultList(options));
