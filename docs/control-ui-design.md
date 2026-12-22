@@ -172,7 +172,7 @@ say what would make the list non-empty.
 | Schedules | Routines table (when it runs, in words; status, next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, Save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
 | Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
 | Memory | File tree with sizes; file content as monospace text | none (read only) |
-| Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (idempotency key kept until success) |
+| Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (form and idempotency key kept until success, also when you leave the page) |
 | Policy | Permission rules with use counts and end dates; policy path, custom or default, rules rendered as key/value and JSON | Add rule, Remove |
 | Audit log | Decisions in words with who and when, newest first; tool calls (all, suspicious, refused) with outcome and flags; whether both chains are intact | Check the log (optionally against a noted hash) |
 | Secrets | 1Password status, catalog, vault entries, access audit | none |
@@ -346,8 +346,13 @@ Rendering
    the page reloads once. The old view stays until the next is ready.
 6. A `select` for a query is a function outside the hook, or it runs on every render.
 7. Relative times use `<Ago at={…} />`, which keeps them true while the page is open.
-8. Unsent messages are kept per conversation (`lib/drafts.ts`), in memory only,
-   and dropped at sign-out.
+8. Unsent messages, sent ones that still wait and a deposit being entered are kept
+   (`lib/drafts.ts`), in memory only, and dropped at sign-out. A session that
+   expires keeps them for the next sign-in.
+9. Requests are sent even when the browser says there is no network, so a button
+   fails at once with a message; nothing is held back and sent later.
+10. `useAction` moves to another page in `next`, not in `onSuccess`: it is skipped
+    when the operator has left before the answer came.
 
 The server compresses API answers over 1 KB with gzip and UI files with Brotli
 (`src/http/compress.ts`). The event stream is not compressed.

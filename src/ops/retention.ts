@@ -54,7 +54,7 @@ export function pruneHistory(db: Db, config: Config, now = new Date()): PruneRes
     result.sessions = db.prepare(
       `DELETE FROM sessions WHERE updated_at < ?
          AND (status = 'closed' OR session_key LIKE 'task:%' OR session_key LIKE 'ephemeral:%')
-         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_key = sessions.session_key AND e.status IN ('pending','running'))
+         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_key = sessions.session_key AND e.status <> 'done')
          AND NOT EXISTS (SELECT 1 FROM deferred_calls d WHERE d.session_key = sessions.session_key AND d.status IN ('pending','approved'))
          AND NOT EXISTS (SELECT 1 FROM timers t WHERE t.session_key = sessions.session_key AND t.status = 'active')`,
     ).run(before).changes;

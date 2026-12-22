@@ -70,8 +70,8 @@ function OpenPage({ onOpened }: { onOpened(): void }) {
     onSuccess: (shown) => {
       client.setQueryData(keys.browserFrame(OWN_TAB), shown);
       setUrl("");
-      onOpened();
     },
+    next: onOpened,
   });
   const submit = (event: FormEvent) => {
     event.preventDefault();

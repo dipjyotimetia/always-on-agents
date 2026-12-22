@@ -351,7 +351,8 @@ export function globMatch(pattern: string, value: string): boolean {
       re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
   }
-  return new RegExp(`^${re}$`).test(value);
+  // "s": a file name may hold a line break, which must not dodge a rule.
+  return new RegExp(`^${re}$`, "s").test(value);
 }
 
 /** Tools that only read the web, and SDK tools that do the same. */

@@ -251,3 +251,23 @@ describe("the service process", () => {
     expect(await within(proc.exited, 4_000)).toBe(1);
   });
 });
+
+describe("a plugin that answers with a promise where a value is needed", () => {
+  const message = { id: 1, inboxId: "default", channel: "external", body: "hi", meta: {}, idempotencyKey: "k" };
+
+  it("does not take every approved message", () => {
+    const plugins = host({ a: () => ({ outbound: { accepts: async () => false, deliver: async () => undefined } }) });
+    expect(plugins.connectors().map((connector) => connector.accepts(message))).toEqual([false]);
+  });
+
+  it("does not send the control UI facts it cannot list", () => {
+    const plugins = host({ a: () => ({ status: async () => [] }), b: () => ({ status: () => ({ label: "x" }) }) });
+    const facts = (name: string) => plugins.status().find((row) => row.name === name)?.facts;
+    expect(facts("a")).toEqual([{ label: "Status", value: expect.stringContaining("must not be async"), problem: true }]);
+    expect(facts("b")).toEqual([{ label: "Status", value: expect.stringContaining("list of facts"), problem: true }]);
+  });
+
+  it("is refused at setup when it could never deliver", () => {
+    expect(host({ a: () => ({ outbound: { accepts: () => true } }) }).problems).toEqual([expect.stringContaining("deliver function")]);
+  });
+});

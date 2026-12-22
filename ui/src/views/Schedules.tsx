@@ -101,8 +101,8 @@ function RoutineForm({ routine, source, sources, onSaved }: {
     invalidates: [keys.schedules],
     onSuccess: ({ routine: saved }) => {
       client.setQueryData<SchedulesResponse>(keys.schedules, (data) => data && withRoutine(data, saved));
-      onSaved(saved.name);
     },
+    next: ({ routine: saved }) => onSaved(saved.name),
   });
   return (
     <form
@@ -193,7 +193,7 @@ function RoutineDetail({ name, data, navigate }: { name: string; data: Schedules
     run: () => call(api.deleteRoutine, { params: { name } }),
     success: `Deleted ${name}`,
     invalidates: [keys.schedules],
-    onSuccess: list,
+    next: list,
   });
   const managed = data.managed.find((item) => item.name === name);
   const adding = name === NEW_ROUTINE || name.startsWith(`${NEW_ROUTINE}/`);

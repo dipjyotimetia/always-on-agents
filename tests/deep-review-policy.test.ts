@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -11,7 +11,7 @@ import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { DEFAULT_POLICY, evaluatePolicy, type Policy, type PolicyRule } from "../src/policy/policy.js";
 import { addStandingRule } from "../src/policy/rules.js";
 import { saveAttachment } from "../src/tools/attachments.js";
-import { realResolve, resolveForWrite } from "../src/tools/fs.js";
+import { editFileTool, realResolve, resolveForWrite, writeFileTool } from "../src/tools/fs.js";
 import { McpManager, mcpToolName } from "../src/tools/mcp.js";
 import { stageWorkspace } from "../src/tools/workspace.js";
 
@@ -243,5 +243,22 @@ describe("approved plugin calls", () => {
     const { id, done } = approve("plugin_x__post", {}, { plugins });
     expect(await done).toMatchObject({ ok: true, result: { output: '{"posted":7}' } });
     expect(getDeferredCall(runtime.db, id)?.status).toBe("executed");
+  });
+});
+
+describe("names and modes of files", () => {
+  it("cannot dodge a path rule with a line break", () => {
+    const policy = withRules({ tool: "write_file", path: `${ws}/private/**`, decision: "deny" });
+    expect(policyVerdict(context(policy), call("write_file", { path: "private/a\nb", content: "x" })).decision).toBe("deny");
+  });
+
+  it("keep a script executable when it is changed", () => {
+    const file = path.join(ws, "run.sh");
+    writeFileSync(file, "echo a");
+    chmodSync(file, 0o755);
+    editFileTool(runtime.config, "run.sh", "a", "b");
+    expect(statSync(file).mode & 0o777).toBe(0o755);
+    writeFileTool(runtime.config, "run.sh", "echo c");
+    expect(statSync(file).mode & 0o777).toBe(0o755);
   });
 });

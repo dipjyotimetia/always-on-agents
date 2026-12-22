@@ -15,7 +15,11 @@ type AuthContextValue = {
   state: AuthState;
   signIn(secret: string): void;
   signOut(): void;
+  /** The server no longer accepts the session. Unsent messages stay for the next sign-in. */
+  expire(): void;
 };
+
+const RETRY_MS = 3_000;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -45,7 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ phase: "ready", whoami, operator: whoami.operator });
       return;
     }
-    setState({ phase: "gate", whoami, error: whoami ? null : "Cannot reach the server. Reload to retry." });
+    setState({ phase: "gate", whoami, error: whoami ? null : "Cannot reach the server. Trying again…" });
   }, []);
 
   const lock = useCallback((error: string | null) => {
@@ -79,12 +83,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [boot, state]);
 
-  useEffect(() => {
-    onUnauthorized(() => lock("Session ended. Sign in again."));
-    void boot();
-  }, [boot, lock]);
+  const expire = useCallback(() => lock("Session ended. Sign in again."), [lock]);
 
-  const value = useMemo(() => ({ state, signIn, signOut }), [state, signIn, signOut]);
+  useEffect(() => {
+    onUnauthorized(expire);
+    void boot();
+  }, [boot, expire]);
+
+  // The gate can do nothing before the server has said how to sign in.
+  useEffect(() => {
+    if (state.phase !== "gate" || state.whoami) return;
+    const timer = setTimeout(() => void boot(), RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [boot, state]);
+
+  const value = useMemo(() => ({ state, signIn, signOut, expire }), [state, signIn, signOut, expire]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type { UsageResponse, UsageRow, WalletView } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
@@ -7,6 +7,7 @@ import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
+import { clearDeposit, depositKey, readDeposit, subscribeDrafts, writeDeposit } from "../lib/drafts.js";
 import { count, tokens, usd, usdExact } from "../lib/format.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
 
@@ -44,21 +45,14 @@ function byAgent(rows: readonly UsageRow[]): AgentTotals[] {
 }
 
 function FundForm() {
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  // One key per intended deposit: a retry after a lost response is not counted twice.
-  const idempotencyKey = useRef(crypto.randomUUID());
+  const { amount, note } = useSyncExternalStore(subscribeDrafts, readDeposit);
   const fund = useAction({
     run: () => call(api.fundWallet, {
-      body: { amount: amount.trim(), note: note.trim(), idempotencyKey: idempotencyKey.current, account: "inbox:default" },
+      body: { amount: amount.trim(), note: note.trim(), idempotencyKey: depositKey(), account: "inbox:default" },
     }),
     success: (result) => `Wallet funded: ${usdExact(result.wallet.availableUsd)} available`,
     invalidates: [keys.wallet],
-    onSuccess: () => {
-      idempotencyKey.current = crypto.randomUUID();
-      setAmount("");
-      setNote("");
-    },
+    onSuccess: clearDeposit,
   });
   return (
     <form
@@ -70,11 +64,11 @@ function FundForm() {
     >
       <label className="field">
         <span>Amount (USD)</span>
-        <input inputMode="decimal" placeholder="5.00" required value={amount} onChange={(event) => setAmount(event.target.value)} />
+        <input inputMode="decimal" placeholder="5.00" required value={amount} onChange={(event) => writeDeposit({ amount: event.target.value })} />
       </label>
       <label className="field field-grow">
         <span>Note</span>
-        <input placeholder="optional" value={note} onChange={(event) => setNote(event.target.value)} />
+        <input placeholder="optional" value={note} onChange={(event) => writeDeposit({ note: event.target.value })} />
       </label>
       <Button type="submit" variant="primary" disabled={fund.isPending}>Add funds</Button>
     </form>
@@ -164,7 +158,7 @@ export function Usage() {
       <QueryView query={usage} skeleton={<><Skeleton lines={2} block /><Skeleton lines={6} /></>}>
         {(data) => <UsageBody usage={data} wallet={wallet.data} days={days} setDays={setDays} />}
       </QueryView>
-      {/* Outside the range's query: a deposit that is being retried keeps its form and its key while another range loads. */}
+      {/* Outside the range's query, so that it stays while another range loads. */}
       {wallet.data ? <WalletPanel wallet={wallet.data} /> : null}
     </div>
   );

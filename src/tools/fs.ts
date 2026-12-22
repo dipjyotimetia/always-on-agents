@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import {
-  existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -139,8 +139,11 @@ export function writeWorkspaceFile(config: Config, requested: string, content: s
   const file = resolveForWrite(config, requested);
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = path.join(path.dirname(file), `.aoa-${randomUUID()}.tmp`);
+  // The new file takes the old one's place, so a script must stay executable.
+  const kept = mode === undefined ? statSync(file, { throwIfNoEntry: false })?.mode : undefined;
   try {
     writeFileSync(temp, content, { flag: "wx", ...(mode === undefined ? {} : { mode }) });
+    if (kept !== undefined) chmodSync(temp, kept & 0o777);
     renameSync(temp, file);
   } catch (error) {
     rmSync(temp, { force: true });

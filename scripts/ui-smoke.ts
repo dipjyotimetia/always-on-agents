@@ -584,6 +584,54 @@ async function takeOver(page: Page, base: string, runtime: Runtime, handoverId: 
   if (status !== "executed") fail(`handover: status is ${status}`);
 }
 
+/** Leaving, losing the network and an expired session must not lose what the operator typed, or act later by itself. */
+async function goWrong(browser: Browser, base: string, { db }: Runtime): Promise<void> {
+  // Not watched: the failed requests log console errors.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => fail(`trouble: page error: ${error.message}`));
+    await signIn(page, base);
+    const box = page.locator("#composer");
+    await page.goto(`${base}/ui#/sessions/ui%3Atrouble`);
+    await box.waitFor();
+    await context.setOffline(true);
+    await box.fill("keep this");
+    await box.press("Control+Enter");
+    await page.locator(".toast-bad").waitFor({ timeout: 4_000 }).catch(() => fail("trouble: sending without a network said nothing"));
+    await context.setOffline(false);
+    await page.waitForTimeout(500);
+    if (db.query("SELECT 1 FROM events WHERE session_key = 'ui:trouble'").get()) fail("trouble: a message that failed was sent later");
+
+    await page.route("**/api/messages", async (route) => {
+      await Bun.sleep(1_000);
+      await route.continue();
+    });
+    await page.goto(`${base}/ui#/sessions/new%20conversation`);
+    await box.fill("Say hello");
+    const answered = page.waitForResponse("**/api/messages");
+    await box.press("Control+Enter");
+    await page.goto(`${base}/ui#/usage`);
+    await answered;
+    await page.waitForTimeout(300);
+    if (!page.url().endsWith("#/usage")) fail("trouble: a slow answer took the operator away from the page they went to");
+
+    await page.getByLabel("Amount").fill("5");
+    await page.goto(`${base}/ui#/sessions/ui%3Atrouble`);
+    db.run("DELETE FROM operator_sessions WHERE digest = (SELECT digest FROM operator_sessions ORDER BY expires_at DESC LIMIT 1)");
+    // The server notices at its next ping at the latest.
+    await page.locator(".gate-error").waitFor({ timeout: 20_000 });
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await box.waitFor();
+    if (await box.inputValue() !== "keep this") fail("trouble: an expired session lost an unsent message");
+    await page.goto(`${base}/ui#/usage`);
+    if (await page.getByLabel("Amount").inputValue() !== "5") fail("trouble: leaving Usage lost the deposit form");
+  } finally {
+    await context.close();
+  }
+}
+
 async function main(): Promise<number> {
   if (!existsSync(path.join(uiDir, "index.html"))) {
     console.error("dist/ui is missing: run `bun run build` first");
@@ -704,9 +752,10 @@ async function main(): Promise<number> {
       await context.close();
     };
     const [desktop, phone, ...others] = sizes;
-    // These two change things, so they go first and one at a time. The rest only look.
+    // These change things, so they go first and one at a time. The rest only look.
     await visit("dark", desktop);
     await visit("dark", phone);
+    await goWrong(browser, base, runtime);
     const rest = [...others.map((size) => ["dark", size] as const), ["light", desktop] as const, ["light", phone] as const];
     await mapWithConcurrency(rest, 3, ([theme, size]) => visit(theme, size));
   } catch (error) {

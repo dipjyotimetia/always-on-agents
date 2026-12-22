@@ -136,7 +136,11 @@ async function processOnce(
   fenced: <T>(work: () => T) => T,
 ): Promise<boolean> {
   const { db, config, signal } = opts;
-  const canRun = () => !signal.aborted && !isStopped(config);
+  const stop = new AbortController();
+  const runSignal = AbortSignal.any([signal, stop.signal]);
+  // Once stopped, this pass claims nothing more, also when the operator resumes before its runs have
+  // ended: each new run would be cut off at once and claimed again, without end.
+  const canRun = () => !runSignal.aborted && !isStopped(config);
   const account = inboxAccount(inboxId);
   const reservation = holdMicros(config);
   releaseExpiredHolds(db);
@@ -148,8 +152,6 @@ async function processOnce(
     return false;
   }
 
-  const stop = new AbortController();
-  const runSignal = AbortSignal.any([signal, stop.signal]);
   /** Task sessions running now. A stop is a mark in the database, so another process can set it. */
   const taskStops = new Map<string, AbortController>();
   const watchStop = setInterval(() => {

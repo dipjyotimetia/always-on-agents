@@ -125,7 +125,9 @@ These gates apply to `delegate` in the native engine. The Claude Agent SDK engin
 
 Add a server under **MCP servers** in the control UI: a name, its address, how to sign in (none, a bearer token, OAuth in your browser, client credentials or a private key) and when to ask you (every call, calls that change something, or never). **Test connection** reaches the server and lists what it offers. For OAuth, save first, then start the sign-in from the same page; it shows the redirect address to register with the provider. Until you have signed in, runs do not see that server's tools. When a sign-in can no longer be renewed, the server's error asks you to connect it again.
 
-A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer.
+A run waits up to 20 seconds for a server to list its tools and goes on without them after that. A tool name that is longer than 64 characters with the `mcp_<server>__` prefix, or has a dot or slash in it, is offered under a rewritten name that ends in a short hash; use that name, as the tool-call log shows it, in rules. An answer over 16 MB fails the call.
+
+A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer. When the run ends first, the question goes away.
 
 Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/vault.key`) and are never sent back to the browser. If the key changes, enter them again.
 

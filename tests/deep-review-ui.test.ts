@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { BrowserTab, RoutineRow, SchedulesResponse, SessionEventRow, TranscriptEntry } from "../src/http/ui/types.js";
+import type { WebhookRow, BrowserTab, RoutineRow, SchedulesResponse, SessionEventRow, TranscriptEntry } from "../src/http/ui/types.js";
 import { SESSION_KEY } from "../src/http/ui/contract.js";
 import { describeCall } from "../ui/src/lib/describe-call.js";
-import { clearDrafts, moveNewDraft, readDraft, takeDraft, writeDraft } from "../ui/src/lib/drafts.js";
+import {
+  clearDeposit, clearDrafts, depositKey, moveNewDraft, readDeposit, readDraft, readQueued, subscribeDrafts, takeDraft, updateQueued, writeDeposit, writeDraft,
+} from "../ui/src/lib/drafts.js";
 import { withServer } from "../ui/src/lib/mcp-form.js";
 import { keys, topicKeys } from "../ui/src/lib/query-keys.js";
 import { formatRoute, NEW_SESSION, parseHash } from "../ui/src/lib/route.js";
 import { withRoutine } from "../ui/src/lib/routine-form.js";
 import { pickTab } from "../ui/src/lib/screen.js";
+import { withWebhook } from "../ui/src/lib/webhook-form.js";
 import { addQueued, stillQueued, type Queued } from "../ui/src/lib/transcript.js";
 
 describe("approval cards", () => {
@@ -114,7 +117,8 @@ describe("conversations", () => {
     const putBack = takeDraft("a", "one");
     expect(readDraft("a")).toBe("");
     writeDraft("a", "two");
-    expect(putBack()).toBe("one\n\ntwo");
+    putBack();
+    expect(readDraft("a")).toBe("one\n\ntwo");
     writeDraft(null, "more");
     moveNewDraft("b");
     expect([readDraft(null), readDraft("b")]).toEqual(["", "more"]);
@@ -123,7 +127,44 @@ describe("conversations", () => {
   it("does not bring a draft back after signing out", () => {
     const putBack = takeDraft("a", "private");
     clearDrafts();
-    expect(putBack()).toBe("");
+    putBack();
+    expect(readDraft("a")).toBe("");
+  });
+
+  it("tells an open box about a draft that comes back, and keeps sent messages until signing out", () => {
+    let told = 0;
+    const stop = subscribeDrafts(() => { told += 1; });
+    const putBack = takeDraft("a", "one");
+    told = 0;
+    putBack();
+    expect(told).toBe(1);
+    updateQueued((current) => addQueued(current, { key: "ui:a", text: "one", eventId: 1 }, []));
+    expect(told).toBe(2);
+    expect(readQueued()).toBe(readQueued());
+    expect(readQueued().map((item) => item.text)).toEqual(["one"]);
+    clearDrafts();
+    stop();
+    expect(readQueued()).toEqual([]);
+  });
+});
+
+describe("a deposit", () => {
+  afterEach(clearDrafts);
+
+  it("keeps its key for a retry of the same amount only", () => {
+    writeDeposit({ amount: "5", note: "top up" });
+    const key = depositKey();
+    writeDeposit({ amount: "" });
+    writeDeposit({ amount: "5.00" });
+    expect(depositKey()).toBe(key);
+    writeDeposit({ amount: "10" });
+    expect(depositKey()).not.toBe(key);
+    writeDeposit({ amount: "5" });
+    const next = depositKey();
+    clearDeposit();
+    expect(readDeposit()).toEqual({ amount: "", note: "" });
+    writeDeposit({ amount: "5" });
+    expect(depositKey()).not.toBe(next);
   });
 });
 
@@ -137,6 +178,14 @@ describe("just saved", () => {
     const before: SchedulesResponse = { managed: [], timers: [], eventSources: [], routines: [{ ...routine("old"), lastRun }] };
     expect(withRoutine(before, routine("new")).routines.map((item) => [item.name, item.lastRun])).toEqual([["old", lastRun], ["new", null]]);
     expect(withRoutine(before, routine("old", "y")).routines).toEqual([{ ...routine("old", "y"), lastRun }]);
+  });
+
+  it("adds a new webhook, and replaces one that was edited", () => {
+    const hook = (name: string, enabled = true): WebhookRow => ({
+      name, type: "github", events: [], header: null, prefix: null, encoding: null, enabled, secretRef: "vault:x", secretProblem: null, url: "", lastEventAt: null,
+    });
+    expect(withWebhook([hook("a")], hook("b")).map((item) => item.name)).toEqual(["a", "b"]);
+    expect(withWebhook([hook("a"), hook("b")], hook("a", false)).map((item) => item.enabled)).toEqual([false, true]);
   });
 
   it("adds a new MCP server, and replaces one that was edited", () => {

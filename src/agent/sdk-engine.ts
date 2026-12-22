@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   createSdkMcpServer, query, tool,
-  type CanUseTool, type HookCallback, type McpServerConfig, type Options, type PermissionResult, type SDKMessage,
+  type CanUseTool, type HookCallback, type HookJSONOutput, type McpServerConfig, type Options, type PermissionResult,
+  type PreToolUseHookInput, type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { Config } from "../core/config.js";
@@ -13,12 +14,12 @@ import { indexMessages } from "../memory/search.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall, getDeferredCall, markDeferredExecuted } from "../permissions/defer.js";
 import { DEFAULT_POLICY, allowsUntrustedRead, evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
-import { applyStandingRules, commandFolder, noteRuleUse } from "../policy/rules.js";
+import { applyStandingRules, commandFolder, guardedPaths, noteRuleUse, targetRefusal } from "../policy/rules.js";
 import { routineRequestProblem } from "../timers/routine-request.js";
 import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
 import { checkpoint } from "../tools/checkpoint.js";
-import { resolveForRead, resolveForSearch, resolveForWrite } from "../tools/fs.js";
+import { realResolve, resolveForRead, resolveForSearch, resolveForWrite } from "../tools/fs.js";
 import { networkEnv } from "../tools/proxy.js";
 import { assertPublicUrl } from "../tools/web.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
@@ -26,7 +27,7 @@ import { resolveSandbox, scrubbedEnv, workspaceCwd } from "../tools/sandbox.js";
 import { eventsPrompt, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { SdkToolLog } from "./sdk-tool-log.js";
-import { approvalSummary, CORE_TOOLS } from "./dispatch.js";
+import { approvalSummary, CORE_TOOLS, PARENT_ONLY } from "./dispatch.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventLinks, eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
@@ -43,7 +44,7 @@ import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import type { Brain } from "./types.js";
 import type { LiveRun } from "../ops/live.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
-import { asRecord, type JsonObject, parseJson, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { asRecord, type JsonObject, numberField, parseJson, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import {
   currentTraceId, openSpan, recordModelMetric, recordToolMetric, type OpenSpan, type SpanHandle,
 } from "../ops/telemetry.js";
@@ -80,9 +81,13 @@ function notForAgent(patterns: readonly string[] | undefined, name: string): Pol
   return { decision: "deny", reason: `tool ${name} is not available to this agent` };
 }
 
-/** An agent file's `tools:` list in the SDK's names. */
-function sdkTools(patterns: readonly string[]): string[] {
-  return [...new Set([...[...BUILT_IN_TOOLS.keys()].filter((name) => listsTool(patterns, name)), ...patterns])];
+/** An agent file's `tools:` list in the SDK's names. `runtime` holds the runtime's own tools a subagent may have. */
+function sdkTools(patterns: readonly string[], runtime: readonly string[] = []): string[] {
+  return [...new Set([
+    ...[...BUILT_IN_TOOLS.keys()].filter((name) => listsTool(patterns, name)),
+    ...runtime.filter((name) => listsTool(patterns, name)).map((name) => `mcp__runtime__${name}`),
+    ...patterns,
+  ])];
 }
 
 /** Why the SDK cannot start its sandbox although bubblewrap works. It then refuses every run. */
@@ -182,6 +187,38 @@ function globBase(from: string, pattern: string): string {
   return path.resolve(from, fixed.slice(0, fixed.lastIndexOf("/") + 1));
 }
 
+/**
+ * The absolute path a call names. The SDK resolves a relative path from the shell's folder, not
+ * the workspace. For Grep and Glob it also trims the path and reads `~` as its own home, which
+ * is in DATA_DIR, after the hook has seen the path as the model wrote it.
+ */
+function namedPath(config: Config, name: string, target: string, cwd: string | undefined): string {
+  const text = SEARCH_TOOLS.has(name) ? target.trim() : target;
+  if (/^~(\/|$)/.test(text)) throw new Error("give the folder's full path instead of ~");
+  return path.resolve(cwd ?? config.workspaceDir, text);
+}
+
+/**
+ * Why a content search may not read a folder: a path rule keeps a file in it from the agent.
+ * The SDK runs the search itself, so unlike search_files its matches cannot be left out.
+ */
+async function refusedSearch(
+  opts: { config: Config; policy: Policy; db?: Db }, name: string, input: Record<string, unknown>, cwd: string, approved: boolean,
+): Promise<string | undefined> {
+  const { db, policy, config } = opts;
+  if (name !== "Grep" || !db) return undefined;
+  const guarded = guardedPaths(db, policy, name);
+  if (guarded.length === 0) return undefined;
+  const dir = realResolve(namedPath(config, name, stringField(input, "path") ?? ".", cwd));
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+  for await (const file of new Bun.Glob("**").scan({ cwd: dir, dot: true, absolute: true })) {
+    if (!guarded.some((pattern) => globMatch(pattern, file))) continue;
+    const why = targetRefusal(db, policy, { tool: name, args: { resolvedPath: file } }, approved);
+    if (why !== undefined) return `a file in this folder is kept from this search (${why}); search a file or a folder without it`;
+  }
+  return undefined;
+}
+
 /** WebFetch runs inside the SDK, so the address rules of web_fetch are applied before it starts. */
 async function refusedUrl(config: Config, name: string, input: Record<string, unknown>): Promise<string | undefined> {
   if (name !== "WebFetch") return undefined;
@@ -202,9 +239,10 @@ function precheck(
 ): Precheck {
   let resolvedPath: string | undefined;
   try {
-    const target = stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
+    const named = stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
+    const target = named === undefined ? undefined : namedPath(opts.config, name, named, cwd);
     if (WRITE_TOOLS.has(name)) {
-      if (!target) return { decision: "deny", reason: "missing file path" };
+      if (!target || !named) return { decision: "deny", reason: "missing file path" };
       resolvedPath = resolveForWrite(opts.config, target);
     } else if (SEARCH_TOOLS.has(name)) {
       resolvedPath = resolveForSearch(opts.config, target ?? cwd ?? ".");
@@ -267,15 +305,15 @@ export function createPolicyHook(opts: {
   taints?: Map<string, boolean>;
   calls?: SdkToolLog;
 }): HookCallback {
-  return async (input) => {
-    if (input.hook_event_name !== "PreToolUse") return {};
+  const check = async (input: PreToolUseHookInput): Promise<HookJSONOutput> => {
     const args = recordOrEmpty(input.tool_input);
     const name = sdkToolName(input.tool_name, input.mcp_server);
     opts.calls?.open(input.tool_use_id, { tool: name, args, agent: input.agent_type, tainted: opts.taint.value });
     // Bash keeps its folder between calls, so checks use the session's current one.
     const barred = input.agent_id === undefined ? notForAgent(opts.agentTools, name) : undefined;
     const checked = barred ?? precheck(opts, name, args, input.cwd);
-    const refused = checked.decision === "deny" ? undefined : await refusedUrl(opts.config, name, args);
+    const refused = checked.decision === "deny" ? undefined
+      : await refusedUrl(opts.config, name, args) ?? await refusedSearch(opts, name, args, input.cwd, checked.decision === "ask");
     const verdict: Precheck = refused === undefined ? checked : { decision: "deny", reason: refused };
     opts.folders?.set(input.tool_use_id, commandFolder(opts.config.workspaceDir, input.cwd));
     opts.taints?.set(input.tool_use_id, opts.taint.value);
@@ -296,6 +334,17 @@ export function createPolicyHook(opts: {
         permissionDecisionReason: verdict.decision === "deny" ? `denied by policy: ${verdict.reason}` : verdict.reason,
       },
     };
+  };
+  return async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    try {
+      return await check(input);
+    } catch (error) {
+      // The SDK goes on with the call when a hook throws, so a check that fails must refuse it.
+      const reason = `the call could not be checked: ${errorMessage(error)}`;
+      opts.calls?.end(input.tool_use_id, "denied", reason);
+      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
+    }
   };
 }
 
@@ -405,8 +454,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const taint = { value: isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events) };
   opts.runSpan?.trackTaint(taint);
 
-  const sessionRow = db.query<{ sdk_session_id: string | null; sdk_cost_total: number }, [string, string]>(
-    "SELECT sdk_session_id, sdk_cost_total FROM sessions WHERE session_key = ? AND inbox_id = ?",
+  const sessionRow = db.query<{ sdk_session_id: string | null; sdk_cost_total: number; sdk_tokens_total: string }, [string, string]>(
+    "SELECT sdk_session_id, sdk_cost_total, sdk_tokens_total FROM sessions WHERE session_key = ? AND inbox_id = ?",
   ).get(sessionKey, inboxId);
 
   const resumeRuntimeApproval = async (id: string, toolName: string, status: string): Promise<string> => {
@@ -545,88 +594,86 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     if (name === "record_silence" && result.ok) silenceReason = result.content.replace(/^silence:/, "");
     return { content: [{ type: "text" as const, text: result.content }], isError: !result.ok };
   };
+  const runtimeTools = [
+    tool("notify_user", "Send the operator a message through the outbox.", { text: z.string() }, (a) => runTool("notify_user", a)),
+    tool("record_silence", "Choose not to message the operator; record why.", { reason: z.string() }, (a) => runTool("record_silence", a)),
+    tool("set_followup", "Wake this session again later.", { inSeconds: z.number(), note: z.string() }, (a) => runTool("set_followup", a)),
+    tool("read_memory", "Read a memory file.", { path: z.string() }, (a) => runTool("read_memory", a)),
+    tool("read_skill", "Load the full instructions of an installed skill.", { name: z.string() }, (a) => runTool("read_skill", a)),
+    ...(taskPayload ? [] : [
+      tool("request_approval", "Send an external message (email) after operator approval. The stored arguments are sent as written; stop after calling this.", {
+        args: z.object({
+          to: z.union([z.string(), z.array(z.string())]),
+          subject: z.string(),
+          body: z.string(),
+          cc: z.union([z.string(), z.array(z.string())]).optional(),
+          inReplyTo: z.string().optional(),
+        }),
+        reason: z.string(),
+      }, (a) => runTool("request_approval", { action: "send_external", args: a.args, reason: a.reason })),
+    ]),
+    tool("write_memory", "Write an agent memory note.", { path: z.string(), content: z.string() }, (a) => runTool("write_memory", a)),
+    tool("search_sessions", "Full-text search over past sessions.", { query: z.string() }, (a) => runTool("search_sessions", a)),
+    tool("wallet_balance", "Read the spend wallet. You cannot add credits.", {}, (a) => runTool("wallet_balance", a)),
+    tool("mark_progress_complete", "Mark a progress file complete after the verifier passes.", { path: z.string() }, (a) => runTool("mark_progress_complete", a)),
+    tool("spawn_task", "Start a durable background task in its own session.", {
+      goal: z.string(), agent: z.string().optional(), context: z.string().optional(),
+    }, (a) => runTool("spawn_task", a)),
+    tool("list_tasks", "List the background tasks this session started, with their state. Open tasks come first.", {}, (a) => runTool("list_tasks", a)),
+    tool("cancel_task", "Stop a background task this session started, and any it started itself. No report comes back.", { task_id: z.string() }, (a) => runTool("cancel_task", a)),
+    tool("propose_skill", "Propose a SKILL.md for operator review.", { name: z.string(), content: z.string() }, (a) => runTool("propose_skill", a)),
+    tool("set_goal", "Create or update a long-horizon goal. The heartbeat advances active goals; recurring work is a routine, not a goal. Creating needs outcome and done_when. Mark completed only when done_when is verifiably met.", {
+      slug: z.string(), outcome: z.string().optional(), done_when: z.string().optional(), state: z.string().optional(),
+      next_step: z.string().optional(), status: z.enum(GOAL_STATUSES).optional(),
+    }, (a) => runTool("set_goal", a)),
+    tool("save_routine", "Propose a routine: an instruction that runs again and again, on a schedule (seconds, cron:EXPR or @daily) or on_event. The operator always decides. An existing routine with the same name is replaced.", {
+      name: z.string(), instruction: z.string(), schedule: z.string().optional(),
+      on_event: z.object({
+        source: z.string().describe("email, plugin, or the source a webhook sends"),
+        where: z.array(z.object({ field: z.string(), op: z.enum(["equals", "contains"]).optional(), value: z.string() })).optional(),
+        maxPerHour: z.number().optional(),
+      }).optional(),
+      agent: z.string().optional(), skill: z.string().optional(),
+    }, (a) => runTool("save_routine", a)),
+    tool("list_routines", "List the operator's routines and when each runs.", {}, (a) => runTool("list_routines", a)),
+    tool("list_goals", "List goals; active ones in full.", { status: z.enum(GOAL_STATUSES).optional() }, (a) => runTool("list_goals", a)),
+    tool("offer_help", "The only way to send an unsolicited suggestion. The runtime enforces an outreach budget; when it refuses, stay quiet.", {
+      topic: z.string(), message: z.string(),
+    }, (a) => runTool("offer_help", a)),
+    tool("resolve_offer", "Record the operator's answer to an offer.", {
+      topic: z.string(), outcome: z.enum(["accepted", "declined"]),
+    }, (a) => runTool("resolve_offer", a)),
+    tool("buffer_note", "Append one durable fact to the dreaming buffer for the dream routine to merge into notes.", {
+      text: z.string(), kind: z.enum(BUFFER_KINDS), source: z.enum(BUFFER_SOURCES),
+    }, (a) => runTool("buffer_note", a)),
+    tool("drop_buffer_notes", "Remove dreaming-buffer notes by id after merging them into a topic note.", {
+      ids: z.array(z.string()),
+    }, (a) => runTool("drop_buffer_notes", a)),
+    ...(services.browser ? [
+      tool("browser_navigate", "Open a URL in this session's Chromium tab (persistent profile). Returns the page as an outline with element refs. Untrusted. Prefer opening a link's /url over clicking it.", { url: z.string() }, (a) => runTool("browser_navigate", a)),
+      tool("browser_snapshot", "Re-read the whole page, frames included: an outline with element refs (e12, f1e3). offset reads on in a long page.", { offset: z.number().optional() }, (a) => runTool("browser_snapshot", a)),
+      tool("browser_click", "Click an element by ref; a new tab becomes active. accept_dialog answers a confirmation with OK.", { ref: z.string(), accept_dialog: z.boolean().optional() }, (a) => runTool("browser_click", a)),
+      tool("browser_type", "Fill a field by ref; submit presses Enter.", { ref: z.string(), text: z.string(), submit: z.boolean().optional() }, (a) => runTool("browser_type", a)),
+      tool("browser_select", "Choose dropdown options by label.", { ref: z.string(), values: z.array(z.string()) }, (a) => runTool("browser_select", a)),
+      tool("browser_press", "Press a key such as Enter or Control+F.", { key: z.string() }, (a) => runTool("browser_press", a)),
+      tool("browser_hover", "Move the pointer over an element.", { ref: z.string() }, (a) => runTool("browser_hover", a)),
+      tool("browser_scroll", "Scroll the page, or an element into view.", { direction: z.enum(["down", "up"]).optional(), ref: z.string().optional() }, (a) => runTool("browser_scroll", a)),
+      tool("browser_wait", "Wait for text to appear, or for up to 30 seconds.", { text: z.string().optional(), seconds: z.number().optional() }, (a) => runTool("browser_wait", a)),
+      tool("browser_tabs", "List, switch or close this session's tabs.", { action: z.enum(["list", "switch", "close"]).optional(), index: z.number().optional() }, (a) => runTool("browser_tabs", a)),
+      tool("browser_back", "Go back one page.", {}, (a) => runTool("browser_back", a)),
+      tool("browser_screenshot", "Save a PNG of the tab to the workspace.", { full_page: z.boolean().optional() }, (a) => runTool("browser_screenshot", a)),
+      tool("browser_handover", "Ask the operator to do a step in this tab that you cannot: a CAPTCHA, a sign-in prompt on their phone, a code only they have. They do it from the control UI; you are resumed with the page as they left it.", { reason: z.string() }, (a) => runTool("browser_handover", a)),
+      tool("browser_close", "Close this session's tabs.", {}, (a) => runTool("browser_close", a)),
+    ] : []),
+    ...(services.readAttachment ? [
+      tool("read_email_attachment", "Save an attachment of a received email to the workspace and return its text. Untrusted.", {
+        message_id: z.string(), attachment_id: z.string(), offset: z.number().optional(),
+      }, (a) => runTool("read_email_attachment", a)),
+    ] : []),
+  ];
+  const subagentTools = runtimeTools.map((item) => item.name).filter((name) => !PARENT_ONLY.has(name));
   // One per query: a server stays bound to the query it was first given to.
-  const runtimeServer = () => createSdkMcpServer({
-    name: "runtime",
-    version: "0.2.0",
-    tools: [
-      tool("notify_user", "Send the operator a message through the outbox.", { text: z.string() }, (a) => runTool("notify_user", a)),
-      tool("record_silence", "Choose not to message the operator; record why.", { reason: z.string() }, (a) => runTool("record_silence", a)),
-      tool("set_followup", "Wake this session again later.", { inSeconds: z.number(), note: z.string() }, (a) => runTool("set_followup", a)),
-      tool("read_memory", "Read a memory file.", { path: z.string() }, (a) => runTool("read_memory", a)),
-      tool("read_skill", "Load the full instructions of an installed skill.", { name: z.string() }, (a) => runTool("read_skill", a)),
-      ...(taskPayload ? [] : [
-        tool("request_approval", "Send an external message (email) after operator approval. The stored arguments are sent as written; stop after calling this.", {
-          args: z.object({
-            to: z.union([z.string(), z.array(z.string())]),
-            subject: z.string(),
-            body: z.string(),
-            cc: z.union([z.string(), z.array(z.string())]).optional(),
-            inReplyTo: z.string().optional(),
-          }),
-          reason: z.string(),
-        }, (a) => runTool("request_approval", { action: "send_external", args: a.args, reason: a.reason })),
-      ]),
-      tool("write_memory", "Write an agent memory note.", { path: z.string(), content: z.string() }, (a) => runTool("write_memory", a)),
-      tool("search_sessions", "Full-text search over past sessions.", { query: z.string() }, (a) => runTool("search_sessions", a)),
-      tool("wallet_balance", "Read the spend wallet. You cannot add credits.", {}, (a) => runTool("wallet_balance", a)),
-      tool("mark_progress_complete", "Mark a progress file complete after the verifier passes.", { path: z.string() }, (a) => runTool("mark_progress_complete", a)),
-      tool("spawn_task", "Start a durable background task in its own session.", {
-        goal: z.string(), agent: z.string().optional(), context: z.string().optional(),
-      }, (a) => runTool("spawn_task", a)),
-      tool("list_tasks", "List the background tasks this session started, with their state. Open tasks come first.", {}, (a) => runTool("list_tasks", a)),
-      tool("cancel_task", "Stop a background task this session started, and any it started itself. No report comes back.", { task_id: z.string() }, (a) => runTool("cancel_task", a)),
-      tool("propose_skill", "Propose a SKILL.md for operator review.", { name: z.string(), content: z.string() }, (a) => runTool("propose_skill", a)),
-      tool("set_goal", "Create or update a long-horizon goal. The heartbeat advances active goals; recurring work is a routine, not a goal. Creating needs outcome and done_when. Mark completed only when done_when is verifiably met.", {
-        slug: z.string(), outcome: z.string().optional(), done_when: z.string().optional(), state: z.string().optional(),
-        next_step: z.string().optional(), status: z.enum(GOAL_STATUSES).optional(),
-      }, (a) => runTool("set_goal", a)),
-      tool("save_routine", "Propose a routine: an instruction that runs again and again, on a schedule (seconds, cron:EXPR or @daily) or on_event. The operator always decides. An existing routine with the same name is replaced.", {
-        name: z.string(), instruction: z.string(), schedule: z.string().optional(),
-        on_event: z.object({
-          source: z.string().describe("email, plugin, or the source a webhook sends"),
-          where: z.array(z.object({ field: z.string(), op: z.enum(["equals", "contains"]).optional(), value: z.string() })).optional(),
-          maxPerHour: z.number().optional(),
-        }).optional(),
-        agent: z.string().optional(), skill: z.string().optional(),
-      }, (a) => runTool("save_routine", a)),
-      tool("list_routines", "List the operator's routines and when each runs.", {}, (a) => runTool("list_routines", a)),
-      tool("list_goals", "List goals; active ones in full.", { status: z.enum(GOAL_STATUSES).optional() }, (a) => runTool("list_goals", a)),
-      tool("offer_help", "The only way to send an unsolicited suggestion. The runtime enforces an outreach budget; when it refuses, stay quiet.", {
-        topic: z.string(), message: z.string(),
-      }, (a) => runTool("offer_help", a)),
-      tool("resolve_offer", "Record the operator's answer to an offer.", {
-        topic: z.string(), outcome: z.enum(["accepted", "declined"]),
-      }, (a) => runTool("resolve_offer", a)),
-      tool("buffer_note", "Append one durable fact to the dreaming buffer for the dream routine to merge into notes.", {
-        text: z.string(), kind: z.enum(BUFFER_KINDS), source: z.enum(BUFFER_SOURCES),
-      }, (a) => runTool("buffer_note", a)),
-      tool("drop_buffer_notes", "Remove dreaming-buffer notes by id after merging them into a topic note.", {
-        ids: z.array(z.string()),
-      }, (a) => runTool("drop_buffer_notes", a)),
-      ...(services.browser ? [
-        tool("browser_navigate", "Open a URL in this session's Chromium tab (persistent profile). Returns the page as an outline with element refs. Untrusted. Prefer opening a link's /url over clicking it.", { url: z.string() }, (a) => runTool("browser_navigate", a)),
-        tool("browser_snapshot", "Re-read the whole page, frames included: an outline with element refs (e12, f1e3). offset reads on in a long page.", { offset: z.number().optional() }, (a) => runTool("browser_snapshot", a)),
-        tool("browser_click", "Click an element by ref; a new tab becomes active. accept_dialog answers a confirmation with OK.", { ref: z.string(), accept_dialog: z.boolean().optional() }, (a) => runTool("browser_click", a)),
-        tool("browser_type", "Fill a field by ref; submit presses Enter.", { ref: z.string(), text: z.string(), submit: z.boolean().optional() }, (a) => runTool("browser_type", a)),
-        tool("browser_select", "Choose dropdown options by label.", { ref: z.string(), values: z.array(z.string()) }, (a) => runTool("browser_select", a)),
-        tool("browser_press", "Press a key such as Enter or Control+F.", { key: z.string() }, (a) => runTool("browser_press", a)),
-        tool("browser_hover", "Move the pointer over an element.", { ref: z.string() }, (a) => runTool("browser_hover", a)),
-        tool("browser_scroll", "Scroll the page, or an element into view.", { direction: z.enum(["down", "up"]).optional(), ref: z.string().optional() }, (a) => runTool("browser_scroll", a)),
-        tool("browser_wait", "Wait for text to appear, or for up to 30 seconds.", { text: z.string().optional(), seconds: z.number().optional() }, (a) => runTool("browser_wait", a)),
-        tool("browser_tabs", "List, switch or close this session's tabs.", { action: z.enum(["list", "switch", "close"]).optional(), index: z.number().optional() }, (a) => runTool("browser_tabs", a)),
-        tool("browser_back", "Go back one page.", {}, (a) => runTool("browser_back", a)),
-        tool("browser_screenshot", "Save a PNG of the tab to the workspace.", { full_page: z.boolean().optional() }, (a) => runTool("browser_screenshot", a)),
-        tool("browser_handover", "Ask the operator to do a step in this tab that you cannot: a CAPTCHA, a sign-in prompt on their phone, a code only they have. They do it from the control UI; you are resumed with the page as they left it.", { reason: z.string() }, (a) => runTool("browser_handover", a)),
-        tool("browser_close", "Close this session's tabs.", {}, (a) => runTool("browser_close", a)),
-      ] : []),
-      ...(services.readAttachment ? [
-        tool("read_email_attachment", "Save an attachment of a received email to the workspace and return its text. Untrusted.", {
-          message_id: z.string(), attachment_id: z.string(), offset: z.number().optional(),
-        }, (a) => runTool("read_email_attachment", a)),
-      ] : []),
-    ],
-  });
+  const runtimeServer = () => createSdkMcpServer({ name: "runtime", version: "0.2.0", tools: runtimeTools });
 
   const mcpServers: Record<string, McpServerConfig> = {};
   for (const [name, spec] of Object.entries(loadMcpConfig(config.mcpConfigPath).servers)) {
@@ -698,7 +745,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     agents: Object.fromEntries([...agents.values()].map((item) => [item.name, {
       description: item.description,
       prompt: item.prompt,
-      ...(item.tools ? { tools: sdkTools(item.tools) } : {}),
+      ...(item.tools ? { tools: sdkTools(item.tools, subagentTools) } : {}),
       ...(item.model ? { model: item.model } : {}),
       ...(item.maxTurns ? { maxTurns: item.maxTurns } : {}),
     }])),
@@ -723,26 +770,27 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   };
 
   let resume = freshSession ? undefined : sessionRow?.sdk_session_id ?? undefined;
-  let stored = { id: sessionRow?.sdk_session_id ?? null, cost: sessionRow?.sdk_cost_total ?? 0 };
+  let stored = { id: sessionRow?.sdk_session_id ?? null, total: storedTotal(sessionRow) };
+  /** What the SDK's running totals hold that has been charged, by earlier runs and by this one. */
+  let charged = resume === undefined ? NOTHING : stored.total;
   let sdkSessionId: string | undefined;
   /** The model replied, so the SDK has a transcript to resume. */
   let answered = false;
-  /** Usage of each reply by message id: all there is to bill when the run is cut off before its result. */
+  /** Usage of each reply since the last result, by message id: all there is to bill when the run is cut off before the next one. */
   const replies = new Map<string, ModelUsage>();
   const liveCalls = new Map<string, ToolCall>();
   let finalText = "";
-  let sdkCostTotal: number | undefined;
   let error: string | undefined;
   const traced = new SdkTrace(agent?.name ?? "main", config);
   const charge = (turn: ModelUsage) => {
     usage.inputTokens += turn.inputTokens;
     usage.outputTokens += turn.outputTokens;
     usage.costUsd += turn.costUsd;
+    charged = addUsage(charged, turn);
     opts.onUsage?.(turn);
     opts.liveRun?.turn(turn);
   };
   const consume = async () => {
-    const previousCost = resume === undefined ? 0 : stored.cost;
     const attempt: Options = { ...options, mcpServers: { runtime: runtimeServer(), ...mcpServers }, ...(resume === undefined ? {} : { resume }) };
     for await (const message of (opts.queryImpl ?? query)({ prompt, options: attempt })) {
       if (message.type === "result" && message.subtype !== "success" && !answered) {
@@ -759,33 +807,13 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         if (reply.outputTokens >= outputTokens) replies.set(message.message.id, reply);
       }
       if (message.type === "result") {
-        sdkCostTotal = message.total_cost_usd;
-        // modelUsage covers subagents and side calls too; usage is the main loop only.
-        const models = Object.values(message.modelUsage ?? {});
-        const tokens = models.length > 0 ? {
-          inputTokens: models.reduce((sum, item) => sum + item.inputTokens + item.cacheReadInputTokens + item.cacheCreationInputTokens, 0),
-          outputTokens: models.reduce((sum, item) => sum + item.outputTokens, 0),
-          cacheReadTokens: models.reduce((sum, item) => sum + item.cacheReadInputTokens, 0),
-          cacheWriteTokens: models.reduce((sum, item) => sum + item.cacheCreationInputTokens, 0),
-        } : {
-          inputTokens: (message.usage.input_tokens ?? 0) + (message.usage.cache_read_input_tokens ?? 0) +
-            (message.usage.cache_creation_input_tokens ?? 0),
-          outputTokens: message.usage.output_tokens ?? 0,
-          cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
-          cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
-        };
-        // The SDK's own total is the source of truth for cost. Only when it reports none
-        // is the run priced from the table, at the configured model.
-        const model = agent?.model ?? config.anthropicModel;
-        const turn: ModelUsage = {
-          ...tokens,
-          provider: "anthropic",
-          model,
-          costUsd: sdkCostTotal === undefined
-            ? callCost(config, "anthropic", model, tokens).usd
-            : sdkRunCost(sdkCostTotal, previousCost, resume !== undefined),
-        };
-        charge(turn);
+        const { usage: turn, restarted } = resultUsage(config, agent?.model ?? config.anthropicModel, message, charged);
+        // After a crash the SDK may report zeros. Then the replies are what is left to bill.
+        if (message.subtype === "success" || turn.inputTokens + turn.outputTokens > 0) {
+          if (restarted) charged = NOTHING;
+          charge(turn);
+          replies.clear();
+        }
         if (message.subtype === "success") {
           answered = true;
           finalText = message.result;
@@ -794,11 +822,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       }
     }
   };
-  /** A cut-off run is billed from its replies. The SDK's next total counts them too, so they join the stored one. */
+  /** A cut-off run is billed from its replies. The SDK's next total counts them too, so they count as charged. */
   const chargeCutOff = () => {
-    if (sdkCostTotal !== undefined || replies.size === 0) return;
     for (const reply of replies.values()) charge(reply);
-    sdkCostTotal = (resume === undefined ? 0 : stored.cost) + usage.costUsd;
+    replies.clear();
   };
   try {
     try {
@@ -807,7 +834,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       if (resume === undefined || answered || abort.signal.aborted || !NO_TRANSCRIPT.test(errorMessage(caught))) throw caught;
       // sdk-home was lost, for example in a restore: go on in a new SDK session rather than fail for good.
       resume = undefined;
-      stored = { id: null, cost: 0 };
+      stored = { id: null, total: NOTHING };
+      charged = NOTHING;
       sdkSessionId = undefined;
       await consume();
     }
@@ -818,9 +846,9 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       // the mark must outlive this aborted run. Setting it is monotonic, safe unfenced.
       if (taint.value) markSessionTainted(db, inboxId, sessionKey);
       chargeCutOff();
-      const total = sdkCostTotal;
-      if (resume !== undefined && total !== undefined) {
-        guard(() => db.prepare("UPDATE sessions SET sdk_cost_total = ? WHERE session_key = ? AND inbox_id = ?").run(total, sessionKey, inboxId));
+      if (resume !== undefined && charged !== stored.total) {
+        guard(() => db.prepare("UPDATE sessions SET sdk_cost_total = ?, sdk_tokens_total = ? WHERE session_key = ? AND inbox_id = ?")
+          .run(charged.costUsd, tokensJson(charged), sessionKey, inboxId));
       }
       throw caught;
     }
@@ -845,14 +873,15 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     { role: "user", content: prompt.slice(0, 20_000) },
     ...(finalText ? [{ role: "assistant" as const, content: finalText }] : []),
   ];
+  const total = answered ? charged : stored.total;
   guard(() => {
     db.prepare(
-      `INSERT INTO sessions (session_key, inbox_id, transcript_json, sdk_session_id, sdk_cost_total, updated_at)
-       VALUES (?, ?, '[]', ?, ?, ?)
+      `INSERT INTO sessions (session_key, inbox_id, transcript_json, sdk_session_id, sdk_cost_total, sdk_tokens_total, updated_at)
+       VALUES (?, ?, '[]', ?, ?, ?, ?)
        ON CONFLICT(session_key) DO UPDATE SET sdk_session_id = excluded.sdk_session_id,
-         sdk_cost_total = excluded.sdk_cost_total, updated_at = excluded.updated_at
+         sdk_cost_total = excluded.sdk_cost_total, sdk_tokens_total = excluded.sdk_tokens_total, updated_at = excluded.updated_at
        WHERE sessions.inbox_id = excluded.inbox_id`,
-    ).run(sessionKey, inboxId, answered ? sdkSessionId ?? stored.id : stored.id, answered ? sdkCostTotal ?? stored.cost : stored.cost, nowIso());
+    ).run(sessionKey, inboxId, answered ? sdkSessionId ?? stored.id : stored.id, total.costUsd, tokensJson(total), nowIso());
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
     db.prepare(
@@ -1020,9 +1049,70 @@ function replyUsage(config: Config, reply: Extract<SDKMessage, { type: "assistan
   return { ...tokens, provider: "anthropic", model: reply.model, costUsd: callCost(config, "anthropic", reply.model, tokens).usd };
 }
 
-/** A resumed session reports a running total that includes earlier runs. */
-function sdkRunCost(total: number, previous: number, resumed: boolean): number {
-  return resumed && total >= previous ? total - previous : total;
+type Usage = Required<Pick<ModelUsage, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "costUsd">>;
+
+const NOTHING: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
+
+function combineUsage(a: Usage, b: ModelUsage, combine: (a: number, b: number) => number): Usage {
+  return {
+    inputTokens: combine(a.inputTokens, b.inputTokens),
+    outputTokens: combine(a.outputTokens, b.outputTokens),
+    cacheReadTokens: combine(a.cacheReadTokens, b.cacheReadTokens ?? 0),
+    cacheWriteTokens: combine(a.cacheWriteTokens, b.cacheWriteTokens ?? 0),
+    costUsd: combine(a.costUsd, b.costUsd),
+  };
+}
+
+const addUsage = (a: Usage, b: ModelUsage) => combineUsage(a, b, (x, y) => x + y);
+
+function storedTotal(row: { sdk_cost_total: number; sdk_tokens_total: string } | null): Usage {
+  if (!row) return NOTHING;
+  const tokens = recordOrEmpty(tryParseJson(row.sdk_tokens_total));
+  const count = (key: string) => numberField(tokens, key) ?? 0;
+  return {
+    inputTokens: count("inputTokens"), outputTokens: count("outputTokens"),
+    cacheReadTokens: count("cacheReadTokens"), cacheWriteTokens: count("cacheWriteTokens"), costUsd: row.sdk_cost_total,
+  };
+}
+
+function tokensJson({ costUsd: _cost, ...tokens }: Usage): string {
+  return JSON.stringify(tokens);
+}
+
+/**
+ * What a result adds to what is already charged. The SDK's totals carry on when a session is
+ * resumed, and across the results of one query, which has another one after each background
+ * subagent. `restarted`: the totals began again, so nothing charged before is in them.
+ */
+function resultUsage(
+  config: Config, model: string, result: Extract<SDKMessage, { type: "result" }>, charged: Usage,
+): { usage: ModelUsage; restarted: boolean } {
+  // modelUsage covers subagents and side calls too; usage is the main loop's last turn only.
+  const models = Object.values(result.modelUsage ?? {});
+  const sum = (pick: (item: (typeof models)[number]) => number) => models.reduce((total, item) => total + pick(item), 0);
+  const tokens = models.length > 0 ? {
+    inputTokens: sum((item) => item.inputTokens + item.cacheReadInputTokens + item.cacheCreationInputTokens),
+    outputTokens: sum((item) => item.outputTokens),
+    cacheReadTokens: sum((item) => item.cacheReadInputTokens),
+    cacheWriteTokens: sum((item) => item.cacheCreationInputTokens),
+  } : {
+    inputTokens: (result.usage.input_tokens ?? 0) + (result.usage.cache_read_input_tokens ?? 0) + (result.usage.cache_creation_input_tokens ?? 0),
+    outputTokens: result.usage.output_tokens ?? 0,
+    cacheReadTokens: result.usage.cache_read_input_tokens ?? 0,
+    cacheWriteTokens: result.usage.cache_creation_input_tokens ?? 0,
+  };
+  const cost: number | undefined = result.total_cost_usd;
+  // Input tokens are counted alike by the SDK and here; the cost of a cut-off run is only an estimate.
+  const restarted = models.length > 0 ? tokens.inputTokens < charged.inputTokens : cost !== undefined && cost < charged.costUsd;
+  const before = restarted ? NOTHING : charged;
+  const added = combineUsage(before, { ...tokens, provider: "anthropic", model, costUsd: cost ?? 0 }, (old, now) => Math.max(0, now - old));
+  const spent = models.length > 0 ? added : { ...added, ...tokens };
+  return {
+    restarted,
+    // The SDK's own total is the source of truth for cost. Only when it reports none
+    // is the run priced from the table, at the configured model.
+    usage: { ...spent, provider: "anthropic", model, costUsd: cost === undefined ? callCost(config, "anthropic", model, spent).usd : added.costUsd },
+  };
 }
 
 function parse(raw: string): JsonObject | undefined {

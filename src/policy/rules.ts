@@ -158,6 +158,13 @@ export function targetRefusal(db: Db, policy: Policy, input: PolicyInput, approv
   return verdict.reason;
 }
 
+/** The path patterns that a "never" or "ask first" rule sets for a tool, in the policy or standing. */
+export function guardedPaths(db: Db, policy: Policy, tool: string): string[] {
+  const name = canonicalTool(tool);
+  return [...policy.rules.filter((rule) => globMatch(rule.tool, tool)), ...activeRules(db).filter((rule) => globMatch(rule.tool, name))]
+    .flatMap((rule) => (rule.decision !== "allow" && rule.path ? [rule.path] : []));
+}
+
 /** Whether an always-allow rule may answer this call. */
 function canStand(verdict: PolicyVerdict, input: RuleInput): boolean {
   const tool = canonicalTool(input.tool);

@@ -60,8 +60,8 @@ export default {
 | `poll: { everySeconds, run(signal) }` | Check on a schedule (30 seconds or more), starting when the agent starts. Throw when it fails. An error with a `retryAt` time in milliseconds since 1970 waits until then, for a rate limit: at least 30 seconds and at most a day. `signal` aborts after 5 minutes and when the agent stops. |
 | `start(signal)` | Keep a connection open until the signal aborts. It is started again if it ends. The agent does not wait for it when it stops, so clean up in the signal's `abort` event. |
 | `tools: [{ name, description, input, readOnly, run(args, signal) }]` | Tools for the agent. `input` is a JSON schema with `type: "object"`, and `run` returns text (anything else becomes JSON). When `signal` aborts, the agent stops waiting for the result. |
-| `outbound: { accepts(message), deliver(message) }` | Deliver `send_external` messages you approved, for the ones it accepts. An `accepts` that throws counts as no. A `deliver` that throws is not repeated, because the message may have gone out. When you know nothing was sent, throw an error with `notSent: true` and it is tried again, up to 5 times. |
-| `status()` | Short facts for the control UI, such as today's usage. |
+| `outbound: { accepts(message), deliver(message) }` | Deliver `send_external` messages you approved, for the ones it accepts. An `accepts` that throws or returns a promise counts as no. A `deliver` that throws is not repeated, because the message may have gone out. When you know nothing was sent, throw an error with `notSent: true` and it is tried again, up to 5 times. |
+| `status()` | Short facts for the control UI, such as today's usage. Return them directly, not as a promise. |
 
 `context` holds what the runtime offers:
 

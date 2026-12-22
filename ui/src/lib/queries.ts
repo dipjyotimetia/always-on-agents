@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api } from "../../../src/http/ui/contract.js";
 import type {
@@ -232,7 +232,14 @@ export function useAction<TArgs, TResult>(options: {
   success: string | ((result: TResult, args: TArgs) => string);
   invalidates: readonly QueryKey[];
   onSuccess?: (result: TResult, args: TArgs) => void;
+  /** Where to go next. Skipped when the operator has left meanwhile, so a slow answer does not take them away from where they are. */
+  next?: (result: TResult, args: TArgs) => void;
 }) {
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
   const client = useQueryClient();
   const toast = useToast();
   return useMutation({
@@ -241,6 +248,7 @@ export function useAction<TArgs, TResult>(options: {
       toast(typeof options.success === "string" ? options.success : options.success(result, args));
       invalidate(client, [keys.dashboard, ...options.invalidates]);
       options.onSuccess?.(result, args);
+      if (shown.current) options.next?.(result, args);
     },
     onError: (error) => toast(errorText(error), true),
   });

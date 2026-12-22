@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import { WEBHOOK_ENCODINGS, WEBHOOK_TYPES, type WebhookRow, type WebhookSavedResponse, type WebhooksResponse } from "../../../src/http/ui/types.js";
@@ -14,7 +15,7 @@ import { keys, useAction, useSchedules, useWebhooks } from "../lib/queries.js";
 import { formatRoute, newRoutineHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 import {
-  EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, type WebhookDraft,
+  EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, withWebhook, type WebhookDraft,
 } from "../lib/webhook-form.js";
 
 const NEW = "new webhook";
@@ -58,7 +59,8 @@ function WebhookList({ webhooks, selected, onNew }: { webhooks: readonly Webhook
   );
 }
 
-function WebhookForm({ hook, onSaved }: { hook: WebhookRow | undefined; onSaved(result: WebhookSavedResponse): void }) {
+function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; onSaved(result: WebhookSavedResponse): void; onOpen?(name: string): void }) {
+  const client = useQueryClient();
   const [draft, setDraft] = useState<WebhookDraft>(() => webhookDraft(hook));
   const change = (patch: Partial<WebhookDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const save = useAction({
@@ -66,9 +68,11 @@ function WebhookForm({ hook, onSaved }: { hook: WebhookRow | undefined; onSaved(
     success: (result) => `Saved ${result.webhook.name}`,
     invalidates: [keys.webhooks, keys.schedules, keys.secrets],
     onSuccess: (result) => {
+      client.setQueryData<WebhooksResponse>(keys.webhooks, (data) => data && { ...data, webhooks: withWebhook(data.webhooks, result.webhook) });
       setDraft(webhookDraft(result.webhook));
       onSaved(result);
     },
+    next: (result) => onOpen?.(result.webhook.name),
   });
   return (
     <form
@@ -149,7 +153,7 @@ function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
     run: () => call(api.removeWebhook, { params: { name: hook.name } }),
     success: `Removed ${hook.name}`,
     invalidates: [keys.webhooks, keys.secrets],
-    onSuccess: onBack,
+    next: onBack,
   });
   const { tone, text } = state(hook);
   const setup = SETUP_HINTS[hook.type];
@@ -252,15 +256,13 @@ export function Webhooks({ route, navigate }: ViewProps) {
   const go = (param: string | null) => navigate({ view: "webhooks", param });
   const saved = ({ webhook, secret }: WebhookSavedResponse) => {
     if (secret) setMade({ name: webhook.name, secret });
-    if (route.param !== webhook.name) go(webhook.name);
   };
   return (
     <QueryView query={webhooks} skeleton={<Skeleton lines={8} block />}>
       {(data) => {
         const adding = route.param === NEW;
         const shown = adding ? undefined : data.webhooks.find((hook) => hook.name === route.param) ?? (route.param ? undefined : data.webhooks[0]);
-        // Just saved: the list is on its way.
-        const missing = route.param !== null && !adding && made?.name !== route.param;
+        const missing = route.param !== null && !adding;
         return (
           <div className="grid">
             <div className="split" data-detail={route.param ? "true" : "false"}>
@@ -281,7 +283,7 @@ export function Webhooks({ route, navigate }: ViewProps) {
                     <div className="chat-title"><h2>{missing ? "Webhook not found" : "Add a webhook"}</h2></div>
                   </header>
                   <div className="panel-body">
-                    {missing ? <EmptyState>There is no webhook named {route.param}.</EmptyState> : <WebhookForm hook={undefined} onSaved={saved} />}
+                    {missing ? <EmptyState>There is no webhook named {route.param}.</EmptyState> : <WebhookForm hook={undefined} onSaved={saved} onOpen={go} />}
                   </div>
                 </section>
               )}

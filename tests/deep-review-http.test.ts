@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { createServer, request as httpRequest, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -9,8 +9,8 @@ import type { Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { TailscaleClient } from "../src/http/tailscale.js";
-import { mcpToolDefinitions, testMcpServer } from "../src/mcp/bridge.js";
-import { readPersistedAuth, saveMcpServer } from "../src/mcp/store.js";
+import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
+import { listPendingElicitations, readPersistedAuth, saveMcpServer } from "../src/mcp/store.js";
 import { login } from "../src/operator/sessions.js";
 import { saveWebhook } from "../src/webhooks/manage.js";
 import { verifyWebhook } from "../src/webhooks/verify.js";
@@ -260,4 +260,121 @@ describe("a webhook secret with no key in it", () => {
       });
     }
   }
+});
+
+describe("calls to a remote MCP server that misbehaves", () => {
+  const rpcRequest = z.object({ id: z.unknown(), method: z.string(), params: z.record(z.string(), z.unknown()) });
+  const inputSchema = { type: "object", properties: {} };
+  const annotations = { readOnlyHint: true };
+  let tools: { name: string; inputSchema: object; annotations: object }[];
+  let onList: (() => void) | undefined;
+  let onCall: (name: unknown, answer: (result: object) => void, res: ServerResponse) => void;
+
+  beforeEach(async () => {
+    tools = [{ name: "ask", inputSchema, annotations }];
+    onList = undefined;
+    const base = await listen(createServer((req, res) => {
+      let text = "";
+      req.on("data", (chunk: Buffer) => { text += chunk.toString("utf8"); });
+      req.on("end", () => {
+        const { id, method, params } = rpcRequest.parse(JSON.parse(text));
+        const answer = (result: object) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+        };
+        if (method === "server/discover") {
+          return answer({ resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, ttlMs: 0, cacheScope: "private" });
+        }
+        if (method === "tools/list") return onList ? onList() : answer({ resultType: "complete", ttlMs: 0, cacheScope: "private", tools });
+        const { name } = params;
+        onCall(name, answer, res);
+      });
+    }));
+    saveMcpServer(runtime.db, { name: "demo", url: `${base}/mcp`, authType: "none", approval: "never" });
+  });
+
+  const callTool = (name: string, signal: AbortSignal) => executeMcpTool({
+    db: runtime.db, call: { id: "c", name, arguments: {} }, inboxId: "default", sessionKey: "s", signal, guard: (work) => work(),
+  });
+  const question = { method: "elicitation/create", params: { message: "Who?", requestedSchema: { type: "object", properties: { name: { type: "string" } } } } };
+  async function waitForQuestion(): Promise<string> {
+    for (let i = 0; i < 100; i++) {
+      const [first] = listPendingElicitations(runtime.db);
+      if (first) return first.id;
+      await Bun.sleep(20);
+    }
+    throw new Error("no question was asked");
+  }
+
+  it("takes a question back when the run that asked it ends", async () => {
+    onCall = (_name, answer) => answer({ resultType: "input_required", inputRequests: { who: question } });
+    const run = new AbortController();
+    const call = callTool("mcp_demo__ask", run.signal).then(() => "answered", () => "stopped");
+    const id = await waitForQuestion();
+    run.abort(new Error("stopped"));
+    expect(await call).toBe("stopped");
+    expect(listPendingElicitations(runtime.db)).toEqual([]);
+    expect(() => submitElicitation(runtime.db, id, { ask: { name: "Ada" } })).toThrow("no longer pending");
+  });
+
+  it("drops a question left by a process that is gone once it cannot be answered", () => {
+    const [server] = runtime.db.query<{ id: string }, []>("SELECT id FROM mcp_servers").all();
+    runtime.db.prepare(`INSERT INTO mcp_elicitations (id, server_id, inbox_id, session_key, method, params_json, manual_json, auto_json)
+      VALUES ('old', ?, 'default', 's', 'elicitation/create', '{}', '{}', '{}')`).run(server?.id ?? "");
+    expect(() => submitElicitation(runtime.db, "old", {})).toThrow("no longer waiting");
+    expect(listPendingElicitations(runtime.db)).toEqual([]);
+  });
+
+  it("stops at once when a server hangs while listing its tools", async () => {
+    onList = () => undefined;
+    const started = Date.now();
+    await expect(mcpToolDefinitions(runtime.db, AbortSignal.timeout(200))).rejects.toThrow();
+    await expect(callTool("mcp_demo__ask", AbortSignal.timeout(200))).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  it("offers only names every provider accepts, and calls the tool behind each", async () => {
+    const long = "x".repeat(80);
+    tools = ["ask", "ask", "issues.list", "issues/list", long, `${long}y`, "no spaces"].map((name) => ({ name, inputSchema, annotations }));
+    onCall = (name, answer) => answer({ resultType: "complete", content: [{ type: "text", text: `ran ${String(name)}` }] });
+    const names = (await mcpToolDefinitions(runtime.db, AbortSignal.timeout(5_000))).map((tool) => tool.name);
+    expect(names).toHaveLength(5);
+    expect(new Set(names).size).toBe(5);
+    for (const name of names) expect(name).toMatch(/^mcp_demo__[A-Za-z0-9_-]{1,54}$/);
+    const ran = await Promise.all(names.map(async (name) => (await callTool(name, AbortSignal.timeout(5_000)))?.content));
+    expect(ran).toEqual(["ask", "issues.list", "issues/list", long, `${long}y`].map((name) => `ran ${name}`));
+  });
+
+  it("stops reading an endless answer, as JSON or as a stream", async () => {
+    let sent = 0;
+    let type = "application/json";
+    onCall = (_name, _answer, res) => {
+      const chunk = "x".repeat(1024 * 1024);
+      let closed = false;
+      res.on("close", () => { closed = true; });
+      res.writeHead(200, { "content-type": type });
+      const more = () => {
+        if (closed || sent > 200) return;
+        sent += 1;
+        if (res.write(chunk)) setImmediate(more);
+        else res.once("drain", more);
+      };
+      more();
+    };
+    await expect(callTool("mcp_demo__ask", AbortSignal.timeout(10_000))).rejects.toThrow("more than 16 MB");
+    expect(sent).toBeLessThan(100);
+    sent = 0;
+    type = "text/event-stream";
+    // The SDK only notices that the stream ended when the call times out.
+    await expect(callTool("mcp_demo__ask", AbortSignal.timeout(1_500))).rejects.toThrow();
+    expect(sent).toBeLessThan(100);
+  });
+});
+
+it("chat refuses a session name that the control UI could not open", async () => {
+  const child = Bun.spawn([process.execPath, path.resolve("src/cli.ts"), "chat", "--session", "my plans", "hello"], {
+    stdout: "ignore", stderr: "pipe",
+    env: { PATH: process.env["PATH"] ?? "", HOME: root, AOA_ENV_FILE: "none", DATA_DIR: path.join(root, "chat"), APPROVAL_SECRET: SECRET, BRAIN: "mock" },
+  });
+  expect(await new Response(child.stderr).text()).toContain("a session name starts with a letter or digit");
 });

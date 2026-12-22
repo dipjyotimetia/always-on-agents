@@ -81,9 +81,27 @@ export function transportFor(
 ): StreamableHTTPClientTransport {
   const provider = authProvider(db, server, redirectUri, onRedirect);
   return new StreamableHTTPClientTransport(new URL(server.url), {
+    fetch: cappedFetch,
     redirectPolicy: "same-origin",
     ...(provider ? { authProvider: provider } : {}),
   });
+}
+
+/** Far more than a run ever reads of one answer; without a limit a server could fill the memory. */
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+async function cappedFetch(url: string | URL, init?: RequestInit): Promise<Response> {
+  const response = await fetch(url, init);
+  if (!response.body) return response;
+  let size = 0;
+  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength;
+      if (size > MAX_RESPONSE_BYTES) controller.error(new Error("the MCP server sent more than 16 MB"));
+      else controller.enqueue(chunk);
+    },
+  }));
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 export async function finishInteractiveAuth(

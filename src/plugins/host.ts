@@ -128,6 +128,9 @@ export class PluginHost {
     if (parts.poll && !(Number.isFinite(parts.poll.everySeconds) && parts.poll.everySeconds >= MIN_POLL_SECONDS)) {
       throw new Error(`poll.everySeconds must be a number of at least ${MIN_POLL_SECONDS}: a plugin may check at most every ${MIN_POLL_SECONDS} seconds`);
     }
+    if (parts.outbound && !(typeof parts.outbound.accepts === "function" && typeof parts.outbound.deliver === "function")) {
+      throw new Error("outbound needs an accepts and a deliver function");
+    }
     return {
       plugin, builtIn, parts, instruction: entry.instruction ?? plugin.instruction,
       poll: healthy(), listener: healthy(), lastCheckAt: null, nextCheckAt: null, checking: undefined,
@@ -214,7 +217,10 @@ export class PluginHost {
       start: () => Promise.resolve(),
       accepts: (message) => {
         try {
-          return outbound.accepts(message);
+          const accepted = outbound.accepts(message);
+          // A promise would count as yes, for every message.
+          refusePromise(accepted, "accepts must not be async");
+          return accepted;
         } catch (error) {
           log.warn("plugin.accepts_failed", { plugin: plugin.name, error: this.problem(error) });
           return false;
@@ -431,7 +437,10 @@ function resultText(result: unknown): string {
 
 function facts(item: Running): PluginStatus["facts"] {
   try {
-    return item.parts.status?.() ?? [];
+    const found = item.parts.status?.() ?? [];
+    refusePromise(found, "status must not be async: keep the facts from the last check");
+    if (!Array.isArray(found)) throw new Error("status must return a list of facts");
+    return found;
   } catch (error) {
     return [{ label: "Status", value: errorMessage(error), problem: true }];
   }

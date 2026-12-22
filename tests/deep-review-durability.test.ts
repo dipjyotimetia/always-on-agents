@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Brain } from "../src/agent/types.js";
@@ -277,5 +277,60 @@ describe("a task that dies after it was resumed", () => {
       "SELECT payload FROM events WHERE source = 'task_result' AND session_key = 'parent'").get();
     expect(JSON.parse(report?.payload ?? "{}")).toMatchObject({ taskId: "t1", goal: "g", outcome: "error", tainted: true });
     expect(db.query("SELECT 1 FROM outbox").all()).toHaveLength(0);
+  });
+});
+
+describe("a stop that is lifted before every run has ended", () => {
+  it("does not claim work for a pass that is over", async () => {
+    const config = configWith({ workerIdleMs: 10 });
+    const ended = new AbortController();
+    const slowStarted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const ran: string[] = [];
+    let claims = 0;
+    queue("slow");
+    const worker = runWorker({
+      db, config, brain, signal: ended.signal,
+      services: () => {
+        // Without the fix the worker spins here and no timer fires again.
+        if (++claims > 500) ended.abort();
+        return {};
+      },
+      runner: runnerOf(async ({ sessionKey, signal }) => {
+        ran.push(sessionKey);
+        if (ran.length > 1) return;
+        slowStarted.resolve();
+        await release.promise;
+        signal?.throwIfAborted();
+      }),
+    });
+    await slowStarted.promise;
+    writeFileSync(config.stopPath, "");
+    await Bun.sleep(150);
+    rmSync(config.stopPath);
+    queue("new");
+    await Bun.sleep(50);
+    expect(ran).toEqual(["slow"]);
+    release.resolve();
+    const done = () => db.query("SELECT 1 FROM events WHERE status <> 'done'").all().length === 0;
+    for (let i = 0; i < 100 && !done() && !ended.signal.aborted; i++) await Bun.sleep(10);
+    expect(ran.toSorted()).toEqual(["new", "slow", "slow"]);
+    expect(claims).toBeLessThan(500);
+    ended.abort();
+    await worker;
+  });
+});
+
+describe("the conversation of a task whose event is dead", () => {
+  it("is kept with the event, since the operator can retry it", () => {
+    const old = "2020-01-01T00:00:00.000Z";
+    for (const [key, status] of [["task:dead", "dead"], ["task:done", "done"]] as const) {
+      const { id } = queue(key);
+      db.run("UPDATE events SET status = ?, updated_at = ? WHERE id = ?", [status, old, id]);
+      markSessionTainted(db, "default", key);
+      db.run("UPDATE sessions SET updated_at = ? WHERE session_key = ?", [old, key]);
+    }
+    pruneHistory(db, configWith({ retentionDays: 30 }));
+    expect(db.query("SELECT session_key FROM sessions").all()).toEqual([{ session_key: "task:dead" }]);
   });
 });

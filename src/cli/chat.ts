@@ -6,6 +6,7 @@ import { openDb, type Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
 import { parseTranscript } from "../agent/transcript.js";
 import { insertEvent } from "../inbox/store.js";
+import { SESSION_KEY } from "../http/ui/contract.js";
 import { liveLeases } from "../ops/backup.js";
 import { submitApproval } from "../permissions/defer.js";
 import { parseJson } from "../util/json.js";
@@ -107,6 +108,8 @@ function show(turn: ChatTurn): void {
 export async function chatCommand(message: string, options: { session: string }): Promise<void> {
   const config = loadConfig();
   if (/^(routine|ephemeral|task):/.test(options.session)) throw new Error(`${options.session} belongs to the runtime; choose another session name`);
+  // The control UI takes no other names, so it could not continue the conversation or clear its untrusted mark.
+  if (!SESSION_KEY.test(options.session)) throw new Error("a session name starts with a letter or digit and has no spaces, such as holiday-plans");
   assertRunning(config);
   const db = openDb(config.dbPath);
   const abort = new AbortController();

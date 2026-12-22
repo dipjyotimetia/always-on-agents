@@ -90,8 +90,8 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
       client.setQueryData<DashboardSnapshot>(keys.dashboard, (data) =>
         data && { ...data, mcp: { ...data.mcp, servers: withServer(data.mcp.servers, result.server) } });
       setDraft(draftFrom(result.server));
-      onSaved(result.server);
     },
+    next: (result) => onSaved(result.server),
   });
   const { authType } = draft;
   const kept = (stored: boolean | undefined) => (stored ? "Saved. Leave empty to keep it." : undefined);
@@ -225,7 +225,7 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
     run: () => call(api.deleteMcpServer, { body: { id: server.id } }),
     success: `Removed ${server.name}`,
     invalidates: [],
-    onSuccess: onDeleted,
+    next: onDeleted,
   });
   const state = serverState(server);
   const info = server.discovered;

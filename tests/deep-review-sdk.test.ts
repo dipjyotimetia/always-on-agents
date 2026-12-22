@@ -53,10 +53,10 @@ function reply(id: string, outputTokens: number, session = "sdk-1"): SDKMessage 
   return sdkMessage(message);
 }
 
-function result(cost: number, session = "sdk-1", errors?: string[]): SDKMessage {
+function result(cost: number, session = "sdk-1", errors?: string[], modelUsage: object = {}): SDKMessage {
   const message = {
     ...base, type: "result", session_id: session, uuid: randomUUID(), subtype: errors ? "error_during_execution" : "success",
-    ...(errors ? { errors } : { result: "done" }), is_error: Boolean(errors), total_cost_usd: cost, num_turns: 1, modelUsage: {}, permission_denials: [],
+    ...(errors ? { errors } : { result: "done" }), is_error: Boolean(errors), total_cost_usd: cost, num_turns: 1, modelUsage, permission_denials: [],
     duration_ms: 0, duration_api_ms: 0, stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 },
   };
   return sdkMessage(message);
@@ -342,5 +342,114 @@ describe("bubblewrap without socat", () => {
     } finally {
       process.env["PATH"] = before;
     }
+  });
+});
+
+describe("the SDK's running totals", () => {
+  const tokens = (input: number, output: number, cached = 0) => ({
+    "claude-sonnet-5-5": { inputTokens: input, outputTokens: output, cacheReadInputTokens: cached, cacheCreationInputTokens: 0 },
+  });
+  const total = (cost: number, input: number, output: number, cached = 0) => result(cost, "sdk-1", undefined, tokens(input, output, cached));
+
+  it("are charged once over the runs of a session", async () => {
+    await run(async function* () { yield reply("a", 1); yield total(1, 100, 10, 50); });
+    const second = await run(async function* () { yield reply("b", 1); yield total(1.5, 130, 14, 90); });
+    expect(second.usage).toEqual({ inputTokens: 70, outputTokens: 4, costUsd: 0.5 });
+    // Cut off after one reply of 100 tokens, which the SDK's next total counts too.
+    await run(async function* () { yield reply("c", 20); throw new SdkError("cut"); });
+    const last = await run(async function* () { yield reply("d", 1); yield total(3, 240, 40, 90); });
+    expect(last.usage).toMatchObject({ inputTokens: 10, outputTokens: 6 });
+    const logged = runtime.db.query<{ tokens_in: number }, []>("SELECT tokens_in FROM run_log ORDER BY id").all();
+    expect(logged.map((row) => row.tokens_in)).toEqual([150, 70, 100, 10]);
+  });
+
+  it("are charged once over the results of one query, which has one more per background subagent", async () => {
+    const seen: number[] = [];
+    const { usage } = await run(async function* () {
+      yield reply("a", 1);
+      yield total(1, 100, 10);
+      yield reply("b", 1);
+      yield total(1.25, 120, 12);
+    }, { onUsage: (turn) => { seen.push(turn.inputTokens); } });
+    expect(usage).toEqual({ inputTokens: 120, outputTokens: 12, costUsd: 1.25 });
+    expect(seen).toEqual([100, 20]);
+  });
+
+  it("are charged in full when they began again", async () => {
+    await run(async function* () { yield reply("a", 1); yield total(5, 1000, 100); });
+    const second = await run(async function* () { yield reply("b", 1); yield total(1, 100, 10); });
+    expect(second.usage).toEqual({ inputTokens: 100, outputTokens: 10, costUsd: 1 });
+    expect(session()?.sdk_cost_total).toBe(1);
+  });
+
+  it("are not lost when a crash reports zeros", async () => {
+    await run(async function* () { yield reply("a", 1); yield total(5, 1000, 100); });
+    const crashed = await run(async function* () { yield reply("b", 7); yield result(0, "sdk-1", ["crashed"]); });
+    expect(crashed.usage).toMatchObject({ inputTokens: 100, outputTokens: 7 });
+    expect(session()?.sdk_cost_total).toBeGreaterThan(5);
+  });
+});
+
+describe("a policy check that fails", () => {
+  it("refuses the call, which the SDK would otherwise run", async () => {
+    await run(async function* (use) {
+      runtime.db.run("ALTER TABLE standing_rules RENAME TO gone");
+      const answer = await use("Read", { file_path: path.join(workspace, "a.txt") });
+      runtime.db.run("ALTER TABLE gone RENAME TO standing_rules");
+      expect(answer.allowed).toBe(false);
+      expect(answer.message).toStartWith("the call could not be checked");
+      yield result(0);
+    });
+  });
+});
+
+describe("the folder a search names", () => {
+  it("is read as the SDK reads it: ~ is its own home in DATA_DIR, and spaces are cut", async () => {
+    await run(async function* (use) {
+      for (const tool of ["Grep", "Glob"]) {
+        for (const folder of ["~", "~/..", " ~/..", ` ${runtime.config.dataDir}`]) {
+          expect([tool, folder, (await use(tool, { pattern: "x", path: folder })).allowed]).toEqual([tool, folder, false]);
+        }
+      }
+      expect((await use("Grep", { pattern: "x", path: "build" })).allowed).toBe(true);
+      yield result(0);
+    });
+  });
+
+  it("starts at the shell's folder, so a path rule holds there too", async () => {
+    mkdirSync(path.join(workspace, "private"));
+    writeFileSync(runtime.config.policyPath, JSON.stringify({ rules: [{ tool: "Grep", path: "**/private", decision: "deny" }] }));
+    await run(async function* (use) {
+      expect((await use("Grep", { pattern: "x", path: "." }, path.join(workspace, "private"))).allowed).toBe(false);
+      expect((await use("Grep", { pattern: "x", path: "../build" }, path.join(workspace, "private"))).allowed).toBe(true);
+      yield result(0);
+    });
+  });
+
+  it("may not hold a file that a path rule keeps from Grep", async () => {
+    mkdirSync(path.join(workspace, "private"));
+    writeFileSync(path.join(workspace, "private", ".key"), "x");
+    writeFileSync(path.join(workspace, "build", "a.txt"), "x");
+    writeFileSync(runtime.config.policyPath, JSON.stringify({ rules: [{ tool: "Grep", path: "**/private/**", decision: "deny" }] }));
+    await run(async function* (use) {
+      expect(await use("Grep", { pattern: "x" })).toMatchObject({ allowed: false, message: expect.stringContaining("a file in this folder is kept") });
+      expect((await use("Grep", { pattern: "x", path: path.join(workspace, "private") })).allowed).toBe(false);
+      expect((await use("Grep", { pattern: "x", path: path.join(workspace, "build") })).allowed).toBe(true);
+      yield result(0);
+    });
+  });
+});
+
+describe("a subagent's tools list", () => {
+  it("names the runtime's tools as the SDK knows them, without the parent's own", async () => {
+    mkdirSync(runtime.config.agentsDir, { recursive: true });
+    writeFileSync(path.join(runtime.config.agentsDir, "helper.md"), "---\nname: helper\ndescription: d\ntools: read_file, search_s*, notify_user\n---\nhelp");
+    await run(async function* (_use, { options }) {
+      const { tools } = options.agents!["helper"]!;
+      expect(tools).toContain("Read");
+      expect(tools).toContain("mcp__runtime__search_sessions");
+      expect(tools).not.toContain("mcp__runtime__notify_user");
+      yield result(0);
+    });
   });
 });

@@ -328,7 +328,7 @@ Every tool call is checked against the operator policy before it runs. Without a
 - **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`.
 - **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `web_search`, `spawn_task`, `proxied_request`, `set_goal`, browser navigate, click, type, select, press and hover, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools). [`WEB_READ_UNTRUSTED`](#host-access-and-sandbox) then decides which web reads on it go ahead without asking; `rules` that say `ask` or `deny` still win. If your file sets this list, add `set_goal` to it: the heartbeat reads goals as a trusted routine, so a goal written from an untrusted session should need your approval.
 
-Path and host rules also hold for what a call comes upon: `search_files` leaves out matches in files that a `search_files` rule denies or asks about, and `web_fetch` stops at a redirect to a host that a `web_fetch` rule denies or asks about. In a call you approved, only `deny` still does.
+Path and host rules also hold for what a call comes upon: `search_files` leaves out matches in files that a `search_files` rule denies or asks about, and `web_fetch` stops at a redirect to a host that a `web_fetch` rule denies or asks about. In a call you approved, only `deny` still does. Under the Claude Agent SDK engine, `Grep` is refused in a folder that holds such a file, for rules on `Grep` or permission rules on `search_files`.
 
 In globs, `*` matches anything except `/`, `**` matches anything, and `?` matches one character.
 

@@ -123,6 +123,7 @@ CREATE TABLE sessions (
   compact_summary TEXT,
   sdk_session_id TEXT,
   sdk_cost_total REAL NOT NULL DEFAULT 0,
+  sdk_tokens_total TEXT NOT NULL DEFAULT '{}',
   tainted INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'open'
     CHECK (status IN ('open','closed')),

@@ -33,7 +33,10 @@ export class ApiError extends Error {
 }
 
 async function request(path: string, init: RequestInit): Promise<Response> {
-  const res = await fetch(path, { cache: "no-store", ...init });
+  const res = await fetch(path, { cache: "no-store", ...init }).catch((error: unknown) => {
+    if (init.signal?.aborted) throw error;
+    throw new Error("Cannot reach the server.");
+  });
   if (res.ok) return res;
   let message = `HTTP ${res.status}`;
   let code: string | undefined;

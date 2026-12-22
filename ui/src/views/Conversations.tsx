@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
@@ -10,7 +10,7 @@ import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary, summaryText } from "../lib/describe-call.js";
 import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
-import { moveNewDraft, readDraft, takeDraft, writeDraft } from "../lib/drafts.js";
+import { moveNewDraft, readDraft, readQueued, subscribeDrafts, takeDraft, updateQueued, writeDraft } from "../lib/drafts.js";
 import { useWorking } from "../lib/live.js";
 import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
 import { NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
@@ -179,15 +179,11 @@ function Transcript({ detail, queued, failed, working }: {
 /** Touch keyboards have no Ctrl key, so the hint would only crowd the box. */
 const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+Enter to send)";
 
-function Composer({ sessionKey, focus, onSent }: {
-  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void;
+function Composer({ sessionKey, focus, onSent, onShow }: {
+  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void; onShow(sessionKey: string): void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(() => readDraft(sessionKey));
-  const write = (value: string) => {
-    setText(value);
-    writeDraft(sessionKey, value);
-  };
+  const text = useSyncExternalStore(subscribeDrafts, () => readDraft(sessionKey));
   useEffect(() => {
     if (focus) box.current?.focus();
   }, [focus]);
@@ -195,18 +191,18 @@ function Composer({ sessionKey, focus, onSent }: {
     run: (message: string) => call(api.sendMessage, { body: { text: message, ...(sessionKey ? { sessionKey } : {}) } }),
     success: "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
-    onSuccess: (result, message) => {
+    onSuccess: onSent,
+    next: (result) => {
       if (!sessionKey) moveNewDraft(result.sessionKey);
-      onSent(result, message);
+      onShow(result.sessionKey);
     },
   });
   const submit = () => {
     const message = text.trim();
     if (!message || send.isPending) return;
     const putBack = takeDraft(sessionKey, message);
-    setText("");
     // useAction shows the error.
-    send.mutateAsync(message).catch(() => setText(putBack()));
+    send.mutateAsync(message).catch(putBack);
   };
   return (
     <form
@@ -223,7 +219,7 @@ function Composer({ sessionKey, focus, onSent }: {
         rows={2}
         value={text}
         placeholder={sessionKey ? `Message ${sessionKey}${SEND_HINT}` : `Ask the agent to do something…${SEND_HINT}`}
-        onChange={(event) => write(event.target.value)}
+        onChange={(event) => writeDraft(sessionKey, event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
@@ -238,10 +234,11 @@ function Composer({ sessionKey, focus, onSent }: {
   );
 }
 
-function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: {
-  sessionKey: string | null; composing: boolean; onBack(): void; queued: readonly Queued[]; setQueued(update: (current: readonly Queued[]) => readonly Queued[]): void; navigate: ViewProps["navigate"];
+function Detail({ sessionKey, composing, onBack, navigate }: {
+  sessionKey: string | null; composing: boolean; onBack(): void; navigate: ViewProps["navigate"];
 }) {
   const detail = useSessionDetail(sessionKey);
+  const queued = useSyncExternalStore(subscribeDrafts, readQueued);
   const confirm = useConfirm();
   const [tab, setTab] = useState<DetailTab>("transcript");
   const untaint = useAction({
@@ -259,8 +256,8 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
   // it cannot reappear after compaction removes the original from the transcript.
   const arrived = waiting.length < queued.length;
   useEffect(() => {
-    if (arrived && data) setQueued((current) => stillQueued(current, data));
-  }, [arrived, data, setQueued]);
+    if (arrived && data) updateQueued((current) => stillQueued(current, data));
+  }, [arrived, data]);
 
   return (
     <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>
@@ -380,9 +377,11 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
         sessionKey={sessionKey}
         focus={composing && sessionKey === null}
         onSent={(result, text) => {
-          setQueued((current) => addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []));
+          updateQueued((current) => addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []));
+        }}
+        onShow={(key) => {
           setTab("transcript");
-          if (!sessionKey) navigate({ view: "sessions", param: result.sessionKey });
+          if (!sessionKey) navigate({ view: "sessions", param: key });
         }}
       />
     </section>
@@ -391,7 +390,6 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
 
 export function Conversations({ route, navigate }: ViewProps) {
   const sessions = useSessions();
-  const [queued, setQueued] = useState<readonly Queued[]>(NONE_QUEUED);
   const composing = route.param === NEW_SESSION;
   const key = composing ? null : route.param;
   const showDetail = route.param !== null;
@@ -412,8 +410,6 @@ export function Conversations({ route, navigate }: ViewProps) {
         key={key ?? ""}
         sessionKey={key}
         composing={composing}
-        queued={queued}
-        setQueued={setQueued}
         navigate={navigate}
         onBack={() => navigate({ view: "sessions", param: null })}
       />

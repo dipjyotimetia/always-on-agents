@@ -420,6 +420,13 @@ export function restoreElicitation(db: Db, id: string, error: string): void {
   ).run(error.slice(0, 300), nowIso(), id);
 }
 
+/** Nobody waits for the answer any more, so the operator is not asked for it either. */
+export function closeElicitation(db: Db, id: string, reason: string): void {
+  db.prepare(
+    `UPDATE mcp_elicitations SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending','submitting')`,
+  ).run(reason.slice(0, 300), nowIso(), id);
+}
+
 export function reopenElicitation(db: Db, id: string, manual: JsonObject, auto: JsonObject, requestState?: string): void {
   db.prepare(
     `UPDATE mcp_elicitations
