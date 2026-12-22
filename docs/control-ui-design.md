@@ -174,7 +174,7 @@ say what would make the list non-empty.
 | Memory | File tree with sizes; file content as monospace text | none (read only) |
 | Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (idempotency key kept until success) |
 | Policy | Permission rules with use counts and end dates; policy path, custom or default, rules rendered as key/value and JSON | Add rule, Remove |
-| Audit log | Entries in words with who and when, newest first; whether the chain is intact | Check the log (optionally against a noted hash) |
+| Audit log | Decisions in words with who and when, newest first; tool calls (all, suspicious, refused) with outcome and flags; whether both chains are intact | Check the log (optionally against a noted hash) |
 | Secrets | 1Password status, catalog, vault entries, access audit | none |
 | Logs | Inbox events in words with a status filter and the last error; outbox with the reason a delivery failed | Retry a given-up event; send a failed message again; say whether an uncertain one arrived |
 | MCP servers | Server list with state; detail with what the server offers and its settings (stored secrets are never shown); open questions | Add, save, test, sign in, remove (confirm), answer, decline |

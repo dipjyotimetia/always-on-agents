@@ -319,13 +319,14 @@ describe("approval summaries", () => {
 });
 
 describe("notices", () => {
-  const metrics = { stopped: false, budgetReached: false, walletOpen: false, walletAvailableUsd: 0, events: { dead: 2 }, outboxFailed: 1 };
+  const metrics = { stopped: false, budgetReached: false, walletOpen: false, walletAvailableUsd: 0, events: { dead: 2 }, outboxFailed: 1, suspiciousCalls: 0 };
   const snapshot = (over: Partial<AttentionSource["metrics"]> = {}, servers: AttentionSource["mcp"]["servers"] = []): AttentionSource =>
     ({ metrics: { ...metrics, ...over }, mcp: { servers, elicitations: [] } });
 
   it("lists what waits and links to where it is handled", () => {
     const items = attention(snapshot({}, [{ id: "s1", name: "tracker", enabled: true, lastError: "401" }, { id: "s2", name: "off", enabled: false, lastError: "x" }]));
     expect(items.map((item) => [item.id, item.href])).toEqual([["dead", "#/logs/dead"], ["outbox", "#/logs/outbox"], ["mcp-s1", "#/mcp/s1"]]);
+    expect(attention(snapshot({ suspiciousCalls: 2 }))[0]).toMatchObject({ id: "suspicious", href: "#/audit/flagged" });
   });
 
   it("says why nothing runs", () => {

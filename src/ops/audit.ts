@@ -26,7 +26,7 @@ export type AuditEntry = {
 export type AuditInput = { actor: string; action: string; target?: string | undefined; detail?: string | undefined };
 
 /** What the first entry links to. */
-const GENESIS = "0".repeat(64);
+export const GENESIS = "0".repeat(64);
 const MAX_TARGET = 200;
 const MAX_DETAIL = 500;
 
@@ -76,13 +76,20 @@ export type AuditCheck = {
 
 /** Recompute the chain. With `head`, also check that an entry with that hash is still in it. */
 export function verifyAudit(db: Db, head?: string): AuditCheck {
-  let previous = { id: 0, hash: GENESIS };
-  let seen = head === undefined || head === GENESIS;
-  let entries = 0;
   // A plain statement: iterating must not share a cached one with a write on this connection.
-  for (const entry of db.prepare<AuditEntry, []>("SELECT * FROM audit_log ORDER BY id").iterate()) {
+  return checkChain(db.prepare<AuditEntry, []>("SELECT * FROM audit_log ORDER BY id").iterate(), hashOf, { id: 0, hash: GENESIS }, head);
+}
+
+/** Walk a hash chain in order, from the entry after `start`. */
+export function checkChain<T extends { id: number; prev_hash: string; hash: string }>(
+  rows: Iterable<T>, hashEntry: (entry: T) => string, start: { id: number; hash: string }, head?: string,
+): AuditCheck {
+  let previous = start;
+  let seen = head === undefined || head === start.hash;
+  let entries = 0;
+  for (const entry of rows) {
     const problem = entry.id !== previous.id + 1 ? `entry ${previous.id + 1} is missing`
-      : entry.prev_hash !== previous.hash || entry.hash !== hashOf(entry) ? `entry ${entry.id} was changed after it was recorded`
+      : entry.prev_hash !== previous.hash || entry.hash !== hashEntry(entry) ? `entry ${entry.id} was changed after it was recorded`
       : undefined;
     if (problem) return { ok: false, entries, head: previous.hash, brokenAt: entry.id, problem };
     if (entry.hash === head) seen = true;

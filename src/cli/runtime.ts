@@ -11,7 +11,8 @@ import { diffCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.j
 import { loadAgents } from "../agent/custom-agents.js";
 import { evaluatePolicy, loadPolicy, type Decision } from "../policy/policy.js";
 import { addStandingRule, applyStandingRules, commandFolder, listStandingRules, removeStandingRule } from "../policy/rules.js";
-import { listAudit, recordAudit, verifyAudit } from "../ops/audit.js";
+import { listAudit, recordAudit } from "../ops/audit.js";
+import { listToolCalls, verifyLogs } from "../ops/tool-log.js";
 import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
 import { checkDocker, probeBwrap, resolveSandbox, runCommand } from "../tools/sandbox.js";
 import { getUsageReport } from "../ops/metrics.js";
@@ -257,10 +258,15 @@ export const ruleRemove = (id: number) => withRuntime((runtime) => print(removeS
 
 export const auditList = (limit: number) => withRuntime((runtime) => print(listAudit(runtime.db, Math.min(limit, 1000)), true));
 
+export const auditCalls = (limit: number, options: { flagged?: boolean; session?: string }) => withRuntime((runtime) =>
+  print(listToolCalls(runtime.db, Math.min(limit, 1000), undefined, {
+    show: options.flagged ? "flagged" : undefined, sessionKey: options.session,
+  }), true));
+
 export const auditVerify = (options: { head?: string }) => withRuntime((runtime) => {
-  const result = verifyAudit(runtime.db, options.head);
+  const result = verifyLogs(runtime.db, options.head);
   print(result, true);
-  if (!result.ok) process.exitCode = 1;
+  if (!result.ok || !result.toolCalls.ok) process.exitCode = 1;
 });
 
 export const pluginList = () => withRuntime((runtime) => {

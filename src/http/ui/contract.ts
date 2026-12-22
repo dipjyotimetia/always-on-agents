@@ -11,7 +11,7 @@
 import * as z from "zod/mini";
 import {
   BROWSER_KEYS, DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES, MAX_PRESS_MS,
-  type ApprovalDecisionResponse, type ApprovalsResponse, type AuditCheckResponse, type AuditResponse, type AuthStatusResponse, type BrowserFrame, type BrowserTabsResponse,
+  type ApprovalDecisionResponse, type ApprovalsResponse, TOOL_CALL_FILTERS, type ToolCallsResponse, type AuditVerifyResponse, type AuditResponse, type AuthStatusResponse, type BrowserFrame, type BrowserTabsResponse,
   type CatalogResponse,
   type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
   type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
@@ -165,7 +165,12 @@ export const controlRoutes = {
   verifyAudit: route({
     method: "GET", path: "/api/audit/verify",
     query: z.object({ head: optionalText }),
-    returns: returns<AuditCheckResponse>(),
+    returns: returns<AuditVerifyResponse>(),
+  }),
+  toolCalls: route({
+    method: "GET", path: "/api/tool-calls",
+    query: z.object({ show: z._default(z.enum(TOOL_CALL_FILTERS, "show must be all, flagged or denied"), "all"), session: optionalText, ...paging }),
+    returns: returns<ToolCallsResponse>(),
   }),
   secrets: route({ method: "GET", path: "/api/secrets", returns: returns<SecretsView>() }),
   system: route({ method: "GET", path: "/api/system", returns: returns<SystemStatus>() }),

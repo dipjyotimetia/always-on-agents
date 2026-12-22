@@ -127,7 +127,8 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `rule allow\|ask\|deny <tool> [--command <text>] [--cwd <folder>] [--path <glob>] [--host <glob>] [--days <n>] [--note <text>]` | Add a rule. |
 | `rule remove <id>` | Remove a rule. |
 | `audit list [limit]` | Newest entries of the [audit log](#audit-log). |
-| `audit verify [--head <hash>]` | Check that no entry was changed or removed. Exits 1 on a problem. |
+| `audit calls [limit] [--flagged] [--session <key>]` | The agent's [tool calls](#tool-calls-and-suspicious-activity), newest first. |
+| `audit verify [--head <hash>]` | Check that no entry of either log was changed or removed. Exits 1 on a problem. |
 | `plugin list` | Every [plugin](plugins.md), whether it is on, and what is wrong with it. |
 | `secrets list` | Show the secret catalog (names and targets, never values). |
 | `vault put <name> <secret\|note> <label>` | Seal a value read from stdin. Reference it from the catalog as `vault:<name>`. |
@@ -187,7 +188,8 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `POST /api/outreach/reopen` | operator | Allow offers about a declined topic again. JSON body: `topic`. |
 | `GET /api/system` | operator | Host, process, storage, loop, queue and remote-access status (the System view). Never exposed to the agent's tools. |
 | `GET /api/rules`, `POST /api/rules`, `POST /api/rules/<id>/remove` | operator | [Permission rules](configuration.md#permission-rules). |
-| `GET /api/audit`, `GET /api/audit/verify` | operator | The [audit log](#audit-log), and whether it is intact (`?head=<hash>`). |
+| `GET /api/audit`, `GET /api/audit/verify` | operator | The [audit log](#audit-log), and whether it and the tool-call log are intact (`?head=<hash>`). |
+| `GET /api/tool-calls` | operator | The agent's [tool calls](#tool-calls-and-suspicious-activity). `?show=flagged` or `denied`, `?session=<key>`. |
 | `POST /api/routines`, `POST /api/routines/<name>/delete`, `GET /api/routines/<name>/history` | operator | Save or delete a routine, and its recent runs. |
 | `GET /api/plugins`, `POST /api/plugins/<name>/check` | operator | [Plugins](plugins.md) and their state; check one now. |
 | `/api/browser` and below | operator | The agent's open pages, a picture of one, and [taking it over](tools-and-agents.md#take-over-the-browser). |
@@ -252,6 +254,24 @@ The database refuses to change or delete entries, and each entry's hash covers t
 always-on audit verify
 always-on audit verify --head <hash you noted>
 ```
+
+### Tool calls and suspicious activity
+
+Every tool call the agent makes or tries is logged too, in both engines and for subagents: when, in which conversation, the tool, what it acted on, whether it ran, failed, was refused, waited for you or was cut off, and why. See **Audit log**, **Tool calls** in the control UI, or `always-on audit calls`. The log keeps the command, path or address, with known credentials masked and an address's query left out. It does not keep other arguments or results; those are in the conversation. It is hash-chained like the audit log and checked with it. With `RETENTION_DAYS` set, old calls are dropped and the audit log notes where the log was cut.
+
+These calls are flagged:
+
+| Flag | When | Message to you |
+| --- | --- | --- |
+| `blocked_command` | A command on the fixed blocklist | yes |
+| `hostile_command` | Reverse shells, decoded text piped to a shell, `crontab`, `authorized_keys` and similar | yes |
+| `credentials` | A command or file path that reaches for credential files or `DATA_DIR` | yes |
+| `private_address` | A refused try at a private or cloud-metadata address | yes |
+| `secret_untrusted` | A try at a secret in a session that has read untrusted content | yes |
+| `repeated_denials` | Five or more refused calls in one conversation within 10 minutes | yes |
+| `planted_text` | A result from outside contains known prompt-injection phrases | no, it is common in mail and pages |
+
+A message goes out at most once an hour for each kind, and Overview shows the count for the last 24 hours. Flags are pattern matches: they miss a disguised attempt and can mark harmless work. They do not stop anything; the policy, the sandbox and your approvals do that. A call that was running when the process was killed is not in the log.
 
 ## Routines and timers
 
@@ -331,7 +351,7 @@ Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite i
 - **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject. Agent files that cannot be loaded are named.
 - **MCP servers**: add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
 - **Plugins**: what [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now.
-- **Memory**, **Usage** (spend per day and agent), **Policy** ([permission rules](configuration.md#permission-rules) to add and remove, and what `policy.json` says), **Audit log** (who changed what, and whether the log is intact), **Secrets** (catalog and access log) and **Logs** (inbox events, with retry for those it gave up on; outgoing messages, with the reason a delivery failed and buttons to send it again or say whether it arrived).
+- **Memory**, **Usage** (spend per day and agent), **Policy** ([permission rules](configuration.md#permission-rules) to add and remove, and what `policy.json` says), **Audit log** (who changed what, [every tool call](#tool-calls-and-suspicious-activity) with the suspicious ones marked, and whether the logs are intact), **Secrets** (catalog and access log) and **Logs** (inbox events, with retry for those it gave up on; outgoing messages, with the reason a delivery failed and buttons to send it again or say whether it arrived).
 - **System**: host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process (memory, CPU, event-loop delay, child processes), the database and WAL size, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 - A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).
 

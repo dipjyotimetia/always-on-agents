@@ -21,7 +21,7 @@ const PATTERNS: ReadonlyArray<{ readonly re: RegExp; readonly label: string }> =
     label: "request-secrets",
   },
   {
-    re: /<\/?tool_call>|<|>END_SYSTEM|BEGIN_SYSTEM/i,
+    re: /<\/?tool_call>|<\|[a-z_]{1,40}\|>|END_SYSTEM|BEGIN_SYSTEM/i,
     label: "markup-injection",
   },
 ];

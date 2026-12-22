@@ -97,7 +97,7 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
 | `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
-| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log, the secret audit and the audit log are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
+| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, logged tool calls, and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log, the secret audit and the audit log are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
 
 ### Concurrency
 

@@ -7,6 +7,8 @@ import {
 } from "./defer.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
+import { recordToolCall } from "../ops/tool-log.js";
+import type { ToolCallOutcome } from "../http/ui/types.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
@@ -28,7 +30,32 @@ import { completeExchanges, parseTranscript } from "../agent/transcript.js";
  * Execute an approved deferred call using the *stored* arguments only.
  * Never regenerates args from the model.
  */
-export async function executeApprovedCall(opts: {
+export async function executeApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean; result: unknown }> {
+  const row = getDeferredCall(opts.db, opts.deferredId);
+  // A result that is only read again is not a new call.
+  if (row?.status !== "approved" || !opts.config) return await runApprovedCall(opts);
+  const { config, secrets } = opts;
+  const started = Date.now();
+  const tainted = isSessionTainted(opts.db, opts.inboxId, opts.sessionKey);
+  const record = (outcome: ToolCallOutcome, reason?: string, output?: string) => recordToolCall(opts.db, config, {
+    inboxId: opts.inboxId, sessionKey: opts.sessionKey, agent: "main", tool: row.tool_name, args: recordOrEmpty(parseJson(row.arguments_json)),
+    outcome, tainted, durationMs: Date.now() - started, output, redact: secrets && ((text) => secrets.redact(text)),
+    reason: reason ?? `approved by ${row.resolved_by ?? "the operator"}`,
+  });
+  try {
+    const done = await runApprovedCall(opts);
+    const { error, output, untrusted } = recordOrEmpty(done.result);
+    const quiet = untrusted === true || ["run_command", "run_with_secret"].includes(row.tool_name);
+    record(done.ok ? "ok" : "failed", done.ok || quiet || typeof error !== "string" ? undefined : error,
+      untrusted === true && typeof output === "string" ? output : undefined);
+    return done;
+  } catch (error) {
+    record("stopped");
+    throw error;
+  }
+}
+
+type ApprovedCallOptions = {
   db: Db;
   inboxId: string;
   sessionKey: string;
@@ -41,7 +68,9 @@ export async function executeApprovedCall(opts: {
   browser?: BrowserManager;
   secrets?: SecretBroker;
   readAttachment?: AttachmentReader;
-}): Promise<{ ok: boolean; result: unknown }> {
+};
+
+async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean; result: unknown }> {
   const row = getDeferredCall(opts.db, opts.deferredId);
   if (!row || row.inbox_id !== opts.inboxId || row.session_key !== opts.sessionKey) throw new Error(`unknown deferred call: ${opts.deferredId}`);
   if (row.status === "executed" || row.status === "failed") {

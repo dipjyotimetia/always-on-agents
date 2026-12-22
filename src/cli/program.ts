@@ -255,6 +255,10 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   const audit = program.command("audit").description("every operator decision and control change");
   audit.command("list").argument("[limit]", "entries to show", integer("limit", 1), 50).description("newest entries")
     .action(async (limit: number) => (await runtime()).auditList(limit));
+  audit.command("calls").argument("[limit]", "entries to show", integer("limit", 1), 50).description("the agent's tool calls, newest first")
+    .option("--flagged", "only calls that look suspicious")
+    .option("--session <key>", "only this conversation's")
+    .action(async (limit: number, options: { flagged?: boolean; session?: string }) => (await runtime()).auditCalls(limit, options));
   audit.command("verify").description("check that no entry was changed or removed")
     .option("--head <hash>", "a head hash you noted earlier, to detect a rewrite of the whole log")
     .action(async (options: { head?: string }) => (await runtime()).auditVerify(options));

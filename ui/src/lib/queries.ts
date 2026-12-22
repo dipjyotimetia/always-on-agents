@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api } from "../../../src/http/ui/contract.js";
-import type { ChangeTopic } from "../../../src/http/ui/types.js";
+import type { ChangeTopic, ToolCallShow } from "../../../src/http/ui/types.js";
 import { usePollInterval } from "./stream-status.js";
 import { useToast } from "../components/Toasts.js";
 import { call, errorText } from "./api.js";
@@ -21,6 +21,7 @@ export const keys = {
   policy: ["policy"],
   rules: ["rules"],
   audit: ["audit"],
+  toolCalls: ["tool-calls"],
   routineHistory: (name: string) => ["schedules", "history", name],
   secrets: ["secrets"],
   events: (status: string) => ["events", status],
@@ -133,6 +134,14 @@ export const useAudit = () => useInfiniteQuery({
   select: (data) => ({ entries: data.pages.flatMap((page) => page.entries) }),
 });
 
+export const useToolCalls = (show: ToolCallShow) => useInfiniteQuery({
+  queryKey: [...keys.toolCalls, show],
+  queryFn: ({ signal, pageParam }) => call(api.toolCalls, { query: pageParam ? { show, cursor: pageParam } : { show } }, signal),
+  initialPageParam: "",
+  getNextPageParam: (last) => last.nextCursor ?? undefined,
+  select: (data) => ({ calls: data.pages.flatMap((page) => page.calls) }),
+});
+
 export const useRoutineHistory = (name: string) => useQuery({
   queryKey: keys.routineHistory(name),
   queryFn: ({ signal }) => call(api.routineHistory, { params: { name } }, signal),
@@ -213,6 +222,7 @@ export const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
   // A rule changes which waiting calls can be allowed ahead of time.
   rules: [keys.rules, keys.approvals, keys.dashboard],
   audit: [keys.audit],
+  tool_calls: [keys.toolCalls],
   control: [keys.dashboard],
   goals: [keys.dashboard, keys.goals],
   catalog: [keys.catalog],

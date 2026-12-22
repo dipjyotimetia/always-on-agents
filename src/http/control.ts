@@ -10,10 +10,11 @@ import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval } f
 import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { deleteRoutine, findRoutine, parseRoutineSchedule, setRoutinePaused, testRoutine } from "../timers/routines.js";
 import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
-import { recordAudit, verifyAudit } from "../ops/audit.js";
+import { recordAudit } from "../ops/audit.js";
+import { verifyLogs } from "../ops/tool-log.js";
 import { addStandingRule, listStandingRules, removeStandingRule, ruleTools } from "../policy/rules.js";
 import {
-  commandsSandboxed, getAuditPage, getGoalsView, getOutreachView, getPolicyView, getRoutineHistory, rememberedRule, ruleView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals,
+  commandsSandboxed, getAuditPage, getGoalsView, getOutreachView, getPolicyView, getRoutineHistory, rememberedRule, ruleView, getSecretsView, getSessionDetail, getToolCallPage, getUsage, getWalletView, listApprovals,
   listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
 import { readGoal, setGoalStatus } from "../memory/goals.js";
@@ -118,7 +119,13 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     const { rows, nextCursor } = getAuditPage(db, query.limit, query.cursor);
     return { entries: rows, nextCursor };
   },
-  verifyAudit: ({ query }, { db }) => verifyAudit(db, query.head?.trim()),
+  verifyAudit: ({ query }, { db }) => verifyLogs(db, query.head?.trim()),
+  toolCalls: ({ query }, { db }) => {
+    const { rows, nextCursor } = getToolCallPage(db, query.limit, {
+      ...(query.show === "all" ? {} : { show: query.show }), sessionKey: query.session || undefined,
+    }, query.cursor);
+    return { calls: rows, nextCursor };
+  },
   secrets: (_, { config, db, deps }) => getSecretsView(config, db, deps.secrets),
   system: (_, { deps }) => systemStatus(deps),
   security: (_, { config, deps }) => gatherExposure(config, deps.tailscale),

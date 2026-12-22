@@ -24,6 +24,7 @@ import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { eventsPrompt, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
+import { SdkToolLog } from "./sdk-tool-log.js";
 import { approvalSummary } from "./dispatch.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventLinks, eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
@@ -189,11 +190,13 @@ export function createPolicyHook(opts: {
   guard?: <T>(work: () => T) => T;
   /** Filled with the folder each call was made in, by tool-use id; the permission gate reads it. */
   folders?: Map<string, string>;
+  calls?: SdkToolLog;
 }): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const args = recordOrEmpty(input.tool_input);
     const name = sdkToolName(input.tool_name, input.mcp_server);
+    opts.calls?.open(input.tool_use_id, { tool: name, args, agent: input.agent_type, tainted: opts.taint.value });
     // Bash keeps its folder between calls, so checks use the session's current one.
     const checked = precheck(opts, name, args, input.cwd);
     const refused = checked.decision === "deny" ? undefined : await refusedUrl(opts.config, name, args);
@@ -208,6 +211,7 @@ export function createPolicyHook(opts: {
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return {};
     }
+    if (verdict.decision === "deny") opts.calls?.end(input.tool_use_id, "denied", verdict.reason);
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -232,20 +236,26 @@ export function createPermissionGate(opts: {
   grants: Map<string, string>;
   onDeferred: (id: string) => void;
   folders?: Map<string, string>;
+  calls?: SdkToolLog;
 }): CanUseTool {
   return async (toolName, input, options): Promise<PermissionResult> => {
+    const refuse = (message: string, reason = message): PermissionResult => {
+      opts.calls?.end(options.toolUseID, "denied", reason);
+      return { behavior: "deny", message };
+    };
     const name = sdkToolName(toolName, options.mcpServer);
     // The gate does not learn the session's folder, so the hook leaves it here.
     const folder = opts.folders?.get(options.toolUseID);
     opts.folders?.delete(options.toolUseID);
     const checked = precheck(opts, name, input, folder);
     // Deny (path rules, hardline, policy) wins even over an operator grant.
-    if (checked.decision === "deny") return { behavior: "deny", message: `denied: ${checked.reason}` };
+    if (checked.decision === "deny") return refuse(`denied: ${checked.reason}`, checked.reason);
 
     const key = grantKey(name, input);
     const granted = opts.grants.get(key);
     if (granted) {
       opts.grants.delete(key);
+      opts.calls?.approved(options.toolUseID);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
       if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
@@ -255,12 +265,12 @@ export function createPermissionGate(opts: {
     const verdict = checked;
     if (verdict.decision === "ask") {
       const problem = name === "save_routine" ? routineRequestProblem(opts.config, input) : undefined;
-      if (problem) return { behavior: "deny", message: problem };
+      if (problem) return refuse(problem);
       let target: BrowserTarget | undefined;
       try {
         target = opts.browser && await browserTarget(opts.browser, opts.sessionKey, name, input);
       } catch (error) {
-        return { behavior: "deny", message: errorMessage(error) };
+        return refuse(errorMessage(error));
       }
       // The operator decides on a command and the folder it runs in; grantKey leaves the folder out.
       const shown = target ? { ...input, ...target } : name === "Bash" && folder !== undefined ? { ...input, cwd: folder } : input;
@@ -278,6 +288,7 @@ export function createPermissionGate(opts: {
         return row;
       });
       opts.onDeferred(deferred.id);
+      opts.calls?.end(options.toolUseID, "waiting", verdict.reason);
       return {
         behavior: "deny",
         message: `Deferred for operator approval (${deferred.id}). Stop now; you will be resumed with the decision.`,
@@ -556,6 +567,11 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
   const folders = new Map<string, string>();
+  const { secrets } = services;
+  const calls = new SdkToolLog({
+    db, config, inboxId, sessionKey, agent: agent?.name ?? "main", ...(secrets ? { redact: (text: string) => secrets.redact(text) } : {}),
+  });
+  const logResult = calls.resultHook((name) => readsUntrusted(name, config) || BROWSER_TOOLS.has(name) || name === "read_email_attachment");
   const options: Options = {
     abortController: abort,
     cwd: config.workspaceDir,
@@ -564,16 +580,17 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     settingSources: [],
     permissionMode: "default",
     hooks: {
-      PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint, folders, links, db, sessionKey, guard })] }],
+      PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint, folders, calls, links, db, sessionKey, guard })] }],
       // Search results list addresses the model may open next. WebFetch answers are
       // written by a model, so they do not count.
       PostToolUse: [{ matcher: "WebSearch", hooks: [async (input) => {
         if (input.hook_event_name === "PostToolUse" && input.tool_name === "WebSearch") links.add(JSON.stringify(input.tool_response));
         return {};
-      }] }],
+      }] }, { hooks: [logResult] }],
+      PostToolUseFailure: [{ hooks: [logResult] }],
     },
     canUseTool: createPermissionGate({
-      db, config, policy, inboxId, sessionKey, taint, links, guard, grants, folders, ...(services.browser ? { browser: services.browser } : {}), onDeferred: (id) => { deferredId = id; },
+      db, config, policy, inboxId, sessionKey, taint, links, guard, grants, folders, calls, ...(services.browser ? { browser: services.browser } : {}), onDeferred: (id) => { deferredId = id; },
     }),
     mcpServers,
     agents: Object.fromEntries([...agents.values()].map((item) => [item.name, {
@@ -663,6 +680,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     if (!deferredId) error = errorMessage(caught);
   } finally {
     traced.close();
+    calls.close();
     clearTimeout(wall);
     opts.signal?.removeEventListener("abort", onAbort);
   }

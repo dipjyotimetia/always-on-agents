@@ -45,6 +45,7 @@ Detailed `/metrics` now requires operator authentication. Update scrapers to use
 ## Known limits
 
 - The [audit log](operations.md#audit-log) makes changes visible, not impossible. An edited or missing entry breaks the chain, but someone who can write the database can rewrite all of it. Only a head hash noted elsewhere shows that.
+- The [tool-call log](operations.md#tool-calls-and-suspicious-activity) flags suspicious calls by pattern. It helps you notice an attack; it does not block one, and a disguised command can go unflagged.
 - A [routine that starts on an event](operations.md#start-on-an-event) acts on content someone else wrote. Its conditions choose events and do not vouch for them, so writes, commands and messages in its runs still ask.
 - With bubblewrap, commands see only system folders and the paths you list in `FS_READ_ROOTS`. To let a sysadmin agent read logs, add them there, for example `FS_READ_ROOTS=/var/log`. Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox; use an MCP server or a proxied request for those.
 - Allow rules for `run_command` should match the whole command and refuse shell operators, as the default rule and [`examples/policy.json`](../examples/policy.json) do. A rule like `^ls` also matches `ls && curl ...`.

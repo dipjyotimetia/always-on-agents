@@ -47,7 +47,7 @@ export type StreamHello = { epoch: string; seq: number; active: ActiveRun[] };
  */
 export const CHANGE_TOPICS = [
   "events", "outbox", "approvals", "sessions", "runs", "schedules", "wallet", "outreach", "mcp", "secrets",
-  "rules", "audit", "control", "goals", "catalog",
+  "rules", "audit", "tool_calls", "control", "goals", "catalog",
 ] as const;
 export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 
@@ -341,6 +341,26 @@ export type AuditResponse = { entries: AuditRow[]; nextCursor: string | null };
 export type AuditCheckResponse = {
   ok: boolean; entries: number; head: string; brokenAt: number | null; problem: string | null;
 };
+
+export type AuditVerifyResponse = AuditCheckResponse & { toolCalls: AuditCheckResponse };
+
+/** ran, failed, was refused, waits for approval, or was cut off before it finished. */
+export type ToolCallOutcome = "ok" | "failed" | "denied" | "waiting" | "stopped";
+
+export const SUSPICION_FLAGS = [
+  "blocked_command", "hostile_command", "credentials", "private_address", "secret_untrusted", "repeated_denials", "planted_text",
+] as const;
+export type SuspicionFlag = (typeof SUSPICION_FLAGS)[number];
+
+export const TOOL_CALL_FILTERS = ["all", "flagged", "denied"] as const;
+export type ToolCallShow = (typeof TOOL_CALL_FILTERS)[number];
+
+export type ToolCallRow = {
+  id: number; at: string; sessionKey: string; agent: string; tool: string; target: string; outcome: ToolCallOutcome; reason: string;
+  tainted: boolean; flags: SuspicionFlag[]; durationMs: number;
+};
+
+export type ToolCallsResponse = { calls: ToolCallRow[]; nextCursor: string | null };
 
 /* ---------- secrets ---------- */
 
@@ -723,6 +743,8 @@ export type BacklogMetrics = {
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;
+  /** Tool calls in the last 24 hours that stood out as suspicious. */
+  suspiciousCalls: number;
 };
 
 export type SnapshotEventRow = {

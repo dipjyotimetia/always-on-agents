@@ -10,6 +10,8 @@ import { loadPolicy, type Policy } from "../../policy/policy.js";
 import { describeRule, standingRuleFor, type RuleDraft, type StandingRule } from "../../policy/rules.js";
 import { resolveSandbox } from "../../tools/sandbox.js";
 import { listAudit } from "../../ops/audit.js";
+import { SUSPICION_FLAGS } from "./types.js";
+import { listToolCalls, type ToolCallFilter } from "../../ops/tool-log.js";
 import { canTrigger, readTrigger } from "../../timers/triggers.js";
 import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
 import { listVault } from "../../vault/store.js";
@@ -23,7 +25,7 @@ import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
 import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
 import { listOffers, outreachState } from "../../outbox/offers.js";
 import type {
-  ApprovalContext, ApprovalRow, AuditRow, CatalogResponse, EventRow, GoalsResponse, MemoryFileResponse, MemoryFileRow, OutboxRow, OutreachResponse,
+  ToolCallRow, ApprovalContext, ApprovalRow, AuditRow, CatalogResponse, EventRow, GoalsResponse, MemoryFileResponse, MemoryFileRow, OutboxRow, OutreachResponse,
   PolicyView, RoutineRow, RoutineRunRow, RoutineWithLastRun, SchedulesResponse, StandingRuleRow, SecretsView, SessionDetail, SessionEventRow, SessionListRow,
   SessionRunRow, TimerRow, TranscriptEntry, UsageResponse, WalletView,
 } from "./types.js";
@@ -180,6 +182,14 @@ export function ruleView(rule: StandingRule): StandingRuleRow {
 
 export function getAuditPage(db: Db, limit: number, cursor?: string): Page<AuditRow> {
   const rows = listAudit(db, limit + 1, idCursor(cursor)).map(({ prev_hash: _previous, ...entry }) => entry);
+  return page(rows, limit, (row) => String(row.id));
+}
+
+export function getToolCallPage(db: Db, limit: number, filter: ToolCallFilter, cursor?: string): Page<ToolCallRow> {
+  const rows = listToolCalls(db, limit + 1, idCursor(cursor), filter).map((row) => ({
+    id: row.id, at: row.at, sessionKey: row.session_key, agent: row.agent, tool: row.tool, target: row.target, outcome: row.outcome, reason: row.reason,
+    tainted: row.tainted === 1, flags: SUSPICION_FLAGS.filter((flag) => row.flags.split(" ").includes(flag)), durationMs: row.duration_ms,
+  }));
   return page(rows, limit, (row) => String(row.id));
 }
 

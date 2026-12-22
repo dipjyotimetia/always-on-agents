@@ -80,6 +80,7 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   resolveDelivery: { params: { id: "999999" }, body: { decision: "retry" } },
   fundWallet: { body: { amount: "1.00", account: "inbox:default" } },
   setGoalStatus: { params: { slug: "tidy" }, body: { status: "paused" } },
+  toolCalls: { query: { show: "flagged" } },
   reopenOutreach: { body: { topic: "weather" } },
   untaintSession: { body: { sessionKey: "ui:none" } },
   saveMcpServer: { body: {} },
@@ -316,7 +317,7 @@ describe("change feed", () => {
     const triggers = runtime.db.query<{ n: number }, []>(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'",
     ).get()?.n;
-    expect(triggers).toBe(15 * 3);
+    expect(triggers).toBe(16 * 3);
   });
 
   it("sends changed frames on the stream", async () => {

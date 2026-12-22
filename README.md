@@ -62,7 +62,7 @@ Langfuse is optional. Leave its keys unset to skip it. To disable an existing in
 - **Local secret vault.** `always-on vault put` seals a value on disk. A catalog entry with `vault:name` uses it the same way as a 1Password or env secret: the agent never sees the value.
 - **Approvals for risky actions.** An operator policy decides every tool call: allow, ask or deny. `ask` stores the exact arguments and runs them once after you approve from the control UI, Discord, the CLI or HTTP.
 - **Permission rules you manage in the UI.** Always allow one exact command or tool from its approval card, ask first, or never. Always-allow rules expire and never apply once a session has read untrusted content.
-- **An audit log that shows tampering.** Every approval, rule, routine and control change, with who made it, in an append-only hash chain you can verify.
+- **An audit log that shows tampering.** Every tool call with what became of it, and every approval, rule, routine and control change, with who made it, in append-only hash chains you can verify. Suspicious calls, such as a try at credential files, are flagged and sent to you.
 - **Host access with a sandbox.** File tools limited to a workspace and read roots, and commands in bubblewrap or [disposable Docker containers](docs/setup/docker-commands.md) with networking off by default. Workspace checkpoints you can diff and roll back.
 - **Untrusted content is tracked.** Sessions that read webhooks, email, web pages or MCP output are marked untrusted, and their risky actions need approval.
 - **Several models.** Anthropic, OpenAI or Gemini through their official SDKs, with fallback, or the Claude Agent SDK as an alternative engine. A deterministic mock model for tests.
