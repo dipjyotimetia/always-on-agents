@@ -4,6 +4,7 @@
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .skip-link {
@@ -29,6 +30,7 @@
   flex-direction: column;
   gap: var(--s5);
   height: 100vh;
+  height: 100dvh;
   padding: var(--s5) var(--s3);
   background: var(--sidebar);
   border-right: 1px solid var(--line);
@@ -195,7 +197,9 @@
   gap: var(--s2);
 }
 
-.show-narrow {
+.show-narrow,
+.nav-short,
+.title-short {
   display: none;
 }
 
@@ -321,6 +325,7 @@
   position: sticky;
   top: 108px;
   max-height: calc(100vh - 132px);
+  max-height: calc(100dvh - 132px);
   overflow: auto;
 }
 
@@ -403,6 +408,7 @@
   display: flex;
   flex-direction: column;
   height: calc(100vh - 132px);
+  height: calc(100dvh - 132px);
   min-height: 460px;
 }
 
@@ -549,6 +555,7 @@
 
 .goals-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
 }
 
@@ -641,6 +648,7 @@
   display: grid;
   place-items: center;
   min-height: 100vh;
+  min-height: 100dvh;
   padding: var(--s5);
 }
 
@@ -674,6 +682,7 @@
   width: 100%;
   max-width: 100%;
   max-height: 85vh;
+  max-height: 85dvh;
   margin: auto 0 0;
   padding: 0;
   border: 1px solid var(--line-2);
@@ -719,23 +728,157 @@
   min-height: 44px;
 }
 
-/* ---------- responsive ---------- */
+/* ---------- responsive ----------
+ *
+ * Over 1200px     sidebar with full labels
+ * Up to 1200px    tablet: the sidebar is a rail of icons with short labels
+ * Up to 1000px    portrait tablet: one column, and lists open their detail as a screen
+ * Phone           up to 760px wide, or a phone on its side: bottom tab bar
+ *
+ * Touch sizes follow the pointer, not the width. Tables follow their own panel.
+ */
 
-@media (max-width: 1180px) {
+@media (max-width: 1200px) {
+  .shell {
+    grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  }
+
+  .workspace {
+    padding: 0 max(var(--s5), env(safe-area-inset-right)) var(--s8) var(--s5);
+  }
+
+  .sidebar {
+    gap: var(--s3);
+    padding: var(--s3) 6px;
+  }
+
+  .sidebar .brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .sidebar .brand-text,
+  .sidebar .nav-label,
+  .sidebar .nav-group-label,
+  .sidebar .identity p,
+  .sidebar .sign-out > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .sidebar .nav {
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    scrollbar-width: none;
+  }
+
+  .sidebar .nav-group + .nav-group {
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  .sidebar .nav-link {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 46px;
+    padding: 4px 2px;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+
+  .sidebar .nav-short {
+    display: block;
+  }
+
+  .sidebar .nav-badge {
+    position: absolute;
+    top: 2px;
+    left: calc(50% + 6px);
+    min-width: 18px;
+    padding: 0 5px;
+    font-size: 10.5px;
+    line-height: 17px;
+  }
+
+  .sidebar .identity {
+    justify-items: center;
+    padding: var(--s2) 0 0;
+  }
+
+  .sidebar .sign-out {
+    justify-self: center;
+    width: 44px;
+    padding: 0;
+  }
+
+  .topbar {
+    flex-wrap: nowrap;
+  }
+
+  .topbar-title {
+    flex: 1;
+  }
+
+  .topbar-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .topbar h1,
+  .topbar-title p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 1000px) {
   .cols-main,
   .cols-even,
   .cols-approvals {
     grid-template-columns: minmax(0, 1fr);
   }
-}
 
-@media (max-width: 1100px) {
-  .workspace {
-    padding: 0 var(--s5) var(--s8);
+  .topbar-title p {
+    display: none;
+  }
+
+  .table-wrap {
+    max-height: none;
+  }
+
+  /* Split views: the list first, the detail as a pushed screen with Back. */
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split[data-detail="true"] > .split-list,
+  .split[data-detail="false"] > .split-detail,
+  .goals-page[data-detail="true"] > .goals-aside {
+    display: none;
+  }
+
+  .split-list {
+    position: static;
+    max-height: none;
+  }
+
+  .back {
+    display: inline-flex;
+  }
+
+  .back + h2 {
+    flex: 1;
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -746,24 +889,13 @@
   }
 
   .workspace {
-    padding: 0 14px calc(var(--tabbar-height) + 28px + env(safe-area-inset-bottom));
+    padding: 0 max(14px, env(safe-area-inset-right)) calc(var(--tabbar-height) + 28px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   }
 
   .topbar {
-    flex-wrap: nowrap;
     gap: var(--s2);
     margin-bottom: 14px;
     padding: 8px 0;
-  }
-
-  .topbar-title {
-    flex: 1;
-  }
-
-  .topbar h1 {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   /* The connection is a dot here; an "offline" notice spells it out. */
@@ -811,10 +943,6 @@
     font-size: 19px;
   }
 
-  .topbar-title p {
-    display: none;
-  }
-
   .topbar-actions {
     gap: 6px;
   }
@@ -832,26 +960,6 @@
     padding: 0 9px;
   }
 
-  .btn,
-  .icon-btn,
-  .btn-small {
-    min-height: 44px;
-  }
-
-  .icon-btn {
-    width: 44px;
-    height: 44px;
-  }
-
-  .tabs button {
-    min-height: 36px;
-  }
-
-  select,
-  .search input {
-    min-height: 42px;
-  }
-
   .mobile-nav {
     position: fixed;
     right: 0;
@@ -861,7 +969,7 @@
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     height: calc(var(--tabbar-height) + env(safe-area-inset-bottom));
-    padding-bottom: env(safe-area-inset-bottom);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: color-mix(in srgb, var(--sidebar) 94%, transparent);
     border-top: 1px solid var(--line);
     backdrop-filter: blur(10px);
@@ -940,24 +1048,8 @@
     padding: 8px 14px;
   }
 
-  /* Split views: the list first, the detail as a pushed screen with Back. */
-  .split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .split[data-detail="true"] > .split-list,
-  .split[data-detail="false"] > .split-detail,
-  .goals-page[data-detail="true"] > .goals-aside {
-    display: none;
-  }
-
-  .split-list {
-    position: static;
+  .table-wrap {
     max-height: none;
-  }
-
-  .back {
-    display: inline-flex;
   }
 
   .chat {
@@ -967,82 +1059,6 @@
 
   .msg {
     max-width: 94%;
-  }
-
-  /* Tables become stacked cards. */
-  .table-wrap {
-    max-height: none;
-  }
-
-  .table thead {
-    display: none;
-  }
-
-  .table,
-  .table tbody,
-  .table tr,
-  .table td {
-    display: block;
-    width: 100%;
-  }
-
-  .table tr {
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .table tbody tr:last-child {
-    border-bottom: 0;
-  }
-
-  .table td,
-  .table .num {
-    display: grid;
-    grid-template-columns: 92px minmax(0, 1fr);
-    gap: 10px;
-    padding: 3px 0;
-    border: 0;
-    text-align: left;
-  }
-
-  .table td > * {
-    justify-self: start;
-    max-width: 100%;
-  }
-
-  .table td::before {
-    content: attr(data-label);
-    color: var(--muted);
-    font: 500 12px/1.9 var(--sans);
-  }
-
-  .table .cell-actions {
-    display: block;
-    width: 100%;
-    padding-top: 8px;
-    text-align: left;
-  }
-
-  .table .cell-actions::before {
-    content: none;
-  }
-
-  .table .cell-message,
-  .table .cell-payload {
-    min-width: 0;
-    max-width: none;
-  }
-
-  .table tbody tr:hover td {
-    background: none;
-  }
-
-  .actions-tight {
-    justify-content: flex-start;
-  }
-
-  .actions-tight .btn {
-    flex: 1;
   }
 
   .kv-row {
@@ -1056,5 +1072,116 @@
 
   select {
     max-width: 100%;
+  }
+}
+
+/* A phone on its side has little height: shorter bars, and the title scrolls away. */
+@media (max-width: 1000px) and (max-height: 500px) {
+  .shell {
+    --tabbar-height: 48px;
+  }
+
+  .topbar {
+    position: static;
+  }
+
+  .tab {
+    flex-direction: row;
+    gap: 16px;
+  }
+
+  .stats,
+  .summary .stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .cols-even {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .chat {
+    height: calc(100dvh - var(--tabbar-height) - 16px - env(safe-area-inset-bottom));
+    min-height: 260px;
+  }
+
+  .sheet .nav-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sheet .nav-group-label {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 430px) {
+  .title-full {
+    display: none;
+  }
+
+  .title-short {
+    display: inline;
+  }
+}
+
+/* ---------- touch ---------- */
+
+@media (pointer: coarse), (max-width: 760px) {
+  .btn,
+  .icon-btn,
+  .btn-small,
+  .nav-link {
+    min-height: 44px;
+  }
+
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tabs button {
+    min-height: 40px;
+  }
+
+  /* A taller target without moving the text beside it. */
+  .disclosure > summary {
+    margin-block: -11px;
+    padding-block: 11px;
+  }
+
+  .check {
+    min-height: 40px;
+    align-items: center;
+  }
+
+  .check input {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* iOS zooms the page into any field with text under 16px. */
+  input,
+  select,
+  textarea,
+  .field input,
+  .field select,
+  .field textarea,
+  .field textarea.mono {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .check input {
+    min-height: 0;
+  }
+
+  .search input {
+    min-height: 42px;
+  }
+
+  a,
+  button,
+  summary,
+  label {
+    touch-action: manipulation;
   }
 }

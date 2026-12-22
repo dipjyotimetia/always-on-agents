@@ -36,16 +36,17 @@ export function Policy() {
             {source}
             <Panel title="Rules" flush actions={<span className="hint">First match wins</span>}>
               <DataTable
+                wide
                 rows={rules}
                 rowKey={(rule) => `${rule.tool}|${rule.command ?? ""}|${rule.path ?? ""}|${rule.host ?? ""}|${rule.decision}`}
                 empty="No rules. Every tool uses its default below."
                 columns={[
                   { header: "Tool", className: "mono", render: (rule) => rule.tool },
                   { header: "Command", className: "mono wrap", render: (rule) => rule.command ?? "" },
-                  { header: "Path", className: "mono wrap", render: (rule) => rule.path ?? "" },
+                  { header: "Path", className: "mono wrap cell-path", render: (rule) => rule.path ?? "" },
                   { header: "Host", className: "mono wrap", render: (rule) => rule.host ?? "" },
                   { header: "Decision", render: (rule) => <StatusBadge status={rule.decision} /> },
-                  { header: "Reason", className: "wrap", render: (rule) => rule.reason ?? "" },
+                  { header: "Reason", className: "wrap cell-reason", render: (rule) => rule.reason ?? "" },
                 ]}
               />
             </Panel>

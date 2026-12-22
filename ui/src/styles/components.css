@@ -318,7 +318,7 @@
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(144px, 1fr));
   gap: var(--s3);
   margin-bottom: var(--s4);
 }
@@ -409,9 +409,21 @@
 
 /* ---------- tables ---------- */
 
+/*
+ * A table turns into cards when its own panel is under 32em wide, wherever the
+ * panel sits. An em in a container query is the container's font size, so the
+ * size set here picks the width: 32 x 13px = 416px, or 864px for a wide table.
+ * The table sets its own font size, so nothing else changes.
+ */
 .table-wrap {
+  container: table / inline-size;
   overflow: auto;
   max-height: 70vh;
+  font-size: 13px;
+}
+
+.table-wide {
+  font-size: 27px;
 }
 
 .table {
@@ -481,6 +493,14 @@
   max-width: 280px;
 }
 
+.table .cell-reason {
+  min-width: 200px;
+}
+
+.table .cell-path {
+  min-width: 96px;
+}
+
 .cell-error {
   margin-top: 4px;
   color: var(--danger);
@@ -492,6 +512,86 @@
   overflow: hidden;
 }
 
+@container table (max-width: 32em) {
+  .table thead {
+    display: none;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  /* One column of facts on a phone, two on a tablet. */
+  .table tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    grid-auto-flow: dense;
+    gap: 2px var(--s5);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .table td,
+  .table .num {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    align-content: start;
+    gap: 0 10px;
+    width: auto;
+    padding: 3px 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .table td > * {
+    grid-column: 2;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font: 500 12px/1.9 var(--sans);
+  }
+
+  .table td:empty {
+    display: none;
+  }
+
+  .table .cell-message,
+  .table .cell-payload,
+  .table .cell-reason,
+  .table .cell-status,
+  .table .cell-actions {
+    grid-column: 1 / -1;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .table .cell-actions {
+    display: block;
+    width: auto;
+    padding-top: 8px;
+  }
+
+  .table .cell-actions::before {
+    content: none;
+  }
+
+  .table tbody tr:hover td {
+    background: none;
+  }
+
+  .actions-tight {
+    justify-content: flex-start;
+  }
+}
 
 .inline {
   display: inline-flex;
@@ -1251,6 +1351,7 @@
 .dialog {
   width: min(460px, calc(100vw - 32px));
   max-height: calc(100vh - 64px);
+  max-height: calc(100dvh - 64px);
   padding: 0;
   border: 1px solid var(--line-2);
   border-radius: var(--r3);

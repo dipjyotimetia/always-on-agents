@@ -289,7 +289,7 @@ Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite i
 - **System**: host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process (memory, CPU, event-loop delay, child processes), the database and WAL size, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 - A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).
 
-On a phone the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More), tables become stacked cards and lists open their detail as a separate screen with Back.
+On a tablet the sidebar shrinks to a rail of icons with short labels. In portrait, lists open their detail as a separate screen with Back; in landscape the list and the detail sit side by side. On a phone, upright or on its side, the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More). A table turns into stacked cards when its panel is too narrow for the columns, and controls are larger on any touch screen.
 
 Sign in with your [operator password](#operator-login) or [Tailscale identity](setup/tailscale.md). Until you configure a password, the dashboard accepts `APPROVAL_SECRET`. The dashboard exchanges the credential for an HttpOnly cookie and clears the old tab storage entry. Existing scripts can continue sending `x-approval-secret` after password setup. Rotate that secret separately if exposed.
 

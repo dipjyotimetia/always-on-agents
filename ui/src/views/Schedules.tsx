@@ -41,6 +41,7 @@ export function Schedules() {
             actions={<span className="hint">Create with <span className="mono">always-on routine save &lt;name&gt; &lt;every|cron:…&gt; &lt;instruction&gt;</span></span>}
           >
             <DataTable
+              wide
               rows={routines}
               rowKey={(row) => row.name}
               empty="No routines yet. Save one with the CLI and it runs on its schedule."

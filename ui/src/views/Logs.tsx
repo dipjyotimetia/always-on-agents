@@ -38,6 +38,7 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
         {(data) => (
           <DataTable
             rows={data.events}
+            wide
             rowKey={(row) => row.id}
             empty={status ? `No events are in “${STATUS_LABELS[status]}”.` : "No events yet. Webhooks, messages, timers and approvals all arrive here."}
             columns={[
@@ -128,6 +129,7 @@ function Outbox() {
         {(data) => (
           <DataTable
             rows={data.outbox}
+            wide
             rowKey={(row) => row.id}
             empty="Nothing sent yet. Notifications and approved messages are queued here."
             columns={[

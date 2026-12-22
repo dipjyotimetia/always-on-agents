@@ -42,7 +42,7 @@ function Identity() {
         <p>Signed in with {operator.via === "password" ? "a password" : "the operator secret"}</p>
       )}
       {operator.via !== "tailscale" ? (
-        <Button variant="ghost" size="small" icon={<IconSignOut />} onClick={signOut}>Sign out</Button>
+        <Button variant="ghost" size="small" className="sign-out" icon={<IconSignOut />} onClick={signOut}>Sign out</Button>
       ) : null}
     </div>
   );
@@ -63,6 +63,7 @@ function NavLink({ id, current, badge, onNavigate }: { id: ViewId; current: View
     >
       <Icon />
       <span className="nav-label">{meta.label}</span>
+      <span className="nav-short">{meta.short}</span>
       {badge > 0 ? <span className="nav-badge">{badge}<span className="sr-only"> waiting</span></span> : null}
     </a>
   );
@@ -72,10 +73,16 @@ function NavLink({ id, current, badge, onNavigate }: { id: ViewId; current: View
 type Waiting = Partial<Record<ViewId, number>>;
 
 function Sidebar({ view, waiting, name }: { view: ViewId; waiting: Waiting; name: string }) {
+  const nav = useRef<HTMLElement>(null);
+  // The list scrolls on short screens: keep the current view in sight.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the view changes.
+  useEffect(() => {
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [view]);
   return (
     <aside className="sidebar" aria-label="Main">
       <Brand name={name} />
-      <nav className="nav" aria-label="Views">
+      <nav ref={nav} className="nav" aria-label="Views">
         {VIEW_GROUPS.map((group) => (
           <div key={group} className="nav-group">
             <p className="nav-group-label">{group}</p>
@@ -127,7 +134,7 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
   return (
     <header className="topbar">
       <div className="topbar-title">
-        <h1>{meta.label}</h1>
+        <h1><span className="title-full">{meta.label}</span><span className="title-short">{meta.short}</span></h1>
         <p className="muted">{meta.description}</p>
       </div>
       <div className="topbar-actions">

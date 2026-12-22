@@ -145,6 +145,9 @@ function Transcript({ detail, queued, failed, working }: {
   );
 }
 
+/** Touch keyboards have no Ctrl key, so the hint would only crowd the box. */
+const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+Enter to send)";
+
 function Composer({ sessionKey, onSent }: { sessionKey: string | null; onSent(result: SendMessageResponse, text: string): void }) {
   const [text, setText] = useState("");
   const send = useAction({
@@ -173,7 +176,7 @@ function Composer({ sessionKey, onSent }: { sessionKey: string | null; onSent(re
         id="composer"
         rows={2}
         value={text}
-        placeholder={sessionKey ? `Message ${sessionKey} (Ctrl+Enter to send)` : "Ask the agent to do something… (Ctrl+Enter to send)"}
+        placeholder={sessionKey ? `Message ${sessionKey}${SEND_HINT}` : `Ask the agent to do something…${SEND_HINT}`}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
