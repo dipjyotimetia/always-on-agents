@@ -29,6 +29,8 @@ export const IconOverview = () => (
 export const IconLive = () => <Icon><path d="M3 12h4l2.5-6 5 12 2.5-6H21" /></Icon>;
 export const IconChat = () => <Icon><path d="M20 15a2 2 0 0 1-2 2H8l-4 3.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z" /></Icon>;
 export const IconApprovals = () => <Icon><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8 7.5 9.5 4.3-1.5 7.5-5 7.5-9.5V6z" /><path d="m8.8 12 2.2 2.2 4.2-4.4" /></Icon>;
+export const IconBrowser = () => <Icon><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M3 9h18M6.5 6.8h.01M9.5 6.8h.01" /></Icon>;
+export const IconPlugins = () => <Icon><path d="M9.5 5.5a2 2 0 1 1 4 0V7H17a1.5 1.5 0 0 1 1.5 1.5V11h-1a2 2 0 1 0 0 4h1v3A1.5 1.5 0 0 1 17 19.5H6A1.5 1.5 0 0 1 4.5 18V8.5A1.5 1.5 0 0 1 6 7h3.5z" /></Icon>;
 export const IconGoals = () => <Icon><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="0.8" fill="currentColor" /></Icon>;
 export const IconSchedules = () => <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Icon>;
 export const IconAgents = () => <Icon><rect x="5" y="7" width="14" height="12" rx="3" /><path d="M12 7V4M9 12.5h.01M15 12.5h.01M9.5 16h5" /></Icon>;
@@ -64,11 +66,13 @@ export const VIEW_ICONS: Record<ViewId, () => ReactNode> = {
   live: IconLive,
   sessions: IconChat,
   approvals: IconApprovals,
+  browser: IconBrowser,
   goals: IconGoals,
   schedules: IconSchedules,
   agents: IconAgents,
   memory: IconMemory,
   mcp: IconMcp,
+  plugins: IconPlugins,
   usage: IconUsage,
   policy: IconPolicy,
   secrets: IconSecrets,

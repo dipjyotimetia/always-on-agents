@@ -191,6 +191,10 @@ export interface PathsConfig {
   skillsDir: string;
   skillsPendingDir: string;
   mcpConfigPath: string;
+  /** Which plugins run, with their settings (DATA_DIR/plugins.json). */
+  pluginsConfigPath: string;
+  /** The operator's own plugins (DATA_DIR/plugins). Their code runs inside this process. */
+  pluginsDir: string;
   checkpointsDir: string;
   /** Default backup archives and the data a restore replaced (DATA_DIR/backups, mode 0700). */
   backupsDir: string;
@@ -491,6 +495,8 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     skillsDir: path.join(dataDir, "skills"),
     skillsPendingDir: path.join(dataDir, "skills-pending"),
     mcpConfigPath: path.join(dataDir, "mcp.json"),
+    pluginsConfigPath: path.join(dataDir, "plugins.json"),
+    pluginsDir: path.join(dataDir, "plugins"),
     checkpointsDir: path.join(dataDir, "checkpoints"),
     backupsDir: path.join(dataDir, "backups"),
     backupKeep: overrides.backupKeep ?? envInt("BACKUP_KEEP", 7),

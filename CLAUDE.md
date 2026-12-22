@@ -39,6 +39,7 @@ Key cross-cutting ideas:
 - **Secrets**: the model never sees values; `src/secrets/broker.ts` injects, redacts and audits (1Password, env, or local `vault:` entries).
 - **Wiring**: `src/core/runtime.ts` constructs and connects every service; `src/core/config.ts` is a flat `Config` built from env.
 - **UI/server contract**: `src/http/ui/types.ts` holds every response shape and imports nothing; `src/http/ui/contract.ts` is the route table (method, path, `zod/mini` schemas for params/query/body, response type) that `src/http/control.ts` dispatches through and the UI (`call(api.<route>, …)`) and remote CLI call through. New routes go in the contract first. The UI must never import anything reaching `node:*` or `bun:sqlite`.
+- **Plugins**: `src/plugins/types.ts` is the interface, `host.ts` runs what `DATA_DIR/plugins.json` turns on. Events are source `plugin`, always untrusted, one run each.
 
 ## Rules that are easy to break
 
@@ -50,7 +51,7 @@ Key cross-cutting ideas:
 
 ## Extension checklists
 
-`docs/development.md` has step-by-step checklists for adding a tool (`TOOL_DEFS` in `tool-registry.ts` or `SYSTEM_TOOLS` in `dispatch.ts`, a `DEFAULT_POLICY` entry, taint handling, `PARENT_ONLY`, SDK engine exposure), a model provider (`Brain` interface, `factory.ts`, config, `BUILTIN_PRICES` in `src/ops/pricing.ts`), a chat adapter or connector (`src/gateway/`), and schema changes. Follow them — each touches several files that are easy to miss.
+`docs/development.md` has step-by-step checklists for adding a tool (`TOOL_DEFS` in `tool-registry.ts` or `SYSTEM_TOOLS` in `dispatch.ts`, a `DEFAULT_POLICY` entry, taint handling, `PARENT_ONLY`, SDK engine exposure), a model provider (`Brain` interface, `factory.ts`, config, `BUILTIN_PRICES` in `src/ops/pricing.ts`), a chat adapter or connector (`src/gateway/`), a plugin (`src/plugins/builtin/`), and schema changes. Follow them — each touches several files that are easy to miss.
 
 ## Docs
 

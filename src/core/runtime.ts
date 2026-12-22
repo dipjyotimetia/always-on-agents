@@ -20,6 +20,9 @@ import { pruneHistory } from "../ops/retention.js";
 import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, type Connector } from "../gateway/index.js";
 import { loadMcpConfig, McpManager } from "../tools/mcp.js";
 import { BrowserManager } from "../tools/browser.js";
+import { PluginHost } from "../plugins/host.js";
+import type { Plugin } from "../plugins/types.js";
+import { hasPendingHandover } from "../permissions/defer.js";
 import { DEFAULT_POLICY, loadPolicy } from "../policy/policy.js";
 import { checkDocker, probeBwrap, resolveSandbox } from "../tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
@@ -57,6 +60,8 @@ export interface Runtime {
   tailscale: TailscaleClient | undefined;
   /** Secrets from DATA_DIR/secrets.json, used for the agent without showing it the values. */
   secrets: SecretBroker;
+  /** Plugins from DATA_DIR/plugins.json. */
+  plugins: PluginHost;
   /** Loop heartbeats behind GET /ready. */
   health: Health;
   services(): RunServices;
@@ -76,6 +81,8 @@ export function createRuntime(opts: {
   deliver?: DeliverFn;
   adapters?: ChatAdapter[];
   connectors?: Connector[];
+  /** Used in place of a built-in or file plugin of the same name. */
+  plugins?: readonly Plugin[];
   tailscale?: TailscaleClient;
   /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
   resolveSecret?: SecretResolver;
@@ -103,14 +110,17 @@ export function createRuntime(opts: {
   });
   const health = new Health();
   const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
+  const plugins = new PluginHost({
+    db, config, secrets, onEvent: () => wake.signal(), ...(opts.plugins ? { plugins: opts.plugins } : {}),
+  });
   const connectors = opts.connectors ?? createConnectors({ db, config, onEvent: () => wake.signal() });
   const email = connectors.find((connector) => connector.readAttachment !== undefined);
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
-  const deliver = opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors });
+  const deliver = opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
   const brainFor = createBrainResolver(config, opts.brain);
   const mcpConfig = loadMcpConfig(config.mcpConfigPath);
   const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
-  const browser = config.browser ? new BrowserManager(config) : undefined;
+  const browser = config.browser ? new BrowserManager(config, { keepOpen: (key) => hasPendingHandover(db, key) }) : undefined;
   const live = new LiveBus();
   const changes = new ChangeWatcher(db, config);
   const usesTailscale = config.tailscaleUsers.length > 0 || Boolean(config.tailscaleHostname) ||
@@ -127,6 +137,8 @@ export function createRuntime(opts: {
     secrets,
     health,
     system,
+    plugins,
+    ...(browser ? { browser } : {}),
     ...(tailscale ? { tailscale } : {}),
   });
   // Policy and agent files are re-read per batch, so edits apply without a restart.
@@ -175,6 +187,7 @@ export function createRuntime(opts: {
       agents: lastAgents,
       brainFor,
       ...(mcp ? { mcp } : {}),
+      ...(plugins.size > 0 ? { plugins } : {}),
       ...(browser ? { browser } : {}),
       ...(email?.readAttachment ? { readAttachment: email.readAttachment } : {}),
       live,
@@ -195,6 +208,7 @@ export function createRuntime(opts: {
     live,
     tailscale,
     secrets,
+    plugins,
     health,
     services,
     startHttp() {
@@ -255,6 +269,7 @@ export function createRuntime(opts: {
         workspace: config.workspaceDir, chat: adapters.map((adapter) => adapter.name),
         connectors: connectors.map((connector) => connector.name),
         mcp: mcp?.serverNames ?? [],
+        plugins: plugins.names,
         ...(tailscale ? {
           tailscale: {
             hostname: config.tailscaleHostname ?? null,
@@ -296,6 +311,7 @@ export function createRuntime(opts: {
       const jobs = [
         runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, ...(runner ? { runner } : {}) }),
         ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
+        plugins.start(serviceSignal),
         runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),
         runDispatcher({ db, config, deliver, signal: serviceSignal, health }),
         sweepApprovals(db, config, serviceSignal),

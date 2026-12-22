@@ -10,6 +10,7 @@ src/
   agent/            native loop, Agent SDK engine, dispatch, tool registry, custom agents, brains/
   inbox/ outbox/ timers/ worker/ permissions/ policy/ secrets/ memory/ ops/
   gateway/          Discord adapter and AgentMail connector
+  plugins/          plugin interface, host and built-in plugins
   http/             server, control API, auth, rate limits, tailscaled client, ui/
   tools/            files, bubblewrap sandbox, web fetch, browser, checkpoints, MCP
   util/             error, JSON type guard, lock and abort helpers
@@ -19,7 +20,7 @@ ui/                 the control UI: React + Vite single-page app, built to dist/
   src/views/        one component per view
 tests/              bun:test suites
 scripts/            maintenance scripts, including the UI smoke test (ui-smoke.ts)
-examples/           sample policy, MCP config, secrets catalog, agents and skills
+examples/           sample policy, MCP config, secrets catalog, plugins, agents and skills
 deploy/             systemd unit, env template, Tailscale serve config for Docker
 docs/               this documentation
 ```
@@ -146,6 +147,17 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 - A **connector** talks to third parties: what it receives becomes untrusted, tainted events, and it delivers only approved `send_external` messages (it decides which with `accepts`). Implement the `Connector` interface.
 
 Register it in `createChatAdapters` or `createConnectors` in [`src/gateway/index.ts`](../src/gateway/index.ts), gated on its configuration, and add that configuration to `src/core/config.ts`. Use outbound connections where you can, so no public endpoint is needed. [`discord.ts`](../src/gateway/discord.ts) and [`agentmail.ts`](../src/gateway/agentmail.ts) are the references, and both accept a fake socket for tests.
+
+## Add a plugin
+
+Prefer a plugin to a connector for anything that watches or reads a service. The interface is [`src/plugins/types.ts`](../src/plugins/types.ts) and is described in [Plugins](plugins.md).
+
+1. Write it in `src/plugins/builtin/<name>.ts` with `definePlugin`. Check `settings` with a strict zod schema that takes secret references, not values. Take `fetch` and the clock as arguments, so tests need no network.
+2. Move its cursor and `emit` in one `transaction`, count what a service bills before anything else can fail, and throw `RetryLater` for limits.
+3. Add it to `builtinPlugins` in [`builtin/index.ts`](../src/plugins/builtin/index.ts). It stays off until `plugins.json` names it.
+4. Add tests (see `tests/x-plugin.test.ts`), a page in `docs/setup/` and an entry in `examples/plugins.json`.
+
+An optional new part or context field keeps `PLUGIN_API_VERSION`. A change that breaks existing plugins raises it.
 
 ## Change the schema
 

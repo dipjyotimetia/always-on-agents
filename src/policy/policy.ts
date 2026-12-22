@@ -51,6 +51,8 @@ export type PolicyInput = {
   args: Record<string, unknown>;
   /** Set when the run handles webhook payloads or fetched web content. */
   tainted?: boolean;
+  /** The decision for a tool the policy does not name, such as a plugin's, in place of a "*" default other than deny. */
+  fallback?: Decision;
 };
 
 export type PolicyVerdict = {
@@ -171,6 +173,7 @@ export const DEFAULT_POLICY: Policy = {
     browser_scroll: "allow",
     browser_wait: "allow",
     browser_tabs: "allow",
+    browser_handover: "ask",
     "mcp__*": "ask",
     // Claude Agent SDK built-in tools
     Read: "allow",
@@ -253,13 +256,19 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
     const key = Object.keys(policy.defaults)
       .filter((pattern) => globMatch(pattern, input.tool))
       .sort((a, b) => specificity(b) - specificity(a))[0];
-    verdict = { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
+    verdict = key === "*" && input.fallback !== undefined && policy.defaults["*"] !== "deny"
+      ? { decision: input.fallback, reason: `default for ${input.tool}` }
+      : { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
     // A policy.json with its own rules drops the .git rules above, and macOS opens .GIT as
     // .git. Only a rule the operator wrote for these tools can allow such a write.
     if (verdict.decision === "allow" && FILE_WRITE_TOOLS.some((tool) => tool === input.tool) &&
         pathOf(input)?.toLowerCase().split("/").includes(".git")) {
       verdict = { decision: "ask", reason: GIT_WRITE_REASON };
     }
+  }
+  // The answer to a handover is the operator's part of the work, so no policy can give it.
+  if (input.tool === "browser_handover" && verdict.decision === "allow") {
+    return { decision: "ask", reason: "only the operator can finish this step" };
   }
   if (input.tainted && verdict.decision === "allow" &&
       policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {

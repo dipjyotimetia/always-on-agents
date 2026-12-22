@@ -10,12 +10,13 @@
  */
 import * as z from "zod/mini";
 import {
-  DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES,
-  type ApprovalDecisionResponse, type ApprovalsResponse, type AuthStatusResponse, type CatalogResponse,
+  BROWSER_KEYS, DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES, MAX_PRESS_MS,
+  type ApprovalDecisionResponse, type ApprovalsResponse, type AuthStatusResponse, type BrowserFrame, type BrowserTabsResponse,
+  type CatalogResponse,
   type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
   type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
   type McpServerResponse, type McpTestResponse, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
-  type OkResponse, type OutboxResponse, type OutreachResponse, type PolicyView, type ReopenResponse,
+  type OkResponse, type OutboxResponse, type OutreachResponse, type PluginsResponse, type PolicyView, type ReopenResponse,
   type RoutineRunResponse, type RoutineToggleResponse, type SchedulesResponse, type SecretsView,
   type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
   type SystemStatus, type UsageResponse, type WalletView, type WhoamiResponse,
@@ -101,6 +102,10 @@ const name = z.object({ name: segment("invalid name") });
 const rowId = (error: string) => z.object({
   id: z.pipe(z.string().check(z.regex(/^\d{1,15}$/, error)), z.transform((id) => Number.parseInt(id, 10))),
 });
+const tabKey = segment("key required");
+/** The operator's screen, within what a page can sensibly be laid out for. */
+const viewport = { width: int(320, 1_600, 1_280), height: int(400, 1_200, 900) };
+const coordinate = z.number().check(z.gte(0), z.lte(4_000));
 const mcpIdField = z.string({ error: "id required" }).check(z.minLength(1, "id required"), z.maxLength(200, "invalid id"));
 const mcpId = z.object({ id: mcpIdField });
 
@@ -162,6 +167,58 @@ export const controlRoutes = {
     method: "GET", path: "/api/live",
     query: z.object({ since: int(0, Number.MAX_SAFE_INTEGER, 0) }),
     returns: returns<LiveSnapshot>(),
+  }),
+
+  plugins: route({ method: "GET", path: "/api/plugins", returns: returns<PluginsResponse>() }),
+  checkPlugin: route({ method: "POST", path: "/api/plugins/:name/check", params: name, returns: returns<OkResponse>() }),
+
+  browserTabs: route({ method: "GET", path: "/api/browser", returns: returns<BrowserTabsResponse>() }),
+  browserFrame: route({
+    method: "GET", path: "/api/browser/frame",
+    query: z.object({ key: tabKey }),
+    returns: returns<BrowserFrame>(),
+  }),
+  browserOpen: route({
+    method: "POST", path: "/api/browser/open",
+    body: z.object({
+      url: z.string({ error: "url required" }).check(z.trim(), z.minLength(1, "url required"), z.maxLength(4_000, "url too long")),
+      /** A tab already taken over; without it, the operator's own. */
+      key: optionalText,
+      ...viewport,
+    }),
+    returns: returns<BrowserFrame>(),
+  }),
+  /** Take a tab over, or hand it back to the agent. */
+  browserControl: route({
+    method: "POST", path: "/api/browser/control",
+    body: z.object({ key: tabKey, take: z.boolean({ error: "take must be true or false" }), ...viewport }),
+    returns: returns<BrowserFrame>(),
+  }),
+  browserInput: route({
+    method: "POST", path: "/api/browser/input",
+    body: z.object({
+      key: tabKey,
+      action: z.discriminatedUnion("type", [
+        z.object({ type: z.literal("click"), x: coordinate, y: coordinate }),
+        z.object({
+          type: z.literal("drag"),
+          points: z.array(z.object({ x: coordinate, y: coordinate, at: z.number().check(z.gte(0), z.lte(MAX_PRESS_MS)) }))
+            .check(z.minLength(1), z.maxLength(1_000)),
+        }),
+        z.object({ type: z.literal("text"), text: z.string().check(z.minLength(1), z.maxLength(2_000, "text too long")) }),
+        z.object({ type: z.literal("key"), key: z.enum(BROWSER_KEYS) }),
+        z.object({ type: z.literal("scroll"), by: z.number().check(z.gte(-5_000), z.lte(5_000)) }),
+        z.object({ type: z.literal("back") }),
+        z.object({ type: z.literal("reload") }),
+        z.object({ type: z.literal("page"), index: z.number().check(z.gte(0), z.lte(50)) }),
+      ], { error: "unknown browser action" }),
+    }),
+    returns: returns<BrowserFrame>(),
+  }),
+  browserClose: route({
+    method: "POST", path: "/api/browser/close",
+    body: z.object({ key: tabKey }),
+    returns: returns<OkResponse>(),
   }),
 
   stop: route({

@@ -899,6 +899,11 @@
   margin: 0;
 }
 
+.stack > .banner {
+  border: 1px solid var(--line);
+  border-radius: var(--r1);
+}
+
 .form,
 .stack-large {
   display: grid;
@@ -1330,6 +1335,8 @@
 
 .finding p {
   margin: 0;
+  /* A setting name can be wider than a small phone. */
+  overflow-wrap: anywhere;
 }
 
 .finding-bad {

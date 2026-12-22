@@ -258,6 +258,8 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `policy.json` | Operator tool policy (optional; defaults are built in). |
 | `secrets.json` | The secret catalog (optional). |
 | `mcp.json` | MCP servers to connect (optional). |
+| `plugins.json` | Which [plugins](plugins.md) run, with their settings (optional). |
+| `plugins/` | Your own plugins, one `<name>.ts` or `<name>/index.ts` each. Their code runs inside the agent's process. |
 | `pricing.json` | Per-model price overrides (optional). See [Model prices](#model-prices). |
 | `agents/` | Custom agent definitions, one `<name>.md` each. |
 | `skills/` | Approved skills, one `<name>/SKILL.md` each. |
@@ -358,6 +360,10 @@ MCP servers to start over stdio; remote ones are added [in the control UI](tools
 The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`. `${VAR}` in `env` values is expanded from the runtime's environment. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. Tools appear as `mcp__<server>__<tool>` and default to `ask`.
 
 MCP servers run as the service user outside the sandbox. Only configure servers you trust.
+
+## plugins.json
+
+Which plugins run, with their settings. It is read when the agent starts. See [Plugins](plugins.md) for the format and [X (Twitter)](setup/x.md) for the built-in one.
 
 ## agents/
 

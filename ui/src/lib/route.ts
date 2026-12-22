@@ -1,7 +1,7 @@
 /** Hash routes: parse and format only (pure). The React hook is in use-route.ts. */
 
 export const VIEW_IDS = [
-  "overview", "live", "sessions", "approvals", "goals", "schedules", "agents", "memory", "mcp", "usage", "policy", "secrets", "logs", "system",
+  "overview", "live", "sessions", "approvals", "browser", "goals", "schedules", "agents", "memory", "mcp", "plugins", "usage", "policy", "secrets", "logs", "system",
 ] as const;
 
 export type ViewId = (typeof VIEW_IDS)[number];
@@ -30,11 +30,13 @@ export const VIEWS: readonly ViewMeta[] = [
   { id: "live", label: "Live runs", short: "Live", description: "Every model turn and tool call as it happens", group: "Operate", key: "l" },
   { id: "sessions", label: "Conversations", short: "Chat", description: "Talk to the agent and read past sessions", group: "Operate", key: "c" },
   { id: "approvals", label: "Approvals", short: "Approvals", description: "Actions waiting for your decision", group: "Operate", key: "a" },
+  { id: "browser", label: "Browser", short: "Browser", description: "See the agent's browser and take it over", group: "Operate", key: "b" },
   { id: "goals", label: "Goals & outreach", short: "Goals", description: "Long-running goals, the heartbeat and unsolicited offers", group: "Plan", key: "g" },
   { id: "schedules", label: "Schedules", short: "Schedules", description: "Routines and timers", group: "Plan", key: "s" },
   { id: "agents", label: "Agents & skills", short: "Agents", description: "Custom agents and the skills they can load", group: "Capabilities", key: "k" },
   { id: "memory", label: "Memory", short: "Memory", description: "What the agent remembers", group: "Capabilities", key: "m" },
   { id: "mcp", label: "MCP servers", short: "MCP", description: "Outside tools the agent can use", group: "Capabilities", key: "t" },
+  { id: "plugins", label: "Plugins", short: "Plugins", description: "What watches outside services for the agent", group: "Capabilities", key: "n" },
   { id: "usage", label: "Usage", short: "Usage", description: "Tokens, estimated spend and the wallet", group: "Govern", key: "u" },
   { id: "policy", label: "Policy", short: "Policy", description: "What tools may do without asking", group: "Govern", key: "p" },
   { id: "secrets", label: "Secrets", short: "Secrets", description: "Secrets the agent may use, and every use", group: "Govern", key: "x" },
@@ -73,6 +75,11 @@ export function parseHash(hash: string): Route {
 export function formatRoute(route: Route): string {
   if (route.param === null || route.param === "") return `#/${route.view}`;
   return `#/${route.view}/${route.param.split("/").map((segment) => encodeURIComponent(segment)).join("/")}`;
+}
+
+/** Link to a session's tab in the agent's browser. */
+export function browserHref(sessionKey: string): string {
+  return formatRoute({ view: "browser", param: sessionKey });
 }
 
 /** Link to a conversation. */

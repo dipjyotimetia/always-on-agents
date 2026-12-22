@@ -715,6 +715,80 @@ export type DashboardSnapshot = {
   offers: { open: number };
 };
 
+/* ---------- plugins ---------- */
+
+export type PluginStatus = {
+  name: string;
+  description: string;
+  /** False for the operator's own, from DATA_DIR/plugins. */
+  builtIn: boolean;
+  /** waiting: a limit has to pass first. failing: it runs, but its last check failed. broken: it could not start. */
+  state: "running" | "waiting" | "failing" | "broken" | "off";
+  error: string | null;
+  everySeconds: number | null;
+  lastCheckAt: string | null;
+  nextCheckAt: string | null;
+  lastEventAt: string | null;
+  tools: string[];
+  facts: { label: string; value: string; problem?: boolean }[];
+};
+
+export type PluginsResponse = { plugins: PluginStatus[]; configPath: string };
+
+/* ---------- the agent's browser ---------- */
+
+/** One session with a page open. */
+export type BrowserTab = {
+  key: string;
+  url: string;
+  title: string;
+  /** The operator has taken it over. */
+  held: boolean;
+  /** The agent asked the operator to do a step here. */
+  handover: { approvalId: string; reason: string } | null;
+};
+
+export type BrowserTabsResponse = { enabled: boolean; tabs: BrowserTab[] };
+
+/** What a tab looks like now. */
+export type BrowserFrame = {
+  key: string;
+  url: string;
+  title: string;
+  held: boolean;
+  /** The page's size; clicks use the same coordinates. */
+  width: number;
+  height: number;
+  /** A JPEG as base64. */
+  image: string;
+  /** The last dialog or blocked window, if any. */
+  note: string | null;
+  /** The session's own tabs; `index` selects one. */
+  pages: { index: number; title: string; active: boolean }[];
+};
+
+export const BROWSER_KEYS = [
+  "Enter", "Tab", "Shift+Tab", "Backspace", "Delete", "Escape", "Space",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", "Control+A",
+] as const;
+export type BrowserKey = (typeof BROWSER_KEYS)[number];
+
+/** Where the finger or mouse was, and when, in milliseconds from the press. */
+export type BrowserPoint = { x: number; y: number; at: number };
+/** The longest press the browser repeats. */
+export const MAX_PRESS_MS = 20_000;
+
+export type BrowserAction =
+  | { type: "click"; x: number; y: number }
+  /** Press, move along the points and release: a slider, a puzzle piece, or press and hold. */
+  | { type: "drag"; points: BrowserPoint[] }
+  | { type: "text"; text: string }
+  | { type: "key"; key: BrowserKey }
+  | { type: "scroll"; by: number }
+  | { type: "back" }
+  | { type: "reload" }
+  | { type: "page"; index: number };
+
 /* ---------- writes ---------- */
 
 export type OkResponse = { ok: true };

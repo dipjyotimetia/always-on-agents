@@ -12,6 +12,7 @@ export type SecretUse =
 
 /** Values shorter than this are not redacted: they would mangle ordinary output. */
 const MIN_REDACT_LENGTH = 6;
+const REF_CACHE_MS = 60 * 60_000;
 
 /**
  * Holds the secret catalog, fetches values on demand and scrubs every value it has
@@ -24,6 +25,8 @@ export class SecretBroker {
   /** When each secret that could not be loaded was last tried. */
   private readonly failedAt = new Map<string, number>();
   private readonly cache = new Map<string, { ref: string; value: string; at: number }>();
+  /** Values read with resolveRef, by reference. */
+  private readonly refs = new Map<string, { value: string; at: number }>();
   /** Every form of every value seen, mapped to its secret's name. Never shrinks. */
   private readonly known = new Map<string, string>();
   private readonly resolveOp: SecretResolver | undefined;
@@ -110,22 +113,43 @@ export class SecretBroker {
     if (!spec) throw new Error(`unknown secret: ${name}`);
     const cached = this.cache.get(name);
     if (cached && cached.ref === spec.ref && Date.now() - cached.at < this.cacheMs) return cached.value;
-    let value: string | undefined;
-    if (isOpRef(spec.ref)) {
-      if (!this.resolveOp) throw new Error("1Password is not configured (set OP_SERVICE_ACCOUNT_TOKEN or a systemd credential)");
-      value = await this.resolveOp(spec.ref);
-    } else if (isVaultRef(spec.ref)) {
-      if (!this.resolveVault) throw new Error("local vault is not configured");
-      value = await this.resolveVault(spec.ref.slice("vault:".length));
-    } else if (spec.ref.startsWith("env:")) {
-      value = this.env[spec.ref.slice("env:".length)];
-    } else {
-      throw new Error(`unsupported secret ref for ${name}`);
-    }
-    if (!value) throw new Error(`secret ${name} is empty or missing`);
+    const value = await this.read(spec.ref, `secret ${name}`);
     if (isOneTimeRef(spec.ref)) return value;
     this.remember(name, value);
     this.cache.set(name, { ref: spec.ref, value, at: Date.now() });
+    return value;
+  }
+
+  /** The value behind a reference. `label` names it in errors, which never hold the value. */
+  private async read(ref: string, label: string): Promise<string> {
+    let value: string | undefined;
+    if (isOpRef(ref)) {
+      if (!this.resolveOp) throw new Error("1Password is not configured (set OP_SERVICE_ACCOUNT_TOKEN or a systemd credential)");
+      value = await this.resolveOp(ref);
+    } else if (isVaultRef(ref)) {
+      if (!this.resolveVault) throw new Error("local vault is not configured");
+      value = await this.resolveVault(ref.slice("vault:".length));
+    } else if (ref.startsWith("env:")) {
+      value = this.env[ref.slice("env:".length)];
+    } else {
+      throw new Error(`unsupported secret ref for ${label}`);
+    }
+    if (!value) throw new Error(`${label} is empty or missing`);
+    return value;
+  }
+
+  /**
+   * A value the operator's own settings refer to, for the runtime's use rather than the
+   * agent's: it needs no catalog entry, and list_secrets does not show it. Kept for an
+   * hour, because 1Password limits how often a service account may read.
+   */
+  async resolveRef(ref: string, owner: string, options: { fresh?: boolean } = {}): Promise<string> {
+    const cached = this.refs.get(ref);
+    if (cached && !options.fresh && Date.now() - cached.at < REF_CACHE_MS) return cached.value;
+    const value = await this.read(ref, `the secret ${ref} of ${owner}`);
+    if (isOneTimeRef(ref)) return value;
+    this.remember(owner, value);
+    this.refs.set(ref, { value, at: Date.now() });
     return value;
   }
 

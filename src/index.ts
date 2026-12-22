@@ -27,6 +27,10 @@ export { compactMessages } from "./agent/loop.js";
 export { runWorker } from "./worker/worker.js";
 export { runScheduler } from "./timers/scheduler.js";
 export { runDispatcher, createWebhookDelivery, type Delivery, type DeliverFn } from "./outbox/dispatcher.js";
+export {
+  definePlugin, PLUGIN_API_VERSION, RetryLater,
+  type Plugin, type PluginContext, type PluginEvent, type PluginFact, type PluginParts, type PluginState, type PluginTool,
+} from "./plugins/types.js";
 export { isStopped } from "./core/stop.js";
 export { getBacklogMetrics } from "./ops/metrics.js";
 export { listSilences, silenceStats } from "./ops/silence.js";

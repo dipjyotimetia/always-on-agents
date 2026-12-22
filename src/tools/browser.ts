@@ -23,7 +23,7 @@ import { numberField, stringField } from "../util/json.js";
 export const BROWSER_TOOLS = new Set([
   "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_select",
   "browser_press", "browser_hover", "browser_scroll", "browser_wait", "browser_tabs",
-  "browser_screenshot", "browser_back", "browser_close",
+  "browser_screenshot", "browser_back", "browser_handover", "browser_close",
 ]);
 
 /** Tools that act on what the page shows, so an approval must name the page and the element. */
@@ -34,6 +34,11 @@ const TAB_IDLE_MS = 30 * 60_000;
 /** A page can open windows without end; past this many, new ones are closed. */
 const MAX_TABS = 8;
 const MAX_WAIT_SECONDS = 30;
+const VIEWPORT = { width: 1280, height: 900 };
+/** The agent gets a tab back when the operator has done nothing in it for this long. */
+const HOLD_IDLE_MS = 10 * 60_000;
+/** The tab the operator opens from the control UI, for example to sign in somewhere. */
+export const OPERATOR_TAB = "ui:browser";
 
 type Tabs = {
   pages: Page[];
@@ -42,7 +47,11 @@ type Tabs = {
   notes: string[];
   /** Answer the next confirm or prompt with OK. */
   acceptDialogs: boolean;
+  /** Set while the operator has taken over: when they last did something, and their screen's size. */
+  held?: { at: number; viewport: Viewport };
 };
+
+export type Viewport = { width: number; height: number };
 
 /** What a page action is aimed at, stored with an approval and checked again when it runs. */
 export type BrowserTarget = { page: string; element?: string };
@@ -58,15 +67,19 @@ export class BrowserManager {
 
   private readonly config: Config;
 
-  constructor(config: Config) {
+  /** Tabs with work waiting in them are not idle. */
+  private readonly keepOpen: (key: string) => boolean;
+
+  constructor(config: Config, opts: { keepOpen?: (key: string) => boolean } = {}) {
     this.config = config;
+    this.keepOpen = opts.keepOpen ?? (() => false);
     this.sweeper = setInterval(() => void this.closeIdle(), 60_000);
     this.sweeper.unref();
   }
 
   /** Close tabs nothing has used for a while, and the browser once no tab is left. */
   async closeIdle(now = Date.now(), idleMs = TAB_IDLE_MS): Promise<number> {
-    const idle = [...this.sessions.keys()].filter((key) => now - (this.lastUsed.get(key) ?? 0) >= idleMs);
+    const idle = [...this.sessions.keys()].filter((key) => now - (this.lastUsed.get(key) ?? 0) >= idleMs && !this.keepOpen(key));
     for (const key of idle) {
       await this.closePage(key);
       this.expired.add(key);
@@ -93,7 +106,7 @@ export class BrowserManager {
         // Chromium skips a proxy for loopback addresses unless told otherwise.
         proxy: { server: proxy.server, username: proxy.username, password: proxy.password, bypass: "<-loopback>" },
         ...(this.config.browserExecutable ? { executablePath: this.config.browserExecutable } : {}),
-        viewport: { width: 1280, height: 900 },
+        viewport: VIEWPORT,
         args: [
           // No --disable-features here: Chromium keeps only the last one, and Playwright's own
           // stops Chromium from refusing plain http pages (HTTPS-First mode).
@@ -152,6 +165,7 @@ export class BrowserManager {
         void popup.close().catch(() => undefined);
       } else {
         this.adopt(key, tabs, popup);
+        if (tabs.held) void popup.setViewportSize(tabs.held.viewport).catch(() => undefined);
       }
     });
     page.on("dialog", (dialog) => {
@@ -168,6 +182,37 @@ export class BrowserManager {
         tabs.active = last;
       }
     });
+  }
+
+  /** Every session with a page open. Does not count as use. */
+  openSessions(): [string, Tabs][] {
+    return [...this.sessions];
+  }
+
+  /** True while the operator has this session's tabs; a hold they left lapses. */
+  isHeld(key: string): boolean {
+    const held = this.sessions.get(key)?.held;
+    if (held === undefined) return false;
+    if (Date.now() - held.at < HOLD_IDLE_MS) return true;
+    void this.handBack(key);
+    return false;
+  }
+
+  /** Give this session's tabs to the operator, at the size of their screen. */
+  async takeOver(key: string, viewport: Viewport): Promise<void> {
+    const tabs = this.sessions.get(key);
+    if (!tabs) return;
+    this.lastUsed.set(key, Date.now());
+    tabs.held = { at: Date.now(), viewport };
+    await Promise.all(tabs.pages.map((page) => page.setViewportSize(viewport).catch(() => undefined)));
+  }
+
+  async handBack(key: string): Promise<void> {
+    const tabs = this.sessions.get(key);
+    if (!tabs?.held) return;
+    delete tabs.held;
+    this.lastUsed.set(key, Date.now());
+    await Promise.all(tabs.pages.map((page) => page.setViewportSize(VIEWPORT).catch(() => undefined)));
   }
 
   /** True when the page and every frame in it are on hosts the operator trusts. */
@@ -218,6 +263,10 @@ function openTabs(browser: BrowserManager, key: string): Tabs {
   return tabs;
 }
 
+function assertNotHeld(browser: BrowserManager, key: string): void {
+  if (browser.isHeld(key)) throw new Error("the operator is using this tab right now; end this run or do something else until they hand it back");
+}
+
 function refArg(value: unknown): string {
   if (typeof value !== "string" || !REF.test(value)) throw new Error("ref must look like e12 or f1e3, from browser_snapshot");
   return value;
@@ -258,16 +307,18 @@ async function withElement<T>(page: Page, ref: string, use: (element: ElementHan
 export async function browserTarget(
   browser: BrowserManager, key: string, name: string, args: Record<string, unknown>,
 ): Promise<BrowserTarget | undefined> {
-  if (!PAGE_ACTIONS.has(name)) return undefined;
+  if (!PAGE_ACTIONS.has(name) && name !== "browser_handover") return undefined;
   const { active } = openTabs(browser, key);
   const page = active.url();
+  if (name === "browser_handover") return { page };
+  assertNotHeld(browser, key);
   return name === "browser_press" ? { page } : { page, element: await describeRef(active, refArg(args["ref"])) };
 }
 
 /** The target stored with an approved call. */
 export function storedTarget(name: string, args: Record<string, unknown>): BrowserTarget | undefined {
   const page = stringField(args, "page");
-  if (!PAGE_ACTIONS.has(name) || page === undefined) return undefined;
+  if ((!PAGE_ACTIONS.has(name) && name !== "browser_handover") || page === undefined) return undefined;
   const element = stringField(args, "element");
   return { page, ...(element !== undefined ? { element } : {}) };
 }
@@ -293,6 +344,13 @@ export async function runBrowserTool(
   args: Record<string, unknown>,
   expected?: BrowserTarget,
 ): Promise<{ content: string; untrusted: boolean }> {
+  if (name === "browser_handover") {
+    // Runs once the operator has answered: whatever they did, the page they left is the result.
+    const tabs = openTabs(browser, key);
+    await browser.handBack(key);
+    return await guarded(browser, tabs, async () => await showPage(config, browser, tabs, 0));
+  }
+  assertNotHeld(browser, key);
   if (name === "browser_close") {
     await browser.closePage(key);
     return { content: "closed the browser tabs", untrusted: false };
@@ -470,6 +528,7 @@ export async function fillSecrets(
   expected?: { page: string; elements: readonly string[] },
 ): Promise<{ content: string; untrusted: boolean }> {
   const tabs = openTabs(browser, key);
+  assertNotHeld(browser, key);
   return await guarded(browser, tabs, async () => {
     const page = tabs.active;
     if (expected) {

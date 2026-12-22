@@ -11,6 +11,7 @@ import type { ViewId, ViewProps } from "./lib/route.js";
 import { useRoute } from "./lib/use-route.js";
 import { Agents } from "./views/Agents.js";
 import { Approvals } from "./views/Approvals.js";
+import { Browser } from "./views/Browser.js";
 import { Conversations } from "./views/Conversations.js";
 import { Goals } from "./views/Goals.js";
 import { Live } from "./views/Live.js";
@@ -18,6 +19,7 @@ import { Logs } from "./views/Logs.js";
 import { McpServers } from "./views/McpServers.js";
 import { Memory } from "./views/Memory.js";
 import { Overview } from "./views/Overview.js";
+import { Plugins } from "./views/Plugins.js";
 import { Policy } from "./views/Policy.js";
 import { Schedules } from "./views/Schedules.js";
 import { Secrets } from "./views/Secrets.js";
@@ -29,11 +31,13 @@ const VIEW_COMPONENTS: Record<ViewId, ComponentType<ViewProps>> = {
   live: Live,
   sessions: Conversations,
   approvals: Approvals,
+  browser: Browser,
   goals: Goals,
   schedules: Schedules,
   agents: Agents,
   memory: Memory,
   mcp: McpServers,
+  plugins: Plugins,
   usage: Usage,
   policy: Policy,
   secrets: Secrets,

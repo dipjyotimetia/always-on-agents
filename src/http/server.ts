@@ -19,6 +19,8 @@ import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpOauthCallback } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
+import type { BrowserManager } from "../tools/browser.js";
+import { PLUGIN_SOURCE, type PluginHost } from "../plugins/host.js";
 import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
 
 export type HandlerDeps = {
@@ -35,6 +37,10 @@ export type HandlerDeps = {
   serveListener?: boolean;
   /** Secret broker, for the Secrets view. */
   secrets?: SecretBroker;
+  /** Plugins from plugins.json, for the Plugins view. */
+  plugins?: PluginHost;
+  /** The agent's browser, for the Browser view. */
+  browser?: BrowserManager;
   /** Loop heartbeats for GET /ready; without it /ready checks only the database. */
   health?: Health;
   /** Host and process sampler for GET /api/system; without it each request samples afresh. */
@@ -247,7 +253,7 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   const body = parseBody(raw);
   const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
   const source = String(rawSource ?? "webhook");
-  if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator"].includes(source)) {
+  if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator", PLUGIN_SOURCE].includes(source)) {
     return reply(400, { error: "reserved event source" });
   }
   const sourceId = String(rawSourceId ?? rawId ?? "");
@@ -257,7 +263,7 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   if (inboxId !== undefined && inboxId !== "default") return reply(400, { error: "unknown inboxId; leave it out" });
 
   const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
-  if (sessionKey && /^(routine|ephemeral|task|chat|ui|cli|email):/.test(sessionKey)) {
+  if (sessionKey && /^(routine|ephemeral|task|chat|ui|cli|email|plugin):/.test(sessionKey)) {
     return reply(400, { error: "reserved session key" });
   }
   const result = insertEvent(deps.db, {

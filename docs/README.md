@@ -17,12 +17,14 @@ Start with the [project README](../README.md) for the quick start.
 - [1Password](setup/1password.md): let the agent use secrets without seeing them.
 - [Discord](setup/discord.md): chat, notifications and approval buttons.
 - [Email with AgentMail](setup/email.md): an inbox for the agent, with approved replies.
+- [X (Twitter)](setup/x.md): hear about new posts from accounts you choose or your home timeline.
 
 ## Use it
 
 - [Configuration](configuration.md): every environment variable, the `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](operations.md): the CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
 - [Tools, agents and skills](tools-and-agents.md): what the agent can do, the browser, MCP, custom agents, memory and checkpoints.
+- [Plugins](plugins.md): turn on what watches outside services for the agent, and write your own.
 - [Observability](observability.md): OpenTelemetry traces and metrics, Langfuse, what content is captured, and the bundled Grafana and Langfuse stacks.
 - [Backup, restore and schema versions](backup-and-restore.md): what a backup holds, encryption and the vault key, scheduling, the restore procedure, and going back after an upgrade.
 

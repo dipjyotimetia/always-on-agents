@@ -339,6 +339,10 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   // --- Secrets and money --------------------------------------------------------
   program.commandsGroup("Secrets and money:");
 
+  program.command("plugin").description("plugins from DATA_DIR/plugins.json")
+    .command("list").description("every plugin, whether it is on, and what is wrong with it")
+    .action(async () => (await runtime()).pluginList());
+
   const secrets = program.command("secrets").description("secret catalog (values are never printed)");
   secrets.command("list").description("catalog").action(async () => (await runtime()).secretsList());
   secrets.command("check").description("fetch every secret once, without printing values")

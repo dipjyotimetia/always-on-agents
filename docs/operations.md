@@ -122,6 +122,7 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `checkpoint diff <id>` | Show what changed since a snapshot. |
 | `checkpoint rollback <id> [file]` | Restore the workspace, or one file, from a snapshot. |
 | `policy check <tool> [json-args]` | Show how the policy decides a call, trusted and untrusted. |
+| `plugin list` | Every [plugin](plugins.md), whether it is on, and what is wrong with it. |
 | `secrets list` | Show the secret catalog (names and targets, never values). |
 | `vault put <name> <secret\|note> <label>` | Seal a value read from stdin. Reference it from the catalog as `vault:<name>`. |
 | `vault list` | List sealed entries (names, kinds, versions). Values are not shown. |
@@ -179,6 +180,8 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `GET /api/outreach` | operator | The outreach budget (allowed now, or why not), its settings, offers in the last 24 hours and recent offers. |
 | `POST /api/outreach/reopen` | operator | Allow offers about a declined topic again. JSON body: `topic`. |
 | `GET /api/system` | operator | Host, process, storage, loop, queue and remote-access status (the System view). Never exposed to the agent's tools. |
+| `GET /api/plugins`, `POST /api/plugins/<name>/check` | operator | [Plugins](plugins.md) and their state; check one now. |
+| `/api/browser` and below | operator | The agent's open pages, a picture of one, and [taking it over](tools-and-agents.md#take-over-the-browser). |
 | `GET /api/security` | operator | The remote-access posture alone: listeners, sign-in methods, Tailscale and Funnel state, and findings. |
 
 Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
@@ -204,7 +207,7 @@ curl --fail-with-body http://127.0.0.1:8787/events \
     -H "x-timestamp: $ts" -H "x-signature: $sig" -d "$body"
   ```
 
-- `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli` and `operator` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:` or `chat:`.
+- `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli`, `operator` and `plugin` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:`, `chat:`, `ui:`, `cli:`, `email:` or `plugin:`.
 - `sourceId` (or `id`) is required. A repeated `source` and `sourceId` is deduplicated.
 - `payload` is what the agent sees; without it the whole body is used.
 
@@ -281,10 +284,12 @@ Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite i
 - **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
 - **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). Untrusted sessions can be cleared here.
 - **Approvals**: approve or deny deferred actions. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided.
+- **Browser**: the pages the agent has open. Watch one, or [take it over](tools-and-agents.md#take-over-the-browser) to sign in or get past a CAPTCHA, also from a phone.
 - **Goals & outreach**: long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat routine (schedule, last run) and the outreach budget (whether an offer is allowed now, and why not), with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
 - **Schedules**: routines (run now, pause, resume) and pending timers.
 - **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject. Agent files that cannot be loaded are named.
 - **MCP servers**: add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
+- **Plugins**: what [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now.
 - **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults), **Secrets** (catalog and access log) and **Logs** (inbox events, with retry for those it gave up on; outgoing messages, with the reason a delivery failed and buttons to send it again or say whether it arrived).
 - **System**: host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process (memory, CPU, event-loop delay, child processes), the database and WAL size, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 - A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).

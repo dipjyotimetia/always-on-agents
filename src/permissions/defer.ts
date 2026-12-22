@@ -197,3 +197,14 @@ export function submitApproval(
     return { deferred, inserted: result.inserted, eventId: result.event?.id ?? null };
   }).immediate();
 }
+
+const HANDOVER = "status = 'pending' AND tool_name IN ('browser_handover', 'sdk:browser_handover')";
+
+/** Requests that the operator do a step in the agent's browser. */
+export function pendingHandovers(db: Db): DeferredCall[] {
+  return db.query<DeferredCall, []>(`SELECT * FROM deferred_calls WHERE ${HANDOVER} ORDER BY created_at DESC`).all();
+}
+
+export function hasPendingHandover(db: Db, sessionKey: string): boolean {
+  return db.query(`SELECT 1 FROM deferred_calls WHERE ${HANDOVER} AND session_key = ? LIMIT 1`).get(sessionKey) !== null;
+}

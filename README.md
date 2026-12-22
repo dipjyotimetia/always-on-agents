@@ -133,6 +133,7 @@ Events land in a durable inbox. A leased worker claims them per session and star
 ## Documentation
 
 - [Architecture](docs/architecture.md): primitives, module map, event lifecycle, engines, trust and taint.
+- [Plugins](docs/plugins.md): follow accounts on [X](docs/setup/x.md), or write your own.
 - [Configuration](docs/configuration.md): every environment variable, `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](docs/operations.md): CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
 - [Tools, agents and skills](docs/tools-and-agents.md): the tool list, browser, MCP, custom agents, memory and checkpoints.

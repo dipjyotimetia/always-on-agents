@@ -19,6 +19,8 @@ import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { createElicitation, loadMcpRuntimeByName, recordMcpStatus, saveMcpServer } from "../src/mcp/store.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { recordOffer, resolveOffer } from "../src/outbox/offers.js";
+import { createXPlugin } from "../src/plugins/builtin/x.js";
+import { OPERATOR_TAB, runBrowserTool } from "../src/tools/browser.js";
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { saveRoutine } from "../src/timers/routines.js";
 import { createFollowup } from "../src/timers/store.js";
@@ -309,6 +311,84 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: { goalS
   await page.keyboard.press("Escape");
 }
 
+/** What the agent's own browser shows: a sign-in only the operator can finish. */
+const SHOP_PAGE = `<!doctype html><meta name="viewport" content="width=device-width"><title>Corner shop</title>
+<style>body{font:18px sans-serif;margin:24px;max-width:420px}input,button{display:block;width:100%;height:48px;font-size:18px;margin:12px 0;box-sizing:border-box}</style>
+<h1>Check your phone</h1><input id="slide" type="range" value="0" style="height:40px" aria-label="Slide to unlock"><p>Enter the code we sent you.</p><input id="code" aria-label="Code">
+<button onclick="document.body.innerHTML='<h1>Signed in with '+code.value+'</h1>'">Continue</button>`;
+
+async function openShop({ config, db, services }: Runtime, url: string): Promise<string> {
+  const { browser } = services();
+  if (!browser) throw new Error("the runtime has no browser");
+  await runBrowserTool(config, browser, "ui:shop", "browser_navigate", { url });
+  await browser.open(OPERATOR_TAB);
+  return createDeferredCall(db, {
+    sessionKey: "ui:shop", toolName: "browser_handover", args: { reason: "Enter the code from your phone, then press Continue.", page: url },
+  }).id;
+}
+
+/** On a phone: take over the tab the agent asked about, do the step, and hand it back. */
+async function takeOver(page: Page, base: string, runtime: Runtime, handoverId: string, label: string): Promise<void> {
+  await page.goto(`${base}/ui#/approvals`);
+  await settle(page);
+  await shot(page, `${label}-approval`, false);
+  await page.getByRole("link", { name: "Open the browser" }).tap();
+  await page.getByRole("button", { name: "Take over" }).tap();
+  const screen = page.locator(".screen-held");
+  await screen.waitFor({ timeout: 8_000 });
+  await checkLayout(page, `${label} taken over`);
+  await checkTouch(page, `${label} taken over`);
+  const box = await screen.boundingBox();
+  if (!box) throw new Error("no picture of the page");
+  const press = (x: number, y: number) => screen.tap({ position: { x: Math.min(x, box.width - 5), y } });
+  const inShop = () => runtime.services().browser?.openSessions().find(([key]) => key === "ui:shop")?.[1].active;
+  // Where the field and the button are, asked of the page itself.
+  const middle = async (selector: string) => {
+    const at = await inShop()?.locator(selector).boundingBox();
+    if (!at) throw new Error(`the page has no ${selector}`);
+    return [at.x + at.width / 2, at.y + at.height / 2] as const;
+  };
+  // Slide with a real touch, which would scroll the control UI if the picture did not claim it.
+  await page.getByRole("button", { name: "Drag or hold" }).tap();
+  await screen.scrollIntoViewIfNeeded();
+  const slide = await middle("#slide");
+  const picture = await screen.boundingBox();
+  const track = await inShop()?.locator("#slide").boundingBox();
+  if (!picture || !track) throw new Error("no slider");
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", x: number) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: type === "touchEnd" ? [] : [{ x: picture.x + x, y: picture.y + slide[1] }],
+  });
+  await touch("touchStart", track.x + 8);
+  for (let step = 1; step <= 10; step++) {
+    await touch("touchMove", track.x + 8 + (track.width - 16) * step / 10);
+    await page.waitForTimeout(30);
+  }
+  await touch("touchEnd", 0);
+  // The page gets the movement at the pace it was made, so give it time to arrive.
+  let slid = 0;
+  for (let at = 0; at < 50 && slid < 90; at++) {
+    await page.waitForTimeout(100);
+    slid = Number(await inShop()?.locator("#slide").inputValue());
+  }
+  await page.waitForTimeout(1_000);
+  if (slid < 90) fail(`${label}: the slider is at ${slid}`);
+  await shot(page, `${label}-dragged`, false);
+  await page.getByRole("button", { name: "Drag or hold" }).tap();
+  await press(...await middle("#code"));
+  await page.getByLabel("Text to type into the page").fill("731904");
+  await page.getByRole("button", { name: "Type", exact: true }).tap();
+  await page.waitForTimeout(1_000);
+  await shot(page, `${label}-taken-over`, true);
+  await press(...await middle("button"));
+  await inShop()?.getByText("Signed in with 731904").waitFor({ timeout: 5_000 });
+  await page.getByRole("button", { name: "I did it" }).tap();
+  await page.locator(".toast", { hasText: "Handed back" }).waitFor({ timeout: 8_000 });
+  for (let at = 0; at < 50 && getDeferredCall(runtime.db, handoverId)?.status !== "executed"; at++) await page.waitForTimeout(100);
+  const status = getDeferredCall(runtime.db, handoverId)?.status;
+  if (status !== "executed") fail(`handover: status is ${status}`);
+}
+
 async function main(): Promise<number> {
   if (!existsSync(path.join(uiDir, "index.html"))) {
     console.error("dist/ui is missing: run `bun run build` first");
@@ -324,12 +404,23 @@ async function main(): Promise<number> {
   const port = await freePort();
   process.env["BRAIN"] = "mock";
   process.env["APPROVAL_SECRET"] = SECRET;
+  process.env["SMOKE_X_TOKEN"] = "smoke-x-token";
+  mkdirSync(path.join(root, "data"), { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(root, "data", "plugins.json"), JSON.stringify({
+    plugins: { x: { settings: { accounts: ["example", "gone"], bearerToken: "env:SMOKE_X_TOKEN" } }, "my-feed": {} },
+  }));
+  // Stands in for X's API: one account, nothing new.
+  const xFetch = Object.assign(async () => Response.json({ data: [{ id: "1", username: "example" }] }), { preconnect: () => undefined });
+  const shop = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(SHOP_PAGE, { headers: { "content-type": "text/html" } }) });
+  const executable = [process.env["CHROMIUM_PATH"], "/opt/pw-browsers/chromium"].find((file) => file !== undefined && existsSync(file));
   const runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", approvalSecret: SECRET,
-      port, host: "127.0.0.1", uiDir, sandbox: "none", browser: false, compactWithModel: false,
+      port, host: "127.0.0.1", uiDir, sandbox: "none", compactWithModel: false,
+      webFetchAllowPrivate: true, ...(executable ? { browserExecutable: executable } : {}),
       heartbeatCron: "0 * * * *", agentName: "Atlas", outreachHours: { start: 0, end: 24 },
     },
+    plugins: [createXPlugin({ fetchImpl: xFetch })],
   });
   await setPassword(runtime.db, runtime.config, "setup", PASSWORD);
   const ids = seed(runtime);
@@ -343,6 +434,7 @@ async function main(): Promise<number> {
   // Let the worker answer the seeded messages so transcripts and runs exist.
   await new Promise((resolve) => setTimeout(resolve, 2_500));
   seedMcp(runtime);
+  const handoverId = await openShop(runtime, `http://127.0.0.1:${shop.port}/`);
 
   const contexts: BrowserContext[] = [];
   try {
@@ -397,6 +489,7 @@ async function main(): Promise<number> {
           await page.locator(".split-list").waitFor({ state: "visible", timeout: 4_000 });
         }
         if (theme === "dark" && size.name === "desktop") await exercise(page, base, runtime, ids);
+        if (theme === "dark" && size.name === "phone") await takeOver(page, base, runtime, handoverId, prefix);
         if (size.name === "desktop") {
           await page.reload();
           await page.getByRole("button", { name: "Sign out" }).click();
@@ -415,6 +508,7 @@ async function main(): Promise<number> {
     controller.abort();
     await serving;
     await runtime.close();
+    shop.stop(true);
     rmSync(root, { recursive: true, force: true });
   }
   console.log(`screenshots: ${outDir}`);
