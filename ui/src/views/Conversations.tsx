@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
+import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
@@ -8,11 +9,13 @@ import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../component
 import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary } from "../lib/describe-call.js";
-import { ago, plural, tokens, usd } from "../lib/format.js";
-import { useLive } from "../lib/live.js";
+import { plural, tokens, usd } from "../lib/format.js";
+import { readDraft, writeDraft } from "../lib/drafts.js";
+import { useWorking } from "../lib/live.js";
 import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
 import { sessionHref, type ViewProps } from "../lib/route.js";
-import { buildTranscript, countMessage, type TranscriptItem } from "../lib/transcript.js";
+import { useListScroll } from "../lib/use-route.js";
+import { buildTranscript, countMessage, sameItem, type TranscriptItem } from "../lib/transcript.js";
 
 /** `before` is how many copies of the text the transcript held when it was sent, so repeating "yes" still shows. */
 type Queued = { key: string; text: string; before: number; eventId: number | null };
@@ -27,7 +30,7 @@ function SessionList({ sessions, current, onNew, more }: {
   sessions: readonly SessionListRow[]; current: string | null; onNew(): void; more: ReactNode;
 }) {
   const [search, setSearch] = useState("");
-  const needle = search.trim().toLowerCase();
+  const needle = useDeferredValue(search).trim().toLowerCase();
   const shown = needle
     ? sessions.filter((row) => row.sessionKey.toLowerCase().includes(needle) || row.summary.toLowerCase().includes(needle))
     : sessions;
@@ -56,7 +59,7 @@ function SessionList({ sessions, current, onNew, more }: {
                     <Badge tone="warn">{row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}</Badge>
                   ) : null}
                   {row.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-                  <span>{ago(row.updatedAt)}</span>
+                  <span><Ago at={row.updatedAt} /></span>
                   {row.costUsd ? <span>{usd(row.costUsd)}</span> : null}
                 </span>
               </a>
@@ -69,7 +72,7 @@ function SessionList({ sessions, current, onNew, more }: {
   );
 }
 
-function Bubble({ item }: { item: TranscriptItem }) {
+const Bubble = memo(function Bubble({ item }: { item: TranscriptItem }) {
   switch (item.kind) {
     case "user":
       return <div className={item.who === "event" ? "msg msg-event" : "msg msg-user"}><span className="msg-who">{item.who}</span>{item.text}</div>;
@@ -92,7 +95,10 @@ function Bubble({ item }: { item: TranscriptItem }) {
         </div>
       );
   }
-}
+}, (before, after) => sameItem(before.item, after.item));
+
+/** How many messages a long conversation opens with, and adds with each "Show earlier". */
+const MESSAGE_PAGE = 150;
 
 type TranscriptSource = Pick<SessionDetail, "sessionKey" | "transcript">;
 
@@ -101,7 +107,12 @@ function Transcript({ detail, queued, failed, working }: {
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const items = detail ? buildTranscript(detail.transcript) : [];
+  const entries = detail?.transcript;
+  const items = useMemo(() => (entries ? buildTranscript(entries) : []), [entries]);
+  // The first message shown. It stays put as messages arrive, so what you read does not move.
+  const [from, setFrom] = useState(() => Math.max(0, items.length - MESSAGE_PAGE));
+  const first = Math.min(from, Math.max(0, items.length - MESSAGE_PAGE));
+  const fromEnd = useRef<number | null>(null);
   const showQueued = queued !== null && detail !== null && queued.key === detail.sessionKey && !arrived(queued, detail);
   const size = items.length + (showQueued ? 1 : 0) + (working ? 1 : 0);
   const sessionKey = detail?.sessionKey ?? "";
@@ -118,6 +129,13 @@ function Transcript({ detail, queued, failed, working }: {
     const el = scroller.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [size]);
+  // Earlier messages go in above what is on screen: keep the distance to the end.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when earlier messages are added.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && fromEnd.current !== null) el.scrollTop = el.scrollHeight - fromEnd.current;
+    fromEnd.current = null;
+  }, [first]);
 
   return (
     <div
@@ -133,7 +151,21 @@ function Transcript({ detail, queued, failed, working }: {
           {detail ? "No messages stored yet." : "Start a new conversation. The agent answers with tools and memory, the same as on Discord."}
         </EmptyState>
       ) : null}
-      {items.map((item) => <Bubble key={item.key} item={item} />)}
+      {first > 0 ? (
+        <Button
+          size="small"
+          className="msgs-earlier"
+          onClick={() => {
+            const el = scroller.current;
+            fromEnd.current = el ? el.scrollHeight - el.scrollTop : null;
+            pinned.current = false;
+            setFrom(Math.max(0, first - MESSAGE_PAGE));
+          }}
+        >
+          Show earlier messages ({first})
+        </Button>
+      ) : null}
+      {items.slice(first).map((item) => <Bubble key={item.key} item={item} />)}
       {showQueued ? <div className="msg msg-user msg-queued"><span className="msg-who">{failed ? "you · could not be handled" : "you · queued"}</span>{queued.text}</div> : null}
       {working ? (
         <div className="msg msg-agent msg-working">
@@ -148,14 +180,24 @@ function Transcript({ detail, queued, failed, working }: {
 /** Touch keyboards have no Ctrl key, so the hint would only crowd the box. */
 const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+Enter to send)";
 
-function Composer({ sessionKey, onSent }: { sessionKey: string | null; onSent(result: SendMessageResponse, text: string): void }) {
-  const [text, setText] = useState("");
+function Composer({ sessionKey, focus, onSent }: {
+  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void;
+}) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  const [text, setText] = useState(() => readDraft(sessionKey));
+  const write = (value: string) => {
+    setText(value);
+    writeDraft(sessionKey, value);
+  };
+  useEffect(() => {
+    if (focus) box.current?.focus();
+  }, [focus]);
   const send = useAction({
     run: (message: string) => call(api.sendMessage, { body: { text: message, ...(sessionKey ? { sessionKey } : {}) } }),
     success: "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
     onSuccess: (result, message) => {
-      setText("");
+      write("");
       onSent(result, message);
     },
   });
@@ -174,10 +216,11 @@ function Composer({ sessionKey, onSent }: { sessionKey: string | null; onSent(re
       <label className="sr-only" htmlFor="composer">Message</label>
       <textarea
         id="composer"
+        ref={box}
         rows={2}
         value={text}
         placeholder={sessionKey ? `Message ${sessionKey}${SEND_HINT}` : `Ask the agent to do something…${SEND_HINT}`}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => write(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
@@ -192,11 +235,10 @@ function Composer({ sessionKey, onSent }: { sessionKey: string | null; onSent(re
   );
 }
 
-function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
-  sessionKey: string | null; onBack(): void; queued: Queued | null; setQueued(value: Queued | null): void; navigate: ViewProps["navigate"];
+function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: {
+  sessionKey: string | null; composing: boolean; onBack(): void; queued: Queued | null; setQueued(value: Queued | null): void; navigate: ViewProps["navigate"];
 }) {
   const detail = useSessionDetail(sessionKey);
-  const { state } = useLive();
   const confirm = useConfirm();
   const [tab, setTab] = useState<DetailTab>("transcript");
   const untaint = useAction({
@@ -206,7 +248,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
   });
   const data = detail.data ?? null;
   const missing = detail.error instanceof ApiError && detail.error.status === 404;
-  const working = sessionKey !== null && [...state.active.values()].some((run) => run.sessionKey === sessionKey);
+  const working = useWorking(sessionKey);
   // Once the sent message is in the transcript, drop the optimistic copy, so
   // it cannot reappear after compaction removes the original from the transcript.
   const seen = queued !== null && data !== null && queued.key === data.sessionKey && arrived(queued, data);
@@ -225,7 +267,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
             <p className="list-meta">
               <Badge tone="info">{data.engine}</Badge>
               {data.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-              <span>{plural(data.runs.length, "run")} · updated {ago(data.updatedAt)}</span>
+              <span>{plural(data.runs.length, "run")} · updated <Ago at={data.updatedAt} /></span>
             </p>
           ) : null}
         </div>
@@ -295,7 +337,7 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
                     : short;
                 },
               },
-              { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
             ]}
           />
         </div>
@@ -319,13 +361,14 @@ function Detail({ sessionKey, onBack, queued, setQueued, navigate }: {
                   </Disclosure>
                 ),
               },
-              { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
             ]}
           />
         </div>
       ) : null}
       <Composer
         sessionKey={sessionKey}
+        focus={composing && sessionKey === null}
         onSent={(result, text) => {
           setQueued({ key: result.sessionKey, text, eventId: result.eventId, before: data ? countMessage(data.transcript, text) : 0 });
           setTab("transcript");
@@ -342,6 +385,7 @@ export function Conversations({ route, navigate }: ViewProps) {
   const [queued, setQueued] = useState<Queued | null>(null);
   const key = route.param;
   const showDetail = key !== null || composing;
+  useListScroll(showDetail);
   return (
     <div className="split" data-detail={showDetail ? "true" : "false"}>
       <QueryView query={sessions} skeleton={<section className="panel split-list"><Skeleton lines={6} /></section>}>
@@ -353,7 +397,6 @@ export function Conversations({ route, navigate }: ViewProps) {
             onNew={() => {
               setComposing(true);
               navigate({ view: "sessions", param: null });
-              setTimeout(() => document.getElementById("composer")?.focus(), 0);
             }}
           />
         )}
@@ -361,6 +404,7 @@ export function Conversations({ route, navigate }: ViewProps) {
       <Detail
         key={key ?? ""}
         sessionKey={key}
+        composing={composing}
         queued={queued}
         setQueued={setQueued}
         navigate={navigate}

@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { resolveBrainKind } from "../agent/brains/factory.js";
+import { resolveBrainKind } from "../agent/brains/label.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";

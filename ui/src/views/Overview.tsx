@@ -1,5 +1,7 @@
-import type { DashboardSnapshot, SnapshotDeferredRow } from "../../../src/http/ui/types.js";
-import { ApprovalCard, type ApprovalItem } from "../components/ApprovalCard.js";
+import { useDeferredValue, useMemo } from "react";
+import type { DashboardSnapshot } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
+import { ApprovalCard } from "../components/ApprovalCard.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Feed } from "../components/FeedItem.js";
@@ -8,21 +10,30 @@ import { NoticeList } from "../components/Notices.js";
 import { Badge, EmptyState, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
 import { RunList } from "../components/RunCard.js";
 import { attention } from "../lib/attention.js";
-import { ago, count, plural, tokens, usd } from "../lib/format.js";
-import { useLive } from "../lib/live.js";
+import { count, plural, tokens, usd } from "../lib/format.js";
+import { selectActive, selectFeed, selectRunning, useLiveState } from "../lib/live.js";
 import { visibleFeed } from "../lib/live-reducer.js";
 import { useDashboard, useGoals } from "../lib/queries.js";
 import { formatRoute, sessionHref } from "../lib/route.js";
 
-function toApproval(row: SnapshotDeferredRow): ApprovalItem {
-  return {
-    id: row.id, sessionKey: row.sessionKey, toolName: row.toolName, arguments: row.argumentsJson,
-    status: row.status, createdAt: row.createdAt, expiresAt: row.expiresAt,
-    tainted: row.tainted, note: row.note, remember: row.remember,
-  };
+function RunningNow() {
+  const active = useLiveState(selectActive);
+  if (active.size === 0) return null;
+  return (
+    <Panel title="Running now" actions={<a className="small" href={formatRoute({ view: "live", param: null })}>Open live view</a>}>
+      <RunList runs={[...active.values()]} />
+    </Panel>
+  );
 }
 
-function Summary({ d, running }: { d: DashboardSnapshot; running: number }) {
+function LiveActivity() {
+  const feed = useDeferredValue(useLiveState(selectFeed));
+  const events = useMemo(() => visibleFeed(feed, { limit: 40 }), [feed]);
+  return <Panel title="Live activity" flush><Feed events={events} feed={feed} /></Panel>;
+}
+
+function Summary({ d }: { d: DashboardSnapshot }) {
+  const running = useLiveState(selectRunning);
   const m = d.metrics;
   const waiting = (m.events["pending"] ?? 0) + (m.events["running"] ?? 0);
   const retrying = m.events["failed"] ?? 0;
@@ -81,44 +92,36 @@ function GoalsStrip() {
 
 export function Overview() {
   const dashboard = useDashboard();
-  const { state } = useLive();
-  const runs = [...state.active.values()];
   return (
     <QueryView query={dashboard} skeleton={<><Skeleton lines={3} block /><Skeleton lines={6} block /></>}>
       {(d) => {
-        const pending = d.deferred.filter((row) => row.status === "pending");
+        const pending = d.approvals;
         return (
           <div className="grid">
-            <Summary d={d} running={runs.length} />
+            <Summary d={d} />
             <NoticeList label="Needs attention" items={attention(d)} />
             <div className="grid cols-main">
               <div className="grid">
                 {pending.length ? (
                   <Panel title="Needs your decision" actions={<Badge tone="warn">{d.metrics.deferredPending}</Badge>}>
-                    <div className="stack">{pending.map((row) => <ApprovalCard key={row.id} item={toApproval(row)} />)}</div>
+                    <div className="stack">{pending.map((row) => <ApprovalCard key={row.id} item={row} />)}</div>
                   </Panel>
                 ) : null}
-                {runs.length ? (
-                  <Panel title="Running now" actions={<a className="small" href={formatRoute({ view: "live", param: null })}>Open live view</a>}>
-                    <RunList runs={runs} />
-                  </Panel>
-                ) : null}
-                <Panel title="Live activity" flush>
-                  <Feed events={visibleFeed(state.feed, { limit: 40 })} feed={state.feed} />
-                </Panel>
+                <RunningNow />
+                <LiveActivity />
               </div>
               <div className="grid">
                 <GoalsStrip />
                 <Panel title="Recent runs" flush>
                   <DataTable
-                    rows={d.runs.slice(0, 12)}
+                    rows={d.runs}
                     rowKey={(row) => row.id}
                     empty="No runs yet."
                     columns={[
                       { header: "Session", className: "wrap", render: (row) => row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—" },
                       { header: "Outcome", render: (row) => <StatusBadge status={row.outcome} /> },
                       { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
-                      { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+                      { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
                     ]}
                   />
                 </Panel>

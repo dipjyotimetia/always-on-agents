@@ -5,7 +5,9 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { loadConfig, operatorConfigDir } from "../core/config.js";
 import { openDb } from "../core/db.js";
-import { isRecord, parseJsonObject } from "../util/json.js";
+import { errorMessage } from "../util/errors.js";
+import { isRecord, parseJsonObject, stringField } from "../util/json.js";
+import { cell, print, printRows, when, type OutputOptions } from "../cli/output.js";
 import { recordAudit } from "../ops/audit.js";
 import { revoke, setPassword, verifier } from "./sessions.js";
 import * as z from "zod/mini";
@@ -110,6 +112,16 @@ function credentials(origin: string) {
   };
 }
 
+/** Say which server did not answer and what to do, not only "unable to connect". */
+async function reach(origin: string, send: () => Promise<Response>): Promise<Response> {
+  try {
+    return await send();
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") throw new Error(`${origin} did not answer within 15 seconds.`);
+    throw new Error(`Cannot reach ${origin} (${errorMessage(error)}). Start the agent there with \`always-on serve\`, or name another server with --server.`);
+  }
+}
+
 /** Requests to a running server's control API with the stored session token. */
 function remoteClient(server: string | undefined) {
   const origin = serverOrigin(server ?? process.env["AOA_SERVER"] ?? "http://localhost:8787");
@@ -119,15 +131,18 @@ function remoteClient(server: string | undefined) {
     const checked = z.safeParse(route.body, parts.body ?? {});
     if (!checked.success) throw new Error(issueText(checked.error));
     const post = route.method === "POST";
-    const response = await fetch(origin + routeUrl(route, parts), {
+    const response = await reach(origin, () => fetch(origin + routeUrl(route, parts), {
       method: route.method, redirect: "error", signal: AbortSignal.timeout(15000),
       headers: { "x-aoa-csrf": "1", "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
       ...(post ? { body: JSON.stringify(parts.body ?? {}) } : {}),
-    });
+    }));
     if (response.status === 401) throw new Error("Authentication failed. Check your password or log in again.");
     if (response.status === 429) throw new Error("Too many attempts. Retry in a minute.");
-    if (!response.ok) throw new Error(`Control API returned HTTP ${response.status}.`);
-    const result: unknown = await response.json();
+    const result: unknown = await response.json().catch(() => undefined);
+    if (!response.ok) {
+      const reason = isRecord(result) ? stringField(result, "error") : undefined;
+      throw new Error(reason ? `${cell(reason)} (HTTP ${response.status})` : `Control API returned HTTP ${response.status}.`);
+    }
     if (!isRecord(result)) throw new Error("Unexpected control API response.");
     return result;
   }
@@ -165,21 +180,31 @@ export async function whoamiCommand(options: ServerOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
   const result = await request(api.whoami, {}, await store.get());
   if (!result["operator"]) throw new Error("Session expired. Run always-on login again.");
-  console.log(JSON.stringify(result, null, 2));
+  print(result, true);
 }
 
 export type RemoteAction = { kind: "status" } | { kind: "system" } | { kind: "approvals" } | { kind: "decide"; id: string; decision: "approved" | "denied" };
 
-export async function remoteCommand(action: RemoteAction, options: ServerOptions): Promise<void> {
+export async function remoteCommand(action: RemoteAction, options: ServerOptions & OutputOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
   const token = await store.get();
   let result: Record<string, unknown>;
   if (action.kind === "status") result = await request(api.dashboard, {}, token);
   else if (action.kind === "system") result = await request(api.system, {}, token);
-  else if (action.kind === "approvals") result = await request(api.approvals, { query: { pending: true } }, token);
+  else if (action.kind === "approvals") {
+    result = await request(api.approvals, { query: { pending: true } }, token);
+    printRows(Array.isArray(result["approvals"]) ? result["approvals"].filter(isRecord) : [], [
+      { header: "ID", value: (row) => stringField(row, "id") },
+      { header: "TOOL", value: (row) => stringField(row, "toolName") },
+      { header: "ASKED", value: (row) => when(stringField(row, "createdAt")) },
+      { header: "EXPIRES", value: (row) => when(stringField(row, "expiresAt")) },
+      { header: "SESSION", value: (row) => stringField(row, "sessionKey"), fill: true },
+    ], { ...options, empty: "nothing waits for approval", full: result });
+    return;
+  }
   else {
     if (!/^[\w-]+$/.test(action.id)) throw new Error("Invalid approval id.");
     result = await request(api.decideApproval, { params: { id: action.id }, body: { decision: action.decision } }, token);
   }
-  console.log(JSON.stringify(result, null, 2));
+  print(result, true);
 }

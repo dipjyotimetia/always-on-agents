@@ -15,6 +15,7 @@ import { insertEvent } from "../src/inbox/store.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { setStopped } from "../src/operator/control.js";
 import { ChangeWatcher } from "../src/ops/changes.js";
+import { createDeferredCall } from "../src/permissions/defer.js";
 
 const SECRET = "test-operator-secret-0123456789";
 const headers = { "x-approval-secret": SECRET, "content-type": "application/json" };
@@ -280,14 +281,14 @@ describe("API contract", () => {
   });
 
   it("serves dashboard rows in camelCase", async () => {
-    insertEvent(runtime.db, { source: "hook", sourceId: "c1", sessionKey: "ui:camel", payload: {}, maxAttempts: 1 });
+    createDeferredCall(runtime.db, { sessionKey: "ui:camel", toolName: "run_command", args: { command: "ls" } });
     const { base, close } = await serve();
     try {
       const body: unknown = await (await fetch(`${base}/api/dashboard`, { headers })).json();
       expect(JSON.stringify(body)).not.toMatch(/"(session_key|source_id|created_at|last_error|tool_name|due_at)"/);
-      const dashboard = z.object({ events: z.array(z.object({ sessionKey: z.string().nullable(), sourceId: z.string(), createdAt: z.string() })) })
+      const dashboard = z.object({ approvals: z.array(z.object({ sessionKey: z.string(), toolName: z.string(), createdAt: z.string() })) })
         .parse(body);
-      expect(dashboard.events[0]?.sourceId).toBe("c1");
+      expect(dashboard.approvals[0]?.toolName).toBe("run_command");
     } finally {
       await close();
     }

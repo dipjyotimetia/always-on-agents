@@ -1,8 +1,8 @@
 import type { ApprovalRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
+import { Ago } from "./Ago.js";
 import { call } from "../lib/api.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
-import { ago } from "../lib/format.js";
 import { keys, useAction, useMcpNames } from "../lib/queries.js";
 import { browserHref, formatRoute, sessionHref } from "../lib/route.js";
 import { Button, Disclosure, JsonBlock, StatusBadge } from "./primitives.js";
@@ -39,9 +39,9 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
       <p className="approval-meta">
         <span className="mono">{item.toolName}</span>
         <a href={sessionHref(item.sessionKey)} className="wrap">{item.sessionKey}</a>
-        <span>asked {ago(item.createdAt)}</span>
-        {pending ? <span>expires {ago(item.expiresAt)}</span> : null}
-        {!pending && item.resolvedAt ? <span>decided {ago(item.resolvedAt)}{item.resolvedBy ? ` by ${decidedBy(item.resolvedBy)}` : ""}</span> : null}
+        <span>asked <Ago at={item.createdAt} /></span>
+        {pending ? <span>expires <Ago at={item.expiresAt} /></span> : null}
+        {!pending && item.resolvedAt ? <span>decided <Ago at={item.resolvedAt} />{item.resolvedBy ? ` by ${decidedBy(item.resolvedBy)}` : ""}</span> : null}
       </p>
       {summary.facts.length ? (
         <dl className="facts">

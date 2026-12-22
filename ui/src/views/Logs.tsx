@@ -1,12 +1,12 @@
 import type { DeliveryDecision, EventRow, OutboxRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
+import { Ago } from "../components/Ago.js";
 import { useConfirm, type ConfirmOptions } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { LoadMore, QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Disclosure, JsonBlock, Panel, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { eventSummary } from "../lib/describe-call.js";
-import { ago } from "../lib/format.js";
 import { keys, useAction, useEvents, useOutbox } from "../lib/queries.js";
 import { sessionHref, type ViewProps } from "../lib/route.js";
 
@@ -65,7 +65,7 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
                 ),
               },
               { header: "Tries", num: true, render: (row) => `${row.attempts}/${row.maxAttempts}` },
-              { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
               { header: "Actions", bare: true, render: (row) => (row.status === "dead" ? <RetryButton event={row} /> : null) },
             ]}
           />
@@ -147,7 +147,7 @@ function Outbox() {
                 ),
               },
               { header: "Tries", num: true, render: (row) => row.attempts },
-              { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
               { header: "Actions", bare: true, render: (row) => <DeliveryActions row={row} /> },
             ]}
           />

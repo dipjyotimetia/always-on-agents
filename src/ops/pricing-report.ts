@@ -1,5 +1,5 @@
 import type { Config } from "../core/config.js";
-import { brainLabel, providerForModel, type ResolvedBrain } from "../agent/brains/factory.js";
+import { brainLabel, providerForModel, type ResolvedBrain } from "../agent/brains/label.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { priceFor, priceTable, pricingFileStatus, type PricingFileStatus } from "./pricing.js";
 

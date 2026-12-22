@@ -1,4 +1,4 @@
-import type { ResolvedBrain } from "../agent/brains/factory.js";
+import type { ResolvedBrain } from "../agent/brains/label.js";
 import type { Config } from "../core/config.js";
 
 /** Reads one model's description from the provider: it proves the key and the model name without spending tokens. */

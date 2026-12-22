@@ -10,11 +10,13 @@ import { createBackoff } from "../ui/src/lib/backoff.js";
 import { createBatcher, type BatchSchedulers } from "../ui/src/lib/batch.js";
 import { ago, bytes, dur, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
 import {
-  FEED_CAP, findToolStart, initialLiveState, isLiveEvent, liveReducer, parseHello, visibleFeed, type LiveState,
+  FEED_CAP, initialLiveState, isLiveEvent, liveReducer, parseHello, toolStarts, visibleFeed, type LiveState,
 } from "../ui/src/lib/live-reducer.js";
 import { formatRoute, parseHash, sessionHref, VIEWS, type Route } from "../ui/src/lib/route.js";
 import { createSseParser, parseSseFrame } from "../ui/src/lib/sse.js";
-import { buildTranscript, countMessage, messageText } from "../ui/src/lib/transcript.js";
+import { clearDrafts, readDraft, writeDraft } from "../ui/src/lib/drafts.js";
+import { createLiveStore } from "../ui/src/lib/live-store.js";
+import { buildTranscript, countMessage, messageText, sameItem } from "../ui/src/lib/transcript.js";
 
 function event(seq: number, type: LiveEventType, data: Record<string, unknown> = {}, extra: Partial<LiveEvent> = {}): LiveEvent {
   return { seq, at: `2026-12-20T10:00:${String(seq % 60).padStart(2, "0")}.000Z`, runId: "r1", sessionKey: "ui:a", type, depth: 0, agent: "main", data, ...extra };
@@ -110,7 +112,7 @@ describe("live reducer", () => {
     expect(visibleFeed(feed, { limit: 2 }).length).toBe(2);
     const end = feed[1];
     if (!end) throw new Error("fixture");
-    expect(findToolStart(feed, end)?.seq).toBe(3);
+    expect(toolStarts(feed)(end)?.seq).toBe(3);
   });
 
   it("validates stream payloads", () => {
@@ -378,5 +380,49 @@ describe("routine form and audit words", () => {
     expect(auditWords("rule.add")).toBe("Added a rule");
     expect(auditWords("delivery.mark_sent")).toBe("Delivery mark sent");
     expect(actorName("cli")).not.toBe("");
+  });
+});
+
+describe("live store", () => {
+  it("tells subscribers about real changes only", () => {
+    const store = createLiveStore();
+    let calls = 0;
+    const stop = store.subscribe(() => { calls += 1; });
+    store.dispatch({ type: "events", events: [event(1, "run.start")] });
+    expect(store.get().active.size).toBe(1);
+    // The same event again, as after a reconnect.
+    store.dispatch({ type: "events", events: [event(1, "run.start")] });
+    expect(calls).toBe(1);
+    stop();
+    store.dispatch({ type: "events", events: [event(2, "run.end")] });
+    expect(calls).toBe(1);
+  });
+});
+
+describe("drafts", () => {
+  it("keeps one per conversation until sign-out", () => {
+    writeDraft("ui:a", "half a thought");
+    writeDraft(null, "a new one");
+    expect([readDraft("ui:a"), readDraft("ui:b"), readDraft(null)]).toEqual(["half a thought", "", "a new one"]);
+    writeDraft("ui:a", "");
+    expect(readDraft("ui:a")).toBe("");
+    clearDrafts();
+    expect(readDraft(null)).toBe("");
+  });
+});
+
+describe("transcript items", () => {
+  it("compares what is shown, so a message renders again only when it changed", () => {
+    const args = { command: "ls" };
+    const call = (content: string | undefined) => buildTranscript([
+      { role: "assistant", content: "", toolCalls: [{ id: "t1", name: "run_command", arguments: args }] },
+      ...(content === undefined ? [] : [{ role: "tool", toolCallId: "t1", content }]),
+    ])[0]!;
+    expect(sameItem(call("ok"), call("ok"))).toBe(true);
+    expect(sameItem(call(undefined), call("ok"))).toBe(false);
+    const said = (text: string) => buildTranscript([{ role: "assistant", content: text }])[0]!;
+    expect(sameItem(said("a"), said("a"))).toBe(true);
+    expect(sameItem(said("a"), said("b"))).toBe(false);
+    expect(sameItem(said("a"), call("a"))).toBe(false);
   });
 });

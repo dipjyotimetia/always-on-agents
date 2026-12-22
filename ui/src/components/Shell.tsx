@@ -3,7 +3,8 @@ import { api } from "../../../src/http/ui/contract.js";
 import { call } from "../lib/api.js";
 import { blockers, deadEvents, streamNotice } from "../lib/attention.js";
 import { useSession } from "../lib/auth.js";
-import { useLive } from "../lib/live.js";
+import { selectRunning, useLiveState } from "../lib/live.js";
+import { useStreamStatus } from "../lib/stream-status.js";
 import { useAction, useDashboard } from "../lib/queries.js";
 import { formatRoute, VIEW_GROUPS, VIEWS, viewMeta, type Route, type ViewId } from "../lib/route.js";
 import { nextTheme, readTheme, storeTheme, type ThemeChoice } from "../lib/theme.js";
@@ -119,18 +120,18 @@ function ThemeButton() {
 
 function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
   const meta = viewMeta(view);
-  const { state } = useLive();
+  const status = useStreamStatus();
+  const running = useLiveState(selectRunning);
   const dashboard = useDashboard();
   const confirm = useConfirm();
   const stopped = dashboard.data?.metrics.stopped ?? false;
-  const running = state.active.size;
   const toggle = useAction({
     run: (stop: boolean) => call(api.stop, { body: { stop } }),
     success: (result) => (result.stopped ? "Agent paused" : "Agent resumed"),
     invalidates: [],
   });
-  const streamLabel = state.status === "live" ? "live feed" : state.status;
-  const streamTone = state.status === "live" ? "ok" : state.status === "offline" ? "bad" : "neutral";
+  const streamLabel = status === "live" ? "live feed" : status;
+  const streamTone = status === "live" ? "ok" : status === "offline" ? "bad" : "neutral";
   return (
     <header className="topbar">
       <div className="topbar-title">
@@ -303,25 +304,27 @@ function useShortcuts(navigate: (route: Route) => void, onHelp: () => void) {
   }, [navigate, onHelp]);
 }
 
-export function Shell({ route, navigate, children }: { route: Route; navigate(route: Route): void; children: ReactNode }) {
+export function Shell({ route, navigate, loading, children }: {
+  route: Route; navigate(route: Route): void; loading: boolean; children: ReactNode;
+}) {
   const { whoami } = useSession();
   const dashboard = useDashboard();
   const [help, setHelp] = useState(false);
   const openHelp = useCallback(() => setHelp(true), []);
-  const { state } = useLive();
+  const status = useStreamStatus();
   const data = dashboard.data;
   const pending = data?.metrics.deferredPending ?? 0;
   const waiting: Waiting = data ? {
     approvals: pending, mcp: data.mcp.elicitations.length, logs: deadEvents(data) + data.metrics.outboxFailed,
   } : {};
-  const stream = streamNotice(state.status);
+  const stream = streamNotice(status);
   const notices = [...(data ? blockers(data) : []), ...(stream ? [stream] : [])];
   const name = dashboard.data?.agentName ?? whoami.agentName;
   useShortcuts(navigate, openHelp);
 
   useEffect(() => {
-    document.title = `${pending ? `(${pending}) ` : ""}${name} · Control`;
-  }, [pending, name]);
+    document.title = `${pending ? `(${pending}) ` : ""}${viewMeta(route.view).label} · ${name}`;
+  }, [pending, name, route.view]);
 
   return (
     <div className="shell">
@@ -330,7 +333,7 @@ export function Shell({ route, navigate, children }: { route: Route; navigate(ro
       <div className="workspace">
         <TopBar view={route.view} onHelp={openHelp} />
         <NoticeList label="Status" items={notices} />
-        <main id="main" className="view" tabIndex={-1}>{children}</main>
+        <main id="main" className="view" tabIndex={-1} aria-busy={loading}>{children}</main>
       </div>
       <MobileNav view={route.view} waiting={waiting} />
       <HelpDialog open={help} onClose={() => setHelp(false)} />

@@ -4,10 +4,27 @@
   box-sizing: border-box;
 }
 
+html {
+  background: var(--bg);
+}
+
+/* The backdrop the glass sits on. Fixed on its own layer, so scrolling never repaints it. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(60vmax 46vmax at 4% -8%, var(--glow-1), transparent 70%),
+    radial-gradient(56vmax 50vmax at 104% 6%, var(--glow-2), transparent 70%),
+    radial-gradient(64vmax 44vmax at 62% 112%, var(--glow-3), transparent 70%);
+  pointer-events: none;
+  will-change: transform;
+}
+
 html,
 body {
   margin: 0;
-  background: var(--bg);
   color: var(--ink);
   font: 14px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -115,6 +132,11 @@ textarea {
   background: var(--inset);
   padding: 7px 10px;
   min-width: 0;
+}
+
+/* The list a select opens is drawn by the browser and may not take a see-through colour. */
+option {
+  background: var(--solid);
 }
 
 select {

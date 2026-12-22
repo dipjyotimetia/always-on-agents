@@ -88,6 +88,8 @@ Review the pending arguments and choose one decision per approval. Remote comman
 
 `always-on --help` lists the commands by group; `always-on <command> --help` (or `always-on help <command>`) shows its arguments and options. Arguments are checked before anything runs: an unknown command, a missing or extra argument, a non-numeric count or an invalid choice prints the error and the usage hint and exits 1.
 
+Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`, `usage` and others) print a table on a terminal, cut to its width, and JSON when the output is piped. `--json` prints JSON on a terminal too.
+
 | Command | What it does |
 | --- | --- |
 | (none) | `init` the first time on a terminal, `serve` after that. On a terminal while the background service runs: `doctor`. |

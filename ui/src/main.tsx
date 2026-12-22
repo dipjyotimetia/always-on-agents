@@ -8,6 +8,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
 import { ApiError } from "./lib/api.js";
+import { parseHash } from "./lib/route.js";
+import { preloadView } from "./lib/views.js";
+
+// Fetched beside the sign-in check, not after it.
+preloadView(parseHash(window.location.hash).view);
 
 const client = new QueryClient({
   defaultOptions: {

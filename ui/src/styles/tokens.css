@@ -1,30 +1,55 @@
-/* Design tokens. Dark is the default; light follows the system or data-theme="light" on <html>. */
+/*
+ * Design tokens. Every colour is light-dark(light, dark): the system decides,
+ * and data-theme on <html> overrides it.
+ *
+ * The page is glass over a soft backdrop (base.css). Two kinds of surface:
+ *   panel   translucent, never blurred. There can be dozens on a page.
+ *   glass   translucent and blurred, only for the few bars and overlays that
+ *           content moves under: the top bar, tab bar, dialogs and toasts.
+ */
 
 :root {
-  color-scheme: dark;
-  --bg: #121415;
-  --sidebar: #17191a;
-  --panel: #1b1e1f;
-  --panel-2: #202425;
-  --inset: #151718;
-  --hover: #24292a;
-  --line: #2c3132;
-  --line-2: #3a4041;
-  --ink: #f1f1ed;
-  --soft: #c9cecc;
-  --muted: #9aa4a2;
-  --accent: #ddf69b;
-  --accent-ink: #1b2410;
-  --accent-line: #4f6340;
-  --mark-from: #2b3a22;
-  --mark-to: #1c241a;
-  --ok: #9cddb7;
-  --warn: #ffce85;
-  --danger: #ffa4a0;
-  --info: #a9c8ff;
-  --backdrop: rgb(0 0 0 / 0.55);
-  --shadow-overlay: 0 18px 48px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
-  --shadow-panel: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 1px 2px rgb(0 0 0 / 0.25);
+  color-scheme: light dark;
+
+  --bg: light-dark(#edf0e9, #0e1112);
+  --glow-1: light-dark(rgb(190 220 120 / 0.5), rgb(168 208 92 / 0.17));
+  --glow-2: light-dark(rgb(150 195 230 / 0.42), rgb(74 134 176 / 0.22));
+  --glow-3: light-dark(rgb(255 214 170 / 0.4), rgb(58 142 112 / 0.17));
+
+  /* Behind text that scrolls under a sticky header, and where glass is off. */
+  --solid: light-dark(#fafbf8, #1b2021);
+  --panel: light-dark(rgb(255 255 255 / 0.64), rgb(255 255 255 / 0.055));
+  --panel-2: light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.075));
+  --inset: light-dark(rgb(255 255 255 / 0.5), rgb(0 0 0 / 0.24));
+  --hover: light-dark(rgb(30 40 24 / 0.06), rgb(255 255 255 / 0.08));
+  --glass: light-dark(rgb(250 252 247 / 0.7), rgb(26 31 32 / 0.66));
+  --blur: blur(22px) saturate(1.6);
+
+  --line: light-dark(rgb(28 38 24 / 0.11), rgb(255 255 255 / 0.1));
+  --line-2: light-dark(rgb(28 38 24 / 0.2), rgb(255 255 255 / 0.18));
+  /* The lit upper edge of a pane. */
+  --shine: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.1));
+
+  --ink: light-dark(#1b1d1c, #f1f1ed);
+  --soft: light-dark(#3d4442, #cdd2d0);
+  --muted: light-dark(#565f5c, #a3adab);
+  --accent: light-dark(#4a6510, #ddf69b);
+  --accent-ink: light-dark(#ffffff, #1b2410);
+  --accent-line: light-dark(#9fb67a, #4f6340);
+  --mark-from: light-dark(#e9f2d2, #2b3a22);
+  --mark-to: light-dark(#d9e8b6, #1c241a);
+  --ok: light-dark(#176038, #9cddb7);
+  --warn: light-dark(#7d4a00, #ffce85);
+  --danger: light-dark(#ad221b, #ffa4a0);
+  --info: light-dark(#2653aa, #a9c8ff);
+
+  --backdrop: light-dark(rgb(30 36 28 / 0.32), rgb(0 0 0 / 0.5));
+  --shadow-overlay:
+    inset 0 1px 0 var(--shine),
+    0 24px 60px light-dark(rgb(28 38 24 / 0.22), rgb(0 0 0 / 0.5)),
+    0 2px 8px light-dark(rgb(28 38 24 / 0.1), rgb(0 0 0 / 0.3));
+  --shadow-glass: inset 0 1px 0 var(--shine), 0 8px 28px light-dark(rgb(28 38 24 / 0.1), rgb(0 0 0 / 0.28));
+  --shadow-panel: inset 0 1px 0 var(--shine), 0 1px 2px light-dark(rgb(28 38 24 / 0.05), rgb(0 0 0 / 0.16));
 
   --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
@@ -38,68 +63,51 @@
   --s7: 32px;
   --s8: 40px;
 
-  --r1: 8px;
-  --r2: 12px;
-  --r3: 16px;
+  --r1: 10px;
+  --r2: 16px;
+  --r3: 22px;
 
+  /* Space around the bars, which float over the page. */
+  --gap: 12px;
+  --topbar-height: 64px;
   --sidebar-width: 240px;
   --rail-width: 84px;
-  --tabbar-height: 64px;
-  --fade: 120ms ease-out;
+  --tabbar-height: 62px;
+  --fade: 140ms ease-out;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f6f3;
-  --sidebar: #efefea;
-  --panel: #ffffff;
-  --panel-2: #f5f5f1;
-  --inset: #f3f3ef;
-  --hover: #ecece6;
-  --line: #e1e2dc;
-  --line-2: #cfd1ca;
-  --ink: #1b1d1c;
-  --soft: #3d4442;
-  --muted: #5d6664;
-  --accent: #4f6b12;
-  --accent-ink: #ffffff;
-  --accent-line: #9fb67a;
-  --mark-from: #e9f2d2;
-  --mark-to: #d9e8b6;
-  --ok: #1d7446;
-  --warn: #8a5200;
-  --danger: #b3261e;
-  --info: #2a5bb8;
-  --backdrop: rgb(20 22 20 / 0.35);
-  --shadow-overlay: 0 18px 48px rgb(20 24 20 / 0.18), 0 2px 6px rgb(20 24 20 / 0.08);
-  --shadow-panel: 0 1px 2px rgb(20 24 20 / 0.05), 0 4px 14px rgb(20 24 20 / 0.03);
 }
 
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg: #f6f6f3;
-    --sidebar: #efefea;
-    --panel: #ffffff;
-    --panel-2: #f5f5f1;
-    --inset: #f3f3ef;
-    --hover: #ecece6;
-    --line: #e1e2dc;
-    --line-2: #cfd1ca;
-    --ink: #1b1d1c;
-    --soft: #3d4442;
-    --muted: #5d6664;
-    --accent: #4f6b12;
-    --accent-ink: #ffffff;
-    --accent-line: #9fb67a;
-    --mark-from: #e9f2d2;
-    --mark-to: #d9e8b6;
-    --ok: #1d7446;
-    --warn: #8a5200;
-    --danger: #b3261e;
-    --info: #2a5bb8;
-    --backdrop: rgb(20 22 20 / 0.35);
-    --shadow-overlay: 0 18px 48px rgb(20 24 20 / 0.18), 0 2px 6px rgb(20 24 20 / 0.08);
-    --shadow-panel: 0 1px 2px rgb(20 24 20 / 0.05), 0 4px 14px rgb(20 24 20 / 0.03);
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Glass is a look, not information: anyone who asks for less of it gets plain surfaces. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --glow-1: transparent;
+    --glow-2: transparent;
+    --glow-3: transparent;
+    --panel: var(--solid);
+    --panel-2: light-dark(#f0f2ec, #262c2d);
+    --inset: light-dark(#f1f3ed, #14181a);
+    --glass: var(--solid);
+    --blur: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: light-dark(rgb(0 0 0 / 0.4), rgb(255 255 255 / 0.4));
+    --line-2: light-dark(rgb(0 0 0 / 0.6), rgb(255 255 255 / 0.6));
+    --muted: var(--soft);
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root {
+    --glass: var(--solid);
   }
 }

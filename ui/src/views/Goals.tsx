@@ -1,6 +1,7 @@
 import type {
   Goal, GoalStatus, GoalsResponse, OutreachResponse,
 } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
@@ -11,6 +12,7 @@ import { call } from "../lib/api.js";
 import { ago, dateTime, schedule } from "../lib/format.js";
 import { keys, useAction, useGoals, useOutreach } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
+import { useListScroll } from "../lib/use-route.js";
 
 const GROUPS: readonly { status: GoalStatus; label: string }[] = [
   { status: "active", label: "Active" },
@@ -53,7 +55,7 @@ function GoalList({ goals, selected }: { goals: readonly Goal[]; selected: strin
                     <span className="list-summary">{firstLine(goal.outcome)}</span>
                     <span className="list-meta">
                       <StatusBadge status={goal.status} />
-                      <span>updated {ago(goal.updated)}</span>
+                      <span>updated <Ago at={goal.updated} /></span>
                     </span>
                   </a>
                 </li>
@@ -155,10 +157,10 @@ function HeartbeatCard({ data }: { data: GoalsResponse }) {
         <KeyValue
           items={[
             { term: "Schedule", value: schedule(routine.cron, routine.everySeconds), mono: true },
-            { term: "Next run", value: routine.status === "active" ? ago(routine.dueAt) : "paused" },
+            { term: "Next run", value: routine.status === "active" ? <Ago at={routine.dueAt} /> : "paused" },
             {
               term: "Last run",
-              value: routine.lastRun ? <><StatusBadge status={routine.lastRun.outcome} /> {ago(routine.lastRun.createdAt)}</> : "never",
+              value: routine.lastRun ? <><StatusBadge status={routine.lastRun.outcome} /> <Ago at={routine.lastRun.createdAt} /></> : "never",
             },
             { term: "Session", value: <a href={sessionHref(`routine:${routine.name}`)}>routine:{routine.name}</a> },
           ]}
@@ -211,8 +213,8 @@ function Offers({ data }: { data: OutreachResponse }) {
           { header: "Topic", className: "mono", render: (row) => row.topic },
           { header: "Message", className: "wrap cell-message", render: (row) => row.message },
           { header: "Status", render: (row) => <StatusBadge status={row.status} /> },
-          { header: "Sent", className: "nowrap muted", render: (row) => ago(row.createdAt) },
-          { header: "Answered", className: "nowrap muted", render: (row) => (row.resolvedAt ? ago(row.resolvedAt) : "—") },
+          { header: "Sent", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
+          { header: "Answered", className: "nowrap muted", render: (row) => (row.resolvedAt ? <Ago at={row.resolvedAt} /> : "—") },
           {
             header: "Actions",
             bare: true,
@@ -243,6 +245,7 @@ export function Goals({ route, navigate }: ViewProps) {
   const goals = useGoals();
   const outreach = useOutreach();
   const slug = route.param;
+  useListScroll(slug !== null);
   return (
     <div className="goals-page" data-detail={slug ? "true" : "false"}>
       <div className="grid cols-even goals-aside">

@@ -17,6 +17,8 @@ export default defineConfig({
     outDir: here("../dist/ui"),
     emptyOutDir: true,
     target: "es2022",
+    // The first versions with light-dark(), which the design tokens are built on.
+    cssTarget: ["chrome123", "edge123", "firefox121", "safari17.5"],
     assetsInlineLimit: 0,
     cssCodeSplit: false,
     modulePreload: { polyfill: false },

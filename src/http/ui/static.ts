@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "../../core/config.js";
+import { compressAsset, MIN_COMPRESS_BYTES, pickEncoding, type Encoding } from "../compress.js";
 import { embeddedUi, type UiBundle } from "./embedded.js";
 
 /**
@@ -44,7 +45,12 @@ const MISSING_BUILD = `<!doctype html>
 </body></html>
 `;
 
-type Asset = { body: Uint8Array; type: string };
+type Asset = {
+  body: Uint8Array;
+  type: string;
+  /** Compressed on the first request that asks for it, then kept. */
+  packed: Map<Encoding, Promise<Uint8Array>>;
+};
 
 export type UiHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => boolean;
 
@@ -112,7 +118,7 @@ export function createUiHandler(config: Pick<Config, "uiDir">, source: UiBundle 
   const assets = new Map<string, Asset>();
   for (const [name, body] of source?.assets ?? []) {
     const type = assetContentType(name);
-    if (type) assets.set(name, { body, type });
+    if (type) assets.set(name, { body, type, packed: new Map() });
   }
 
   return (req, res, url) => {
@@ -131,9 +137,29 @@ export function createUiHandler(config: Pick<Config, "uiDir">, source: UiBundle 
       send(res, 404, Buffer.from(JSON.stringify({ error: "not found" })), "application/json", { "cache-control": "no-store" });
       return true;
     }
-    send(res, 200, asset.body, asset.type, { "cache-control": "public, max-age=31536000, immutable" });
+    sendAsset(req, res, asset);
     return true;
   };
+}
+
+function sendAsset(req: IncomingMessage, res: ServerResponse, asset: Asset): void {
+  const headers = { "cache-control": "public, max-age=31536000, immutable", vary: "accept-encoding" };
+  // Fonts are compressed already.
+  const compressible = !asset.type.startsWith("font/") && asset.body.byteLength >= MIN_COMPRESS_BYTES;
+  const encoding = compressible ? pickEncoding(req.headers["accept-encoding"], ["br", "gzip"]) : undefined;
+  if (!encoding) {
+    send(res, 200, asset.body, asset.type, headers);
+    return;
+  }
+  let packed = asset.packed.get(encoding);
+  if (!packed) {
+    packed = compressAsset(asset.body, encoding);
+    asset.packed.set(encoding, packed);
+  }
+  packed.then(
+    (body) => { if (!res.destroyed) send(res, 200, body, asset.type, { ...headers, "content-encoding": encoding }); },
+    () => send(res, 200, asset.body, asset.type, headers),
+  );
 }
 
 function send(res: ServerResponse, status: number, body: Uint8Array, type: string, extra: Record<string, string>): void {

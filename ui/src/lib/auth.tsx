@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { Operator, WhoamiResponse } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { ApiError, call, onUnauthorized } from "./api.js";
+import { clearDrafts } from "./drafts.js";
 import { isRecord } from "./guards.js";
 
 export type AuthState =
@@ -53,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const signOut = useCallback(async () => {
+    clearDrafts();
     try {
       await call(api.logout, {});
       return lock(null);

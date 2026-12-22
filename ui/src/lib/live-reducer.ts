@@ -173,10 +173,11 @@ export function visibleFeed(feed: readonly LiveEvent[], opts: { session?: string
   return out;
 }
 
-/** The tool.start that a tool.end finished, for showing its arguments. */
-export function findToolStart(feed: readonly LiveEvent[], end: LiveEvent): LiveEvent | undefined {
-  const key = toolKey(end);
-  return feed.find((event) => event.type === "tool.start" && toolKey(event) === key);
+/** Finds the tool.start that a tool.end finished, for showing its arguments. Built once per feed. */
+export function toolStarts(feed: readonly LiveEvent[]): (end: LiveEvent) => LiveEvent | undefined {
+  const starts = new Map<string, LiveEvent>();
+  for (const event of feed) if (event.type === "tool.start") starts.set(toolKey(event), event);
+  return (end) => (end.type === "tool.end" ? starts.get(toolKey(end)) : undefined);
 }
 
 /** Sessions seen in the feed, newest first, for the session filter. */

@@ -1,9 +1,9 @@
+import { Ago } from "../components/Ago.js";
 import { ApprovalCard } from "../components/ApprovalCard.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Disclosure, EmptyState, JsonBlock, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
-import { ago } from "../lib/format.js";
 import { useApprovals, useMcpNames } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
 
@@ -44,7 +44,7 @@ export function Approvals() {
                   { header: "Session", className: "wrap", render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> },
                   { header: "Status", render: (row) => <StatusBadge status={row.status} /> },
                   { header: "Decided by", className: "wrap", render: (row) => decidedBy(row.resolvedBy) || "—" },
-                  { header: "Asked", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+                  { header: "Asked", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
                 ]}
               />
             </Panel>

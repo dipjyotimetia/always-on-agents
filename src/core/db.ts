@@ -399,6 +399,17 @@ CREATE VIRTUAL TABLE transcript_fts USING fts5(
 `;
 
 /**
+ * Indexes that only make reads faster. They are added on open when missing and
+ * hold no meaning of their own, so they need no new SCHEMA_VERSION: a build
+ * without them reads the same database. Anything else belongs in SCHEMA.
+ */
+const READ_INDEXES = `
+CREATE INDEX IF NOT EXISTS read_sessions_recent ON sessions(updated_at, session_key);
+CREATE INDEX IF NOT EXISTS read_run_log_day ON run_log(inbox_id, created_at, tokens_in, tokens_out, cost_usd);
+CREATE INDEX IF NOT EXISTS read_deferred_recent ON deferred_calls(status, created_at);
+`;
+
+/**
  * Tables whose writes bump a change topic (see src/ops/changes.ts). Constants,
  * not input: they are interpolated into the trigger DDL below.
  */
@@ -453,6 +464,7 @@ export function openDb(dbPath: string): Db {
     // Checked again under the lock: another process may be creating it too.
     db.transaction(() => {
       if (needsSchema(db)) createSchema(db);
+      db.run(READ_INDEXES);
     }).immediate();
     return db;
   } catch (error) {

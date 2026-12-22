@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { RoutineWithLastRun, SchedulesResponse } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
+import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
@@ -8,7 +9,7 @@ import { Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, EmptyState, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
-import { ago, schedule } from "../lib/format.js";
+import { schedule } from "../lib/format.js";
 import { keys, useAction, useCatalog, useRoutineHistory, useSchedules } from "../lib/queries.js";
 import { addCondition, CONDITION_OPS, routineBody, routineDraft, START_LABELS, STARTS, startsWhen, type RoutineDraft } from "../lib/routine-form.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
@@ -139,7 +140,7 @@ function History({ name }: { name: string }) {
             rowKey={(row) => row.eventId}
             empty="It has not run yet."
             columns={[
-              { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
               { header: "Status", render: (row) => <StatusBadge status={row.outcome ?? row.status} /> },
               { header: "Conversation", className: "wrap", render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> },
               { header: "Problem", className: "small wrap", render: (row) => row.error ?? "" },
@@ -208,10 +209,10 @@ export function Schedules({ route, navigate }: ViewProps) {
                 { header: "Name", render: (row) => <a href={routineHref(row.name)}>{row.name}</a> },
                 { header: "Runs", className: "wrap", render: (row) => (row.trigger ? startsWhen(row) : <span className="mono">{startsWhen(row)}</span>) },
                 { header: "Agent", render: (row) => row.agent ?? "—" },
-                { header: "Next", className: "nowrap", render: (row) => (row.status !== "active" ? "—" : row.trigger ? "on an event" : ago(row.dueAt)) },
+                { header: "Next", className: "nowrap", render: (row) => (row.status !== "active" ? "—" : row.trigger ? "on an event" : <Ago at={row.dueAt} />) },
                 {
                   header: "Last run",
-                  render: (row) => row.lastRun ? <span className="inline"><StatusBadge status={row.lastRun.outcome} /> <span className="muted small">{ago(row.lastRun.createdAt)}</span></span> : "—",
+                  render: (row) => row.lastRun ? <span className="inline"><StatusBadge status={row.lastRun.outcome} /> <span className="muted small"><Ago at={row.lastRun.createdAt} /></span></span> : "—",
                 },
                 { header: "Status", render: (row) => <StatusBadge status={row.status === "active" ? "active" : "paused"} /> },
                 { header: "Actions", bare: true, render: (row) => <RoutineActions routine={row} /> },
@@ -225,7 +226,7 @@ export function Schedules({ route, navigate }: ViewProps) {
               empty="No pending timers. The agent sets them with schedule tools; they appear here until they fire."
               columns={[
                 { header: "Kind", render: (row) => <Badge tone="info">{row.kind}</Badge> },
-                { header: "Due", className: "nowrap", render: (row) => ago(row.dueAt) },
+                { header: "Due", className: "nowrap", render: (row) => <Ago at={row.dueAt} /> },
                 { header: "Repeats", className: "mono", render: (row) => schedule(row.cron, row.everySeconds) },
                 { header: "Session", className: "wrap", render: (row) => (row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—") },
                 { header: "Payload", className: "mono small wrap", render: (row) => row.payload },

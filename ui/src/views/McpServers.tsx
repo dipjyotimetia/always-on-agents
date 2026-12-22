@@ -4,19 +4,21 @@ import {
   APPROVAL_MODES, AUTH_TYPES, JWT_ALGS, LOG_LEVELS,
   type McpCapabilityConfig, type McpFeatures, type PublicElicitation, type PublicMcpServer,
 } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Check, Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
-import { ago, plural, type Tone } from "../lib/format.js";
+import { plural, type Tone } from "../lib/format.js";
 import {
   APPROVAL_LABELS, AUTH_LABELS, draftFrom, elicitationAnswers, needsIssuer, saveBody, usesClient, usesClientSecret, webUrl,
   type ElicitationAnswer, type McpDraft,
 } from "../lib/mcp-form.js";
 import { useAction, useDashboard } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
+import { useListScroll } from "../lib/use-route.js";
 
 const NEW = "new";
 
@@ -231,7 +233,7 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
           <h2 className="wrap">{server.name}</h2>
           <p className="list-meta">
             <Badge tone={state.tone}>{state.text}</Badge>
-            {server.lastCheckedAt ? <span>checked {ago(server.lastCheckedAt)}</span> : null}
+            {server.lastCheckedAt ? <span>checked <Ago at={server.lastCheckedAt} /></span> : null}
           </p>
         </div>
         <div className="panel-actions">
@@ -296,7 +298,7 @@ function Elicitation({ item }: { item: PublicElicitation }) {
       <div className="approval-head"><h3>{item.serverName} asks</h3></div>
       <p className="approval-meta">
         <a className="wrap" href={sessionHref(item.sessionKey)}>{item.sessionKey}</a>
-        <span>asked {ago(item.createdAt)}</span>
+        <span>asked <Ago at={item.createdAt} /></span>
       </p>
       <p className="hint">These words come from the server. Do not enter a password or key here unless you expected this question.</p>
       {item.error ? <p className="banner banner-bad wrap" role="alert">{item.error}</p> : null}
@@ -346,6 +348,7 @@ function Elicitation({ item }: { item: PublicElicitation }) {
 
 export function McpServers({ route, navigate }: ViewProps) {
   const dashboard = useDashboard();
+  useListScroll(route.param !== null);
   const go = (param: string | null) => navigate({ view: "mcp", param });
   return (
     <QueryView query={dashboard} skeleton={<Skeleton lines={8} block />}>

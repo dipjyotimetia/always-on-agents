@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import { TOOL_CALL_FILTERS, type AuditCheckResponse, type AuditVerifyResponse, type ToolCallShow } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
 import { DataTable } from "../components/DataTable.js";
 import { LoadMore, QueryView } from "../components/ErrorState.js";
 import { Field } from "../components/form.js";
 import { Badge, Button, Disclosure, Panel, Skeleton, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { actorName, auditWords, FLAG_WORDS, OUTCOMES, SHOW_LABELS } from "../lib/audit.js";
-import { ago, dur, plural } from "../lib/format.js";
+import { dur, plural } from "../lib/format.js";
 import { useAction, useAudit, useToolCalls } from "../lib/queries.js";
 import { sessionHref, type ViewProps } from "../lib/route.js";
 
@@ -75,7 +76,7 @@ function ToolCalls({ show, setShow }: { show: ToolCallShow; setShow(show: ToolCa
             rowKey={(row) => row.id}
             empty={show === "flagged" ? "Nothing suspicious." : show === "denied" ? "Nothing was refused." : "No tool calls yet. Everything the agent runs or tries appears here."}
             columns={[
-              { header: "When", className: "nowrap muted", render: (row) => <time dateTime={row.at} title={`${row.at}, took ${dur(row.durationMs / 1000)}`}>{ago(row.at)}</time> },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} title={`${row.at}, took ${dur(row.durationMs / 1000)}`} /> },
               {
                 header: "Tool",
                 className: "wrap",
@@ -139,7 +140,7 @@ function Decisions() {
             rowKey={(row) => row.id}
             empty="Nothing recorded yet. Approvals, rules, routines, sign-ins and every other change you make appear here."
             columns={[
-              { header: "When", className: "nowrap muted", render: (row) => <time dateTime={row.at} title={row.at}>{ago(row.at)}</time> },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} title={row.at} /> },
               { header: "Who", className: "wrap", render: (row) => (row.actor === "agent" ? <Badge tone="info">agent, by your rule</Badge> : actorName(row.actor)) },
               { header: "What", render: (row) => auditWords(row.action) },
               { header: "On", className: "mono small wrap", render: (row) => row.target },

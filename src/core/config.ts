@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
+import type { BrainKind, ResolvedBrain } from "../agent/brains/label.js";
 import { proxyList } from "../http/proxy-trust.js";
 import { nextCronTime } from "../timers/cron.js";
 

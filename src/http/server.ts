@@ -15,6 +15,7 @@ import { fromTrustedProxy, publicHost, viaPublicOrigin } from "./proxy-trust.js"
 import type { SystemMonitor } from "../ops/system.js";
 import { verifier } from "../operator/sessions.js";
 import { secretsEqual } from "./auth.js";
+import { endCompressed } from "./compress.js";
 import { handleControl, HttpError } from "./control.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpOauthCallback } from "../mcp/http.js";
@@ -319,13 +320,11 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     return;
   }
   const payload = JSON.stringify(status >= 400 ? withErrorCode(status, body) : body);
-  res.writeHead(status, {
+  endCompressed(res, status, {
     ...BASE_HEADERS,
     "content-type": "application/json",
     "cache-control": "no-store",
-    "content-length": Buffer.byteLength(payload),
-  });
-  res.end(payload);
+  }, Buffer.from(payload));
 }
 
 export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {

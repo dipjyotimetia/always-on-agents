@@ -1,9 +1,10 @@
 import { api } from "../../../src/http/ui/contract.js";
 import type { PluginStatus } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Hint, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
-import { ago, dur, type Tone } from "../lib/format.js";
+import { dur, type Tone } from "../lib/format.js";
 import { keys, useAction, usePlugins } from "../lib/queries.js";
 
 const TONES: Record<PluginStatus["state"], Tone> = { running: "ok", waiting: "warn", failing: "bad", broken: "bad", off: "neutral" };
@@ -44,10 +45,10 @@ function PluginPanel({ plugin }: { plugin: PluginStatus }) {
             items={[
               ...(plugin.everySeconds !== null ? [
                 { term: "Checks", value: `every ${dur(plugin.everySeconds)}` },
-                { term: "Last check", value: plugin.lastCheckAt ? ago(plugin.lastCheckAt) : "not yet" },
-                ...(plugin.nextCheckAt ? [{ term: "Next check", value: ago(plugin.nextCheckAt) }] : []),
+                { term: "Last check", value: plugin.lastCheckAt ? <Ago at={plugin.lastCheckAt} /> : "not yet" },
+                ...(plugin.nextCheckAt ? [{ term: "Next check", value: <Ago at={plugin.nextCheckAt} /> }] : []),
               ] : []),
-              { term: "Last news", value: plugin.lastEventAt ? ago(plugin.lastEventAt) : "nothing yet" },
+              { term: "Last news", value: plugin.lastEventAt ? <Ago at={plugin.lastEventAt} /> : "nothing yet" },
               ...plugin.facts.map((fact) => ({
                 term: fact.label, value: fact.problem ? <span className="wrap"><Badge tone="bad">problem</Badge> {fact.value}</span> : fact.value,
               })),
