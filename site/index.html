@@ -80,7 +80,7 @@
         <li class="node">
           <span class="node-k">1 · Ingress</span>
           <strong>Events arrive</strong>
-          <span>Discord, AgentMail email, signed webhooks, the CLI, the control UI and approval decisions.</span>
+          <span>Discord, AgentMail email, signed webhooks, plugins, the CLI, the control UI, timers and approval decisions.</span>
         </li>
         <li class="node node-store">
           <span class="node-k">2 · Inbox</span>
@@ -95,7 +95,7 @@
         <li class="node node-run">
           <span class="node-k">4 · Run</span>
           <strong>Bounded agent run</strong>
-          <span>Capped by time, turns and tokens. Every tool call passes the policy first.</span>
+          <span>Capped by time, turns and tokens. Every tool call passes the policy first, and background tasks go back through the inbox.</span>
         </li>
         <li class="node node-store">
           <span class="node-k">5 · Outbox</span>

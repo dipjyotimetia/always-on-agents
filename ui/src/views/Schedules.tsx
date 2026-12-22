@@ -184,7 +184,8 @@ function RoutineDetail({ name, data, navigate }: { name: string; data: Schedules
           {routine && !managed ? <div className="actions"><Button variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>Delete routine</Button></div> : null}
         </div>
       </Panel>
-      {routine ? <History name={routine.name} /> : null}
+      {/* Gone while it is being deleted: a refresh would ask for the history of a routine that no longer exists. */}
+      {routine && !remove.isPending && !remove.isSuccess ? <History name={routine.name} /> : null}
     </div>
   );
 }
