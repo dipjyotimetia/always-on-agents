@@ -37,7 +37,7 @@ const lists = new WeakMap<readonly string[], BlockList>();
 /** The connection itself comes from a trusted proxy. */
 export function fromTrustedProxy(config: ProxyConfig, req: ProxiedRequest): boolean {
   if (config.trustedProxies.length === 0) return false;
-  const peer = String(req.socket.remoteAddress ?? "").replace(/^::ffff:/i, "");
+  const peer = (req.socket.remoteAddress ?? "").replace(/^::ffff:/i, "");
   const version = isIP(peer);
   if (!version) return false;
   let list = lists.get(config.trustedProxies);
@@ -58,7 +58,7 @@ export function viaPublicOrigin(config: ProxyConfig, req: ProxiedRequest): boole
   return (
     host !== undefined &&
     fromTrustedProxy(config, req) &&
-    String(req.headers.host ?? "").toLowerCase() === host &&
+    (req.headers.host ?? "").toLowerCase() === host &&
     String(req.headers["x-forwarded-proto"] ?? "")
       .split(",")
       .at(-1)

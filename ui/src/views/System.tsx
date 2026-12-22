@@ -63,7 +63,7 @@ function Overview({ s }: { s: SystemStatus }) {
       <Stat
         label="Remote access"
         value={POSTURE[s.exposure.posture].text}
-        note={`${plural(s.exposure.findings.length, "finding")}`}
+        note={plural(s.exposure.findings.length, "finding")}
         attention={s.exposure.posture !== "ok"}
         href={formatRoute({ view: "system", param: "remote-access" })}
       />

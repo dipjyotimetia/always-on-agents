@@ -236,7 +236,7 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   const id = existing?.id ?? randomUUID();
   const now = nowIso();
   const identityChanged = !existing || !sameSignIn(existing, { url: url.href, authType, issuer, clientId });
-  db.prepare(
+  db.query(
     `INSERT INTO mcp_servers
       (id, name, url, enabled, auth_type, client_id, scopes, issuer, algorithm, approval, log_level,
        features_json, capabilities_json, roots_json, discovered_json, last_error, last_checked_at, created_at, updated_at)
@@ -270,13 +270,13 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
     now,
     now,
   );
-  db.prepare(
+  db.query(
     `INSERT INTO mcp_secrets (server_id, secrets_json) VALUES (?, ?)
      ON CONFLICT(server_id) DO UPDATE SET secrets_json = excluded.secrets_json`,
   ).run(id, JSON.stringify(sealSecrets(db, id, secrets)));
   if (identityChanged) {
-    db.prepare("DELETE FROM mcp_tokens WHERE server_id = ?").run(id);
-    db.prepare("DELETE FROM mcp_auth_state WHERE server_id = ?").run(id);
+    db.query("DELETE FROM mcp_tokens WHERE server_id = ?").run(id);
+    db.query("DELETE FROM mcp_auth_state WHERE server_id = ?").run(id);
   }
   const saved = loadMcpRuntime(db, id);
   if (!saved) throw new McpConfigError("MCP server was not saved");
@@ -284,12 +284,12 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
 }
 
 export function deleteMcpServer(db: Db, id: string): void {
-  const result = db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(id);
+  const result = db.query("DELETE FROM mcp_servers WHERE id = ?").run(id);
   if (result.changes !== 1) throw new McpConfigError("MCP server was not found");
 }
 
 export function saveMcpToken(db: Db, serverId: string, token: StoredToken): void {
-  db.prepare(
+  db.query(
     `INSERT INTO mcp_tokens (server_id, access_token, refresh_token, expires_at, scope, issuer)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(server_id) DO UPDATE SET
@@ -347,7 +347,7 @@ export function readPersistedAuth(db: Db, serverId: string): PersistedAuth {
 export function writePersistedAuth(db: Db, serverId: string, patch: PersistedAuth): void {
   const current = readPersistedAuth(db, serverId);
   const next = { ...current, ...patch };
-  db.prepare(
+  db.query(
     `INSERT INTO mcp_auth_state (server_id, tokens_json, discovery_json, verifier, oauth_state, redirect_uri)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(server_id) DO UPDATE SET
@@ -367,7 +367,7 @@ export function writePersistedAuth(db: Db, serverId: string, patch: PersistedAut
 }
 
 export function recordMcpStatus(db: Db, id: string, error: string | null, discovered: DiscoveredServer | null): void {
-  db.prepare(
+  db.query(
     `UPDATE mcp_servers SET last_error = ?, discovered_json = COALESCE(?, discovered_json), last_checked_at = ?, updated_at = ?
      WHERE id = ?`,
   ).run(error, discovered ? JSON.stringify(discovered) : null, nowIso(), nowIso(), id);
@@ -389,7 +389,7 @@ export function createElicitation(
   },
 ): string {
   const id = randomUUID();
-  db.prepare(
+  db.query(
     `INSERT INTO mcp_elicitations
       (id, server_id, inbox_id, session_key, method, params_json, manual_json, auto_json, request_state)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -489,14 +489,14 @@ export function claimElicitation(
 }
 
 export function restoreElicitation(db: Db, id: string, error: string): void {
-  db.prepare(
+  db.query(
     `UPDATE mcp_elicitations SET status = 'pending', error = ?, updated_at = ? WHERE id = ? AND status = 'submitting'`,
   ).run(error.slice(0, 300), nowIso(), id);
 }
 
 /** Nobody waits for the answer any more, so the operator is not asked for it either. */
 export function closeElicitation(db: Db, id: string, reason: string): void {
-  db.prepare(
+  db.query(
     `UPDATE mcp_elicitations SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending','submitting')`,
   ).run(reason.slice(0, 300), nowIso(), id);
 }
@@ -565,14 +565,14 @@ function coerceField(field: ElicitationField, value: unknown): unknown {
 }
 
 export function finishElicitation(db: Db, id: string, result: unknown): void {
-  db.prepare(
+  db.query(
     `UPDATE mcp_elicitations SET status = 'done', result_json = ?, error = NULL, updated_at = ? WHERE id = ?`,
   ).run(JSON.stringify(result), nowIso(), id);
 }
 
 function releaseStuckElicitations(db: Db): void {
   const cutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-  db.prepare(
+  db.query(
     `UPDATE mcp_elicitations SET status = 'pending', updated_at = ? WHERE status = 'submitting' AND updated_at <= ?`,
   ).run(nowIso(), cutoff);
 }

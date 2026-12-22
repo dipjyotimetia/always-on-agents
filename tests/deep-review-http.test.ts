@@ -479,6 +479,21 @@ describe("request validation", () => {
     expect((await send("d", null)).status).toBe(200);
   });
 
+  it("refuses an object as an event's source or id, which would make every such event a duplicate", async () => {
+    const base = await serve();
+    const send = (fields: object) => post(base, "/events", { payload: {}, ...fields });
+    for (const [fields, name] of [
+      [{ sourceId: { a: 1 } }, "sourceId"],
+      [{ id: [1] }, "sourceId"],
+      [{ sourceId: "x", source: {} }, "source"],
+    ] as const) {
+      const res = await send(fields);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(`${name} must be text or a number`);
+    }
+    expect((await send({ sourceId: 42 })).status).toBe(200);
+  });
+
   it("answers malformed paths, folders and large sign-in bodies with a client error", async () => {
     const base = await serve({ maxBodyBytes: 1_000 });
     expect((await get(base, "//")).status).toBe(400);

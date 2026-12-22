@@ -350,6 +350,7 @@ describe("event batcher", () => {
       },
     };
     const fire = (set: Set<() => void>) => {
+      // eslint-disable-next-line unicorn/no-useless-spread -- a callback may schedule another, which waits for the next round
       for (const callback of [...set]) callback();
     };
     return { schedulers, frames, timers, fire };

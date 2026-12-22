@@ -375,7 +375,7 @@ async function processOnce(
         fenced(() => {
           // Whatever reached a stopped task in the meantime is dropped, not queued again.
           if (checkTask()) return markEventsDone(db, [...unprocessed]);
-          const reset = db.prepare(
+          const reset = db.query(
             "UPDATE events SET status = 'pending', attempts = attempts - 1, last_error = COALESCE(?, last_error) WHERE id = ? AND status = 'running'",
           );
           for (const id of unprocessed) reset.run(begun.has(id) ? "stopped before the run finished" : null, id);

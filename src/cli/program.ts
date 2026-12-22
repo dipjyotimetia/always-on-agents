@@ -741,7 +741,8 @@ export async function defaultCommand(): Promise<string[]> {
   // Initialized, or configured by the service manager's environment.
   if (isInitialized() || process.env["APPROVAL_SECRET"] || process.env["APPROVAL_SECRET_FILE"]) {
     // Someone typing the bare command while the service runs wants to know how it is doing, not a second server.
-    return interactiveTerminal() && (await service()).serviceActive() ? ["doctor"] : ["serve"];
+    const { serviceActive } = await import("./service-state.js");
+    return interactiveTerminal() && serviceActive() ? ["doctor"] : ["serve"];
   }
   if (!interactiveTerminal()) {
     const { envFilePath } = await import("./env-file.js");

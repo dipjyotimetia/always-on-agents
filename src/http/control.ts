@@ -286,7 +286,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
       });
     } catch (error) {
       if (error instanceof ApprovalConflict) {
-        throw new HttpError(/^unknown deferred call/.test(error.message) ? 404 : 409, error.message);
+        throw new HttpError(error.message.startsWith("unknown deferred call") ? 404 : 409, error.message);
       }
       throw error;
     }
@@ -713,8 +713,8 @@ function stream(
   const unsubscribe = live?.subscribe(send);
   // No id: a "changed" frame is not replayed. A reconnecting client refetches everything after hello.
   const unwatch = changes.subscribe((topics) => {
-    const frame: StreamChanged = { topics };
-    write(`event: changed\ndata: ${JSON.stringify(frame)}\n\n`);
+    const changed: StreamChanged = { topics };
+    write(`event: changed\ndata: ${JSON.stringify(changed)}\n\n`);
   });
   const heartbeat = setInterval(() => write(": ping\n\n"), 15_000);
   heartbeat.unref?.();

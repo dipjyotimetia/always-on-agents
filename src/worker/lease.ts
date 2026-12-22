@@ -32,10 +32,10 @@ export function acquireLease(db: Db, inboxId: string, opts: { owner?: string; tt
     const expires = new Date(now + ttlMs).toISOString();
     const nowIsoStr = new Date(now).toISOString();
 
-    const existing = db.prepare<LeaseRow, [string]>(`SELECT * FROM leases WHERE inbox_id = ?`).get(inboxId);
+    const existing = db.query<LeaseRow, [string]>(`SELECT * FROM leases WHERE inbox_id = ?`).get(inboxId);
 
     if (!existing) {
-      db.prepare(
+      db.query(
         `INSERT INTO leases (inbox_id, owner, fence, heartbeat_at, expires_at)
          VALUES (?, ?, 1, ?, ?)`,
       ).run(inboxId, owner, nowIsoStr, expires);
@@ -43,7 +43,7 @@ export function acquireLease(db: Db, inboxId: string, opts: { owner?: string; tt
     }
 
     if (existing.owner === owner && existing.expires_at > nowIsoStr) {
-      db.prepare(
+      db.query(
         `UPDATE leases SET heartbeat_at = ?, expires_at = ? WHERE inbox_id = ? AND owner = ? AND fence = ? AND expires_at > ?`,
       ).run(nowIsoStr, expires, inboxId, owner, existing.fence, nowIsoStr);
       return { inboxId, owner, fence: existing.fence };
@@ -52,13 +52,13 @@ export function acquireLease(db: Db, inboxId: string, opts: { owner?: string; tt
     if (new Date(existing.expires_at).getTime() <= now) {
       const nextFence = existing.fence + 1;
       const result = db
-        .prepare(
+        .query(
           `UPDATE leases
            SET owner = ?, fence = ?, heartbeat_at = ?, expires_at = ?
            WHERE inbox_id = ? AND fence = ? AND expires_at <= ?`,
         )
         .run(owner, nextFence, nowIsoStr, expires, inboxId, existing.fence, nowIsoStr);
-      if (Number(result.changes) !== 1) return null;
+      if (result.changes !== 1) return null;
       return { inboxId, owner, fence: nextFence };
     }
 
@@ -73,17 +73,17 @@ export function acquireLease(db: Db, inboxId: string, opts: { owner?: string; tt
 export function heartbeatLease(db: Db, lease: Lease, ttlMs = 30_000): boolean {
   const expires = new Date(Date.now() + ttlMs).toISOString();
   const result = db
-    .prepare(
+    .query(
       `UPDATE leases
        SET heartbeat_at = ?, expires_at = ?
        WHERE inbox_id = ? AND owner = ? AND fence = ?`,
     )
     .run(nowIso(), expires, lease.inboxId, lease.owner, lease.fence);
-  return Number(result.changes) === 1;
+  return result.changes === 1;
 }
 
 export function releaseLease(db: Db, lease: Lease): void {
-  db.prepare(`UPDATE leases SET expires_at = ? WHERE inbox_id = ? AND owner = ? AND fence = ?`).run(
+  db.query(`UPDATE leases SET expires_at = ? WHERE inbox_id = ? AND owner = ? AND fence = ?`).run(
     RELEASED,
     lease.inboxId,
     lease.owner,
@@ -94,7 +94,7 @@ export function releaseLease(db: Db, lease: Lease): void {
 /** Owner and fence decide, not the clock: nobody else can have taken the lease without raising the fence. */
 export function assertFence(db: Db, lease: Lease): void {
   const row = db
-    .prepare<Pick<LeaseRow, "owner" | "fence">, [string]>(`SELECT owner, fence FROM leases WHERE inbox_id = ?`)
+    .query<Pick<LeaseRow, "owner" | "fence">, [string]>(`SELECT owner, fence FROM leases WHERE inbox_id = ?`)
     .get(lease.inboxId);
   if (!row || row.owner !== lease.owner || row.fence !== lease.fence) {
     throw new Error(`stale lease fence for inbox ${lease.inboxId}`);

@@ -5,7 +5,7 @@ import { plural, tokens } from "../lib/format.js";
 import { sessionHref } from "../lib/route.js";
 import { EmptyState, Badge } from "./primitives.js";
 
-const RunCard = memo(function RunCard({ run }: { run: ActiveRun }) {
+const RunCard = memo(function Card({ run }: { run: ActiveRun }) {
   return (
     <article className="run">
       <div className="run-head">

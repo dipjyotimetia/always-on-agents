@@ -167,7 +167,7 @@ export const BUILTIN_PRICES: readonly PriceRow[] = [
 
 /* ---------- operator overrides: DATA_DIR/pricing.json ---------- */
 
-const rate = z.number().finite().min(0).max(100_000);
+const rate = z.number().min(0).max(100_000);
 const ratesShape = {
   input: rate,
   output: rate,

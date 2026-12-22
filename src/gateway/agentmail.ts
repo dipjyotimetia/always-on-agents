@@ -195,9 +195,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     db.query<{ value: string }, [string]>("SELECT value FROM schema_meta WHERE key = ?").get(key)?.value;
   const writeState = (key: string, value: string) =>
     db
-      .prepare(
-        "INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
+      .query("INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(key, value);
   const seen = (messageId: string) =>
     Boolean(
@@ -358,7 +356,9 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       channel: "notification",
       body:
         `${total}${list.next_page_token ? " or more" : ""} email${total === 1 ? "" : "s"} to ${inboxId} did not reach the agent: ${reasons}.` +
-        `${senders.size ? ` Claimed senders: ${[...senders].slice(0, 5).join(", ")}${senders.size > 5 ? " and others" : ""}.` : ""}` +
+        (senders.size
+          ? ` Claimed senders: ${[...senders].slice(0, 5).join(", ")}${senders.size > 5 ? " and others" : ""}.`
+          : "") +
         " Check them in the AgentMail console.",
       idempotencyKey: `agentmail-withheld:${inboxId}:${since}`,
     });
@@ -429,7 +429,8 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     if (!response.ok) throw new Error(`the attachment download returned HTTP ${response.status}`);
     const chunks: Uint8Array[] = [];
     let size = 0;
-    for await (const chunk of response.body ?? []) {
+    const body: AsyncIterable<Uint8Array> | Uint8Array[] = response.body ?? [];
+    for await (const chunk of body) {
       size += chunk.byteLength;
       if (size > limit) throw new Error(`the attachment is larger than ${Math.round(limit / 1e6)} MB`);
       chunks.push(chunk);

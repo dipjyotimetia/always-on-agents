@@ -76,7 +76,7 @@ import type { AgentMessage, ModelUsage, ToolCall, ToolDef, ToolResult } from "./
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeMcpTool } from "../mcp/bridge.js";
-import { asRecord, numberField, stringField } from "../util/json.js";
+import { asRecord, numberField, stringField, textOf } from "../util/json.js";
 import { countIncident, span, type SpanHandle } from "../ops/telemetry.js";
 import { tracedComplete, tracedTool } from "./traced.js";
 
@@ -936,7 +936,7 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
     const { agent, context } = record;
     const workdir = stringField(record, "workdir");
     if (agent && (typeof agent !== "string" || !ctx.agents.has(agent))) {
-      return fail(call.id, `unknown agent: ${String(agent)}`);
+      return fail(call.id, `unknown agent: ${textOf(agent)}`);
     }
     if (workdir) {
       try {
@@ -949,7 +949,7 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
       goal,
       trustedGoal,
       ...(typeof agent === "string" && agent ? { agent } : {}),
-      ...(context ? { context: String(context) } : {}),
+      ...(context ? { context: textOf(context) } : {}),
       ...(workdir ? { workdir } : {}),
     });
   }

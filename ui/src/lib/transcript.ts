@@ -18,7 +18,7 @@ const BLOCK = /<<<(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)>>>\n[^\n]*\n([\s\S]*?)
 export function messageText(content: string): string {
   try {
     const blocks = [...content.matchAll(BLOCK)].map((match): unknown => JSON.parse(match[2] ?? ""));
-    const [parsed, ...rest] = blocks.length > 0 ? blocks : [JSON.parse(content)];
+    const [parsed, ...rest] = blocks.length > 0 ? blocks : [JSON.parse(content) as unknown];
     if (!isRecord(parsed)) return content;
     const events = [parsed, ...rest].flatMap((block) => (isRecord(block) ? records(block["events"]) : []));
     const payloads = events.map((event) => event["payload"]);
@@ -44,7 +44,7 @@ export function buildTranscript(entries: readonly TranscriptEntry[]): Transcript
   entries.forEach((entry, index) => {
     const role = str(entry, "role");
     if (role === "user") {
-      if (/^\[compacted /.test(entry.content)) {
+      if (entry.content.startsWith("[compacted ")) {
         // Older turns folded into a summary when the session grew long.
         out.push({
           kind: "compacted",

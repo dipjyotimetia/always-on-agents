@@ -3,6 +3,11 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The error itself, or an Error around a thrown value that is not one. */
+export function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(errorMessage(error));
+}
+
 /**
  * An error whose message a remote server or page may have written. Whoever shows it
  * to the model must wrap it as data and mark the session as untrusted.

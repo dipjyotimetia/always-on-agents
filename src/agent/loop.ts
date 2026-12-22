@@ -12,7 +12,7 @@ import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventsPrompt, interruptedNote, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type { AgentMessage, Brain, ModelUsage, RunOutcome, TokenUsage, ToolDef } from "./types.js";
-import { asRecord, parseJson, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
+import { asRecord, parseJson, recordOrEmpty, stringField, type JsonObject, textOf } from "../util/json.js";
 import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { StallDetector } from "./stall.js";
@@ -305,7 +305,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
       agent ? `Active agent profile: ${agent.name}\n${agent.prompt}` : "",
       ...routinePrompt(routine),
       taskPayload
-        ? `You are running a background task for session ${String(taskParent ?? "")}. When finished, reply with a final report (no tool call); it is delivered to that session.`
+        ? `You are running a background task for session ${textOf(taskParent)}. When finished, reply with a final report (no tool call); it is delivered to that session.`
         : "",
       taskFork === true
         ? "This task was forked: the earlier conversation in this session is a copy of the parent session's context. Work only on the task goal; do not continue the parent's other threads."
@@ -636,7 +636,7 @@ function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | un
 
 function loadSession(db: Db, inboxId: string, sessionKey: string): { messages: AgentMessage[] } {
   const row = db
-    .prepare<{ transcript_json: string }, [string, string]>(
+    .query<{ transcript_json: string }, [string, string]>(
       `SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?`,
     )
     .get(sessionKey, inboxId);
@@ -695,7 +695,7 @@ export function eventsTainted(events: InboxEvent[]): boolean {
 }
 
 function saveSession(db: Db, inboxId: string, sessionKey: string, transcript: AgentMessage[]): void {
-  db.prepare(
+  db.query(
     `INSERT INTO sessions (session_key, inbox_id, transcript_json, compact_summary, updated_at)
      VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(session_key) DO UPDATE SET
@@ -835,7 +835,7 @@ function logRun(
         : outcome.type === "failed_approval"
           ? JSON.stringify(outcome.result ?? null).slice(0, 500)
           : null;
-  db.prepare(
+  db.query(
     `INSERT INTO run_log
       (inbox_id, session_key, event_ids, outcome, silence_reason, tokens_in, tokens_out, agent, cost_usd, trace_id)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import type { Config } from "../src/core/config.js";
-import { insertEvent } from "../src/inbox/store.js";
+import { claimSessionBatch, insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { submitApproval, getDeferredCall } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy, globMatch, hardlineViolation, loadPolicy } from "../src/policy/policy.js";
 import { createIngressServer } from "../src/http/server.js";
@@ -20,7 +20,6 @@ import { routeDelivery } from "../src/gateway/index.js";
 import { createPermissionGate, createPolicyHook, grantKey } from "../src/agent/sdk-engine.js";
 import { BrowserManager } from "../src/tools/browser.js";
 import { bwrapArgs } from "../src/tools/sandbox.js";
-import { claimSessionBatch, markEventsFailed } from "../src/inbox/store.js";
 import { isSessionTainted } from "../src/core/db.js";
 import { withFallback } from "../src/agent/brains/factory.js";
 import { compactWithSummary } from "../src/agent/loop.js";
@@ -288,7 +287,7 @@ describe("system tools in a run", () => {
         if (system.includes("You are a subagent")) {
           active += 1;
           peak = Math.max(peak, active);
-          await new Promise((resolve) => setTimeout(resolve, 30));
+          await Bun.sleep(30);
           active -= 1;
           const tools = input.tools.map((tool) => tool.name);
           const goal = input.messages[1]?.content ?? "";

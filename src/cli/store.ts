@@ -26,7 +26,7 @@ import {
   skillSchedule,
 } from "../memory/skills.js";
 import { HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
-import { goalLine, listGoals, readGoalText, setGoalStatus, isGoalStatus } from "../memory/goals.js";
+import { goalLine, listGoals, readGoalText, setGoalStatus } from "../memory/goals.js";
 import { listOffers, outreachState, reopenTopic } from "../outbox/offers.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
 import { loadAgents } from "../agent/custom-agents.js";
@@ -50,7 +50,7 @@ import { listSilences, silenceStats } from "../ops/silence.js";
 import { listSecretAccess } from "../secrets/broker.js";
 import { listVault, putVault, retireVault, revealVault } from "../vault/store.js";
 import { fundAccount, inboxAccount, parseUsd, transfer, walletView } from "../wallet/ledger.js";
-import { parseJson, recordOrEmpty, stringField } from "../util/json.js";
+import { parseJson, recordOrEmpty, stringField, textOf } from "../util/json.js";
 
 /** What a command that only reads or writes DATA_DIR needs. */
 type Store = { config: Config; db: Db };
@@ -77,9 +77,9 @@ export const ingest = (raw: string) =>
     const parsed = parseJson(raw);
     const { source, sourceId, id: eventId, sessionKey, payload } = recordOrEmpty(parsed);
     const result = insertEvent(store.db, {
-      source: String(source ?? "cli"),
-      sourceId: String(sourceId ?? eventId ?? `cli-${Date.now()}`),
-      sessionKey: sessionKey ? String(sessionKey) : null,
+      source: textOf(source ?? "cli"),
+      sourceId: textOf(sourceId ?? eventId ?? `cli-${Date.now()}`),
+      sessionKey: sessionKey ? textOf(sessionKey) : null,
       payload: payload ?? parsed,
     });
     print({ inserted: result.inserted, event: result.event });
@@ -152,12 +152,12 @@ export const routineSave = (name: string, rest: string[], options: RoutineSaveOp
     const { agent, skill, on, where, maxPerHour } = options;
     if (on === undefined && (where || maxPerHour !== undefined))
       throw new Error("--where and --max-per-hour go with --on");
-    const [when, ...words] = rest;
-    if (on === undefined && when === undefined)
+    const [startsAt, ...words] = rest;
+    if (on === undefined && startsAt === undefined)
       throw new Error("give a schedule (seconds, cron:EXPR or @daily), or --on <source>");
     const start =
       on === undefined
-        ? parseRoutineSchedule(when ?? "")
+        ? parseRoutineSchedule(startsAt ?? "")
         : {
             trigger: {
               source: on,
@@ -172,7 +172,7 @@ export const routineSave = (name: string, rest: string[], options: RoutineSaveOp
       ...(agent ? { agent } : {}),
       ...(skill ? { skill } : {}),
     });
-    audit(store, "routine.save", name, on === undefined ? when : `starts on ${on} events`);
+    audit(store, "routine.save", name, on === undefined ? startsAt : `starts on ${on} events`);
     print(routine);
   });
 
@@ -243,7 +243,6 @@ export type GoalAction = keyof typeof GOAL_STATUS;
 export const goalSet = (action: GoalAction, slug: string) =>
   withStore((store) => {
     const status = GOAL_STATUS[action];
-    if (!isGoalStatus(status)) throw new Error(`unknown goal status ${status}`);
     console.log(goalLine(setGoalStatus(store.config.memoryDir, slug, status)));
     audit(store, "goal.status", slug, status);
   });
@@ -621,9 +620,7 @@ export const silences = () =>
 /** One secret from stdin. A trailing newline is stripped; the value is never taken from argv. */
 async function readSecretStdin(): Promise<string> {
   if (process.stdin.isTTY) throw new Error("pass the secret on stdin, for example from a file or a password manager");
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
-  let text = Buffer.concat(chunks).toString("utf8");
+  let text = await Bun.stdin.text();
   if (text.endsWith("\n")) text = text.slice(0, -1);
   return text;
 }

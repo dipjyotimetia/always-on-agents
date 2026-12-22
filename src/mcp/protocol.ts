@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { McpCapabilityConfig, McpFeatures } from "../http/ui/types.js";
 
 /** Operator-facing MCP settings. Protocol I/O belongs to @modelcontextprotocol/client. */
 
@@ -6,8 +7,6 @@ export const MCP_PROTOCOL_VERSION = "2026-07-28";
 export const CLIENT_NAME = "always-on-agents";
 export const CLIENT_VERSION = "0.1.0";
 export const OAUTH_CLIENT_CREDENTIALS = "io.modelcontextprotocol/oauth-client-credentials";
-
-import type { McpCapabilityConfig, McpFeatures } from "../http/ui/types.js";
 
 /** The settings unions are wire types too; they live with the control UI's types. */
 export {

@@ -73,12 +73,12 @@ import {
 import { readsAttachments, saveAttachment } from "../tools/attachments.js";
 import type { SeenLinks } from "./seen-links.js";
 import { argText, executeTool, type ToolContext } from "./tool-registry.js";
-import type { AgentMessage, ModelUsage, RunOutcome, ToolCall } from "./types.js";
+import type { AgentDefinition } from "./custom-agents.js";
+import type { AgentMessage, Brain, ModelUsage, RunOutcome, ToolCall } from "./types.js";
 import { callCost, roundUsd } from "../ops/pricing.js";
 import type { Db } from "../core/db.js";
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import { reportTask } from "../inbox/tasks.js";
-import type { Brain } from "./types.js";
 import type { LiveRun } from "../ops/live.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import {
@@ -209,12 +209,12 @@ export function sdkToolName(toolName: string, server?: { name: string; source: s
  * approved retry, so those are left out of the key. A command's folder is part
  * of it (`cwd`, added by the caller): the same words do something else elsewhere.
  */
-export function grantKey(tool: string, input: Record<string, unknown>): string {
+export function grantKey(toolName: string, input: Record<string, unknown>): string {
   const pick = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, input[key] ?? null]));
   let essential: Record<string, unknown>;
-  if (tool === "Bash") essential = pick("command", "cwd");
-  else if (tool === "Write") essential = pick("file_path", "content");
-  else if (tool === "Edit") essential = pick("file_path", "old_string", "new_string", "replace_all");
+  if (toolName === "Bash") essential = pick("command", "cwd");
+  else if (toolName === "Write") essential = pick("file_path", "content");
+  else if (toolName === "Edit") essential = pick("file_path", "old_string", "new_string", "replace_all");
   else {
     essential = Object.fromEntries(
       Object.keys(input)
@@ -223,16 +223,16 @@ export function grantKey(tool: string, input: Record<string, unknown>): string {
         .map((key) => [key, input[key]]),
     );
   }
-  return JSON.stringify({ tool, input: essential });
+  return JSON.stringify({ tool: toolName, input: essential });
 }
 
 /** The folder an operator approved this command in, when a grant for it is waiting. */
 function approvedFolder(grants: ReadonlyMap<string, string>, input: Record<string, unknown>): string | undefined {
   const command = stringField(input, "command");
   for (const key of grants.keys()) {
-    const { tool, input: granted } = recordOrEmpty(parseJson(key));
+    const { tool: toolName, input: granted } = recordOrEmpty(parseJson(key));
     const args = recordOrEmpty(granted);
-    if (tool === "Bash" && stringField(args, "command") === command) return stringField(args, "cwd");
+    if (toolName === "Bash" && stringField(args, "command") === command) return stringField(args, "cwd");
   }
   return undefined;
 }
@@ -578,7 +578,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const guard = <T>(work: () => T): T => (opts.guard ? opts.guard(work) : work());
   const services = opts.services ?? {};
   const policy = services.policy ?? DEFAULT_POLICY;
-  const agents = services.agents ?? new Map();
+  const agents = services.agents ?? new Map<string, AgentDefinition>();
   const memory = loadMemorySnapshot(config.memoryDir);
   const usage: RunUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
   const taint = savedTaint(db, inboxId, sessionKey, isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events));
@@ -643,35 +643,35 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       approvalNote += await resumeRuntimeApproval(row.id, row.tool_name, row.status);
       continue;
     }
-    const tool = row.tool_name.slice(4);
+    const toolName = row.tool_name.slice(4);
     const stored = recordOrEmpty(parseJson(row.arguments_json));
-    const target = storedTarget(tool, stored);
+    const target = storedTarget(toolName, stored);
     // The page and element, and a command's folder, were added for the operator; the model's call does not have them.
     const { page: _page, element: _element, ...browserArgs } = stored;
     const { cwd: storedCwd, ...bashArgs } = stored;
-    const args = target ? browserArgs : tool === "Bash" ? bashArgs : stored;
+    const args = target ? browserArgs : toolName === "Bash" ? bashArgs : stored;
     // As stored, links not followed again: a folder replaced by a link since then is not the approved one.
     const folder =
-      tool !== "Bash"
+      toolName !== "Bash"
         ? undefined
         : typeof storedCwd === "string"
           ? storedCwd
           : commandFolder(config.workspaceDir, undefined);
-    if (target && row.status === "approved") targets.set(grantKey(tool, args), target);
+    if (target && row.status === "approved") targets.set(grantKey(toolName, args), target);
     const shown = JSON.stringify(args).slice(0, 2000);
     if (row.status === "approved") {
-      grants.set(grantKey(tool, folder === undefined ? args : { ...args, cwd: folder }), row.id);
+      grants.set(grantKey(toolName, folder === undefined ? args : { ...args, cwd: folder }), row.id);
       approvalNote +=
         folder === undefined
-          ? `The operator approved ${tool} with ${shown}. Make exactly that call once now, then continue.\n`
-          : `The operator approved ${tool} with ${shown} in the folder ${folder}. ` +
+          ? `The operator approved ${toolName} with ${shown}. Make exactly that call once now, then continue.\n`
+          : `The operator approved ${toolName} with ${shown} in the folder ${folder}. ` +
             `Unless the shell is already there, run ${cdCommand(folder)} by itself first. Then make exactly the approved call once and continue.\n`;
     } else if (row.status === "denied") {
-      approvalNote += `The operator denied ${tool} with ${shown}. Do not retry it; continue without it.\n`;
+      approvalNote += `The operator denied ${toolName} with ${shown}. Do not retry it; continue without it.\n`;
     } else if (row.status === "executed") {
-      approvalNote += `The approved ${tool} call with ${shown} already ran. Do not repeat it; continue.\n`;
+      approvalNote += `The approved ${toolName} call with ${shown} already ran. Do not repeat it; continue.\n`;
     } else {
-      approvalNote += `The ${tool} call with ${shown} could not run (${row.status}). Ask again only if it is still needed.\n`;
+      approvalNote += `The ${toolName} call with ${shown} could not run (${row.status}). Ask again only if it is still needed.\n`;
     }
   }
 
@@ -1260,7 +1260,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       if (resume !== undefined && charged !== stored.total) {
         guard(() =>
           db
-            .prepare(
+            .query(
               "UPDATE sessions SET sdk_cost_total = ?, sdk_tokens_total = ? WHERE session_key = ? AND inbox_id = ?",
             )
             .run(charged.costUsd, tokensJson(charged), sessionKey, inboxId),
@@ -1297,7 +1297,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   ];
   const total = answered ? charged : stored.total;
   guard(() => {
-    db.prepare(
+    db.query(
       `INSERT INTO sessions (session_key, inbox_id, transcript_json, sdk_session_id, sdk_cost_total, sdk_tokens_total, updated_at)
        VALUES (?, ?, '[]', ?, ?, ?, ?)
        ON CONFLICT(session_key) DO UPDATE SET sdk_session_id = excluded.sdk_session_id,
@@ -1313,7 +1313,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     );
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
-    db.prepare(
+    db.query(
       `INSERT INTO run_log (inbox_id, session_key, event_ids, outcome, silence_reason, tokens_in, tokens_out, agent, cost_usd, trace_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
@@ -1471,7 +1471,7 @@ class SdkTrace {
     for (const block of body.content) {
       if (block.type !== "tool_use") continue;
       const name = sdkToolName(block.name, { name: "runtime", source: "sdk" });
-      const tool = openSpan(`execute_tool ${name}`, {
+      const toolSpan = openSpan(`execute_tool ${name}`, {
         ...(parent ? { parentSpan: parent } : {}),
         attributes: {
           "gen_ai.operation.name": "execute_tool",
@@ -1482,8 +1482,8 @@ class SdkTrace {
           "langfuse.observation.type": name === "Task" || name === "Agent" ? "agent" : "tool",
         },
       });
-      tool.content("gen_ai.tool.call.arguments", block.input);
-      this.tools.set(block.id, { span: tool, name, at: Date.now() });
+      toolSpan.content("gen_ai.tool.call.arguments", block.input);
+      this.tools.set(block.id, { span: toolSpan, name, at: Date.now() });
     }
     this.lastAt = Date.now();
   }
@@ -1665,9 +1665,9 @@ function reportSdkProgress(live: LiveRun, message: SDKMessage, calls: Map<string
         const text = typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "");
         live.toolEnd(call, { ok: block.is_error !== true, content: text }, depth);
       }
-      return;
+      break;
     }
     default:
-      return;
+      break;
   }
 }

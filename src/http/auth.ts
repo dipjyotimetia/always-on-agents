@@ -42,10 +42,10 @@ export async function tailnetOperator(
 ): Promise<Operator | undefined> {
   if (!tailscale || config.tailscaleUsers.length === 0) return undefined;
 
-  const peer = String(req.socket.remoteAddress ?? "").replace(/^::ffff:/i, "");
+  const peer = (req.socket.remoteAddress ?? "").replace(/^::ffff:/i, "");
   try {
     if (!viaServe) {
-      return isTailnetAddress(peer) ? accept(config, peer, await tailscale.whois(peer), tailscale) : undefined;
+      return isTailnetAddress(peer) ? await accept(config, peer, await tailscale.whois(peer), tailscale) : undefined;
     }
     if (!trustsServeHeaders(config)) return undefined;
     if (req.headers["tailscale-funnel-request"] !== undefined) return undefined;
@@ -58,7 +58,7 @@ export async function tailnetOperator(
     if (!forwarded || !isTailnetAddress(forwarded)) return undefined;
     const identity = await tailscale.whois(forwarded);
     if (!identity || identity.login !== claimed) return undefined;
-    return accept(config, forwarded, identity, tailscale);
+    return await accept(config, forwarded, identity, tailscale);
   } catch {
     return undefined;
   }

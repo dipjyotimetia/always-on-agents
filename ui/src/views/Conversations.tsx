@@ -132,7 +132,7 @@ function SessionList({
 }
 
 const Bubble = memo(
-  function Bubble({ item }: { item: TranscriptItem }) {
+  function MessageBubble({ item }: { item: TranscriptItem }) {
     switch (item.kind) {
       case "user":
         return (

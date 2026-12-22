@@ -195,7 +195,7 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
       case "mcp_tool": {
         const claim = opts.guard(
           () =>
-            opts.db.prepare("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id)
+            opts.db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id)
               .changes,
         );
         if (!claim) throw new Error("previous request outcome unknown; verify at the service");
@@ -259,7 +259,7 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
         // Side effects run at most once: a crash mid-call needs a fresh decision.
         const claim = opts.guard(
           () =>
-            opts.db.prepare("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id)
+            opts.db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id)
               .changes,
         );
         if (!claim) throw new Error("previous attempt outcome unknown; check the workspace before approving again");
@@ -367,7 +367,7 @@ async function executeSecretUse(opts: {
   if (problem) return failWith(problem, "denied");
   // Side effects run at most once: a crash mid-call needs a fresh decision.
   const claim = opts.guard(
-    () => db.prepare("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id).changes,
+    () => db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id).changes,
   );
   if (!claim)
     return failWith("previous attempt outcome unknown; check the service or workspace before approving again");
@@ -441,7 +441,7 @@ async function executeSecretFill(opts: {
   const problem = checkSecretFill(secrets, fill, page);
   if (problem) return failWith(problem, "denied");
   const claim = opts.guard(
-    () => db.prepare("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id).changes,
+    () => db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id).changes,
   );
   if (!claim) return failWith("previous attempt outcome unknown; look at the page before asking again");
   try {

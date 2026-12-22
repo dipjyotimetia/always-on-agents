@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
@@ -24,6 +23,15 @@ import { Health } from "../ops/health.js";
 import type { BrowserManager } from "../tools/browser.js";
 import type { PluginHost } from "../plugins/host.js";
 import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
+import type { SecretBroker } from "../secrets/broker.js";
+import { isOpRef } from "../secrets/catalog.js";
+import { log } from "../ops/log.js";
+import { loadWebhooks, RESERVED_SOURCES } from "../webhooks/config.js";
+import { freshTimestamp, readWebhook, verifyWebhook, wantsEvent } from "../webhooks/verify.js";
+import { errorMessage } from "../util/errors.js";
+import { isRecord, parseJson, stringField, textOf } from "../util/json.js";
+import { SESSION_KEY } from "./ui/contract.js";
+import type { ErrorCode, WhoamiResponse } from "./ui/types.js";
 
 export type HandlerDeps = {
   db: Db;
@@ -49,16 +57,6 @@ export type HandlerDeps = {
   system?: SystemMonitor;
 };
 
-import type { SecretBroker } from "../secrets/broker.js";
-import { isOpRef } from "../secrets/catalog.js";
-import { log } from "../ops/log.js";
-import { loadWebhooks, RESERVED_SOURCES } from "../webhooks/config.js";
-import { freshTimestamp, readWebhook, verifyWebhook, wantsEvent } from "../webhooks/verify.js";
-import { errorMessage } from "../util/errors.js";
-import { isRecord, parseJson, stringField } from "../util/json.js";
-import { SESSION_KEY } from "./ui/contract.js";
-import type { ErrorCode, WhoamiResponse } from "./ui/types.js";
-
 export function createIngressServer(deps: HandlerDeps): Server {
   // Built per server, so a test or a second listener can point at its own UI directory.
   const serveUi = deps.config.enableUi ? createUiHandler(deps.config) : undefined;
@@ -83,7 +81,7 @@ async function handle(
     const oauthCallback = req.method === "GET" && url.pathname === OAUTH_CALLBACK;
     const rejection = checkRequestOrigin(deps, req, oauthCallback);
     if (rejection) return json(res, 403, { error: rejection });
-    if (req.method === "POST" && !/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
+    if (req.method === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
       return json(res, 415, { error: "content-type must be application/json" });
     }
 
@@ -220,12 +218,12 @@ async function handle(
 
       const raw = await readRawBody(req, deps.config.maxBodyBytes);
       const { secret: bodySecret, deferredId: rawDeferredId, decision } = parseBody(raw);
-      const secret = String(bodySecret ?? req.headers["x-approval-secret"] ?? "");
+      const secret = textOf(bodySecret ?? req.headers["x-approval-secret"]);
       if (!secretsEqual(secret, deps.config.approvalSecret)) {
         return json(res, 401, { error: "invalid approval secret" });
       }
 
-      const deferredId = String(rawDeferredId ?? "");
+      const deferredId = textOf(rawDeferredId);
       if (decision !== "approved" && decision !== "denied") {
         return json(res, 400, { error: "decision must be approved or denied" });
       }
@@ -312,11 +310,15 @@ async function ingestEvent(
 
   const body = parseBody(raw);
   const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
-  const source = String(rawSource ?? "webhook");
+  // An object would become the same text for every event, and all but the first would be dropped as duplicates.
+  for (const [name, value] of Object.entries({ source: rawSource, sourceId: rawSourceId ?? rawId })) {
+    if (typeof value === "object" && value !== null) return reply(400, { error: `${name} must be text or a number` });
+  }
+  const source = textOf(rawSource ?? "webhook");
   if (RESERVED_SOURCES.has(source)) {
     return reply(400, { error: "reserved event source" });
   }
-  const sourceId = String(rawSourceId ?? rawId ?? "");
+  const sourceId = textOf(rawSourceId ?? rawId);
   if (!sourceId) return reply(400, { error: "sourceId required" });
 
   // The worker serves one inbox; an event for another would be accepted and never run.
@@ -407,7 +409,8 @@ async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buff
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (!Buffer.isBuffer(chunk)) throw new HttpError(400, "unreadable body");
+    const buf: Buffer = chunk;
     size += buf.length;
     if (size > maxBytes) throw new HttpError(413, "body too large");
     chunks.push(buf);
@@ -494,9 +497,7 @@ export function requestOrigin(deps: Pick<HandlerDeps, "config" | "serveListener"
  */
 function requestHost(deps: Pick<HandlerDeps, "serveListener">, req: IncomingMessage): string {
   const { "x-forwarded-host": forwarded } = req.headers;
-  return (
-    deps.serveListener && typeof forwarded === "string" ? forwarded : String(req.headers.host ?? "")
-  ).toLowerCase();
+  return (deps.serveListener && typeof forwarded === "string" ? forwarded : (req.headers.host ?? "")).toLowerCase();
 }
 
 function hostAllowed(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage, host: string): boolean {
@@ -529,7 +530,7 @@ function checkRequestOrigin(
   if (origin !== undefined) {
     let originHost: string;
     try {
-      originHost = new URL(String(origin)).host.toLowerCase();
+      originHost = new URL(origin).host.toLowerCase();
     } catch {
       return "invalid Origin header";
     }

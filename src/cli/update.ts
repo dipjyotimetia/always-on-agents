@@ -23,7 +23,8 @@ import {
 } from "../ops/update.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { restartAndWait, serviceActive } from "./service.js";
+import { restartAndWait } from "./service.js";
+import { serviceActive } from "./service-state.js";
 
 export interface UpdateOptions {
   check?: boolean;

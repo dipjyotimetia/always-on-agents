@@ -9,5 +9,5 @@ export function setStopped(config: Config, stop: boolean, actor: string) {
 }
 
 export function clearTaint(db: Db, key: string): boolean {
-  return db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(key).changes > 0;
+  return db.query("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(key).changes > 0;
 }

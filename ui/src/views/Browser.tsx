@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent, type MouseEvent, type PointerEvent } from "react";
+import { useRef, useState, type MouseEvent, type PointerEvent, type SubmitEvent } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import type { BrowserAction, BrowserFrame, BrowserKey, BrowserPoint, BrowserTab } from "../../../src/http/ui/types.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
@@ -93,7 +93,7 @@ function OpenPage({ onOpened }: { onOpened(): void }) {
     },
     next: onOpened,
   });
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault();
     if (url.trim()) open.mutate();
   };
@@ -325,7 +325,7 @@ function Controls({
 }) {
   const [text, setText] = useState("");
   const [hidden, setHidden] = useState(false);
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault();
     if (!text) return;
     // Emptied at once, so a password does not stay in sight; put back when it did not reach the page.

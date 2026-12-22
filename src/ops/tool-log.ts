@@ -110,7 +110,7 @@ export function recordToolCall(db: Db, config: Config, input: ToolCallInput): vo
         duration_ms: Math.max(0, Math.round(input.durationMs)),
         prev_hash: last.hash,
       };
-      db.prepare(
+      db.query(
         `INSERT INTO tool_calls (id, at, session_key, agent, tool, target, outcome, reason, tainted, flags, duration_ms, prev_hash, hash)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
@@ -319,6 +319,6 @@ export function pruneToolLog(db: Db, before: string): number {
   if (!last) return 0;
   return withTransaction(db, () => {
     recordAudit(db, { actor: "runtime", action: "tool_log.prune", target: String(last.id), detail: last.hash });
-    return db.prepare("DELETE FROM tool_calls WHERE id <= ?").run(last.id).changes;
+    return db.query("DELETE FROM tool_calls WHERE id <= ?").run(last.id).changes;
   });
 }

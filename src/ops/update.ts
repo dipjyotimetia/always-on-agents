@@ -103,10 +103,11 @@ export async function downloadRelease(version: string, target: string, fetcher: 
   const response = await fetcher(`${base}/${asset}`, { signal: AbortSignal.timeout(15 * 60_000) });
   if (!response.ok || !response.body) throw new UpdateError(`could not download ${asset}: HTTP ${response.status}`);
   const hash = createHash("sha256");
+  const body: AsyncIterable<Uint8Array> = response.body;
   const file = await open(target, "wx", 0o600);
   let bytes = 0;
   try {
-    for await (const chunk of response.body) {
+    for await (const chunk of body) {
       bytes += chunk.byteLength;
       if (bytes > MAX_BYTES) throw new UpdateError(`${asset} is larger than expected`);
       hash.update(chunk);

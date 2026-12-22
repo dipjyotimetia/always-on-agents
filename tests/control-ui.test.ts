@@ -801,6 +801,9 @@ describe("Tailscale access", () => {
       self: async () => SELF,
     };
     expect(await tailnetOperator(cfg, req("100.101.2.3"), broken)).toBeUndefined();
+    // Known device, but this machine's own address cannot be read: refused, not an error.
+    const halfBroken: TailscaleClient = { ...fakeTailscale, self: () => Promise.reject(new Error("down")) };
+    expect(await tailnetOperator(cfg, req("100.101.2.3"), halfBroken)).toBeUndefined();
   });
 
   it("resolves HOST=tailscale and TAILSCALE_HOSTNAME=auto from tailscaled", async () => {

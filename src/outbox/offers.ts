@@ -111,7 +111,7 @@ export function recordOffer(
   const now = (opts.now ?? new Date()).toISOString();
   return withTransaction(db, () => {
     const inserted = db
-      .prepare("INSERT INTO offers (inbox_id, topic, message, status, created_at) VALUES (?, ?, ?, 'sent', ?)")
+      .query("INSERT INTO offers (inbox_id, topic, message, status, created_at) VALUES (?, ?, ?, 'sent', ?)")
       .run(inboxId, opts.topic, opts.message, now);
     const offer = db.query<Offer, [number]>("SELECT * FROM offers WHERE id = ?").get(Number(inserted.lastInsertRowid));
     if (!offer) throw new Error("offer missing after insert");
@@ -145,7 +145,7 @@ export function resolveOffer(
       )
       .get(inboxId, opts.topic);
     if (!offer) throw new Error(`no open offer about ${opts.topic}`);
-    db.prepare("UPDATE offers SET status = ?, resolved_at = ? WHERE id = ?").run(
+    db.query("UPDATE offers SET status = ?, resolved_at = ? WHERE id = ?").run(
       opts.outcome,
       (opts.now ?? new Date()).toISOString(),
       offer.id,
@@ -157,7 +157,7 @@ export function resolveOffer(
 /** Operator command: allow offers about a declined topic again. */
 export function reopenTopic(db: Db, topic: string, inboxId = "default"): number {
   return db
-    .prepare(
+    .query(
       "UPDATE offers SET status = 'reopened', resolved_at = ? WHERE inbox_id = ? AND topic = ? AND status = 'declined'",
     )
     .run(new Date().toISOString(), inboxId, normalizeTopic(topic)).changes;

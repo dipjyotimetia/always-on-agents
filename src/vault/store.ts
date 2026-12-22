@@ -55,7 +55,7 @@ export function vaultKeyPath(config: Pick<Config, "dataDir">): string {
 /** Latest version of each name. Ciphertext is never included. */
 export function listVault(db: Db, inboxId = "default"): VaultInfo[] {
   const rows = db
-    .prepare<Row, [string]>(
+    .query<Row, [string]>(
       `SELECT id, inbox_id, name, kind, label, version, status, '' AS ciphertext, '' AS nonce, '' AS tag,
             key_id, expires_at, created_at
      FROM vault_entries v
@@ -100,10 +100,10 @@ export function putVault(
     const latest = latestRow(db, inboxId, name);
     const version = (latest?.version ?? 0) + 1;
     if (latest && latest.status === "active") {
-      db.prepare(`UPDATE vault_entries SET status = 'replaced' WHERE id = ?`).run(latest.id);
+      db.query(`UPDATE vault_entries SET status = 'replaced' WHERE id = ?`).run(latest.id);
     }
     const sealed = seal(key.key, aad(inboxId, name, version, kind), secret);
-    db.prepare(
+    db.query(
       `INSERT INTO vault_entries
         (inbox_id, name, kind, label, version, status, ciphertext, nonce, tag, key_id, expires_at)
        VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
@@ -131,7 +131,7 @@ export function retireVault(db: Db, name: string, inboxId = "default"): VaultInf
     const latest = latestRow(db, inboxId, valid);
     if (!latest) throw new VaultError("not_found", `unknown vault entry: ${valid}`);
     if (latest.status !== "retired") {
-      db.prepare(`UPDATE vault_entries SET status = 'retired' WHERE id = ?`).run(latest.id);
+      db.query(`UPDATE vault_entries SET status = 'retired' WHERE id = ?`).run(latest.id);
     }
     const stored = latestRow(db, inboxId, valid);
     if (!stored) throw new VaultError("not_found", `unknown vault entry: ${valid}`);
@@ -177,7 +177,7 @@ export function revealVault(
 function latestRow(db: Db, inboxId: string, name: string): Row | undefined {
   return (
     db
-      .prepare<Row, [string, string]>(
+      .query<Row, [string, string]>(
         `SELECT * FROM vault_entries WHERE inbox_id = ? AND name = ? ORDER BY version DESC LIMIT 1`,
       )
       .get(inboxId, name) ?? undefined

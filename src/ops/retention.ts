@@ -58,7 +58,7 @@ export function pruneHistory(db: Db, config: Config, now = new Date()): PruneRes
   };
   withTransaction(db, () => {
     result.toolReplays = db
-      .prepare("DELETE FROM tool_idempotency WHERE created_at < ?")
+      .query("DELETE FROM tool_idempotency WHERE created_at < ?")
       .run(cutoff(now, TOOL_REPLAY_TTL_DAYS)).changes;
   });
   if (config.retentionDays <= 0) return result;
@@ -71,7 +71,7 @@ export function pruneHistory(db: Db, config: Config, now = new Date()): PruneRes
   withTransaction(db, () => {
     const drop = (table: "events" | "outbox" | "sessions" | "deferred_calls", where: string): number => {
       const { changes } = db
-        .prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ${PRUNE_BATCH})`)
+        .query(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ${PRUNE_BATCH})`)
         .run(before);
       if (changes === PRUNE_BATCH) result.more = true;
       return changes;
@@ -96,7 +96,7 @@ export function pruneHistory(db: Db, config: Config, now = new Date()): PruneRes
          AND NOT EXISTS (SELECT 1 FROM timers t WHERE t.session_key = sessions.session_key AND t.status = 'active')`,
     );
     const settled = `status IN ('denied','expired','executed','failed') AND COALESCE(executed_at, resolved_at, created_at) < ?`;
-    db.prepare(
+    db.query(
       `DELETE FROM deferred_execution_attempts WHERE deferred_id IN (SELECT id FROM deferred_calls WHERE ${settled})`,
     ).run(before);
     result.approvals = drop("deferred_calls", settled);
@@ -115,7 +115,7 @@ function pruneIndex(db: Db, before: string): { removed: number; more: boolean } 
       .query<{ id: number; at: string }, [number]>("SELECT rowid AS id, at FROM transcript_fts ORDER BY rowid LIMIT ?")
       .all(PRUNE_BATCH);
     const old = rows.filter((row) => row.at < before);
-    const remove = db.prepare("DELETE FROM transcript_fts WHERE rowid = ?");
+    const remove = db.query("DELETE FROM transcript_fts WHERE rowid = ?");
     for (const { id } of old) remove.run(id);
     return { removed: old.length, more: rows.length === PRUNE_BATCH && old.at(-1) === rows.at(-1) };
   });

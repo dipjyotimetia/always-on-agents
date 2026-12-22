@@ -111,12 +111,12 @@ export function saveRoutine(db: Db, opts: RoutineInput): Routine {
     const existing = findRoutine(db, name);
     const status = existing?.status ?? "active";
     const timerId = "trigger" in start ? null : saveRoutineTimer(db, name, start, existing?.timer_id ?? null, status);
-    db.prepare(
+    db.query(
       `INSERT INTO routines (name, instruction, agent, skill, timer_id, trigger_json, status) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(name) DO UPDATE SET instruction = excluded.instruction, agent = excluded.agent, skill = excluded.skill,
          timer_id = excluded.timer_id, trigger_json = excluded.trigger_json, status = excluded.status`,
     ).run(name, instruction, agent, skill, timerId, "trigger" in start ? JSON.stringify(start.trigger) : null, status);
-    if (timerId === null && existing?.timer_id) db.prepare("DELETE FROM timers WHERE id = ?").run(existing.timer_id);
+    if (timerId === null && existing?.timer_id) db.query("DELETE FROM timers WHERE id = ?").run(existing.timer_id);
     return getRoutine(db, name);
   });
 }
@@ -130,7 +130,7 @@ function saveRoutineTimer(
 ): number {
   const dueAt = "cron" in start ? nextCronTime(start.cron, new Date()) : new Date(Date.now() + start.everyS * 1000);
   const id = timerId ?? createSchedule(db, { dueAt, ...start, sessionKey: `routine:${name}`, payload: { name } }).id;
-  db.prepare("UPDATE timers SET due_at = ?, every_s = ?, cron = ?, status = ?, updated_at = ? WHERE id = ?").run(
+  db.query("UPDATE timers SET due_at = ?, every_s = ?, cron = ?, status = ?, updated_at = ? WHERE id = ?").run(
     dueAt.toISOString(),
     "cron" in start ? null : start.everyS,
     "cron" in start ? start.cron : null,
@@ -145,8 +145,8 @@ function saveRoutineTimer(
 export function deleteRoutine(db: Db, name: string): Routine {
   return withTransaction(db, () => {
     const routine = getRoutine(db, name);
-    db.prepare("DELETE FROM routines WHERE name = ?").run(name);
-    if (routine.timer_id !== null) db.prepare("DELETE FROM timers WHERE id = ?").run(routine.timer_id);
+    db.query("DELETE FROM routines WHERE name = ?").run(name);
+    if (routine.timer_id !== null) db.query("DELETE FROM timers WHERE id = ?").run(routine.timer_id);
     return routine;
   });
 }
@@ -183,13 +183,13 @@ export function setRoutinePaused(db: Db, name: string, paused: boolean): Routine
     const status = paused ? "cancelled" : "active";
     if (routine.status === status) return routine;
     if (routine.timer_id === null) {
-      db.prepare("UPDATE routines SET status = ? WHERE name = ?").run(status, name);
+      db.query("UPDATE routines SET status = ? WHERE name = ?").run(status, name);
       return getRoutine(db, name);
     }
     const due = (
       routine.cron ? nextCronTime(routine.cron, new Date()) : new Date(Date.now() + (routine.every_s ?? 86_400) * 1000)
     ).toISOString();
-    db.prepare("UPDATE timers SET status = ?, due_at = ?, updated_at = ? WHERE id = ?").run(
+    db.query("UPDATE timers SET status = ?, due_at = ?, updated_at = ? WHERE id = ?").run(
       status,
       due,
       nowIso(),

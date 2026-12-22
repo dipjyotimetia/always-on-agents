@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import { isIP } from "node:net";
-import { parseJson, recordOrEmpty, stringField } from "../util/json.js";
+import { parseJson, recordOrEmpty, stringField, textOf } from "../util/json.js";
+import { asError } from "../util/errors.js";
 
 /** Who is on the other end of a tailnet connection, as tailscaled reports it. */
 export type TailnetIdentity = {
@@ -41,13 +42,13 @@ export function isTailnetAddress(address: string): boolean {
     const [a, b] = value.split(".").map(Number);
     return a === 100 && b !== undefined && b >= 64 && b <= 127;
   }
-  if (isIP(value) === 6) return /^fd7a:115c:a1e0:/.test(value);
+  if (isIP(value) === 6) return value.startsWith("fd7a:115c:a1e0:");
   return false;
 }
 
 export function isLoopbackAddress(address: string): boolean {
   const value = address.toLowerCase().replace(/^::ffff:/, "");
-  return value === "::1" || /^127\./.test(value);
+  return value === "::1" || value.startsWith("127.");
 }
 
 /**
@@ -126,7 +127,7 @@ export function parseSelf(body: unknown): TailnetSelf | undefined {
   const fields = recordOrEmpty(self);
   const { ID: id, TailscaleIPs: ips } = fields;
   return {
-    nodeId: String(id ?? ""),
+    nodeId: textOf(id),
     dnsName: stringField(fields, "DNSName")?.replace(/\.$/, "").toLowerCase() ?? "",
     ips: Array.isArray(ips) ? ips.filter((ip): ip is string => typeof ip === "string") : [],
   };
@@ -186,7 +187,7 @@ function localApi(socketPath: string, pathname: string): Promise<unknown> {
           try {
             resolve(parseJson(Buffer.concat(chunks).toString("utf8")));
           } catch (error) {
-            reject(error);
+            reject(asError(error));
           }
         });
       },

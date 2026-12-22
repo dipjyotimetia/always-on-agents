@@ -1,12 +1,23 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadConfig, type Config } from "../core/config.js";
 import { buildInfo } from "../core/build-info.js";
 import { selfCommand } from "../core/self.js";
 import { liveLeases } from "../ops/backup.js";
+import {
+  SERVICE,
+  UPDATE_TIMER,
+  autoUpdateInstalled,
+  run,
+  serviceActive,
+  serviceInstalled,
+  systemctl,
+  unitDir,
+  type Run,
+} from "./service-state.js";
 import { shellOnlySettings } from "./settings.js";
 
 /**
@@ -14,15 +25,7 @@ import { shellOnlySettings } from "./settings.js";
  * restarts after a crash without root. The optional timer runs `always-on
  * update` once a day in its own unit, outside the agent's process.
  */
-export const SERVICE = "always-on.service";
 const UPDATE_SERVICE = "always-on-update.service";
-const UPDATE_TIMER = "always-on-update.timer";
-
-function unitDir(): string {
-  const base = process.env["XDG_CONFIG_HOME"];
-  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".config"), "systemd", "user");
-}
-
 /** One word of a systemd command line or Environment= value. */
 export function systemdQuote(value: string, command = false): string {
   if (/[\r\n]/.test(value)) throw new Error("a path in the service file cannot contain a line break");
@@ -97,15 +100,6 @@ export function renderUnits(command: readonly string[], env: NodeJS.ProcessEnv =
   };
 }
 
-type Run = { ok: boolean; stdout: string; stderr: string };
-
-function run(file: string, args: string[]): Run {
-  const result = spawnSync(file, args, { encoding: "utf8", timeout: 120_000 });
-  return { ok: result.status === 0, stdout: result.stdout ?? "", stderr: result.error?.message ?? result.stderr ?? "" };
-}
-
-const systemctl = (...args: string[]) => run("systemctl", ["--user", ...args]);
-
 function must(result: Run, what: string): void {
   if (!result.ok) throw new Error(`${what} failed: ${result.stderr.trim() || "unknown error"}`);
 }
@@ -119,18 +113,6 @@ export function serviceUnavailable(): string | undefined {
   if (!systemctl("show-environment").ok)
     return "systemd user services are not available in this session (log in normally rather than with su or sudo)";
   return undefined;
-}
-
-export function serviceInstalled(): boolean {
-  return existsSync(path.join(unitDir(), SERVICE));
-}
-
-export function autoUpdateInstalled(): boolean {
-  return existsSync(path.join(unitDir(), UPDATE_TIMER));
-}
-
-export function serviceActive(): boolean {
-  return process.platform === "linux" && serviceInstalled() && systemctl("is-active", SERVICE).ok;
 }
 
 function mainPid(): string {

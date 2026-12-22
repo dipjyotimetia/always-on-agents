@@ -132,14 +132,14 @@ export function walletCanCoverRun(db: Db, account: string, reservation: number):
 export function walletTotals(db: Db, account: string, now = nowIso()): WalletTotals {
   // Each run adds entries and asks for these sums several times, so they read only an index (read_wallet_sums).
   const sums = db
-    .prepare<{ credited: number; spent: number }, [string]>(
+    .query<{ credited: number; spent: number }, [string]>(
       `SELECT
        (SELECT COALESCE(SUM(amount), 0) FROM wallet_entries WHERE account_id = ?1 AND kind IN ('fund','transfer_in')) AS credited,
        (SELECT COALESCE(SUM(amount), 0) FROM wallet_entries WHERE account_id = ?1 AND kind IN ('debit','commit','transfer_out')) AS spent`,
     )
     .get(account);
   const holds = db
-    .prepare<{ remaining: number }, [string, string]>(
+    .query<{ remaining: number }, [string, string]>(
       `SELECT h.amount - COALESCE((
        SELECT SUM(c.amount) FROM wallet_entries c
        WHERE c.hold_id = h.id AND c.kind IN ('commit','release')
@@ -164,7 +164,7 @@ export function walletView(db: Db, account: string, limit = 20): WalletView {
   const id = accountId(account);
   const totals = walletTotals(db, id);
   const rows = db
-    .prepare<Entry, [string, number]>(`SELECT * FROM wallet_entries WHERE account_id = ? ORDER BY id DESC LIMIT ?`)
+    .query<Entry, [string, number]>(`SELECT * FROM wallet_entries WHERE account_id = ? ORDER BY id DESC LIMIT ?`)
     .all(id, limit);
   return {
     accountId: id,
@@ -226,7 +226,7 @@ export function settleHold(db: Db, holdId: number, commitAmount: number): void {
     throw new LedgerError("invalid", "commit amount must be a non-negative integer");
   }
   withTransaction(db, () => {
-    const hold = db.prepare<Entry, [number]>(`SELECT * FROM wallet_entries WHERE id = ?`).get(holdId);
+    const hold = db.query<Entry, [number]>(`SELECT * FROM wallet_entries WHERE id = ?`).get(holdId);
     if (hold?.kind !== "hold") throw new LedgerError("invalid", "unknown hold");
     const commitKey = `hold:${hold.id}:commit`;
     const releaseKey = `hold:${hold.id}:release`;
@@ -294,7 +294,7 @@ export function releaseExpiredHolds(db: Db, now = nowIso()): number {
   const since = last <= now ? last : "";
   const released = withTransaction(db, () => {
     const holds = db
-      .prepare<Entry & { remaining: number }, [string, string]>(
+      .query<Entry & { remaining: number }, [string, string]>(
         `SELECT * FROM (
          SELECT h.*, h.amount - COALESCE((
            SELECT SUM(c.amount) FROM wallet_entries c WHERE c.hold_id = h.id AND c.kind IN ('commit','release')
@@ -433,7 +433,7 @@ function samePost(existing: Entry, kind: LedgerKind, amount: number): Entry {
 function findKey(db: Db, account: string, key: string): Entry | undefined {
   return (
     db
-      .prepare<Entry, [string, string]>(`SELECT * FROM wallet_entries WHERE account_id = ? AND idempotency_key = ?`)
+      .query<Entry, [string, string]>(`SELECT * FROM wallet_entries WHERE account_id = ? AND idempotency_key = ?`)
       .get(account, key) ?? undefined
   );
 }
@@ -452,7 +452,7 @@ function insertEntry(
   },
 ): Entry {
   const result = db
-    .prepare(
+    .query(
       `INSERT INTO wallet_entries
       (account_id, kind, amount, idempotency_key, hold_id, reason, actor, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -468,7 +468,7 @@ function insertEntry(
       input.expiresAt ?? null,
     );
   const id = Number(result.lastInsertRowid);
-  const row = db.prepare<Entry, [number]>(`SELECT * FROM wallet_entries WHERE id = ?`).get(id);
+  const row = db.query<Entry, [number]>(`SELECT * FROM wallet_entries WHERE id = ?`).get(id);
   if (!row) throw new LedgerError("invalid", "wallet entry was not stored");
   return row;
 }

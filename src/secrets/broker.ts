@@ -256,7 +256,7 @@ export function recordSecretAccess(
     detail?: string;
   },
 ): void {
-  db.prepare(
+  db.query(
     `INSERT INTO secret_access (secret, inbox_id, session_key, tool, target, outcome, deferred_id, detail)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(

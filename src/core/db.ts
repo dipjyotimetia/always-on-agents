@@ -445,7 +445,7 @@ function createSchema(db: Db): void {
         BEGIN UPDATE change_versions SET version = version + 1 WHERE topic = '${topic}'; END`);
     }
   }
-  db.prepare("INSERT INTO schema_meta (key, value) VALUES ('instance_id', ?)").run(randomUUID());
+  db.query("INSERT INTO schema_meta (key, value) VALUES ('instance_id', ?)").run(randomUUID());
   db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
@@ -461,7 +461,7 @@ export function isSessionTainted(db: Db, inboxId: string, sessionKey: string): b
 }
 
 export function markSessionTainted(db: Db, inboxId: string, sessionKey: string): void {
-  db.prepare(
+  db.query(
     `INSERT INTO sessions (session_key, inbox_id, transcript_json, tainted, updated_at)
      VALUES (?, ?, '[]', 1, ?)
      ON CONFLICT(session_key) DO UPDATE SET tainted = 1 WHERE sessions.inbox_id = excluded.inbox_id`,
@@ -469,6 +469,9 @@ export function markSessionTainted(db: Db, inboxId: string, sessionKey: string):
 }
 
 export type Db = Database;
+
+// `db.query` keeps a statement compiled for the next call. Bun keeps 20 by default, and the runtime uses a few hundred.
+Database.MAX_QUERY_CACHE_SIZE = 500;
 
 /**
  * Open the database, creating the schema when it is empty. Throws
