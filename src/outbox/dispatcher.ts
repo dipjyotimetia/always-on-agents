@@ -39,9 +39,15 @@ export type DeliverFn = (message: Delivery, signal: AbortSignal) => Promise<void
 export function createWebhookDelivery(endpoint: string): DeliverFn {
   const url = new URL(endpoint);
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if ((url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
-      url.username || url.password || url.hash) {
-    throw new Error("DELIVERY_WEBHOOK_URL must be an https:// URL, or http:// on this machine, without a password in it");
+  if (
+    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+    url.username ||
+    url.password ||
+    url.hash
+  ) {
+    throw new Error(
+      "DELIVERY_WEBHOOK_URL must be an https:// URL, or http:// on this machine, without a password in it",
+    );
   }
   return async (message, signal) => {
     const response = await fetch(url, {
@@ -75,9 +81,7 @@ export async function runDispatcher(opts: {
     opts.health?.markIdle("dispatcher", "no delivery receiver configured");
     return 0;
   }
-  const instance = db.query<{ value: string }, []>(
-    "SELECT value FROM schema_meta WHERE key = 'instance_id'",
-  ).get();
+  const instance = db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'instance_id'").get();
   if (!instance) throw new Error("missing outbox instance id");
   let sent = 0;
   const canDeliver = () => !signal?.aborted && !isStopped(config);
@@ -93,60 +97,72 @@ export async function runDispatcher(opts: {
           continue;
         }
         // Each attempt is its own short trace; the message id and channel tie attempts together.
-        const delivered = await span("aoa.outbox.deliver", {
-          kind: "client",
-          root: true,
-          attributes: {
-            "aoa.outbox.id": row.id,
-            "aoa.outbox.channel": row.channel,
-            "aoa.outbox.attempt": row.attempts,
+        const delivered = await span(
+          "aoa.outbox.deliver",
+          {
+            kind: "client",
+            root: true,
+            attributes: {
+              "aoa.outbox.id": row.id,
+              "aoa.outbox.channel": row.channel,
+              "aoa.outbox.attempt": row.attempts,
+            },
           },
-        }, async (traced) => {
-          const timeout = AbortSignal.timeout(config.deliveryTimeoutMs);
-          const stop = new AbortController();
-          const deliverySignal = AbortSignal.any(signal
-            ? [signal, timeout, stop.signal] : [timeout, stop.signal]);
-          const watcher = setInterval(() => {
-            if (isStopped(config)) stop.abort(new Error("runtime stopped"));
-          }, 100);
-          try {
-            const meta = recordOrEmpty(parseJson(row.meta));
-            // The detailed approval remains in the authenticated operator UI.
-            const deliveryMeta = { ...meta };
-            if (row.channel === "approval") Reflect.deleteProperty(deliveryMeta, "arguments");
-            await abortable(deliverySignal, async () => deliver({
-              id: row.id,
-              inboxId: row.inbox_id,
-              channel: row.channel,
-              body: row.body,
-              meta: deliveryMeta,
-              idempotencyKey: `aoa:${instance.value}:${row.id}`,
-            }, deliverySignal));
-            traced.set({ "aoa.outbox.status": "sent" });
-            return finishOutboxAttempt(db, row, { type: "sent" });
-          } catch (error) {
-            if (!(error instanceof DeliveryRejected)) {
-              traced.set({ "aoa.outbox.status": "uncertain" });
-              traced.fail("Delivery outcome unknown", "delivery_uncertain");
+          async (traced) => {
+            const timeout = AbortSignal.timeout(config.deliveryTimeoutMs);
+            const stop = new AbortController();
+            const deliverySignal = AbortSignal.any(signal ? [signal, timeout, stop.signal] : [timeout, stop.signal]);
+            const watcher = setInterval(() => {
+              if (isStopped(config)) stop.abort(new Error("runtime stopped"));
+            }, 100);
+            try {
+              const meta = recordOrEmpty(parseJson(row.meta));
+              // The detailed approval remains in the authenticated operator UI.
+              const deliveryMeta = { ...meta };
+              if (row.channel === "approval") Reflect.deleteProperty(deliveryMeta, "arguments");
+              await abortable(deliverySignal, async () =>
+                deliver(
+                  {
+                    id: row.id,
+                    inboxId: row.inbox_id,
+                    channel: row.channel,
+                    body: row.body,
+                    meta: deliveryMeta,
+                    idempotencyKey: `aoa:${instance.value}:${row.id}`,
+                  },
+                  deliverySignal,
+                ),
+              );
+              traced.set({ "aoa.outbox.status": "sent" });
+              return finishOutboxAttempt(db, row, { type: "sent" });
+            } catch (error) {
+              if (!(error instanceof DeliveryRejected)) {
+                traced.set({ "aoa.outbox.status": "uncertain" });
+                traced.fail("Delivery outcome unknown", "delivery_uncertain");
+                countIncident("aoa.delivery.failures", { channel: row.channel });
+                finishOutboxAttempt(db, row, {
+                  type: "uncertain",
+                  reason: "No definitive acknowledgement. Check the receiver.",
+                });
+                return false;
+              }
+              const reason = error.message;
+              // Counted apart, so an outage does not use up the attempts a refusal gets.
+              const unreachable = error instanceof DeliveryUnreachable;
+              const refusals =
+                (numberField(recordOrEmpty(tryParseJson(row.meta)), "refusals") ?? 0) + (unreachable ? 0 : 1);
+              const retry = unreachable ? row.attempts < UNREACHABLE_ATTEMPTS : refusals < REJECTED_ATTEMPTS;
+              traced.set({ "aoa.outbox.status": retry ? "retry" : "failed" });
+              traced.fail(reason, "delivery_failed");
               countIncident("aoa.delivery.failures", { channel: row.channel });
-              finishOutboxAttempt(db, row, { type: "uncertain", reason: "No definitive acknowledgement. Check the receiver." });
+              finishOutboxAttempt(db, row, { type: "failed", reason, retry, refusals });
               return false;
+            } finally {
+              clearInterval(watcher);
+              opts.health?.beat("dispatcher");
             }
-            const reason = error.message;
-            // Counted apart, so an outage does not use up the attempts a refusal gets.
-            const unreachable = error instanceof DeliveryUnreachable;
-            const refusals = (numberField(recordOrEmpty(tryParseJson(row.meta)), "refusals") ?? 0) + (unreachable ? 0 : 1);
-            const retry = unreachable ? row.attempts < UNREACHABLE_ATTEMPTS : refusals < REJECTED_ATTEMPTS;
-            traced.set({ "aoa.outbox.status": retry ? "retry" : "failed" });
-            traced.fail(reason, "delivery_failed");
-            countIncident("aoa.delivery.failures", { channel: row.channel });
-            finishOutboxAttempt(db, row, { type: "failed", reason, retry, refusals });
-            return false;
-          } finally {
-            clearInterval(watcher);
-            opts.health?.beat("dispatcher");
-          }
-        });
+          },
+        );
         if (delivered) sent++;
       }
     }

@@ -1,13 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { InputError } from "../util/errors.js";
 
@@ -124,14 +116,22 @@ export function writeMemoryFile(
 ): void {
   // Check reserved names before filesystem casing can change the diagnostic.
   const requested = relPath.replaceAll("\\", "/");
-  const normalized = path.relative(path.resolve(memoryDir), path.resolve(memoryDir, requested)).split(path.sep).join("/");
-  if (!opts.allowInstructions && ["instructions.md", "index.md", "reported.md", "notes/preferences.md"].includes(normalized)) {
+  const normalized = path
+    .relative(path.resolve(memoryDir), path.resolve(memoryDir, requested))
+    .split(path.sep)
+    .join("/");
+  if (
+    !opts.allowInstructions &&
+    ["instructions.md", "index.md", "reported.md", "notes/preferences.md"].includes(normalized)
+  ) {
     throw new Error("operator-owned memory cannot be modified by the agent");
   }
   if (!opts.allowManaged && isManagedMemoryPath(normalized)) {
-    throw new Error(normalized === BUFFER_FILE
-      ? "buffer.md is managed by code; use buffer_note and drop_buffer_notes"
-      : "goals/ is managed by code; use set_goal");
+    throw new Error(
+      normalized === BUFFER_FILE
+        ? "buffer.md is managed by code; use buffer_note and drop_buffer_notes"
+        : "goals/ is managed by code; use set_goal",
+    );
   }
   const resolved = resolveSafe(memoryDir, requested);
   const provenance = opts.provenance ?? "agent";

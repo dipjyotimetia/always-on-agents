@@ -10,18 +10,29 @@ import { saveRoutine, setRoutinePaused, type Routine } from "./routines.js";
 
 const MANAGED = [
   {
-    name: HEARTBEAT_ROUTINE, instruction: HEARTBEAT_INSTRUCTION, defaultCron: "0 * * * *", variable: "HEARTBEAT_CRON", setting: "heartbeatCron",
+    name: HEARTBEAT_ROUTINE,
+    instruction: HEARTBEAT_INSTRUCTION,
+    defaultCron: "0 * * * *",
+    variable: "HEARTBEAT_CRON",
+    setting: "heartbeatCron",
     description: "Works on your active goals, and may suggest something within the outreach budget.",
   },
   {
-    name: "dream", instruction: DREAM_INSTRUCTION, defaultCron: "30 3 * * *", variable: "DREAM_CRON", setting: "dreamCron",
+    name: "dream",
+    instruction: DREAM_INSTRUCTION,
+    defaultCron: "30 3 * * *",
+    variable: "DREAM_CRON",
+    setting: "dreamCron",
     description: "Tidies the agent's memory: merges what repeats and drops what is out of date.",
   },
 ] as const;
 
 export function managedRoutines(config: Config): ManagedRoutine[] {
   return MANAGED.map(({ name, description, defaultCron, variable, setting }) => ({
-    name, description, defaultCron, setBy: config[setting] ? variable : null,
+    name,
+    description,
+    defaultCron,
+    setBy: config[setting] ? variable : null,
   }));
 }
 
@@ -31,7 +42,10 @@ export function enableManagedRoutine(db: Db, config: Config, name: string, given
   if (!routine) throw new InputError(`${name} is not a routine the agent brings`, 404);
   const cron = given?.replace(/^cron:/, "").trim() || config[routine.setting] || routine.defaultCron;
   if (config[routine.setting] && cron !== config[routine.setting]) {
-    throw new InputError(`${routine.variable} sets when ${name} runs, and would undo this at the next start; change it there`, 409);
+    throw new InputError(
+      `${routine.variable} sets when ${name} runs, and would undo this at the next start; change it there`,
+      409,
+    );
   }
   return withTransaction(db, () => {
     saveRoutine(db, { name, cron, instruction: routine.instruction });

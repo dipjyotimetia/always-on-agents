@@ -5,7 +5,13 @@ import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
 import { UntrustedError } from "../util/errors.js";
 import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
-import { MCP_PROTOCOL_VERSION, McpConfigError, localToolName, parseLocalToolName, stripHeaderAnnotations } from "./protocol.js";
+import {
+  MCP_PROTOCOL_VERSION,
+  McpConfigError,
+  localToolName,
+  parseLocalToolName,
+  stripHeaderAnnotations,
+} from "./protocol.js";
 import type { Client } from "./sdk.js";
 import {
   CONNECT_FIRST,
@@ -39,11 +45,13 @@ const preparedCallSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   label: z.string(),
   readOnly: z.boolean(),
-  tool: z.object({
-    name: z.string(),
-    description: z.string().optional(),
-    inputSchema: z.unknown().optional(),
-  }).optional(),
+  tool: z
+    .object({
+      name: z.string(),
+      description: z.string().optional(),
+      inputSchema: z.unknown().optional(),
+    })
+    .optional(),
 });
 
 type PreparedCall = z.infer<typeof preparedCallSchema>;
@@ -92,15 +100,17 @@ export function clearMcpCache(): void {
 }
 
 export async function mcpToolDefinitions(db: Db, signal: AbortSignal): Promise<ToolDef[]> {
-  const lists = await Promise.all(listEnabledRuntime(db).map(async (server) => {
-    try {
-      return await definitionsFor(db, server, AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]));
-    } catch (error) {
-      if (signal.aborted) throw error;
-      recordMcpStatus(db, server.id, safeMcpMessage(error), null);
-      return [];
-    }
-  }));
+  const lists = await Promise.all(
+    listEnabledRuntime(db).map(async (server) => {
+      try {
+        return await definitionsFor(db, server, AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]));
+      } catch (error) {
+        if (signal.aborted) throw error;
+        recordMcpStatus(db, server.id, safeMcpMessage(error), null);
+        return [];
+      }
+    }),
+  );
   return lists.flat();
 }
 
@@ -109,21 +119,33 @@ export async function mcpToolDefinitions(db: Db, signal: AbortSignal): Promise<T
  * result is text from a remote server: callers must treat it as untrusted. Throws
  * UntrustedError when the server failed, because its message may be the server's.
  */
-export async function executeMcpTool(opts: McpCallOrigin & {
-  db: Db;
-  call: ToolCall;
-  signal: AbortSignal;
-  guard: <T>(work: () => T) => T;
-}): Promise<ToolResult | null> {
+export async function executeMcpTool(
+  opts: McpCallOrigin & {
+    db: Db;
+    call: ToolCall;
+    signal: AbortSignal;
+    guard: <T>(work: () => T) => T;
+  },
+): Promise<ToolResult | null> {
   const parsed = parseLocalToolName(opts.call.name);
   if (!parsed) return null;
   try {
     const server = loadMcpRuntimeByName(opts.db, parsed.serverName);
     if (!server?.enabled) return fail(opts.call.id, "MCP server is disabled");
-    const prepared = await prepare(opts.db, server, opts.call.name, parsed.remoteName, opts.call.arguments, opts.signal);
+    const prepared = await prepare(
+      opts.db,
+      server,
+      opts.call.name,
+      parsed.remoteName,
+      opts.call.arguments,
+      opts.signal,
+    );
     if (opts.askFirst === true || needsApproval(server, prepared.readOnly, opts.tainted === true)) {
       if (opts.subagent) {
-        return fail(opts.call.id, "needs operator approval. Do not retry; include this request in your report so the parent agent can ask for approval.");
+        return fail(
+          opts.call.id,
+          "needs operator approval. Do not retry; include this request in your report so the parent agent can ask for approval.",
+        );
       }
       const deferred = opts.guard(() => deferCall(opts.db, server, prepared, opts.inboxId, opts.sessionKey));
       return {
@@ -156,10 +178,12 @@ export async function executeApprovedMcp(opts: {
   if (!serverId || !prepared.success) throw new McpConfigError("stored MCP call is invalid");
   const server = loadMcpRuntime(opts.db, serverId);
   if (!server?.enabled) throw new McpConfigError("MCP server is disabled");
-  const text = await invoke(opts.db, server, prepared.data, opts.signal, opts.inboxId, opts.sessionKey).catch((error: unknown) => {
-    if (opts.signal.aborted || error instanceof McpConfigError) throw error;
-    throw new UntrustedError(safeMcpMessage(error));
-  });
+  const text = await invoke(opts.db, server, prepared.data, opts.signal, opts.inboxId, opts.sessionKey).catch(
+    (error: unknown) => {
+      if (opts.signal.aborted || error instanceof McpConfigError) throw error;
+      throw new UntrustedError(safeMcpMessage(error));
+    },
+  );
   // The text comes from the remote server, so the session that reads it becomes tainted.
   return { status: "ok", result: text.slice(0, 4000), untrusted: true };
 }
@@ -257,17 +281,28 @@ async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSig
         names.add(name);
         defs.push({
           name,
-          description: `[MCP ${server.name}] ${tool.annotations?.readOnlyHint ? "Read-only. " : ""}${tool.description ?? tool.name}`.slice(0, 2000),
+          description:
+            `[MCP ${server.name}] ${tool.annotations?.readOnlyHint ? "Read-only. " : ""}${tool.description ?? tool.name}`.slice(
+              0,
+              2000,
+            ),
           inputSchema: toolSchema(stripHeaderAnnotations(tool.inputSchema)),
         });
       }
     }
     if (server.features.resources) {
       const listed = await client.listResources(undefined, { signal }).catch(() => ({ resources: [] }));
-      const known = listed.resources.slice(0, 20).map((item: { uri: string }) => item.uri).join(", ");
+      const known = listed.resources
+        .slice(0, 20)
+        .map((item: { uri: string }) => item.uri)
+        .join(", ");
       defs.push({
         name: localToolName(server.name, "aoa_read_resource"),
-        description: `[MCP ${server.name}] Read a resource. ${known ? `Known: ${known}` : "No names were advertised."}`.slice(0, 2000),
+        description:
+          `[MCP ${server.name}] Read a resource. ${known ? `Known: ${known}` : "No names were advertised."}`.slice(
+            0,
+            2000,
+          ),
         inputSchema: {
           type: "object",
           properties: { uri: { type: "string", description: "Resource URI" } },
@@ -278,10 +313,17 @@ async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSig
     }
     if (server.features.prompts) {
       const listed = await client.listPrompts(undefined, { signal }).catch(() => ({ prompts: [] }));
-      const known = listed.prompts.slice(0, 20).map((item: { name: string }) => item.name).join(", ");
+      const known = listed.prompts
+        .slice(0, 20)
+        .map((item: { name: string }) => item.name)
+        .join(", ");
       defs.push({
         name: localToolName(server.name, "aoa_get_prompt"),
-        description: `[MCP ${server.name}] Fetch a prompt template. ${known ? `Known: ${known}` : "No names were advertised."}`.slice(0, 2000),
+        description:
+          `[MCP ${server.name}] Fetch a prompt template. ${known ? `Known: ${known}` : "No names were advertised."}`.slice(
+            0,
+            2000,
+          ),
         inputSchema: {
           type: "object",
           properties: {
@@ -328,7 +370,10 @@ async function prepare(
   }
   if (!server.features.tools) throw new McpConfigError("tools are disabled for this server");
   const tool = await usingClient(db, server, signal, async (client) =>
-    (await client.listTools(undefined, { signal })).tools.find((item: { name: string }) => localToolName(server.name, item.name) === localName));
+    (await client.listTools(undefined, { signal })).tools.find(
+      (item: { name: string }) => localToolName(server.name, item.name) === localName,
+    ),
+  );
   if (!tool) throw new McpConfigError("MCP tool is not available");
   const description = typeof tool.description === "string" ? tool.description : undefined;
   return {
@@ -352,27 +397,33 @@ async function invoke(
   inboxId: string,
   sessionKey: string,
 ): Promise<string> {
-  return usingClient(db, server, signal, async (client) => {
-    const { uri: rawUri, name: rawName, arguments: rawArguments } = prepared.params;
-    if (prepared.method === "resources/read") {
-      const uri = typeof rawUri === "string" ? rawUri : "";
-      const result = await client.readResource({ uri }, { signal });
-      return textOf(result).slice(0, 16_000);
-    }
-    if (prepared.method === "prompts/get") {
-      const name = typeof rawName === "string" ? rawName : "";
-      const args = promptArgumentsSchema.safeParse(rawArguments);
-      const result = await client.getPrompt({ name, ...(args.success ? { arguments: args.data } : {}) }, { signal });
-      return textOf(result).slice(0, 16_000);
-    }
-    await client.listTools(undefined, { signal });
-    const result = await client.callTool(
-      { name: typeof rawName === "string" ? rawName : "", arguments: recordOrEmpty(rawArguments) },
-      { signal },
-    );
-    const text = textOf(result);
-    return (result.isError ? `mcp error: ${text}` : text).slice(0, 16_000);
-  }, { inboxId, sessionKey });
+  return usingClient(
+    db,
+    server,
+    signal,
+    async (client) => {
+      const { uri: rawUri, name: rawName, arguments: rawArguments } = prepared.params;
+      if (prepared.method === "resources/read") {
+        const uri = typeof rawUri === "string" ? rawUri : "";
+        const result = await client.readResource({ uri }, { signal });
+        return textOf(result).slice(0, 16_000);
+      }
+      if (prepared.method === "prompts/get") {
+        const name = typeof rawName === "string" ? rawName : "";
+        const args = promptArgumentsSchema.safeParse(rawArguments);
+        const result = await client.getPrompt({ name, ...(args.success ? { arguments: args.data } : {}) }, { signal });
+        return textOf(result).slice(0, 16_000);
+      }
+      await client.listTools(undefined, { signal });
+      const result = await client.callTool(
+        { name: typeof rawName === "string" ? rawName : "", arguments: recordOrEmpty(rawArguments) },
+        { signal },
+      );
+      const text = textOf(result);
+      return (result.isError ? `mcp error: ${text}` : text).slice(0, 16_000);
+    },
+    { inboxId, sessionKey },
+  );
 }
 
 /** An OAuth server the operator has not connected yet. */
@@ -411,7 +462,7 @@ function installHandlers(
 ): void {
   if (server.capabilities.roots) {
     client.setRequestHandler("roots/list", () => ({
-      roots: server.roots.map((root) => root.name ? { uri: root.uri, name: root.name } : { uri: root.uri }),
+      roots: server.roots.map((root) => (root.name ? { uri: root.uri, name: root.name } : { uri: root.uri })),
     }));
   }
   if (server.capabilities.elicitationForm || server.capabilities.elicitationUrl) {
@@ -510,7 +561,9 @@ function toolSchema(schema: unknown): ToolInputSchema {
   return {
     type: "object",
     properties: isRecord(properties) ? properties : {},
-    ...(Array.isArray(required) ? { required: required.filter((item): item is string => typeof item === "string") } : {}),
+    ...(Array.isArray(required)
+      ? { required: required.filter((item): item is string => typeof item === "string") }
+      : {}),
     ...(typeof additionalProperties === "boolean" ? { additionalProperties } : {}),
     // What a $ref in the properties points to.
     ...(isRecord($defs) ? { $defs } : {}),

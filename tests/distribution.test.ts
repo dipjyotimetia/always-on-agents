@@ -19,15 +19,32 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("settings file", () => {
   it("parses KEY=VALUE lines, comments and quotes", () => {
-    const values = parseEnvFile("# comment\nA=1\n B = two \nC='three'\nD=\"four\"\nlower=x\nnot a line\nE=a=b\nexport F=6\n");
-    expect([...values]).toEqual([["A", "1"], ["B", "two"], ["C", "three"], ["D", "four"], ["E", "a=b"], ["F", "6"]]);
+    const values = parseEnvFile(
+      "# comment\nA=1\n B = two \nC='three'\nD=\"four\"\nlower=x\nnot a line\nE=a=b\nexport F=6\n",
+    );
+    expect([...values]).toEqual([
+      ["A", "1"],
+      ["B", "two"],
+      ["C", "three"],
+      ["D", "four"],
+      ["E", "a=b"],
+      ["F", "6"],
+    ]);
   });
 
   it("updates keys in place and keeps comments and export lines", () => {
     const file = path.join(root, "agent.env");
     writeFileSync(file, "# my notes\nexport OPENAI_API_KEY=sk-test\nPORT=1\n# BRAIN=openai\nPORT=2\n");
-    updateEnvFile(file, new Map([["PORT", "9000"], ["HOST", "127.0.0.1"]]));
-    expect(readFileSync(file, "utf8")).toBe("# my notes\nexport OPENAI_API_KEY=sk-test\nPORT=9000\n# BRAIN=openai\nHOST=127.0.0.1\n");
+    updateEnvFile(
+      file,
+      new Map([
+        ["PORT", "9000"],
+        ["HOST", "127.0.0.1"],
+      ]),
+    );
+    expect(readFileSync(file, "utf8")).toBe(
+      "# my notes\nexport OPENAI_API_KEY=sk-test\nPORT=9000\n# BRAIN=openai\nHOST=127.0.0.1\n",
+    );
   });
 
   it("fills in missing variables without overriding the environment", () => {
@@ -46,10 +63,15 @@ describe("init and version commands", () => {
     const proc = Bun.spawn([process.execPath, path.resolve("src/cli.ts"), ...args], {
       cwd: root,
       env: {
-        HOME: root, PATH: process.env["PATH"] ?? "/usr/bin:/bin",
-        XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "share"), ...extra,
+        HOME: root,
+        PATH: process.env["PATH"] ?? "/usr/bin:/bin",
+        XDG_CONFIG_HOME: path.join(root, "config"),
+        XDG_DATA_HOME: path.join(root, "share"),
+        ...extra,
       },
-      stdin: "ignore", stdout: "pipe", stderr: "pipe",
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
     });
     const [code, stdout, stderr] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
     return { code, stdout, stderr };
@@ -75,8 +97,12 @@ describe("init and version commands", () => {
     expect(first.code).toBe(0);
     const result: unknown = JSON.parse(first.stdout);
     expect(result).toMatchObject({
-      created: true, provider: "anthropic", missing: ["ANTHROPIC_API_KEY"], passwordConfigured: false,
-      dataDir: path.join(root, "share", "always-on", "data"), existingState: false,
+      created: true,
+      provider: "anthropic",
+      missing: ["ANTHROPIC_API_KEY"],
+      passwordConfigured: false,
+      dataDir: path.join(root, "share", "always-on", "data"),
+      existingState: false,
     });
     expect(statSync(envFile()).mode & 0o777).toBe(0o600);
     expect(statSync(path.dirname(envFile())).mode & 0o077).toBe(0);
@@ -117,7 +143,10 @@ describe("init and version commands", () => {
     const workspaceDir = path.join(root, "custom", "workspace");
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(path.join(dataDir, "runtime.db"), "");
-    const result = await cli(["init", "--non-interactive", "--json"], { DATA_DIR: dataDir, WORKSPACE_DIR: workspaceDir });
+    const result = await cli(["init", "--non-interactive", "--json"], {
+      DATA_DIR: dataDir,
+      WORKSPACE_DIR: workspaceDir,
+    });
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ dataDir, workspaceDir, existingState: true, provider: "mock" });
     expect(readFileSync(envFile(), "utf8")).toContain(`DATA_DIR=${dataDir}`);
@@ -126,8 +155,11 @@ describe("init and version commands", () => {
   it("does not replace a configured operator password", async () => {
     expect((await cli(["init", "--non-interactive"])).code).toBe(0);
     const setup = Bun.spawn([process.execPath, path.resolve("src/cli.ts"), "auth", "setup", "--password-stdin"], {
-      cwd: root, env: { HOME: root, XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "share") },
-      stdin: new Blob(["init-test-password-0123456789\n"]), stdout: "pipe", stderr: "pipe",
+      cwd: root,
+      env: { HOME: root, XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "share") },
+      stdin: new Blob(["init-test-password-0123456789\n"]),
+      stdout: "pipe",
+      stderr: "pipe",
     });
     expect(await setup.exited).toBe(0);
     const verifier = path.join(root, "share", "always-on", "data", "operator.argon2");
@@ -143,19 +175,26 @@ describe("embedded control UI", () => {
     mkdirSync(path.join(dir, "assets"), { recursive: true });
     for (const [name, body] of Object.entries(files)) writeFileSync(path.join(dir, name), body);
   }
-  const INDEX = '<!doctype html><script type="module" src="/ui/assets/index-a1.js"></script><link rel="stylesheet" href="/ui/assets/style-b2.css">';
+  const INDEX =
+    '<!doctype html><script type="module" src="/ui/assets/index-a1.js"></script><link rel="stylesheet" href="/ui/assets/style-b2.css">';
 
   it("finds assets referenced from index.html, stylesheets and chunks", () => {
     expect([...referencedAssets(INDEX)].sort()).toEqual(["index-a1.js", "style-b2.css"]);
-    expect([...referencedAssets('url(./font-c3.woff2) import("./lazy-d4.js") "assets/chunk-e5.js"')].sort())
-      .toEqual(["chunk-e5.js", "font-c3.woff2", "lazy-d4.js"]);
+    expect([...referencedAssets('url(./font-c3.woff2) import("./lazy-d4.js") "assets/chunk-e5.js"')].sort()).toEqual([
+      "chunk-e5.js",
+      "font-c3.woff2",
+      "lazy-d4.js",
+    ]);
   });
 
   it("collects a complete build and leaves out source maps", () => {
     const dir = path.join(root, "ui");
     writeUi(dir, {
-      "index.html": INDEX, "assets/index-a1.js": 'import("./lazy-d4.js")', "assets/lazy-d4.js": "1",
-      "assets/style-b2.css": "a{}", "assets/index-a1.js.map": "{}",
+      "index.html": INDEX,
+      "assets/index-a1.js": 'import("./lazy-d4.js")',
+      "assets/lazy-d4.js": "1",
+      "assets/style-b2.css": "a{}",
+      "assets/index-a1.js.map": "{}",
     });
     const { assets } = collectUi(dir);
     expect([...assets.keys()].sort()).toEqual(["index-a1.js", "lazy-d4.js", "style-b2.css"]);
@@ -164,19 +203,34 @@ describe("embedded control UI", () => {
   it("fails the build when a referenced asset is missing", async () => {
     const dir = path.join(root, "ui");
     writeUi(dir, { "index.html": INDEX, "assets/index-a1.js": 'import("./lazy-d4.js")', "assets/style-b2.css": "a{}" });
-    const proc = Bun.spawn([process.execPath, path.resolve("scripts/build-native.ts"), "--ui-dir", dir, "--outfile", path.join(root, "out")], {
-      stdout: "pipe", stderr: "pipe",
-    });
+    const proc = Bun.spawn(
+      [process.execPath, path.resolve("scripts/build-native.ts"), "--ui-dir", dir, "--outfile", path.join(root, "out")],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     expect(await proc.exited).toBe(1);
     expect(await proc.stderr.text()).toContain("lazy-d4.js");
   });
 
   it("serves an embedded bundle exactly like the directory build", async () => {
     const dir = path.join(root, "ui");
-    writeUi(dir, { "index.html": INDEX, "assets/index-a1.js": "console.log(1)", "assets/style-b2.css": "a{}", "assets/notes.txt": "x" });
+    writeUi(dir, {
+      "index.html": INDEX,
+      "assets/index-a1.js": "console.log(1)",
+      "assets/style-b2.css": "a{}",
+      "assets/notes.txt": "x",
+    });
     const fromDir = readUiDir(dir);
     expect(fromDir?.assets.has("notes.txt")).toBe(false);
-    const bundle = { index: Buffer.from(INDEX), assets: new Map([["index-a1.js", Buffer.from("console.log(1)")], ["style-b2.css", Buffer.from("a{}")]]) };
+    const bundle = {
+      index: Buffer.from(INDEX),
+      assets: new Map([
+        ["index-a1.js", Buffer.from("console.log(1)")],
+        ["style-b2.css", Buffer.from("a{}")],
+      ]),
+    };
 
     const servers: Server[] = [];
     async function start(handler: ReturnType<typeof createUiHandler>) {
@@ -190,14 +244,31 @@ describe("embedded control UI", () => {
       return `http://127.0.0.1:${address.port}`;
     }
     try {
-      const bases = [await start(createUiHandler({ uiDir: dir })), await start(createUiHandler({ uiDir: undefined }, bundle))];
-      const snapshot = async (base: string) => Promise.all(
-        ["/ui", "/ui/assets/index-a1.js", "/ui/assets/style-b2.css", "/ui/assets/notes.txt", "/ui/assets/missing.js"].map(async (route) => {
-          const res = await fetch(base + route);
-          return [route, res.status, res.headers.get("content-type"), res.headers.get("cache-control"),
-            res.headers.get("content-security-policy"), res.headers.get("x-frame-options"), await res.text()];
-        }),
-      );
+      const bases = [
+        await start(createUiHandler({ uiDir: dir })),
+        await start(createUiHandler({ uiDir: undefined }, bundle)),
+      ];
+      const snapshot = async (base: string) =>
+        Promise.all(
+          [
+            "/ui",
+            "/ui/assets/index-a1.js",
+            "/ui/assets/style-b2.css",
+            "/ui/assets/notes.txt",
+            "/ui/assets/missing.js",
+          ].map(async (route) => {
+            const res = await fetch(base + route);
+            return [
+              route,
+              res.status,
+              res.headers.get("content-type"),
+              res.headers.get("cache-control"),
+              res.headers.get("content-security-policy"),
+              res.headers.get("x-frame-options"),
+              await res.text(),
+            ];
+          }),
+        );
       const [a, b] = await Promise.all(bases.map(snapshot));
       expect(b).toEqual(a ?? []);
       expect(a?.[0]?.[4]).toBe(UI_CSP);

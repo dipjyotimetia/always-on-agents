@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { getRunsToday } from "../src/core/budgets.js";
@@ -20,15 +29,27 @@ import { fetchChecked } from "../src/tools/web.js";
 import { stageWorkspace } from "../src/tools/workspace.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
 import { failureKind } from "../src/util/failures.js";
-import { fundAccount, inboxAccount, placeHold, releaseExpiredHolds, settleHold, walletTotals } from "../src/wallet/ledger.js";
+import {
+  fundAccount,
+  inboxAccount,
+  placeHold,
+  releaseExpiredHolds,
+  settleHold,
+  walletTotals,
+} from "../src/wallet/ledger.js";
 
 let root: string;
 let workspace: string;
 let runtime: Runtime;
 
 const config = (extra: Partial<Config> = {}): Partial<Config> => ({
-  dataDir: path.join(root, "data"), workspaceDir: workspace, brain: "mock", sandbox: "none",
-  compactWithModel: false, approvalSecret: "test-operator-secret-0123456789", ...extra,
+  dataDir: path.join(root, "data"),
+  workspaceDir: workspace,
+  brain: "mock",
+  sandbox: "none",
+  compactWithModel: false,
+  approvalSecret: "test-operator-secret-0123456789",
+  ...extra,
 });
 
 let seq = 0;
@@ -40,9 +61,17 @@ async function restart(extra: Partial<Config>, brain?: Brain): Promise<void> {
   runtime = createRuntime({ config: config(extra), ...(brain ? { brain } : {}) });
 }
 
-const events = () => runtime.db.query<{ id: number; source: string; status: string; attempts: number; payload: string; next_attempt_at: string | null }, []>(
-  "SELECT id, source, status, attempts, payload, next_attempt_at FROM events ORDER BY id").all();
-const outbox = () => runtime.db.query<{ body: string; status: string; meta: string }, []>("SELECT body, status, meta FROM outbox ORDER BY id").all();
+const events = () =>
+  runtime.db
+    .query<
+      { id: number; source: string; status: string; attempts: number; payload: string; next_attempt_at: string | null },
+      []
+    >("SELECT id, source, status, attempts, payload, next_attempt_at FROM events ORDER BY id")
+    .all();
+const outbox = () =>
+  runtime.db
+    .query<{ body: string; status: string; meta: string }, []>("SELECT body, status, meta FROM outbox ORDER BY id")
+    .all();
 const runDue = async () => {
   runtime.db.run("UPDATE events SET next_attempt_at = NULL WHERE status = 'pending'");
   await runtime.runOnce();
@@ -60,7 +89,8 @@ afterEach(async () => {
 });
 
 describe("git without approval", () => {
-  const verdict = (tool: string, args: Record<string, unknown>) => evaluatePolicy(DEFAULT_POLICY, { tool, args }).decision;
+  const verdict = (tool: string, args: Record<string, unknown>) =>
+    evaluatePolicy(DEFAULT_POLICY, { tool, args }).decision;
 
   it("asks before writing a .git file, not only inside .git", () => {
     for (const tool of ["write_file", "Write", "Edit"]) {
@@ -72,12 +102,31 @@ describe("git without approval", () => {
 
   it("allows git commands that only read", () => {
     const run = (command: string) => verdict("run_command", { command });
-    for (const command of ["git status", "git log --oneline -20", "git log --format=\"%h %s\" -5", "git diff HEAD -- src/a.ts",
-      "git show HEAD~1:file", "git branch", "git branch -a", "git branch --show-current", "grep -rn \"foo bar\" src"]) {
+    for (const command of [
+      "git status",
+      "git log --oneline -20",
+      'git log --format="%h %s" -5',
+      "git diff HEAD -- src/a.ts",
+      "git show HEAD~1:file",
+      "git branch",
+      "git branch -a",
+      "git branch --show-current",
+      'grep -rn "foo bar" src',
+    ]) {
       expect([command, run(command)]).toEqual([command, "allow"]);
     }
-    for (const command of ["git branch -D main", "git branch new", "git branch -a -f main HEAD~3", "git diff --output=x", "git diff \"--output=x\"",
-      "git diff --out'put'=x", "git diff *", "git diff --ext-diff", "git log --textconv", "git push"]) {
+    for (const command of [
+      "git branch -D main",
+      "git branch new",
+      "git branch -a -f main HEAD~3",
+      "git diff --output=x",
+      'git diff "--output=x"',
+      "git diff --out'put'=x",
+      "git diff *",
+      "git diff --ext-diff",
+      "git log --textconv",
+      "git push",
+    ]) {
       expect([command, run(command)]).toEqual([command, "ask"]);
     }
   });
@@ -167,13 +216,21 @@ describe("workspace copies", () => {
   it("runs a background task in a workspace with a nested repository", async () => {
     mkdirSync(path.join(workspace, "repo", ".git"), { recursive: true });
     let system = "";
-    await restart({}, brainOf((input) => {
-      system ||= input.messages[0]?.content ?? "";
-      return input.messages.some((message) => message.role === "tool")
-        ? { type: "message", content: "done" }
-        : { type: "tool_calls", toolCalls: [call("write_file", { path: "repo/out.txt", content: "hi" })] };
-    }));
-    insertEvent(runtime.db, { source: "task", sourceId: "t1", sessionKey: "task:t1", payload: { taskId: "t1", goal: "x", parentSessionKey: "main" } });
+    await restart(
+      {},
+      brainOf((input) => {
+        system ||= input.messages[0]?.content ?? "";
+        return input.messages.some((message) => message.role === "tool")
+          ? { type: "message", content: "done" }
+          : { type: "tool_calls", toolCalls: [call("write_file", { path: "repo/out.txt", content: "hi" })] };
+      }),
+    );
+    insertEvent(runtime.db, {
+      source: "task",
+      sourceId: "t1",
+      sessionKey: "task:t1",
+      payload: { taskId: "t1", goal: "x", parentSessionKey: "main" },
+    });
     await runtime.runOnce();
     expect(events()[0]?.status).toBe("done");
     expect(readFileSync(path.join(workspace, "repo", "out.txt"), "utf8")).toBe("hi");
@@ -184,7 +241,9 @@ describe("workspace copies", () => {
 describe("failures are retried or reported", () => {
   it("tells outages, terminal failures and other errors apart", () => {
     expect(failureKind(Object.assign(new Error("x"), { status: 529 }))).toBe("outage");
-    expect(failureKind(new Error("wrapped", { cause: Object.assign(new Error("x"), { code: "ECONNREFUSED" }) }))).toBe("outage");
+    expect(failureKind(new Error("wrapped", { cause: Object.assign(new Error("x"), { code: "ECONNREFUSED" }) }))).toBe(
+      "outage",
+    );
     expect(failureKind(Object.assign(new Error("bad key"), { status: 401 }))).toBe("error");
     expect(failureKind("claude-agent-sdk: API Error: 529 overloaded_error")).toBe("outage");
     expect(failureKind("claude-agent-sdk: error_max_turns")).toBe("terminal");
@@ -194,10 +253,13 @@ describe("failures are retried or reported", () => {
 
   it("keeps an event through an outage without using its attempts or the day's runs", async () => {
     let down = true;
-    await restart({}, brainOf(() => {
-      if (down) throw Object.assign(new Error("overloaded"), { status: 529 });
-      return { type: "tool_calls", toolCalls: [call("notify_user", { text: "back" })] };
-    }));
+    await restart(
+      {},
+      brainOf(() => {
+        if (down) throw Object.assign(new Error("overloaded"), { status: 529 });
+        return { type: "tool_calls", toolCalls: [call("notify_user", { text: "back" })] };
+      }),
+    );
     insertEvent(runtime.db, { source: "chat", sourceId: "o1", sessionKey: "chat:discord:1", payload: { text: "hi" } });
     for (let i = 0; i < 6; i++) await runDue();
     const [event] = events();
@@ -223,7 +285,10 @@ describe("failures are retried or reported", () => {
   });
 
   it("does not repeat a run that spent its token budget", async () => {
-    await restart({ maxTokensPerRun: 10 }, brainOf(() => ({ type: "message", content: "x", usage: { inputTokens: 50, outputTokens: 5 } })));
+    await restart(
+      { maxTokensPerRun: 10 },
+      brainOf(() => ({ type: "message", content: "x", usage: { inputTokens: 50, outputTokens: 5 } })),
+    );
     insertEvent(runtime.db, { source: "cli", sourceId: "b1", sessionKey: "main", payload: { text: "hi" } });
     await runtime.runOnce();
     expect(events()[0]).toMatchObject({ status: "dead", attempts: 1 });
@@ -231,10 +296,17 @@ describe("failures are retried or reported", () => {
   });
 
   it("reports a run that hits the turn limit", async () => {
-    await restart({ maxTurnsPerRun: 3, stallRepeatLimit: 50 }, brainOf(() => (
-      { type: "tool_calls", content: "still looking", toolCalls: [call("list_dir", { path: "." })] })));
+    await restart(
+      { maxTurnsPerRun: 3, stallRepeatLimit: 50 },
+      brainOf(() => ({ type: "tool_calls", content: "still looking", toolCalls: [call("list_dir", { path: "." })] })),
+    );
     insertEvent(runtime.db, { source: "cli", sourceId: "m1", sessionKey: "main", payload: { text: "hi" } });
-    insertEvent(runtime.db, { source: "task", sourceId: "t1", sessionKey: "task:t1", payload: { taskId: "t1", goal: "x", parentSessionKey: "parent" } });
+    insertEvent(runtime.db, {
+      source: "task",
+      sourceId: "t1",
+      sessionKey: "task:t1",
+      payload: { taskId: "t1", goal: "x", parentSessionKey: "parent" },
+    });
     await runtime.runOnce();
     expect(outbox()[0]?.body).toMatch(/stopped after 3 steps.*still looking/);
     const report = events().find((event) => event.source === "task_result");
@@ -243,11 +315,19 @@ describe("failures are retried or reported", () => {
 
   it("wakes the session when an approval expires", async () => {
     let seen = "";
-    await restart({}, brainOf((input) => {
-      seen = `${input.messages[0]?.content}\n${input.messages.at(-1)?.content}`;
-      return { type: "tool_calls", toolCalls: [call("notify_user", { text: "that request expired" })] };
-    }));
-    const deferred = createDeferredCall(runtime.db, { sessionKey: "main", toolName: "run_command", args: { command: "x" }, ttlMs: -1 });
+    await restart(
+      {},
+      brainOf((input) => {
+        seen = `${input.messages[0]?.content}\n${input.messages.at(-1)?.content}`;
+        return { type: "tool_calls", toolCalls: [call("notify_user", { text: "that request expired" })] };
+      }),
+    );
+    const deferred = createDeferredCall(runtime.db, {
+      sessionKey: "main",
+      toolName: "run_command",
+      args: { command: "x" },
+      ttlMs: -1,
+    });
     expect(expireDeferredCalls(runtime.db)).toBe(1);
     expect(expireDeferredCalls(runtime.db)).toBe(0);
     await runtime.runOnce();
@@ -259,19 +339,29 @@ describe("failures are retried or reported", () => {
 
   it("delivers the report of a task that worked on a retry after it was dead", async () => {
     let broken = true;
-    await restart({}, brainOf((input) => {
-      if (!input.messages[0]?.content.includes("background task")) return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "ok" })] };
-      if (broken) throw new Error("boom");
-      return { type: "message", content: "it worked" };
-    }));
+    await restart(
+      {},
+      brainOf((input) => {
+        if (!input.messages[0]?.content.includes("background task"))
+          return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "ok" })] };
+        if (broken) throw new Error("boom");
+        return { type: "message", content: "it worked" };
+      }),
+    );
     const { event } = insertEvent(runtime.db, {
-      source: "task", sourceId: "t1", sessionKey: "task:t1", maxAttempts: 1, payload: { taskId: "t1", goal: "x", parentSessionKey: "parent" },
+      source: "task",
+      sourceId: "t1",
+      sessionKey: "task:t1",
+      maxAttempts: 1,
+      payload: { taskId: "t1", goal: "x", parentSessionKey: "parent" },
     });
     await runtime.runOnce();
     broken = false;
     expect(reopenDead(runtime.db, event?.id ?? 0)).toBe(true);
     await runtime.runOnce();
-    const reports = events().filter((row) => row.source === "task_result").map((row) => row.payload);
+    const reports = events()
+      .filter((row) => row.source === "task_result")
+      .map((row) => row.payload);
     expect(reports).toHaveLength(2);
     expect(reports[1]).toContain("it worked");
   });
@@ -280,14 +370,32 @@ describe("failures are retried or reported", () => {
 describe("delivery", () => {
   it("retries when the receiver was never reached and holds when the connection dropped midway", async () => {
     enqueueOutbox(runtime.db, { body: "hello" });
-    await runDispatcher({ db: runtime.db, config: runtime.config, once: true, deliver: createWebhookDelivery("http://127.0.0.1:1/") });
+    await runDispatcher({
+      db: runtime.db,
+      config: runtime.config,
+      once: true,
+      deliver: createWebhookDelivery("http://127.0.0.1:1/"),
+    });
     expect(outbox()[0]?.status).toBe("pending");
     expect(outbox()[0]?.meta).not.toContain("uncertain");
 
-    const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket) { socket.terminate(); } } });
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data(socket) {
+          socket.terminate();
+        },
+      },
+    });
     try {
       runtime.db.run("UPDATE outbox SET updated_at = '2000-01-01T00:00:00.000Z'");
-      await runDispatcher({ db: runtime.db, config: runtime.config, once: true, deliver: createWebhookDelivery(`http://127.0.0.1:${server.port}/`) });
+      await runDispatcher({
+        db: runtime.db,
+        config: runtime.config,
+        once: true,
+        deliver: createWebhookDelivery(`http://127.0.0.1:${server.port}/`),
+      });
       expect(outbox()[0]?.status).toBe("failed");
       expect(outbox()[0]?.meta).toContain("uncertain");
     } finally {
@@ -317,14 +425,26 @@ describe("web_fetch", () => {
 describe("stdio MCP servers", () => {
   it("starts a server again after it exits", async () => {
     const file = path.join(root, "server.ts");
-    const sdk = path.join(import.meta.dir, "..", "node_modules", "@modelcontextprotocol", "sdk", "dist", "esm", "server");
-    writeFileSync(file, `
+    const sdk = path.join(
+      import.meta.dir,
+      "..",
+      "node_modules",
+      "@modelcontextprotocol",
+      "sdk",
+      "dist",
+      "esm",
+      "server",
+    );
+    writeFileSync(
+      file,
+      `
       import { McpServer } from ${JSON.stringify(path.join(sdk, "mcp.js"))};
       import { StdioServerTransport } from ${JSON.stringify(path.join(sdk, "stdio.js"))};
       const server = new McpServer({ name: "t", version: "1" });
       server.tool("pid", async () => ({ content: [{ type: "text", text: String(process.pid) }] }));
       await server.connect(new StdioServerTransport());
-    `);
+    `,
+    );
     chmodSync(file, 0o644);
     const manager = new McpManager({ servers: { t: { command: process.execPath, args: [file] } } });
     try {
@@ -333,7 +453,10 @@ describe("stdio MCP servers", () => {
       let second = first;
       for (let i = 0; i < 40 && second === first; i++) {
         await Bun.sleep(50);
-        second = await manager.callTool("mcp__t__pid", {}).then((result) => Number(result.content), () => first);
+        second = await manager.callTool("mcp__t__pid", {}).then(
+          (result) => Number(result.content),
+          () => first,
+        );
       }
       expect(second).not.toBe(first);
     } finally {
@@ -365,7 +488,9 @@ describe("wallet", () => {
 describe("daily limits", () => {
   it("says once that queued work waits for tomorrow", async () => {
     await restart({ maxRunsPerDay: 1 });
-    runtime.db.run("INSERT INTO daily_budget (day, inbox_id, runs, tokens) VALUES (?, 'default', 1, 0)", [new Date().toISOString().slice(0, 10)]);
+    runtime.db.run("INSERT INTO daily_budget (day, inbox_id, runs, tokens) VALUES (?, 'default', 1, 0)", [
+      new Date().toISOString().slice(0, 10),
+    ]);
     await runtime.runOnce();
     expect(outbox()).toEqual([]);
     insertEvent(runtime.db, { source: "operator", sourceId: "late", sessionKey: "ui:late", payload: { text: "hi" } });
@@ -377,17 +502,31 @@ describe("daily limits", () => {
 });
 
 describe("MCP credentials", () => {
-  const stored = () => JSON.stringify([
-    runtime.db.query("SELECT secrets_json FROM mcp_secrets").all(), runtime.db.query("SELECT * FROM mcp_tokens").all(),
-  ]);
+  const stored = () =>
+    JSON.stringify([
+      runtime.db.query("SELECT secrets_json FROM mcp_secrets").all(),
+      runtime.db.query("SELECT * FROM mcp_tokens").all(),
+    ]);
 
   it("are sealed in the database, and an unsealed value reads as not set", async () => {
-    const server = saveMcpServer(runtime.db, { name: "tracker", url: "https://mcp.example.com/mcp", authType: "bearer", token: "plain-bearer-value" });
-    saveMcpToken(runtime.db, server.id, { accessToken: "plain-access-value", refreshToken: "plain-refresh-value", scope: "", issuer: "https://auth.example.com" });
+    const server = saveMcpServer(runtime.db, {
+      name: "tracker",
+      url: "https://mcp.example.com/mcp",
+      authType: "bearer",
+      token: "plain-bearer-value",
+    });
+    saveMcpToken(runtime.db, server.id, {
+      accessToken: "plain-access-value",
+      refreshToken: "plain-refresh-value",
+      scope: "",
+      issuer: "https://auth.example.com",
+    });
     expect(stored()).not.toContain("plain-");
     expect(loadMcpRuntime(runtime.db, server.id)?.secretsMaterial.token).toBe("plain-bearer-value");
 
-    runtime.db.run("UPDATE mcp_secrets SET secrets_json = ?", [JSON.stringify({ token: "plain-unsealed-value", clientSecret: "", privateKeyPem: "" })]);
+    runtime.db.run("UPDATE mcp_secrets SET secrets_json = ?", [
+      JSON.stringify({ token: "plain-unsealed-value", clientSecret: "", privateKeyPem: "" }),
+    ]);
     runtime.db.run("UPDATE mcp_tokens SET access_token = 'plain-unsealed-access'");
     expect(loadMcpRuntime(runtime.db, server.id)).toMatchObject({ secretsMaterial: { token: "" }, token: null });
   });
@@ -409,7 +548,11 @@ describe("retention", () => {
     const result = pruneHistory(db, { ...runtime.config, retentionDays: 30 });
     expect(result).toMatchObject({ sessions: 2, approvals: 1 });
     expect(getDeferredCall(db, waiting.id)).not.toBeNull();
-    expect(db.query<{ session_key: string }, []>("SELECT session_key FROM sessions ORDER BY 1").all().map((row) => row.session_key))
-      .toEqual(["chat:discord:1", "task:waiting"]);
+    expect(
+      db
+        .query<{ session_key: string }, []>("SELECT session_key FROM sessions ORDER BY 1")
+        .all()
+        .map((row) => row.session_key),
+    ).toEqual(["chat:discord:1", "task:waiting"]);
   });
 });

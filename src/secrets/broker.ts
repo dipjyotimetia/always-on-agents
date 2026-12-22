@@ -34,13 +34,15 @@ export class SecretBroker {
   private readonly env: NodeJS.ProcessEnv;
   private readonly cacheMs: number;
 
-  constructor(opts: {
-    resolveOp?: SecretResolver;
-    /** Opens a `vault:name` catalog ref. The model never receives the return value. */
-    resolveVault?: (name: string) => string | Promise<string>;
-    env?: NodeJS.ProcessEnv;
-    cacheMs?: number;
-  } = {}) {
+  constructor(
+    opts: {
+      resolveOp?: SecretResolver;
+      /** Opens a `vault:name` catalog ref. The model never receives the return value. */
+      resolveVault?: (name: string) => string | Promise<string>;
+      env?: NodeJS.ProcessEnv;
+      cacheMs?: number;
+    } = {},
+  ) {
     this.resolveOp = opts.resolveOp;
     this.resolveVault = opts.resolveVault;
     this.env = opts.env ?? process.env;
@@ -72,8 +74,12 @@ export class SecretBroker {
     return [...this.catalog.values()].map((spec) => ({
       name: spec.name,
       description: spec.description,
-      ...(spec.http ? { http: { urls: spec.http.urls, methods: spec.http.methods, returnsBody: spec.http.returnBody } } : {}),
-      ...(spec.command ? { command: { env: spec.command.env, pattern: spec.command.pattern, network: spec.command.network } } : {}),
+      ...(spec.http
+        ? { http: { urls: spec.http.urls, methods: spec.http.methods, returnsBody: spec.http.returnBody } }
+        : {}),
+      ...(spec.command
+        ? { command: { env: spec.command.env, pattern: spec.command.pattern, network: spec.command.network } }
+        : {}),
       ...(spec.browser ? { browser: { origins: spec.browser.origins } } : {}),
       approval: spec.approval,
     }));
@@ -125,7 +131,8 @@ export class SecretBroker {
   private async read(ref: string, label: string): Promise<string> {
     let value: string | undefined;
     if (isOpRef(ref)) {
-      if (!this.resolveOp) throw new Error("1Password is not configured (set OP_SERVICE_ACCOUNT_TOKEN or a systemd credential)");
+      if (!this.resolveOp)
+        throw new Error("1Password is not configured (set OP_SERVICE_ACCOUNT_TOKEN or a systemd credential)");
       value = await this.resolveOp(ref);
     } else if (isVaultRef(ref)) {
       if (!this.resolveVault) throw new Error("local vault is not configured");
@@ -186,7 +193,10 @@ export class SecretBroker {
       value,
       value.trim(),
       // A key of many lines also shows up a line at a time: with line numbers, from grep or from head.
-      ...value.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\S{32,}$/.test(line)),
+      ...value
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^\S{32,}$/.test(line)),
       Buffer.from(value).toString("base64"),
       Buffer.from(value).toString("base64").replace(/=+$/, ""),
       Buffer.from(value).toString("base64url"),
@@ -233,21 +243,32 @@ export class SecretBroker {
 
 export type SecretAuditOutcome = "requested" | "denied" | "used" | "failed";
 
-export function recordSecretAccess(db: Db, entry: {
-  secret: string;
-  inboxId: string;
-  sessionKey: string;
-  tool: string;
-  target: string;
-  outcome: SecretAuditOutcome;
-  deferredId?: string;
-  detail?: string;
-}): void {
+export function recordSecretAccess(
+  db: Db,
+  entry: {
+    secret: string;
+    inboxId: string;
+    sessionKey: string;
+    tool: string;
+    target: string;
+    outcome: SecretAuditOutcome;
+    deferredId?: string;
+    detail?: string;
+  },
+): void {
   db.prepare(
     `INSERT INTO secret_access (secret, inbox_id, session_key, tool, target, outcome, deferred_id, detail)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(entry.secret, entry.inboxId, entry.sessionKey, entry.tool, entry.target.slice(0, 1000),
-    entry.outcome, entry.deferredId ?? null, entry.detail?.slice(0, 500) ?? null);
+  ).run(
+    entry.secret,
+    entry.inboxId,
+    entry.sessionKey,
+    entry.tool,
+    entry.target.slice(0, 1000),
+    entry.outcome,
+    entry.deferredId ?? null,
+    entry.detail?.slice(0, 500) ?? null,
+  );
 }
 
 /** One row of the secret audit log, as listed for the operator. */
@@ -264,10 +285,12 @@ export type SecretAccessRow = {
 };
 
 export function listSecretAccess(db: Db, limit = 100): SecretAccessRow[] {
-  return db.query<SecretAccessRow, [number]>(
-    `SELECT id, at, secret, session_key AS sessionKey, tool, target, outcome, deferred_id AS deferredId, detail
+  return db
+    .query<SecretAccessRow, [number]>(
+      `SELECT id, at, secret, session_key AS sessionKey, tool, target, outcome, deferred_id AS deferredId, detail
      FROM secret_access ORDER BY id DESC LIMIT ?`,
-  ).all(limit);
+    )
+    .all(limit);
 }
 
 /** Secrets to type into fields of the open page, in order. */
@@ -277,7 +300,8 @@ const MAX_FILL_FIELDS = 5;
 
 export function parseSecretFill(args: Record<string, unknown>): SecretFill | string {
   const { fields: raw, submit } = args;
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_FILL_FIELDS) return `fields needs 1 to ${MAX_FILL_FIELDS} entries`;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_FILL_FIELDS)
+    return `fields needs 1 to ${MAX_FILL_FIELDS} entries`;
   const fields: SecretFill["fields"] = [];
   for (const item of raw) {
     const entry = asRecord(item) ?? {};
@@ -299,7 +323,9 @@ export function parseSecretUse(tool: string, args: Record<string, unknown>): Sec
     }
     const cwd = stringField(args, "cwd");
     return {
-      kind: "command", secret, command,
+      kind: "command",
+      secret,
+      command,
       ...(cwd !== undefined ? { cwd } : {}),
     };
   }

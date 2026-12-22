@@ -27,7 +27,9 @@ export function useListScroll(detailOpen: boolean): void {
   const wasOpen = useRef(detailOpen);
   useLayoutEffect(() => {
     if (detailOpen) return;
-    const remember = () => { listAt.current = window.scrollY; };
+    const remember = () => {
+      listAt.current = window.scrollY;
+    };
     window.addEventListener("scroll", remember, { passive: true });
     return () => window.removeEventListener("scroll", remember);
   }, [detailOpen]);

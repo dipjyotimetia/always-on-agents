@@ -33,17 +33,30 @@ const OWN_PATHS = /^(mcp__|plugin_)/;
  * policy.json. Strict, and a condition that can never match is refused: a rule that
  * is dropped, or loses its condition, may allow what the operator meant to deny.
  */
-const policyRuleSchema = z.strictObject({
-  tool: z.string().min(1),
-  command: z.string().min(1).refine(isRegex, "is not a valid regular expression").optional(),
-  path: z.string().min(1).optional(),
-  host: z.string().min(1).refine((host) => !/\/|[^:]:\d+$/.test(host), "must be a host name such as *.example.com, without https://, port or path")
-    .refine((host) => /^[\x21-\x7e]+$/.test(host), "must be written the way addresses hold it, such as xn--bcher-kva.example for bücher.example").optional(),
-  decision: decisionSchema,
-  reason: z.string().optional(),
-}).refine((rule) => rule.path === undefined || OWN_PATHS.test(rule.tool) || /^[/*?]/.test(rule.path), {
-  path: ["path"], message: "is matched against the full path, so it must start with / or **/",
-}) satisfies z.ZodType<PolicyRule>;
+const policyRuleSchema = z
+  .strictObject({
+    tool: z.string().min(1),
+    command: z.string().min(1).refine(isRegex, "is not a valid regular expression").optional(),
+    path: z.string().min(1).optional(),
+    host: z
+      .string()
+      .min(1)
+      .refine(
+        (host) => !/\/|[^:]:\d+$/.test(host),
+        "must be a host name such as *.example.com, without https://, port or path",
+      )
+      .refine(
+        (host) => /^[\x21-\x7e]+$/.test(host),
+        "must be written the way addresses hold it, such as xn--bcher-kva.example for bücher.example",
+      )
+      .optional(),
+    decision: decisionSchema,
+    reason: z.string().optional(),
+  })
+  .refine((rule) => rule.path === undefined || OWN_PATHS.test(rule.tool) || /^[/*?]/.test(rule.path), {
+    path: ["path"],
+    message: "is matched against the full path, so it must start with / or **/",
+  }) satisfies z.ZodType<PolicyRule>;
 const policySchema = z.strictObject({
   rules: z.array(policyRuleSchema).default([]),
   defaults: z.record(z.string(), decisionSchema).default({}),
@@ -112,7 +125,8 @@ const PLAIN = "[^;&|<>`$\\\\(){}\\n\\r]";
  * One git argument. No quotes or globs, which could spell an option that writes a
  * file or runs a program without showing it here, except inside the options that take text.
  */
-const GIT_ARG = "(?:--(?:format|pretty|grep|author|committer|since|until|after|before|date)=" +
+const GIT_ARG =
+  "(?:--(?:format|pretty|grep|author|committer|since|until|after|before|date)=" +
   `(?:"[^"${PLAIN.slice(2)}*"|'[^'${PLAIN.slice(2)}*')|[^\\s"'*?\\[\\];&|<>\`$\\\\(){}]+)`;
 /** Long options that write a file or run a program, and any abbreviation of them. Not `.`, which stops at U+2028 where the shell does not. */
 const GIT_REFUSED = "(?![\\s\\S]*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
@@ -143,12 +157,14 @@ export const DEFAULT_POLICY: Policy = {
     // commands below run without approval. A write there would turn an allowed
     // `git status` into an unapproved command, so it waits for the operator.
     // A file named .git counts too: it points git at another folder.
-    ...FILE_WRITE_TOOLS.flatMap((tool) => ["**/.git", "**/.git/**"].map((target): PolicyRule => ({
-      tool,
-      path: target,
-      decision: "ask",
-      reason: GIT_WRITE_REASON,
-    }))),
+    ...FILE_WRITE_TOOLS.flatMap((tool) =>
+      ["**/.git", "**/.git/**"].map((target): PolicyRule => ({
+        tool,
+        path: target,
+        decision: "ask",
+        reason: GIT_WRITE_REASON,
+      })),
+    ),
     {
       tool: "run_command",
       // The whole command must be one read-only program with plain arguments: no shell
@@ -235,9 +251,27 @@ export const DEFAULT_POLICY: Policy = {
   escalateWhenTainted: [
     // set_goal: the heartbeat reads goals as a trusted routine, so a goal written
     // from an untrusted session needs approval or it becomes a way to persist an injection.
-    "write_file", "edit_file", "run_command", "web_fetch", "web_search", "spawn_task", "proxied_request", "set_goal",
-    "browser_navigate", "browser_click", "browser_type", "browser_press", "browser_select", "browser_hover",
-    "Edit", "Write", "Bash", "WebFetch", "WebSearch", "mcp__*", "mcp__runtime__browser_*",
+    "write_file",
+    "edit_file",
+    "run_command",
+    "web_fetch",
+    "web_search",
+    "spawn_task",
+    "proxied_request",
+    "set_goal",
+    "browser_navigate",
+    "browser_click",
+    "browser_type",
+    "browser_press",
+    "browser_select",
+    "browser_hover",
+    "Edit",
+    "Write",
+    "Bash",
+    "WebFetch",
+    "WebSearch",
+    "mcp__*",
+    "mcp__runtime__browser_*",
   ],
 };
 
@@ -277,7 +311,9 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
       if (host === undefined || !hostMatch(rule.host, host)) continue;
     }
     verdict = {
-      decision: rule.decision, reason: rule.reason ?? `policy rule for ${rule.tool}`, ...(rule.decision === "ask" ? { fixed: true } : {}),
+      decision: rule.decision,
+      reason: rule.reason ?? `policy rule for ${rule.tool}`,
+      ...(rule.decision === "ask" ? { fixed: true } : {}),
       ...(rule.path !== undefined || rule.host !== undefined ? { targeted: true } : {}),
     };
     break;
@@ -286,21 +322,33 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
     const key = Object.keys(policy.defaults)
       .filter((pattern) => globMatch(pattern, input.tool))
       .sort((a, b) => specificity(b) - specificity(a))[0];
-    verdict = key === "*" && input.fallback !== undefined && policy.defaults["*"] !== "deny"
-      ? { decision: input.fallback, reason: `default for ${input.tool}` }
-      : { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
+    verdict =
+      key === "*" && input.fallback !== undefined && policy.defaults["*"] !== "deny"
+        ? { decision: input.fallback, reason: `default for ${input.tool}` }
+        : { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
     // A policy.json with its own rules drops the .git rules above, and macOS opens .GIT as
     // .git. Only a rule the operator wrote for these tools can allow such a write.
-    if (verdict.decision === "allow" && FILE_WRITE_TOOLS.some((tool) => tool === input.tool) &&
-        pathOf(input)?.toLowerCase().split("/").includes(".git")) {
+    if (
+      verdict.decision === "allow" &&
+      FILE_WRITE_TOOLS.some((tool) => tool === input.tool) &&
+      pathOf(input)?.toLowerCase().split("/").includes(".git")
+    ) {
       verdict = { decision: "ask", reason: GIT_WRITE_REASON, fixed: true };
     }
   }
   const operatorOnly = OPERATOR_DECIDES[input.tool];
-  if (operatorOnly !== undefined && verdict.decision !== "deny") return { decision: "ask", reason: operatorOnly, fixed: true };
-  if (input.tainted && verdict.decision === "allow" &&
-      policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {
-    return { decision: "ask", reason: `${verdict.reason}; raised to ask because this run read untrusted content`, escalated: true };
+  if (operatorOnly !== undefined && verdict.decision !== "deny")
+    return { decision: "ask", reason: operatorOnly, fixed: true };
+  if (
+    input.tainted &&
+    verdict.decision === "allow" &&
+    policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))
+  ) {
+    return {
+      decision: "ask",
+      reason: `${verdict.reason}; raised to ask because this run read untrusted content`,
+      escalated: true,
+    };
   }
   return verdict;
 }
@@ -335,7 +383,11 @@ export function hostOf(input: PolicyInput): string | undefined {
 
 /** A host rule against a hostname. Case, a final dot and the brackets of an IPv6 address name the same host, so none can dodge a rule. */
 export function hostMatch(pattern: string, host: string): boolean {
-  const plain = (name: string) => name.toLowerCase().replace(/\.+$/, "").replace(/^\[|\]$/g, "");
+  const plain = (name: string) =>
+    name
+      .toLowerCase()
+      .replace(/\.+$/, "")
+      .replace(/^\[|\]$/g, "");
   return globMatch(plain(pattern), plain(host));
 }
 
@@ -373,7 +425,10 @@ const WEB_SEARCHES = new Set(["web_search", "WebSearch"]);
  * own search provider. A rule or default of ask or deny in the policy still holds.
  */
 export function allowsUntrustedRead(
-  mode: WebReadMode, verdict: PolicyVerdict, input: Pick<PolicyInput, "tool" | "args">, seen: (url: string) => boolean,
+  mode: WebReadMode,
+  verdict: PolicyVerdict,
+  input: Pick<PolicyInput, "tool" | "args">,
+  seen: (url: string) => boolean,
 ): boolean {
   if (verdict.escalated !== true || mode === "ask") return false;
   if (WEB_SEARCHES.has(input.tool)) return true;

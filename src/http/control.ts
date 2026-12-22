@@ -16,8 +16,29 @@ import { recordAudit } from "../ops/audit.js";
 import { verifyLogs } from "../ops/tool-log.js";
 import { addStandingRule, listStandingRules, removeStandingRule, ruleTools } from "../policy/rules.js";
 import {
-  commandsSandboxed, getAuditPage, getGoalsView, getOutreachView, getPolicyView, getRoutineHistory, rememberedRule, ruleView, getSecretsView, getSessionDetail, getToolCallPage, getUsage, getWalletView, listApprovals,
-  listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, pendingSkillVersion, listSchedules, listSessions, readMemory,
+  commandsSandboxed,
+  getAuditPage,
+  getGoalsView,
+  getOutreachView,
+  getPolicyView,
+  getRoutineHistory,
+  rememberedRule,
+  ruleView,
+  getSecretsView,
+  getSessionDetail,
+  getToolCallPage,
+  getUsage,
+  getWalletView,
+  listApprovals,
+  listCatalog,
+  listEvents,
+  routineView,
+  listMemoryFiles,
+  listOutbox,
+  pendingSkillVersion,
+  listSchedules,
+  listSessions,
+  readMemory,
 } from "./ui/api.js";
 import { readGoal, setGoalStatus } from "../memory/goals.js";
 import { resolveDelivery } from "../outbox/store.js";
@@ -35,8 +56,15 @@ import type { StreamChanged, SystemStatus } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import * as z from "zod/mini";
 import {
-  controlRoutes, isControlRouteName, issueText, streamRoute,
-  type ControlRouteName, type ControlRoutes, type HandlerInput, type ResponseOf, type Route,
+  controlRoutes,
+  isControlRouteName,
+  issueText,
+  streamRoute,
+  type ControlRouteName,
+  type ControlRoutes,
+  type HandlerInput,
+  type ResponseOf,
+  type Route,
 } from "./ui/contract.js";
 import { log } from "../ops/log.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
@@ -71,7 +99,10 @@ export type ControlDeps = {
 type Reply = (status: number, body: unknown) => void;
 
 type Ctx = {
-  deps: ControlDeps; db: Db; config: Config; actor: string;
+  deps: ControlDeps;
+  db: Db;
+  config: Config;
+  actor: string;
   /** This server's own origin as the operator's browser reaches it, for the MCP OAuth redirect. */
   origin(): string;
 };
@@ -89,19 +120,24 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     if (!detail) throw new HttpError(404, "unknown session");
     return detail;
   },
-  approvals: ({ query }, { db, config }) => ({ approvals: listApprovals(db, config, query.pending ? -1 : 100, query.pending) }),
+  approvals: ({ query }, { db, config }) => ({
+    approvals: listApprovals(db, config, query.pending ? -1 : 100, query.pending),
+  }),
   tasks: (_, { db }) => ({ tasks: listTasks(db, "default") }),
   stopTask: ({ params }, { db, deps }) => {
     stopTask(db, { inboxId: "default", taskId: params.id, by: "the operator" });
     deps.onEvent?.();
     return { ok: true };
   },
-  schedules: (_, { db, config }) => ({ ...listSchedules(db, config), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  schedules: (_, { db, config }) => ({
+    ...listSchedules(db, config),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }),
   catalog: (_, { config }) => listCatalog(config),
   memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),
   memoryFile: ({ query }, { config }) => readMemory(config.memoryDir, query.path),
   usage: ({ query }, { db }) => getUsage(db, query.days),
-  wallet: ({ query }, { db }) => ledger(() => query.account ? getWalletView(db, query.account) : getWalletView(db)),
+  wallet: ({ query }, { db }) => ledger(() => (query.account ? getWalletView(db, query.account) : getWalletView(db))),
   policy: (_, { config }) => getPolicyView(config),
   rules: (_, { db, config, deps }) => ({
     rules: listStandingRules(db).map(ruleView),
@@ -109,7 +145,8 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     tools: [...new Set([...ruleTools(), ...(deps.plugins?.toolDefs().map((tool) => tool.name) ?? [])])],
   }),
   addRule: ({ body }, { db, config, actor }) => ({
-    ok: true, rule: ruleView(addStandingRule(db, body, { workspaceDir: config.workspaceDir, actor })),
+    ok: true,
+    rule: ruleView(addStandingRule(db, body, { workspaceDir: config.workspaceDir, actor })),
   }),
   removeRule: ({ params }, { db, actor }) => {
     removeStandingRule(db, params.id, actor);
@@ -121,9 +158,15 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   },
   verifyAudit: ({ query }, { db }) => verifyLogs(db, query.head?.trim()),
   toolCalls: ({ query }, { db }) => {
-    const { rows, nextCursor } = getToolCallPage(db, query.limit, {
-      ...(query.show === "all" ? {} : { show: query.show }), sessionKey: query.session || undefined,
-    }, query.cursor);
+    const { rows, nextCursor } = getToolCallPage(
+      db,
+      query.limit,
+      {
+        ...(query.show === "all" ? {} : { show: query.show }),
+        sessionKey: query.session || undefined,
+      },
+      query.cursor,
+    );
     return { calls: rows, nextCursor };
   },
   secrets: (_, { config, db, deps }) => getSecretsView(config, db, deps.secrets),
@@ -169,7 +212,10 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     }
   },
   checkpoint: ({ params }, { config }) => describeCheckpoint(config, params.id),
-  restoreCheckpoint: async ({ params, body }, { config }) => ({ ok: true, ...await rollback(config, params.id, body.file) }),
+  restoreCheckpoint: async ({ params, body }, { config }) => ({
+    ok: true,
+    ...(await rollback(config, params.id, body.file)),
+  }),
 
   browserTabs: async (_, { db, deps }) => {
     if (!deps.browser) return { enabled: false, tabs: [] };
@@ -186,7 +232,13 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   },
   browserFrame: ({ query }, { deps }) => frame(browserOf(deps), query.key),
   browserOpen: async ({ body }, { config, deps, actor }) => {
-    const shown = await openPage(config, browserOf(deps), body.url, { width: body.width, height: body.height }, body.key);
+    const shown = await openPage(
+      config,
+      browserOf(deps),
+      body.url,
+      { width: body.width, height: body.height },
+      body.key,
+    );
     log.info("browser.operator_opened", { sessionKey: shown.key, actor });
     return shown;
   },
@@ -247,11 +299,16 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     if (!schedule && !trigger) throw new HttpError(400, "give a schedule or an event");
     return {
       ok: true,
-      routine: routineView(saveRequestedRoutine(db, config, {
-        name, instruction,
-        ...(schedule ? parseRoutineSchedule(schedule) : {}), ...(trigger ? { trigger } : {}),
-        ...(agent ? { agent } : {}), ...(skill ? { skill } : {}),
-      })),
+      routine: routineView(
+        saveRequestedRoutine(db, config, {
+          name,
+          instruction,
+          ...(schedule ? parseRoutineSchedule(schedule) : {}),
+          ...(trigger ? { trigger } : {}),
+          ...(agent ? { agent } : {}),
+          ...(skill ? { skill } : {}),
+        }),
+      ),
     };
   },
   deleteRoutine: ({ params }, { db }) => {
@@ -268,7 +325,8 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     return { ok: true, eventId: event.id };
   },
   enableRoutine: ({ params, body }, { db, config }) => ({
-    ok: true, routine: routineView(enableManagedRoutine(db, config, params.name, body.cron)),
+    ok: true,
+    routine: routineView(enableManagedRoutine(db, config, params.name, body.cron)),
   }),
   cancelTimer: ({ params }, { db }) => {
     cancelTimer(db, params.id);
@@ -297,17 +355,18 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true };
   },
-  fundWallet: ({ body }, { db }) => ledger(() => {
-    const accountId = body.account ?? "inbox:default";
-    fundAccount(db, {
-      accountId,
-      amount: parseUsd(body.amount),
-      idempotencyKey: body.idempotencyKey ?? randomUUID(),
-      reason: body.note ?? "",
-      actor: "operator",
-    });
-    return { ok: true, wallet: getWalletView(db, accountId) };
-  }),
+  fundWallet: ({ body }, { db }) =>
+    ledger(() => {
+      const accountId = body.account ?? "inbox:default";
+      fundAccount(db, {
+        accountId,
+        amount: parseUsd(body.amount),
+        idempotencyKey: body.idempotencyKey ?? randomUUID(),
+        reason: body.note ?? "",
+        actor: "operator",
+      });
+      return { ok: true, wallet: getWalletView(db, accountId) };
+    }),
   setGoalStatus: ({ params, body }, { config }) => {
     if (!readGoal(config.memoryDir, params.slug)) throw new HttpError(404, "unknown goal");
     return { ok: true, goal: setGoalStatus(config.memoryDir, params.slug, body.status) };
@@ -319,45 +378,58 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   },
 
   saveMcpServer: ({ body }, { db }) => mcp(() => ({ ok: true, server: saveMcpServer(db, body) })),
-  deleteMcpServer: ({ body }, { db, actor }) => mcp(() => {
-    // Read first: once it is gone, its id says nothing to whoever reads the audit log.
-    const target = mcpName(db, body.id);
-    withTransaction(db, () => {
-      deleteMcpServer(db, body.id);
-      recordAudit(db, { actor, action: "mcp.delete", target });
-    });
-    return { ok: true };
-  }),
-  testMcpServer: ({ body }, { db }) => mcp(async () => ({
-    ok: true, discovered: await testMcpServer(db, body.id, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)),
-  })),
-  startMcpOauth: ({ body }, { db, actor, origin }) => mcp(async () => {
-    const redirectUri = `${origin()}/mcp/oauth/callback`;
-    const started = await beginOauth(db, body.id, redirectUri, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS));
-    recordAudit(db, { actor, action: "mcp.sign_in", target: mcpName(db, body.id) });
-    return { ok: true, url: started.url, redirectUri };
-  }),
-  answerMcpElicitation: ({ body }, { db, deps }) => mcp(() => {
-    const result = submitElicitation(db, body.id, body.answers);
-    deps.onEvent?.();
-    return { ok: true, pending: result.pending };
-  }),
+  deleteMcpServer: ({ body }, { db, actor }) =>
+    mcp(() => {
+      // Read first: once it is gone, its id says nothing to whoever reads the audit log.
+      const target = mcpName(db, body.id);
+      withTransaction(db, () => {
+        deleteMcpServer(db, body.id);
+        recordAudit(db, { actor, action: "mcp.delete", target });
+      });
+      return { ok: true };
+    }),
+  testMcpServer: ({ body }, { db }) =>
+    mcp(async () => ({
+      ok: true,
+      discovered: await testMcpServer(db, body.id, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)),
+    })),
+  startMcpOauth: ({ body }, { db, actor, origin }) =>
+    mcp(async () => {
+      const redirectUri = `${origin()}/mcp/oauth/callback`;
+      const started = await beginOauth(db, body.id, redirectUri, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS));
+      recordAudit(db, { actor, action: "mcp.sign_in", target: mcpName(db, body.id) });
+      return { ok: true, url: started.url, redirectUri };
+    }),
+  answerMcpElicitation: ({ body }, { db, deps }) =>
+    mcp(() => {
+      const result = submitElicitation(db, body.id, body.answers);
+      deps.onEvent?.();
+      return { ok: true, pending: result.pending };
+    }),
 };
 
 /** Add the always-allow rule the approval offers, worked out here from the stored call. */
 function rememberApproval(db: Db, config: Config, id: string, actor: string): void {
   const row = getDeferredCall(db, id);
-  if (row?.status !== "pending") throw new ApprovalConflict(row ? "deferred call is no longer pending" : "unknown deferred call");
+  if (row?.status !== "pending")
+    throw new ApprovalConflict(row ? "deferred call is no longer pending" : "unknown deferred call");
   const { policy } = getPolicyView(config);
-  const draft = policy && rememberedRule(db, config, policy, {
-    toolName: row.tool_name, arguments: row.arguments_json, tainted: isSessionTainted(db, row.inbox_id, row.session_key),
-  });
+  const draft =
+    policy &&
+    rememberedRule(db, config, policy, {
+      toolName: row.tool_name,
+      arguments: row.arguments_json,
+      tainted: isSessionTainted(db, row.inbox_id, row.session_key),
+    });
   if (!draft) throw new HttpError(409, "this call cannot be allowed ahead of time; approve it once instead");
   addStandingRule(db, { ...draft, note: "from an approval" }, { workspaceDir: config.workspaceDir, actor });
 }
 
 type AuditLine = { action: string; target?: string | undefined; detail?: string | undefined };
-type Changes = { [K in ControlRouteName as ControlRoutes[K]["method"] extends "POST" ? K : never]: ((input: HandlerInput<ControlRoutes[K]>) => AuditLine) | null };
+type Changes = {
+  [K in ControlRouteName as ControlRoutes[K]["method"] extends "POST" ? K : never]:
+    ((input: HandlerInput<ControlRoutes[K]>) => AuditLine) | null;
+};
 
 /**
  * What each route that changes something writes to the audit log once it worked. A new
@@ -365,20 +437,39 @@ type Changes = { [K in ControlRouteName as ControlRoutes[K]["method"] extends "P
  * or is not one worth keeping, such as a message or a click in the browser.
  */
 const AUDITED: Changes = {
-  decideApproval: null, addRule: null, removeRule: null, deleteMcpServer: null, startMcpOauth: null, // These write their own entry.
-  sendMessage: null, checkPlugin: null, browserInput: null, testMcpServer: null,
+  decideApproval: null,
+  addRule: null,
+  removeRule: null,
+  deleteMcpServer: null,
+  startMcpOauth: null, // These write their own entry.
+  sendMessage: null,
+  checkPlugin: null,
+  browserInput: null,
+  testMcpServer: null,
   browserOpen: () => ({ action: "browser.open" }),
   browserControl: ({ body }) => ({ action: body.take ? "browser.take_over" : "browser.hand_back", target: body.key }),
   browserClose: ({ body }) => ({ action: "browser.close", target: body.key }),
   stop: ({ body }) => ({ action: body.stop ? "agent.stop" : "agent.resume" }),
-  saveRoutine: ({ body }) => ({ action: "routine.save", target: body.name, detail: body.trigger ? "starts on an event" : body.schedule }),
+  saveRoutine: ({ body }) => ({
+    action: "routine.save",
+    target: body.name,
+    detail: body.trigger ? "starts on an event" : body.schedule,
+  }),
   deleteRoutine: ({ params }) => ({ action: "routine.delete", target: params.name }),
   pauseRoutine: ({ params }) => ({ action: "routine.pause", target: params.name }),
   resumeRoutine: ({ params }) => ({ action: "routine.resume", target: params.name }),
   runRoutine: ({ params }) => ({ action: "routine.run", target: params.name }),
-  enableRoutine: ({ params, body }) => ({ action: "routine.save", target: params.name, detail: body.cron ?? "at its usual times" }),
+  enableRoutine: ({ params, body }) => ({
+    action: "routine.save",
+    target: params.name,
+    detail: body.cron ?? "at its usual times",
+  }),
   cancelTimer: ({ params }) => ({ action: "timer.cancel", target: `timer ${params.id}` }),
-  saveWebhook: ({ body }) => ({ action: "webhook.save", target: body.name, detail: `${body.type}${body.enabled ? "" : ", off"}` }),
+  saveWebhook: ({ body }) => ({
+    action: "webhook.save",
+    target: body.name,
+    detail: `${body.type}${body.enabled ? "" : ", off"}`,
+  }),
   removeWebhook: ({ params }) => ({ action: "webhook.remove", target: params.name }),
   restoreCheckpoint: ({ params, body }) => ({ action: "checkpoint.rollback", target: params.id, detail: body.file }),
   approveSkill: ({ params }) => ({ action: "skill.approve", target: params.name }),
@@ -386,14 +477,24 @@ const AUDITED: Changes = {
   stopTask: ({ params }) => ({ action: "task.stop", target: params.id }),
   retryEvent: ({ params }) => ({ action: "event.retry", target: `event ${params.id}` }),
   resolveDelivery: ({ params, body }) => ({ action: `delivery.${body.decision}`, target: `message ${params.id}` }),
-  fundWallet: ({ body }) => ({ action: "wallet.fund", target: body.account ?? "inbox:default", detail: `${body.amount} USD` }),
+  fundWallet: ({ body }) => ({
+    action: "wallet.fund",
+    target: body.account ?? "inbox:default",
+    detail: `${body.amount} USD`,
+  }),
   setGoalStatus: ({ params, body }) => ({ action: "goal.status", target: params.slug, detail: body.status }),
   reopenOutreach: ({ body }) => ({ action: "outreach.reopen", target: body.topic }),
   untaintSession: ({ body }) => ({ action: "session.untaint", target: body.sessionKey }),
   saveMcpServer: ({ body }) => ({
-    action: "mcp.save", target: stringField(body, "name") ?? stringField(body, "id"),
+    action: "mcp.save",
+    target: stringField(body, "name") ?? stringField(body, "id"),
     // Never the credentials that may be in the same form.
-    detail: [URL.parse(stringField(body, "url") ?? "")?.origin, stringField(body, "approval") && `approval ${stringField(body, "approval")}`].filter(Boolean).join(", "),
+    detail: [
+      URL.parse(stringField(body, "url") ?? "")?.origin,
+      stringField(body, "approval") && `approval ${stringField(body, "approval")}`,
+    ]
+      .filter(Boolean)
+      .join(", "),
   }),
   answerMcpElicitation: ({ body }) => ({ action: "mcp.answer", target: body.id }),
 };
@@ -404,7 +505,10 @@ function auditOf<K extends ControlRouteName>(name: K): ((input: HandlerInput<Con
 }
 
 const webhookList = ({ config, db, deps }: Ctx) =>
-  listWebhooks({ config, db }, { tailscale: deps.tailscale, ...(deps.secrets ? { onePassword: deps.secrets.onePassword } : {}) });
+  listWebhooks(
+    { config, db },
+    { tailscale: deps.tailscale, ...(deps.secrets ? { onePassword: deps.secrets.onePassword } : {}) },
+  );
 
 function browserOf(deps: ControlDeps): BrowserManager {
   if (!deps.browser) throw new HttpError(409, "browser control is turned off (BROWSER=false)");
@@ -445,10 +549,21 @@ function parse<S extends z.ZodMiniType>(schema: S, value: unknown): z.output<S> 
 type Bound = {
   method: string;
   segments: string[];
-  run(raw: { params: Record<string, string>; query: Record<string, string>; body: () => Promise<Record<string, unknown>> }, ctx: Ctx): Promise<unknown>;
+  run(
+    raw: {
+      params: Record<string, string>;
+      query: Record<string, string>;
+      body: () => Promise<Record<string, unknown>>;
+    },
+    ctx: Ctx,
+  ): Promise<unknown>;
 };
 
-function bind<R extends Route>(def: R, handler: Handler<R>, audited: ((input: HandlerInput<R>) => AuditLine) | null): Bound {
+function bind<R extends Route>(
+  def: R,
+  handler: Handler<R>,
+  audited: ((input: HandlerInput<R>) => AuditLine) | null,
+): Bound {
   return {
     method: def.method,
     segments: def.path.split("/").slice(2),
@@ -465,7 +580,8 @@ function bind<R extends Route>(def: R, handler: Handler<R>, audited: ((input: Ha
   };
 }
 
-const bindRoute = <K extends ControlRouteName>(name: K): Bound => bind<ControlRoutes[K]>(controlRoutes[name], handlers[name], auditOf(name));
+const bindRoute = <K extends ControlRouteName>(name: K): Bound =>
+  bind<ControlRoutes[K]>(controlRoutes[name], handlers[name], auditOf(name));
 
 const ROUTES: readonly Bound[] = Object.keys(controlRoutes).filter(isControlRouteName).map(bindRoute);
 
@@ -501,16 +617,32 @@ export async function handleControl(
   const method = req.method ?? "GET";
   let parts: string[];
   try {
-    parts = url.pathname.split("/").slice(2).map((part) => decodeURIComponent(part));
+    parts = url.pathname
+      .split("/")
+      .slice(2)
+      .map((part) => decodeURIComponent(part));
   } catch {
     throw new HttpError(400, "malformed path", "invalid_request");
   }
-  const actor = operator.via === "tailscale" ? `tailscale:${operator.login}` : operator.via === "password" ? "operator-password" : "operator-secret";
+  const actor =
+    operator.via === "tailscale"
+      ? `tailscale:${operator.login}`
+      : operator.via === "password"
+        ? "operator-password"
+        : "operator-secret";
 
   if (method === "GET" && url.pathname === streamRoute.path) {
     const { since } = parse(streamRoute.query, Object.fromEntries(url.searchParams));
-    stream(deps.live, changeWatcher(deps), req, res, operator.via !== "tailscale" && operator.expiresAt !== undefined
-      ? () => Boolean(activeSession(deps, req)) : undefined, since);
+    stream(
+      deps.live,
+      changeWatcher(deps),
+      req,
+      res,
+      operator.via !== "tailscale" && operator.expiresAt !== undefined
+        ? () => Boolean(activeSession(deps, req))
+        : undefined,
+      since,
+    );
     return true;
   }
 
@@ -519,7 +651,13 @@ export async function handleControl(
     const params = match(route.segments, parts);
     if (!params) continue;
     try {
-      reply(200, await route.run({ params, query: Object.fromEntries(url.searchParams), body }, { deps, db, config, actor, origin }));
+      reply(
+        200,
+        await route.run(
+          { params, query: Object.fromEntries(url.searchParams), body },
+          { deps, db, config, actor, origin },
+        ),
+      );
     } catch (error) {
       if (error instanceof InputError) throw new HttpError(error.status, error.message);
       throw error;
@@ -533,7 +671,14 @@ export async function handleControl(
 const STREAM_BUFFER_LIMIT = 8 * 1024 * 1024;
 
 /** Server-sent progress events. The UI reads it with fetch, so the auth header still applies. */
-function stream(live: LiveBus | undefined, changes: ChangeWatcher, req: IncomingMessage, res: ServerResponse, authorized: (() => boolean) | undefined, since: number): void {
+function stream(
+  live: LiveBus | undefined,
+  changes: ChangeWatcher,
+  req: IncomingMessage,
+  res: ServerResponse,
+  authorized: (() => boolean) | undefined,
+  since: number,
+): void {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-store",
@@ -560,7 +705,9 @@ function stream(live: LiveBus | undefined, changes: ChangeWatcher, req: Incoming
   };
   const send = (event: LiveEvent) => write(`id: ${event.seq}\nevent: live\ndata: ${JSON.stringify(event)}\n\n`);
   // The epoch changes on restart, so clients know to reset their sequence numbers.
-  write(`event: hello\ndata: ${JSON.stringify({ epoch: live?.epoch ?? "", seq: live?.seq ?? 0, active: live?.active() ?? [] })}\n\n`);
+  write(
+    `event: hello\ndata: ${JSON.stringify({ epoch: live?.epoch ?? "", seq: live?.seq ?? 0, active: live?.active() ?? [] })}\n\n`,
+  );
   for (const event of live?.recent(since) ?? []) send(event);
   replaying = false;
   const unsubscribe = live?.subscribe(send);

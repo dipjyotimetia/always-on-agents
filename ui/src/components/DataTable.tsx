@@ -18,8 +18,20 @@ export type Column<T> = {
  * columns, which need more room and so turn into cards sooner.
  */
 export function DataTable<T>({
-  columns, rows, rowKey, empty, caption, wide,
-}: { columns: readonly Column<T>[]; rows: readonly T[]; rowKey(row: T): string | number; empty: ReactNode; caption?: string; wide?: boolean }) {
+  columns,
+  rows,
+  rowKey,
+  empty,
+  caption,
+  wide,
+}: {
+  columns: readonly Column<T>[];
+  rows: readonly T[];
+  rowKey(row: T): string | number;
+  empty: ReactNode;
+  caption?: string;
+  wide?: boolean;
+}) {
   if (rows.length === 0) return <EmptyState>{empty}</EmptyState>;
   return (
     <div className={wide ? "table-wrap table-wide" : "table-wrap"}>
@@ -41,7 +53,11 @@ export function DataTable<T>({
                 <td
                   key={column.header}
                   data-label={column.bare ? undefined : column.header}
-                  className={[column.num ? "num" : "", column.bare ? "cell-actions" : "", column.className ?? ""].filter(Boolean).join(" ") || undefined}
+                  className={
+                    [column.num ? "num" : "", column.bare ? "cell-actions" : "", column.className ?? ""]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
                 >
                   {column.render(row)}
                 </td>

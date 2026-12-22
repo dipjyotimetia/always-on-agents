@@ -20,16 +20,21 @@ export function getDashboardSnapshot(db: Db, config: Config, plugins: PluginProb
     engine: config.engine,
     ...brainLabel(config),
     metrics: getBacklogMetrics(db, config),
-    runs: db.query<SnapshotRunRow, [number]>(
-      `SELECT id, session_key AS sessionKey, outcome, tokens_in AS tokensIn, tokens_out AS tokensOut, created_at AS createdAt
+    runs: db
+      .query<SnapshotRunRow, [number]>(
+        `SELECT id, session_key AS sessionKey, outcome, tokens_in AS tokensIn, tokens_out AS tokensOut, created_at AS createdAt
        FROM run_log ORDER BY id DESC LIMIT ?`,
-    ).all(RECENT_RUNS),
+      )
+      .all(RECENT_RUNS),
     approvals: listApprovals(db, config, SHOWN_APPROVALS, true),
     usage: { days: USAGE_DAYS, totals: getUsageTotals(db, USAGE_DAYS) },
     mcp: { servers: listMcpServers(db), elicitations: listPendingElicitations(db) },
     goals: goalCounts(config.memoryDir),
     offers: {
-      open: db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM offers WHERE inbox_id = 'default' AND status = 'sent'").get()?.c ?? 0,
+      open:
+        db
+          .query<{ c: number }, []>("SELECT COUNT(*) AS c FROM offers WHERE inbox_id = 'default' AND status = 'sent'")
+          .get()?.c ?? 0,
     },
     pendingSkills: pendingSkills(config.skillsPendingDir),
     plugins,

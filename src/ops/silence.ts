@@ -14,10 +14,7 @@ export type SilenceEvalRow = {
  */
 type OutcomeCountRow = { outcome: string; c: number };
 
-export function listSilences(
-  db: Db,
-  opts: { limit?: number; inboxId?: string } = {},
-): SilenceEvalRow[] {
+export function listSilences(db: Db, opts: { limit?: number; inboxId?: string } = {}): SilenceEvalRow[] {
   return db
     .prepare<SilenceEvalRow, [string | null, string | null, number]>(
       `SELECT id, session_key, silence_reason, created_at
@@ -30,7 +27,10 @@ export function listSilences(
     .all(opts.inboxId ?? null, opts.inboxId ?? null, opts.limit ?? 50);
 }
 
-export function silenceStats(db: Db, inboxId = "default"): {
+export function silenceStats(
+  db: Db,
+  inboxId = "default",
+): {
   totalRuns: number;
   silences: number;
   notifies: number;

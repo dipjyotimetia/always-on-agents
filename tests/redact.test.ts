@@ -25,7 +25,9 @@ describe("personal-data masker", () => {
       ["-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----", "[private_key]"],
     ];
     for (const [input, output] of cases) expect(mask.text(input)).toBe(output);
-    expect(mask.text("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")).toBe("[jwt]");
+    expect(
+      mask.text("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"),
+    ).toBe("[jwt]");
   });
 
   it("leaves ordinary numbers, ids, dates, times and versions alone", () => {
@@ -57,7 +59,13 @@ describe("personal-data masker", () => {
   });
 
   it("stays fast on long and adversarial text", () => {
-    const inputs = ["a".repeat(8_000), `${"a.".repeat(4_000)}@`, "1 ".repeat(4_000), "a:".repeat(4_000), "+1".repeat(4_000)];
+    const inputs = [
+      "a".repeat(8_000),
+      `${"a.".repeat(4_000)}@`,
+      "1 ".repeat(4_000),
+      "a:".repeat(4_000),
+      "+1".repeat(4_000),
+    ];
     for (const input of inputs) {
       const started = performance.now();
       mask.text(input);
@@ -68,16 +76,18 @@ describe("personal-data masker", () => {
 
 describe("operator patterns", () => {
   it("parses named and plain patterns and reports bad lines", () => {
-    const { rules, errors } = parseRedactPatterns([
-      "# comment",
-      "employee=EMP-\\d{6}",
-      "(?i)project falcon",
-      "token_assignment=token=\\w+",
-      "[unclosed",
-      "(a+)+",
-      ".*",
-      "",
-    ].join("\n"));
+    const { rules, errors } = parseRedactPatterns(
+      [
+        "# comment",
+        "employee=EMP-\\d{6}",
+        "(?i)project falcon",
+        "token_assignment=token=\\w+",
+        "[unclosed",
+        "(a+)+",
+        ".*",
+        "",
+      ].join("\n"),
+    );
     expect(rules.map((rule) => rule.name)).toEqual(["employee", "redacted", "token_assignment"]);
     expect(errors).toHaveLength(3);
     const custom = createMasker({ pii: false, extra: rules, hashKey: "k" });

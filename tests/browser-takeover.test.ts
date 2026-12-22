@@ -37,20 +37,32 @@ const brain: Brain & { results: string[]; prompt: string } = {
       { id: "1", name: "browser_navigate", arguments: { url: `${site}/` } },
       { id: "2", name: "browser_handover", arguments: { reason: "Type the code from your phone and press Continue." } },
     ];
-    return { type: "tool_calls", toolCalls: [steps[done.length] ?? { id: "3", name: "record_silence", arguments: { reason: "done" } }] };
+    return {
+      type: "tool_calls",
+      toolCalls: [steps[done.length] ?? { id: "3", name: "record_silence", arguments: { reason: "done" } }],
+    };
   },
   prompt: "",
 };
 
 beforeEach(async () => {
   root = mkdtempSync(path.join(tmpdir(), "aoa-takeover-"));
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }),
+  });
   site = `http://127.0.0.1:${server.port}`;
   runtime = createRuntime({
     brain,
     config: {
-      dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none",
-      compactWithModel: false, approvalSecret: SECRET, webFetchAllowPrivate: true,
+      dataDir: path.join(root, "data"),
+      workspaceDir: path.join(root, "workspace"),
+      brain: "mock",
+      sandbox: "none",
+      compactWithModel: false,
+      approvalSecret: SECRET,
+      webFetchAllowPrivate: true,
       ...(chromiumPath ? { browserExecutable: chromiumPath } : {}),
     },
   });
@@ -60,12 +72,19 @@ beforeEach(async () => {
   const port = typeof address === "object" ? address?.port : 0;
   api = async (method, route, body) => {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, {
-      method, headers: { "x-approval-secret": SECRET, "content-type": "application/json" },
+      method,
+      headers: { "x-approval-secret": SECRET, "content-type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, body: parseJsonObject(await response.text()) };
   };
-  cleanups.push(() => server.stop(true), () => { http.closeAllConnections(); http.close(); });
+  cleanups.push(
+    () => server.stop(true),
+    () => {
+      http.closeAllConnections();
+      http.close();
+    },
+  );
 });
 
 afterEach(async () => {
@@ -79,7 +98,9 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
     insertEvent(runtime.db, { source: "cli", sourceId: "1", sessionKey: "shop", payload: { text: "sign in" } });
     await runtime.runOnce();
     const { body: list } = await api("GET", "/api/browser");
-    expect(list["tabs"]).toMatchObject([{ key: "shop", held: false, handover: { reason: "Type the code from your phone and press Continue." } }]);
+    expect(list["tabs"]).toMatchObject([
+      { key: "shop", held: false, handover: { reason: "Type the code from your phone and press Continue." } },
+    ]);
     const [request] = pendingHandovers(runtime.db);
     const input = (action: unknown) => api("POST", "/api/browser/input", { key: "shop", action });
     expect((await input({ type: "click", x: 60, y: 40 })).status).toBe(409);
@@ -103,15 +124,26 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
   }, 60_000);
 
   it("gets past a slider, a press and hold, an embedded check and a sign-in window", async () => {
-    const html = (body: string) => new Response(`<!doctype html><style>*{margin:0}</style>${body}`, { headers: { "content-type": "text/html" } });
-    const box = (id: string, top: number) => `<div id="${id}" style="position:absolute;left:0;top:${top}px;width:60px;height:40px"></div>`;
+    const html = (body: string) =>
+      new Response(`<!doctype html><style>*{margin:0}</style>${body}`, { headers: { "content-type": "text/html" } });
+    const box = (id: string, top: number) =>
+      `<div id="${id}" style="position:absolute;left:0;top:${top}px;width:60px;height:40px"></div>`;
     // The embedded check is on another site, as real ones are.
-    const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => html(`<button style="width:100px;height:50px" onclick="parent.postMessage('check','*')">I am human</button>`) });
+    const other = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () =>
+        html(`<button style="width:100px;height:50px" onclick="parent.postMessage('check','*')">I am human</button>`),
+    });
     const challenge = Bun.serve({
-      port: 0, hostname: "127.0.0.1",
-      fetch: (request) => (new URL(request.url).pathname === "/login"
-        ? html(`<title>Login window</title><button style="width:100px;height:50px" onmousedown="opener.postMessage('window','*');window.close()">Allow</button>`)
-        : html(`${box("slider", 0)}${box("hold", 60)}
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (request) =>
+        new URL(request.url).pathname === "/login"
+          ? html(
+              `<title>Login window</title><button style="width:100px;height:50px" onmousedown="opener.postMessage('window','*');window.close()">Allow</button>`,
+            )
+          : html(`${box("slider", 0)}${box("hold", 60)}
           <iframe src="http://127.0.0.1:${other.port}" style="position:absolute;top:120px;left:0;width:200px;height:60px;border:0"></iframe>
           <button style="position:absolute;top:200px;left:0;width:100px;height:50px" onclick="window.open('/login')">Sign in</button>
           <script>
@@ -124,19 +156,48 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
             hold.onmousedown = () => { since = Date.now(); };
             hold.onmouseup = () => { if (Date.now() - since >= 700) passed('hold'); };
             onmessage = (e) => passed(e.data);
-          </script>`)),
+          </script>`),
     });
-    cleanups.push(() => other.stop(true), () => challenge.stop(true));
+    cleanups.push(
+      () => other.stop(true),
+      () => challenge.stop(true),
+    );
     await api("POST", "/api/browser/open", { url: `http://127.0.0.1:${challenge.port}/`, width: 400, height: 600 });
-    const input = async (action: unknown) => (await api("POST", "/api/browser/input", { key: "ui:browser", action })).body;
+    const input = async (action: unknown) =>
+      (await api("POST", "/api/browser/input", { key: "ui:browser", action })).body;
     const slide = Array.from({ length: 12 }, (_, at) => ({ x: 20 + at * 20, y: 20, at: at * 25 }));
     expect((await input({ type: "drag", points: slide }))["title"]).toBe("slider");
-    expect((await input({ type: "drag", points: [{ x: 20, y: 80, at: 0 }, { x: 20, y: 80, at: 800 }] }))["title"]).toBe("slider hold");
+    expect(
+      (
+        await input({
+          type: "drag",
+          points: [
+            { x: 20, y: 80, at: 0 },
+            { x: 20, y: 80, at: 800 },
+          ],
+        })
+      )["title"],
+    ).toBe("slider hold");
     expect((await input({ type: "click", x: 30, y: 140 }))["title"]).toBe("slider hold check");
-    expect(await input({ type: "click", x: 30, y: 220 })).toMatchObject({ title: "Login window", width: 400, pages: [{}, { active: true }] });
+    expect(await input({ type: "click", x: 30, y: 220 })).toMatchObject({
+      title: "Login window",
+      width: 400,
+      pages: [{}, { active: true }],
+    });
     // The window closes itself, and the operator is back on the page that opened it.
-    expect(await input({ type: "click", x: 30, y: 20 })).toMatchObject({ title: "slider hold check window", held: true, pages: [{}] });
-    expect((await api("POST", "/api/browser/input", { key: "ui:browser", action: { type: "drag", points: [{ x: 1, y: 1, at: 999_999 }] } })).status).toBe(400);
+    expect(await input({ type: "click", x: 30, y: 20 })).toMatchObject({
+      title: "slider hold check window",
+      held: true,
+      pages: [{}],
+    });
+    expect(
+      (
+        await api("POST", "/api/browser/input", {
+          key: "ui:browser",
+          action: { type: "drag", points: [{ x: 1, y: 1, at: 999_999 }] },
+        })
+      ).status,
+    ).toBe(400);
   }, 60_000);
 
   it("keeps the agent out while the operator has the tab, and refuses unsafe addresses", async () => {
@@ -145,7 +206,8 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
     // The same browser the runtime's agent uses, reached through its services.
     const { browser } = runtime.services();
     if (!browser) throw new Error("no browser");
-    const agent = (name: string, args: Record<string, unknown> = {}) => runBrowserTool(runtime.config, browser, "ui:browser", name, args);
+    const agent = (name: string, args: Record<string, unknown> = {}) =>
+      runBrowserTool(runtime.config, browser, "ui:browser", name, args);
     await expect(agent("browser_snapshot")).rejects.toThrow("operator is using this tab");
     await expect(agent("browser_navigate", { url: site })).rejects.toThrow("operator is using this tab");
     await api("POST", "/api/browser/control", { key: "ui:browser", take: false });
@@ -158,7 +220,10 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
     for (const url of ["file:///etc/passwd", "http://169.254.169.254/latest", "not a url"]) {
       expect((await api("POST", "/api/browser/open", { url })).status).toBe(400);
     }
-    expect((await api("POST", "/api/browser/input", { key: "ui:browser", action: { type: "key", key: "Control+L" } })).status).toBe(400);
+    expect(
+      (await api("POST", "/api/browser/input", { key: "ui:browser", action: { type: "key", key: "Control+L" } }))
+        .status,
+    ).toBe(400);
   }, 60_000);
 
   it("keeps the page open for as long as the agent waits for the operator", async () => {
@@ -176,12 +241,27 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
     if (!browser) throw new Error("no browser");
     await runBrowserTool(runtime.config, browser, "s", "browser_navigate", { url: site });
     const gate = createPermissionGate({
-      db: runtime.db, config: runtime.config, policy: DEFAULT_POLICY, inboxId: "default", sessionKey: "s", taint: { value: false },
-      browser, guard: (work) => work(), grants: new Map(), onDeferred: () => undefined,
+      db: runtime.db,
+      config: runtime.config,
+      policy: DEFAULT_POLICY,
+      inboxId: "default",
+      sessionKey: "s",
+      taint: { value: false },
+      browser,
+      guard: (work) => work(),
+      grants: new Map(),
+      onDeferred: () => undefined,
     });
-    const answer = await gate("mcp__runtime__browser_handover", { reason: "Tick the box" }, {
-      signal: new AbortController().signal, toolUseID: "1", requestId: "r", mcpServer: { name: "runtime", source: "sdk" },
-    });
+    const answer = await gate(
+      "mcp__runtime__browser_handover",
+      { reason: "Tick the box" },
+      {
+        signal: new AbortController().signal,
+        toolUseID: "1",
+        requestId: "r",
+        mcpServer: { name: "runtime", source: "sdk" },
+      },
+    );
     expect(answer?.behavior).toBe("deny");
     const { body } = await api("GET", "/api/browser");
     expect(body["tabs"]).toMatchObject([{ key: "s", handover: { reason: "Tick the box" } }]);
@@ -193,15 +273,23 @@ describe("handover rules", () => {
     const open = { ...DEFAULT_POLICY, defaults: { ...DEFAULT_POLICY.defaults, browser_handover: "allow" as const } };
     expect(evaluatePolicy(open, { tool: "browser_handover", args: {} }).decision).toBe("ask");
     const { browser } = runtime.services();
-    const names = subagentToolDefs({ config: runtime.config, depth: 0, browser, readAttachment: undefined }, { ...GENERAL_AGENT, tools: ["*"] }, []).map((tool) => tool.name);
+    const names = subagentToolDefs(
+      { config: runtime.config, depth: 0, browser, readAttachment: undefined },
+      { ...GENERAL_AGENT, tools: ["*"] },
+      [],
+    ).map((tool) => tool.name);
     expect(names).toContain("browser_click");
     expect(names).not.toContain("browser_handover");
   });
 });
 
 it("maps a tap on a scaled picture to the page", () => {
-  expect(pagePoint({ x: 110, y: 220 }, { left: 10, top: 20, width: 200, height: 400 }, { width: 400, height: 800 })).toEqual({ x: 200, y: 400 });
-  expect(pagePoint({ x: 999, y: 0 }, { left: 10, top: 20, width: 200, height: 400 }, { width: 400, height: 800 })).toEqual({ x: 399, y: 0 });
+  expect(
+    pagePoint({ x: 110, y: 220 }, { left: 10, top: 20, width: 200, height: 400 }, { width: 400, height: 800 }),
+  ).toEqual({ x: 200, y: 400 });
+  expect(
+    pagePoint({ x: 999, y: 0 }, { left: 10, top: 20, width: 200, height: 400 }, { width: 400, height: 800 }),
+  ).toEqual({ x: 399, y: 0 });
   expect(pageSize({ width: 343, height: 200 })).toEqual({ width: 343, height: 400 });
 });
 

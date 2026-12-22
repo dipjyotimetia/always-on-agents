@@ -29,8 +29,9 @@ export async function runScheduler(opts: {
 
   while (!opts.signal?.aborted) {
     total += tick();
-    await delay(opts.config.schedulerIntervalMs, undefined, { signal: opts.signal })
-      .catch((error: unknown) => { if (!opts.signal?.aborted) throw error; });
+    await delay(opts.config.schedulerIntervalMs, undefined, { signal: opts.signal }).catch((error: unknown) => {
+      if (!opts.signal?.aborted) throw error;
+    });
   }
   return total;
 }

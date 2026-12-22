@@ -15,13 +15,19 @@ import { loadSecretCatalog } from "../src/secrets/catalog.js";
 const REPO = path.resolve(import.meta.dir, "..");
 let root: string;
 
-beforeEach(() => { root = mkdtempSync(path.join(tmpdir(), "aoa-cli-")); });
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), "aoa-cli-"));
+});
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 async function cli(args: string[], env: Record<string, string> = {}, stdin = "") {
   const { PATH = "" } = process.env;
   const proc = Bun.spawn([process.execPath, path.join(REPO, "src/cli.ts"), ...args], {
-    cwd: root, env: { PATH, HOME: root, BRAIN: "mock", ...env }, stdin: new Blob([stdin]), stdout: "pipe", stderr: "pipe",
+    cwd: root,
+    env: { PATH, HOME: root, BRAIN: "mock", ...env },
+    stdin: new Blob([stdin]),
+    stdout: "pipe",
+    stderr: "pipe",
   });
   const [code, stdout, stderr] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
   return { code, stdout, stderr };
@@ -30,7 +36,14 @@ async function cli(args: string[], env: Record<string, string> = {}, stdin = "")
 describe("settings file", () => {
   it("reads back what was saved, quotes and spaces included", () => {
     const file = path.join(root, "agent.env");
-    const values = new Map([["A", '"Bob" and "Al"'], ["B", "'x'"], ["C", " led by a space"], ["D", 'a"b'], ["E", "plain"], ["F", ""]]);
+    const values = new Map([
+      ["A", '"Bob" and "Al"'],
+      ["B", "'x'"],
+      ["C", " led by a space"],
+      ["D", 'a"b'],
+      ["E", "plain"],
+      ["F", ""],
+    ]);
     updateEnvFile(file, values);
     expect(readEnvFile(file)).toEqual(values);
     expect(readFileSync(file, "utf8")).toContain("E=plain\n");
@@ -39,7 +52,9 @@ describe("settings file", () => {
   it("gives the service the whole path of a settings file named relative to this folder", () => {
     const text = renderUnits(["/x/always-on"], { AOA_ENV_FILE: "./agent.env" })["always-on.service"];
     expect(text).toContain(`Environment="AOA_ENV_FILE=${path.resolve("agent.env")}"`);
-    expect(renderUnits(["/x/always-on"], { AOA_ENV_FILE: "none" })["always-on.service"]).toContain('"AOA_ENV_FILE=none"');
+    expect(renderUnits(["/x/always-on"], { AOA_ENV_FILE: "none" })["always-on.service"]).toContain(
+      '"AOA_ENV_FILE=none"',
+    );
   });
 });
 
@@ -52,7 +67,9 @@ describe("deploy/", () => {
   it("has an env file that a shell reads as systemd does", () => {
     const file = path.join(root, "env");
     writeFileSync(file, readFileSync(path.join(REPO, "deploy/env.example"), "utf8").replace(/^# (\w+_CRON=)/gm, "$1"));
-    const run = Bun.spawnSync(["sh", "-c", `set -a; . "${file}"; printf '%s|%s' "$AGENT_NAME" "$HEARTBEAT_CRON"`], { cwd: root });
+    const run = Bun.spawnSync(["sh", "-c", `set -a; . "${file}"; printf '%s|%s' "$AGENT_NAME" "$HEARTBEAT_CRON"`], {
+      cwd: root,
+    });
     expect(run.stderr.toString()).toBe("");
     expect(run.stdout.toString()).toBe("Home agent|0 * * * *");
   });
@@ -73,7 +90,11 @@ describe("commands", () => {
   }, 30_000);
 
   it("asks for a vault label before it reads the secret", async () => {
-    const result = await cli(["vault", "put", "token", "secret"], { DATA_DIR: path.join(root, "data") }, "hidden-value");
+    const result = await cli(
+      ["vault", "put", "token", "secret"],
+      { DATA_DIR: path.join(root, "data") },
+      "hidden-value",
+    );
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("missing required argument 'label'");
   });
@@ -97,11 +118,22 @@ describe("update", () => {
   it("removes the download of an interrupted update", async () => {
     writeFileSync(executable, "old", { mode: 0o755 });
     writeFileSync(`${executable}.new-0badcafe`, "half a download");
-    await updateCommand({}, {
-      ...common(), latest: () => Promise.resolve("99.0.0"),
-      download: (_version, target) => { writeFileSync(target, "new"); return Promise.resolve(); },
-    });
-    expect(readdirSync(root).filter((name) => name.startsWith("always-on")).sort()).toEqual(["always-on", "always-on.previous"]);
+    await updateCommand(
+      {},
+      {
+        ...common(),
+        latest: () => Promise.resolve("99.0.0"),
+        download: (_version, target) => {
+          writeFileSync(target, "new");
+          return Promise.resolve();
+        },
+      },
+    );
+    expect(
+      readdirSync(root)
+        .filter((name) => name.startsWith("always-on"))
+        .sort(),
+    ).toEqual(["always-on", "always-on.previous"]);
   });
 
   it("holds back the version that was left, also when the previous program runs the rollback", async () => {
@@ -122,10 +154,15 @@ describe("update", () => {
 describe("secrets", () => {
   it("matches a command pattern against the whole command, whatever its anchors cover", () => {
     const file = path.join(root, "secrets.json");
-    writeFileSync(file, JSON.stringify({ secrets: {
-      gh: { ref: "env:GH", command: { env: "GH_TOKEN", pattern: "^gh pr list|gh issue list$" } },
-      end: { ref: "env:GH", command: { env: "GH_TOKEN", pattern: "^echo \\$" } },
-    } }));
+    writeFileSync(
+      file,
+      JSON.stringify({
+        secrets: {
+          gh: { ref: "env:GH", command: { env: "GH_TOKEN", pattern: "^gh pr list|gh issue list$" } },
+          end: { ref: "env:GH", command: { env: "GH_TOKEN", pattern: "^echo \\$" } },
+        },
+      }),
+    );
     const { catalog, problems } = loadSecretCatalog(file);
     expect(problems).toEqual([]);
     const broker = new SecretBroker();
@@ -143,8 +180,12 @@ describe("secrets", () => {
     broker.remember("pin", "482913");
     broker.remember("word", "nights1");
     broker.remember("quoted", 'a"b\\cdef');
-    expect(broker.redactValue({ id: 482913, near: 14829130, ok: 7, text: ["pin 482913", null, true] }))
-      .toEqual({ id: "[secret:pin]", near: "1[secret:pin]0", ok: 7, text: ["pin [secret:pin]", null, true] });
+    expect(broker.redactValue({ id: 482913, near: 14829130, ok: 7, text: ["pin 482913", null, true] })).toEqual({
+      id: "[secret:pin]",
+      near: "1[secret:pin]0",
+      ok: 7,
+      text: ["pin [secret:pin]", null, true],
+    });
     expect(broker.redactValue({ text: "line\nights1" })).toEqual({ text: "line\nights1" });
     expect(broker.redactValue({ 'a"b\\cdef': 'x a"b\\cdef' })).toEqual({ "[secret:quoted]": "x [secret:quoted]" });
   });

@@ -60,29 +60,32 @@ export function maskFields(snapshot: string, refs: ReadonlySet<string>): string 
 /** Write link addresses in full, so browser_navigate and web_fetch can open them as they stand. */
 export function absoluteLinks(snapshot: string, pageBase: string): string {
   const bases: { depth: number; url: string }[] = [{ depth: -1, url: pageBase }];
-  return snapshot.split("\n").map((line) => {
-    const entry = /^(\s*)- \/(url|baseURI): (.*)$/.exec(line);
-    const depth = indentOf(line);
-    while (bases.length > 1 && depth < (bases.at(-1)?.depth ?? 0)) bases.pop();
-    if (!entry) return line;
-    const [, space = "", kind = "", raw = ""] = entry;
-    let value = raw;
-    if (raw.startsWith('"')) {
+  return snapshot
+    .split("\n")
+    .map((line) => {
+      const entry = /^(\s*)- \/(url|baseURI): (.*)$/.exec(line);
+      const depth = indentOf(line);
+      while (bases.length > 1 && depth < (bases.at(-1)?.depth ?? 0)) bases.pop();
+      if (!entry) return line;
+      const [, space = "", kind = "", raw = ""] = entry;
+      let value = raw;
+      if (raw.startsWith('"')) {
+        try {
+          value = String(JSON.parse(raw));
+        } catch {
+          return line;
+        }
+      }
+      let url: string;
       try {
-        value = String(JSON.parse(raw));
+        url = new URL(value, bases.at(-1)?.url).href;
       } catch {
         return line;
       }
-    }
-    let url: string;
-    try {
-      url = new URL(value, bases.at(-1)?.url).href;
-    } catch {
-      return line;
-    }
-    if (kind === "baseURI") bases.push({ depth, url });
-    return `${space}- /${kind}: ${url}`;
-  }).join("\n");
+      if (kind === "baseURI") bases.push({ depth, url });
+      return `${space}- /${kind}: ${url}`;
+    })
+    .join("\n");
 }
 
 const MAX_LABEL = 120;
@@ -119,7 +122,8 @@ export async function readSnapshot(page: Page): Promise<string> {
   const raw = await page.ariaSnapshot({ mode: "ai" });
   const secret = new Set<string>();
   for (const ref of filledFields(raw)) {
-    const isPassword = await page.getByRef(ref)
+    const isPassword = await page
+      .getByRef(ref)
       .evaluate((field) => "type" in field && field.type === "password", undefined, { timeout: 2_000 })
       // A field that went away meanwhile cannot be checked, so its value stays hidden.
       .catch(() => true);

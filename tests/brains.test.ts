@@ -52,7 +52,13 @@ describe("official SDK brains", () => {
               container: null,
               diagnostics: null,
               content: [
-                { type: "tool_use", id: "toolu_1", caller: { type: "direct" }, name: "notify_user", input: { text: "hi" } },
+                {
+                  type: "tool_use",
+                  id: "toolu_1",
+                  caller: { type: "direct" },
+                  name: "notify_user",
+                  input: { text: "hi" },
+                },
               ],
               usage: {
                 input_tokens: 3,
@@ -202,7 +208,7 @@ describe("official SDK brains", () => {
     expect(String(body?.config?.systemInstruction)).toContain("already told the user");
     expect(body?.config?.automaticFunctionCalling).toEqual({ disable: true });
     const tool = body?.config?.tools?.[0];
-    const declarations = tool && "functionDeclarations" in tool ? tool.functionDeclarations ?? [] : [];
+    const declarations = tool && "functionDeclarations" in tool ? (tool.functionDeclarations ?? []) : [];
     const readMemory = declarations.find((decl) => decl.name === "read_memory");
     expect(readMemory?.parametersJsonSchema).toMatchObject({
       properties: { path: { type: "string" } },
@@ -215,9 +221,7 @@ describe("official SDK brains", () => {
     const results = contents[2];
     expect(results && typeof results === "object" && "role" in results ? results.role : "").toBe("user");
     const parts =
-      results && typeof results === "object" && "parts" in results && Array.isArray(results.parts)
-        ? results.parts
-        : [];
+      results && typeof results === "object" && "parts" in results && Array.isArray(results.parts) ? results.parts : [];
     expect(parts).toHaveLength(2);
     expect(parts[0]).toMatchObject({
       functionResponse: { id: "c1", name: "read_memory" },
@@ -243,9 +247,7 @@ describe("official SDK brains", () => {
         geminiApiKey: "",
       };
       expect(resolveBrainKind(loadConfig({ ...blank, brain: "auto" }))).toBe("mock");
-      expect(
-        resolveBrainKind(loadConfig({ ...blank, brain: "auto", openaiApiKey: "sk-openai" })),
-      ).toBe("openai");
+      expect(resolveBrainKind(loadConfig({ ...blank, brain: "auto", openaiApiKey: "sk-openai" }))).toBe("openai");
       expect(
         resolveBrainKind(
           loadConfig({
@@ -257,9 +259,7 @@ describe("official SDK brains", () => {
           }),
         ),
       ).toBe("anthropic");
-      expect(() => resolveBrainKind(loadConfig({ ...blank, brain: "gemini" }))).toThrow(
-        /GEMINI_API_KEY/,
-      );
+      expect(() => resolveBrainKind(loadConfig({ ...blank, brain: "gemini" }))).toThrow(/GEMINI_API_KEY/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -304,7 +304,9 @@ describe("provider usage", () => {
       });
       await runtime.runOnce();
       const run = runtime.db
-        .prepare<{ tokens_in: number; tokens_out: number }, []>(`SELECT tokens_in, tokens_out FROM run_log ORDER BY id DESC LIMIT 1`)
+        .prepare<{ tokens_in: number; tokens_out: number }, []>(
+          `SELECT tokens_in, tokens_out FROM run_log ORDER BY id DESC LIMIT 1`,
+        )
         .get();
       expect(run).toEqual({ tokens_in: 11, tokens_out: 7 });
       expect(getTokensToday(runtime.db, "default")).toBe(18);

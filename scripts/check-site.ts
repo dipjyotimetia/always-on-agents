@@ -21,7 +21,8 @@ for (const page of pages) {
     const attr = match[1] ?? "";
     const value = match[2] ?? "";
     if (value === "" || value.startsWith("#")) {
-      if (value.length > 1 && !html.includes(`id="${value.slice(1)}"`)) problems.push(`${page}: ${attr}="${value}" has no matching id`);
+      if (value.length > 1 && !html.includes(`id="${value.slice(1)}"`))
+        problems.push(`${page}: ${attr}="${value}" has no matching id`);
       continue;
     }
     if (/^(https?:|mailto:|data:)/.test(value)) {

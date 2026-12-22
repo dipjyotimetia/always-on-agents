@@ -113,7 +113,10 @@ export function loadUi(config: Pick<Config, "uiDir">): { kind: UiSourceKind; bun
  * the embedded bundle), never by joining a request path, so nothing outside
  * the UI assets can be served. Both sources use the same names, types and headers.
  */
-export function createUiHandler(config: Pick<Config, "uiDir">, source: UiBundle | undefined = loadUi(config).bundle): UiHandler {
+export function createUiHandler(
+  config: Pick<Config, "uiDir">,
+  source: UiBundle | undefined = loadUi(config).bundle,
+): UiHandler {
   const index = source?.index;
   const assets = new Map<string, Asset>();
   for (const [name, body] of source?.assets ?? []) {
@@ -134,7 +137,9 @@ export function createUiHandler(config: Pick<Config, "uiDir">, source: UiBundle 
     if (!pathname.startsWith("/ui/assets/")) return false;
     const asset = assets.get(pathname.slice("/ui/assets/".length));
     if (!asset) {
-      send(res, 404, Buffer.from(JSON.stringify({ error: "not found" })), "application/json", { "cache-control": "no-store" });
+      send(res, 404, Buffer.from(JSON.stringify({ error: "not found" })), "application/json", {
+        "cache-control": "no-store",
+      });
       return true;
     }
     sendAsset(req, res, asset);
@@ -157,12 +162,20 @@ function sendAsset(req: IncomingMessage, res: ServerResponse, asset: Asset): voi
     asset.packed.set(encoding, packed);
   }
   packed.then(
-    (body) => { if (!res.destroyed) send(res, 200, body, asset.type, { ...headers, "content-encoding": encoding }); },
+    (body) => {
+      if (!res.destroyed) send(res, 200, body, asset.type, { ...headers, "content-encoding": encoding });
+    },
     () => send(res, 200, asset.body, asset.type, headers),
   );
 }
 
-function send(res: ServerResponse, status: number, body: Uint8Array, type: string, extra: Record<string, string>): void {
+function send(
+  res: ServerResponse,
+  status: number,
+  body: Uint8Array,
+  type: string,
+  extra: Record<string, string>,
+): void {
   res.writeHead(status, {
     ...BASE_HEADERS,
     ...extra,

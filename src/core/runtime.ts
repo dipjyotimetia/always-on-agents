@@ -18,7 +18,13 @@ import type { RunServices } from "../agent/loop.js";
 import { runSdkAgent, sdkSandboxProblem } from "../agent/sdk-engine.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { pruneHistory } from "../ops/retention.js";
-import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, type Connector } from "../gateway/index.js";
+import {
+  createChatAdapters,
+  createConnectors,
+  routeDelivery,
+  type ChatAdapter,
+  type Connector,
+} from "../gateway/index.js";
 import { loadMcpConfig, McpManager } from "../tools/mcp.js";
 import { BrowserManager } from "../tools/browser.js";
 import { PluginHost } from "../plugins/host.js";
@@ -80,18 +86,20 @@ export interface Runtime {
   close(): Promise<void>;
 }
 
-export function createRuntime(opts: {
-  config?: Partial<Config>;
-  brain?: Brain;
-  deliver?: DeliverFn;
-  adapters?: ChatAdapter[];
-  connectors?: Connector[];
-  /** Used in place of a built-in or file plugin of the same name. */
-  plugins?: readonly Plugin[];
-  tailscale?: TailscaleClient;
-  /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
-  resolveSecret?: SecretResolver;
-} = {}): Runtime {
+export function createRuntime(
+  opts: {
+    config?: Partial<Config>;
+    brain?: Brain;
+    deliver?: DeliverFn;
+    adapters?: ChatAdapter[];
+    connectors?: Connector[];
+    /** Used in place of a built-in or file plugin of the same name. */
+    plugins?: readonly Plugin[];
+    tailscale?: TailscaleClient;
+    /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
+    resolveSecret?: SecretResolver;
+  } = {},
+): Runtime {
   const config = loadConfig(opts.config ?? {});
   ensureMemoryLayout(config.memoryDir);
   const brain = opts.brain ?? createBrain(config);
@@ -116,36 +124,47 @@ export function createRuntime(opts: {
   const health = new Health();
   const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
   const plugins = new PluginHost({
-    db, config, secrets, onEvent: () => wake.signal(), ...(opts.plugins ? { plugins: opts.plugins } : {}),
+    db,
+    config,
+    secrets,
+    onEvent: () => wake.signal(),
+    ...(opts.plugins ? { plugins: opts.plugins } : {}),
   });
   const connectors = opts.connectors ?? createConnectors({ db, config, onEvent: () => wake.signal() });
   const email = connectors.find((connector) => connector.readAttachment !== undefined);
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
-  const deliver = opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
+  const deliver =
+    opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
   const brainFor = createBrainResolver(config, opts.brain);
   const mcpConfig = loadMcpConfig(config.mcpConfigPath);
   const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
-  const browser = config.browser ? new BrowserManager(config, { keepOpen: (key) => hasPendingHandover(db, key) }) : undefined;
+  const browser = config.browser
+    ? new BrowserManager(config, { keepOpen: (key) => hasPendingHandover(db, key) })
+    : undefined;
   const live = new LiveBus();
   const changes = new ChangeWatcher(db, config);
-  const usesTailscale = config.tailscaleUsers.length > 0 || Boolean(config.tailscaleHostname) ||
-    Boolean(config.tailscaleServeSocket) || config.host === "tailscale";
+  const usesTailscale =
+    config.tailscaleUsers.length > 0 ||
+    Boolean(config.tailscaleHostname) ||
+    Boolean(config.tailscaleServeSocket) ||
+    config.host === "tailscale";
   const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
   const system = new SystemMonitor();
-  const ingress = (serveListener = false) => createIngressServer({
-    db,
-    config,
-    onEvent: () => wake.signal(),
-    live,
-    changes,
-    serveListener,
-    secrets,
-    health,
-    system,
-    plugins,
-    ...(browser ? { browser } : {}),
-    ...(tailscale ? { tailscale } : {}),
-  });
+  const ingress = (serveListener = false) =>
+    createIngressServer({
+      db,
+      config,
+      onEvent: () => wake.signal(),
+      live,
+      changes,
+      serveListener,
+      secrets,
+      health,
+      system,
+      plugins,
+      ...(browser ? { browser } : {}),
+      ...(tailscale ? { tailscale } : {}),
+    });
   // Policy and agent files are re-read per batch, so edits apply without a restart. A broken
   // policy.json keeps the last good copy; a broken agent file leaves out that agent alone.
   let lastPolicy = DEFAULT_POLICY;
@@ -165,7 +184,11 @@ export function createRuntime(opts: {
     }
     // Read before every batch, so say it once per change rather than each time.
     if (problems.length > 0 && problems.join() !== secrets.problems.join()) {
-      log.error("runtime.reload_failed", { file: "secrets.json", message: "some of secrets.json is not in use", error: problems.join("; ") });
+      log.error("runtime.reload_failed", {
+        file: "secrets.json",
+        message: "some of secrets.json is not in use",
+        error: problems.join("; "),
+      });
     }
     secrets.problems = problems;
     secrets.setCatalog(lastSecrets);
@@ -187,9 +210,15 @@ export function createRuntime(opts: {
   const services = (): RunServices => {
     lastPolicy = reload("policy.json", () => loadPolicy(config.policyPath), lastPolicy);
     const problems: string[] = [];
-    const agents = loadAgents(config.agentsDir, (file, error) => { problems.push(`${file}: ${errorMessage(error)}`); });
+    const agents = loadAgents(config.agentsDir, (file, error) => {
+      problems.push(`${file}: ${errorMessage(error)}`);
+    });
     if (problems.length > 0 && problems.join("; ") !== agentProblems) {
-      log.error("runtime.reload_failed", { file: "agents", message: "some agent files are not in use", error: problems.join("; ") });
+      log.error("runtime.reload_failed", {
+        file: "agents",
+        message: "some agent files are not in use",
+        error: problems.join("; "),
+      });
     }
     agentProblems = problems.join("; ");
     loadSecrets();
@@ -210,7 +239,9 @@ export function createRuntime(opts: {
     try {
       lastPolicy = loadPolicy(config.policyPath);
     } catch (error) {
-      throw new Error(`${config.policyPath} could not be loaded, so the agent does not start without your rules: ${errorMessage(error)}`);
+      throw new Error(
+        `${config.policyPath} could not be loaded, so the agent does not start without your rules: ${errorMessage(error)}`,
+      );
     }
   };
   const runner = config.engine === "claude-agent-sdk" ? runSdkAgent : undefined;
@@ -253,7 +284,7 @@ export function createRuntime(opts: {
         if (item.change !== "unchanged") log.info("routine.provisioned", { ...item });
       }
       if (tailscale) await resolveTailnet(config, tailscale);
-      if (config.socketPath && await socketAnswers(config.socketPath)) {
+      if (config.socketPath && (await socketAnswers(config.socketPath))) {
         throw new Error(`another process is already listening on ${config.socketPath}`);
       }
       const server = ingress();
@@ -291,30 +322,42 @@ export function createRuntime(opts: {
       }
       log.info("runtime.listening", {
         ...(config.socketPath ? { socket: config.socketPath } : { host: config.host, port: config.port }),
-        engine: config.engine, brain: label.brain, model: label.model, sandbox,
-        workspace: config.workspaceDir, chat: adapters.map((adapter) => adapter.name),
+        engine: config.engine,
+        brain: label.brain,
+        model: label.model,
+        sandbox,
+        workspace: config.workspaceDir,
+        chat: adapters.map((adapter) => adapter.name),
         connectors: connectors.map((connector) => connector.name),
         mcp: mcp?.serverNames ?? [],
         plugins: plugins.names,
-        ...(tailscale ? {
-          tailscale: {
-            hostname: config.tailscaleHostname ?? null,
-            users: config.tailscaleUsers,
-            url: config.tailscaleHostname ? `https://${config.tailscaleHostname}/ui` : null,
-            serveSocket: config.tailscaleServeSocket ?? null,
-          },
-        } : {}),
+        ...(tailscale
+          ? {
+              tailscale: {
+                hostname: config.tailscaleHostname ?? null,
+                users: config.tailscaleUsers,
+                url: config.tailscaleHostname ? `https://${config.tailscaleHostname}/ui` : null,
+                serveSocket: config.tailscaleServeSocket ?? null,
+              },
+            }
+          : {}),
         telemetry: telemetry.enabled,
       });
       logContentRules(config);
       void gatherExposure(config, tailscale).then((report) => {
         for (const finding of report.findings.filter((item) => item.severity !== "info")) {
-          log.warn("exposure.finding", { id: finding.id, severity: finding.severity, message: finding.message, ...(finding.fix ? { fix: finding.fix } : {}) });
+          log.warn("exposure.finding", {
+            id: finding.id,
+            severity: finding.severity,
+            message: finding.message,
+            ...(finding.fix ? { fix: finding.fix } : {}),
+          });
         }
       });
       if (sandbox === "none") {
         log.warn("runtime.warning", {
-          message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
+          message:
+            `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
             "Install bubblewrap to sandbox commands; inside a container or sandbox see docs/setup/sandboxes.md.",
         });
       }
@@ -325,7 +368,8 @@ export function createRuntime(opts: {
       if (catalog.size > 0) {
         void secrets.warm().then((errors) => {
           log.info("secrets.ready", {
-            count: secrets.size, onePassword: secrets.onePassword,
+            count: secrets.size,
+            onePassword: secrets.onePassword,
             ...(errors.length ? { unavailable: errors.map((error) => error.slice(0, 200)) } : {}),
           });
         });
@@ -347,7 +391,8 @@ export function createRuntime(opts: {
         await Promise.all(jobs);
       } finally {
         shutdown.abort();
-        const closed = [server, serveServer].filter((item): item is Server => Boolean(item))
+        const closed = [server, serveServer]
+          .filter((item): item is Server => Boolean(item))
           .map((item) => {
             const done = new Promise<void>((resolve) => item.close(() => resolve()));
             item.closeAllConnections();
@@ -406,7 +451,8 @@ function reportAbandonedJobs(db: Db, config: Config): void {
     for (const dir of sweepAbandonedJobs(config)) {
       enqueueOutbox(db, {
         channel: "notification",
-        body: "I was cut off while putting a background job's files into the workspace, so it may hold only some of them. " +
+        body:
+          "I was cut off while putting a background job's files into the workspace, so it may hold only some of them. " +
           `The files it replaced or removed are in ${path.join(dir, "old")}. Delete ${dir} once you have checked.`,
         idempotencyKey: `promote-cut-off:${dir}`,
       });
@@ -433,8 +479,9 @@ async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Prom
       }
       reportAbandonedJobs(db, config);
     }
-    await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal })
-      .catch((error: unknown) => { if (!signal.aborted) throw error; });
+    await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal }).catch((error: unknown) => {
+      if (!signal.aborted) throw error;
+    });
   }
 }
 
@@ -456,7 +503,8 @@ export async function resolveTailnet(config: Config, tailscale: TailscaleClient)
     config.allowedHosts.push(ipv4, `${ipv4}:${config.port}`);
   }
   if (config.tailscaleHostname === "auto") {
-    if (!self.dnsName) throw new Error("tailscaled reported no MagicDNS name; enable MagicDNS or set TAILSCALE_HOSTNAME");
+    if (!self.dnsName)
+      throw new Error("tailscaled reported no MagicDNS name; enable MagicDNS or set TAILSCALE_HOSTNAME");
     config.tailscaleHostname = self.dnsName;
   }
 }

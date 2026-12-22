@@ -20,7 +20,9 @@ function Signed() {
   const View = VIEW_COMPONENTS[shown.view];
   useEffect(() => preloadViews(VIEW_IDS), []);
   // A new view starts at its top.
-  useEffect(() => { window.scrollTo(0, 0); }, [shown.view]);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [shown.view]);
   return (
     <LiveProvider onUnauthorized={expire}>
       <Shell route={route} navigate={navigate} loading={shown !== route}>
@@ -40,7 +42,9 @@ function Root() {
   if (state.phase === "gate") return <Gate />;
   return (
     <main className="gate">
-      <div className="gate-card"><Skeleton lines={3} /></div>
+      <div className="gate-card">
+        <Skeleton lines={3} />
+      </div>
     </main>
   );
 }

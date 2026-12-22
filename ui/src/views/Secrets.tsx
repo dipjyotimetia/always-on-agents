@@ -15,7 +15,9 @@ function AllowedUse({ entry }: { entry: Record<string, unknown> }) {
   const browser = entry["browser"];
   return (
     <span className="chips">
-      {isRecord(http) ? <Badge tone="info">{`${strings(http["methods"]).join(",") || "GET"} ${strings(http["urls"]).join(" ")}`}</Badge> : null}
+      {isRecord(http) ? (
+        <Badge tone="info">{`${strings(http["methods"]).join(",") || "GET"} ${strings(http["urls"]).join(" ")}`}</Badge>
+      ) : null}
       {isRecord(command) ? (
         <Badge tone="info">{`${str(command, "env") ?? "env"} for ${str(command, "pattern") ?? "?"}${bool(command, "network") ? " (network)" : ""}`}</Badge>
       ) : null}
@@ -41,17 +43,32 @@ export function Secrets() {
         <div className="grid">
           <Panel title="Source">
             <div className="stack">
-            <KeyValue
-              items={[
-                { term: "Catalog", value: view.path, mono: true },
-                { term: "1Password", value: view.onePassword ? "service account configured" : "not configured (op:// secrets will fail)" },
-                { term: "Local vault", value: `${plural(view.vault.length, "sealed entry", "sealed entries")}. Catalog refs use vault:name` },
-              ]}
-            />
-            {view.error ? <><p className="banner banner-bad">Some of the catalog is not in use.</p><pre className="code">{view.error}</pre></> : null}
+              <KeyValue
+                items={[
+                  { term: "Catalog", value: view.path, mono: true },
+                  {
+                    term: "1Password",
+                    value: view.onePassword ? "service account configured" : "not configured (op:// secrets will fail)",
+                  },
+                  {
+                    term: "Local vault",
+                    value: `${plural(view.vault.length, "sealed entry", "sealed entries")}. Catalog refs use vault:name`,
+                  },
+                ]}
+              />
+              {view.error ? (
+                <>
+                  <p className="banner banner-bad">Some of the catalog is not in use.</p>
+                  <pre className="code">{view.error}</pre>
+                </>
+              ) : null}
             </div>
           </Panel>
-          <Panel title="Catalog" flush actions={<span className="hint">Values are never shown here or to the agent</span>}>
+          <Panel
+            title="Catalog"
+            flush
+            actions={<span className="hint">Values are never shown here or to the agent</span>}
+          >
             <DataTable
               rows={view.catalog}
               rowKey={(entry) => str(entry, "name") ?? JSON.stringify(entry)}
@@ -71,7 +88,11 @@ export function Secrets() {
               ]}
             />
           </Panel>
-          <Panel title="Local vault" flush actions={<span className="hint">Sealed with always-on vault put. Values are never shown</span>}>
+          <Panel
+            title="Local vault"
+            flush
+            actions={<span className="hint">Sealed with always-on vault put. Values are never shown</span>}
+          >
             <DataTable
               rows={view.vault}
               rowKey={(entry) => entry.name}
@@ -81,8 +102,17 @@ export function Secrets() {
                 { header: "Kind", render: (entry) => <Badge>{entry.kind}</Badge> },
                 { header: "Label", className: "wrap", render: (entry) => entry.label },
                 { header: "Version", num: true, render: (entry) => entry.version },
-                { header: "Expires", className: "nowrap", render: (entry) => (entry.expiresAt ? <Ago at={entry.expiresAt} /> : "never") },
-                { header: "Status", render: (entry) => <StatusBadge status={vaultStatus(entry)} tone={vaultStatus(entry) === "active" ? "ok" : "warn"} /> },
+                {
+                  header: "Expires",
+                  className: "nowrap",
+                  render: (entry) => (entry.expiresAt ? <Ago at={entry.expiresAt} /> : "never"),
+                },
+                {
+                  header: "Status",
+                  render: (entry) => (
+                    <StatusBadge status={vaultStatus(entry)} tone={vaultStatus(entry) === "active" ? "ok" : "warn"} />
+                  ),
+                },
               ]}
             />
           </Panel>
@@ -95,9 +125,16 @@ export function Secrets() {
               columns={[
                 { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} /> },
                 { header: "Secret", className: "mono", render: (row) => row.secret },
-                { header: "Outcome", render: (row) => <StatusBadge status={row.outcome} tone={outcomeTone(row.outcome)} /> },
+                {
+                  header: "Outcome",
+                  render: (row) => <StatusBadge status={row.outcome} tone={outcomeTone(row.outcome)} />,
+                },
                 { header: "Target", className: "mono wrap", render: (row) => row.target },
-                { header: "Session", className: "wrap", render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> },
+                {
+                  header: "Session",
+                  className: "wrap",
+                  render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a>,
+                },
                 { header: "Detail", className: "small wrap", render: (row) => row.detail ?? "" },
               ]}
             />

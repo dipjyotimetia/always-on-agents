@@ -5,7 +5,11 @@ import type { ToolCallOutcome } from "../http/ui/types.js";
 import { recordToolCall } from "../ops/tool-log.js";
 
 type OpenCall = {
-  tool: string; args: Record<string, unknown>; agent: string; tainted: boolean; started: number;
+  tool: string;
+  args: Record<string, unknown>;
+  agent: string;
+  tainted: boolean;
+  started: number;
   reason?: string | undefined;
 };
 
@@ -15,13 +19,30 @@ type OpenCall = {
  */
 export class SdkToolLog {
   readonly #open = new Map<string, OpenCall>();
-  readonly #opts: { db: Db; config: Config; inboxId: string; sessionKey: string; agent: string; redact?: (text: string) => string };
+  readonly #opts: {
+    db: Db;
+    config: Config;
+    inboxId: string;
+    sessionKey: string;
+    agent: string;
+    redact?: (text: string) => string;
+  };
 
-  constructor(opts: { db: Db; config: Config; inboxId: string; sessionKey: string; agent: string; redact?: (text: string) => string }) {
+  constructor(opts: {
+    db: Db;
+    config: Config;
+    inboxId: string;
+    sessionKey: string;
+    agent: string;
+    redact?: (text: string) => string;
+  }) {
     this.#opts = opts;
   }
 
-  open(id: string, call: { tool: string; args: Record<string, unknown>; agent?: string | undefined; tainted: boolean }): void {
+  open(
+    id: string,
+    call: { tool: string; args: Record<string, unknown>; agent?: string | undefined; tainted: boolean },
+  ): void {
     this.#open.set(id, { ...call, agent: call.agent ?? this.#opts.agent, started: Date.now() });
   }
 
@@ -37,8 +58,17 @@ export class SdkToolLog {
     this.#open.delete(id);
     const { db, config, inboxId, sessionKey, redact } = this.#opts;
     recordToolCall(db, config, {
-      inboxId, sessionKey, agent: call.agent, tool: call.tool, args: call.args, outcome, reason: reason ?? call.reason,
-      tainted: call.tainted, durationMs: Date.now() - call.started, output, redact,
+      inboxId,
+      sessionKey,
+      agent: call.agent,
+      tool: call.tool,
+      args: call.args,
+      outcome,
+      reason: reason ?? call.reason,
+      tainted: call.tainted,
+      durationMs: Date.now() - call.started,
+      output,
+      redact,
     });
   }
 

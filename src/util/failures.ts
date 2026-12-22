@@ -12,8 +12,14 @@ export type FailureKind = "outage" | "terminal" | "error";
 
 /** The connection was never made, so the receiver cannot have seen the request. */
 const NEVER_CONNECTED = new Set([
-  "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ENETDOWN",
-  "ConnectionRefused", "FailedToOpenSocket",
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "ConnectionRefused",
+  "FailedToOpenSocket",
 ]);
 const CONNECTION_LOST = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "ConnectionClosed"]);
 const OUTAGE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529]);
@@ -21,7 +27,11 @@ const OUTAGE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504, 520, 522, 524,
 /** An error and its causes, outermost first. */
 function chain(error: unknown): unknown[] {
   const out: unknown[] = [];
-  for (let item = error; item !== undefined && item !== null && out.length < 5; item = item instanceof Error ? item.cause : undefined) {
+  for (
+    let item = error;
+    item !== undefined && item !== null && out.length < 5;
+    item = item instanceof Error ? item.cause : undefined
+  ) {
     out.push(item);
   }
   return out;
@@ -51,7 +61,8 @@ export function failureKind(error: unknown): FailureKind {
   for (const item of chain(error)) {
     const code = codeOf(item);
     if (code !== undefined && (NEVER_CONNECTED.has(code) || CONNECTION_LOST.has(code))) return "outage";
-    if (item instanceof Error && /^API(Connection|ConnectionTimeout)Error$/.test(item.constructor.name)) return "outage";
+    if (item instanceof Error && /^API(Connection|ConnectionTimeout)Error$/.test(item.constructor.name))
+      return "outage";
     if (isRecord(item)) {
       const { status } = item;
       if (typeof status === "number" && OUTAGE_STATUS.has(status)) return "outage";

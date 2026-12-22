@@ -47,13 +47,15 @@ export function loadMcpConfig(file: string): McpConfig {
   const { servers: listed, mcpServers, ...others } = raw;
   const unknown = Object.keys(others);
   if (unknown.length > 0) throw new Error(`${file}: unknown ${unknown.join(", ")}; the servers go under "servers"`);
-  if (listed !== undefined && mcpServers !== undefined) throw new Error(`${file} has both "servers" and "mcpServers"; keep one`);
+  if (listed !== undefined && mcpServers !== undefined)
+    throw new Error(`${file} has both "servers" and "mcpServers"; keep one`);
   const entries = listed ?? mcpServers ?? {};
   if (!isRecord(entries)) throw new Error(`${file}: servers must be an object`);
   const servers: Record<string, McpServerSpec> = {};
   for (const [name, spec] of Object.entries(entries)) {
     if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) throw new Error(`invalid MCP server name: ${name}`);
-    if (!isRecord(spec) || stringField(spec, "command") === undefined) throw new Error(`MCP server ${name} needs a command; add a remote server in the control UI instead`);
+    if (!isRecord(spec) || stringField(spec, "command") === undefined)
+      throw new Error(`MCP server ${name} needs a command; add a remote server in the control UI instead`);
     const parsed = mcpServerSpecSchema.safeParse(spec);
     if (!parsed.success) throw new Error(`${file}: MCP server ${name}: ${problemsOf(parsed.error)}`);
     const { type: _stdio, ...server } = parsed.data;
@@ -68,7 +70,11 @@ export function expandEnv(env: Record<string, string> = {}): Record<string, stri
   for (const [key, value] of Object.entries(env)) {
     out[key] = value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name: string) => {
       const found = process.env[name];
-      if (found === undefined) log.warn("mcp.variable_unset", { variable: name, message: `mcp.json gives ${key} the value of ${name}, which is not set` });
+      if (found === undefined)
+        log.warn("mcp.variable_unset", {
+          variable: name,
+          message: `mcp.json gives ${key} the value of ${name}, which is not set`,
+        });
       return found ?? "";
     });
   }
@@ -185,7 +191,11 @@ export class McpManager {
     return results.flatMap((item) => item?.tools ?? []);
   }
 
-  async callTool(fullName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ ok: boolean; content: string }> {
+  async callTool(
+    fullName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; content: string }> {
     const server = ownerOf(fullName, this.serverNames);
     if (server === undefined) throw new Error(`no MCP server offers ${fullName}`);
     const connected = await this.connect(server);
@@ -197,14 +207,18 @@ export class McpManager {
       if (signal?.aborted) throw error;
       throw new UntrustedError(errorMessage(error));
     };
-    const result = await connected.client.callTool(
-      { name: tool, arguments: args },
-      undefined,
-      { timeout: MCP_CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
-    ).catch(remote);
+    const result = await connected.client
+      .callTool({ name: tool, arguments: args }, undefined, {
+        timeout: MCP_CALL_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+      })
+      .catch(remote);
     const content = Array.isArray(result.content)
-      ? result.content.map((block: { type: string; text?: string }) =>
-        block.type === "text" ? block.text ?? "" : `[${block.type} content]`).join("\n")
+      ? result.content
+          .map((block: { type: string; text?: string }) =>
+            block.type === "text" ? (block.text ?? "") : `[${block.type} content]`,
+          )
+          .join("\n")
       : JSON.stringify(result);
     return { ok: !result.isError, content };
   }
@@ -212,8 +226,9 @@ export class McpManager {
   async close(): Promise<void> {
     const all = await Promise.allSettled([...this.connected.values()]);
     this.connected.clear();
-    await Promise.allSettled(all.map((item) =>
-      item.status === "fulfilled" && item.value ? item.value.client.close() : Promise.resolve()));
+    await Promise.allSettled(
+      all.map((item) => (item.status === "fulfilled" && item.value ? item.value.client.close() : Promise.resolve())),
+    );
   }
 }
 

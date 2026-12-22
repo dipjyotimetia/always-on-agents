@@ -3,8 +3,7 @@ import type { Config } from "../core/config.js";
 
 /** Reads one model's description from the provider: it proves the key and the model name without spending tokens. */
 export type ProviderCheck =
-  | { ok: true; model: string }
-  | { ok: false; reason: "key" | "model" | "unreachable"; message: string };
+  { ok: true; model: string } | { ok: false; reason: "key" | "model" | "unreachable"; message: string };
 
 type Request = { url: string; headers: Record<string, string>; model: string };
 
@@ -25,7 +24,10 @@ function modelRequest(config: Config, provider: Exclude<ResolvedBrain, "mock">):
       };
     case "gemini":
       return {
-        url: join(config.geminiBaseUrl ?? "https://generativelanguage.googleapis.com", `v1beta/models/${encodeURIComponent(config.geminiModel)}`),
+        url: join(
+          config.geminiBaseUrl ?? "https://generativelanguage.googleapis.com",
+          `v1beta/models/${encodeURIComponent(config.geminiModel)}`,
+        ),
         headers: { "x-goog-api-key": config.geminiApiKey ?? "" },
         model: config.geminiModel,
       };
@@ -33,7 +35,8 @@ function modelRequest(config: Config, provider: Exclude<ResolvedBrain, "mock">):
 }
 
 export async function checkProvider(
-  config: Config, provider: Exclude<ResolvedBrain, "mock">,
+  config: Config,
+  provider: Exclude<ResolvedBrain, "mock">,
   fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<ProviderCheck> {
   const { url, headers, model } = modelRequest(config, provider);
@@ -50,6 +53,7 @@ export async function checkProvider(
   if (response.status === 401 || response.status === 403 || (response.status === 400 && /api[ _]key/i.test(body))) {
     return { ok: false, reason: "key", message: `${provider} rejected the API key (HTTP ${response.status})` };
   }
-  if (response.status === 404) return { ok: false, reason: "model", message: `${provider} does not offer the model ${model} to this key` };
+  if (response.status === 404)
+    return { ok: false, reason: "model", message: `${provider} does not offer the model ${model} to this key` };
   return { ok: false, reason: "unreachable", message: `${provider} answered HTTP ${response.status}` };
 }

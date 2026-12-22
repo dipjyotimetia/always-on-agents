@@ -16,8 +16,12 @@ export function Copy({ label, value }: { label: string; value: string }) {
   };
   return (
     <div className="copy">
-      <code ref={text} className="mono wrap">{value}</code>
-      <Button size="small" aria-label={`Copy ${label}`} onClick={() => void copy()}>{done || "Copy"}</Button>
+      <code ref={text} className="mono wrap">
+        {value}
+      </code>
+      <Button size="small" aria-label={`Copy ${label}`} onClick={() => void copy()}>
+        {done || "Copy"}
+      </Button>
     </div>
   );
 }

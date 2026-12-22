@@ -1,10 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ToolCall } from "./types.js";
 
-export type StallVerdict =
-  | { kind: "ok" }
-  | { kind: "warn"; note: string }
-  | { kind: "stop"; reason: string };
+export type StallVerdict = { kind: "ok" } | { kind: "warn"; note: string } | { kind: "stop"; reason: string };
 
 /**
  * Notices a run going in circles: the same tool call with the same arguments
@@ -23,8 +20,10 @@ export class StallDetector {
   record(call: ToolCall, result: string): StallVerdict {
     if (this.limit <= 0) return { kind: "ok" };
     const key = createHash("sha256")
-      .update(call.name).update("\0")
-      .update(stableJson(call.arguments)).update("\0")
+      .update(call.name)
+      .update("\0")
+      .update(stableJson(call.arguments))
+      .update("\0")
       .update(result)
       .digest("hex");
     const count = (this.seen.get(key) ?? 0) + 1;
@@ -38,7 +37,8 @@ export class StallDetector {
     if (count >= this.limit) {
       return {
         kind: "warn",
-        note: `[stall guard] This is call ${count} of ${call.name} with these exact arguments, and the result has not changed. ` +
+        note:
+          `[stall guard] This is call ${count} of ${call.name} with these exact arguments, and the result has not changed. ` +
           "Repeating it will not help. Change approach, or stop and report what is blocking you. The run is stopped if this repeats twice more.",
       };
     }

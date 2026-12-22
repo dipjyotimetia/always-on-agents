@@ -32,7 +32,10 @@ export async function webSearch(config: Config, query: string, count = 8, signal
       : undefined;
   if (!hits) throw new Error("web search is not configured (set SEARXNG_URL or BRAVE_SEARCH_API_KEY)");
   if (hits.length === 0) return "no results";
-  return hits.slice(0, limit).map((hit, index) => `${index + 1}. ${hit.title}\n   ${hit.url}\n   ${hit.snippet}`).join("\n");
+  return hits
+    .slice(0, limit)
+    .map((hit, index) => `${index + 1}. ${hit.title}\n   ${hit.url}\n   ${hit.snippet}`)
+    .join("\n");
 }
 
 async function searxng(base: string, query: string, signal?: AbortSignal): Promise<Hit[]> {
@@ -47,11 +50,24 @@ async function brave(key: string, query: string, count: number, signal?: AbortSi
   const url = new URL("https://api.search.brave.com/res/v1/web/search");
   url.searchParams.set("q", query);
   url.searchParams.set("count", String(count));
-  const { web } = expectShape(braveSchema, await getJson("Brave Search", url, { "x-subscription-token": key }, signal), "Brave Search answer");
-  return (web?.results ?? []).map((item) => ({ title: plain(item.title), url: item.url, snippet: plain(item.description) }));
+  const { web } = expectShape(
+    braveSchema,
+    await getJson("Brave Search", url, { "x-subscription-token": key }, signal),
+    "Brave Search answer",
+  );
+  return (web?.results ?? []).map((item) => ({
+    title: plain(item.title),
+    url: item.url,
+    snippet: plain(item.description),
+  }));
 }
 
-async function getJson(name: string, url: URL, headers: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
+async function getJson(
+  name: string,
+  url: URL,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<unknown> {
   const timeout = AbortSignal.timeout(20_000);
   const response = await fetch(url, {
     headers: { accept: "application/json", ...headers },
@@ -60,11 +76,19 @@ async function getJson(name: string, url: URL, headers: Record<string, string>, 
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`${name} returned HTTP ${response.status}${name === "SearXNG" && response.status === 403 ? "; add json to search.formats in its settings.yml" : ""}`);
+    throw new Error(
+      `${name} returned HTTP ${response.status}${name === "SearXNG" && response.status === 403 ? "; add json to search.formats in its settings.yml" : ""}`,
+    );
   }
   return parseJson(await response.text());
 }
 
 function plain(value: string | null | undefined): string {
-  return value ? value.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().slice(0, 500) : "";
+  return value
+    ? value
+        .replace(/<[^>]+>/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 500)
+    : "";
 }

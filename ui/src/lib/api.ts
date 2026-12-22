@@ -57,13 +57,18 @@ async function request(path: string, init: RequestInit): Promise<Response> {
  */
 export async function call<R extends Route>(route: R, args: CallArgs<R>, signal?: AbortSignal): Promise<ResponseOf<R>> {
   const parts: { params?: unknown; query?: unknown; body?: unknown } = isRecord(args) ? args : {};
-  for (const [schema, value] of [[route.params, parts.params ?? {}], [route.query, parts.query ?? {}], [route.body, parts.body ?? {}]] as const) {
+  for (const [schema, value] of [
+    [route.params, parts.params ?? {}],
+    [route.query, parts.query ?? {}],
+    [route.body, parts.body ?? {}],
+  ] as const) {
     const checked = z.safeParse(schema, value);
     if (!checked.success) throw new ApiError(400, issueText(checked.error), "invalid_request");
   }
-  const init: RequestInit = route.method === "POST"
-    ? { method: "POST", headers: authHeaders(true), body: JSON.stringify(parts.body ?? {}) }
-    : { headers: authHeaders() };
+  const init: RequestInit =
+    route.method === "POST"
+      ? { method: "POST", headers: authHeaders(true), body: JSON.stringify(parts.body ?? {}) }
+      : { headers: authHeaders() };
   const res = await request(routeUrl(route, parts), { ...init, ...(signal ? { signal } : {}) });
   return res.json();
 }

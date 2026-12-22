@@ -31,9 +31,11 @@ const MAX_TARGET = 200;
 const MAX_DETAIL = 500;
 
 function hashOf(entry: Omit<AuditEntry, "hash">): string {
-  return createHash("sha256").update(JSON.stringify([
-    entry.prev_hash, entry.id, entry.at, entry.actor, entry.action, entry.target, entry.detail,
-  ])).digest("hex");
+  return createHash("sha256")
+    .update(
+      JSON.stringify([entry.prev_hash, entry.id, entry.at, entry.actor, entry.action, entry.target, entry.detail]),
+    )
+    .digest("hex");
 }
 
 export function recordAudit(db: Db, input: AuditInput): AuditEntry {
@@ -41,8 +43,13 @@ export function recordAudit(db: Db, input: AuditInput): AuditEntry {
   return withTransaction(db, () => {
     const last = auditHead(db);
     const entry = {
-      id: last.id + 1, at: nowIso(), actor: input.actor.slice(0, MAX_TARGET), action: input.action,
-      target: (input.target ?? "").slice(0, MAX_TARGET), detail: (input.detail ?? "").slice(0, MAX_DETAIL), prev_hash: last.hash,
+      id: last.id + 1,
+      at: nowIso(),
+      actor: input.actor.slice(0, MAX_TARGET),
+      action: input.action,
+      target: (input.target ?? "").slice(0, MAX_TARGET),
+      detail: (input.detail ?? "").slice(0, MAX_DETAIL),
+      prev_hash: last.hash,
     };
     const hash = hashOf(entry);
     db.prepare(
@@ -54,13 +61,18 @@ export function recordAudit(db: Db, input: AuditInput): AuditEntry {
 
 /** The newest entry's id and hash; id 0 when nothing has been recorded. */
 export function auditHead(db: Db): { id: number; hash: string } {
-  return db.query<{ id: number; hash: string }, []>("SELECT id, hash FROM audit_log ORDER BY id DESC LIMIT 1").get()
-    ?? { id: 0, hash: GENESIS };
+  return (
+    db.query<{ id: number; hash: string }, []>("SELECT id, hash FROM audit_log ORDER BY id DESC LIMIT 1").get() ?? {
+      id: 0,
+      hash: GENESIS,
+    }
+  );
 }
 
 /** Newest first, from before `cursor` (an entry id). */
 export function listAudit(db: Db, limit: number, cursor?: number): AuditEntry[] {
-  return db.query<AuditEntry, [number, number]>("SELECT * FROM audit_log WHERE id < ? ORDER BY id DESC LIMIT ?")
+  return db
+    .query<AuditEntry, [number, number]>("SELECT * FROM audit_log WHERE id < ? ORDER BY id DESC LIMIT ?")
     .all(cursor ?? Number.MAX_SAFE_INTEGER, limit);
 }
 
@@ -77,27 +89,43 @@ export type AuditCheck = {
 /** Recompute the chain. With `head`, also check that an entry with that hash is still in it. */
 export function verifyAudit(db: Db, head?: string): AuditCheck {
   // A plain statement: iterating must not share a cached one with a write on this connection.
-  return checkChain(db.prepare<AuditEntry, []>("SELECT * FROM audit_log ORDER BY id").iterate(), hashOf, { id: 0, hash: GENESIS }, head);
+  return checkChain(
+    db.prepare<AuditEntry, []>("SELECT * FROM audit_log ORDER BY id").iterate(),
+    hashOf,
+    { id: 0, hash: GENESIS },
+    head,
+  );
 }
 
 /** Walk a hash chain in order, from the entry after `start`. */
 export function checkChain<T extends { id: number; prev_hash: string; hash: string }>(
-  rows: Iterable<T>, hashEntry: (entry: T) => string, start: { id: number; hash: string }, head?: string,
+  rows: Iterable<T>,
+  hashEntry: (entry: T) => string,
+  start: { id: number; hash: string },
+  head?: string,
 ): AuditCheck {
   let previous = start;
   let seen = head === undefined || head === start.hash;
   let entries = 0;
   for (const entry of rows) {
-    const problem = entry.id !== previous.id + 1 ? `entry ${previous.id + 1} is missing`
-      : entry.prev_hash !== previous.hash || entry.hash !== hashEntry(entry) ? `entry ${entry.id} was changed after it was recorded`
-      : undefined;
+    const problem =
+      entry.id !== previous.id + 1
+        ? `entry ${previous.id + 1} is missing`
+        : entry.prev_hash !== previous.hash || entry.hash !== hashEntry(entry)
+          ? `entry ${entry.id} was changed after it was recorded`
+          : undefined;
     if (problem) return { ok: false, entries, head: previous.hash, brokenAt: entry.id, problem };
     if (entry.hash === head) seen = true;
     previous = entry;
     entries += 1;
   }
   return {
-    ok: seen, entries, head: previous.hash, brokenAt: null,
-    problem: seen ? null : "no entry has the given hash: entries were removed or the log was rewritten since it was noted",
+    ok: seen,
+    entries,
+    head: previous.hash,
+    brokenAt: null,
+    problem: seen
+      ? null
+      : "no entry has the given hash: entries were removed or the log was rewritten since it was noted",
   };
 }

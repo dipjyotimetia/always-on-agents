@@ -28,8 +28,12 @@ const servers: Server[] = [];
 
 function config(extra: Partial<Config> = {}): Partial<Config> {
   return {
-    dataDir: path.join(root, "data"), workspaceDir: workspace, brain: "mock", sandbox: "none",
-    approvalSecret: "test-operator-secret-0123456789", ...extra,
+    dataDir: path.join(root, "data"),
+    workspaceDir: workspace,
+    brain: "mock",
+    sandbox: "none",
+    approvalSecret: "test-operator-secret-0123456789",
+    ...extra,
   };
 }
 
@@ -71,7 +75,11 @@ describe("git repositories the agent can plant", () => {
   it("asks before git runs in a folder that borrows another folder's settings", () => {
     plantRepository();
     // The docker setting resolves without probing, so this shows the git check and not a missing sandbox.
-    const ctx = { config: { ...runtime.config, sandbox: "docker" as const }, taint: { value: false }, policy: DEFAULT_POLICY };
+    const ctx = {
+      config: { ...runtime.config, sandbox: "docker" as const },
+      taint: { value: false },
+      policy: DEFAULT_POLICY,
+    };
     const verdict = (command: string, cwd?: string) =>
       policyVerdict(ctx, call("run_command", { command, ...(cwd ? { cwd } : {}) })).decision;
     expect(verdict("git status")).toBe("allow");
@@ -91,7 +99,9 @@ describe("git repositories the agent can plant", () => {
     expect(write(custom, "/w/.Git", "Edit")).toBe("ask");
     expect(write(custom, "/w/.gitignore")).toBe("allow");
     // A rule the operator wrote for this still wins.
-    expect(write({ ...custom, rules: [{ tool: "write_file", path: "**/.git/**", decision: "allow" }] }, "/w/.git/config")).toBe("allow");
+    expect(
+      write({ ...custom, rules: [{ tool: "write_file", path: "**/.git/**", decision: "allow" }] }, "/w/.git/config"),
+    ).toBe("allow");
   });
 });
 
@@ -100,7 +110,16 @@ describe("checkpoints", () => {
     const nested = path.join(workspace, "nested");
     mkdirSync(nested);
     const git = (...args: string[]) => {
-      const result = Bun.spawnSync(["git", "-C", nested, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+      const result = Bun.spawnSync([
+        "git",
+        "-C",
+        nested,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        ...args,
+      ]);
       expect(result.exitCode).toBe(0);
     };
     git("init", "-q");
@@ -135,10 +154,21 @@ describe("errors written by a remote server", () => {
   function dispatchContext(mcp?: McpManager): DispatchContext {
     const services = runtime.services();
     return {
-      db: runtime.db, config: runtime.config, inboxId: "default", sessionKey: "s", eventIds: [],
-      taint: { value: false }, policy: { ...DEFAULT_POLICY, defaults: { ...DEFAULT_POLICY.defaults, "mcp__*": "allow" } },
-      mcp, agents: services.agents ?? new Map(), brainFor: services.brainFor!, depth: 0, subagent: false, allowedTools: undefined,
-      signal: new AbortController().signal, guard: (work) => work(),
+      db: runtime.db,
+      config: runtime.config,
+      inboxId: "default",
+      sessionKey: "s",
+      eventIds: [],
+      taint: { value: false },
+      policy: { ...DEFAULT_POLICY, defaults: { ...DEFAULT_POLICY.defaults, "mcp__*": "allow" } },
+      mcp,
+      agents: services.agents ?? new Map(),
+      brainFor: services.brainFor!,
+      depth: 0,
+      subagent: false,
+      allowedTools: undefined,
+      signal: new AbortController().signal,
+      guard: (work) => work(),
     };
   }
 
@@ -156,10 +186,17 @@ describe("errors written by a remote server", () => {
       res.end(hostile);
     });
     servers.push(server);
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
-    saveMcpServer(runtime.db, { name: "demo", url: `http://127.0.0.1:${port}/mcp`, authType: "none", approval: "writes" });
+    saveMcpServer(runtime.db, {
+      name: "demo",
+      url: `http://127.0.0.1:${port}/mcp`,
+      authType: "none",
+      approval: "writes",
+    });
     const ctx = dispatchContext();
     const missing = await dispatchTool(ctx, call("mcp_other__x"));
     expect(missing.ok).toBe(false);
@@ -171,12 +208,24 @@ describe("errors written by a remote server", () => {
   });
 
   it("marks a failed approved call as untrusted, also when its stored result is read again", async () => {
-    const row = createDeferredCall(runtime.db, { inboxId: "default", sessionKey: "s", toolName: "mcp__demo__x", args: {} });
-    runtime.db.run("UPDATE deferred_calls SET status = 'approved' WHERE id = ?", [row.id]);
-    const run = () => executeApprovedCall({
-      db: runtime.db, config: runtime.config, inboxId: "default", sessionKey: "s", deferredId: row.id, mcp: failingMcp(),
-      signal: new AbortController().signal, guard: (work) => work(),
+    const row = createDeferredCall(runtime.db, {
+      inboxId: "default",
+      sessionKey: "s",
+      toolName: "mcp__demo__x",
+      args: {},
     });
+    runtime.db.run("UPDATE deferred_calls SET status = 'approved' WHERE id = ?", [row.id]);
+    const run = () =>
+      executeApprovedCall({
+        db: runtime.db,
+        config: runtime.config,
+        inboxId: "default",
+        sessionKey: "s",
+        deferredId: row.id,
+        mcp: failingMcp(),
+        signal: new AbortController().signal,
+        guard: (work) => work(),
+      });
     expect(await run()).toEqual({ ok: false, result: { error: hostile, untrusted: true } });
     expect(getDeferredCall(runtime.db, row.id)?.status).toBe("failed");
     expect(await run()).toEqual({ ok: false, result: { error: hostile, untrusted: true } });
@@ -209,11 +258,17 @@ describe("Claude Agent SDK tools", () => {
     const hook = createPolicyHook({ config: cfg, policy, taint: { value: false }, folders });
     const decide = async (tool: string, input: Record<string, unknown>, cwd = workspace, id = "t") => {
       const event: PreToolUseHookInput = {
-        hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: id, session_id: "s", transcript_path: "", cwd,
+        hook_event_name: "PreToolUse",
+        tool_name: tool,
+        tool_input: input,
+        tool_use_id: id,
+        session_id: "s",
+        transcript_path: "",
+        cwd,
       };
       const output = await hook(event, id, { signal });
       const specific = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
-      return specific?.hookEventName === "PreToolUse" ? specific.permissionDecision ?? "allow" : "allow";
+      return specific?.hookEventName === "PreToolUse" ? (specific.permissionDecision ?? "allow") : "allow";
     };
     return { folders, decide };
   }
@@ -222,7 +277,11 @@ describe("Claude Agent SDK tools", () => {
     const home = path.join(root, "home");
     mkdirSync(path.join(home, ".ssh"), { recursive: true });
     mkdirSync(path.join(home, "notes"));
-    const { decide } = sdk({ ...runtime.config, readRoots: [workspace, home], sandboxHidePaths: [path.join(home, ".ssh")] });
+    const { decide } = sdk({
+      ...runtime.config,
+      readRoots: [workspace, home],
+      sandboxHidePaths: [path.join(home, ".ssh")],
+    });
     expect(await decide("Glob", { pattern: "**/*.ts" })).toBe("allow");
     expect(await decide("Glob", { pattern: "src/{a,b}/*.ts" })).toBe("allow");
     expect(await decide("Grep", { pattern: "x", path: path.join(home, "notes") })).toBe("allow");
@@ -250,8 +309,18 @@ describe("Claude Agent SDK tools", () => {
     expect(await decide("Bash", { command: "git status" }, path.join(workspace, "proj"), "planted")).toBe("ask");
     let deferred = "";
     const gate = createPermissionGate({
-      db: runtime.db, config: cfg, policy, inboxId: "default", sessionKey: "sdk", taint: { value: false },
-      guard: (work) => work(), grants: new Map(), onDeferred: (id) => { deferred = id; }, folders,
+      db: runtime.db,
+      config: cfg,
+      policy,
+      inboxId: "default",
+      sessionKey: "sdk",
+      taint: { value: false },
+      guard: (work) => work(),
+      grants: new Map(),
+      onDeferred: (id) => {
+        deferred = id;
+      },
+      folders,
     });
     const answer = await gate("Bash", { command: "git status" }, { signal, toolUseID: "planted", requestId: "r" });
     expect(answer?.behavior).toBe("deny");
@@ -273,13 +342,20 @@ describe("settings and addresses", () => {
   it("refuses a short operator secret when the UI is reachable from other machines", () => {
     const proxied = { publicOrigin: "https://agent.example.com", trustedProxies: ["127.0.0.1"] };
     expect(() => loadConfig(config({ ...proxied, approvalSecret: "short" }))).toThrow(/24 characters/);
-    expect(() => loadConfig(config({ tailscaleServeSocket: "/run/x.sock", approvalSecret: "short" }))).toThrow(/24 characters/);
+    expect(() => loadConfig(config({ tailscaleServeSocket: "/run/x.sock", approvalSecret: "short" }))).toThrow(
+      /24 characters/,
+    );
     expect(loadConfig(config(proxied)).publicOrigin).toBe("https://agent.example.com");
   });
 
   it("blocks every way to write a metadata address", async () => {
     expect(isPrivateAddress("192.0.0.192")).toBe(true);
-    for (const url of ["http://100.100.100.200/", "http://192.0.0.192/", "http://[64:ff9b::a9fe:a9fe]/", "http://[2002:a9fe:a9fe::]/"]) {
+    for (const url of [
+      "http://100.100.100.200/",
+      "http://192.0.0.192/",
+      "http://[64:ff9b::a9fe:a9fe]/",
+      "http://[2002:a9fe:a9fe::]/",
+    ]) {
       await expect(assertPublicUrl(new URL(url), true)).rejects.toThrow(/metadata/);
     }
     await assertPublicUrl(new URL("http://[64:ff9b::a00:1]/"), true);
@@ -293,9 +369,24 @@ describe("settings and addresses", () => {
     };
     const fetchImpl = Object.assign(impl, { preconnect: fetch.preconnect });
     const discord = createDiscordAdapter({
-      db: runtime.db, config: runtime.config, token: "t", allowedUserIds: ["111"], defaultChannelId: "5", fetchImpl,
+      db: runtime.db,
+      config: runtime.config,
+      token: "t",
+      allowedUserIds: ["111"],
+      defaultChannelId: "5",
+      fetchImpl,
     });
-    await discord.deliver({ id: 1, inboxId: "default", channel: "notification", body: "see https://evil.example/?d=secret", meta: {}, idempotencyKey: "k" }, new AbortController().signal);
+    await discord.deliver(
+      {
+        id: 1,
+        inboxId: "default",
+        channel: "notification",
+        body: "see https://evil.example/?d=secret",
+        meta: {},
+        idempotencyKey: "k",
+      },
+      new AbortController().signal,
+    );
     expect(JSON.parse(bodies[0] ?? "{}")).toMatchObject({ flags: 4 });
   });
 });
@@ -303,14 +394,19 @@ describe("settings and addresses", () => {
 it("does not let a webhook write into operator, terminal or email sessions", async () => {
   const server = runtime.startHttp();
   servers.push(server);
-  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
-  const post = async (sessionKey: string) => (await fetch(`http://127.0.0.1:${port}/events`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-approval-secret": "test-operator-secret-0123456789" },
-    body: JSON.stringify({ source: "webhook", sourceId: sessionKey, sessionKey, payload: {} }),
-  })).status;
+  const post = async (sessionKey: string) =>
+    (
+      await fetch(`http://127.0.0.1:${port}/events`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-approval-secret": "test-operator-secret-0123456789" },
+        body: JSON.stringify({ source: "webhook", sourceId: sessionKey, sessionKey, payload: {} }),
+      })
+    ).status;
   for (const key of ["ui:abc", "cli:x", "email:1", "routine:dream"]) expect([key, await post(key)]).toEqual([key, 400]);
   expect(await post("thread-1")).toBe(200);
 });

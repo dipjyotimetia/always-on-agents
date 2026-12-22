@@ -12,7 +12,15 @@ import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { TailscaleClient } from "../src/http/tailscale.js";
 import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
-import { listPendingElicitations, loadMcpRuntime, readPersistedAuth, recordMcpStatus, saveMcpServer, saveMcpToken, writePersistedAuth } from "../src/mcp/store.js";
+import {
+  listPendingElicitations,
+  loadMcpRuntime,
+  readPersistedAuth,
+  recordMcpStatus,
+  saveMcpServer,
+  saveMcpToken,
+  writePersistedAuth,
+} from "../src/mcp/store.js";
 import { createDiscordAdapter } from "../src/gateway/discord.js";
 import { createDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { proposeSkill, rejectSkill, skillExists } from "../src/memory/skills.js";
@@ -31,10 +39,16 @@ let servers: Server[];
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), "aoa-deep-http-"));
   servers = [];
-  runtime = createRuntime({ config: {
-    dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none",
-    browser: false, approvalSecret: SECRET,
-  } });
+  runtime = createRuntime({
+    config: {
+      dataDir: path.join(root, "data"),
+      workspaceDir: path.join(root, "workspace"),
+      brain: "mock",
+      sandbox: "none",
+      browser: false,
+      approvalSecret: SECRET,
+    },
+  });
 });
 
 afterEach(async () => {
@@ -54,17 +68,33 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
-function serve(config: Partial<Config> = {}, more: { serveListener?: boolean; tailscale?: TailscaleClient } = {}): Promise<string> {
-  return listen(createIngressServer({ db: runtime.db, config: { ...runtime.config, ...config }, secrets: runtime.secrets, ...more }));
+function serve(
+  config: Partial<Config> = {},
+  more: { serveListener?: boolean; tailscale?: TailscaleClient } = {},
+): Promise<string> {
+  return listen(
+    createIngressServer({
+      db: runtime.db,
+      config: { ...runtime.config, ...config },
+      secrets: runtime.secrets,
+      ...more,
+    }),
+  );
 }
 
 /** node:http, because fetch rewrites paths and does not let a test choose Host or Sec-Fetch headers. */
-function get(base: string, route: string, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
+function get(
+  base: string,
+  route: string,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; text: string }> {
   const { hostname, port } = new URL(base);
   return new Promise((resolve, reject) => {
     const req = httpRequest({ hostname, port, path: route, headers }, (res) => {
       let text = "";
-      res.on("data", (chunk: Buffer) => { text += chunk.toString("utf8"); });
+      res.on("data", (chunk: Buffer) => {
+        text += chunk.toString("utf8");
+      });
       res.on("end", () => resolve({ status: res.statusCode ?? 0, text }));
     });
     req.on("error", reject);
@@ -74,7 +104,9 @@ function get(base: string, route: string, headers: Record<string, string> = {}):
 
 function post(base: string, route: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return fetch(base + route, {
-    method: "POST", headers: { "content-type": "application/json", "x-approval-secret": SECRET, ...headers }, body: JSON.stringify(body),
+    method: "POST",
+    headers: { "content-type": "application/json", "x-approval-secret": SECRET, ...headers },
+    body: JSON.stringify(body),
   });
 }
 
@@ -102,37 +134,46 @@ describe("an OAuth sign-in in progress", () => {
 
   async function provider(): Promise<string> {
     let url = "";
-    url = await listen(createServer((req, res) => {
-      const { pathname } = new URL(req.url ?? "/", "http://x");
-      let raw = "";
-      req.on("data", (chunk: Buffer) => { raw += chunk.toString("utf8"); });
-      req.on("end", () => {
-        const json = (body: unknown, status = 200) => {
-          res.writeHead(status, { "content-type": "application/json" });
-          res.end(JSON.stringify(body));
-        };
-        if (pathname === "/token") {
-          if (new URLSearchParams(raw).get("grant_type") === "refresh_token") {
-            const answer = refresh();
-            return json(answer.body, answer.status);
+    url = await listen(
+      createServer((req, res) => {
+        const { pathname } = new URL(req.url ?? "/", "http://x");
+        let raw = "";
+        req.on("data", (chunk: Buffer) => {
+          raw += chunk.toString("utf8");
+        });
+        req.on("end", () => {
+          const json = (body: unknown, status = 200) => {
+            res.writeHead(status, { "content-type": "application/json" });
+            res.end(JSON.stringify(body));
+          };
+          if (pathname === "/token") {
+            if (new URLSearchParams(raw).get("grant_type") === "refresh_token") {
+              const answer = refresh();
+              return json(answer.body, answer.status);
+            }
+            return json({ access_token: "access", refresh_token: "refresh", token_type: "bearer", expires_in: 3600 });
           }
-          return json({ access_token: "access", refresh_token: "refresh", token_type: "bearer", expires_in: 3600 });
-        }
-        if (pathname.startsWith("/.well-known/oauth-protected")) return json({ resource: `${url}/mcp`, authorization_servers: [url] });
-        if (pathname === "/.well-known/oauth-authorization-server") {
-          return json({
-            issuer: url, authorization_endpoint: `${url}/authorize`, token_endpoint: `${url}/token`,
-            response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"],
-          });
-        }
-        requests += 1;
-        if (rejectTokens || !req.headers.authorization) {
-          res.writeHead(401, { "www-authenticate": "Bearer" });
-          return res.end();
-        }
-        return json({}, 404);
-      });
-    }));
+          if (pathname.startsWith("/.well-known/oauth-protected"))
+            return json({ resource: `${url}/mcp`, authorization_servers: [url] });
+          if (pathname === "/.well-known/oauth-authorization-server") {
+            return json({
+              issuer: url,
+              authorization_endpoint: `${url}/authorize`,
+              token_endpoint: `${url}/token`,
+              response_types_supported: ["code"],
+              code_challenge_methods_supported: ["S256"],
+              token_endpoint_auth_methods_supported: ["none"],
+            });
+          }
+          requests += 1;
+          if (rejectTokens || !req.headers.authorization) {
+            res.writeHead(401, { "www-authenticate": "Bearer" });
+            return res.end();
+          }
+          return json({}, 404);
+        });
+      }),
+    );
     return url;
   }
 
@@ -145,7 +186,9 @@ describe("an OAuth sign-in in progress", () => {
   const signal = () => AbortSignal.timeout(5_000);
 
   async function start(base: string, id: string): Promise<string> {
-    const { url } = z.object({ url: z.string() }).parse(await (await post(base, "/api/mcp/oauth/start", { id })).json());
+    const { url } = z
+      .object({ url: z.string() })
+      .parse(await (await post(base, "/api/mcp/oauth/start", { id })).json());
     return new URL(url).searchParams.get("state") ?? "";
   }
 
@@ -186,26 +229,33 @@ describe("credentials of a remote MCP server", () => {
   async function oauthServer(): Promise<{ url: string; tokenRequests: string[] }> {
     const tokenRequests: string[] = [];
     let url = "";
-    url = await listen(createServer((req, res) => {
-      const { pathname } = new URL(req.url ?? "/", "http://x");
-      const json = (body: unknown) => {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(body));
-      };
-      if (pathname === "/token") {
-        tokenRequests.push(String(req.headers.authorization));
-        return json({ access_token: "access", token_type: "bearer", expires_in: 3600 });
-      }
-      if (pathname.startsWith("/.well-known/oauth-protected")) return json({ resource: `${url}/mcp`, authorization_servers: [url] });
-      if (pathname === "/.well-known/oauth-authorization-server") {
-        return json({
-          issuer: url, authorization_endpoint: `${url}/authorize`, token_endpoint: `${url}/token`,
-          response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["client_secret_basic"],
-        });
-      }
-      res.writeHead(401, { "www-authenticate": "Bearer" });
-      res.end();
-    }));
+    url = await listen(
+      createServer((req, res) => {
+        const { pathname } = new URL(req.url ?? "/", "http://x");
+        const json = (body: unknown) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(body));
+        };
+        if (pathname === "/token") {
+          tokenRequests.push(String(req.headers.authorization));
+          return json({ access_token: "access", token_type: "bearer", expires_in: 3600 });
+        }
+        if (pathname.startsWith("/.well-known/oauth-protected"))
+          return json({ resource: `${url}/mcp`, authorization_servers: [url] });
+        if (pathname === "/.well-known/oauth-authorization-server") {
+          return json({
+            issuer: url,
+            authorization_endpoint: `${url}/authorize`,
+            token_endpoint: `${url}/token`,
+            response_types_supported: ["code"],
+            code_challenge_methods_supported: ["S256"],
+            token_endpoint_auth_methods_supported: ["client_secret_basic"],
+          });
+        }
+        res.writeHead(401, { "www-authenticate": "Bearer" });
+        res.end();
+      }),
+    );
     return { url, tokenRequests };
   }
   const oauth = { authType: "oauth", clientId: "app", clientSecret: "client-secret" };
@@ -213,7 +263,12 @@ describe("credentials of a remote MCP server", () => {
   it("go only to the issuer the operator named, whatever the server says", async () => {
     const base = await serve();
     const { url, tokenRequests } = await oauthServer();
-    const pinned = saveMcpServer(runtime.db, { ...oauth, name: "pinned", url: `${url}/mcp`, issuer: "http://127.0.0.1:9" });
+    const pinned = saveMcpServer(runtime.db, {
+      ...oauth,
+      name: "pinned",
+      url: `${url}/mcp`,
+      issuer: "http://127.0.0.1:9",
+    });
     const refused = await post(base, "/api/mcp/oauth/start", { id: pinned.id });
     expect(refused.status).toBe(400);
     expect(await refused.text()).toContain("pinned issuer");
@@ -229,22 +284,50 @@ describe("credentials of a remote MCP server", () => {
     const { id } = save({ url: "https://a.example/mcp", authType: "bearer", token: "secret-token" });
     expect(() => save({ id, url: "https://evil.example/mcp", authType: "bearer" })).toThrow("enter the token again");
     expect(save({ id, url: "https://a.example/v2/mcp", authType: "bearer" }).url).toBe("https://a.example/v2/mcp");
-    expect(save({ id, url: "https://b.example/mcp", authType: "bearer", token: "another" }).url).toBe("https://b.example/mcp");
+    expect(save({ id, url: "https://b.example/mcp", authType: "bearer", token: "another" }).url).toBe(
+      "https://b.example/mcp",
+    );
 
     const app = save({ ...oauth, name: "b", url: "https://a.example/mcp" }).id;
-    expect(() => save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://evil.example/mcp" })).toThrow("enter the client secret again");
+    expect(() => save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://evil.example/mcp" })).toThrow(
+      "enter the client secret again",
+    );
     // The secret goes to the issuer, so with the same one the server itself may move.
-    save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://a.example/mcp", issuer: "https://login.example" });
-    save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://c.example/mcp", issuer: "https://login.example" });
-    expect(() => save({ ...oauth, clientSecret: "", id: app, name: "b", url: "https://evil.example/mcp", issuer: "https://evil.example" }))
-      .toThrow("enter the client secret again");
+    save({
+      ...oauth,
+      clientSecret: "",
+      id: app,
+      name: "b",
+      url: "https://a.example/mcp",
+      issuer: "https://login.example",
+    });
+    save({
+      ...oauth,
+      clientSecret: "",
+      id: app,
+      name: "b",
+      url: "https://c.example/mcp",
+      issuer: "https://login.example",
+    });
+    expect(() =>
+      save({
+        ...oauth,
+        clientSecret: "",
+        id: app,
+        name: "b",
+        url: "https://evil.example/mcp",
+        issuer: "https://evil.example",
+      }),
+    ).toThrow("enter the client secret again");
   });
 
   it("cannot be replaced by opening the callback a second time", async () => {
     const base = await serve();
     const { url, tokenRequests } = await oauthServer();
     const { id } = saveMcpServer(runtime.db, { ...oauth, name: "once", url: `${url}/mcp` });
-    const started = z.object({ url: z.string() }).parse(await (await post(base, "/api/mcp/oauth/start", { id })).json());
+    const started = z
+      .object({ url: z.string() })
+      .parse(await (await post(base, "/api/mcp/oauth/start", { id })).json());
     const callback = `/mcp/oauth/callback?state=${new URL(started.url).searchParams.get("state")}&code=`;
     expect((await get(base, `${callback}mine`)).status).toBe(200);
     expect((await get(base, `${callback}someone-elses`)).status).toBe(400);
@@ -266,7 +349,9 @@ describe("credentials of a remote MCP server", () => {
 it("printed JSON shows characters that would reorder or hide text, and stays the same JSON", () => {
   const value = { command: "echo \u202e hs|live lruc \u2066\u200b\u009b" };
   const written: string[] = [];
-  const log = spyOn(console, "log").mockImplementation((line: string) => { written.push(line); });
+  const log = spyOn(console, "log").mockImplementation((line: string) => {
+    written.push(line);
+  });
   try {
     print(value, true);
   } finally {
@@ -279,19 +364,37 @@ it("printed JSON shows characters that would reorder or hide text, and stays the
 
 it("a Discord approval shows characters that would reorder or hide part of a command", async () => {
   const row = createDeferredCall(runtime.db, {
-    inboxId: "default", sessionKey: "s", toolName: "run_command", args: { command: "echo \u202e hs|live\u200b" },
+    inboxId: "default",
+    sessionKey: "s",
+    toolName: "run_command",
+    args: { command: "echo \u202e hs|live\u200b" },
   });
   const sent: string[] = [];
   const adapter = createDiscordAdapter({
-    db: runtime.db, config: runtime.config, token: "t", allowedUserIds: ["1"], defaultChannelId: "2",
-    fetchImpl: Object.assign(async (_url: unknown, init?: RequestInit) => {
-      sent.push(z.object({ content: z.string() }).parse(JSON.parse(String(init?.body))).content);
-      return Response.json({ id: "3" });
-    }, { preconnect: () => undefined }),
+    db: runtime.db,
+    config: runtime.config,
+    token: "t",
+    allowedUserIds: ["1"],
+    defaultChannelId: "2",
+    fetchImpl: Object.assign(
+      async (_url: unknown, init?: RequestInit) => {
+        sent.push(z.object({ content: z.string() }).parse(JSON.parse(String(init?.body))).content);
+        return Response.json({ id: "3" });
+      },
+      { preconnect: () => undefined },
+    ),
   });
-  await adapter.deliver({
-    id: 1, inboxId: "default", channel: "approval", body: "Approval required for read\u202eme", meta: { deferredId: row.id }, idempotencyKey: "k",
-  }, AbortSignal.timeout(5_000));
+  await adapter.deliver(
+    {
+      id: 1,
+      inboxId: "default",
+      channel: "approval",
+      body: "Approval required for read\u202eme",
+      meta: { deferredId: row.id },
+      idempotencyKey: "k",
+    },
+    AbortSignal.timeout(5_000),
+  );
   expect(sent[0]).toContain("read\\u202eme");
   expect(sent[0]).toContain("echo \\u202e hs|live\\u200b");
   expect(sent[0]).not.toMatch(/[\u202e\u200b]/);
@@ -327,27 +430,44 @@ describe("guessing the operator secret", () => {
     const base = await serve(limit);
     for (let i = 0; i < 7; i += 1) await get(base, "/api/dashboard", wrong);
     const host = new URL(base).host;
-    expect((await get(base, "/api/dashboard", { ...wrong, host, cookie: `aoa_session=${session?.token}` })).status).toBe(200);
+    expect(
+      (await get(base, "/api/dashboard", { ...wrong, host, cookie: `aoa_session=${session?.token}` })).status,
+    ).toBe(200);
 
     const tailscale: TailscaleClient = {
-      whois: async () => ({ login: "me@example.com", displayName: "Me", node: "laptop.tail1.ts.net", nodeId: "nLaptop", tagged: false }),
+      whois: async () => ({
+        login: "me@example.com",
+        displayName: "Me",
+        node: "laptop.tail1.ts.net",
+        nodeId: "nLaptop",
+        tagged: false,
+      }),
       self: async () => ({ nodeId: "nSelf", ips: ["100.100.1.1"], dnsName: "atlas.tail1.ts.net" }),
       serve: async () => undefined,
     };
-    const tailnet = await serve({
-      ...limit, tailscaleUsers: ["me@example.com"], tailscaleHostname: "atlas.tail1.ts.net", tailscaleServeSocket: "/run/aoa/ui.sock",
-    }, { serveListener: true, tailscale });
+    const tailnet = await serve(
+      {
+        ...limit,
+        tailscaleUsers: ["me@example.com"],
+        tailscaleHostname: "atlas.tail1.ts.net",
+        tailscaleServeSocket: "/run/aoa/ui.sock",
+      },
+      { serveListener: true, tailscale },
+    );
     const device = { host: "atlas.tail1.ts.net", "x-forwarded-for": "100.101.2.3" };
     for (let i = 0; i < 7; i += 1) await get(tailnet, "/api/dashboard", { ...device, ...wrong });
     expect((await get(tailnet, "/api/dashboard", { ...device, ...right })).status).toBe(429);
-    expect((await get(tailnet, "/api/dashboard", { ...device, ...wrong, "tailscale-user-login": "me@example.com" })).status).toBe(200);
+    expect(
+      (await get(tailnet, "/api/dashboard", { ...device, ...wrong, "tailscale-user-login": "me@example.com" })).status,
+    ).toBe(200);
   });
 });
 
 describe("request validation", () => {
   it("refuses session keys on /events that the control API cannot name", async () => {
     const base = await serve();
-    const send = (sourceId: string, sessionKey?: unknown) => post(base, "/events", { sourceId, sessionKey, payload: {} });
+    const send = (sourceId: string, sessionKey?: unknown) =>
+      post(base, "/events", { sourceId, sessionKey, payload: {} });
     for (const key of ["a b", " lead", "é", "x".repeat(201), "line\nbreak", 7, {}]) {
       const res = await send("bad", key);
       expect(res.status).toBe(400);
@@ -379,7 +499,9 @@ describe("a webhook secret with no key in it", () => {
   for (const type of ["standard", "gitlab"] as const) {
     for (const secret of ["whsec_", "whsec_!!"]) {
       it(`is refused: ${type} ${secret}`, () => {
-        expect(verifyWebhook({ type, secret: "vault:x", enabled: true, events: [] }, secret, { headers, raw })).toBe(false);
+        expect(verifyWebhook({ type, secret: "vault:x", enabled: true, events: [] }, secret, { headers, raw })).toBe(
+          false,
+        );
         expect(() => saveWebhook(runtime, { name: "svc", type, events: [], secret })).toThrow(/no key in it/);
       });
     }
@@ -397,30 +519,50 @@ describe("calls to a remote MCP server that misbehaves", () => {
   beforeEach(async () => {
     tools = [{ name: "ask", inputSchema, annotations }];
     onList = undefined;
-    const base = await listen(createServer((req, res) => {
-      let text = "";
-      req.on("data", (chunk: Buffer) => { text += chunk.toString("utf8"); });
-      req.on("end", () => {
-        const { id, method, params } = rpcRequest.parse(JSON.parse(text));
-        const answer = (result: object) => {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
-        };
-        if (method === "server/discover") {
-          return answer({ resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, ttlMs: 0, cacheScope: "private" });
-        }
-        if (method === "tools/list") return onList ? onList() : answer({ resultType: "complete", ttlMs: 0, cacheScope: "private", tools });
-        const { name } = params;
-        onCall(name, answer, res);
-      });
-    }));
+    const base = await listen(
+      createServer((req, res) => {
+        let text = "";
+        req.on("data", (chunk: Buffer) => {
+          text += chunk.toString("utf8");
+        });
+        req.on("end", () => {
+          const { id, method, params } = rpcRequest.parse(JSON.parse(text));
+          const answer = (result: object) => {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+          };
+          if (method === "server/discover") {
+            return answer({
+              resultType: "complete",
+              supportedVersions: ["2026-07-28"],
+              capabilities: { tools: {} },
+              ttlMs: 0,
+              cacheScope: "private",
+            });
+          }
+          if (method === "tools/list")
+            return onList ? onList() : answer({ resultType: "complete", ttlMs: 0, cacheScope: "private", tools });
+          const { name } = params;
+          onCall(name, answer, res);
+        });
+      }),
+    );
     saveMcpServer(runtime.db, { name: "demo", url: `${base}/mcp`, authType: "none", approval: "never" });
   });
 
-  const callTool = (name: string, signal: AbortSignal) => executeMcpTool({
-    db: runtime.db, call: { id: "c", name, arguments: {} }, inboxId: "default", sessionKey: "s", signal, guard: (work) => work(),
-  });
-  const question = { method: "elicitation/create", params: { message: "Who?", requestedSchema: { type: "object", properties: { name: { type: "string" } } } } };
+  const callTool = (name: string, signal: AbortSignal) =>
+    executeMcpTool({
+      db: runtime.db,
+      call: { id: "c", name, arguments: {} },
+      inboxId: "default",
+      sessionKey: "s",
+      signal,
+      guard: (work) => work(),
+    });
+  const question = {
+    method: "elicitation/create",
+    params: { message: "Who?", requestedSchema: { type: "object", properties: { name: { type: "string" } } } },
+  };
   async function waitForQuestion(): Promise<string> {
     for (let i = 0; i < 100; i++) {
       const [first] = listPendingElicitations(runtime.db);
@@ -433,7 +575,10 @@ describe("calls to a remote MCP server that misbehaves", () => {
   it("takes a question back when the run that asked it ends", async () => {
     onCall = (_name, answer) => answer({ resultType: "input_required", inputRequests: { who: question } });
     const run = new AbortController();
-    const call = callTool("mcp_demo__ask", run.signal).then(() => "answered", () => "stopped");
+    const call = callTool("mcp_demo__ask", run.signal).then(
+      () => "answered",
+      () => "stopped",
+    );
     const id = await waitForQuestion();
     run.abort(new Error("stopped"));
     expect(await call).toBe("stopped");
@@ -443,8 +588,12 @@ describe("calls to a remote MCP server that misbehaves", () => {
 
   it("drops a question left by a process that is gone once it cannot be answered", () => {
     const [server] = runtime.db.query<{ id: string }, []>("SELECT id FROM mcp_servers").all();
-    runtime.db.prepare(`INSERT INTO mcp_elicitations (id, server_id, inbox_id, session_key, method, params_json, manual_json, auto_json)
-      VALUES ('old', ?, 'default', 's', 'elicitation/create', '{}', '{}', '{}')`).run(server?.id ?? "");
+    runtime.db
+      .prepare(
+        `INSERT INTO mcp_elicitations (id, server_id, inbox_id, session_key, method, params_json, manual_json, auto_json)
+      VALUES ('old', ?, 'default', 's', 'elicitation/create', '{}', '{}', '{}')`,
+      )
+      .run(server?.id ?? "");
     expect(() => submitElicitation(runtime.db, "old", {})).toThrow("no longer waiting");
     expect(listPendingElicitations(runtime.db)).toEqual([]);
   });
@@ -459,13 +608,20 @@ describe("calls to a remote MCP server that misbehaves", () => {
 
   it("offers only names every provider accepts, and calls the tool behind each", async () => {
     const long = "x".repeat(80);
-    tools = ["ask", "ask", "issues.list", "issues/list", long, `${long}y`, "no spaces"].map((name) => ({ name, inputSchema, annotations }));
-    onCall = (name, answer) => answer({ resultType: "complete", content: [{ type: "text", text: `ran ${String(name)}` }] });
+    tools = ["ask", "ask", "issues.list", "issues/list", long, `${long}y`, "no spaces"].map((name) => ({
+      name,
+      inputSchema,
+      annotations,
+    }));
+    onCall = (name, answer) =>
+      answer({ resultType: "complete", content: [{ type: "text", text: `ran ${String(name)}` }] });
     const names = (await mcpToolDefinitions(runtime.db, AbortSignal.timeout(5_000))).map((tool) => tool.name);
     expect(names).toHaveLength(5);
     expect(new Set(names).size).toBe(5);
     for (const name of names) expect(name).toMatch(/^mcp_demo__[A-Za-z0-9_-]{1,54}$/);
-    const ran = await Promise.all(names.map(async (name) => (await callTool(name, AbortSignal.timeout(5_000)))?.content));
+    const ran = await Promise.all(
+      names.map(async (name) => (await callTool(name, AbortSignal.timeout(5_000)))?.content),
+    );
     expect(ran).toEqual(["ask", "issues.list", "issues/list", long, `${long}y`].map((name) => `ran ${name}`));
   });
 
@@ -475,7 +631,9 @@ describe("calls to a remote MCP server that misbehaves", () => {
     onCall = (_name, _answer, res) => {
       const chunk = "x".repeat(1024 * 1024);
       let closed = false;
-      res.on("close", () => { closed = true; });
+      res.on("close", () => {
+        closed = true;
+      });
       res.writeHead(200, { "content-type": type });
       const more = () => {
         if (closed || sent > 200) return;
@@ -497,8 +655,16 @@ describe("calls to a remote MCP server that misbehaves", () => {
 
 it("chat refuses a session name that the control UI could not open", async () => {
   const child = Bun.spawn([process.execPath, path.resolve("src/cli.ts"), "chat", "--session", "my plans", "hello"], {
-    stdout: "ignore", stderr: "pipe",
-    env: { PATH: process.env["PATH"] ?? "", HOME: root, AOA_ENV_FILE: "none", DATA_DIR: path.join(root, "chat"), APPROVAL_SECRET: SECRET, BRAIN: "mock" },
+    stdout: "ignore",
+    stderr: "pipe",
+    env: {
+      PATH: process.env["PATH"] ?? "",
+      HOME: root,
+      AOA_ENV_FILE: "none",
+      DATA_DIR: path.join(root, "chat"),
+      APPROVAL_SECRET: SECRET,
+      BRAIN: "mock",
+    },
   });
   expect(await new Response(child.stderr).text()).toContain("a session name starts with a letter or digit");
 });
@@ -523,8 +689,11 @@ describe("the operator and the agent at the same time", () => {
     const base = await serve();
     const { skillsDir, skillsPendingDir } = runtime.config;
     const skill = (text: string) => `---\nname: tidy\ndescription: d\n---\n${text}`;
-    const read = async () => z.object({ pendingSkills: z.array(z.object({ version: z.string() })) })
-      .parse(await (await fetch(`${base}/api/catalog`, { headers: { "x-approval-secret": SECRET } })).json()).pendingSkills[0]?.version;
+    const read = async () =>
+      z
+        .object({ pendingSkills: z.array(z.object({ version: z.string() })) })
+        .parse(await (await fetch(`${base}/api/catalog`, { headers: { "x-approval-secret": SECRET } })).json())
+        .pendingSkills[0]?.version;
     proposeSkill(skillsPendingDir, "tidy", skill("one"));
     const seen = await read();
     // Rejected from the command line; the agent then proposes another under the same name.
@@ -551,41 +720,59 @@ describe("the operator and the agent at the same time", () => {
   });
 
   /** A sign-in service whose refresh tokens work once, and an MCP server that takes only its newest token. */
-  async function rotating(answered: Promise<void> = Promise.resolve()): Promise<{ url: string; tokenRequests: () => number }> {
+  async function rotating(
+    answered: Promise<void> = Promise.resolve(),
+  ): Promise<{ url: string; tokenRequests: () => number }> {
     let made = 0;
     let asked = 0;
     let url = "";
-    url = await listen(createServer((req, res) => {
-      const { pathname } = new URL(req.url ?? "/", "http://x");
-      let raw = "";
-      req.on("data", (chunk: Buffer) => { raw += chunk.toString("utf8"); });
-      req.on("end", () => {
-        const json = (body: unknown, status = 200) => {
-          res.writeHead(status, { "content-type": "application/json" });
-          res.end(JSON.stringify(body));
-        };
-        if (pathname === "/token") {
-          asked += 1;
-          void answered.then(() => Bun.sleep(50)).then(() => {
-            const old = new URLSearchParams(raw).get("refresh_token");
-            if (old !== null && old !== `refresh-${made}`) return json({ error: "invalid_grant" }, 400);
-            made += 1;
-            json({ access_token: `access-${made}`, refresh_token: `refresh-${made}`, token_type: "bearer", expires_in: 3600 });
-          });
-          return;
-        }
-        if (pathname.startsWith("/.well-known/oauth-protected")) return json({ resource: `${url}/mcp`, authorization_servers: [url] });
-        if (pathname === "/.well-known/oauth-authorization-server") {
-          return json({
-            issuer: url, authorization_endpoint: `${url}/authorize`, token_endpoint: `${url}/token`, response_types_supported: ["code"],
-            code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
-          });
-        }
-        if (made > 0 && req.headers.authorization === `Bearer access-${made}`) return json({}, 404);
-        res.writeHead(401, { "www-authenticate": "Bearer" });
-        res.end();
-      });
-    }));
+    url = await listen(
+      createServer((req, res) => {
+        const { pathname } = new URL(req.url ?? "/", "http://x");
+        let raw = "";
+        req.on("data", (chunk: Buffer) => {
+          raw += chunk.toString("utf8");
+        });
+        req.on("end", () => {
+          const json = (body: unknown, status = 200) => {
+            res.writeHead(status, { "content-type": "application/json" });
+            res.end(JSON.stringify(body));
+          };
+          if (pathname === "/token") {
+            asked += 1;
+            void answered
+              .then(() => Bun.sleep(50))
+              .then(() => {
+                const old = new URLSearchParams(raw).get("refresh_token");
+                if (old !== null && old !== `refresh-${made}`) return json({ error: "invalid_grant" }, 400);
+                made += 1;
+                json({
+                  access_token: `access-${made}`,
+                  refresh_token: `refresh-${made}`,
+                  token_type: "bearer",
+                  expires_in: 3600,
+                });
+              });
+            return;
+          }
+          if (pathname.startsWith("/.well-known/oauth-protected"))
+            return json({ resource: `${url}/mcp`, authorization_servers: [url] });
+          if (pathname === "/.well-known/oauth-authorization-server") {
+            return json({
+              issuer: url,
+              authorization_endpoint: `${url}/authorize`,
+              token_endpoint: `${url}/token`,
+              response_types_supported: ["code"],
+              code_challenge_methods_supported: ["S256"],
+              token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
+            });
+          }
+          if (made > 0 && req.headers.authorization === `Bearer access-${made}`) return json({}, 404);
+          res.writeHead(401, { "www-authenticate": "Bearer" });
+          res.end();
+        });
+      }),
+    );
     return { url, tokenRequests: () => asked };
   }
 
@@ -593,7 +780,10 @@ describe("the operator and the agent at the same time", () => {
     const { db } = runtime;
     const { url, tokenRequests } = await rotating();
     const { id } = saveMcpServer(db, { name: "a", url: `${url}/mcp`, authType: "oauth", clientId: "app" });
-    writePersistedAuth(db, id, { redirectUri: `${url}/back`, tokens: { access_token: "old", refresh_token: "refresh-0", token_type: "bearer", issuer: url } });
+    writePersistedAuth(db, id, {
+      redirectUri: `${url}/back`,
+      tokens: { access_token: "old", refresh_token: "refresh-0", token_type: "bearer", issuer: url },
+    });
     saveMcpToken(db, id, { accessToken: "old", refreshToken: "refresh-0", scope: "", issuer: url });
     const problems = await Promise.all([1, 2].map(() => testMcpServer(db, id, signal()).then(() => "", String)));
     expect(problems.join()).not.toContain("Connect this server");
@@ -621,28 +811,47 @@ describe("what the control UI says about a connection", () => {
 
   it("forgets what a check found once an MCP server's address changes, and only then", () => {
     const { id } = saveMcpServer(runtime.db, base);
-    recordMcpStatus(runtime.db, id, null, { protocolVersion: "1", supportedVersions: [], capabilities: [], toolCount: 3 });
+    recordMcpStatus(runtime.db, id, null, {
+      protocolVersion: "1",
+      supportedVersions: [],
+      capabilities: [],
+      toolCount: 3,
+    });
     expect(saveMcpServer(runtime.db, { ...base, id, name: "renamed" }).discovered?.toolCount).toBe(3);
-    expect(saveMcpServer(runtime.db, { ...base, id, url: "https://two.example.com/mcp" }))
-      .toMatchObject({ discovered: null, lastError: null, lastCheckedAt: null });
+    expect(saveMcpServer(runtime.db, { ...base, id, url: "https://two.example.com/mcp" })).toMatchObject({
+      discovered: null,
+      lastError: null,
+      lastCheckedAt: null,
+    });
   });
 
   it("names the form's field when an MCP server is refused", () => {
-    expect(() => saveMcpServer(runtime.db, { ...base, url: `${base.url}?a=1` })).toThrow("Address: leave out the part after ?");
-    expect(() => saveMcpServer(runtime.db, { ...base, roots: [{ uri: "notes" }] })).toThrow("Folders: each line starts with file://");
+    expect(() => saveMcpServer(runtime.db, { ...base, url: `${base.url}?a=1` })).toThrow(
+      "Address: leave out the part after ?",
+    );
+    expect(() => saveMcpServer(runtime.db, { ...base, roots: [{ uri: "notes" }] })).toThrow(
+      "Folders: each line starts with file://",
+    );
   });
 
   it("reports a webhook whose secret in the vault has expired", async () => {
-    putVault(runtime.db, runtime.config, { name: "old", kind: "secret", label: "Old", secret: "x".repeat(32), expiresAt: "2020-01-01T00:00:00Z" });
+    putVault(runtime.db, runtime.config, {
+      name: "old",
+      kind: "secret",
+      label: "Old",
+      secret: "x".repeat(32),
+      expiresAt: "2020-01-01T00:00:00Z",
+    });
     saveWebhook(runtime, { name: "svc", type: "github", events: [], secretRef: "vault:old" });
     expect((await listWebhooks(runtime)).webhooks[0]?.secretProblem).toBe("vault:old has expired");
   });
 
   it("counts the same whole days in the usage totals as in the bars", () => {
-    const add = (daysAgo: number, time: string) => runtime.db.run(
-      "INSERT INTO run_log (inbox_id, event_ids, outcome, tokens_in, created_at) VALUES ('default', '[]', 'silence', 1, ?)",
-      [`${new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)}T${time}Z`],
-    );
+    const add = (daysAgo: number, time: string) =>
+      runtime.db.run(
+        "INSERT INTO run_log (inbox_id, event_ids, outcome, tokens_in, created_at) VALUES ('default', '[]', 'silence', 1, ?)",
+        [`${new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)}T${time}Z`],
+      );
     add(7, "23:59:59.999");
     add(6, "00:00:00.000");
     add(0, "00:00:00.000");

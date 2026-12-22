@@ -41,10 +41,12 @@ function readBuffer(memoryDir: string): string {
 }
 
 export function listBufferNotes(memoryDir: string): BufferNote[] {
-  return readBuffer(memoryDir).split("\n").flatMap((line) => {
-    const id = line.match(LINE)?.[1];
-    return id ? [{ id, line }] : [];
-  });
+  return readBuffer(memoryDir)
+    .split("\n")
+    .flatMap((line) => {
+      const id = line.match(LINE)?.[1];
+      return id ? [{ id, line }] : [];
+    });
 }
 
 export function isBufferKind(value: unknown): value is BufferKind {
@@ -61,9 +63,16 @@ export function appendBufferNote(
 ): string {
   const text = noteText(note.text);
   const current = readBuffer(memoryDir);
-  const ids = new Set(current.split("\n").map((line) => line.match(LINE)?.[1]).filter(Boolean));
+  const ids = new Set(
+    current
+      .split("\n")
+      .map((line) => line.match(LINE)?.[1])
+      .filter(Boolean),
+  );
   if (ids.size >= MAX_BUFFER_NOTES) {
-    throw new Error(`the buffer holds ${MAX_BUFFER_NOTES} notes; wait for the dream routine to consolidate them, or write_memory a topic note directly`);
+    throw new Error(
+      `the buffer holds ${MAX_BUFFER_NOTES} notes; wait for the dream routine to consolidate them, or write_memory a topic note directly`,
+    );
   }
   let id = randomBytes(3).toString("hex");
   while (ids.has(id)) id = randomBytes(3).toString("hex");
@@ -74,20 +83,28 @@ export function appendBufferNote(
 
 /** Keep a note from an untrusted session in notes/inferred.md, newest last; past the limit the oldest go. */
 export function appendUntrustedNote(
-  memoryDir: string, note: { text: string; kind: BufferKind; source: BufferSource; now?: Date },
+  memoryDir: string,
+  note: { text: string; kind: BufferKind; source: BufferSource; now?: Date },
 ): string {
   const line = `- ${noteDate(note.now)} ${note.kind} ${note.source}: ${noteText(note.text)}`;
   ensureMemoryLayout(memoryDir);
-  const lines = readMemoryFile(memoryDir, UNTRUSTED_FILE).split("\n").filter((item) => item.startsWith("- "));
-  writeMemoryFile(memoryDir, UNTRUSTED_FILE, `# Inferred notes\n\n${[...lines, line].slice(-MAX_BUFFER_NOTES).join("\n")}\n`,
-    { provenance: "inferred_untrusted" });
+  const lines = readMemoryFile(memoryDir, UNTRUSTED_FILE)
+    .split("\n")
+    .filter((item) => item.startsWith("- "));
+  writeMemoryFile(
+    memoryDir,
+    UNTRUSTED_FILE,
+    `# Inferred notes\n\n${[...lines, line].slice(-MAX_BUFFER_NOTES).join("\n")}\n`,
+    { provenance: "inferred_untrusted" },
+  );
   return UNTRUSTED_FILE;
 }
 
 function noteText(raw: string): string {
   const text = raw.replace(/\s+/g, " ").trim();
   if (!text) throw new Error("text is required");
-  if (text.length > MAX_BUFFER_TEXT) throw new Error(`text is longer than ${MAX_BUFFER_TEXT} characters; keep one fact per note`);
+  if (text.length > MAX_BUFFER_TEXT)
+    throw new Error(`text is longer than ${MAX_BUFFER_TEXT} characters; keep one fact per note`);
   return text;
 }
 
@@ -99,12 +116,14 @@ function noteDate(now = new Date()): string {
 export function dropBufferNotes(memoryDir: string, ids: string[]): { dropped: string[]; missing: string[] } {
   const wanted = new Set(ids);
   const dropped: string[] = [];
-  const kept = readBuffer(memoryDir).split("\n").filter((line) => {
-    const id = line.match(LINE)?.[1];
-    if (!id || !wanted.has(id)) return true;
-    dropped.push(id);
-    return false;
-  });
+  const kept = readBuffer(memoryDir)
+    .split("\n")
+    .filter((line) => {
+      const id = line.match(LINE)?.[1];
+      if (!id || !wanted.has(id)) return true;
+      dropped.push(id);
+      return false;
+    });
   if (dropped.length > 0) writeMemoryFile(memoryDir, BUFFER_FILE, kept.join("\n"), { allowManaged: true });
   return { dropped, missing: ids.filter((id) => !dropped.includes(id)) };
 }

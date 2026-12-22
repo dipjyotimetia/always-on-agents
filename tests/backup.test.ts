@@ -1,6 +1,15 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -11,7 +20,13 @@ import { inspectSchema, SCHEMA_VERSION, SchemaMismatchError, storedSchemaVersion
 import { createRuntime } from "../src/core/runtime.js";
 import { claimPendingBatch, insertEvent } from "../src/inbox/store.js";
 import {
-  assertSafeEntryPath, BackupError, createBackup, listArchives, readPassphrase, restoreBackup, verifyBackup,
+  assertSafeEntryPath,
+  BackupError,
+  createBackup,
+  listArchives,
+  readPassphrase,
+  restoreBackup,
+  verifyBackup,
 } from "../src/ops/backup.js";
 import { claimPendingOutbox, enqueueOutbox, resolveDelivery, retryOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
@@ -45,21 +60,45 @@ function configFor(name: string, overrides: Partial<Config> = {}): Config {
 }
 
 /** A source instance with one of everything a restore must bring back or reconcile. */
-async function seed(name = "src"): Promise<{ config: Config; ids: { sending: number; queued: number; approval: string } }> {
+async function seed(
+  name = "src",
+): Promise<{ config: Config; ids: { sending: number; queued: number; approval: string } }> {
   const runtime = createRuntime({ config: { ...configFor(name), minFollowupSeconds: 0 } });
   const { db, config } = runtime;
   insertEvent(db, { source: "webhook", sourceId: "pending-1", payload: { hello: 1 } });
   insertEvent(db, { source: "webhook", sourceId: "running-1", payload: { hello: 2 } });
   expect(claimPendingBatch(db, "default", 1)).toHaveLength(1);
-  createFollowup(db, { dueAt: new Date(Date.now() + 3_600_000), note: "later", minFollowupSeconds: 0, maxActiveFollowups: 10 });
+  createFollowup(db, {
+    dueAt: new Date(Date.now() + 3_600_000),
+    note: "later",
+    minFollowupSeconds: 0,
+    maxActiveFollowups: 10,
+  });
   const sending = enqueueOutbox(db, { body: "in flight", idempotencyKey: "a" });
   expect(claimPendingOutbox(db).map((row) => row.id)).toEqual([sending.id]);
   const queued = enqueueOutbox(db, { body: "queued", idempotencyKey: "b" });
-  const approval = createDeferredCall(db, { sessionKey: "s1", toolName: "send_external", args: { to: ["x@example.com"] } });
+  const approval = createDeferredCall(db, {
+    sessionKey: "s1",
+    toolName: "send_external",
+    args: { to: ["x@example.com"] },
+  });
   createDeferredCall(db, { sessionKey: "s1", toolName: "send_external", args: {}, ttlMs: -1000 });
   putVault(db, config, { name: "github", kind: "secret", label: "GitHub", secret: "ghp_secret_value" });
-  fundAccount(db, { accountId: inboxAccount("default"), amount: 5_000_000, idempotencyKey: "f1", reason: "", actor: "operator" });
-  placeHold(db, { accountId: inboxAccount("default"), amount: 1_000_000, idempotencyKey: "h1", reason: "run", actor: "runtime", ttlMs: 3_600_000 });
+  fundAccount(db, {
+    accountId: inboxAccount("default"),
+    amount: 5_000_000,
+    idempotencyKey: "f1",
+    reason: "",
+    actor: "operator",
+  });
+  placeHold(db, {
+    accountId: inboxAccount("default"),
+    amount: 1_000_000,
+    idempotencyKey: "h1",
+    reason: "run",
+    actor: "runtime",
+    ttlMs: 3_600_000,
+  });
   writeFileSync(path.join(config.memoryDir, "notes.md"), "remember the milk\n");
   writeFileSync(config.policyPath, JSON.stringify({ rules: [] }));
   mkdirSync(config.agentsDir, { recursive: true });
@@ -73,7 +112,10 @@ async function seed(name = "src"): Promise<{ config: Config; ids: { sending: num
 }
 
 /** An unencrypted archive built by hand, for entries a real backup would never write. */
-function handMade(entries: Array<{ path: string; data: Buffer }>, manifestFiles?: Array<{ path: string; size: number; sha256: string }>): Buffer {
+function handMade(
+  entries: Array<{ path: string; data: Buffer }>,
+  manifestFiles?: Array<{ path: string; size: number; sha256: string }>,
+): Buffer {
   const parts: Buffer[] = [];
   const head = (type: string, name: string, size: number) => {
     const bytes = Buffer.from(name);
@@ -86,13 +128,27 @@ function handMade(entries: Array<{ path: string; data: Buffer }>, manifestFiles?
     return buffer;
   };
   for (const entry of entries) parts.push(head("F", entry.path, entry.data.length), entry.data);
-  const manifest = Buffer.from(JSON.stringify({
-    format: 1, createdAt: new Date().toISOString(), appVersion: "test", schemaVersion: SCHEMA_VERSION, instanceId: null,
-    encrypted: false, vaultKey: "none", workspace: false, excluded: [], counts: {},
-    files: manifestFiles ?? entries.map((entry) => ({
-      path: entry.path, size: entry.data.length, sha256: createHash("sha256").update(entry.data).digest("hex"),
-    })),
-  }));
+  const manifest = Buffer.from(
+    JSON.stringify({
+      format: 1,
+      createdAt: new Date().toISOString(),
+      appVersion: "test",
+      schemaVersion: SCHEMA_VERSION,
+      instanceId: null,
+      encrypted: false,
+      vaultKey: "none",
+      workspace: false,
+      excluded: [],
+      counts: {},
+      files:
+        manifestFiles ??
+        entries.map((entry) => ({
+          path: entry.path,
+          size: entry.data.length,
+          sha256: createHash("sha256").update(entry.data).digest("hex"),
+        })),
+    }),
+  );
   parts.push(head("F", "manifest.json", manifest.length), manifest, Buffer.from("E"));
   const header = Buffer.from(JSON.stringify({ format: 1, compression: "gzip", encrypted: false }));
   const length = Buffer.alloc(4);
@@ -115,12 +171,28 @@ describe("backup and restore", () => {
     expect(backup.manifest.encrypted).toBe(true);
     expect(backup.manifest.vaultKey).toBe("included");
     const paths = backup.manifest.files.map((file) => file.path);
-    expect(paths).toEqual(expect.arrayContaining([
-      "data/runtime.db", "data/vault.key", "data/memory/notes.md", "data/policy.json", "data/agents/helper.md",
-    ]));
-    expect(paths.some((file) => file.startsWith("workspace/") || file.includes("browser-profile") || file.endsWith("STOP"))).toBe(false);
-    expect(backup.manifest.excluded.map((item) => item.path)).toEqual(expect.arrayContaining(["data/STOP", "data/browser-profile", "workspace"]));
-    expect(backup.manifest.counts).toMatchObject({ pendingEvents: 1, runningEvents: 1, sendingOutbox: 1, queuedOutbox: 1, activeTimers: 1 });
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "data/runtime.db",
+        "data/vault.key",
+        "data/memory/notes.md",
+        "data/policy.json",
+        "data/agents/helper.md",
+      ]),
+    );
+    expect(
+      paths.some((file) => file.startsWith("workspace/") || file.includes("browser-profile") || file.endsWith("STOP")),
+    ).toBe(false);
+    expect(backup.manifest.excluded.map((item) => item.path)).toEqual(
+      expect.arrayContaining(["data/STOP", "data/browser-profile", "workspace"]),
+    );
+    expect(backup.manifest.counts).toMatchObject({
+      pendingEvents: 1,
+      runningEvents: 1,
+      sendingOutbox: 1,
+      queuedOutbox: 1,
+      activeTimers: 1,
+    });
     expect(readFileSync(out).includes(Buffer.from("remember the milk"))).toBe(false);
 
     const verified = await verifyBackup({ input: out, passphrase: PASSPHRASE, tmpDir: path.join(root, "tmp") });
@@ -131,8 +203,19 @@ describe("backup and restore", () => {
     const restored = await restoreBackup({ config: target, input: out, passphrase: PASSPHRASE });
     expect(restored.stopped).toBe(true);
     expect(existsSync(target.stopPath)).toBe(true);
-    expect(restored.reconciled).toMatchObject({ eventsRequeued: 1, outboxUncertain: 1, approvalsExpired: 1, holdsReleased: 1 });
-    expect(restored.state).toMatchObject({ pendingEvents: 3, pendingApprovals: 1, queuedOutbox: 1, uncertainOutbox: 1, activeTimers: 1 });
+    expect(restored.reconciled).toMatchObject({
+      eventsRequeued: 1,
+      outboxUncertain: 1,
+      approvalsExpired: 1,
+      holdsReleased: 1,
+    });
+    expect(restored.state).toMatchObject({
+      pendingEvents: 3,
+      pendingApprovals: 1,
+      queuedOutbox: 1,
+      uncertainOutbox: 1,
+      activeTimers: 1,
+    });
     expect(restored.vault).toMatchObject({ source: "DATA_DIR/vault.key", active: 1, openable: 1 });
     expect(readFileSync(path.join(target.memoryDir, "notes.md"), "utf8")).toBe("remember the milk\n");
     expect(statSync(path.join(target.dataDir, "vault.key")).mode & 0o777).toBe(0o600);
@@ -143,14 +226,18 @@ describe("backup and restore", () => {
       expect(walletTotals(runtime.db, inboxAccount("default")).heldMicros).toBe(0);
       // The row that was mid-send is not picked up again on its own...
       expect(claimPendingOutbox(runtime.db).map((row) => row.id)).toEqual([ids.queued]);
-      const uncertain = runtime.db.query<{ status: string; meta: string }, [number]>("SELECT status, meta FROM outbox WHERE id = ?").get(ids.sending);
+      const uncertain = runtime.db
+        .query<{ status: string; meta: string }, [number]>("SELECT status, meta FROM outbox WHERE id = ?")
+        .get(ids.sending);
       expect(uncertain?.status).toBe("failed");
-      expect(uncertain?.meta).toContain("\"uncertain\":true");
+      expect(uncertain?.meta).toContain('"uncertain":true');
       // ...until the operator queues it again.
       expect(retryOutbox(runtime.db, ids.sending)).toBe(false);
       expect(resolveDelivery(runtime.db, ids.sending, "missing")).toBe(true);
       expect(claimPendingOutbox(runtime.db).map((row) => row.id)).toEqual([ids.sending]);
-      const lease = runtime.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM leases WHERE expires_at > ?").get(new Date().toISOString());
+      const lease = runtime.db
+        .query<{ n: number }, [string]>("SELECT count(*) AS n FROM leases WHERE expires_at > ?")
+        .get(new Date().toISOString());
       expect(lease?.n).toBe(0);
     } finally {
       await runtime.close();
@@ -162,7 +249,9 @@ describe("backup and restore", () => {
     const out = path.join(root, "backup.aoa");
     await createBackup({ config, out, passphrase: PASSPHRASE, scryptN: FAST });
     const tmpDir = path.join(root, "tmp");
-    await expect(verifyBackup({ input: out, passphrase: "not the right passphrase", tmpDir })).rejects.toThrow(/wrong passphrase/);
+    await expect(verifyBackup({ input: out, passphrase: "not the right passphrase", tmpDir })).rejects.toThrow(
+      /wrong passphrase/,
+    );
     await expect(verifyBackup({ input: out, tmpDir })).rejects.toThrow(/encrypted/);
 
     const bytes = readFileSync(out);
@@ -170,26 +259,45 @@ describe("backup and restore", () => {
     const at = bytes.length - 40;
     flipped.writeUInt8((flipped.readUInt8(at) ^ 0xff) & 0xff, at);
     writeFileSync(path.join(root, "flipped.aoa"), flipped);
-    await expect(verifyBackup({ input: path.join(root, "flipped.aoa"), passphrase: PASSPHRASE, tmpDir })).rejects.toThrow(/authentication/);
+    await expect(
+      verifyBackup({ input: path.join(root, "flipped.aoa"), passphrase: PASSPHRASE, tmpDir }),
+    ).rejects.toThrow(/authentication/);
 
     writeFileSync(path.join(root, "short.aoa"), bytes.subarray(0, bytes.length - 100));
-    await expect(verifyBackup({ input: path.join(root, "short.aoa"), passphrase: PASSPHRASE, tmpDir })).rejects.toThrow(BackupError);
+    await expect(verifyBackup({ input: path.join(root, "short.aoa"), passphrase: PASSPHRASE, tmpDir })).rejects.toThrow(
+      BackupError,
+    );
 
     // Editing the plaintext header (here: the scrypt cost) breaks every frame's authentication.
     const text = bytes.toString("latin1").replace(`"N":${FAST}`, `"N":${FAST * 2}`);
     writeFileSync(path.join(root, "header.aoa"), Buffer.from(text, "latin1"));
-    await expect(verifyBackup({ input: path.join(root, "header.aoa"), passphrase: PASSPHRASE, tmpDir })).rejects.toThrow(/wrong passphrase|authentication/);
+    await expect(
+      verifyBackup({ input: path.join(root, "header.aoa"), passphrase: PASSPHRASE, tmpDir }),
+    ).rejects.toThrow(/wrong passphrase|authentication/);
   });
 
   it("detects a checksum mismatch in an unencrypted archive", async () => {
     const db = validDbBytes();
     const file = path.join(root, "bad-sum.aoa");
-    writeFileSync(file, handMade([{ path: "data/runtime.db", data: db }], [{ path: "data/runtime.db", size: db.length, sha256: "0".repeat(64) }]));
+    writeFileSync(
+      file,
+      handMade(
+        [{ path: "data/runtime.db", data: db }],
+        [{ path: "data/runtime.db", size: db.length, sha256: "0".repeat(64) }],
+      ),
+    );
     await expect(verifyBackup({ input: file, tmpDir: path.join(root, "tmp") })).rejects.toThrow(/checksum mismatch/);
     const extra = path.join(root, "extra.aoa");
-    writeFileSync(extra, handMade([{ path: "data/runtime.db", data: db }, { path: "data/memory/x.md", data: Buffer.from("x") }], [
-      { path: "data/runtime.db", size: db.length, sha256: createHash("sha256").update(db).digest("hex") },
-    ]));
+    writeFileSync(
+      extra,
+      handMade(
+        [
+          { path: "data/runtime.db", data: db },
+          { path: "data/memory/x.md", data: Buffer.from("x") },
+        ],
+        [{ path: "data/runtime.db", size: db.length, sha256: createHash("sha256").update(db).digest("hex") }],
+      ),
+    );
     await expect(verifyBackup({ input: extra, tmpDir: path.join(root, "tmp") })).rejects.toThrow(/does not list/);
   });
 
@@ -208,7 +316,10 @@ describe("backup and restore", () => {
     expect(forced.warnings.join()).toContain("UNENCRYPTED");
 
     const fromEnv = await createBackup({
-      config: { ...config, vaultKey: "a".repeat(64) }, out: path.join(root, "env.aoa"), passphrase: PASSPHRASE, scryptN: FAST,
+      config: { ...config, vaultKey: "a".repeat(64) },
+      out: path.join(root, "env.aoa"),
+      passphrase: PASSPHRASE,
+      scryptN: FAST,
     });
     expect(fromEnv.manifest.vaultKey).toBe("env");
     expect(fromEnv.manifest.files.some((file) => file.path === "data/vault.key")).toBe(false);
@@ -227,12 +338,28 @@ describe("backup and restore", () => {
   });
 
   it("rejects unsafe entry paths and writes nothing outside the target", async () => {
-    for (const bad of ["/etc/passwd", "data/../../evil", "workspace/../x", "../x", "data/backups/x", "data/STOP", "other/x", "data\\x", "data//x"]) {
+    for (const bad of [
+      "/etc/passwd",
+      "data/../../evil",
+      "workspace/../x",
+      "../x",
+      "data/backups/x",
+      "data/STOP",
+      "other/x",
+      "data\\x",
+      "data//x",
+    ]) {
       expect(() => assertSafeEntryPath(bad)).toThrow(BackupError);
     }
     expect(() => assertSafeEntryPath("data/memory/notes.md")).not.toThrow();
     const file = path.join(root, "evil.aoa");
-    writeFileSync(file, handMade([{ path: "data/runtime.db", data: validDbBytes() }, { path: "data/../../escaped", data: Buffer.from("x") }]));
+    writeFileSync(
+      file,
+      handMade([
+        { path: "data/runtime.db", data: validDbBytes() },
+        { path: "data/../../escaped", data: Buffer.from("x") },
+      ]),
+    );
     const target = configFor("dst");
     await expect(restoreBackup({ config: target, input: file })).rejects.toThrow(/path traversal/);
     expect(existsSync(path.join(root, "escaped"))).toBe(false);
@@ -341,7 +468,11 @@ describe("schema versioning", () => {
     const first = instance();
     expect(first).toBeTruthy();
     expect(instance()).toBe(first);
-    expect(inspectSchema(file, { integrity: true })).toMatchObject({ state: "current", stored: SCHEMA_VERSION, integrity: ["ok"] });
+    expect(inspectSchema(file, { integrity: true })).toMatchObject({
+      state: "current",
+      stored: SCHEMA_VERSION,
+      integrity: ["ok"],
+    });
     openDb(":memory:").close();
   });
 

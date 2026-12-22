@@ -9,7 +9,17 @@ import { enqueueOutbox } from "../outbox/store.js";
 import { managedBackup } from "../ops/auto-backup.js";
 import { liveLeases, readPassphrase } from "../ops/backup.js";
 import {
-  checkCandidate, downloadRelease, installedExecutable, isNewer, latestVersion, previousPath, restorePrevious, swapBack, swapIn, UpdateError, withUpdateLock,
+  checkCandidate,
+  downloadRelease,
+  installedExecutable,
+  isNewer,
+  latestVersion,
+  previousPath,
+  restorePrevious,
+  swapBack,
+  swapIn,
+  UpdateError,
+  withUpdateLock,
 } from "../ops/update.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
@@ -57,7 +67,8 @@ function failedVersion(config: Config): string | undefined {
 async function waitForIdle(config: Config): Promise<void> {
   const db = openDb(config.dbPath);
   try {
-    const running = () => db.query<{ n: number }, []>("SELECT count(*) AS n FROM events WHERE status = 'running'").get()?.n ?? 0;
+    const running = () =>
+      db.query<{ n: number }, []>("SELECT count(*) AS n FROM events WHERE status = 'running'").get()?.n ?? 0;
     const deadline = Date.now() + IDLE_WAIT_MS;
     if (running() > 0) console.log("Waiting for the current work to finish...");
     while (running() > 0 && Date.now() < deadline) await delay(2_000);
@@ -94,13 +105,17 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
     return;
   }
   if (!overrides.executable && packaging() !== "executable") {
-    throw new UpdateError(packaging() === "container"
-      ? `version ${latest} is available. This runs in a container: update it on the host with ./scripts/setup.sh update`
-      : `version ${latest} is available. This is a source checkout: update it with git pull, bun install and bun run build`);
+    throw new UpdateError(
+      packaging() === "container"
+        ? `version ${latest} is available. This runs in a container: update it on the host with ./scripts/setup.sh update`
+        : `version ${latest} is available. This is a source checkout: update it with git pull, bun install and bun run build`,
+    );
   }
   const config = loadConfig();
   if (options.scheduled && failedVersion(config) === latest) {
-    console.log(`Skipping ${latest}: it did not start here, or you went back from it. Run \`always-on update\` to try again.`);
+    console.log(
+      `Skipping ${latest}: it did not start here, or you went back from it. Run \`always-on update\` to try again.`,
+    );
     return;
   }
   const executable = deps.executable();
@@ -108,11 +123,16 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
     await withUpdateLock(executable, () => install(deps, config, executable, current, latest));
   } catch (error) {
     if (options.scheduled) {
-      tellOperator(config, `The update to ${latest} did not go through, and ${current} keeps running: ${errorMessage(error).slice(0, 300)}`, `update-failed:${latest}`);
+      tellOperator(
+        config,
+        `The update to ${latest} did not go through, and ${current} keeps running: ${errorMessage(error).slice(0, 300)}`,
+        `update-failed:${latest}`,
+      );
     }
     throw error;
   }
-  if (options.scheduled) tellOperator(config, `I updated from ${current} to ${latest}.`, `updated:${current}:${latest}`);
+  if (options.scheduled)
+    tellOperator(config, `I updated from ${current} to ${latest}.`, `updated:${current}:${latest}`);
 }
 
 /** Downloads that an interrupted update left behind. Call with the update lock held. */
@@ -132,7 +152,13 @@ function reportedVersion(executable: string): string | undefined {
   }
 }
 
-async function install(deps: UpdateDeps, config: Config, executable: string, current: string, latest: string): Promise<void> {
+async function install(
+  deps: UpdateDeps,
+  config: Config,
+  executable: string,
+  current: string,
+  latest: string,
+): Promise<void> {
   removeLeftovers(executable);
   const next = `${executable}.new-${randomBytes(4).toString("hex")}`;
   try {
@@ -146,22 +172,28 @@ async function install(deps: UpdateDeps, config: Config, executable: string, cur
     const managed = deps.serviceActive();
     if (managed) await waitForIdle(config);
     swapIn(executable, next);
-    if (managed && !await deps.restart(config)) {
+    if (managed && !(await deps.restart(config))) {
       restorePrevious(executable);
-      writeFileSync(statePath(config), `${JSON.stringify({ failed: latest, at: new Date().toISOString() })}\n`, { mode: 0o600 });
+      writeFileSync(statePath(config), `${JSON.stringify({ failed: latest, at: new Date().toISOString() })}\n`, {
+        mode: 0o600,
+      });
       const recovered = await deps.restart(config);
-      throw new UpdateError(`${latest} did not start, so ${current} was put back${recovered ? " and is running" : ", but it is not running either; see `always-on service logs`"}`);
+      throw new UpdateError(
+        `${latest} did not start, so ${current} was put back${recovered ? " and is running" : ", but it is not running either; see `always-on service logs`"}`,
+      );
     }
     rmSync(statePath(config), { force: true });
     console.log(`Updated from ${current} to ${latest}. Undo with: always-on update --rollback`);
-    if (!managed && liveLeases(config.dbPath).length > 0) console.log("The running agent still uses the old version; restart it to finish.");
+    if (!managed && liveLeases(config.dbPath).length > 0)
+      console.log("The running agent still uses the old version; restart it to finish.");
   } finally {
     rmSync(next, { force: true });
   }
 }
 
 async function rollbackCommand(deps: UpdateDeps): Promise<void> {
-  if (deps.executable === defaults.executable && packaging() !== "executable") throw new UpdateError("rollback is for the standalone executable");
+  if (deps.executable === defaults.executable && packaging() !== "executable")
+    throw new UpdateError("rollback is for the standalone executable");
   const config = loadConfig();
   const executable = deps.executable();
   await withUpdateLock(executable, async () => {
@@ -169,14 +201,19 @@ async function rollbackCommand(deps: UpdateDeps): Promise<void> {
     if (!existsSync(previous)) throw new UpdateError("there is no previous version to go back to");
     const version = reportedVersion(previous) ?? "";
     // Not appVersion(): with a broken update, it is always-on.previous that runs this.
-    const left = reportedVersion(executable) ?? await deps.latest().catch(() => undefined) ?? appVersion();
+    const left = reportedVersion(executable) ?? (await deps.latest().catch(() => undefined)) ?? appVersion();
     deps.checkCandidate(previous, version);
     const managed = deps.serviceActive();
     if (managed) await waitForIdle(config);
     swapBack(executable);
     // The nightly update would otherwise bring the version you just left straight back.
-    writeFileSync(statePath(config), `${JSON.stringify({ failed: left, at: new Date().toISOString() })}\n`, { mode: 0o600 });
-    if (managed && !await deps.restart(config)) throw new UpdateError(`went back to ${version}, but it did not start; see \`always-on service logs\``);
-    console.log(`Went back to ${version}.${!managed && liveLeases(config.dbPath).length > 0 ? " Restart the running agent to use it." : ""}`);
+    writeFileSync(statePath(config), `${JSON.stringify({ failed: left, at: new Date().toISOString() })}\n`, {
+      mode: 0o600,
+    });
+    if (managed && !(await deps.restart(config)))
+      throw new UpdateError(`went back to ${version}, but it did not start; see \`always-on service logs\``);
+    console.log(
+      `Went back to ${version}.${!managed && liveLeases(config.dbPath).length > 0 ? " Restart the running agent to use it." : ""}`,
+    );
   });
 }

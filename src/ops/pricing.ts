@@ -81,7 +81,12 @@ export const BUILTIN_PRICES: readonly PriceRow[] = [
   { provider: "anthropic", model: "claude-opus-5-5", input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
   { provider: "anthropic", model: "claude-sonnet-5-5", input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
   {
-    provider: "anthropic", model: "claude-haiku-5-5", input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01,
+    provider: "anthropic",
+    model: "claude-haiku-5-5",
+    input: 0.1,
+    output: 0.5,
+    cacheWrite: 0.125,
+    cacheRead: 0.01,
     long: { aboveInputTokens: 100_000, input: 0.5, output: 2.5, cacheWrite: 0.625, cacheRead: 0.05 },
   },
   { provider: "anthropic", model: "claude-opus-5", input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
@@ -93,29 +98,53 @@ export const BUILTIN_PRICES: readonly PriceRow[] = [
   { provider: "anthropic", model: "claude-haiku-4-5", input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 },
   // OpenAI
   {
-    provider: "openai", model: "gpt-5.5", input: 5, output: 30, cacheRead: 0.5,
+    provider: "openai",
+    model: "gpt-5.5",
+    input: 5,
+    output: 30,
+    cacheRead: 0.5,
     long: { aboveInputTokens: OPENAI_LONG, input: 10, output: 45, cacheRead: 1 },
   },
   { provider: "openai", model: "gpt-5.5-pro", input: 30, output: 180 },
   {
-    provider: "openai", model: "gpt-5.4", input: 2.5, output: 15, cacheRead: 0.25,
+    provider: "openai",
+    model: "gpt-5.4",
+    input: 2.5,
+    output: 15,
+    cacheRead: 0.25,
     long: { aboveInputTokens: OPENAI_LONG, input: 5, output: 22.5, cacheRead: 0.5 },
   },
   { provider: "openai", model: "gpt-5.4-mini", input: 0.75, output: 4.5, cacheRead: 0.075 },
   {
-    provider: "openai", model: "gpt-6.3-astra", input: 8, output: 40, cacheRead: 0.4,
+    provider: "openai",
+    model: "gpt-6.3-astra",
+    input: 8,
+    output: 40,
+    cacheRead: 0.4,
     long: { aboveInputTokens: OPENAI_LONG, input: 16, output: 60, cacheRead: 0.8 },
   },
   {
-    provider: "openai", model: "gpt-6.2-sol", input: 2, output: 10, cacheRead: 0.1,
+    provider: "openai",
+    model: "gpt-6.2-sol",
+    input: 2,
+    output: 10,
+    cacheRead: 0.1,
     long: { aboveInputTokens: OPENAI_LONG, input: 4, output: 15, cacheRead: 0.2 },
   },
   {
-    provider: "openai", model: "gpt-6.1-terra", input: 1, output: 5, cacheRead: 0.05,
+    provider: "openai",
+    model: "gpt-6.1-terra",
+    input: 1,
+    output: 5,
+    cacheRead: 0.05,
     long: { aboveInputTokens: OPENAI_LONG, input: 2, output: 7.5, cacheRead: 0.1 },
   },
   {
-    provider: "openai", model: "gpt-6-luna", input: 0.1, output: 0.5, cacheRead: 0.01,
+    provider: "openai",
+    model: "gpt-6-luna",
+    input: 0.1,
+    output: 0.5,
+    cacheRead: 0.01,
     long: { aboveInputTokens: OPENAI_LONG, input: 0.2, output: 0.75, cacheRead: 0.02 },
   },
   // Google Gemini. 3.8 and 3.6 Flash are at an introductory price through 2026-12-31.
@@ -126,7 +155,11 @@ export const BUILTIN_PRICES: readonly PriceRow[] = [
   { provider: "gemini", model: "gemini-3.5-flash-lite", input: 0.3, output: 2.5, cacheRead: 0.03 },
   { provider: "gemini", model: "gemini-3.1-flash-lite", input: 0.25, output: 1.5, cacheRead: 0.025 },
   {
-    provider: "gemini", model: "gemini-3.1-pro-preview", input: 2, output: 12, cacheRead: 0.2,
+    provider: "gemini",
+    model: "gemini-3.1-pro-preview",
+    input: 2,
+    output: 12,
+    cacheRead: 0.2,
     long: { aboveInputTokens: 200_000, input: 4, output: 18, cacheRead: 0.4 },
   },
   { provider: "gemini", model: "gemini-4-argon", input: 4, output: 20, cacheRead: 0.2, since: "2026-12-01" },
@@ -141,16 +174,29 @@ const ratesShape = {
   cacheRead: rate.optional(),
   cacheWrite: rate.optional(),
 };
-const overrideRow = z.object({
-  ...ratesShape,
-  long: z.object({ ...ratesShape, aboveInputTokens: z.number().int().positive() }).strict().optional(),
-  since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-}).strict();
-const overrideFile = z.object({
-  /** Keys are `model`, `model*`, `provider/model` or `provider/model*`. */
-  models: z.record(z.string().min(1).max(200), overrideRow),
-}).strict();
+const overrideRow = z
+  .object({
+    ...ratesShape,
+    long: z
+      .object({ ...ratesShape, aboveInputTokens: z.number().int().positive() })
+      .strict()
+      .optional(),
+    since: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    until: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+  })
+  .strict();
+const overrideFile = z
+  .object({
+    /** Keys are `model`, `model*`, `provider/model` or `provider/model*`. */
+    models: z.record(z.string().min(1).max(200), overrideRow),
+  })
+  .strict();
 
 export type PricingFileStatus = {
   path: string;
@@ -177,7 +223,9 @@ export function parsePricingFile(text: string): PriceRow[] {
     if (!model) throw new Error(`invalid pricing.json key: ${key}`);
     const { long, since, until, cacheRead, cacheWrite, input, output } = value;
     return {
-      model, input, output,
+      model,
+      input,
+      output,
       ...(provider ? { provider } : {}),
       ...(cacheRead !== undefined ? { cacheRead } : {}),
       ...(cacheWrite !== undefined ? { cacheWrite } : {}),
@@ -189,10 +237,16 @@ export function parsePricingFile(text: string): PriceRow[] {
 }
 
 function compactRates(value: {
-  aboveInputTokens: number; input: number; output: number; cacheRead?: number | undefined; cacheWrite?: number | undefined;
+  aboveInputTokens: number;
+  input: number;
+  output: number;
+  cacheRead?: number | undefined;
+  cacheWrite?: number | undefined;
 }): Rates & { aboveInputTokens: number } {
   return {
-    aboveInputTokens: value.aboveInputTokens, input: value.input, output: value.output,
+    aboveInputTokens: value.aboveInputTokens,
+    input: value.input,
+    output: value.output,
     ...(value.cacheRead !== undefined ? { cacheRead: value.cacheRead } : {}),
     ...(value.cacheWrite !== undefined ? { cacheWrite: value.cacheWrite } : {}),
   };
@@ -260,7 +314,12 @@ function inWindow(row: PriceRow, day: string): boolean {
   return (!row.since || row.since <= day) && (!row.until || day <= row.until);
 }
 
-function bestRow(rows: readonly PriceRow[], provider: string | undefined, model: string, day: string): PriceRow | undefined {
+function bestRow(
+  rows: readonly PriceRow[],
+  provider: string | undefined,
+  model: string,
+  day: string,
+): PriceRow | undefined {
   let best: PriceRow | undefined;
   let bestScore = 0;
   for (const row of rows) {
@@ -283,7 +342,10 @@ function normalizeProvider(provider: string | undefined): string | undefined {
 
 /** The price of one provider's model, from overrides, the built-in table or the fallback rates. */
 export function priceFor(
-  config: PricingConfig, provider: string | undefined, model: string | undefined, now = new Date(),
+  config: PricingConfig,
+  provider: string | undefined,
+  model: string | undefined,
+  now = new Date(),
 ): ResolvedPrice {
   const kind = normalizeProvider(provider);
   const day = now.toISOString().slice(0, 10);
@@ -301,8 +363,10 @@ export function priceFor(
 
 function fromRow(row: PriceRow, source: PriceSource): ResolvedPrice {
   return {
-    source, match: row.provider ? `${row.provider}/${row.model}` : row.model,
-    input: row.input, output: row.output,
+    source,
+    match: row.provider ? `${row.provider}/${row.model}` : row.model,
+    input: row.input,
+    output: row.output,
     ...(row.cacheRead !== undefined ? { cacheRead: row.cacheRead } : {}),
     ...(row.cacheWrite !== undefined ? { cacheWrite: row.cacheWrite } : {}),
     ...(row.long ? { long: row.long } : {}),
@@ -315,12 +379,12 @@ export function costOf(usage: TokenUsage, price: ResolvedPrice): number {
   const cacheRead = clampTokens(usage.cacheReadTokens);
   const cacheWrite = clampTokens(usage.cacheWriteTokens);
   const input = Math.max(0, clampTokens(usage.inputTokens) - cacheRead - cacheWrite);
-  const usd = (
-    input * rates.input +
-    cacheRead * (rates.cacheRead ?? rates.input) +
-    cacheWrite * (rates.cacheWrite ?? rates.input) +
-    clampTokens(usage.outputTokens) * rates.output
-  ) / 1_000_000;
+  const usd =
+    (input * rates.input +
+      cacheRead * (rates.cacheRead ?? rates.input) +
+      cacheWrite * (rates.cacheWrite ?? rates.input) +
+      clampTokens(usage.outputTokens) * rates.output) /
+    1_000_000;
   return Number.isFinite(usd) && usd > 0 ? usd : 0;
 }
 
@@ -330,7 +394,10 @@ function clampTokens(value: number | undefined): number {
 
 /** Cost of one model call by the provider and model that answered it. */
 export function callCost(
-  config: PricingConfig, provider: string | undefined, model: string | undefined, usage: TokenUsage,
+  config: PricingConfig,
+  provider: string | undefined,
+  model: string | undefined,
+  usage: TokenUsage,
 ): { usd: number; price: ResolvedPrice } {
   const price = priceFor(config, provider, model);
   return { usd: costOf(usage, price), price };
@@ -355,7 +422,10 @@ export type PriceTableRow = Rates & {
 };
 
 /** Every row with its source, for `always-on pricing`. */
-export function priceTable(config: PricingConfig, now = new Date()): {
+export function priceTable(
+  config: PricingConfig,
+  now = new Date(),
+): {
   file: PricingFileStatus;
   fallback: Rates;
   rows: PriceTableRow[];
@@ -363,16 +433,25 @@ export function priceTable(config: PricingConfig, now = new Date()): {
   const day = now.toISOString().slice(0, 10);
   const overrides = loadOverrides(config.pricingPath).rows;
   const view = (row: PriceRow, source: "override" | "builtin", active: boolean): PriceTableRow => ({
-    provider: row.provider ?? "*", model: row.model, source, active,
-    input: row.input, output: row.output,
+    provider: row.provider ?? "*",
+    model: row.model,
+    source,
+    active,
+    input: row.input,
+    output: row.output,
     ...(row.cacheRead !== undefined ? { cacheRead: row.cacheRead } : {}),
     ...(row.cacheWrite !== undefined ? { cacheWrite: row.cacheWrite } : {}),
     ...(row.since ? { since: row.since } : {}),
     ...(row.until ? { until: row.until } : {}),
     ...(row.long ? { long: row.long } : {}),
   });
-  const shadowed = (row: PriceRow) => overrides.some((item) => inWindow(item, day) &&
-    item.model.toLowerCase() === row.model.toLowerCase() && (!item.provider || item.provider === row.provider));
+  const shadowed = (row: PriceRow) =>
+    overrides.some(
+      (item) =>
+        inWindow(item, day) &&
+        item.model.toLowerCase() === row.model.toLowerCase() &&
+        (!item.provider || item.provider === row.provider),
+    );
   return {
     file: pricingFileStatus(config),
     fallback: { input: config.costPerMTokIn, output: config.costPerMTokOut },

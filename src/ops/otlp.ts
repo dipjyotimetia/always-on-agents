@@ -79,7 +79,9 @@ export class OtlpHttpTransport {
 }
 
 function result(ok: boolean): ExportResult {
-  return ok ? { code: ExportResultCode.SUCCESS } : { code: ExportResultCode.FAILED, error: new Error("OTLP export failed") };
+  return ok
+    ? { code: ExportResultCode.SUCCESS }
+    : { code: ExportResultCode.FAILED, error: new Error("OTLP export failed") };
 }
 
 /** A span with some attributes left out, for a destination that must not receive them. */

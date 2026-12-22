@@ -49,8 +49,14 @@ function parseField(field: string, min: number, max: number): Set<number> {
 export function parseCron(expression: string): CronSpec {
   const normalized = ALIASES[expression.trim().toLowerCase()] ?? expression.trim();
   const [minute, hour, day, month, weekday, ...extra] = normalized.split(/\s+/);
-  if (minute === undefined || hour === undefined || day === undefined || month === undefined ||
-      weekday === undefined || extra.length > 0) {
+  if (
+    minute === undefined ||
+    hour === undefined ||
+    day === undefined ||
+    month === undefined ||
+    weekday === undefined ||
+    extra.length > 0
+  ) {
     throw new Error("cron expression needs 5 fields: minute hour day month weekday");
   }
   const weekdays = parseField(weekday, 0, 7);
@@ -81,8 +87,12 @@ function dayMatches(spec: CronSpec, wall: Date): boolean {
 }
 
 function matches(spec: CronSpec, wall: Date): boolean {
-  return spec.months.has(wall.getUTCMonth() + 1) && dayMatches(spec, wall) &&
-    spec.hours.has(wall.getUTCHours()) && spec.minutes.has(wall.getUTCMinutes());
+  return (
+    spec.months.has(wall.getUTCMonth() + 1) &&
+    dayMatches(spec, wall) &&
+    spec.hours.has(wall.getUTCHours()) &&
+    spec.minutes.has(wall.getUTCMinutes())
+  );
 }
 
 /** The clock jumped forward to `at`, over a local time that matches. */

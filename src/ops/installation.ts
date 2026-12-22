@@ -27,7 +27,10 @@ async function checkBrowser(config: Pick<Config, "browser" | "browserExecutable"
   if (config.browserExecutable) {
     const ok = executable(config.browserExecutable);
     return {
-      enabled: true, ok, executable: config.browserExecutable, source: "BROWSER_EXECUTABLE",
+      enabled: true,
+      ok,
+      executable: config.browserExecutable,
+      source: "BROWSER_EXECUTABLE",
       ...(ok ? {} : { problem: "BROWSER_EXECUTABLE is not an executable file" }),
     };
   }
@@ -36,8 +39,12 @@ async function checkBrowser(config: Pick<Config, "browser" | "browserExecutable"
     const file = chromium.executablePath();
     if (file && existsSync(file)) return { enabled: true, ok: true, executable: file, source: "playwright" };
     return {
-      enabled: true, ok: false, ...(file ? { executable: file } : {}), source: "playwright",
-      problem: "Chromium is not installed. Set BROWSER_EXECUTABLE to a Chromium or Chrome binary, run `bunx playwright-core install chromium`, or set BROWSER=false.",
+      enabled: true,
+      ok: false,
+      ...(file ? { executable: file } : {}),
+      source: "playwright",
+      problem:
+        "Chromium is not installed. Set BROWSER_EXECUTABLE to a Chromium or Chrome binary, run `bunx playwright-core install chromium`, or set BROWSER=false.",
     };
   } catch (error) {
     return { enabled: true, ok: false, problem: `playwright-core unavailable: ${errorMessage(error)}` };
@@ -59,7 +66,9 @@ export async function installationDoctor(config: Config) {
     ...buildReport(),
     ui: config.enableUi ? uiSummary(config) : "disabled",
     browser: await checkBrowser(config),
-    git: git ? { ok: true, path: git } : { ok: false, problem: "git not found: checkpoints and rollback are unavailable" },
+    git: git
+      ? { ok: true, path: git }
+      : { ok: false, problem: "git not found: checkpoints and rollback are unavailable" },
     ripgrep: Bun.which("rg") ?? null,
     bubblewrap: Bun.which("bwrap") ?? null,
     docker: Bun.which("docker") ?? null,

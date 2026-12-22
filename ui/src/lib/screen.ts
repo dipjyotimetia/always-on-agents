@@ -12,7 +12,11 @@ export function pageSize(available: Size): Size {
 }
 
 /** Where a click on the picture falls on the page, which may be shown smaller than it is. */
-export function pagePoint(click: { x: number; y: number }, box: Size & { left: number; top: number }, page: Size): { x: number; y: number } {
+export function pagePoint(
+  click: { x: number; y: number },
+  box: Size & { left: number; top: number },
+  page: Size,
+): { x: number; y: number } {
   const scale = (at: number, start: number, shown: number, real: number) =>
     shown <= 0 ? 0 : clamp(((at - start) / shown) * real, 0, Math.max(0, real - 1));
   return { x: scale(click.x, box.left, box.width, page.width), y: scale(click.y, box.top, box.height, page.height) };
@@ -38,7 +42,11 @@ export function isDrag(points: readonly BrowserPoint[]): boolean {
 }
 
 /** The tab to show: the one the address names; without one, the tab already on screen (`stay`), then one that waits for the operator. */
-export function pickTab(tabs: readonly BrowserTab[], param: string | null, stay: string | null): BrowserTab | undefined {
+export function pickTab(
+  tabs: readonly BrowserTab[],
+  param: string | null,
+  stay: string | null,
+): BrowserTab | undefined {
   if (param !== null) return tabs.find((tab) => tab.key === param);
   return tabs.find((tab) => tab.key === stay) ?? tabs.find((tab) => tab.handover) ?? tabs[0];
 }

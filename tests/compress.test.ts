@@ -24,7 +24,16 @@ beforeEach(async () => {
   writeFileSync(path.join(uiDir, "index.html"), "<!doctype html><title>x</title>");
   writeFileSync(path.join(uiDir, "assets", "index-abc.js"), SCRIPT);
   writeFileSync(path.join(uiDir, "assets", "tiny-abc.js"), "1");
-  runtime = createRuntime({ config: { dataDir: path.join(root, "data"), dbPath: path.join(root, "agent.db"), brain: "mock", approvalSecret: SECRET, enableUi: true, uiDir } });
+  runtime = createRuntime({
+    config: {
+      dataDir: path.join(root, "data"),
+      dbPath: path.join(root, "agent.db"),
+      brain: "mock",
+      approvalSecret: SECRET,
+      enableUi: true,
+      uiDir,
+    },
+  });
   const server = createIngressServer({ db: runtime.db, config: runtime.config });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -41,11 +50,19 @@ afterEach(async () => {
 /** node:http, because fetch decompresses and hides the header. */
 function raw(url: string, encoding?: string): Promise<{ headers: IncomingHttpHeaders; body: Buffer }> {
   return new Promise((resolve, reject) => {
-    get({ host: "127.0.0.1", port, path: url, headers: { "x-approval-secret": SECRET, ...(encoding ? { "accept-encoding": encoding } : {}) } }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer) => chunks.push(chunk));
-      res.on("end", () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
-    }).on("error", reject);
+    get(
+      {
+        host: "127.0.0.1",
+        port,
+        path: url,
+        headers: { "x-approval-secret": SECRET, ...(encoding ? { "accept-encoding": encoding } : {}) },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+      },
+    ).on("error", reject);
   });
 }
 
@@ -58,7 +75,8 @@ describe("compression", () => {
   });
 
   it("gzips large API answers only, and only when asked", async () => {
-    for (let index = 0; index < 30; index += 1) insertEvent(runtime.db, { source: "hook", sourceId: `e${index}`, payload: { text: "same words ".repeat(20) } });
+    for (let index = 0; index < 30; index += 1)
+      insertEvent(runtime.db, { source: "hook", sourceId: `e${index}`, payload: { text: "same words ".repeat(20) } });
     const packed = await raw("/api/events", "gzip, br");
     expect(packed.headers["content-encoding"]).toBe("gzip");
     expect(packed.headers.vary).toBe("accept-encoding");

@@ -28,11 +28,28 @@ let probe: BwrapProbe | undefined;
  */
 export function probeBwrap(): BwrapProbe {
   if (probe) return probe;
-  const result = spawnSync("bwrap", [
-    "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-    "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup-try",
-    "/bin/true",
-  ], { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 });
+  const result = spawnSync(
+    "bwrap",
+    [
+      "--die-with-parent",
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev",
+      "/dev",
+      "--proc",
+      "/proc",
+      "--tmpfs",
+      "/tmp",
+      "--unshare-pid",
+      "--unshare-ipc",
+      "--unshare-uts",
+      "--unshare-net",
+      "--unshare-cgroup-try",
+      "/bin/true",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 },
+  );
   if (result.error) probe = { ok: false, reason: "bubblewrap is not installed" };
   else if (result.status === 0) probe = { ok: true };
   else {
@@ -57,10 +74,22 @@ const ENV_ALLOWLIST: readonly string[] = ["PATH", "LANG", "LC_ALL", "TZ", "TERM"
  * so tests can check that and so a future allowlist edit cannot let one through.
  */
 export const RUNTIME_SECRET_ENV: readonly string[] = [
-  "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "DISCORD_BOT_TOKEN", "AGENTMAIL_API_KEY", "BRAVE_SEARCH_API_KEY",
-  "WEBHOOK_SECRET", "APPROVAL_SECRET", "VAULT_KEY", "OP_SERVICE_ACCOUNT_TOKEN",
-  "LANGFUSE_SECRET_KEY", "LANGFUSE_PUBLIC_KEY", "OTEL_EXPORTER_OTLP_HEADERS",
-  "OTEL_EXPORTER_OTLP_TRACES_HEADERS", "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "DISCORD_BOT_TOKEN",
+  "AGENTMAIL_API_KEY",
+  "BRAVE_SEARCH_API_KEY",
+  "WEBHOOK_SECRET",
+  "APPROVAL_SECRET",
+  "VAULT_KEY",
+  "OP_SERVICE_ACCOUNT_TOKEN",
+  "LANGFUSE_SECRET_KEY",
+  "LANGFUSE_PUBLIC_KEY",
+  "OTEL_EXPORTER_OTLP_HEADERS",
+  "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+  "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
 ].flatMap((name) => [name, `${name}_FILE`]);
 
 export function scrubbedEnv(config: Config, extra: Record<string, string> = {}): Record<string, string> {
@@ -85,17 +114,26 @@ const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx
  * and the network is unshared unless enabled.
  */
 export function bwrapArgs(
-  config: Config, cwd: string, env: Record<string, string> | undefined, network = config.sandboxNetwork,
+  config: Config,
+  cwd: string,
+  env: Record<string, string> | undefined,
+  network = config.sandboxNetwork,
 ): string[] {
   const args = ["--die-with-parent", "--new-session"];
   for (const dir of SYSTEM_DIRS) args.push("--ro-bind-try", dir, dir);
   args.push(
-    "--dev", "/dev",
-    "--proc", "/proc",
-    "--tmpfs", "/tmp",
-    "--tmpfs", "/run",
-    "--tmpfs", "/var",
-    "--dir", "/var/tmp",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+    "--tmpfs",
+    "/tmp",
+    "--tmpfs",
+    "/run",
+    "--tmpfs",
+    "/var",
+    "--dir",
+    "/var/tmp",
   );
   // /etc may hold the runtime's env file; hide the usual places it lives.
   for (const secret of ["/etc/always-on-agents", "/etc/shadow", "/etc/gshadow", "/etc/sudoers.d", "/etc/ssh"]) {
@@ -164,7 +202,10 @@ export function workspaceCwd(config: Config, requested?: string): string {
 }
 
 export type RunCommandOptions = {
-  command: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal;
+  command: string;
+  cwd?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
   /** Extra variables, such as one brokered secret. */
   env?: Record<string, string>;
   /** Override SANDBOX_NETWORK for this command. */
@@ -175,20 +216,31 @@ export type RunCommandOptions = {
 
 /** Run a command in the workspace sandbox, as an `aoa.sandbox.command` span. */
 export async function runCommand(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
-  return span("aoa.sandbox.command", {
-    attributes: { "aoa.sandbox.mode": resolveSandboxQuietly(config), "aoa.sandbox.network": opts.network ?? config.sandboxNetwork },
-  }, async (traced) => {
-    traced.content("aoa.command", opts.command);
-    const result = await runCommandInner(config, opts);
-    traced.set({
-      "process.exit.code": result.exitCode ?? undefined,
-      "aoa.command.timed_out": result.timedOut,
-      "aoa.command.truncated": result.truncated,
-      "aoa.command.sandboxed": result.sandboxed,
-    });
-    if (result.exitCode !== 0) traced.fail(result.timedOut ? "command timed out" : `exit ${result.exitCode ?? result.signal ?? "none"}`, "command_failed");
-    return result;
-  });
+  return span(
+    "aoa.sandbox.command",
+    {
+      attributes: {
+        "aoa.sandbox.mode": resolveSandboxQuietly(config),
+        "aoa.sandbox.network": opts.network ?? config.sandboxNetwork,
+      },
+    },
+    async (traced) => {
+      traced.content("aoa.command", opts.command);
+      const result = await runCommandInner(config, opts);
+      traced.set({
+        "process.exit.code": result.exitCode ?? undefined,
+        "aoa.command.timed_out": result.timedOut,
+        "aoa.command.truncated": result.truncated,
+        "aoa.command.sandboxed": result.sandboxed,
+      });
+      if (result.exitCode !== 0)
+        traced.fail(
+          result.timedOut ? "command timed out" : `exit ${result.exitCode ?? result.signal ?? "none"}`,
+          "command_failed",
+        );
+      return result;
+    },
+  );
 }
 
 /**
@@ -224,12 +276,29 @@ async function runCommandInner(config: Config, opts: RunCommandOptions): Promise
   }
   if (mode === "docker") return executeRemote(config, cwd, opts.command, timeoutMs, opts.signal);
   const viaSpawn = Boolean(opts.env && Object.keys(opts.env).length > 0);
-  const [file, argv] = mode === "bwrap"
-    ? ["bwrap", [...bwrapArgs(config, cwd, viaSpawn ? undefined : env, opts.network ?? config.sandboxNetwork), "/bin/sh", "-c", opts.command]] as const
-    : ["/bin/sh", ["-c", opts.command]] as const;
+  const [file, argv] =
+    mode === "bwrap"
+      ? ([
+          "bwrap",
+          [
+            ...bwrapArgs(config, cwd, viaSpawn ? undefined : env, opts.network ?? config.sandboxNetwork),
+            "/bin/sh",
+            "-c",
+            opts.command,
+          ],
+        ] as const)
+      : (["/bin/sh", ["-c", opts.command]] as const);
 
-  return runProcess(file, argv, cwd, mode === "bwrap" && !viaSpawn ? {} : env, timeoutMs,
-    config.maxToolOutputBytes, mode !== "none", opts.signal);
+  return runProcess(
+    file,
+    argv,
+    cwd,
+    mode === "bwrap" && !viaSpawn ? {} : env,
+    timeoutMs,
+    config.maxToolOutputBytes,
+    mode !== "none",
+    opts.signal,
+  );
 }
 
 export function formatCommandResult(result: CommandResult): string {
@@ -248,9 +317,12 @@ export async function checkDocker(config: Config, signal?: AbortSignal): Promise
   if (config.sandbox !== "docker") return;
   const result = await runCommand(config, {
     command: 'test "$(id -u)" != 0 && test -w /workspace && test ! -S /var/run/docker.sock && echo ready',
-    timeoutMs: 10000, ...(signal ? { signal } : {}),
+    timeoutMs: 10000,
+    ...(signal ? { signal } : {}),
   });
   if (result.exitCode !== 0 || result.stdout.trim() !== "ready" || result.timedOut) {
-    throw new Error(`SANDBOX=docker probe failed. Check the executor service, image and workspace permissions. ${result.stderr.slice(0, 300)}`);
+    throw new Error(
+      `SANDBOX=docker probe failed. Check the executor service, image and workspace permissions. ${result.stderr.slice(0, 300)}`,
+    );
   }
 }

@@ -1,11 +1,6 @@
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
-import type {
-  Brain,
-  BrainInput,
-  BrainOutput,
-  ToolCall,
-} from "../types.js";
+import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 import { parseJsonObject } from "../../util/json.js";
 import { calledToolName } from "./tool-name.js";
 
@@ -22,7 +17,7 @@ export interface OpenAiChatClient {
     completions: {
       create: (
         body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming,
-      options?: { signal?: AbortSignal },
+        options?: { signal?: AbortSignal },
       ) => Promise<OpenAI.Chat.ChatCompletion>;
     };
   };
@@ -38,20 +33,25 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
 
   return {
     async complete(input: BrainInput): Promise<BrainOutput> {
-      const response = await client.chat.completions.create({
-        model: opts.model,
-        messages: toOpenAiMessages(input),
-        ...(input.tools.length > 0 ? {
-          tools: input.tools.map((tool) => ({
-            type: "function" as const,
-            function: {
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.inputSchema,
-            },
-          })),
-        } : {}),
-      }, input.signal ? { signal: input.signal } : undefined);
+      const response = await client.chat.completions.create(
+        {
+          model: opts.model,
+          messages: toOpenAiMessages(input),
+          ...(input.tools.length > 0
+            ? {
+                tools: input.tools.map((tool) => ({
+                  type: "function" as const,
+                  function: {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters: tool.inputSchema,
+                  },
+                })),
+              }
+            : {}),
+        },
+        input.signal ? { signal: input.signal } : undefined,
+      );
 
       const choice = response.choices[0]?.message;
       const cached = response.usage?.prompt_tokens_details?.cached_tokens ?? 0;
@@ -102,9 +102,7 @@ function createOfficialClient(opts: OpenAiBrainOptions): OpenAiChatClient {
   };
 }
 
-function toOpenAiMessages(
-  input: BrainInput,
-): OpenAI.Chat.ChatCompletionMessageParam[] {
+function toOpenAiMessages(input: BrainInput): OpenAI.Chat.ChatCompletionMessageParam[] {
   const out: OpenAI.Chat.ChatCompletionMessageParam[] = [];
   const prefix = input.cacheableSystemPrefix?.trim();
   if (prefix) out.push({ role: "system", content: prefix });

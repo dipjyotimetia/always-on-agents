@@ -29,8 +29,12 @@ export function dbStatusCommand(): void {
   const config = loadConfig();
   const status = inspectSchema(config.dbPath, { integrity: true });
   console.log(JSON.stringify({ ...status, backups: listArchives(config) }, null, 2));
-  if (status.state === "does not match this build" || status.state === "unreadable" ||
-      (status.integrity && status.integrity.join() !== "ok")) process.exitCode = 1;
+  if (
+    status.state === "does not match this build" ||
+    status.state === "unreadable" ||
+    (status.integrity && status.integrity.join() !== "ok")
+  )
+    process.exitCode = 1;
 }
 
 export async function backupVerifyCommand(input: string, options: PassphraseOptions): Promise<void> {
@@ -66,9 +70,18 @@ export async function backupCommand(options: BackupOptions): Promise<void> {
     ...passphraseFrom(options),
   });
   const { files, excluded, ...manifest } = result.manifest;
-  const summary = JSON.stringify({
-    out: result.out, bytes: result.bytes, files: files.length, manifest, excluded, pruned: result.pruned,
-  }, null, 2);
+  const summary = JSON.stringify(
+    {
+      out: result.out,
+      bytes: result.bytes,
+      files: files.length,
+      manifest,
+      excluded,
+      pruned: result.pruned,
+    },
+    null,
+    2,
+  );
   // With --out - the archive is on stdout, so the summary goes to stderr.
   if (result.out === "-") console.error(summary);
   else console.log(summary);
@@ -84,7 +97,11 @@ export interface RestoreOptions extends PassphraseOptions {
 export async function restoreCommand(input: string, options: RestoreOptions): Promise<void> {
   const config = loadConfig();
   const result = await restoreBackup({
-    config, input, force: options.force === true, stop: options.stop !== false, ...passphraseFrom(options),
+    config,
+    input,
+    force: options.force === true,
+    stop: options.stop !== false,
+    ...passphraseFrom(options),
   });
   console.log(JSON.stringify(result, null, 2));
   for (const warning of result.warnings) console.error(`warning: ${warning}`);

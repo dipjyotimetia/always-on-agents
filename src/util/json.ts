@@ -72,5 +72,8 @@ export function expectShape<T>(schema: ZodType<T>, value: unknown, label: string
 
 /** What is wrong with a file the operator wrote, in one line: where, and why. */
 export function problemsOf(error: ZodError): string {
-  return error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`).join("; ");
+  return error.issues
+    .slice(0, 3)
+    .map((issue) => `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`)
+    .join("; ");
 }

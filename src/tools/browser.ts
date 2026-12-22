@@ -21,9 +21,20 @@ import { numberField, stringField } from "../util/json.js";
  * that matches BROWSER_TRUSTED_HOSTS.
  */
 export const BROWSER_TOOLS = new Set([
-  "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_select",
-  "browser_press", "browser_hover", "browser_scroll", "browser_wait", "browser_tabs",
-  "browser_screenshot", "browser_back", "browser_handover", "browser_close",
+  "browser_navigate",
+  "browser_snapshot",
+  "browser_click",
+  "browser_type",
+  "browser_select",
+  "browser_press",
+  "browser_hover",
+  "browser_scroll",
+  "browser_wait",
+  "browser_tabs",
+  "browser_screenshot",
+  "browser_back",
+  "browser_handover",
+  "browser_close",
 ]);
 
 /** Tools that act on what the page shows, so an approval must name the page and the element. */
@@ -79,7 +90,9 @@ export class BrowserManager {
 
   /** Close tabs nothing has used for a while, and the browser once no tab is left. */
   async closeIdle(now = Date.now(), idleMs = TAB_IDLE_MS): Promise<number> {
-    const idle = [...this.sessions.keys()].filter((key) => now - (this.lastUsed.get(key) ?? 0) >= idleMs && !this.keepOpen(key));
+    const idle = [...this.sessions.keys()].filter(
+      (key) => now - (this.lastUsed.get(key) ?? 0) >= idleMs && !this.keepOpen(key),
+    );
     for (const key of idle) {
       await this.closePage(key);
       this.expired.add(key);
@@ -141,8 +154,10 @@ export class BrowserManager {
     await this.closing;
     this.context ??= this.launch().catch((error: unknown) => {
       this.context = undefined;
-      throw new Error(`browser unavailable: ${errorMessage(error)}. ` +
-        "Install Chromium with `bunx playwright-core install chromium` or set BROWSER_EXECUTABLE.");
+      throw new Error(
+        `browser unavailable: ${errorMessage(error)}. ` +
+          "Install Chromium with `bunx playwright-core install chromium` or set BROWSER_EXECUTABLE.",
+      );
     });
     const context = await this.context;
     const existing = this.sessions.get(key);
@@ -170,7 +185,9 @@ export class BrowserManager {
     });
     page.on("dialog", (dialog) => {
       const accept = dialog.type() === "alert" || dialog.type() === "beforeunload" || tabs.acceptDialogs;
-      tabs.notes.push(`the page showed a ${dialog.type()} dialog, ${accept ? "accepted" : "dismissed"}: ${JSON.stringify(dialog.message().slice(0, 300))}`);
+      tabs.notes.push(
+        `the page showed a ${dialog.type()} dialog, ${accept ? "accepted" : "dismissed"}: ${JSON.stringify(dialog.message().slice(0, 300))}`,
+      );
       void (accept ? dialog.accept() : dialog.dismiss()).catch(() => undefined);
     });
     page.on("close", () => {
@@ -228,7 +245,10 @@ export class BrowserManager {
         return false;
       }
     }
-    return hosts.length > 0 && hosts.every((host) => this.config.browserTrustedHosts.some((pattern) => globMatch(pattern, host)));
+    return (
+      hosts.length > 0 &&
+      hosts.every((host) => this.config.browserTrustedHosts.some((pattern) => globMatch(pattern, host)))
+    );
   }
 
   async closePage(key: string): Promise<void> {
@@ -256,7 +276,9 @@ export class BrowserManager {
 /** The session's tabs for a tool that needs a page already open. */
 function openTabs(browser: BrowserManager, key: string): Tabs {
   if (browser.takeExpired(key)) {
-    throw new Error("this session's tab was closed after 30 minutes without use; open the page again with browser_navigate");
+    throw new Error(
+      "this session's tab was closed after 30 minutes without use; open the page again with browser_navigate",
+    );
   }
   const tabs = browser.tabs(key);
   if (!tabs) throw new Error("no page is open; use browser_navigate first");
@@ -264,18 +286,24 @@ function openTabs(browser: BrowserManager, key: string): Tabs {
 }
 
 function assertNotHeld(browser: BrowserManager, key: string): void {
-  if (browser.isHeld(key)) throw new Error("the operator is using this tab right now; end this run or do something else until they hand it back");
+  if (browser.isHeld(key))
+    throw new Error(
+      "the operator is using this tab right now; end this run or do something else until they hand it back",
+    );
 }
 
 /** The operator can take the tab over while an action runs. What they do there is not the model's to read. */
 function assertStillNotHeld(browser: BrowserManager, key: string): void {
   if (browser.isHeld(key)) {
-    throw new Error("the operator took over this tab while the action ran. It may have taken effect; look at the page once they hand it back, before you repeat it");
+    throw new Error(
+      "the operator took over this tab while the action ran. It may have taken effect; look at the page once they hand it back, before you repeat it",
+    );
   }
 }
 
 function refArg(value: unknown): string {
-  if (typeof value !== "string" || !REF.test(value)) throw new Error("ref must look like e12 or f1e3, from browser_snapshot");
+  if (typeof value !== "string" || !REF.test(value))
+    throw new Error("ref must look like e12 or f1e3, from browser_snapshot");
   return value;
 }
 
@@ -292,7 +320,7 @@ async function describeRef(page: Page, ref: string): Promise<string> {
 /** The element a ref names. Playwright would wait for a missing one until its timeout. */
 async function locate(page: Page, ref: string): Promise<Locator> {
   const found = page.getByRef(ref);
-  if (await found.count() === 0) throw new Error(`${ref} is no longer on the page; take a new browser_snapshot`);
+  if ((await found.count()) === 0) throw new Error(`${ref} is no longer on the page; take a new browser_snapshot`);
   return found;
 }
 
@@ -312,7 +340,10 @@ async function withElement<T>(page: Page, ref: string, use: (element: ElementHan
  * the request waits. Undefined for tools that do not act on page content.
  */
 export async function browserTarget(
-  browser: BrowserManager, key: string, name: string, args: Record<string, unknown>,
+  browser: BrowserManager,
+  key: string,
+  name: string,
+  args: Record<string, unknown>,
 ): Promise<BrowserTarget | undefined> {
   if (!PAGE_ACTIONS.has(name) && name !== "browser_handover") return undefined;
   const { active } = openTabs(browser, key);
@@ -334,7 +365,7 @@ async function assertSameTarget(page: Page, ref: string | undefined, expected: B
   if (page.url() !== expected.page) {
     throw new Error("the tab is on another page than the one that was approved; look at it again and ask again");
   }
-  if (ref !== undefined && expected.element !== undefined && await describeRef(page, ref) !== expected.element) {
+  if (ref !== undefined && expected.element !== undefined && (await describeRef(page, ref)) !== expected.element) {
     throw new Error("the element changed after it was approved; look at the page again and ask again");
   }
 }
@@ -371,7 +402,8 @@ export async function runBrowserTool(
   }
   const tabs = target ? await browser.open(key) : openTabs(browser, key);
   return await guarded(browser, tabs, async () => {
-    if (expected) await assertSameTarget(tabs.active, name === "browser_press" ? undefined : refArg(args["ref"]), expected);
+    if (expected)
+      await assertSameTarget(tabs.active, name === "browser_press" ? undefined : refArg(args["ref"]), expected);
     assertNotHeld(browser, key);
     const done = await actOnPage(config, tabs, name, args, target);
     assertStillNotHeld(browser, key);
@@ -393,7 +425,11 @@ async function guarded<T>(browser: BrowserManager, tabs: Tabs, work: () => Promi
 
 /** Act, and return text only when the result is not the page itself. */
 async function actOnPage(
-  config: Config, tabs: Tabs, name: string, args: Record<string, unknown>, target: URL | undefined,
+  config: Config,
+  tabs: Tabs,
+  name: string,
+  args: Record<string, unknown>,
+  target: URL | undefined,
 ): Promise<string | undefined> {
   const page = tabs.active;
   const str = (field: string) => stringField(args, field) ?? "";
@@ -427,7 +463,8 @@ async function actOnPage(
       await (await element()).hover();
       break;
     case "browser_press":
-      if (!/^[A-Za-z0-9+]{1,30}$/.test(str("key"))) throw new Error("key must be a key name such as Enter or Control+L");
+      if (!/^[A-Za-z0-9+]{1,30}$/.test(str("key")))
+        throw new Error("key must be a key name such as Enter or Control+L");
       await page.keyboard.press(str("key"));
       break;
     case "browser_scroll":
@@ -436,7 +473,11 @@ async function actOnPage(
       break;
     case "browser_wait": {
       const seconds = Math.min(MAX_WAIT_SECONDS, Math.max(0, numberField(args, "seconds") ?? 10));
-      if (str("text")) await page.getByText(str("text")).first().waitFor({ timeout: Math.max(1, seconds * 1000) });
+      if (str("text"))
+        await page
+          .getByText(str("text"))
+          .first()
+          .waitFor({ timeout: Math.max(1, seconds * 1000) });
       else await page.waitForTimeout(seconds * 1000);
       return undefined;
     }
@@ -449,7 +490,12 @@ async function actOnPage(
       const png = await page.screenshot({ fullPage: args["full_page"] === true });
       // Written like write_file, so a planted symlink cannot send the PNG outside the workspace.
       const file = await lockWorkspace(config, () =>
-        writeWorkspaceFile(config, path.join("screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`), png));
+        writeWorkspaceFile(
+          config,
+          path.join("screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`),
+          png,
+        ),
+      );
       return `saved screenshot to ${file} (${page.url()})`;
     }
     case "browser_snapshot":
@@ -466,8 +512,12 @@ async function tabsTool(tabs: Tabs, args: Record<string, unknown>): Promise<stri
   const index = numberField(args, "index");
   const action = stringField(args, "action") ?? "list";
   if (action === "list") {
-    const rows = await Promise.all(tabs.pages.map(async (page, at) =>
-      `${at + 1}. ${await page.title().catch(() => "")} (${page.url()})${page === tabs.active ? " [active]" : ""}`));
+    const rows = await Promise.all(
+      tabs.pages.map(
+        async (page, at) =>
+          `${at + 1}. ${await page.title().catch(() => "")} (${page.url()})${page === tabs.active ? " [active]" : ""}`,
+      ),
+    );
     return rows.join("\n");
   }
   const chosen = index === undefined ? undefined : tabs.pages[index - 1];
@@ -486,12 +536,17 @@ async function tabsTool(tabs: Tabs, args: Record<string, unknown>): Promise<stri
 /** Let the effect of an action show: a navigation, a new tab, or a script updating the page. */
 async function settle(tabs: Tabs): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 400));
-  if (!tabs.active.isClosed()) await tabs.active.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => undefined);
+  if (!tabs.active.isClosed())
+    await tabs.active.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => undefined);
 }
 
 /** The active tab as the model sees it, once its address has been checked again. */
 async function showPage(
-  config: Config, browser: BrowserManager, key: string, tabs: Tabs, offset: number,
+  config: Config,
+  browser: BrowserManager,
+  key: string,
+  tabs: Tabs,
+  offset: number,
 ): Promise<{ content: string; untrusted: boolean }> {
   const page = tabs.active;
   const landed = page.url();
@@ -518,7 +573,9 @@ async function showPage(
   const content = [
     `URL: ${page.url()}`,
     `Title: ${title}`,
-    ...(tabs.pages.length > 1 ? [`Tabs: ${tabs.pages.length} open, showing ${tabs.pages.indexOf(page) + 1} (see browser_tabs)`] : []),
+    ...(tabs.pages.length > 1
+      ? [`Tabs: ${tabs.pages.length} open, showing ${tabs.pages.indexOf(page) + 1} (see browser_tabs)`]
+      : []),
     ...notes.map((note) => `Note: ${note}`),
     "",
     textWindow(snapshot, offset, Math.min(config.maxToolOutputBytes, 30_000)),
@@ -535,7 +592,11 @@ export type SecretField = { ref: string; origins: readonly string[]; value: () =
  * the very element that is filled; a navigation in between makes the fill fail.
  */
 export async function fillSecrets(
-  config: Config, browser: BrowserManager, key: string, fields: readonly SecretField[], submit: boolean,
+  config: Config,
+  browser: BrowserManager,
+  key: string,
+  fields: readonly SecretField[],
+  submit: boolean,
   expected?: { page: string; elements: readonly string[] },
 ): Promise<{ content: string; untrusted: boolean }> {
   const tabs = openTabs(browser, key);
@@ -595,7 +656,9 @@ export function assertOrigin(url: string, origins: readonly string[]): void {
 
 /** The page and the fields of a secret fill, for the approval card. */
 export async function secretFillTarget(
-  browser: BrowserManager, key: string, refs: readonly string[],
+  browser: BrowserManager,
+  key: string,
+  refs: readonly string[],
 ): Promise<{ page: string; elements: string[] }> {
   const { active } = openTabs(browser, key);
   const elements: string[] = [];

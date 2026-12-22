@@ -47,7 +47,8 @@ export interface DoctorFacts {
 }
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-const duration = (ms: number) => (ms < 5_400_000 ? plural(Math.max(1, Math.round(ms / 60_000)), "minute") : plural(Math.round(ms / 3_600_000), "hour"));
+const duration = (ms: number) =>
+  ms < 5_400_000 ? plural(Math.max(1, Math.round(ms / 60_000)), "minute") : plural(Math.round(ms / 3_600_000), "hour");
 const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 async function modelCheck(config: Config, probe: boolean): Promise<Check> {
@@ -56,18 +57,34 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
   try {
     kind = resolveBrainKind(config);
   } catch (error) {
-    return { status: "fail", name, detail: errorMessage(error), fix: "always-on config set with the name of the missing key" };
+    return {
+      status: "fail",
+      name,
+      detail: errorMessage(error),
+      fix: "always-on config set with the name of the missing key",
+    };
   }
   if (kind === "mock") {
-    return { status: "warn", name, detail: "offline demo model: it only repeats what you send", fix: "always-on config set BRAIN=anthropic ANTHROPIC_API_KEY" };
+    return {
+      status: "warn",
+      name,
+      detail: "offline demo model: it only repeats what you send",
+      fix: "always-on config set BRAIN=anthropic ANTHROPIC_API_KEY",
+    };
   }
   if (!probe) return { status: "ok", name, detail: `${kind} (run doctor --probe to test the key)` };
   const result = await checkProvider(config, kind);
   if (result.ok) return { status: "ok", name, detail: `${kind} answers, model ${result.model}` };
   return {
-    status: "fail", name, detail: result.message,
-    fix: result.reason === "key" ? `always-on config set ${kind.toUpperCase()}_API_KEY`
-      : result.reason === "model" ? `always-on config set ${kind.toUpperCase()}_MODEL=...` : "check this machine's network, then try again",
+    status: "fail",
+    name,
+    detail: result.message,
+    fix:
+      result.reason === "key"
+        ? `always-on config set ${kind.toUpperCase()}_API_KEY`
+        : result.reason === "model"
+          ? `always-on config set ${kind.toUpperCase()}_MODEL=...`
+          : "check this machine's network, then try again",
   };
 }
 
@@ -76,11 +93,18 @@ function settingsChecks(config: Config): Check[] {
   if (!file || !existsSync(file)) return [{ status: "ok", name: "Settings", detail: "from the environment" }];
   const checks: Check[] = [];
   if ((statSync(file).mode & 0o077) !== 0) {
-    checks.push({ status: "fail", name: "Settings", detail: `other users can read ${file}, which holds your keys`, fix: `chmod 600 ${file}` });
+    checks.push({
+      status: "fail",
+      name: "Settings",
+      detail: `other users can read ${file}, which holds your keys`,
+      fix: `chmod 600 ${file}`,
+    });
   }
   for (const { name, suggestion } of unknownSettings(config)) {
     checks.push({
-      status: "warn", name: "Settings", detail: `${name} is not a setting and does nothing${suggestion ? `; did you mean ${suggestion}?` : ""}`,
+      status: "warn",
+      name: "Settings",
+      detail: `${name} is not a setting and does nothing${suggestion ? `; did you mean ${suggestion}?` : ""}`,
       fix: `always-on config unset ${name}`,
     });
   }
@@ -90,36 +114,71 @@ function settingsChecks(config: Config): Check[] {
 /** Startup closes DATA_DIR to other accounts; this reports a mount or owner where it could not. */
 function dataDirChecks(config: Config): Check[] {
   if ((statSync(config.dataDir).mode & 0o007) === 0) return [];
-  return [{
-    status: "fail", name: "Data", detail: `other users can read ${config.dataDir}, which holds your conversations`,
-    fix: `chmod 700 ${config.dataDir}`,
-  }];
+  return [
+    {
+      status: "fail",
+      name: "Data",
+      detail: `other users can read ${config.dataDir}, which holds your conversations`,
+      fix: `chmod 700 ${config.dataDir}`,
+    },
+  ];
 }
 
 function runningCheck(config: Config): Check {
   const name = "Agent";
-  if (isStopped(config)) return { status: "warn", name, detail: "stopped by the kill switch: it takes messages but runs nothing", fix: "always-on resume" };
+  if (isStopped(config))
+    return {
+      status: "warn",
+      name,
+      detail: "stopped by the kill switch: it takes messages but runs nothing",
+      fix: "always-on resume",
+    };
   const running = liveLeases(config.dbPath).length > 0;
   const service = serviceInstalled();
   if (running) {
-    return { status: "ok", name, detail: `running${service ? ` in the background${autoUpdateInstalled() ? ", updates itself every night" : ""}` : ""}` };
+    return {
+      status: "ok",
+      name,
+      detail: `running${service ? ` in the background${autoUpdateInstalled() ? ", updates itself every night" : ""}` : ""}`,
+    };
   }
-  return { status: "warn", name, detail: "not running", fix: service ? "always-on service start" : "always-on service install, or always-on serve" };
+  return {
+    status: "warn",
+    name,
+    detail: "not running",
+    fix: service ? "always-on service start" : "always-on service install, or always-on serve",
+  };
 }
 
 function backupCheck(config: Config): Check {
   const name = "Backup";
-  if (config.backupKeep === 0) return { status: "warn", name, detail: "daily backups are off (BACKUP_KEEP=0)", fix: "always-on config unset BACKUP_KEEP" };
+  if (config.backupKeep === 0)
+    return {
+      status: "warn",
+      name,
+      detail: "daily backups are off (BACKUP_KEEP=0)",
+      fix: "always-on config unset BACKUP_KEEP",
+    };
   if (config.backupCopyDir && !existsSync(config.backupCopyDir)) {
-    return { status: "fail", name, detail: `BACKUP_COPY_DIR ${config.backupCopyDir} does not exist, so backups fail`, fix: "mount the disk, or change BACKUP_COPY_DIR" };
+    return {
+      status: "fail",
+      name,
+      detail: `BACKUP_COPY_DIR ${config.backupCopyDir} does not exist, so backups fail`,
+      fix: "mount the disk, or change BACKUP_COPY_DIR",
+    };
   }
-  const place = config.backupCopyDir ? `copied to ${config.backupCopyDir}` : "on this disk only; set BACKUP_COPY_DIR to also keep them elsewhere";
+  const place = config.backupCopyDir
+    ? `copied to ${config.backupCopyDir}`
+    : "on this disk only; set BACKUP_COPY_DIR to also keep them elsewhere";
   const age = latestBackupAge(config);
   if (age === null) return { status: "ok", name, detail: `none yet; the running agent makes one every day (${place})` };
-  if (age > 2 * BACKUP_EVERY_MS) return { status: "warn", name, detail: `the last one is ${duration(age)} old`, fix: "always-on backup shows why" };
+  if (age > 2 * BACKUP_EVERY_MS)
+    return { status: "warn", name, detail: `the last one is ${duration(age)} old`, fix: "always-on backup shows why" };
   if (existsSync(vaultKeyPath(config)) && !process.env["BACKUP_PASSPHRASE_FILE"] && !process.env["BACKUP_PASSPHRASE"]) {
     return {
-      status: "warn", name, detail: `${duration(age)} ago, but it leaves out the vault key because it is not encrypted`,
+      status: "warn",
+      name,
+      detail: `${duration(age)} ago, but it leaves out the vault key because it is not encrypted`,
       fix: "always-on config set BACKUP_PASSPHRASE_FILE=<a file with a passphrase you also keep elsewhere>",
     };
   }
@@ -128,57 +187,129 @@ function backupCheck(config: Config): Check {
 
 export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   const { config, installation, database, exposure, sandbox } = facts;
-  const checks: Check[] = [runningCheck(config), await modelCheck(config, facts.probe), ...settingsChecks(config), ...dataDirChecks(config)];
-  if (facts.setupProblem && checks[1]?.status !== "fail") checks.push({ status: "fail", name: "Setup", detail: facts.setupProblem });
+  const checks: Check[] = [
+    runningCheck(config),
+    await modelCheck(config, facts.probe),
+    ...settingsChecks(config),
+    ...dataDirChecks(config),
+  ];
+  if (facts.setupProblem && checks[1]?.status !== "fail")
+    checks.push({ status: "fail", name: "Setup", detail: facts.setupProblem });
 
   const healthy = database.integrity === "ok" || database.integrity === "not checked";
-  checks.push(healthy
-    ? { status: "ok", name: "Database", detail: "intact" }
-    : { status: "fail", name: "Database", detail: database.integrity, fix: "stop the agent, then always-on restore <newest backup> --force" });
+  checks.push(
+    healthy
+      ? { status: "ok", name: "Database", detail: "intact" }
+      : {
+          status: "fail",
+          name: "Database",
+          detail: database.integrity,
+          fix: "stop the agent, then always-on restore <newest backup> --force",
+        },
+  );
   checks.push(backupCheck(config));
   for (const disk of diskUsage(config)) {
     const status = disk.freeBytes < 200e6 ? "fail" : disk.freeBytes < 2e9 ? "warn" : "ok";
-    checks.push({ status, name: "Disk", detail: `${gigabytes(disk.freeBytes)} free for ${disk.label}`, ...(status === "ok" ? {} : { fix: `free some space at ${disk.path}` }) });
+    checks.push({
+      status,
+      name: "Disk",
+      detail: `${gigabytes(disk.freeBytes)} free for ${disk.label}`,
+      ...(status === "ok" ? {} : { fix: `free some space at ${disk.path}` }),
+    });
   }
 
   if (sandbox === "none") {
     // Installed but refused is the usual case inside a container, where installing it again changes nothing.
     const refused = installation.bubblewrap !== null && config.sandbox !== "none";
     checks.push({
-      status: "warn", name: "Sandbox",
-      detail: refused ? "bubblewrap cannot start here, so every shell command waits for your approval" : "none, so every shell command waits for your approval",
-      fix: refused ? "allow it user namespaces, or keep approving commands: docs/setup/sandboxes.md"
-        : config.sandbox === "none" ? "set SANDBOX=auto" : "install bubblewrap (sudo apt install bubblewrap)",
+      status: "warn",
+      name: "Sandbox",
+      detail: refused
+        ? "bubblewrap cannot start here, so every shell command waits for your approval"
+        : "none, so every shell command waits for your approval",
+      fix: refused
+        ? "allow it user namespaces, or keep approving commands: docs/setup/sandboxes.md"
+        : config.sandbox === "none"
+          ? "set SANDBOX=auto"
+          : "install bubblewrap (sudo apt install bubblewrap)",
     });
   } else {
     const works = /hidden|succeeded/.test(facts.sandboxProbe);
-    checks.push({ status: works ? "ok" : "fail", name: "Sandbox", detail: works ? `${sandbox}, and it hides your data` : `${sandbox}: ${facts.sandboxProbe}` });
+    checks.push({
+      status: works ? "ok" : "fail",
+      name: "Sandbox",
+      detail: works ? `${sandbox}, and it hides your data` : `${sandbox}: ${facts.sandboxProbe}`,
+    });
   }
   const sdkProblem = sdkSandboxProblem(config, sandbox);
-  if (sdkProblem) checks.push({ status: "fail", name: "Sandbox", detail: `${sdkProblem}, so every run fails`, fix: "sudo apt install socat" });
-  if (!installation.git.ok) checks.push({ status: "warn", name: "Git", detail: "not found, so file changes cannot be undone", fix: "sudo apt install git" });
-  if (installation.ripgrep === null) checks.push({ status: "warn", name: "Search", detail: "ripgrep not found, so the agent cannot search files", fix: "sudo apt install ripgrep" });
+  if (sdkProblem)
+    checks.push({
+      status: "fail",
+      name: "Sandbox",
+      detail: `${sdkProblem}, so every run fails`,
+      fix: "sudo apt install socat",
+    });
+  if (!installation.git.ok)
+    checks.push({
+      status: "warn",
+      name: "Git",
+      detail: "not found, so file changes cannot be undone",
+      fix: "sudo apt install git",
+    });
+  if (installation.ripgrep === null)
+    checks.push({
+      status: "warn",
+      name: "Search",
+      detail: "ripgrep not found, so the agent cannot search files",
+      fix: "sudo apt install ripgrep",
+    });
   if (installation.browser.enabled) {
-    checks.push(installation.browser.ok
-      ? { status: "ok", name: "Browser", detail: "Chromium found" }
-      : { status: "warn", name: "Browser", detail: installation.browser.problem ?? "not available" });
+    checks.push(
+      installation.browser.ok
+        ? { status: "ok", name: "Browser", detail: "Chromium found" }
+        : { status: "warn", name: "Browser", detail: installation.browser.problem ?? "not available" },
+    );
   }
-  for (const problem of facts.agentProblems ?? []) checks.push({ status: "fail", name: "Agents", detail: problem, fix: `edit it in ${config.agentsDir}` });
-  for (const problem of facts.secretProblems ?? []) checks.push({ status: "fail", name: "Secrets", detail: problem, fix: `edit ${config.secretsPath}, then always-on secrets check` });
-  for (const problem of facts.pluginProblems ?? []) checks.push({ status: "fail", name: "Plugins", detail: problem, fix: `edit ${config.pluginsConfigPath}, then restart the agent` });
-  for (const problem of facts.webhookProblems ?? []) checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });
+  for (const problem of facts.agentProblems ?? [])
+    checks.push({ status: "fail", name: "Agents", detail: problem, fix: `edit it in ${config.agentsDir}` });
+  for (const problem of facts.secretProblems ?? [])
+    checks.push({
+      status: "fail",
+      name: "Secrets",
+      detail: problem,
+      fix: `edit ${config.secretsPath}, then always-on secrets check`,
+    });
+  for (const problem of facts.pluginProblems ?? [])
+    checks.push({
+      status: "fail",
+      name: "Plugins",
+      detail: problem,
+      fix: `edit ${config.pluginsConfigPath}, then restart the agent`,
+    });
+  for (const problem of facts.webhookProblems ?? [])
+    checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });
   if (config.enableUi && !passwordSet(config) && config.tailscaleUsers.length === 0) {
     checks.push({ status: "warn", name: "Dashboard", detail: "no operator password yet", fix: "always-on auth setup" });
   }
   // sandbox.none is already reported above, in terms of what it means day to day.
   const findings = exposure.findings.filter((item) => item.severity !== "info" && item.id !== "sandbox.none");
   for (const finding of findings) {
-    checks.push({ status: finding.severity === "high" ? "fail" : "warn", name: "Access", detail: finding.message, ...(finding.fix ? { fix: finding.fix } : {}) });
+    checks.push({
+      status: finding.severity === "high" ? "fail" : "warn",
+      name: "Access",
+      detail: finding.message,
+      ...(finding.fix ? { fix: finding.fix } : {}),
+    });
   }
-  if (findings.length === 0) checks.push({ status: "ok", name: "Access", detail: "nothing exposed beyond what you allowed" });
+  if (findings.length === 0)
+    checks.push({ status: "ok", name: "Access", detail: "nothing exposed beyond what you allowed" });
   for (const warning of facts.pricing.warnings) checks.push({ status: "warn", name: "Pricing", detail: warning });
   for (const [destination, result] of Object.entries(facts.telemetryProbe ?? {})) {
-    checks.push({ status: result.ok ? "ok" : "fail", name: "Telemetry", detail: `${destination}: ${result.ok ? "accepted" : result.error ?? "refused"}` });
+    checks.push({
+      status: result.ok ? "ok" : "fail",
+      name: "Telemetry",
+      detail: `${destination}: ${result.ok ? "accepted" : (result.error ?? "refused")}`,
+    });
   }
   return checks;
 }
@@ -201,7 +332,13 @@ export function describeChecks(checks: readonly Check[]): string {
   ]);
   const count = (status: Check["status"]) => checks.filter((check) => check.status === status).length;
   const [failed, warned] = [count("fail"), count("warn")];
-  lines.push("", failed ? `${plural(failed, "problem")} to fix${warned ? ` and ${plural(warned, "warning")}` : ""}.`
-    : warned ? `Works, with ${plural(warned, "warning")}.` : "Everything looks good.");
+  lines.push(
+    "",
+    failed
+      ? `${plural(failed, "problem")} to fix${warned ? ` and ${plural(warned, "warning")}` : ""}.`
+      : warned
+        ? `Works, with ${plural(warned, "warning")}.`
+        : "Everything looks good.",
+  );
   return lines.join("\n");
 }

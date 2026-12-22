@@ -31,8 +31,15 @@ export function settingNames(): ReadonlyMap<string, { secret: boolean }> {
   const scratch = mkdtempSync(path.join(tmpdir(), "aoa-config-"));
   try {
     const keep = new Set(["HOME", "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TMPDIR"]);
-    const cleared = new Map<string, string | undefined>(Object.keys(process.env).filter((name) => !keep.has(name)).map((name) => [name, undefined]));
-    withEnv(cleared.set("DATA_DIR", path.join(scratch, "data")).set("WORKSPACE_DIR", path.join(scratch, "workspace")), () => loadConfig());
+    const cleared = new Map<string, string | undefined>(
+      Object.keys(process.env)
+        .filter((name) => !keep.has(name))
+        .map((name) => [name, undefined]),
+    );
+    withEnv(
+      cleared.set("DATA_DIR", path.join(scratch, "data")).set("WORKSPACE_DIR", path.join(scratch, "workspace")),
+      () => loadConfig(),
+    );
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -44,7 +51,9 @@ function distance(a: string, b: string): number {
   for (let i = 1; i <= a.length; i++) {
     const next = [i];
     for (let j = 1; j <= b.length; j++) {
-      next.push(Math.min((row[j] ?? 0) + 1, (next[j - 1] ?? 0) + 1, (row[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)));
+      next.push(
+        Math.min((row[j] ?? 0) + 1, (next[j - 1] ?? 0) + 1, (row[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)),
+      );
     }
     row = next;
   }
@@ -55,7 +64,8 @@ function closest(name: string, names: Iterable<string>): string | undefined {
   let best: { name: string; score: number } | undefined;
   for (const item of names) {
     const score = distance(name, item);
-    if (score <= Math.max(2, Math.floor(name.length / 5)) && (!best || score < best.score)) best = { name: item, score };
+    if (score <= Math.max(2, Math.floor(name.length / 5)) && (!best || score < best.score))
+      best = { name: item, score };
   }
   return best?.name;
 }
@@ -66,14 +76,19 @@ const PLATFORM = /^(HTTPS?_PROXY|NO_PROXY|ALL_PROXY|NODE_|BUN_|SSL_CERT_|XDG_|LA
 export type UnknownSetting = { name: string; suggestion: string | undefined };
 
 /** Names in the settings file that nothing reads: usually a typo or a setting that no longer exists. */
-export function unknownSettings(config: Pick<Config, "mcpConfigPath" | "secretsPath" | "pluginsConfigPath" | "webhooksConfigPath">): UnknownSetting[] {
+export function unknownSettings(
+  config: Pick<Config, "mcpConfigPath" | "secretsPath" | "pluginsConfigPath" | "webhooksConfigPath">,
+): UnknownSetting[] {
   const file = envFilePath();
   const values = file ? readEnvFile(file) : undefined;
   if (!values) return [];
   const known = settingNames();
   // MCP servers, plugins, webhooks and the secret catalog may refer to any variable by name.
-  const references = [config.mcpConfigPath, config.secretsPath, config.pluginsConfigPath, config.webhooksConfigPath].map((item) => (existsSync(item) ? readFileSync(item, "utf8") : "")).join("\n");
-  return [...values.keys()].filter((name) => !known.has(name) && !PLATFORM.test(name) && !references.includes(name))
+  const references = [config.mcpConfigPath, config.secretsPath, config.pluginsConfigPath, config.webhooksConfigPath]
+    .map((item) => (existsSync(item) ? readFileSync(item, "utf8") : ""))
+    .join("\n");
+  return [...values.keys()]
+    .filter((name) => !known.has(name) && !PLATFORM.test(name) && !references.includes(name))
     .map((name) => ({ name, suggestion: closest(name, known.keys()) }));
 }
 
@@ -81,8 +96,13 @@ export function unknownSettings(config: Pick<Config, "mcpConfigPath" | "secretsP
 export function shellOnlySettings(): string[] {
   const file = envFilePath();
   const values = (file ? readEnvFile(file) : undefined) ?? new Map<string, string>();
-  return [...settingNames().keys()].filter((name) =>
-    process.env[name] && process.env[name] !== values.get(name) && !["TZ", "BROWSER"].includes(name) && !PLATFORM.test(name));
+  return [...settingNames().keys()].filter(
+    (name) =>
+      process.env[name] &&
+      process.env[name] !== values.get(name) &&
+      !["TZ", "BROWSER"].includes(name) &&
+      !PLATFORM.test(name),
+  );
 }
 
 function settingsFile(): string {
@@ -96,7 +116,9 @@ function setting(name: string): { secret: boolean } {
   const found = known.get(name);
   if (found) return found;
   const suggestion = closest(name, known.keys());
-  throw new Error(`${name} is not a setting.${suggestion ? ` Did you mean ${suggestion}?` : " See `always-on config list --all`."}`);
+  throw new Error(
+    `${name} is not a setting.${suggestion ? ` Did you mean ${suggestion}?` : " See `always-on config list --all`."}`,
+  );
 }
 
 export function configPathCommand(): void {
@@ -123,9 +145,13 @@ export function configListCommand(options: { all?: boolean }): void {
     const info = known.get(name);
     const shown = value === undefined || value === "" ? "" : info && !info.secret ? value : "(hidden)";
     const overridden = value !== undefined && process.env[name] !== undefined && process.env[name] !== value;
-    console.log(`${name}=${shown}${info || PLATFORM.test(name) ? "" : "   # not a setting of always-on"}${overridden ? "   # the environment uses another value" : ""}`);
+    console.log(
+      `${name}=${shown}${info || PLATFORM.test(name) ? "" : "   # not a setting of always-on"}${overridden ? "   # the environment uses another value" : ""}`,
+    );
   }
-  console.error(`\n${file}${options.all ? "\nEmpty means the default applies. Every setting is explained in docs/configuration.md." : ""}`);
+  console.error(
+    `\n${file}${options.all ? "\nEmpty means the default applies. Every setting is explained in docs/configuration.md." : ""}`,
+  );
 }
 
 function loadError(changes: ReadonlyMap<string, string | undefined>): string | undefined {
@@ -149,7 +175,9 @@ export async function applySettings(changes: ReadonlyMap<string, string | undefi
   console.log(`Saved to ${file}.`);
   if (problem) console.error(`warning: another setting still needs fixing: ${problem}`);
   const { serviceActive } = await import("./service.js");
-  console.log(serviceActive() ? "Apply it with: always-on service restart" : "It applies the next time the agent starts.");
+  console.log(
+    serviceActive() ? "Apply it with: always-on service restart" : "It applies the next time the agent starts.",
+  );
 }
 
 async function readStdinLine(): Promise<string> {
@@ -168,14 +196,17 @@ export async function configSetCommand(assignments: string[], options: { stdin?:
     const { secret } = setting(name);
     if (eq >= 0) {
       if (secret) {
-        throw new Error(`${name} is a secret, and a command line is visible to other programs. Run \`always-on config set ${name}\` to be asked for it, or pipe it in with --stdin`);
+        throw new Error(
+          `${name} is a secret, and a command line is visible to other programs. Run \`always-on config set ${name}\` to be asked for it, or pipe it in with --stdin`,
+        );
       }
       changes.set(name, assignment.slice(eq + 1));
       continue;
     }
     let value: string;
     if (options.stdin) value = await readStdinLine();
-    else if (!interactiveTerminal()) throw new Error(`give a value: ${secret ? `--stdin for ${name}` : `${name}=VALUE`}`);
+    else if (!interactiveTerminal())
+      throw new Error(`give a value: ${secret ? `--stdin for ${name}` : `${name}=VALUE`}`);
     else value = secret ? await prompt(`${name} (input hidden): `) : await ask(`${name}: `);
     if (!value.trim()) throw new Error(`${name}: no value given. Use \`always-on config unset ${name}\` to remove it`);
     changes.set(name, value.trim());

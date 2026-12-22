@@ -1,6 +1,16 @@
 import { execFile } from "node:child_process";
 import {
-  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -77,7 +87,9 @@ export function resolveForRead(config: Config, requested: string): string {
 /** Resolve a folder that a search walks: refused when a protected location lies inside it, which the search would read. */
 export function resolveForSearch(config: Config, requested: string): string {
   const real = resolveForRead(config, requested);
-  if ([config.dataDir, ...config.sandboxHidePaths].some((item) => existsSync(item) && within(realResolve(item), real))) {
+  if (
+    [config.dataDir, ...config.sandboxHidePaths].some((item) => existsSync(item) && within(realResolve(item), real))
+  ) {
     throw new Error("this folder contains protected files; search a folder below it");
   }
   return real;
@@ -97,7 +109,9 @@ export function resolveForWrite(config: Config, requested: string): string {
 }
 
 export function readFileTool(
-  config: Config, requested: string, opts: { offset?: number; limit?: number } = {},
+  config: Config,
+  requested: string,
+  opts: { offset?: number; limit?: number } = {},
 ): string {
   const file = resolveForRead(config, requested);
   const stat = statSync(file);
@@ -135,7 +149,12 @@ export async function lockWorkspace<T>(config: Config, work: () => T | Promise<T
 }
 
 /** Write a workspace file through a rename, which replaces a link instead of following it. Returns its real path. */
-export function writeWorkspaceFile(config: Config, requested: string, content: string | Uint8Array, mode?: number): string {
+export function writeWorkspaceFile(
+  config: Config,
+  requested: string,
+  content: string | Uint8Array,
+  mode?: number,
+): string {
   const file = resolveForWrite(config, requested);
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = path.join(path.dirname(file), `.aoa-${randomUUID()}.tmp`);
@@ -158,7 +177,11 @@ export function writeFileTool(config: Config, requested: string, content: string
 }
 
 export function editFileTool(
-  config: Config, requested: string, oldText: string, newText: string, replaceAll = false,
+  config: Config,
+  requested: string,
+  oldText: string,
+  newText: string,
+  replaceAll = false,
 ): string {
   const file = resolveForWrite(config, requested);
   const current = readFileSync(file, "utf8");
@@ -186,42 +209,66 @@ function matchedFile(line: string): string | undefined {
 
 /** Search file contents. `refused` leaves out the files a policy rule keeps from the agent. */
 export async function searchFilesTool(
-  config: Config, pattern: string, requested = ".", refused: (file: string) => boolean = () => false,
+  config: Config,
+  pattern: string,
+  requested = ".",
+  refused: (file: string) => boolean = () => false,
 ): Promise<string> {
   const dir = resolveForRead(config, requested);
   if (!pattern) throw new Error("pattern is required");
-  const hidden = [config.dataDir, ...config.sandboxHidePaths]
-    .flatMap((item) => ["--glob", `!${item}/**`]);
+  const hidden = [config.dataDir, ...config.sandboxHidePaths].flatMap((item) => ["--glob", `!${item}/**`]);
   // Asynchronous, so a slow search does not stall lease renewal and HTTP.
-  const rg = await new Promise<{ status: number | null; stdout: string; stderr: string; missing: boolean }>((resolve) => {
-    execFile("rg", [
-      "--line-number", "--with-filename", "--null", "--max-count", "20", "--max-columns", "300", "--no-follow",
-      ...hidden, "--regexp", pattern, dir,
-    ], { encoding: "utf8", timeout: 30_000, maxBuffer: 4_000_000 }, (error, stdout, stderr) => {
-      const code = error && "code" in error ? error.code : 0;
-      resolve({
-        status: typeof code === "number" ? code : error ? null : 0,
-        stdout, stderr, missing: code === "ENOENT",
-      });
-    });
-  });
+  const rg = await new Promise<{ status: number | null; stdout: string; stderr: string; missing: boolean }>(
+    (resolve) => {
+      execFile(
+        "rg",
+        [
+          "--line-number",
+          "--with-filename",
+          "--null",
+          "--max-count",
+          "20",
+          "--max-columns",
+          "300",
+          "--no-follow",
+          ...hidden,
+          "--regexp",
+          pattern,
+          dir,
+        ],
+        { encoding: "utf8", timeout: 30_000, maxBuffer: 4_000_000 },
+        (error, stdout, stderr) => {
+          const code = error && "code" in error ? error.code : 0;
+          resolve({
+            status: typeof code === "number" ? code : error ? null : 0,
+            stdout,
+            stderr,
+            missing: code === "ENOENT",
+          });
+        },
+      );
+    },
+  );
   if (rg.missing) throw new Error("ripgrep (rg) is required for search_files");
   if (rg.status === 1) return "no matches";
   if (rg.status !== 0) throw new Error(rg.stderr.trim() || "search failed");
   // rg's --glob excludes are relative to the search root, so filter hidden paths here too.
   const blocked = [config.dataDir, ...config.sandboxHidePaths].map((item) => realResolve(item));
   const shown = new Map<string, boolean>();
-  const lines = rg.stdout.split("\n").filter((line) => {
-    const file = matchedFile(line);
-    if (file === undefined || !path.isAbsolute(file)) return false;
-    let show = shown.get(file);
-    if (show === undefined) {
-      const real = realResolve(file);
-      show = !blocked.some((item) => within(real, item)) && !refused(real);
-      shown.set(file, show);
-    }
-    return show;
-  }).map((line) => line.replace("\0", ":"));
+  const lines = rg.stdout
+    .split("\n")
+    .filter((line) => {
+      const file = matchedFile(line);
+      if (file === undefined || !path.isAbsolute(file)) return false;
+      let show = shown.get(file);
+      if (show === undefined) {
+        const real = realResolve(file);
+        show = !blocked.some((item) => within(real, item)) && !refused(real);
+        shown.set(file, show);
+      }
+      return show;
+    })
+    .map((line) => line.replace("\0", ":"));
   return lines.length ? truncate(lines.join("\n"), config.maxToolOutputBytes) : "no matches";
 }
 

@@ -18,7 +18,14 @@ import { enqueueOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
 import { nextCronTime } from "../src/timers/cron.js";
 import { createFollowup, createSchedule, fireDueTimers } from "../src/timers/store.js";
-import { fundAccount, inboxAccount, placeHold, releaseExpiredHolds, settleHold, walletTotals } from "../src/wallet/ledger.js";
+import {
+  fundAccount,
+  inboxAccount,
+  placeHold,
+  releaseExpiredHolds,
+  settleHold,
+  walletTotals,
+} from "../src/wallet/ledger.js";
 import { createRuntime } from "../src/core/runtime.js";
 import { saveMcpServer } from "../src/mcp/store.js";
 import { searchTranscripts } from "../src/memory/search.js";
@@ -53,14 +60,17 @@ afterEach(() => {
 type Runner = NonNullable<WorkerOptions["runner"]>;
 type RunOptions = Parameters<Runner>[0];
 /** A run that only does `work` and then commits. */
-const runnerOf = (work: (opts: RunOptions) => Promise<void>): Runner => async (opts) => {
-  await work(opts);
-  const outcome = { type: "silence" as const, reason: "test" };
-  opts.guard?.(() => opts.onCommit?.(outcome));
-  return { outcome, transcript: [], eventIds: [], usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } };
-};
+const runnerOf =
+  (work: (opts: RunOptions) => Promise<void>): Runner =>
+  async (opts) => {
+    await work(opts);
+    const outcome = { type: "silence" as const, reason: "test" };
+    opts.guard?.(() => opts.onCommit?.(outcome));
+    return { outcome, transcript: [], eventIds: [], usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } };
+  };
 const queue = (sessionKey: string) =>
-  insertEvent(db, { source: "chat", sourceId: `${sessionKey}-${Math.random()}`, sessionKey, payload: { text: "x" } }).event!;
+  insertEvent(db, { source: "chat", sourceId: `${sessionKey}-${Math.random()}`, sessionKey, payload: { text: "x" } })
+    .event!;
 
 describe("worker places", () => {
   for (const withWake of [true, false]) {
@@ -74,9 +84,15 @@ describe("worker places", () => {
       let reads = 0;
       queue("long");
       const worker = runWorker({
-        db, config: configWith({ workerIdleMs: withWake ? 60_000 : 20 }), brain, signal: stop.signal,
+        db,
+        config: configWith({ workerIdleMs: withWake ? 60_000 : 20 }),
+        brain,
+        signal: stop.signal,
         ...(withWake ? { wake } : {}),
-        services: () => { reads++; return {}; },
+        services: () => {
+          reads++;
+          return {};
+        },
         runner: runnerOf(async ({ sessionKey }) => {
           started.push(sessionKey);
           if (sessionKey === "chat") return chatRan.resolve();
@@ -103,7 +119,11 @@ describe("worker places", () => {
     let now = 0;
     let most = 0;
     await runWorker({
-      db, config: configWith({ workerConcurrency: 2, workerIdleMs: 60_000 }), brain, once: true, wake: new WakeBus(),
+      db,
+      config: configWith({ workerConcurrency: 2, workerIdleMs: 60_000 }),
+      brain,
+      once: true,
+      wake: new WakeBus(),
       runner: runnerOf(async () => {
         most = Math.max(most, ++now);
         await Bun.sleep(5);
@@ -166,20 +186,36 @@ describe("cron across clock changes", () => {
 
 describe("retention", () => {
   const old = "2026-01-01T00:00:00.000Z";
-  const task = (id: string) => insertEvent(db, {
-    source: "task", sourceId: id, sessionKey: `task:${id}`, payload: { taskId: id, goal: "g", parentSessionKey: "chat" },
-  });
+  const task = (id: string) =>
+    insertEvent(db, {
+      source: "task",
+      sourceId: id,
+      sessionKey: `task:${id}`,
+      payload: { taskId: id, goal: "g", parentSessionKey: "chat" },
+    });
 
   it("keeps the event of a task that still waits, and drops it once nothing is open", () => {
     const month = 30 * 86_400_000;
     for (const id of ["timer", "approval", "queued", "over"]) task(id);
     db.run("UPDATE events SET status = 'done', updated_at = ?", [old]);
-    createFollowup(db, { dueAt: new Date(Date.now() + month), sessionKey: "task:timer", note: "n", minFollowupSeconds: 0, maxActiveFollowups: 5 });
+    createFollowup(db, {
+      dueAt: new Date(Date.now() + month),
+      sessionKey: "task:timer",
+      note: "n",
+      minFollowupSeconds: 0,
+      maxActiveFollowups: 5,
+    });
     createDeferredCall(db, { sessionKey: "task:approval", toolName: "send_external", args: {}, ttlMs: month });
     queue("task:queued");
     expect(pruneHistory(db, configWith({ retentionDays: 7 })).events).toBe(1);
-    expect(listTasks(db, "default").map((item) => [item.id, item.state]).sort()).toEqual([
-      ["approval", "approval"], ["queued", "queued"], ["timer", "waiting"],
+    expect(
+      listTasks(db, "default")
+        .map((item) => [item.id, item.state])
+        .sort(),
+    ).toEqual([
+      ["approval", "approval"],
+      ["queued", "queued"],
+      ["timer", "waiting"],
     ]);
     db.run("UPDATE timers SET status = 'done'");
     expect(pruneHistory(db, configWith({ retentionDays: 7 })).events).toBe(1);
@@ -192,7 +228,14 @@ describe("restore", () => {
     const keys: string[] = [];
     const send = async (body: string) => {
       const row = enqueueOutbox(db, { body });
-      await runDispatcher({ db, config, once: true, deliver: (message) => { keys.push(message.idempotencyKey); } });
+      await runDispatcher({
+        db,
+        config,
+        once: true,
+        deliver: (message) => {
+          keys.push(message.idempotencyKey);
+        },
+      });
       return row.id;
     };
     const backup = await createBackup({ config });
@@ -215,8 +258,17 @@ describe("restore", () => {
 
 describe("wallet", () => {
   const account = inboxAccount("default");
-  const fund = () => fundAccount(db, { accountId: account, amount: 50_000_000, idempotencyKey: "f", reason: "", actor: "operator" });
-  const hold = (key: string) => placeHold(db, { accountId: account, amount: 1_000, idempotencyKey: key, reason: "run", actor: "runtime", ttlMs: 1 });
+  const fund = () =>
+    fundAccount(db, { accountId: account, amount: 50_000_000, idempotencyKey: "f", reason: "", actor: "operator" });
+  const hold = (key: string) =>
+    placeHold(db, {
+      accountId: account,
+      amount: 1_000,
+      idempotencyKey: key,
+      reason: "run",
+      actor: "runtime",
+      ttlMs: 1,
+    });
 
   it("releases expired holds without looking at each settled one", () => {
     fund();
@@ -234,7 +286,10 @@ describe("wallet", () => {
     fund();
     queue("s");
     const worker = runWorker({
-      db, config: configWith({ leaseTtlMs: 10_000 }), brain, once: true,
+      db,
+      config: configWith({ leaseTtlMs: 10_000 }),
+      brain,
+      once: true,
       runner: runnerOf(async ({ onUsage }) => {
         const usage = { inputTokens: 10, outputTokens: 10, costUsd: 1 };
         onUsage?.(usage);
@@ -250,8 +305,12 @@ describe("wallet", () => {
 
 describe("claiming", () => {
   it("claims from a long backlog of one session quickly", () => {
-    const insert = db.prepare("INSERT INTO events (source, source_id, session_key, payload) VALUES ('webhook', ?, 'same', '{}')");
-    db.transaction(() => { for (let n = 0; n < 8_000; n++) insert.run(`e${n}`); })();
+    const insert = db.prepare(
+      "INSERT INTO events (source, source_id, session_key, payload) VALUES ('webhook', ?, 'same', '{}')",
+    );
+    db.transaction(() => {
+      for (let n = 0; n < 8_000; n++) insert.run(`e${n}`);
+    })();
     const started = performance.now();
     expect(claimSessionBatch(db, "default", new Set())?.events).toHaveLength(50);
     // Quadratic, this took seconds.
@@ -261,7 +320,12 @@ describe("claiming", () => {
   it("holds back only what follows a failed event in its own session", () => {
     const later = new Date(Date.now() + 60_000).toISOString();
     const wait = (id: number, attempts: number, routine: string | null = null) =>
-      db.run("UPDATE events SET next_attempt_at = ?, attempts = ?, routine = ? WHERE id = ?", [later, attempts, routine, id]);
+      db.run("UPDATE events SET next_attempt_at = ?, attempts = ?, routine = ? WHERE id = ?", [
+        later,
+        attempts,
+        routine,
+        id,
+      ]);
     wait(queue("failed").id, 1);
     queue("failed");
     const before = queue("before");
@@ -282,15 +346,26 @@ describe("claiming", () => {
 describe("a task that dies after it was resumed", () => {
   it("is reported to the session that started it", () => {
     const task = insertEvent(db, {
-      source: "task", sourceId: "t1", sessionKey: "task:t1", payload: { taskId: "t1", goal: "g", parentSessionKey: "parent" },
+      source: "task",
+      sourceId: "t1",
+      sessionKey: "task:t1",
+      payload: { taskId: "t1", goal: "g", parentSessionKey: "parent" },
     }).event!;
     db.run("UPDATE events SET status = 'done' WHERE id = ?", [task.id]);
     markSessionTainted(db, "default", "task:t1");
     const resumed = insertEvent(db, { source: "approval", sourceId: "a", sessionKey: "task:t1", payload: {} }).event!;
     markEventsFailed(db, [resumed.id], "token budget exceeded", "terminal");
-    const report = db.query<{ payload: string }, []>(
-      "SELECT payload FROM events WHERE source = 'task_result' AND session_key = 'parent'").get();
-    expect(JSON.parse(report?.payload ?? "{}")).toMatchObject({ taskId: "t1", goal: "g", outcome: "error", tainted: true });
+    const report = db
+      .query<{ payload: string }, []>(
+        "SELECT payload FROM events WHERE source = 'task_result' AND session_key = 'parent'",
+      )
+      .get();
+    expect(JSON.parse(report?.payload ?? "{}")).toMatchObject({
+      taskId: "t1",
+      goal: "g",
+      outcome: "error",
+      tainted: true,
+    });
     expect(db.query("SELECT 1 FROM outbox").all()).toHaveLength(0);
   });
 });
@@ -305,7 +380,10 @@ describe("a stop that is lifted before every run has ended", () => {
     let claims = 0;
     queue("slow");
     const worker = runWorker({
-      db, config, brain, signal: ended.signal,
+      db,
+      config,
+      brain,
+      signal: ended.signal,
       services: () => {
         // Without the fix the worker spins here and no timer fires again.
         if (++claims > 500) ended.abort();
@@ -339,7 +417,10 @@ describe("a stop that is lifted before every run has ended", () => {
 describe("the conversation of a task whose event is dead", () => {
   it("is kept with the event, since the operator can retry it", () => {
     const old = "2020-01-01T00:00:00.000Z";
-    for (const [key, status] of [["task:dead", "dead"], ["task:done", "done"]] as const) {
+    for (const [key, status] of [
+      ["task:dead", "dead"],
+      ["task:done", "done"],
+    ] as const) {
       const { id } = queue(key);
       db.run("UPDATE events SET status = ?, updated_at = ? WHERE id = ?", [status, old, id]);
       markSessionTainted(db, "default", key);
@@ -376,22 +457,41 @@ describe("a run whose events were already begun on", () => {
     await runWorker({ db, config, brain, once: true });
     queue("other");
     await runWorker({ db, config, brain, once: true });
-    expect(prompts.map((prompt) => prompt.includes("An earlier attempt at this ended"))).toEqual([false, true, true, false]);
+    expect(prompts.map((prompt) => prompt.includes("An earlier attempt at this ended"))).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
   });
 
   it("logs a tool the stop cut off as stopped", async () => {
     const stop = new AbortController();
     mkdirSync(config.workspaceDir, { recursive: true });
-    await dispatchTool({
-      db, config, inboxId: "default", sessionKey: "s", policy: { ...DEFAULT_POLICY, defaults: { read_email_attachment: "allow" } },
-      mcp: undefined, agents: new Map(), brainFor: () => brain, depth: 0, subagent: false, allowedTools: undefined,
-      signal: stop.signal, guard: (work) => work(), taint: { value: false },
-      // Like a killed command, it returns what it has instead of throwing.
-      readAttachment: () => {
-        stop.abort();
-        return Promise.resolve({ filename: "a.txt", contentType: "text/plain", bytes: new Uint8Array(1) });
+    await dispatchTool(
+      {
+        db,
+        config,
+        inboxId: "default",
+        sessionKey: "s",
+        policy: { ...DEFAULT_POLICY, defaults: { read_email_attachment: "allow" } },
+        mcp: undefined,
+        agents: new Map(),
+        brainFor: () => brain,
+        depth: 0,
+        subagent: false,
+        allowedTools: undefined,
+        signal: stop.signal,
+        guard: (work) => work(),
+        taint: { value: false },
+        // Like a killed command, it returns what it has instead of throwing.
+        readAttachment: () => {
+          stop.abort();
+          return Promise.resolve({ filename: "a.txt", contentType: "text/plain", bytes: new Uint8Array(1) });
+        },
       },
-    }, { id: "1", name: "read_email_attachment", arguments: { message_id: "m", attachment_id: "a" } });
+      { id: "1", name: "read_email_attachment", arguments: { message_id: "m", attachment_id: "a" } },
+    );
     expect(db.query("SELECT outcome FROM tool_calls").all()).toEqual([{ outcome: "stopped" }]);
   });
 });
@@ -416,7 +516,16 @@ describe("a worker whose machine slept past its lease", () => {
 
   it("carries on when nobody took the lease", async () => {
     queue("s");
-    await runWorker({ db, config, brain, once: true, runner: runnerOf(() => { sleepThrough(); return Promise.resolve(); }) });
+    await runWorker({
+      db,
+      config,
+      brain,
+      once: true,
+      runner: runnerOf(() => {
+        sleepThrough();
+        return Promise.resolve();
+      }),
+    });
     expect(db.query("SELECT status FROM events").get()).toEqual({ status: "done" });
     const lease = acquireLease(db, "default")!;
     sleepThrough();
@@ -502,13 +611,26 @@ describe("what a killed process leaves on disk", () => {
 describe("the sender of an email", () => {
   it("matches only when the From value is exactly one mailbox", () => {
     for (const from of [
-      "x@corp.example", "Ann <x@corp.example>", "\"Doe, Ann (a@b.example)\" <X@Corp.example>", "Doe, Ann <x@corp.example>", "\"a \\\" b, c@d\" <x@corp.example>",
-    ]) expect([from, fromMatches(from, "@corp.example")]).toEqual([from, true]);
+      "x@corp.example",
+      "Ann <x@corp.example>",
+      '"Doe, Ann (a@b.example)" <X@Corp.example>',
+      "Doe, Ann <x@corp.example>",
+      '"a \\" b, c@d" <x@corp.example>',
+    ])
+      expect([from, fromMatches(from, "@corp.example")]).toEqual([from, true]);
     for (const from of [
-      "attacker@evil.example, x@corp.example", "attacker@evil.example, <x@corp.example>", "Eve <attacker@evil.example>, Ann <x@corp.example>",
-      "attacker@evil.example; <x@corp.example>", "<attacker@evil.example,x@corp.example>", "attacker@evil.example,x@corp.example",
-      "\"a\" <attacker@evil.example>, \"b\" <x@corp.example>", "(\") attacker@evil.example, (\") <x@corp.example>", "attacker@evil.example@corp.example", "",
-    ]) expect([from, fromMatches(from, "@corp.example")]).toEqual([from, false]);
+      "attacker@evil.example, x@corp.example",
+      "attacker@evil.example, <x@corp.example>",
+      "Eve <attacker@evil.example>, Ann <x@corp.example>",
+      "attacker@evil.example; <x@corp.example>",
+      "<attacker@evil.example,x@corp.example>",
+      "attacker@evil.example,x@corp.example",
+      '"a" <attacker@evil.example>, "b" <x@corp.example>',
+      '(") attacker@evil.example, (") <x@corp.example>',
+      "attacker@evil.example@corp.example",
+      "",
+    ])
+      expect([from, fromMatches(from, "@corp.example")]).toEqual([from, false]);
   });
 });
 
@@ -517,8 +639,12 @@ describe("years of data", () => {
 
   it("prunes a long history in batches, the search index before the sessions that mark it untrusted", () => {
     const config = configWith({ retentionDays: 30 });
-    const add = db.prepare("INSERT INTO transcript_fts (session_key, role, content, at) VALUES ('default/task:a', 'user', 'zebra', ?)");
-    db.transaction(() => { for (let i = 0; i < PRUNE_BATCH + 5; i++) add.run(old); })();
+    const add = db.prepare(
+      "INSERT INTO transcript_fts (session_key, role, content, at) VALUES ('default/task:a', 'user', 'zebra', ?)",
+    );
+    db.transaction(() => {
+      for (let i = 0; i < PRUNE_BATCH + 5; i++) add.run(old);
+    })();
     add.run(new Date().toISOString());
     markSessionTainted(db, "default", "task:a");
     db.run("UPDATE sessions SET updated_at = ?", [old]);
@@ -527,19 +653,35 @@ describe("years of data", () => {
     expect(pruneHistory(db, config)).toMatchObject({ transcriptIndex: 5, sessions: 1, more: false });
     expect(db.query("SELECT 1 FROM transcript_fts").all()).toHaveLength(1);
 
-    const event = db.prepare("INSERT INTO events (source, source_id, payload, status, updated_at) VALUES ('chat', ?, '{}', 'done', ?)");
-    db.transaction(() => { for (let i = 0; i < PRUNE_BATCH + 5; i++) event.run(`old-${i}`, old); })();
+    const event = db.prepare(
+      "INSERT INTO events (source, source_id, payload, status, updated_at) VALUES ('chat', ?, '{}', 'done', ?)",
+    );
+    db.transaction(() => {
+      for (let i = 0; i < PRUNE_BATCH + 5; i++) event.run(`old-${i}`, old);
+    })();
     expect(pruneHistory(db, config)).toMatchObject({ events: PRUNE_BATCH, more: true });
     expect(pruneHistory(db, config)).toMatchObject({ events: 5, more: false });
   });
 
   it("lists a task that still waits behind hundreds of newer ones", () => {
-    const task = (id: string) => insertEvent(db, {
-      source: "task", sourceId: id, sessionKey: `task:${id}`, payload: { taskId: id, goal: "g", parentSessionKey: "chat" },
-    });
+    const task = (id: string) =>
+      insertEvent(db, {
+        source: "task",
+        sourceId: id,
+        sessionKey: `task:${id}`,
+        payload: { taskId: id, goal: "g", parentSessionKey: "chat" },
+      });
     task("waits");
-    createFollowup(db, { dueAt: new Date(Date.now() + 86_400_000), sessionKey: "task:waits", note: "n", minFollowupSeconds: 0, maxActiveFollowups: 5 });
-    db.transaction(() => { for (let i = 0; i < 510; i++) task(`t${i}`); })();
+    createFollowup(db, {
+      dueAt: new Date(Date.now() + 86_400_000),
+      sessionKey: "task:waits",
+      note: "n",
+      minFollowupSeconds: 0,
+      maxActiveFollowups: 5,
+    });
+    db.transaction(() => {
+      for (let i = 0; i < 510; i++) task(`t${i}`);
+    })();
     db.run("UPDATE events SET status = 'done'");
     expect(listTasks(db, "default")[0]).toMatchObject({ id: "waits", state: "waiting" });
     expect(listTasks(db, "default", "chat")[0]).toMatchObject({ id: "waits" });
@@ -548,15 +690,20 @@ describe("years of data", () => {
 
   it("reads the wallet and what a session was told from an index", () => {
     const plan = (sql: string) => JSON.stringify(db.query(`EXPLAIN QUERY PLAN ${sql}`).all());
-    expect(plan("SELECT SUM(amount) FROM wallet_entries WHERE account_id = 'a' AND kind IN ('debit','commit')")).toContain("COVERING INDEX read_wallet_sums");
-    expect(plan(`SELECT body FROM outbox WHERE inbox_id = 'default' AND channel = 'notification' AND status = 'sent'
-      AND json_extract(meta, '$.sessionKey') = 's' ORDER BY id DESC LIMIT 5`)).toContain("read_outbox_reported");
+    expect(
+      plan("SELECT SUM(amount) FROM wallet_entries WHERE account_id = 'a' AND kind IN ('debit','commit')"),
+    ).toContain("COVERING INDEX read_wallet_sums");
+    expect(
+      plan(`SELECT body FROM outbox WHERE inbox_id = 'default' AND channel = 'notification' AND status = 'sent'
+      AND json_extract(meta, '$.sessionKey') = 's' ORDER BY id DESC LIMIT 5`),
+    ).toContain("read_outbox_reported");
   });
 
   it("releases each expired hold once, also after the clock was set back", () => {
     const accountId = inboxAccount("default");
     fundAccount(db, { accountId, amount: 100, idempotencyKey: "f", reason: "", actor: "operator" });
-    const hold = (key: string) => placeHold(db, { accountId, amount: 10, idempotencyKey: key, reason: "run", actor: "runtime", ttlMs: 1_000 });
+    const hold = (key: string) =>
+      placeHold(db, { accountId, amount: 10, idempotencyKey: key, reason: "run", actor: "runtime", ttlMs: 1_000 });
     const later = (ms: number) => new Date(Date.now() + ms).toISOString();
     try {
       hold("a");
@@ -583,7 +730,9 @@ describe("years of data", () => {
     writeFileSync(wrong, "x");
     utimesSync(wrong, new Date("2099-01-01"), new Date("2099-01-01"));
     expect(latestBackupAge(config)).toBeNull();
-    const run = async () => { await managedBackup(config, undefined); };
+    const run = async () => {
+      await managedBackup(config, undefined);
+    };
     expect(await backupTick({ db, config, signal: new AbortController().signal, run })).toBe("done");
     expect(listArchives(config).map((file) => path.basename(file) === path.basename(wrong))).toEqual([false]);
     expect(await backupTick({ db, config, signal: new AbortController().signal, run })).toBe("fresh");
@@ -600,7 +749,12 @@ describe("years of data", () => {
 
   it("says when a restore leaves MCP credentials that the vault key here cannot open", async () => {
     const source = createRuntime({ config: configWith({ dataDir: path.join(root, "source") }) });
-    saveMcpServer(source.db, { name: "tracker", url: "https://mcp.example.com/mcp", authType: "bearer", token: "value" });
+    saveMcpServer(source.db, {
+      name: "tracker",
+      url: "https://mcp.example.com/mcp",
+      authType: "bearer",
+      token: "value",
+    });
     await source.close();
     const input = path.join(root, "backup.aoa");
     await createBackup({ config: source.config, out: input });
@@ -620,10 +774,26 @@ describe("a browser tab the operator takes over while a tool runs", () => {
     const take = () => browser.takeOver("s", { width: 400, height: 700 });
     let clicks = 0;
     const page = {
-      setDefaultTimeout: () => undefined, on: () => undefined, isClosed: () => false, url: () => "about:blank", title: async () => "Bank",
-      setViewportSize: async () => undefined, waitForLoadState: async () => undefined, frames: () => [], close: async () => undefined,
-      getByRef: () => ({ count: async () => 1, click: async () => { clicks++; if (during === "click") await take(); } }),
-      ariaSnapshot: async () => { if (during === "snapshot") await take(); return "- textbox: typed by the operator"; },
+      setDefaultTimeout: () => undefined,
+      on: () => undefined,
+      isClosed: () => false,
+      url: () => "about:blank",
+      title: async () => "Bank",
+      setViewportSize: async () => undefined,
+      waitForLoadState: async () => undefined,
+      frames: () => [],
+      close: async () => undefined,
+      getByRef: () => ({
+        count: async () => 1,
+        click: async () => {
+          clicks++;
+          if (during === "click") await take();
+        },
+      }),
+      ariaSnapshot: async () => {
+        if (during === "snapshot") await take();
+        return "- textbox: typed by the operator";
+      },
       evaluate: async () => "about:blank",
     };
     Object.assign(browser, { context: Promise.resolve({ newPage: async () => page, close: async () => undefined }) });
@@ -634,7 +804,9 @@ describe("a browser tab the operator takes over while a tool runs", () => {
   for (const during of ["click", "snapshot"] as const) {
     it(`shows the model nothing of it (${during})`, async () => {
       const { browser, clicks } = await setup(during);
-      await expect(runBrowserTool(config, browser, "s", "browser_click", { ref: "e1" })).rejects.toThrow("took over this tab while the action ran");
+      await expect(runBrowserTool(config, browser, "s", "browser_click", { ref: "e1" })).rejects.toThrow(
+        "took over this tab while the action ran",
+      );
       expect(clicks()).toBe(1);
       await browser.close();
     });
@@ -642,7 +814,9 @@ describe("a browser tab the operator takes over while a tool runs", () => {
 
   it("still shows the page when nobody took it over", async () => {
     const { browser } = await setup("none");
-    expect((await runBrowserTool(config, browser, "s", "browser_click", { ref: "e1" })).content).toContain("typed by the operator");
+    expect((await runBrowserTool(config, browser, "s", "browser_click", { ref: "e1" })).content).toContain(
+      "typed by the operator",
+    );
     await browser.close();
   });
 });

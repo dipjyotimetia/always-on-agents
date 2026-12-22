@@ -26,29 +26,41 @@ const MAX_POST_TEXT = 600;
 /** Post ids remembered, so one that two sources return is reported once. */
 const MAX_RECENT = 2_000;
 
-const handle = z.string().trim().transform((value) => value.replace(/^@/, "")).pipe(
-  z.string().regex(/^[A-Za-z0-9_]{1,15}$/, "must be an X handle such as @example"),
-);
-const secretRef = z.string().refine(isSecretRef, "must be a reference: op://vault/item/field, vault:name or env:NAME, not the value itself");
+const handle = z
+  .string()
+  .trim()
+  .transform((value) => value.replace(/^@/, ""))
+  .pipe(z.string().regex(/^[A-Za-z0-9_]{1,15}$/, "must be an X handle such as @example"));
+const secretRef = z
+  .string()
+  .refine(isSecretRef, "must be a reference: op://vault/item/field, vault:name or env:NAME, not the value itself");
 
-const settingsSchema = z.strictObject({
-  accounts: z.array(handle).max(50).default([]),
-  homeTimeline: z.boolean().default(false),
-  /** App-only access: enough for named public accounts. */
-  bearerToken: secretRef.optional(),
-  /** Your own account's keys (OAuth 1.0a), needed for the home timeline. */
-  user: z.strictObject({
-    apiKey: secretRef, apiKeySecret: secretRef, accessToken: secretRef, accessTokenSecret: secretRef,
-  }).optional(),
-  everyMinutes: z.number().int().min(1).max(1_440).default(15),
-  includeReplies: z.boolean().default(false),
-  includeReposts: z.boolean().default(false),
-  maxPostsPerDay: z.number().int().min(MIN_PAGE_SIZE).max(100_000).default(300),
-}).superRefine((value, ctx) => {
-  if (value.accounts.length === 0 && !value.homeTimeline) ctx.addIssue("list accounts to follow, or set homeTimeline to true");
-  if (value.homeTimeline && !value.user) ctx.addIssue("homeTimeline needs the four keys under user");
-  if (!value.bearerToken && !value.user) ctx.addIssue("set bearerToken, or the four keys under user");
-});
+const settingsSchema = z
+  .strictObject({
+    accounts: z.array(handle).max(50).default([]),
+    homeTimeline: z.boolean().default(false),
+    /** App-only access: enough for named public accounts. */
+    bearerToken: secretRef.optional(),
+    /** Your own account's keys (OAuth 1.0a), needed for the home timeline. */
+    user: z
+      .strictObject({
+        apiKey: secretRef,
+        apiKeySecret: secretRef,
+        accessToken: secretRef,
+        accessTokenSecret: secretRef,
+      })
+      .optional(),
+    everyMinutes: z.number().int().min(1).max(1_440).default(15),
+    includeReplies: z.boolean().default(false),
+    includeReposts: z.boolean().default(false),
+    maxPostsPerDay: z.number().int().min(MIN_PAGE_SIZE).max(100_000).default(300),
+  })
+  .superRefine((value, ctx) => {
+    if (value.accounts.length === 0 && !value.homeTimeline)
+      ctx.addIssue("list accounts to follow, or set homeTimeline to true");
+    if (value.homeTimeline && !value.user) ctx.addIssue("homeTimeline needs the four keys under user");
+    if (!value.bearerToken && !value.user) ctx.addIssue("set bearerToken, or the four keys under user");
+  });
 export type XSettings = z.infer<typeof settingsSchema>;
 
 const postSchema = z.object({
@@ -99,7 +111,7 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   const { settings, state } = context;
   const sources: Source[] = [
     ...(settings.homeTimeline ? [{ kind: "home" } as const] : []),
-    ...settings.accounts.map((name) => ({ kind: "account", handle: name.toLowerCase() } as const)),
+    ...settings.accounts.map((name) => ({ kind: "account", handle: name.toLowerCase() }) as const),
   ];
   /** Accounts that could not be read in the last check, with why. */
   const problems = new Map<string, string>();
@@ -109,7 +121,7 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   const today = () => new Date(now()).toISOString().slice(0, 10);
   const readToday = () => {
     const usage = recordOrEmpty(state.get("usage"));
-    return usage["day"] === today() ? numberField(usage, "posts") ?? 0 : 0;
+    return usage["day"] === today() ? (numberField(usage, "posts") ?? 0) : 0;
   };
   const remaining = () => settings.maxPostsPerDay - readToday();
   const midnight = () => Date.parse(`${today()}T00:00:00Z`) + 86_400_000;
@@ -120,7 +132,12 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
       const [key, keySecret, token, tokenSecret] = await Promise.all(
         [apiKey, apiKeySecret, accessToken, accessTokenSecret].map((ref) => context.secret(ref, { fresh })),
       );
-      return oauthHeader("GET", url, { key: key ?? "", keySecret: keySecret ?? "", token: token ?? "", tokenSecret: tokenSecret ?? "" });
+      return oauthHeader("GET", url, {
+        key: key ?? "",
+        keySecret: keySecret ?? "",
+        token: token ?? "",
+        tokenSecret: tokenSecret ?? "",
+      });
     }
     if (!settings.bearerToken) throw new Error("no X credentials are configured");
     return `Bearer ${await context.secret(settings.bearerToken, { fresh })}`;
@@ -129,11 +146,12 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   async function get(route: string, query: Record<string, string | undefined>, signal: AbortSignal): Promise<unknown> {
     const url = new URL(`${API}${route}`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(key, value);
-    const send = async (fresh: boolean) => await doFetch(url, {
-      headers: { authorization: await authorization(url, fresh), accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
-    });
+    const send = async (fresh: boolean) =>
+      await doFetch(url, {
+        headers: { authorization: await authorization(url, fresh), accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+      });
     let response = await send(false);
     if (response.status === 401) {
       // The key may have been replaced since it was read.
@@ -150,13 +168,23 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   }
 
   /** One page of posts. Counts what X bills before anything else can fail. */
-  async function posts(route: string, query: Record<string, string | undefined>, signal: AbortSignal): Promise<{ posts: RawPost[]; next?: string }> {
+  async function posts(
+    route: string,
+    query: Record<string, string | undefined>,
+    signal: AbortSignal,
+  ): Promise<{ posts: RawPost[]; next?: string }> {
     const ask = () => get(route, { ...query, [postFields.name]: postFields.value }, signal);
     let raw: unknown;
     try {
       raw = await ask();
     } catch (error) {
-      if (!(error instanceof XHttpError) || error.status !== 400 || !error.message.includes(postFields.name) || postFields.name !== "tweet.fields") throw error;
+      if (
+        !(error instanceof XHttpError) ||
+        error.status !== 400 ||
+        !error.message.includes(postFields.name) ||
+        postFields.name !== "tweet.fields"
+      )
+        throw error;
       postFields = { name: "post.fields", value: "created_at,author_id,note_post" };
       raw = await ask();
     }
@@ -170,7 +198,9 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   async function resolveHandles(handles: readonly string[], signal: AbortSignal): Promise<void> {
     const unknown = handles.filter((name) => typeof state.get(`id:${name}`) !== "string");
     if (unknown.length === 0) return;
-    const users = expectShape(usersSchema, await get("/2/users/by", { usernames: unknown.join(",") }, signal), "X user list").data ?? [];
+    const users =
+      expectShape(usersSchema, await get("/2/users/by", { usernames: unknown.join(",") }, signal), "X user list")
+        .data ?? [];
     for (const user of users) {
       state.set(`id:${user.username.toLowerCase()}`, user.id);
       state.set(`name:${user.id}`, user.username);
@@ -180,7 +210,12 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   async function resolveNames(ids: readonly string[], signal: AbortSignal): Promise<void> {
     const unknown = [...new Set(ids)].filter((id) => typeof state.get(`name:${id}`) !== "string");
     for (let at = 0; at < unknown.length; at += 100) {
-      const users = expectShape(usersSchema, await get("/2/users", { ids: unknown.slice(at, at + 100).join(",") }, signal), "X user list").data ?? [];
+      const users =
+        expectShape(
+          usersSchema,
+          await get("/2/users", { ids: unknown.slice(at, at + 100).join(",") }, signal),
+          "X user list",
+        ).data ?? [];
       for (const user of users) state.set(`name:${user.id}`, user.username);
     }
   }
@@ -188,12 +223,18 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   async function ownId(signal: AbortSignal): Promise<string> {
     const known = state.get("id:me");
     if (typeof known === "string") return known;
-    const me = expectShape(z.object({ data: z.object({ id: z.string() }) }), await get("/2/users/me", {}, signal), "X account");
+    const me = expectShape(
+      z.object({ data: z.object({ id: z.string() }) }),
+      await get("/2/users/me", {}, signal),
+      "X account",
+    );
     state.set("id:me", me.data.id);
     return me.data.id;
   }
 
-  const exclude = [settings.includeReplies ? "" : "replies", settings.includeReposts ? "" : "retweets"].filter(Boolean).join(",") || undefined;
+  const exclude =
+    [settings.includeReplies ? "" : "replies", settings.includeReposts ? "" : "retweets"].filter(Boolean).join(",") ||
+    undefined;
 
   const cursorKey = (source: Source) => `cursor:${source.kind === "home" ? "home" : `@${source.handle}`}`;
   const readCursor = (source: Source): Cursor | undefined => {
@@ -204,18 +245,29 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   };
 
   /** Everything newer than the cursor, as far as today's limit allows. */
-  async function readNew(source: Source, cursor: Cursor, signal: AbortSignal): Promise<{ posts: RawPost[]; cut: boolean }> {
-    const route = source.kind === "home"
-      ? `/2/users/${await ownId(signal)}/timelines/reverse_chronological`
-      : `/2/users/${String(state.get(`id:${source.handle}`))}/tweets`;
+  async function readNew(
+    source: Source,
+    cursor: Cursor,
+    signal: AbortSignal,
+  ): Promise<{ posts: RawPost[]; cut: boolean }> {
+    const route =
+      source.kind === "home"
+        ? `/2/users/${await ownId(signal)}/timelines/reverse_chronological`
+        : `/2/users/${String(state.get(`id:${source.handle}`))}/tweets`;
     const found: RawPost[] = [];
     let next: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       if (remaining() < MIN_PAGE_SIZE) return { posts: found, cut: true };
-      const result = await posts(route, {
-        ...(cursor.since ? { since_id: cursor.since } : { start_time: cursor.start }),
-        max_results: String(Math.min(PAGE_SIZE, remaining())), exclude, pagination_token: next,
-      }, signal);
+      const result = await posts(
+        route,
+        {
+          ...(cursor.since ? { since_id: cursor.since } : { start_time: cursor.start }),
+          max_results: String(Math.min(PAGE_SIZE, remaining())),
+          exclude,
+          pagination_token: next,
+        },
+        signal,
+      );
       found.push(...result.posts);
       next = result.next;
       if (!next) return { posts: found, cut: false };
@@ -228,7 +280,10 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
       pausedForToday();
       return;
     }
-    await resolveHandles(settings.accounts.map((name) => name.toLowerCase()), signal);
+    await resolveHandles(
+      settings.accounts.map((name) => name.toLowerCase()),
+      signal,
+    );
     const results: { source: Source; cursor: Cursor; posts: RawPost[]; cut: boolean }[] = [];
     let stopped: unknown;
     for (const source of sources) {
@@ -246,11 +301,16 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
       // Leave the rest for tomorrow with their cursors where they are, so nothing is lost.
       if (remaining() < MIN_PAGE_SIZE) break;
       try {
-        results.push({ source, cursor, ...await readNew(source, cursor, signal) });
+        results.push({ source, cursor, ...(await readNew(source, cursor, signal)) });
         problems.delete(label);
       } catch (error) {
         // One private or suspended account must not hide the others.
-        if (source.kind === "account" && error instanceof XHttpError && (error.status === 403 || error.status === 404) && settings.accounts.length > 1) {
+        if (
+          source.kind === "account" &&
+          error instanceof XHttpError &&
+          (error.status === 403 || error.status === 404) &&
+          settings.accounts.length > 1
+        ) {
           problems.set(label, error.message);
           continue;
         }
@@ -259,18 +319,22 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
       }
     }
     // Names only decorate a post, so a failed lookup does not hold it back.
-    await resolveNames(results.flatMap((result) => result.posts.flatMap((post) => post.author_id ?? [])), signal)
-      .catch((error: unknown) => {
-        if (signal.aborted) throw error;
-        context.log("author names could not be read", { error: String(error) });
-      });
+    await resolveNames(
+      results.flatMap((result) => result.posts.flatMap((post) => post.author_id ?? [])),
+      signal,
+    ).catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      context.log("author names could not be read", { error: String(error) });
+    });
     report(results);
     if (stopped !== undefined) throw stopped;
     if (remaining() < MIN_PAGE_SIZE) pausedForToday();
   }
 
   /** Queue the new posts and move the cursors, in one transaction. */
-  function report(results: readonly { source: Source; cursor: Cursor; posts: readonly RawPost[]; cut: boolean }[]): void {
+  function report(
+    results: readonly { source: Source; cursor: Cursor; posts: readonly RawPost[]; cut: boolean }[],
+  ): void {
     context.transaction(() => {
       const saved = state.get("recent");
       const recent = new Set(isStringArray(saved) ? saved : []);
@@ -297,7 +361,9 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
           title: `${part.length} new post${part.length === 1 ? "" : "s"} on X`,
           data: {
             posts: part.map(({ id: _id, ...post }) => post),
-            ...(skipped ? { note: "Some older posts were not read, because the limit for one check or one day was reached." } : {}),
+            ...(skipped
+              ? { note: "Some older posts were not read, because the limit for one check or one day was reached." }
+              : {}),
           },
         });
       }
@@ -309,7 +375,9 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
     const author = typeof name === "string" ? name : source?.kind === "account" ? source.handle : undefined;
     const text = post.note_tweet?.text ?? post.note_post?.text ?? post.text;
     return {
-      id: post.id, author: author ? `@${author}` : "unknown", at: post.created_at ?? "",
+      id: post.id,
+      author: author ? `@${author}` : "unknown",
+      at: post.created_at ?? "",
       text: text.length > MAX_POST_TEXT ? `${text.slice(0, MAX_POST_TEXT)}…` : text,
       url: `https://x.com/${author ?? "i"}/status/${post.id}`,
     };
@@ -318,39 +386,61 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
   function pausedForToday(): void {
     context.notify(
       `X: today's limit of ${settings.maxPostsPerDay} posts is reached, so checks pause until midnight UTC. ` +
-      "Raise maxPostsPerDay in plugins.json to read more.", `limit:${today()}`,
+        "Raise maxPostsPerDay in plugins.json to read more.",
+      `limit:${today()}`,
     );
     throw new RetryLater(`today's limit of ${settings.maxPostsPerDay} posts is reached`, midnight());
   }
 
   return {
     poll: { everySeconds: settings.everyMinutes * 60, run: check },
-    tools: [{
-      name: "recent_posts",
-      description: "Read the latest posts of one X account. Each post read costs money and counts toward the daily limit.",
-      input: {
-        type: "object",
-        properties: {
-          account: { type: "string", description: "The handle, such as @example." },
-          count: { type: "integer", minimum: MIN_PAGE_SIZE, maximum: 50, description: "How many posts, 5 to 50 (default 10)." },
+    tools: [
+      {
+        name: "recent_posts",
+        description:
+          "Read the latest posts of one X account. Each post read costs money and counts toward the daily limit.",
+        input: {
+          type: "object",
+          properties: {
+            account: { type: "string", description: "The handle, such as @example." },
+            count: {
+              type: "integer",
+              minimum: MIN_PAGE_SIZE,
+              maximum: 50,
+              description: "How many posts, 5 to 50 (default 10).",
+            },
+          },
+          required: ["account"],
         },
-        required: ["account"],
+        readOnly: true,
+        async run(args, signal) {
+          const account = handle.parse(stringField(args, "account") ?? "").toLowerCase();
+          const count = Math.min(50, Math.max(MIN_PAGE_SIZE, Math.trunc(numberField(args, "count") ?? 10)));
+          if (remaining() < count)
+            throw new Error(
+              `only ${Math.max(0, remaining())} posts are left of today's limit of ${settings.maxPostsPerDay}`,
+            );
+          await resolveHandles([account], signal);
+          const id = state.get(`id:${account}`);
+          if (typeof id !== "string") throw new Error(`there is no X account @${account}`);
+          const page = await posts(`/2/users/${id}/tweets`, { max_results: String(count), exclude }, signal);
+          const found = page.posts.map((post) => view(post, { kind: "account", handle: account }));
+          return JSON.stringify(
+            found.map(({ id: _id, ...post }) => post),
+            null,
+            1,
+          );
+        },
       },
-      readOnly: true,
-      async run(args, signal) {
-        const account = handle.parse(stringField(args, "account") ?? "").toLowerCase();
-        const count = Math.min(50, Math.max(MIN_PAGE_SIZE, Math.trunc(numberField(args, "count") ?? 10)));
-        if (remaining() < count) throw new Error(`only ${Math.max(0, remaining())} posts are left of today's limit of ${settings.maxPostsPerDay}`);
-        await resolveHandles([account], signal);
-        const id = state.get(`id:${account}`);
-        if (typeof id !== "string") throw new Error(`there is no X account @${account}`);
-        const page = await posts(`/2/users/${id}/tweets`, { max_results: String(count), exclude }, signal);
-        const found = page.posts.map((post) => view(post, { kind: "account", handle: account }));
-        return JSON.stringify(found.map(({ id: _id, ...post }) => post), null, 1);
-      },
-    }],
+    ],
     status: () => [
-      { label: "Following", value: [...(settings.homeTimeline ? ["home timeline"] : []), ...settings.accounts.map((name) => `@${name}`)].join(", ") },
+      {
+        label: "Following",
+        value: [
+          ...(settings.homeTimeline ? ["home timeline"] : []),
+          ...settings.accounts.map((name) => `@${name}`),
+        ].join(", "),
+      },
       { label: "Posts read today", value: `${readToday()} of ${settings.maxPostsPerDay}` },
       ...[...problems].map(([label, value]) => ({ label, value, problem: true })),
     ],
@@ -360,9 +450,21 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
 /** Why X refused, with what to do about the usual causes. */
 function failure(status: number, body: string): string {
   const parsed = recordOrEmpty(tryParseJson(body));
-  const detail = (stringField(parsed, "detail") ?? stringField(parsed, "message") ?? stringField(parsed, "title") ?? body).slice(0, 200);
-  const first = Array.isArray(parsed["errors"]) ? stringField(recordOrEmpty(parsed["errors"][0]), "message") : undefined;
-  const hint = status === 401 ? " Check the keys in plugins.json." : status === 402 ? " Add credits in the X developer console." : "";
+  const detail = (
+    stringField(parsed, "detail") ??
+    stringField(parsed, "message") ??
+    stringField(parsed, "title") ??
+    body
+  ).slice(0, 200);
+  const first = Array.isArray(parsed["errors"])
+    ? stringField(recordOrEmpty(parsed["errors"][0]), "message")
+    : undefined;
+  const hint =
+    status === 401
+      ? " Check the keys in plugins.json."
+      : status === 402
+        ? " Add credits in the X developer console."
+        : "";
   return `X answered HTTP ${status}: ${first ? `${detail} ${first.slice(0, 200)}` : detail}${hint}`;
 }
 
@@ -373,15 +475,29 @@ function encode(value: string): string {
 
 /** An OAuth 1.0a Authorization header (HMAC-SHA1) for a request without a form body. */
 export function oauthHeader(
-  method: string, url: URL, keys: { key: string; keySecret: string; token: string; tokenSecret: string },
-  fixed: { nonce: string; timestamp: string } = { nonce: randomBytes(16).toString("hex"), timestamp: String(Math.floor(Date.now() / 1000)) },
+  method: string,
+  url: URL,
+  keys: { key: string; keySecret: string; token: string; tokenSecret: string },
+  fixed: { nonce: string; timestamp: string } = {
+    nonce: randomBytes(16).toString("hex"),
+    timestamp: String(Math.floor(Date.now() / 1000)),
+  },
 ): string {
   const oauth: [string, string][] = [
-    ["oauth_consumer_key", keys.key], ["oauth_nonce", fixed.nonce], ["oauth_signature_method", "HMAC-SHA1"],
-    ["oauth_timestamp", fixed.timestamp], ["oauth_token", keys.token], ["oauth_version", "1.0"],
+    ["oauth_consumer_key", keys.key],
+    ["oauth_nonce", fixed.nonce],
+    ["oauth_signature_method", "HMAC-SHA1"],
+    ["oauth_timestamp", fixed.timestamp],
+    ["oauth_token", keys.token],
+    ["oauth_version", "1.0"],
   ];
-  const parameters = [...oauth, ...url.searchParams].map(([name, value]) => `${encode(name)}=${encode(value)}`).sort().join("&");
+  const parameters = [...oauth, ...url.searchParams]
+    .map(([name, value]) => `${encode(name)}=${encode(value)}`)
+    .sort()
+    .join("&");
   const base = [method, encode(`${url.origin}${url.pathname}`), encode(parameters)].join("&");
-  const signature = createHmac("sha1", `${encode(keys.keySecret)}&${encode(keys.tokenSecret)}`).update(base).digest("base64");
+  const signature = createHmac("sha1", `${encode(keys.keySecret)}&${encode(keys.tokenSecret)}`)
+    .update(base)
+    .digest("base64");
   return `OAuth ${[...oauth, ["oauth_signature", signature] as const].map(([name, value]) => `${encode(name)}="${encode(value)}"`).join(", ")}`;
 }

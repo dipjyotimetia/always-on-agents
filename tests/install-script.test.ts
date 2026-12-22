@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { assetName } from "../src/ops/update.js";
 
-const PROGRAM = '#!/bin/sh\necho 1.2.3\n';
+const PROGRAM = "#!/bin/sh\necho 1.2.3\n";
 let root: string;
 
 beforeEach(() => {
@@ -14,12 +14,15 @@ beforeEach(() => {
   mkdirSync(path.join(root, "bin"));
   mkdirSync(path.join(root, "release"));
   // Serves URLs from the release directory; `latest` redirects unless there is no release.
-  writeFileSync(path.join(root, "bin", "curl"), `#!/bin/bash
+  writeFileSync(
+    path.join(root, "bin", "curl"),
+    `#!/bin/bash
 out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; -w|--retry) shift ;; -*) ;; *) url="$1" ;; esac; shift; done
 if [[ "$url" = */latest ]]; then [ -z "$NO_RELEASE" ] || exit 22; printf 'https://example.test/releases/tag/v1.2.3'; exit 0; fi
 cp "$RELEASE/\${url##*/}" "$out" 2>/dev/null || exit 22
-`);
+`,
+  );
   writeFileSync(path.join(root, "bin", "id"), "#!/bin/sh\necho 1000\n");
   for (const name of ["curl", "id"]) chmodSync(path.join(root, "bin", name), 0o755);
 });
@@ -34,8 +37,16 @@ function release(checksum = createHash("sha256").update(PROGRAM).digest("hex")) 
 
 async function install(env: Record<string, string> = {}) {
   const proc = Bun.spawn(["bash", path.resolve("scripts/install.sh")], {
-    env: { PATH: `${path.join(root, "bin")}:/usr/bin:/bin`, HOME: root, RELEASE: path.join(root, "release"), AOA_NO_INIT: "1", ...env },
-    stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    env: {
+      PATH: `${path.join(root, "bin")}:/usr/bin:/bin`,
+      HOME: root,
+      RELEASE: path.join(root, "release"),
+      AOA_NO_INIT: "1",
+      ...env,
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
   });
   const [code, output] = await Promise.all([proc.exited, proc.stderr.text()]);
   return { code, output };

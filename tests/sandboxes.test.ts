@@ -37,16 +37,27 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const config = (extra: Partial<Config> = {}) => loadConfig({
-  dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none",
-  browser: false, approvalSecret: SECRET, webhookSecret: "hook", ...extra,
-});
+const config = (extra: Partial<Config> = {}) =>
+  loadConfig({
+    dataDir: path.join(root, "data"),
+    workspaceDir: path.join(root, "workspace"),
+    brain: "mock",
+    sandbox: "none",
+    browser: false,
+    approvalSecret: SECRET,
+    webhookSecret: "hook",
+    ...extra,
+  });
 
 describe("starting in a sandbox", () => {
   it("recognises containers and sandboxes that leave no Docker marker file", () => {
     for (const env of [
-      { KUBERNETES_SERVICE_HOST: "10.0.0.1" }, { container: "lxc" }, { AOA_VERSION: "0.1.0" }, { IS_SANDBOX: "1", SANDBOX_ID: "sbx-1" },
-    ]) expect(runningInContainer(env)).toBe(true);
+      { KUBERNETES_SERVICE_HOST: "10.0.0.1" },
+      { container: "lxc" },
+      { AOA_VERSION: "0.1.0" },
+      { IS_SANDBOX: "1", SANDBOX_ID: "sbx-1" },
+    ])
+      expect(runningInContainer(env)).toBe(true);
   });
 
   it.skipIf(runningInContainer())("still refuses a wildcard bind on a plain machine", () => {
@@ -59,7 +70,9 @@ describe("starting in a sandbox", () => {
     const locked = path.join(root, "locked");
     mkdirSync(locked);
     chmodSync(locked, 0o500);
-    expect(() => config({ dataDir: path.join(locked, "data") })).toThrow(/cannot write to .*locked.* as user \d+.*DATA_DIR/);
+    expect(() => config({ dataDir: path.join(locked, "data") })).toThrow(
+      /cannot write to .*locked.* as user \d+.*DATA_DIR/,
+    );
   });
 
   it("answers on whatever loopback port the sandbox publishes, and nothing else", async () => {
@@ -68,12 +81,15 @@ describe("starting in a sandbox", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
-    const status = (headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
-      http.get({ host: "127.0.0.1", port, path: "/api/auth/status", headers }, (res) => {
-        res.resume();
-        resolve(res.statusCode ?? 0);
-      }).on("error", reject);
-    });
+    const status = (headers: Record<string, string>) =>
+      new Promise<number>((resolve, reject) => {
+        http
+          .get({ host: "127.0.0.1", port, path: "/api/auth/status", headers }, (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          })
+          .on("error", reject);
+      });
     try {
       expect(await status({ host: "localhost:49153" })).toBe(200);
       expect(await status({ host: "localhost:49153", origin: "http://localhost:49153" })).toBe(200);
@@ -90,9 +106,15 @@ describe("starting in a sandbox", () => {
   it("does not suggest installing bubblewrap where it is installed but refused", async () => {
     const runtime = createRuntime({ config: config({ sandbox: "auto" }) });
     const facts: Parameters<typeof healthChecks>[0] = {
-      config: runtime.config, db: runtime.db, database: databaseSummary(runtime.config), exposure: assessExposure(runtime.config),
-      pricing: pricingDoctor(runtime.config), sandbox: "none", sandboxProbe: "refused", probe: false,
-      installation: { ...await installationDoctor(runtime.config), bubblewrap: "/usr/bin/bwrap" },
+      config: runtime.config,
+      db: runtime.db,
+      database: databaseSummary(runtime.config),
+      exposure: assessExposure(runtime.config),
+      pricing: pricingDoctor(runtime.config),
+      sandbox: "none",
+      sandboxProbe: "refused",
+      probe: false,
+      installation: { ...(await installationDoctor(runtime.config)), bubblewrap: "/usr/bin/bwrap" },
     };
     try {
       const check = (await healthChecks(facts)).find((item) => item.name === "Sandbox");
@@ -135,9 +157,15 @@ describe("a network whose only way out is a proxy", () => {
   it("still refuses local names, private addresses and metadata behind a proxy", async () => {
     await withProxy(async (seen) => {
       for (const url of [
-        "http://no-such-printer/", "http://no-such-nas.local/", "http://db.no-such.internal/", "http://db.no-such.internal./",
-        "http://10.0.0.5/", "http://169.254.169.254/", "http://metadata.google.internal/",
-      ]) await expect(webFetch(config(), url)).rejects.toThrow(/refusing|blocked|ENOTFOUND|EAI_AGAIN/);
+        "http://no-such-printer/",
+        "http://no-such-nas.local/",
+        "http://db.no-such.internal/",
+        "http://db.no-such.internal./",
+        "http://10.0.0.5/",
+        "http://169.254.169.254/",
+        "http://metadata.google.internal/",
+      ])
+        await expect(webFetch(config(), url)).rejects.toThrow(/refusing|blocked|ENOTFOUND|EAI_AGAIN/);
       expect(seen).toEqual([]);
     });
   });

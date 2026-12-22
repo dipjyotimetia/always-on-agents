@@ -42,8 +42,16 @@ describe("price resolution", () => {
   it("uses the built-in table, dated snapshots and the fallback for unknown models", () => {
     const sonnet = priceFor(pricing(), "anthropic", "claude-sonnet-5-5");
     expect(sonnet).toMatchObject({ source: "builtin", input: 2, output: 10 });
-    expect(priceFor(pricing(), "anthropic", "claude-haiku-4-5-20251001")).toMatchObject({ source: "builtin", input: 1, output: 5 });
-    expect(priceFor(pricing(), "openai", "gpt-5.5-2026-04-23")).toMatchObject({ source: "builtin", input: 5, output: 30 });
+    expect(priceFor(pricing(), "anthropic", "claude-haiku-4-5-20251001")).toMatchObject({
+      source: "builtin",
+      input: 1,
+      output: 5,
+    });
+    expect(priceFor(pricing(), "openai", "gpt-5.5-2026-04-23")).toMatchObject({
+      source: "builtin",
+      input: 5,
+      output: 30,
+    });
     // A listed sibling is not borrowed for an unlisted variant.
     expect(priceFor(pricing(), "openai", "gpt-5.4-nano")).toMatchObject({ source: "fallback", input: 3, output: 15 });
     expect(priceFor(pricing(), "openai", "gpt-5.5-pro")).toMatchObject({ source: "builtin", input: 30, output: 180 });
@@ -65,11 +73,12 @@ describe("price resolution", () => {
     expect(priceFor(pricing(), "gemini", "gemini-3.8-flash", new Date("2027-01-02T00:00:00Z")).input).toBe(1.5);
     const haiku = priceFor(pricing(), "anthropic", "claude-haiku-5-5");
     expect(costOf({ inputTokens: 100_000, outputTokens: 0 }, haiku)).toBeCloseTo(0.01, 10);
-    expect(costOf({ inputTokens: 100_001, outputTokens: 0 }, haiku)).toBeCloseTo(100_001 * 0.5 / 1e6, 10);
+    expect(costOf({ inputTokens: 100_001, outputTokens: 0 }, haiku)).toBeCloseTo((100_001 * 0.5) / 1e6, 10);
     const sonnet = priceFor(pricing(), "anthropic", "claude-sonnet-5-5");
     // 1000 input of which 600 cache reads at $0.10 and 100 cache writes at $2.50; 300 plain at $2.
-    expect(costOf({ inputTokens: 1000, outputTokens: 0, cacheReadTokens: 600, cacheWriteTokens: 100 }, sonnet))
-      .toBeCloseTo((300 * 2 + 600 * 0.1 + 100 * 2.5) / 1e6, 12);
+    expect(
+      costOf({ inputTokens: 1000, outputTokens: 0, cacheReadTokens: 600, cacheWriteTokens: 100 }, sonnet),
+    ).toBeCloseTo((300 * 2 + 600 * 0.1 + 100 * 2.5) / 1e6, 12);
   });
 
   it("lets pricing.json override, by prefix and longest match, and keeps the last good copy", () => {
@@ -81,7 +90,11 @@ describe("price resolution", () => {
         mock: { input: 1, output: 1 },
       },
     });
-    expect(priceFor(pricing(), "anthropic", "claude-sonnet-5-5")).toMatchObject({ source: "override", input: 1, output: 2 });
+    expect(priceFor(pricing(), "anthropic", "claude-sonnet-5-5")).toMatchObject({
+      source: "override",
+      input: 1,
+      output: 2,
+    });
     expect(priceFor(pricing(), "openai", "my-model-small")).toMatchObject({ source: "override", input: 7 });
     expect(priceFor(pricing(), "openai", "my-model-large-2")).toMatchObject({ source: "override", input: 9 });
     expect(priceFor(pricing(), "mock", "mock")).toMatchObject({ source: "override", input: 1 });
@@ -103,7 +116,10 @@ const USAGE = { inputTokens: 1000, outputTokens: 100 };
 const GPT55 = (1000 * 5 + 100 * 30) / 1e6;
 const HAIKU45 = (1000 * 1 + 100 * 5) / 1e6;
 
-function labeled(label: { provider: string; model: string }, complete: (input: BrainInput) => Promise<BrainOutput>): Brain {
+function labeled(
+  label: { provider: string; model: string },
+  complete: (input: BrainInput) => Promise<BrainOutput>,
+): Brain {
   return {
     label,
     async complete(input) {
@@ -115,14 +131,24 @@ function labeled(label: { provider: string; model: string }, complete: (input: B
 
 function runtimeConfig(extra: Partial<Config> = {}): Partial<Config> {
   return {
-    dataDir, workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none", browser: false,
-    compactWithModel: false, maxRunsPerDay: 100, maxTokensPerDay: 10_000_000, maxBudgetUsdPerRun: 2,
-    approvalSecret: "pricing-test-secret-0123456789", ...FALLBACK, ...extra,
+    dataDir,
+    workspaceDir: path.join(root, "workspace"),
+    brain: "mock",
+    sandbox: "none",
+    browser: false,
+    compactWithModel: false,
+    maxRunsPerDay: 100,
+    maxTokensPerDay: 10_000_000,
+    maxBudgetUsdPerRun: 2,
+    approvalSecret: "pricing-test-secret-0123456789",
+    ...FALLBACK,
+    ...extra,
   };
 }
 
 function runCost(current: Runtime): number | undefined {
-  return current.db.query<{ cost_usd: number }, []>("SELECT cost_usd FROM run_log ORDER BY id DESC LIMIT 1").get()?.cost_usd;
+  return current.db.query<{ cost_usd: number }, []>("SELECT cost_usd FROM run_log ORDER BY id DESC LIMIT 1").get()
+    ?.cost_usd;
 }
 
 describe("run costs", () => {
@@ -130,12 +156,29 @@ describe("run costs", () => {
     const primary = labeled({ provider: "anthropic", model: "claude-sonnet-5-5" }, async () => {
       throw new Error("primary is down");
     });
-    const second = labeled({ provider: "openai", model: "gpt-5.5" }, async () => ({ type: "message", content: "", usage: USAGE }));
-    runtime = createRuntime({ config: runtimeConfig(), brain: withFallback([primary, second]), deliver: async () => {} });
-    fundAccount(runtime.db, {
-      accountId: inboxAccount("default"), amount: parseUsd("5"), idempotencyKey: "seed", reason: "seed", actor: "operator",
+    const second = labeled({ provider: "openai", model: "gpt-5.5" }, async () => ({
+      type: "message",
+      content: "",
+      usage: USAGE,
+    }));
+    runtime = createRuntime({
+      config: runtimeConfig(),
+      brain: withFallback([primary, second]),
+      deliver: async () => {},
     });
-    insertEvent(runtime.db, { source: "cli", sourceId: "fallback", sessionKey: "cli:fallback", payload: { text: "hi" } });
+    fundAccount(runtime.db, {
+      accountId: inboxAccount("default"),
+      amount: parseUsd("5"),
+      idempotencyKey: "seed",
+      reason: "seed",
+      actor: "operator",
+    });
+    insertEvent(runtime.db, {
+      source: "cli",
+      sourceId: "fallback",
+      sessionKey: "cli:fallback",
+      payload: { text: "hi" },
+    });
     await runtime.runOnce();
     expect(runCost(runtime)).toBeCloseTo(GPT55, 6);
     const totals = walletTotals(runtime.db, inboxAccount("default"));
@@ -152,7 +195,11 @@ describe("run costs", () => {
       }
       mainTurn += 1;
       if (mainTurn === 1) {
-        return { type: "tool_calls", toolCalls: [{ id: "d1", name: "delegate", arguments: { tasks: [{ goal: "look" }] } }], usage: USAGE };
+        return {
+          type: "tool_calls",
+          toolCalls: [{ id: "d1", name: "delegate", arguments: { tasks: [{ goal: "look" }] } }],
+          usage: USAGE,
+        };
       }
       return { type: "message", content: "", usage: USAGE };
     });
@@ -163,13 +210,22 @@ describe("run costs", () => {
   });
 
   it("costs a model with no listed price at the fallback rate, and doctor says so", async () => {
-    const brain = labeled({ provider: "openai", model: "gpt-unlisted" }, async () => ({ type: "message", content: "", usage: USAGE }));
+    const brain = labeled({ provider: "openai", model: "gpt-unlisted" }, async () => ({
+      type: "message",
+      content: "",
+      usage: USAGE,
+    }));
     runtime = createRuntime({ config: runtimeConfig(), brain, deliver: async () => {} });
     insertEvent(runtime.db, { source: "cli", sourceId: "unknown", sessionKey: "cli:unknown", payload: { text: "hi" } });
     await runtime.runOnce();
     expect(runCost(runtime)).toBeCloseTo((1000 * 3 + 100 * 15) / 1e6, 6);
 
-    const doctor = pricingDoctor({ ...runtime.config, brain: "openai", openaiApiKey: "sk-test", openaiModel: "gpt-unlisted" });
+    const doctor = pricingDoctor({
+      ...runtime.config,
+      brain: "openai",
+      openaiApiKey: "sk-test",
+      openaiModel: "gpt-unlisted",
+    });
     expect(doctor.warnings.some((warning) => warning.includes("gpt-unlisted"))).toBe(true);
     expect(doctor.models.find((item) => item.use === "primary")?.source).toBe("fallback");
   });

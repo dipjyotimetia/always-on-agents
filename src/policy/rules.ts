@@ -5,8 +5,17 @@ import { realResolve } from "../tools/fs.js";
 import { InputError } from "../util/errors.js";
 import { stringField } from "../util/json.js";
 import {
-  DEFAULT_POLICY, evaluatePolicy, globMatch, hardlineViolation, hostMatch, hostOf, pathOf,
-  type Decision, type Policy, type PolicyInput, type PolicyVerdict,
+  DEFAULT_POLICY,
+  evaluatePolicy,
+  globMatch,
+  hardlineViolation,
+  hostMatch,
+  hostOf,
+  pathOf,
+  type Decision,
+  type Policy,
+  type PolicyInput,
+  type PolicyVerdict,
 } from "./policy.js";
 
 /**
@@ -57,37 +66,77 @@ const MAX_RULES = 100;
 
 /** The Claude Agent SDK's names for tools the native engine has too, so one rule covers both engines. */
 const SAME_TOOL: Readonly<Record<string, string>> = {
-  Bash: "run_command", Read: "read_file", NotebookRead: "read_file", LS: "list_dir", Glob: "search_files", Grep: "search_files",
-  Write: "write_file", Edit: "edit_file", MultiEdit: "edit_file", NotebookEdit: "edit_file",
-  WebFetch: "web_fetch", WebSearch: "web_search", Agent: "delegate", Task: "delegate", Skill: "read_skill",
+  Bash: "run_command",
+  Read: "read_file",
+  NotebookRead: "read_file",
+  LS: "list_dir",
+  Glob: "search_files",
+  Grep: "search_files",
+  Write: "write_file",
+  Edit: "edit_file",
+  MultiEdit: "edit_file",
+  NotebookEdit: "edit_file",
+  WebFetch: "web_fetch",
+  WebSearch: "web_search",
+  Agent: "delegate",
+  Task: "delegate",
+  Skill: "read_skill",
   // Its only action is an external message, which is what the approval shows.
   request_approval: "send_external",
 };
 
 const COMMAND_TOOLS: ReadonlySet<string> = new Set(["run_command", "run_with_secret"]);
-const FILE_TOOLS: ReadonlySet<string> = new Set(["read_file", "outline_file", "list_dir", "search_files", "write_file", "edit_file"]);
-const HOST_TOOLS: ReadonlySet<string> = new Set(["web_fetch", "browser_navigate", "proxied_request", "browser_fill_secrets"]);
+const FILE_TOOLS: ReadonlySet<string> = new Set([
+  "read_file",
+  "outline_file",
+  "list_dir",
+  "search_files",
+  "write_file",
+  "edit_file",
+]);
+const HOST_TOOLS: ReadonlySet<string> = new Set([
+  "web_fetch",
+  "browser_navigate",
+  "proxied_request",
+  "browser_fill_secrets",
+]);
 
 /** Tools whose stored call can run after an approval, besides MCP, plugin and browser tools. */
 const ASKABLE: ReadonlySet<string> = new Set([
-  ...FILE_TOOLS, "run_command", "run_with_secret", "proxied_request", "web_fetch", "web_search", "read_email_attachment",
-  "set_goal", "spawn_task", "send_external", "save_routine",
+  ...FILE_TOOLS,
+  "run_command",
+  "run_with_secret",
+  "proxied_request",
+  "web_fetch",
+  "web_search",
+  "read_email_attachment",
+  "set_goal",
+  "spawn_task",
+  "send_external",
+  "save_routine",
 ]);
 
 /** Never allowed ahead of time: each of these is a decision about one specific use. */
 const NEVER_STANDING: ReadonlySet<string> = new Set([
-  "send_external", "save_routine", "browser_handover", "proxied_request", "run_with_secret", "browser_fill_secrets",
+  "send_external",
+  "save_routine",
+  "browser_handover",
+  "proxied_request",
+  "run_with_secret",
+  "browser_fill_secrets",
 ]);
 
 /** Tools a rule can name, for a form to suggest. */
 export function ruleTools(): string[] {
-  const named = Object.keys(DEFAULT_POLICY.defaults).filter((tool) => !tool.includes("*") && !Object.hasOwn(SAME_TOOL, tool));
+  const named = Object.keys(DEFAULT_POLICY.defaults).filter(
+    (tool) => !tool.includes("*") && !Object.hasOwn(SAME_TOOL, tool),
+  );
   return [...new Set([...named, ...ASKABLE])].sort();
 }
 
 function canonicalTool(name: string): string {
   const bare = name.replace(/^sdk:/, "");
-  return Object.hasOwn(SAME_TOOL, bare) ? SAME_TOOL[bare] ?? bare : bare;
+  return Object.hasOwn(SAME_TOOL, bare) ? (SAME_TOOL[bare] ?? bare) : bare;
 }
 
 /** Servers added in the control UI (mcp_<server>__<tool>) have an approval mode of their own. */
@@ -100,7 +149,10 @@ export function listStandingRules(db: Db): StandingRule[] {
 }
 
 function activeRules(db: Db): StandingRule[] {
-  return db.query<StandingRule, [string]>("SELECT * FROM standing_rules WHERE expires_at IS NULL OR expires_at > ? ORDER BY id")
+  return db
+    .query<StandingRule, [string]>(
+      "SELECT * FROM standing_rules WHERE expires_at IS NULL OR expires_at > ? ORDER BY id",
+    )
     .all(nowIso());
 }
 
@@ -115,7 +167,10 @@ function matches(rule: StandingRule, input: RuleInput): boolean {
   if (rule.command !== null) {
     const command = COMMAND_TOOLS.has(tool) ? stringField(input.args, "command")?.trim() : undefined;
     if (command === undefined) return false;
-    if (rule.decision === "allow" ? command !== rule.command : !command.toLowerCase().includes(rule.command.toLowerCase())) return false;
+    if (
+      rule.decision === "allow" ? command !== rule.command : !command.toLowerCase().includes(rule.command.toLowerCase())
+    )
+      return false;
   }
   if (rule.cwd !== null && rule.cwd !== input.cwd) return false;
   if (rule.path !== null) {
@@ -138,7 +193,14 @@ export function applyStandingRules(db: Db, verdict: PolicyVerdict, input: RuleIn
   if (deny) return { decision: "deny", reason: `your rule: never${noted(deny)}`, ruleId: deny.id, ...targeted(deny) };
   const ask = found("ask");
   // Not marked escalated: WEB_READ_UNTRUSTED must not answer a question the operator asked for.
-  if (ask) return { decision: "ask", reason: `your rule: ask first${noted(ask)}`, fixed: true, ruleId: ask.id, ...targeted(ask) };
+  if (ask)
+    return {
+      decision: "ask",
+      reason: `your rule: ask first${noted(ask)}`,
+      fixed: true,
+      ruleId: ask.id,
+      ...targeted(ask),
+    };
   const allow = found("allow");
   if (!allow || !canStand(verdict, input)) return verdict;
   return { decision: "allow", reason: `your rule: always allow${noted(allow)}`, ruleId: allow.id };
@@ -162,15 +224,23 @@ export function targetRefusal(db: Db, policy: Policy, input: PolicyInput, approv
 /** The path patterns that a "never" or "ask first" rule sets for a tool, in the policy or standing. */
 export function guardedPaths(db: Db, policy: Policy, tool: string): string[] {
   const name = canonicalTool(tool);
-  return [...policy.rules.filter((rule) => globMatch(rule.tool, tool)), ...activeRules(db).filter((rule) => globMatch(rule.tool, name))]
-    .flatMap((rule) => (rule.decision !== "allow" && rule.path ? [rule.path] : []));
+  return [
+    ...policy.rules.filter((rule) => globMatch(rule.tool, tool)),
+    ...activeRules(db).filter((rule) => globMatch(rule.tool, name)),
+  ].flatMap((rule) => (rule.decision !== "allow" && rule.path ? [rule.path] : []));
 }
 
 /** Whether an always-allow rule may answer this call. */
 function canStand(verdict: PolicyVerdict, input: RuleInput): boolean {
   const tool = canonicalTool(input.tool);
-  return verdict.decision === "ask" && !verdict.fixed && !verdict.escalated && input.tainted !== true &&
-    !NEVER_STANDING.has(tool) && !isDashboardMcp(tool);
+  return (
+    verdict.decision === "ask" &&
+    !verdict.fixed &&
+    !verdict.escalated &&
+    input.tainted !== true &&
+    !NEVER_STANDING.has(tool) &&
+    !isDashboardMcp(tool)
+  );
 }
 
 function noted(rule: StandingRule): string {
@@ -183,11 +253,18 @@ export function noteRuleUse(db: Db, verdict: PolicyVerdict, call: { tool: string
   if (ruleId === undefined) return;
   withTransaction(db, () => {
     const now = nowIso();
-    const rule = db.query<StandingRule, [string, number]>(
-      "UPDATE standing_rules SET uses = uses + 1, last_used_at = ? WHERE id = ? RETURNING *",
-    ).get(now, ruleId);
+    const rule = db
+      .query<StandingRule, [string, number]>(
+        "UPDATE standing_rules SET uses = uses + 1, last_used_at = ? WHERE id = ? RETURNING *",
+      )
+      .get(now, ruleId);
     if (rule?.decision === "allow" && verdict.decision === "allow") {
-      recordAudit(db, { actor: "agent", action: "rule.used", target: `rule ${rule.id}`, detail: `${describeRule(rule)} in ${call.sessionKey}` });
+      recordAudit(db, {
+        actor: "agent",
+        action: "rule.used",
+        target: `rule ${rule.id}`,
+        detail: `${describeRule(rule)} in ${call.sessionKey}`,
+      });
     }
   });
 }
@@ -197,13 +274,20 @@ export function describeRule(rule: RuleText): string {
   const { command, cwd, path: target, host } = rule;
   const verb = rule.decision === "allow" ? "always allow" : rule.decision === "ask" ? "ask first for" : "never allow";
   return [
-    verb, rule.tool === "*" ? "any tool" : rule.tool,
-    command ? rule.decision === "allow" ? `\`${command}\`` : `with "${command}" in the command` : "",
-    cwd ? `in ${cwd}` : "", target ? `on ${target}` : "", host ? `at ${host}` : "",
-  ].filter(Boolean).join(" ");
+    verb,
+    rule.tool === "*" ? "any tool" : rule.tool,
+    command ? (rule.decision === "allow" ? `\`${command}\`` : `with "${command}" in the command`) : "",
+    cwd ? `in ${cwd}` : "",
+    target ? `on ${target}` : "",
+    host ? `at ${host}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
-type RuleText = { tool: string; decision: Decision } & { [K in "command" | "cwd" | "path" | "host"]?: string | null | undefined };
+type RuleText = { tool: string; decision: Decision } & {
+  [K in "command" | "cwd" | "path" | "host"]?: string | null | undefined;
+};
 
 type Checked = Pick<StandingRule, "tool" | "decision" | "command" | "cwd" | "path" | "host" | "note" | "expires_at">;
 
@@ -217,26 +301,44 @@ function checkRule(draft: RuleDraft, workspaceDir: string): Checked {
   const target = text(draft.path);
   const host = text(draft.host)?.toLowerCase() ?? null;
   const glob = tool.includes("*");
-  if (!/^[A-Za-z0-9_.*-]{1,200}$/.test(tool)) throw new InputError("name one tool, such as run_command or mcp__github__*");
+  if (!/^[A-Za-z0-9_.*-]{1,200}$/.test(tool))
+    throw new InputError("name one tool, such as run_command or mcp__github__*");
   if (tool === "*" && target === null && host === null) {
     throw new InputError("a rule for every tool needs a path or a host; to halt everything, stop the agent");
   }
-  if (!glob && !tool.includes("__") && !tool.startsWith("plugin_") && !ASKABLE.has(tool) && !Object.hasOwn(DEFAULT_POLICY.defaults, tool)) {
+  if (
+    !glob &&
+    !tool.includes("__") &&
+    !tool.startsWith("plugin_") &&
+    !ASKABLE.has(tool) &&
+    !Object.hasOwn(DEFAULT_POLICY.defaults, tool)
+  ) {
     throw new InputError(`unknown tool: ${tool}`);
   }
-  if ([command, folder, target, host, text(draft.note)].some((value) => value !== null && value.length > 2_000)) throw new InputError("that is too long for a rule");
-  if (command !== null && !COMMAND_TOOLS.has(tool)) throw new InputError("command only applies to run_command and run_with_secret");
+  if ([command, folder, target, host, text(draft.note)].some((value) => value !== null && value.length > 2_000))
+    throw new InputError("that is too long for a rule");
+  if (command !== null && !COMMAND_TOOLS.has(tool))
+    throw new InputError("command only applies to run_command and run_with_secret");
   if (target !== null && !FILE_TOOLS.has(tool) && tool !== "*") throw new InputError("path only applies to file tools");
-  if (host !== null && !HOST_TOOLS.has(tool) && tool !== "*") throw new InputError("host only applies to web_fetch, browser_navigate, proxied_request and browser_fill_secrets");
-  if (folder !== null && (decision !== "allow" || tool !== "run_command")) throw new InputError("a folder only applies to a command you always allow");
-  if (host !== null && !/^[a-z0-9.*:[\]-]+$/.test(host)) throw new InputError("host must be a name such as example.com or *.example.com");
-  if (decision === "ask" && !(glob ? tool === "*" || /^(mcp|plugin_|browser_)/.test(tool) : ASKABLE.has(tool) || /^(mcp_|plugin_|browser_)/.test(tool))) {
+  if (host !== null && !HOST_TOOLS.has(tool) && tool !== "*")
+    throw new InputError("host only applies to web_fetch, browser_navigate, proxied_request and browser_fill_secrets");
+  if (folder !== null && (decision !== "allow" || tool !== "run_command"))
+    throw new InputError("a folder only applies to a command you always allow");
+  if (host !== null && !/^[a-z0-9.*:[\]-]+$/.test(host))
+    throw new InputError("host must be a name such as example.com or *.example.com");
+  if (
+    decision === "ask" &&
+    !(glob
+      ? tool === "*" || /^(mcp|plugin_|browser_)/.test(tool)
+      : ASKABLE.has(tool) || /^(mcp_|plugin_|browser_)/.test(tool))
+  ) {
     throw new InputError(`${tool} cannot wait for approval; choose never instead`);
   }
   if (decision === "allow") {
     if (glob) throw new InputError("an always-allow rule names one tool, without *");
     if (NEVER_STANDING.has(tool)) throw new InputError(`${tool} needs your decision every time`);
-    if (isDashboardMcp(tool)) throw new InputError("set the approval mode of this server on the MCP servers page instead");
+    if (isDashboardMcp(tool))
+      throw new InputError("set the approval mode of this server on the MCP servers page instead");
     if (tool === "run_command" && command === null) throw new InputError("give the exact command to allow");
     const hard = command === null ? undefined : hardlineViolation(command);
     if (hard) throw new InputError(`this command is always refused: ${hard}`);
@@ -247,10 +349,17 @@ function checkRule(draft: RuleDraft, workspaceDir: string): Checked {
   }
   const lasts = days ?? (decision === "allow" ? DEFAULT_ALLOW_DAYS : undefined);
   return {
-    tool, decision, command, host, note: draft.note?.trim().slice(0, 300) ?? "",
+    tool,
+    decision,
+    command,
+    host,
+    note: draft.note?.trim().slice(0, 300) ?? "",
     cwd: tool === "run_command" && decision === "allow" ? commandFolder(workspaceDir, folder ?? undefined) : null,
     // File tools are matched on their real absolute path.
-    path: target === null || target.startsWith("**") || target.startsWith("/") ? target : path.join(realResolve(workspaceDir), target),
+    path:
+      target === null || target.startsWith("**") || target.startsWith("/")
+        ? target
+        : path.join(realResolve(workspaceDir), target),
     expires_at: lasts === undefined ? null : new Date(Date.now() + lasts * 86_400_000).toISOString(),
   };
 }
@@ -270,10 +379,23 @@ export function addStandingRule(db: Db, draft: RuleDraft, opts: { workspaceDir: 
     ).run(nowIso(), rule.tool, rule.decision, rule.command, rule.cwd, rule.path, rule.host);
     const count = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM standing_rules").get()?.n ?? 0;
     if (count >= MAX_RULES) throw new InputError(`there are already ${MAX_RULES} rules; remove one first`, 409);
-    const saved = db.query<StandingRule, (string | null)[]>(
-      `INSERT INTO standing_rules (tool, command, cwd, path, host, decision, note, created_by, created_at, expires_at)
+    const saved = db
+      .query<StandingRule, (string | null)[]>(
+        `INSERT INTO standing_rules (tool, command, cwd, path, host, decision, note, created_by, created_at, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    ).get(rule.tool, rule.command, rule.cwd, rule.path, rule.host, rule.decision, rule.note, opts.actor.slice(0, 200), nowIso(), rule.expires_at);
+      )
+      .get(
+        rule.tool,
+        rule.command,
+        rule.cwd,
+        rule.path,
+        rule.host,
+        rule.decision,
+        rule.note,
+        opts.actor.slice(0, 200),
+        nowIso(),
+        rule.expires_at,
+      );
     if (!saved) throw new Error("the rule was not saved");
     recordAudit(db, { actor: opts.actor, action: "rule.add", target: `rule ${saved.id}`, detail: describeRule(saved) });
     return saved;
@@ -295,9 +417,16 @@ export function removeStandingRule(db: Db, id: number, actor: string): StandingR
  * or the tool needs a decision every time. Only commands and MCP or plugin tools are
  * offered. Computed from the stored call, never from what a client sends.
  */
-export function standingRuleFor(db: Db, policy: Policy, workspaceDir: string, call: {
-  toolName: string; args: Record<string, unknown>; tainted: boolean;
-}): RuleDraft | undefined {
+export function standingRuleFor(
+  db: Db,
+  policy: Policy,
+  workspaceDir: string,
+  call: {
+    toolName: string;
+    args: Record<string, unknown>;
+    tainted: boolean;
+  },
+): RuleDraft | undefined {
   const name = call.toolName.replace(/^sdk:/, "");
   const isCommand = canonicalTool(name) === "run_command";
   const isPlugin = name.startsWith("plugin_");
@@ -308,7 +437,13 @@ export function standingRuleFor(db: Db, policy: Policy, workspaceDir: string, ca
   } catch {
     return undefined; // the folder is now a loop of links
   }
-  const input: RuleInput = { tool: name, args: call.args, tainted: call.tainted, cwd, ...(isPlugin ? { fallback: "ask" as const } : {}) };
+  const input: RuleInput = {
+    tool: name,
+    args: call.args,
+    tainted: call.tainted,
+    cwd,
+    ...(isPlugin ? { fallback: "ask" as const } : {}),
+  };
   const verdict = applyStandingRules(db, evaluatePolicy(policy, input), input);
   if (!canStand(verdict, input)) return undefined;
   const command = isCommand ? stringField(call.args, "command")?.trim() : undefined;

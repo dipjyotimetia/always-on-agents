@@ -18,7 +18,11 @@ export function proxyList(entries: readonly string[]): BlockList {
     const [address = "", bits, ...rest] = entry.split("/");
     const version = isIP(address);
     const prefix = bits === undefined ? undefined : Number(bits);
-    if (!version || rest.length > 0 || (prefix !== undefined && (!/^\d+$/.test(bits ?? "") || prefix < 1 || prefix > (version === 4 ? 32 : 128)))) {
+    if (
+      !version ||
+      rest.length > 0 ||
+      (prefix !== undefined && (!/^\d+$/.test(bits ?? "") || prefix < 1 || prefix > (version === 4 ? 32 : 128)))
+    ) {
       throw new Error(`TRUSTED_PROXIES: ${entry} is not an IP address or CIDR range`);
     }
     const family = version === 4 ? "ipv4" : "ipv6";
@@ -51,9 +55,16 @@ export function publicHost(config: Pick<Config, "publicOrigin">): string | undef
 /** The browser reached PUBLIC_ORIGIN over HTTPS, through a trusted proxy. */
 export function viaPublicOrigin(config: ProxyConfig, req: ProxiedRequest): boolean {
   const host = publicHost(config);
-  return host !== undefined && fromTrustedProxy(config, req) &&
+  return (
+    host !== undefined &&
+    fromTrustedProxy(config, req) &&
     String(req.headers.host ?? "").toLowerCase() === host &&
-    String(req.headers["x-forwarded-proto"] ?? "").split(",").at(-1)?.trim().toLowerCase() === "https";
+    String(req.headers["x-forwarded-proto"] ?? "")
+      .split(",")
+      .at(-1)
+      ?.trim()
+      .toLowerCase() === "https"
+  );
 }
 
 /** The caller a trusted proxy names: the address it appended itself, last in x-forwarded-for. */

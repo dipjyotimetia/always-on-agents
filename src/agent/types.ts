@@ -69,9 +69,14 @@ export interface BrainServed {
 
 export type BrainOutput =
   | ({ type: "message"; content: string; usage?: TokenUsage } & BrainServed)
-  | ({ type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage;
+  | ({
+      type: "tool_calls";
+      content?: string;
+      toolCalls: ToolCall[];
+      usage?: TokenUsage;
       /** The reply hit its length limit, so arguments may be missing: do not run the calls. */
-      truncated?: boolean } & BrainServed);
+      truncated?: boolean;
+    } & BrainServed);
 
 export interface Brain {
   complete(input: BrainInput): Promise<BrainOutput>;

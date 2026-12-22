@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync, writeFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  realpathSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type Config, loadConfig } from "../src/core/config.js";
@@ -15,7 +24,13 @@ let config: Config;
 beforeEach(() => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), "aoa-docker-")));
   mkdirSync(path.join(root, "run"));
-  config = loadConfig({ dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), executorSocket: path.join(root, "run", "job.sock"), sandbox: "docker", brain: "mock" });
+  config = loadConfig({
+    dataDir: path.join(root, "data"),
+    workspaceDir: path.join(root, "workspace"),
+    executorSocket: path.join(root, "run", "job.sock"),
+    sandbox: "docker",
+    brain: "mock",
+  });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -47,57 +62,102 @@ it("keeps arguments after the image and mounts only the workspace", () => {
   const command = "--privileged; echo hi";
   const plan = dockerCommand(config, dir, command, 500);
   expect(plan.argv.slice(-2)).toEqual(["/workspace/a b", command]);
-  expect(plan.argv.filter(arg => arg.startsWith("type=bind"))).toEqual([
+  expect(plan.argv.filter((arg) => arg.startsWith("type=bind"))).toEqual([
     `type=bind,src=${config.workspaceDir},dst=/workspace,bind-recursive=disabled`,
   ]);
-  for (const flag of ["--pull=never", "--read-only", "--cap-drop=ALL", "--network=none", "--pids-limit=128",
-    "--memory=512m", "--cpus=1", "--security-opt=no-new-privileges", "--rm"]) expect(plan.argv).toContain(flag);
+  for (const flag of [
+    "--pull=never",
+    "--read-only",
+    "--cap-drop=ALL",
+    "--network=none",
+    "--pids-limit=128",
+    "--memory=512m",
+    "--cpus=1",
+    "--security-opt=no-new-privileges",
+    "--rm",
+  ])
+    expect(plan.argv).toContain(flag);
   expect(Object.keys(plan.env).sort()).toEqual(["DOCKER_CONFIG", "DOCKER_HOST", "HOME", "PATH"]);
   expect(plan.argv).not.toContain("--privileged");
   expect(plan.name).not.toBe(dockerCommand(config, dir, command, 500).name);
 });
 
 it("runs the verification baseline in Docker mode", async () => {
-  const gate = await openGate(config, { name: "check", description: "test", tools: [], verify: "pwd", prompt: "" },
-    ".", async () => ({ stdout: "", stderr: "", exitCode: 0, signal: null, sandboxed: true, timedOut: false, truncated: false }));
+  const gate = await openGate(
+    config,
+    { name: "check", description: "test", tools: [], verify: "pwd", prompt: "" },
+    ".",
+    async () => ({
+      stdout: "",
+      stderr: "",
+      exitCode: 0,
+      signal: null,
+      sandboxed: true,
+      timedOut: false,
+      truncated: false,
+    }),
+  );
   expect(gate?.before?.passed).toBe(true);
 });
 
 it("caps output by bytes on both streams", async () => {
-  const result = await runCommand({ ...config, sandbox: "none", maxToolOutputBytes: 4 },
-    { command: "printf 'ééx'; printf '12345' >&2" });
+  const result = await runCommand(
+    { ...config, sandbox: "none", maxToolOutputBytes: 4 },
+    { command: "printf 'ééx'; printf '12345' >&2" },
+  );
   expect(result.truncated).toBe(true);
   expect(result.stdout).toBe("éé");
   expect(result.stderr).toBe("1234");
 });
 
 const { TEST_DOCKER_SANDBOX } = process.env;
-it.skipIf(TEST_DOCKER_SANDBOX !== "1")("isolates a real command and removes timed-out containers", async () => {
-  const server = startExecutor({ socket: config.executorSocket, jobs: path.join(root, "jobs"), image: config.dockerImage });
-  try {
-    await checkDocker(config);
-    mkdirSync(path.join(config.workspaceDir, "sub dir"));
-    const result = await runCommand(config, { cwd: "sub dir", command: [
-      "set -eu", "test ! -e /var/run/docker.sock", "test ! -e /sys/class/net/eth0",
-      "if printenv AOA_TEST_CANARY >/dev/null; then exit 1; fi", "test ! -w /etc", "grep -q '^CapEff:.*0000000000000000' /proc/self/status",
-      "pwd > result", "echo test >&2", "exit 7",
-    ].join("\n") });
-    expect(result.stderr.trim()).toBe("test");
-    expect(result.exitCode).toBe(7);
-    expect(existsSync(path.join(config.workspaceDir, "sub dir/result"))).toBe(false);
-    const success = await runCommand(config, { cwd: "sub dir", command: "pwd > result" });
-    expect(success.exitCode).toBe(0);
-    expect(readFileSync(path.join(config.workspaceDir, "sub dir/result"), "utf8").trim()).toBe("/workspace/sub dir");
-    const timeout = await runCommand(config, { command: "sleep 30", timeoutMs: 1500 });
-    expect(timeout.timedOut).toBe(true);
-    await expect(runCommand(config, { command: "sleep 30", signal: AbortSignal.timeout(1500) })).rejects.toThrow();
-    await Bun.sleep(1000);
-    expect(execFileSync("docker", ["ps", "-q", "--filter", "label=always-on-agents.sandbox=true"], { encoding: "utf8" }).trim()).toBe("");
-    await expect(checkDocker({ ...config, dockerImage: "aoa-missing:never" })).rejects.toThrow("image mismatch");
-  } finally {
-    await server.stop(true);
-  }
-}, 30000);
+it.skipIf(TEST_DOCKER_SANDBOX !== "1")(
+  "isolates a real command and removes timed-out containers",
+  async () => {
+    const server = startExecutor({
+      socket: config.executorSocket,
+      jobs: path.join(root, "jobs"),
+      image: config.dockerImage,
+    });
+    try {
+      await checkDocker(config);
+      mkdirSync(path.join(config.workspaceDir, "sub dir"));
+      const result = await runCommand(config, {
+        cwd: "sub dir",
+        command: [
+          "set -eu",
+          "test ! -e /var/run/docker.sock",
+          "test ! -e /sys/class/net/eth0",
+          "if printenv AOA_TEST_CANARY >/dev/null; then exit 1; fi",
+          "test ! -w /etc",
+          "grep -q '^CapEff:.*0000000000000000' /proc/self/status",
+          "pwd > result",
+          "echo test >&2",
+          "exit 7",
+        ].join("\n"),
+      });
+      expect(result.stderr.trim()).toBe("test");
+      expect(result.exitCode).toBe(7);
+      expect(existsSync(path.join(config.workspaceDir, "sub dir/result"))).toBe(false);
+      const success = await runCommand(config, { cwd: "sub dir", command: "pwd > result" });
+      expect(success.exitCode).toBe(0);
+      expect(readFileSync(path.join(config.workspaceDir, "sub dir/result"), "utf8").trim()).toBe("/workspace/sub dir");
+      const timeout = await runCommand(config, { command: "sleep 30", timeoutMs: 1500 });
+      expect(timeout.timedOut).toBe(true);
+      await expect(runCommand(config, { command: "sleep 30", signal: AbortSignal.timeout(1500) })).rejects.toThrow();
+      await Bun.sleep(1000);
+      expect(
+        execFileSync("docker", ["ps", "-q", "--filter", "label=always-on-agents.sandbox=true"], {
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("");
+      await expect(checkDocker({ ...config, dockerImage: "aoa-missing:never" })).rejects.toThrow("image mismatch");
+    } finally {
+      await server.stop(true);
+    }
+  },
+  30000,
+);
 
 it("only sends job data to the executor and rejects caller-selected host options", async () => {
   const jobs = path.join(root, "jobs");
@@ -112,10 +172,17 @@ it("only sends job data to the executor and rejects caller-selected host options
   });
   try {
     const input = { cwd: ".", command: "true", tree: [], timeoutMs: 50, outputLimit: 10 };
-    for (const extra of [{ mount: "/" }, { image: "bad" }, { cwd: "../outside" }, { env: {} },
-      { tree: [{ name: "../outside", data: "", mode: 420 }] }]) {
+    for (const extra of [
+      { mount: "/" },
+      { image: "bad" },
+      { cwd: "../outside" },
+      { env: {} },
+      { tree: [{ name: "../outside", data: "", mode: 420 }] },
+    ]) {
       const response = await fetch("http://executor/run", {
-        unix: config.executorSocket, method: "POST", headers: { "if-match": JSON.stringify(config.dockerImage) },
+        unix: config.executorSocket,
+        method: "POST",
+        headers: { "if-match": JSON.stringify(config.dockerImage) },
         body: JSON.stringify({ ...input, ...extra }),
       });
       expect(response.ok).toBe(false);

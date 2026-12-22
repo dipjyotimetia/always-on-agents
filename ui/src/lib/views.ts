@@ -40,7 +40,9 @@ async function load(id: ViewId): Promise<ViewModule> {
   } catch (error) {
     if (!navigator.onLine) {
       // React keeps a failure for good, so Retry could never show this view: wait for the network instead.
-      await new Promise((resolve) => { window.addEventListener("online", resolve, { once: true }); });
+      await new Promise((resolve) => {
+        window.addEventListener("online", resolve, { once: true });
+      });
       return load(id);
     }
     const last = Number(sessionStorage.getItem(RELOADED_KEY) ?? 0);
@@ -54,10 +56,25 @@ async function load(id: ViewId): Promise<ViewModule> {
 const view = (id: ViewId) => lazy(() => load(id));
 
 export const VIEW_COMPONENTS: Record<ViewId, ComponentType<ViewProps>> = {
-  overview: view("overview"), live: view("live"), sessions: view("sessions"), approvals: view("approvals"),
-  browser: view("browser"), goals: view("goals"), schedules: view("schedules"), agents: view("agents"),
-  memory: view("memory"), mcp: view("mcp"), plugins: view("plugins"), webhooks: view("webhooks"), usage: view("usage"), policy: view("policy"),
-  secrets: view("secrets"), audit: view("audit"), logs: view("logs"), checkpoints: view("checkpoints"), system: view("system"),
+  overview: view("overview"),
+  live: view("live"),
+  sessions: view("sessions"),
+  approvals: view("approvals"),
+  browser: view("browser"),
+  goals: view("goals"),
+  schedules: view("schedules"),
+  agents: view("agents"),
+  memory: view("memory"),
+  mcp: view("mcp"),
+  plugins: view("plugins"),
+  webhooks: view("webhooks"),
+  usage: view("usage"),
+  policy: view("policy"),
+  secrets: view("secrets"),
+  audit: view("audit"),
+  logs: view("logs"),
+  checkpoints: view("checkpoints"),
+  system: view("system"),
 };
 
 /** Start loading a view before it is shown. Failures wait for the real visit. */

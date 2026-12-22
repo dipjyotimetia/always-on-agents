@@ -47,11 +47,15 @@ function standard(secret: string, request: WebhookRequest): boolean {
   const [id, timestamp] = [header(request, "webhook-id"), header(request, "webhook-timestamp")];
   if (!id || !freshTimestamp(timestamp, request.now)) return false;
   const expected = hmac(standardKey(secret), "base64", `${id}.${timestamp}.`, request.raw);
-  return header(request, "webhook-signature").split(" ").some((item) => item.startsWith("v1,") && same(expected, item.slice(3)));
+  return header(request, "webhook-signature")
+    .split(" ")
+    .some((item) => item.startsWith("v1,") && same(expected, item.slice(3)));
 }
 
 function stripe(secret: string, request: WebhookRequest): boolean {
-  const entries = header(request, "stripe-signature").split(",").map((item) => item.trim());
+  const entries = header(request, "stripe-signature")
+    .split(",")
+    .map((item) => item.trim());
   const timestamp = entries.find((item) => item.startsWith("t="))?.slice(2) ?? "";
   if (!freshTimestamp(timestamp, request.now)) return false;
   const expected = hmac(secret, "hex", `${timestamp}.`, request.raw);
@@ -60,26 +64,38 @@ function stripe(secret: string, request: WebhookRequest): boolean {
 
 function slack(secret: string, request: WebhookRequest): boolean {
   const timestamp = header(request, "x-slack-request-timestamp");
-  return freshTimestamp(timestamp, request.now) &&
-    same(`v0=${hmac(secret, "hex", `v0:${timestamp}:`, request.raw)}`, header(request, "x-slack-signature"));
+  return (
+    freshTimestamp(timestamp, request.now) &&
+    same(`v0=${hmac(secret, "hex", `v0:${timestamp}:`, request.raw)}`, header(request, "x-slack-signature"))
+  );
 }
 
 /** Whether the service that holds `secret` sent exactly these bytes. */
 export function verifyWebhook(hook: Webhook, secret: string, request: WebhookRequest): boolean {
   if (!usableSecret(hook.type, secret)) return false;
   switch (hook.type) {
-    case "github": return same(`sha256=${hmac(secret, "hex", request.raw)}`, header(request, "x-hub-signature-256"));
-    case "gitlab": return signsStandard(hook.type, secret) ? standard(secret, request) : same(secret, header(request, "x-gitlab-token"));
-    case "stripe": return stripe(secret, request);
-    case "slack": return slack(secret, request);
-    case "linear": return same(hmac(secret, "hex", request.raw), header(request, "linear-signature"));
-    case "sentry": return same(hmac(secret, "hex", request.raw), header(request, "sentry-hook-signature"));
-    case "standard": return standard(secret, request);
+    case "github":
+      return same(`sha256=${hmac(secret, "hex", request.raw)}`, header(request, "x-hub-signature-256"));
+    case "gitlab":
+      return signsStandard(hook.type, secret)
+        ? standard(secret, request)
+        : same(secret, header(request, "x-gitlab-token"));
+    case "stripe":
+      return stripe(secret, request);
+    case "slack":
+      return slack(secret, request);
+    case "linear":
+      return same(hmac(secret, "hex", request.raw), header(request, "linear-signature"));
+    case "sentry":
+      return same(hmac(secret, "hex", request.raw), header(request, "sentry-hook-signature"));
+    case "standard":
+      return standard(secret, request);
     case "hmac": {
       const given = header(request, hook.header ?? "");
       return same(`${hook.prefix ?? ""}${hmac(secret, hook.encoding ?? "hex", request.raw)}`, given);
     }
-    case "token": return same(secret, header(request, hook.header ?? "").replace(/^Bearer /i, ""));
+    case "token":
+      return same(secret, header(request, hook.header ?? "").replace(/^Bearer /i, ""));
   }
 }
 
@@ -104,16 +120,29 @@ export function readWebhook(hook: Webhook, request: WebhookRequest, body: JsonOb
     case "github": {
       const event = header(request, "x-github-event");
       if (event === "ping") return { reply: { pong: true } };
-      return { event: { event: named(event, stringField(body, "action")), id: digest, data: asRecord(withoutLinks(body)) ?? body } };
+      return {
+        event: {
+          event: named(event, stringField(body, "action")),
+          id: digest,
+          data: asRecord(withoutLinks(body)) ?? body,
+        },
+      };
     }
     case "gitlab": {
       const { object_attributes: attributes } = body;
-      const event = named(stringField(body, "object_kind") ?? stringField(body, "event_name"), stringField(recordOrEmpty(attributes), "action"));
-      return { event: { event, id: header(request, "webhook-id") || header(request, "idempotency-key") || digest, data: body } };
+      const event = named(
+        stringField(body, "object_kind") ?? stringField(body, "event_name"),
+        stringField(recordOrEmpty(attributes), "action"),
+      );
+      return {
+        event: { event, id: header(request, "webhook-id") || header(request, "idempotency-key") || digest, data: body },
+      };
     }
-    case "stripe": return { event: { event: named(stringField(body, "type")), id: stringField(body, "id") ?? digest, data: body } };
+    case "stripe":
+      return { event: { event: named(stringField(body, "type")), id: stringField(body, "id") ?? digest, data: body } };
     case "slack": {
-      if (stringField(body, "type") === "url_verification") return { reply: { challenge: stringField(body, "challenge") ?? "" } };
+      if (stringField(body, "type") === "url_verification")
+        return { reply: { challenge: stringField(body, "challenge") ?? "" } };
       const { event } = body;
       return {
         event: {
@@ -126,13 +155,27 @@ export function readWebhook(hook: Webhook, request: WebhookRequest, body: JsonOb
     }
     case "linear": {
       const sent = numberField(body, "webhookTimestamp");
-      if (sent === undefined || !freshTimestamp(String(Math.floor(sent / 1000)), request.now)) return { refuse: "stale or missing webhookTimestamp" };
-      return { event: { event: named(stringField(body, "type"), stringField(body, "action")), id: digest, data: body } };
+      if (sent === undefined || !freshTimestamp(String(Math.floor(sent / 1000)), request.now))
+        return { refuse: "stale or missing webhookTimestamp" };
+      return {
+        event: { event: named(stringField(body, "type"), stringField(body, "action")), id: digest, data: body },
+      };
     }
-    case "sentry": return { event: { event: named(header(request, "sentry-hook-resource"), stringField(body, "action")), id: digest, data: body } };
-    case "standard": return { event: { event: named(stringField(body, "type")), id: header(request, "webhook-id"), data: body } };
+    case "sentry":
+      return {
+        event: {
+          event: named(header(request, "sentry-hook-resource"), stringField(body, "action")),
+          id: digest,
+          data: body,
+        },
+      };
+    case "standard":
+      return { event: { event: named(stringField(body, "type")), id: header(request, "webhook-id"), data: body } };
     case "hmac":
-    case "token": return { event: { event: named(stringField(body, "type") ?? stringField(body, "event")), id: digest, data: body } };
+    case "token":
+      return {
+        event: { event: named(stringField(body, "type") ?? stringField(body, "event")), id: digest, data: body },
+      };
   }
 }
 
@@ -148,7 +191,12 @@ function withoutLinks(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutLinks);
   const record = asRecord(value);
   if (!record) return value;
-  return Object.fromEntries(Object.entries(record)
-    .filter(([key]) => key === "html_url" || !(key.endsWith("_url") || key === "url" || key === "node_id" || key === "_links"))
-    .map(([key, item]) => [key, withoutLinks(item)]));
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(
+        ([key]) =>
+          key === "html_url" || !(key.endsWith("_url") || key === "url" || key === "node_id" || key === "_links"),
+      )
+      .map(([key, item]) => [key, withoutLinks(item)]),
+  );
 }

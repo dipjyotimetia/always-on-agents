@@ -26,7 +26,14 @@ function RunningNow() {
   const offline = useStreamStatus() === "offline";
   if (active.size === 0) return null;
   return (
-    <Panel title={offline ? "Running when last seen" : "Running now"} actions={<a className="small" href={formatRoute({ view: "live", param: null })}>Open live view</a>}>
+    <Panel
+      title={offline ? "Running when last seen" : "Running now"}
+      actions={
+        <a className="small" href={formatRoute({ view: "live", param: null })}>
+          Open live view
+        </a>
+      }
+    >
       <RunList runs={[...active.values()]} />
     </Panel>
   );
@@ -35,7 +42,11 @@ function RunningNow() {
 function LiveActivity() {
   const feed = useDeferredValue(useLiveState(selectFeed));
   const events = useMemo(() => visibleFeed(feed, { limit: 40 }), [feed]);
-  return <Panel title="Live activity" flush><Feed events={events} feed={feed} /></Panel>;
+  return (
+    <Panel title="Live activity" flush>
+      <Feed events={events} feed={feed} />
+    </Panel>
+  );
 }
 
 function Summary({ d }: { d: DashboardSnapshot }) {
@@ -45,12 +56,24 @@ function Summary({ d }: { d: DashboardSnapshot }) {
   const works = running > 0 && !m.stopped && !offline;
   const waiting = (m.events["pending"] ?? 0) + (m.events["running"] ?? 0);
   const retrying = m.events["failed"] ?? 0;
-  const headline = m.stopped ? "Paused" : m.budgetReached ? "Waiting for tomorrow"
-    : offline ? (running ? `Last seen working on ${plural(running, "run")}` : "Last seen idle") : running ? `Working on ${plural(running, "run")}` : "Idle, ready for work";
+  const headline = m.stopped
+    ? "Paused"
+    : m.budgetReached
+      ? "Waiting for tomorrow"
+      : offline
+        ? running
+          ? `Last seen working on ${plural(running, "run")}`
+          : "Last seen idle"
+        : running
+          ? `Working on ${plural(running, "run")}`
+          : "Idle, ready for work";
   return (
     <section className="summary" aria-label="Today">
       <div className="summary-state">
-        <p className={`summary-headline ${works ? "is-running" : ""}`}>{works ? <span className="pulse-dot" aria-hidden="true" /> : null}{headline}</p>
+        <p className={`summary-headline ${works ? "is-running" : ""}`}>
+          {works ? <span className="pulse-dot" aria-hidden="true" /> : null}
+          {headline}
+        </p>
         <p className="muted">
           {d.model && d.model !== d.brain ? `${d.model} on ${d.brain}` : d.brain || "no model"}
           {d.engine && d.engine !== "native" ? ` · ${d.engine}` : ""}
@@ -61,10 +84,30 @@ function Summary({ d }: { d: DashboardSnapshot }) {
         <LimitMeter label="Tokens today" used={m.tokensToday} limit={m.tokensLimit} format={tokens} />
       </Limits>
       <Stats>
-        <Stat label="Inbox" value={waiting} note={retrying ? `${retrying} retrying` : "waiting"} href={formatRoute({ view: "logs", param: null })} />
-        <Stat label="Active goals" value={d.goals.active} note={`${plural(d.offers.open, "open offer")}`} href={formatRoute({ view: "goals", param: null })} />
-        <Stat label="Spend, 14 days" value={usd(d.usage.totals.costUsd)} note={plural(d.usage.totals.runs, "run")} href={formatRoute({ view: "usage", param: null })} />
-        <Stat label="Wallet" value={m.walletOpen ? usd(m.walletAvailableUsd) : "Off"} note={m.walletOpen ? `${usd(m.walletHeldUsd)} held` : "daily limits only"} href={formatRoute({ view: "usage", param: null })} />
+        <Stat
+          label="Inbox"
+          value={waiting}
+          note={retrying ? `${retrying} retrying` : "waiting"}
+          href={formatRoute({ view: "logs", param: null })}
+        />
+        <Stat
+          label="Active goals"
+          value={d.goals.active}
+          note={`${plural(d.offers.open, "open offer")}`}
+          href={formatRoute({ view: "goals", param: null })}
+        />
+        <Stat
+          label="Spend, 14 days"
+          value={usd(d.usage.totals.costUsd)}
+          note={plural(d.usage.totals.runs, "run")}
+          href={formatRoute({ view: "usage", param: null })}
+        />
+        <Stat
+          label="Wallet"
+          value={m.walletOpen ? usd(m.walletAvailableUsd) : "Off"}
+          note={m.walletOpen ? `${usd(m.walletHeldUsd)} held` : "daily limits only"}
+          href={formatRoute({ view: "usage", param: null })}
+        />
       </Stats>
     </section>
   );
@@ -73,15 +116,31 @@ function Summary({ d }: { d: DashboardSnapshot }) {
 function GoalsStrip() {
   const goals = useGoals();
   return (
-    <Panel title="Active goals" actions={<a className="small" href={formatRoute({ view: "goals", param: null })}>All goals</a>}>
+    <Panel
+      title="Active goals"
+      actions={
+        <a className="small" href={formatRoute({ view: "goals", param: null })}>
+          All goals
+        </a>
+      }
+    >
       <QueryView query={goals} skeleton={<Skeleton lines={2} />}>
         {(data) => {
           const active = data.goals.filter((goal) => goal.status === "active");
           const beats = data.heartbeat.routine?.status === "active";
           if (active.length === 0) {
             return (
-              <EmptyState action={<a className="btn btn-small" href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start a conversation</a>}>
-                No active goals. Ask the agent to set one. {beats ? "The heartbeat then works on it." : "To have it work on goals by itself, turn on the heartbeat."}
+              <EmptyState
+                action={
+                  <a className="btn btn-small" href={formatRoute({ view: "sessions", param: NEW_SESSION })}>
+                    Start a conversation
+                  </a>
+                }
+              >
+                No active goals. Ask the agent to set one.{" "}
+                {beats
+                  ? "The heartbeat then works on it."
+                  : "To have it work on goals by itself, turn on the heartbeat."}
               </EmptyState>
             );
           }
@@ -100,7 +159,8 @@ function GoalsStrip() {
               </ul>
               {beats ? null : (
                 <p className="hint-block">
-                  The heartbeat is off, so nothing works on these by itself. <a href={formatRoute({ view: "goals", param: null })}>Turn it on</a>
+                  The heartbeat is off, so nothing works on these by itself.{" "}
+                  <a href={formatRoute({ view: "goals", param: null })}>Turn it on</a>
                 </p>
               )}
             </>
@@ -119,8 +179,15 @@ function Attention({ items }: { items: readonly Notice[] }) {
   const cut = !all && items.length > SHOWN_NOTICES + 1;
   return (
     <Panel
-      title="Needs attention" flush
-      actions={cut ? <Button variant="ghost" size="small" onClick={() => setAll(true)}>Show all {items.length}</Button> : null}
+      title="Needs attention"
+      flush
+      actions={
+        cut ? (
+          <Button variant="ghost" size="small" onClick={() => setAll(true)}>
+            Show all {items.length}
+          </Button>
+        ) : null
+      }
     >
       <NoticeList label="Needs attention" items={cut ? items.slice(0, SHOWN_NOTICES) : items} />
     </Panel>
@@ -130,7 +197,15 @@ function Attention({ items }: { items: readonly Notice[] }) {
 export function Overview() {
   const dashboard = useDashboard();
   return (
-    <QueryView query={dashboard} skeleton={<><Skeleton lines={3} block /><Skeleton lines={6} block /></>}>
+    <QueryView
+      query={dashboard}
+      skeleton={
+        <>
+          <Skeleton lines={3} block />
+          <Skeleton lines={6} block />
+        </>
+      }
+    >
       {(d) => {
         const pending = d.approvals;
         return (
@@ -141,12 +216,23 @@ export function Overview() {
               <div className="grid">
                 {pending.length ? (
                   <Panel
-                    plain title="Needs your decision"
-                    actions={d.metrics.deferredPending > SHOWN_APPROVALS
-                      ? <a className="small" href={formatRoute({ view: "approvals", param: null })}>See all {d.metrics.deferredPending}</a>
-                      : <Count>{d.metrics.deferredPending}</Count>}
+                    plain
+                    title="Needs your decision"
+                    actions={
+                      d.metrics.deferredPending > SHOWN_APPROVALS ? (
+                        <a className="small" href={formatRoute({ view: "approvals", param: null })}>
+                          See all {d.metrics.deferredPending}
+                        </a>
+                      ) : (
+                        <Count>{d.metrics.deferredPending}</Count>
+                      )
+                    }
                   >
-                    <div className="stack">{pending.slice(0, SHOWN_APPROVALS).map((row) => <ApprovalCard key={row.id} item={row} />)}</div>
+                    <div className="stack">
+                      {pending.slice(0, SHOWN_APPROVALS).map((row) => (
+                        <ApprovalCard key={row.id} item={row} />
+                      ))}
+                    </div>
                   </Panel>
                 ) : null}
                 <RunningNow />
@@ -160,9 +246,18 @@ export function Overview() {
                     rowKey={(row) => row.id}
                     empty="No runs yet."
                     columns={[
-                      { header: "Session", className: "wrap", render: (row) => row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—" },
+                      {
+                        header: "Session",
+                        className: "wrap",
+                        render: (row) =>
+                          row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—",
+                      },
                       { header: "Outcome", render: (row) => <StatusBadge status={row.outcome} /> },
-                      { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
+                      {
+                        header: "Tokens",
+                        num: true,
+                        render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)),
+                      },
                       { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
                     ]}
                   />

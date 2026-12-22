@@ -1,5 +1,13 @@
 import type {
-  ApprovalMode, AuthType, ElicitationRequestView, JwtAlg, LogLevel, McpCapabilityConfig, McpFeatures, McpRoot, PublicMcpServer,
+  ApprovalMode,
+  AuthType,
+  ElicitationRequestView,
+  JwtAlg,
+  LogLevel,
+  McpCapabilityConfig,
+  McpFeatures,
+  McpRoot,
+  PublicMcpServer,
 } from "../../../src/http/ui/types.js";
 
 /** The MCP server form as plain data: what to show, and the body to save. Pure. */
@@ -41,28 +49,49 @@ export const APPROVAL_LABELS: Record<ApprovalMode, string> = {
 };
 
 /** Which sign-in fields each type uses. */
-export const usesClient = (type: AuthType) => type === "oauth" || type === "client_credentials" || type === "private_key_jwt";
+export const usesClient = (type: AuthType) =>
+  type === "oauth" || type === "client_credentials" || type === "private_key_jwt";
 export const usesClientSecret = (type: AuthType) => type === "oauth" || type === "client_credentials";
 export const needsIssuer = (type: AuthType) => type === "client_credentials" || type === "private_key_jwt";
 
 export function draftFrom(server: PublicMcpServer | null): McpDraft {
   return {
-    id: server?.id ?? "", name: server?.name ?? "", url: server?.url ?? "", enabled: server?.enabled ?? true,
-    authType: server?.authType ?? "none", clientId: server?.clientId ?? "", scopes: server?.scopes ?? "", issuer: server?.issuer ?? "",
-    algorithm: server?.algorithm ?? "RS256", approval: server?.approval ?? "writes", logLevel: server?.logLevel ?? "",
+    id: server?.id ?? "",
+    name: server?.name ?? "",
+    url: server?.url ?? "",
+    enabled: server?.enabled ?? true,
+    authType: server?.authType ?? "none",
+    clientId: server?.clientId ?? "",
+    scopes: server?.scopes ?? "",
+    issuer: server?.issuer ?? "",
+    algorithm: server?.algorithm ?? "RS256",
+    approval: server?.approval ?? "writes",
+    logLevel: server?.logLevel ?? "",
     features: server?.features ?? { tools: true, resources: false, prompts: false },
-    capabilities: server?.capabilities ?? { elicitationForm: true, elicitationUrl: false, roots: false, sampling: false, samplingTools: false },
+    capabilities: server?.capabilities ?? {
+      elicitationForm: true,
+      elicitationUrl: false,
+      roots: false,
+      sampling: false,
+      samplingTools: false,
+    },
     roots: (server?.roots ?? []).map((root) => (root.name ? `${root.uri} ${root.name}` : root.uri)).join("\n"),
-    token: "", clientSecret: "", privateKeyPem: "",
+    token: "",
+    clientSecret: "",
+    privateKeyPem: "",
   };
 }
 
 export function parseRootLines(text: string): McpRoot[] {
-  return text.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
-    const [uri = "", ...rest] = line.split(/\s+/);
-    const name = rest.join(" ");
-    return name ? { uri, name } : { uri };
-  });
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [uri = "", ...rest] = line.split(/\s+/);
+      const name = rest.join(" ");
+      return name ? { uri, name } : { uri };
+    });
 }
 
 /** The request body: ids and secrets only when set, so an untouched secret keeps its stored value. */
@@ -82,9 +111,16 @@ export type ElicitationAnswer = Record<string, string | boolean>;
 
 /** Every request answered the same way for a decline; otherwise the typed values, plus the action a link needs. */
 export function elicitationAnswers(
-  requests: readonly ElicitationRequestView[], values: Readonly<Record<string, ElicitationAnswer>>, action: "accept" | "decline",
+  requests: readonly ElicitationRequestView[],
+  values: Readonly<Record<string, ElicitationAnswer>>,
+  action: "accept" | "decline",
 ): Record<string, ElicitationAnswer> {
-  return Object.fromEntries(requests.map((request) => [request.key, action === "decline" ? { action } : { ...values[request.key], ...(request.mode === "url" ? { action } : {}) }]));
+  return Object.fromEntries(
+    requests.map((request) => [
+      request.key,
+      action === "decline" ? { action } : { ...values[request.key], ...(request.mode === "url" ? { action } : {}) },
+    ]),
+  );
 }
 
 /** A link from a server is shown only when it is a web address. */

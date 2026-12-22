@@ -10,10 +10,7 @@ export type VerifyResult = {
  * Lightweight verifier before treating a progress file as complete.
  * Requires explicit checklist markers and forbids self-declared done without evidence.
  */
-export function verifyProgressFile(
-  memoryDir: string,
-  relPath: string,
-): VerifyResult {
+export function verifyProgressFile(memoryDir: string, relPath: string): VerifyResult {
   const reasons: string[] = [];
   const full = path.resolve(memoryDir, relPath);
   if (!full.startsWith(path.resolve(memoryDir) + path.sep)) {

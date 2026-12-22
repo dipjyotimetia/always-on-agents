@@ -13,17 +13,38 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange(checked: boolean): void }) {
+export function Check({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange(checked: boolean): void;
+}) {
   return (
     <label className="check">
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
-      <span>{label}{hint ? <span className="hint">{hint}</span> : null}</span>
+      <span>
+        {label}
+        {hint ? <span className="hint">{hint}</span> : null}
+      </span>
     </label>
   );
 }
 
-export function Select<T extends string>({ value, options, labels, onChange }: {
-  value: T; options: readonly T[]; labels?: Partial<Record<T, string>>; onChange(value: T): void;
+export function Select<T extends string>({
+  value,
+  options,
+  labels,
+  onChange,
+}: {
+  value: T;
+  options: readonly T[];
+  labels?: Partial<Record<T, string>>;
+  onChange(value: T): void;
 }) {
   return (
     <select
@@ -33,7 +54,11 @@ export function Select<T extends string>({ value, options, labels, onChange }: {
         if (next !== undefined) onChange(next);
       }}
     >
-      {options.map((option) => <option key={option} value={option}>{labels?.[option] ?? option}</option>)}
+      {options.map((option) => (
+        <option key={option} value={option}>
+          {labels?.[option] ?? option}
+        </option>
+      ))}
     </select>
   );
 }

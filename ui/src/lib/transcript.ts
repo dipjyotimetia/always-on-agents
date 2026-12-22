@@ -23,9 +23,10 @@ export function messageText(content: string): string {
     const events = [parsed, ...rest].flatMap((block) => (isRecord(block) ? records(block["events"]) : []));
     const payloads = events.map((event) => event["payload"]);
     if (events.length > 0 && payloads.every((payload) => isRecord(payload) && payload["type"] === "operator_message")) {
-      return payloads.map((payload) => (isRecord(payload) ? str(payload, "text") ?? "" : "")).join("\n\n");
+      return payloads.map((payload) => (isRecord(payload) ? (str(payload, "text") ?? "") : "")).join("\n\n");
     }
-    if (parsed["type"] === "approval_result" && parsed["decision"] === "expired") return "The approval request expired before you answered.";
+    if (parsed["type"] === "approval_result" && parsed["decision"] === "expired")
+      return "The approval request expired before you answered.";
     if (parsed["type"] === "approval_result") return `You ${str(parsed, "decision") ?? "decided"} the pending action.`;
   } catch {
     // Not JSON: plain text.
@@ -45,7 +46,12 @@ export function buildTranscript(entries: readonly TranscriptEntry[]): Transcript
     if (role === "user") {
       if (/^\[compacted /.test(entry.content)) {
         // Older turns folded into a summary when the session grew long.
-        out.push({ kind: "compacted", key: `c${index}`, title: entry.content.split("\n")[0] ?? "", text: entry.content });
+        out.push({
+          kind: "compacted",
+          key: `c${index}`,
+          title: entry.content.split("\n")[0] ?? "",
+          text: entry.content,
+        });
         return;
       }
       const text = messageText(entry.content);
@@ -78,7 +84,8 @@ export function failedEvent(events: readonly SessionEventRow[]): SessionEventRow
 
 /** Whether an item shows the same as before. A refetch keeps the objects that did not change, so `===` is enough. */
 export function sameItem(a: TranscriptItem, b: TranscriptItem): boolean {
-  if (a.kind === "tool") return b.kind === "tool" && a.name === b.name && a.arguments === b.arguments && a.result === b.result;
+  if (a.kind === "tool")
+    return b.kind === "tool" && a.name === b.name && a.arguments === b.arguments && a.result === b.result;
   if (a.kind === "compacted") return b.kind === "compacted" && a.title === b.title && a.text === b.text;
   return a.kind === b.kind && a.who === b.who && a.text === b.text;
 }
@@ -94,15 +101,26 @@ export function countMessage(entries: readonly TranscriptEntry[], text: string):
  */
 export type Queued = { key: string; text: string; before: number; eventId: number | null };
 
-export function addQueued(queued: readonly Queued[], sent: Omit<Queued, "before">, transcript: readonly TranscriptEntry[]): Queued[] {
+export function addQueued(
+  queued: readonly Queued[],
+  sent: Omit<Queued, "before">,
+  transcript: readonly TranscriptEntry[],
+): Queued[] {
   const waiting = queued.filter((item) => item.key === sent.key && item.text.includes(sent.text)).length;
   return [...queued, { ...sent, before: countMessage(transcript, sent.text) + waiting }];
 }
 
 /** The messages that still wait. Those of other conversations are kept: only their own transcript can tell. */
-export function stillQueued(queued: readonly Queued[], detail: Pick<SessionDetail, "sessionKey" | "transcript" | "events">): Queued[] {
-  return queued.filter((item) => item.key !== detail.sessionKey || !(
-    countMessage(detail.transcript, item.text) > item.before ||
-    detail.events.some((event) => event.id === item.eventId && event.status === "done")
-  ));
+export function stillQueued(
+  queued: readonly Queued[],
+  detail: Pick<SessionDetail, "sessionKey" | "transcript" | "events">,
+): Queued[] {
+  return queued.filter(
+    (item) =>
+      item.key !== detail.sessionKey ||
+      !(
+        countMessage(detail.transcript, item.text) > item.before ||
+        detail.events.some((event) => event.id === item.eventId && event.status === "done")
+      ),
+  );
 }

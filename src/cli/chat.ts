@@ -34,25 +34,40 @@ export interface ChatHooks {
   pollMs?: number;
 }
 
-const lastOutboxId = (db: Db) => db.query<{ id: number }, []>("SELECT COALESCE(max(id), 0) AS id FROM outbox").get()?.id ?? 0;
+const lastOutboxId = (db: Db) =>
+  db.query<{ id: number }, []>("SELECT COALESCE(max(id), 0) AS id FROM outbox").get()?.id ?? 0;
 
 function lastAssistantText(db: Db, sessionKey: string): string {
-  const row = db.query<{ transcript_json: string }, [string]>(
-    "SELECT transcript_json FROM sessions WHERE inbox_id = 'default' AND session_key = ?",
-  ).get(sessionKey);
+  const row = db
+    .query<{ transcript_json: string }, [string]>(
+      "SELECT transcript_json FROM sessions WHERE inbox_id = 'default' AND session_key = ?",
+    )
+    .get(sessionKey);
   const messages = parseTranscript(row?.transcript_json ?? "[]");
   const from = messages.findLastIndex((message) => message.role === "user");
-  return messages.slice(from + 1).findLast((message) => message.role === "assistant" && message.content.trim())?.content.trim() ?? "";
+  return (
+    messages
+      .slice(from + 1)
+      .findLast((message) => message.role === "assistant" && message.content.trim())
+      ?.content.trim() ?? ""
+  );
 }
 
 /** Wait until nothing in the session is queued or running, then collect what the agent said since `since`. */
-export async function waitForReply(db: Db, sessionKey: string, since: { outboxId: number; eventId: number }, hooks: ChatHooks = {}): Promise<ChatTurn> {
+export async function waitForReply(
+  db: Db,
+  sessionKey: string,
+  since: { outboxId: number; eventId: number },
+  hooks: ChatHooks = {},
+): Promise<ChatTurn> {
   let warned = false;
   for (;;) {
     hooks.signal?.throwIfAborted();
-    const open = db.query<{ last_error: string | null; attempts: number; outage_attempts: number }, [string]>(
-      "SELECT last_error, attempts, outage_attempts FROM events WHERE inbox_id = 'default' AND session_key = ? AND status IN ('pending', 'running')",
-    ).all(sessionKey);
+    const open = db
+      .query<{ last_error: string | null; attempts: number; outage_attempts: number }, [string]>(
+        "SELECT last_error, attempts, outage_attempts FROM events WHERE inbox_id = 'default' AND session_key = ? AND status IN ('pending', 'running')",
+      )
+      .all(sessionKey);
     if (open.length === 0) break;
     const failing = open.find((event) => event.last_error);
     if (failing?.last_error && !warned) {
@@ -61,14 +76,23 @@ export async function waitForReply(db: Db, sessionKey: string, since: { outboxId
     }
     await delay(hooks.pollMs ?? 300, undefined, hooks.signal ? { signal: hooks.signal } : {});
   }
-  const replies = db.query<{ body: string }, [number, string]>(
-    `SELECT body FROM outbox WHERE id > ? AND inbox_id = 'default' AND channel = 'notification'
+  const replies = db
+    .query<{ body: string }, [number, string]>(
+      `SELECT body FROM outbox WHERE id > ? AND inbox_id = 'default' AND channel = 'notification'
        AND json_extract(meta, '$.sessionKey') = ? ORDER BY id`,
-  ).all(since.outboxId, sessionKey).map((row) => row.body);
-  const approvals = db.query<Approval, [string]>(
-    "SELECT id, tool_name, arguments_json FROM deferred_calls WHERE inbox_id = 'default' AND session_key = ? AND status = 'pending' ORDER BY created_at",
-  ).all(sessionKey);
-  const event = db.query<{ status: string; last_error: string | null }, [number]>("SELECT status, last_error FROM events WHERE id = ?").get(since.eventId);
+    )
+    .all(since.outboxId, sessionKey)
+    .map((row) => row.body);
+  const approvals = db
+    .query<Approval, [string]>(
+      "SELECT id, tool_name, arguments_json FROM deferred_calls WHERE inbox_id = 'default' AND session_key = ? AND status = 'pending' ORDER BY created_at",
+    )
+    .all(sessionKey);
+  const event = db
+    .query<{ status: string; last_error: string | null }, [number]>(
+      "SELECT status, last_error FROM events WHERE id = ?",
+    )
+    .get(since.eventId);
   if (event?.status === "dead") return { replies, approvals, error: event.last_error ?? "the run failed" };
   // A plain final answer stays in the session; notify_user text goes to the outbox.
   if (replies.length === 0 && approvals.length === 0) {
@@ -81,7 +105,9 @@ export async function waitForReply(db: Db, sessionKey: string, since: { outboxId
 export async function sendMessage(db: Db, sessionKey: string, text: string, hooks: ChatHooks = {}): Promise<ChatTurn> {
   const outboxId = lastOutboxId(db);
   const { event } = insertEvent(db, {
-    source: "operator", sourceId: `chat-${randomUUID()}`, sessionKey,
+    source: "operator",
+    sourceId: `chat-${randomUUID()}`,
+    sessionKey,
     payload: { type: "operator_message", text, from: "terminal" },
   });
   if (!event) throw new Error("the message could not be queued");
@@ -90,7 +116,12 @@ export async function sendMessage(db: Db, sessionKey: string, text: string, hook
 
 /** Answer one approval. The dashboard or a chat app may have decided it, or it expired, while the question was on screen. */
 export async function decide(
-  db: Db, sessionKey: string, id: string, decision: "approved" | "denied", outboxId: number, hooks: ChatHooks = {},
+  db: Db,
+  sessionKey: string,
+  id: string,
+  decision: "approved" | "denied",
+  outboxId: number,
+  hooks: ChatHooks = {},
 ): Promise<ChatTurn> {
   let eventId = 0;
   try {
@@ -98,7 +129,9 @@ export async function decide(
   } catch (error) {
     if (!(error instanceof ApprovalConflict)) throw error;
     const status = getDeferredCall(db, id)?.status;
-    console.error(`Not applied: the request ${status === undefined || status === "pending" ? "has expired" : `is already ${status}`}.`);
+    console.error(
+      `Not applied: the request ${status === undefined || status === "pending" ? "has expired" : `is already ${status}`}.`,
+    );
   }
   return waitForReply(db, sessionKey, { outboxId, eventId }, hooks);
 }
@@ -111,21 +144,26 @@ export function printable(text: string): string {
 function assertRunning(config: Config): void {
   if (isStopped(config)) throw new Error("the agent is stopped by the kill switch; clear it with `always-on resume`");
   if (liveLeases(config.dbPath).length === 0) {
-    throw new Error("the agent is not running. Start it with `always-on service start`, or `always-on serve` in another terminal");
+    throw new Error(
+      "the agent is not running. Start it with `always-on service start`, or `always-on serve` in another terminal",
+    );
   }
 }
 
 function show(turn: ChatTurn): void {
   for (const reply of turn.replies) console.log(printable(reply));
   if (turn.error) console.error(`The agent gave up on this message: ${printable(turn.error)}`);
-  else if (turn.replies.length === 0 && turn.approvals.length === 0) console.error("(The agent finished without a reply.)");
+  else if (turn.replies.length === 0 && turn.approvals.length === 0)
+    console.error("(The agent finished without a reply.)");
 }
 
 export async function chatCommand(message: string, options: { session: string }): Promise<void> {
   const config = loadConfig();
-  if (/^(routine|ephemeral|task):/.test(options.session)) throw new Error(`${options.session} belongs to the runtime; choose another session name`);
+  if (/^(routine|ephemeral|task):/.test(options.session))
+    throw new Error(`${options.session} belongs to the runtime; choose another session name`);
   // The control UI takes no other names, so it could not continue the conversation or clear its untrusted mark.
-  if (!SESSION_KEY.test(options.session)) throw new Error("a session name starts with a letter or digit and has no spaces, such as holiday-plans");
+  if (!SESSION_KEY.test(options.session))
+    throw new Error("a session name starts with a letter or digit and has no spaces, such as holiday-plans");
   assertRunning(config);
   const db = openDb(config.dbPath);
   const abort = new AbortController();
@@ -142,7 +180,9 @@ export async function chatCommand(message: string, options: { session: string })
       const turn = await sendMessage(db, options.session, text, hooks);
       show(turn);
       for (const approval of turn.approvals) {
-        console.error(`Waiting for your approval: ${approval.tool_name} ${printable(showHidden(approval.arguments_json))}\n  always-on approval approve ${approval.id}\n  always-on approval deny ${approval.id}`);
+        console.error(
+          `Waiting for your approval: ${approval.tool_name} ${printable(showHidden(approval.arguments_json))}\n  always-on approval approve ${approval.id}\n  always-on approval deny ${approval.id}`,
+        );
       }
       if (turn.error) process.exitCode = 1;
       return;
@@ -173,10 +213,16 @@ async function converse(db: Db, sessionKey: string, hooks: ChatHooks, abort: Abo
       while (turn.approvals.length > 0) {
         const [approval] = turn.approvals;
         if (!approval) break;
-        console.log(`\nThe agent asks to run ${approval.tool_name}:\n${printable(showHidden(JSON.stringify(parseJson(approval.arguments_json), null, 2)))}`);
+        console.log(
+          `\nThe agent asks to run ${approval.tool_name}:\n${printable(showHidden(JSON.stringify(parseJson(approval.arguments_json), null, 2)))}`,
+        );
         // What the agent says from here on, also when the request is decided elsewhere while this waits.
         const outboxId = lastOutboxId(db);
-        const answer = (await rl.question("Allow it? Type yes to run it, no to refuse, or press Enter to decide later: ", { signal })).trim().toLowerCase();
+        const answer = (
+          await rl.question("Allow it? Type yes to run it, no to refuse, or press Enter to decide later: ", { signal })
+        )
+          .trim()
+          .toLowerCase();
         if (!answer) {
           console.log("Left waiting. Decide in the dashboard or with `always-on approval list`.");
           break;

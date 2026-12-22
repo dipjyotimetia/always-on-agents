@@ -9,12 +9,17 @@ import { Badge, Disclosure, EmptyState, JsonBlock, StatusBadge } from "./primiti
 function kindOf(event: LiveEvent): { kind: string; label: string } {
   if (isErrorEvent(event)) return { kind: "err", label: "error" };
   switch (event.type) {
-    case "run.start": return { kind: "start", label: "start" };
-    case "run.end": return { kind: "end", label: "done" };
+    case "run.start":
+      return { kind: "start", label: "start" };
+    case "run.end":
+      return { kind: "end", label: "done" };
     case "tool.start":
-    case "tool.end": return { kind: "tool", label: "tool" };
-    case "text": return { kind: "text", label: "text" };
-    default: return { kind: "meta", label: "info" };
+    case "tool.end":
+      return { kind: "tool", label: "tool" };
+    case "text":
+      return { kind: "text", label: "text" };
+    default:
+      return { kind: "meta", label: "info" };
   }
 }
 
@@ -26,7 +31,15 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
       return (
         <p>
           <b>Run started</b>
-          {showSession ? <> for <a className="mono" href={sessionHref(event.sessionKey)}>{event.sessionKey}</a></> : null}
+          {showSession ? (
+            <>
+              {" "}
+              for{" "}
+              <a className="mono" href={sessionHref(event.sessionKey)}>
+                {event.sessionKey}
+              </a>
+            </>
+          ) : null}
           {sources.length ? <span className="meta"> · {sources.join(", ")}</span> : null}
         </p>
       );
@@ -37,19 +50,36 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
         <>
           <p>
             <b>Run finished</b> <StatusBadge status={str(data, "outcome") ?? "done"} />
-            <span className="meta"> · {plural(num(data, "turns") ?? 0, "turn")} · {tokens(num(data, "tokens"))} tokens</span>
+            <span className="meta">
+              {" "}
+              · {plural(num(data, "turns") ?? 0, "turn")} · {tokens(num(data, "tokens"))} tokens
+            </span>
           </p>
-          {detail && detail !== "{}" ? <Disclosure summary="Details"><JsonBlock value={detail} /></Disclosure> : null}
+          {detail && detail !== "{}" ? (
+            <Disclosure summary="Details">
+              <JsonBlock value={detail} />
+            </Disclosure>
+          ) : null}
         </>
       );
     }
     case "run.agent":
-      return <p>Using agent <b>{str(data, "agent") ?? ""}</b></p>;
+      return (
+        <p>
+          Using agent <b>{str(data, "agent") ?? ""}</b>
+        </p>
+      );
     case "text":
       return <p className="feed-text">{str(data, "text") ?? ""}</p>;
     case "tool.start":
       return (
-        <Disclosure summary={<><span className="mono">{str(data, "name") ?? "tool"}</span> <Badge tone="info">running</Badge></>}>
+        <Disclosure
+          summary={
+            <>
+              <span className="mono">{str(data, "name") ?? "tool"}</span> <Badge tone="info">running</Badge>
+            </>
+          }
+        >
           <JsonBlock value={data["arguments"]} />
         </Disclosure>
       );
@@ -61,11 +91,20 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
           summary={
             <>
               <span className="mono">{str(data, "name") ?? "tool"}</span>{" "}
-              {deferred ? <Badge tone="warn">needs approval</Badge> : <Badge tone={ok ? "ok" : "bad"}>{ok ? "ok" : "failed"}</Badge>}
+              {deferred ? (
+                <Badge tone="warn">needs approval</Badge>
+              ) : (
+                <Badge tone={ok ? "ok" : "bad"}>{ok ? "ok" : "failed"}</Badge>
+              )}
             </>
           }
         >
-          {start ? <><p className="meta">Arguments</p><JsonBlock value={start.data["arguments"]} /></> : null}
+          {start ? (
+            <>
+              <p className="meta">Arguments</p>
+              <JsonBlock value={start.data["arguments"]} />
+            </>
+          ) : null}
           <p className="meta">Result</p>
           <JsonBlock value={data["result"]} />
         </Disclosure>
@@ -80,11 +119,18 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
  * One line of the live feed. Subagent work is indented by depth and names its
  * agent. Events never change, so a line renders once however fast the feed grows.
  */
-const FeedItem = memo(function FeedItem({ event, start, showSession = true }: {
-  event: LiveEvent; start: LiveEvent | undefined; showSession?: boolean;
+const FeedItem = memo(function FeedItem({
+  event,
+  start,
+  showSession = true,
+}: {
+  event: LiveEvent;
+  start: LiveEvent | undefined;
+  showSession?: boolean;
 }) {
   const { kind, label } = kindOf(event);
-  const who = event.depth > 0 ? `↳ ${event.agent ?? "subagent"}` : event.agent && event.agent !== "main" ? event.agent : "";
+  const who =
+    event.depth > 0 ? `↳ ${event.agent ?? "subagent"}` : event.agent && event.agent !== "main" ? event.agent : "";
   const depth = Math.min(event.depth, 3);
   return (
     <li className={`feed-item feed-${kind} depth-${depth}`}>
@@ -99,15 +145,29 @@ const FeedItem = memo(function FeedItem({ event, start, showSession = true }: {
   );
 });
 
-export function Feed({ events, feed, showSession, empty }: {
-  events: readonly LiveEvent[]; feed: readonly LiveEvent[]; showSession?: boolean; empty?: ReactNode;
+export function Feed({
+  events,
+  feed,
+  showSession,
+  empty,
+}: {
+  events: readonly LiveEvent[];
+  feed: readonly LiveEvent[];
+  showSession?: boolean;
+  empty?: ReactNode;
 }) {
   const startOf = useMemo(() => toolStarts(feed), [feed]);
-  if (events.length === 0) return <EmptyState>{empty ?? "Live activity appears here while the agent works."}</EmptyState>;
+  if (events.length === 0)
+    return <EmptyState>{empty ?? "Live activity appears here while the agent works."}</EmptyState>;
   return (
     <ol className="feed" aria-live="off">
       {events.map((event) => (
-        <FeedItem key={event.seq} event={event} start={startOf(event)} {...(showSession === undefined ? {} : { showSession })} />
+        <FeedItem
+          key={event.seq}
+          event={event}
+          start={startOf(event)}
+          {...(showSession === undefined ? {} : { showSession })}
+        />
       ))}
     </ol>
   );

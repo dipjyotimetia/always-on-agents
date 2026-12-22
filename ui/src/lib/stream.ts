@@ -30,13 +30,18 @@ export function openStream(handlers: StreamHandlers): () => void {
   const controller = new AbortController();
   const { signal } = controller;
 
-  const sleep = (ms: number) => new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      resolve();
-    }, { once: true });
-  });
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
 
   const backoff = createBackoff(MIN_DELAY_MS, MAX_DELAY_MS);
 
@@ -58,7 +63,11 @@ export function openStream(handlers: StreamHandlers): () => void {
   };
 
   const read = async (attempt: AbortSignal, arm: () => void): Promise<"again" | "stop"> => {
-    const res = await fetch(routeUrl(streamRoute, { query: { since: handlers.since() } }), { headers: authHeaders(), signal: attempt, cache: "no-store" });
+    const res = await fetch(routeUrl(streamRoute, { query: { since: handlers.since() } }), {
+      headers: authHeaders(),
+      signal: attempt,
+      cache: "no-store",
+    });
     if (res.status === 401) {
       handlers.onUnauthorized();
       return "stop";
@@ -96,7 +105,7 @@ export function openStream(handlers: StreamHandlers): () => void {
   const loop = async () => {
     while (!signal.aborted) {
       try {
-        if (await readOnce() === "stop") return;
+        if ((await readOnce()) === "stop") return;
       } catch {
         if (signal.aborted) return;
       }

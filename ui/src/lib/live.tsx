@@ -1,5 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import type { ChangeTopic, LiveEvent } from "../../../src/http/ui/types.js";
 import { createBatcher } from "./batch.js";
 import type { LiveState } from "./live-reducer.js";
@@ -38,12 +47,15 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
       {
         frame: (callback) => {
           let frame = 0;
-          const wait = setTimeout(() => {
-            frame = requestAnimationFrame(() => {
-              shownAt = performance.now();
-              callback();
-            });
-          }, Math.max(0, shownAt + SHOW_EVERY_MS - performance.now()));
+          const wait = setTimeout(
+            () => {
+              frame = requestAnimationFrame(() => {
+                shownAt = performance.now();
+                callback();
+              });
+            },
+            Math.max(0, shownAt + SHOW_EVERY_MS - performance.now()),
+          );
           return () => {
             clearTimeout(wait);
             cancelAnimationFrame(frame);

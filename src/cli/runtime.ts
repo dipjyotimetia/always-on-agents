@@ -43,44 +43,69 @@ async function withRuntime(fn: (runtime: Runtime, signal: AbortSignal) => Promis
 export const serve = () => withRuntime((runtime, signal) => runtime.startAll(signal));
 export const once = () => withRuntime((runtime) => runtime.runOnce());
 
-export const pluginList = () => withRuntime((runtime) => {
-  // When it last checked is known only to the running service.
-  print(runtime.plugins.status().map(({ lastCheckAt: _last, nextCheckAt: _next, ...plugin }) => plugin), true);
-});
+export const pluginList = () =>
+  withRuntime((runtime) => {
+    // When it last checked is known only to the running service.
+    print(
+      runtime.plugins.status().map(({ lastCheckAt: _last, nextCheckAt: _next, ...plugin }) => plugin),
+      true,
+    );
+  });
 
-export const secretsList = () => withRuntime((runtime) => {
-  runtime.services();
-  print({ onePassword: runtime.secrets.onePassword, secrets: runtime.secrets.describe(), problems: runtime.secrets.problems }, true);
-});
+export const secretsList = () =>
+  withRuntime((runtime) => {
+    runtime.services();
+    print(
+      {
+        onePassword: runtime.secrets.onePassword,
+        secrets: runtime.secrets.describe(),
+        problems: runtime.secrets.problems,
+      },
+      true,
+    );
+  });
 
-export const secretsCheck = () => withRuntime(async (runtime) => {
-  runtime.services();
-  const errors = await runtime.secrets.warm();
-  errors.unshift(...runtime.secrets.problems);
-  print({ count: runtime.secrets.size, onePassword: runtime.secrets.onePassword, ok: errors.length === 0, errors }, true);
-  if (errors.length > 0) process.exitCode = 1;
-});
+export const secretsCheck = () =>
+  withRuntime(async (runtime) => {
+    runtime.services();
+    const errors = await runtime.secrets.warm();
+    errors.unshift(...runtime.secrets.problems);
+    print(
+      { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword, ok: errors.length === 0, errors },
+      true,
+    );
+    if (errors.length > 0) process.exitCode = 1;
+  });
 
 export const telemetryStatusCommand = () => withRuntime((runtime) => print(telemetryStatus(runtime.config), true));
 
-export const telemetryTest = () => withRuntime(async (runtime) => {
-  const status = telemetryStatus(runtime.config);
-  if (!status.enabled) {
-    print({ ...status, sent: false, hint: "set OTEL_EXPORTER_OTLP_ENDPOINT or LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY" }, true);
-    process.exitCode = 1;
-    return;
-  }
-  const { traceId, results } = await sendTestTrace();
-  const ok = Object.values(results).every((result) => result?.ok === true);
-  print({
-    sent: true,
-    traceId: traceId ?? null,
-    ...(traceId && runtime.config.traceUrlTemplate ? { traceUrl: traceUrl(runtime.config.traceUrlTemplate, traceId) } : {}),
-    destinations: results,
-    ok,
-  }, true);
-  if (!ok) process.exitCode = 1;
-});
+export const telemetryTest = () =>
+  withRuntime(async (runtime) => {
+    const status = telemetryStatus(runtime.config);
+    if (!status.enabled) {
+      print(
+        { ...status, sent: false, hint: "set OTEL_EXPORTER_OTLP_ENDPOINT or LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY" },
+        true,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const { traceId, results } = await sendTestTrace();
+    const ok = Object.values(results).every((result) => result?.ok === true);
+    print(
+      {
+        sent: true,
+        traceId: traceId ?? null,
+        ...(traceId && runtime.config.traceUrlTemplate
+          ? { traceUrl: traceUrl(runtime.config.traceUrlTemplate, traceId) }
+          : {}),
+        destinations: results,
+        ok,
+      },
+      true,
+    );
+    if (!ok) process.exitCode = 1;
+  });
 
 function attempt(work: () => unknown): string | undefined {
   try {
@@ -91,105 +116,140 @@ function attempt(work: () => unknown): string | undefined {
   }
 }
 
-export const doctor = (options: { probe?: boolean; json?: boolean }) => withRuntime(async (runtime) => {
-  const probeExporters = options.probe === true;
-  const sandbox = resolveSandbox(runtime.config);
-  let probe = "skipped";
-  if (sandbox === "docker") {
-    probe = await checkDocker(runtime.config).then(
-      () => `Docker command succeeded with ${runtime.config.dockerImage}`, (error: unknown) => `failed: ${errorMessage(error)}`,
-    );
-  } else if (sandbox === "none") {
-    const bwrap = probeBwrap();
-    if (!bwrap.ok) probe = bwrap.reason;
-  }
-  if (sandbox === "bwrap") {
-    const result = await runCommand(runtime.config, {
-      command: `test -e "${runtime.config.dbPath}" && echo visible || echo hidden`,
+export const doctor = (options: { probe?: boolean; json?: boolean }) =>
+  withRuntime(async (runtime) => {
+    const probeExporters = options.probe === true;
+    const sandbox = resolveSandbox(runtime.config);
+    let probe = "skipped";
+    if (sandbox === "docker") {
+      probe = await checkDocker(runtime.config).then(
+        () => `Docker command succeeded with ${runtime.config.dockerImage}`,
+        (error: unknown) => `failed: ${errorMessage(error)}`,
+      );
+    } else if (sandbox === "none") {
+      const bwrap = probeBwrap();
+      if (!bwrap.ok) probe = bwrap.reason;
+    }
+    if (sandbox === "bwrap") {
+      const result = await runCommand(runtime.config, {
+        command: `test -e "${runtime.config.dbPath}" && echo visible || echo hidden`,
+      });
+      probe = `data dir ${result.stdout.trim() || result.stderr.trim()} inside the sandbox`;
+    }
+    const setupProblem = attempt(() => runtime.services());
+    const installation = await installationDoctor(runtime.config);
+    const database = databaseSummary(runtime.config);
+    const exposure = await gatherExposure(runtime.config, runtime.tailscale, { sandbox });
+    const pricing = pricingDoctor(runtime.config);
+    const agentProblems: string[] = [];
+    const agents = loadAgents(runtime.config.agentsDir, (file, error) => {
+      agentProblems.push(`${file}: ${errorMessage(error)}`);
     });
-    probe = `data dir ${result.stdout.trim() || result.stderr.trim()} inside the sandbox`;
-  }
-  const setupProblem = attempt(() => runtime.services());
-  const installation = await installationDoctor(runtime.config);
-  const database = databaseSummary(runtime.config);
-  const exposure = await gatherExposure(runtime.config, runtime.tailscale, { sandbox });
-  const pricing = pricingDoctor(runtime.config);
-  const agentProblems: string[] = [];
-  const agents = loadAgents(runtime.config.agentsDir, (file, error) => { agentProblems.push(`${file}: ${errorMessage(error)}`); });
-  const telemetryProbe = probeExporters ? await probeTelemetry(runtime.config) : undefined;
-  const checks = await healthChecks({
-    config: runtime.config, db: runtime.db, installation, database, exposure, pricing, sandbox, sandboxProbe: probe,
-    ...(setupProblem ? { setupProblem } : {}), ...(telemetryProbe ? { telemetryProbe } : {}), probe: probeExporters,
-    agentProblems, secretProblems: runtime.secrets.problems, pluginProblems: runtime.plugins.problems,
-    webhookProblems: await webhookProblems(runtime),
+    const telemetryProbe = probeExporters ? await probeTelemetry(runtime.config) : undefined;
+    const checks = await healthChecks({
+      config: runtime.config,
+      db: runtime.db,
+      installation,
+      database,
+      exposure,
+      pricing,
+      sandbox,
+      sandboxProbe: probe,
+      ...(setupProblem ? { setupProblem } : {}),
+      ...(telemetryProbe ? { telemetryProbe } : {}),
+      probe: probeExporters,
+      agentProblems,
+      secretProblems: runtime.secrets.problems,
+      pluginProblems: runtime.plugins.problems,
+      webhookProblems: await webhookProblems(runtime),
+    });
+    const ok = !checks.some((check) => check.status === "fail");
+    if (!ok) process.exitCode = 1;
+    if (!options.json) {
+      console.log(describeChecks(checks));
+      return;
+    }
+    console.log(
+      JSON.stringify(
+        {
+          ok,
+          checks,
+          installation,
+          engine: runtime.config.engine,
+          sandbox,
+          sandboxProbe: probe,
+          sandboxNetwork: runtime.config.sandboxNetwork,
+          workspace: runtime.config.workspaceDir,
+          readRoots: runtime.config.readRoots,
+          dataDir: runtime.config.dataDir,
+          webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
+          secrets: { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword },
+          vault: {
+            entries: listVault(runtime.db).length,
+            key: runtime.config.vaultKey
+              ? "VAULT_KEY"
+              : existsSync(vaultKeyPath(runtime.config))
+                ? "DATA_DIR/vault.key"
+                : "not created",
+          },
+          wallet: walletView(runtime.db, inboxAccount("default")),
+          chat: runtime.adapters.map((adapter) => adapter.name),
+          connectors: runtime.connectors.map((connector) => connector.name),
+          ...(runtime.config.agentmailInboxId
+            ? {
+                email: {
+                  inbox: runtime.config.agentmailInboxId,
+                  websocket: Boolean(runtime.config.agentmailWebsocketUrl),
+                  pollSeconds: runtime.config.agentmailPollSeconds,
+                  allowedSenders: runtime.config.agentmailAllowedSenders.length
+                    ? runtime.config.agentmailAllowedSenders
+                    : "any (all tainted)",
+                },
+              }
+            : {}),
+          inContainer: existsSync("/.dockerenv") || existsSync("/run/.containerenv"),
+          agents: [...agents.keys()],
+          skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
+          runningAsRoot: process.getuid?.() === 0,
+          database,
+          tailscale: await tailscaleDoctor(runtime),
+          exposure,
+          pricing,
+          telemetry: {
+            ...telemetryStatus(runtime.config),
+            ...(telemetryProbe ? { probe: telemetryProbe } : {}),
+          },
+        },
+        null,
+        2,
+      ),
+    );
   });
-  const ok = !checks.some((check) => check.status === "fail");
-  if (!ok) process.exitCode = 1;
-  if (!options.json) {
-    console.log(describeChecks(checks));
-    return;
-  }
-  console.log(JSON.stringify({
-    ok,
-    checks,
-    installation,
-    engine: runtime.config.engine,
-    sandbox,
-    sandboxProbe: probe,
-    sandboxNetwork: runtime.config.sandboxNetwork,
-    workspace: runtime.config.workspaceDir,
-    readRoots: runtime.config.readRoots,
-    dataDir: runtime.config.dataDir,
-    webhookSecret: runtime.config.webhookSecret ? "set" : "missing",
-    secrets: { count: runtime.secrets.size, onePassword: runtime.secrets.onePassword },
-    vault: {
-      entries: listVault(runtime.db).length,
-      key: runtime.config.vaultKey ? "VAULT_KEY" : existsSync(vaultKeyPath(runtime.config)) ? "DATA_DIR/vault.key" : "not created",
-    },
-    wallet: walletView(runtime.db, inboxAccount("default")),
-    chat: runtime.adapters.map((adapter) => adapter.name),
-    connectors: runtime.connectors.map((connector) => connector.name),
-    ...(runtime.config.agentmailInboxId ? {
-      email: {
-        inbox: runtime.config.agentmailInboxId,
-        websocket: Boolean(runtime.config.agentmailWebsocketUrl),
-        pollSeconds: runtime.config.agentmailPollSeconds,
-        allowedSenders: runtime.config.agentmailAllowedSenders.length ? runtime.config.agentmailAllowedSenders : "any (all tainted)",
-      },
-    } : {}),
-    inContainer: existsSync("/.dockerenv") || existsSync("/run/.containerenv"),
-    agents: [...agents.keys()],
-    skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
-    runningAsRoot: process.getuid?.() === 0,
-    database,
-    tailscale: await tailscaleDoctor(runtime),
-    exposure,
-    pricing,
-    telemetry: {
-      ...telemetryStatus(runtime.config),
-      ...(telemetryProbe ? { probe: telemetryProbe } : {}),
-    },
-  }, null, 2));
-});
 
 /** Host, process, storage, queue and remote-access posture, as GET /api/system reports them. */
-export const system = () => withRuntime(async (runtime) => {
-  // Two samples a moment apart, so CPU figures are current rather than since boot.
-  const monitor = new SystemMonitor();
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  try {
-    print(await systemStatus({ db: runtime.db, config: runtime.config, tailscale: runtime.tailscale, system: monitor }), true);
-  } finally {
-    monitor.close();
-  }
-});
+export const system = () =>
+  withRuntime(async (runtime) => {
+    // Two samples a moment apart, so CPU figures are current rather than since boot.
+    const monitor = new SystemMonitor();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      print(
+        await systemStatus({ db: runtime.db, config: runtime.config, tailscale: runtime.tailscale, system: monitor }),
+        true,
+      );
+    } finally {
+      monitor.close();
+    }
+  });
 
 /** Webhooks that cannot work: a bad entry, or a secret that cannot be read. */
 async function webhookProblems(runtime: Runtime): Promise<string[]> {
   const { webhooks, problems } = loadWebhooks(runtime.config.webhooksConfigPath);
   for (const [name, hook] of webhooks) {
     if (!hook.enabled) continue;
-    await runtime.secrets.resolveRef(hook.secret, `webhook:${name}`).catch((error: unknown) => problems.push(`${name}: ${errorMessage(error)}`));
+    await runtime.secrets
+      .resolveRef(hook.secret, `webhook:${name}`)
+      .catch((error: unknown) => problems.push(`${name}: ${errorMessage(error)}`));
   }
   return problems;
 }
@@ -212,12 +272,15 @@ async function tailscaleDoctor(runtime: Runtime) {
     headerSignIn: trustsServeHeaders(config),
     serve: config.tailscaleServeSocket
       ? `sudo tailscale serve --bg unix:${config.tailscaleServeSocket}`
-      : loopback ? `sudo tailscale serve --bg ${config.port}` : null,
+      : loopback
+        ? `sudo tailscale serve --bg ${config.port}`
+        : null,
     url: self.dnsName ? `https://${self.dnsName}/ui` : null,
     warnings: [
       ...(config.tailscaleUsers.length === 0 ? ["TAILSCALE_USERS is empty: use local operator sign-in"] : []),
       ...(config.tailscaleUsers.length > 0 && !trustsServeHeaders(config) && loopback
-        ? ["TAILSCALE_SERVE_SOCKET is unset: use a private Serve socket for HTTPS sign-in"] : []),
+        ? ["TAILSCALE_SERVE_SOCKET is unset: use a private Serve socket for HTTPS sign-in"]
+        : []),
       ...(!config.tailscaleHostname ? ["set TAILSCALE_HOSTNAME=auto so the tailnet name passes the Host check"] : []),
     ],
   };

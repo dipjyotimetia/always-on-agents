@@ -24,7 +24,13 @@ export function splitPatch(patch: string): Map<string, PatchLine[]> {
     if (text.startsWith("@@")) inHunk = true;
     // The lines before the first hunk repeat what the file list says.
     else if (!inHunk || text === "") return;
-    const kind = text.startsWith("@@") ? "hunk" : text.startsWith("+") ? "add" : text.startsWith("-") ? "remove" : "same";
+    const kind = text.startsWith("@@")
+      ? "hunk"
+      : text.startsWith("+")
+        ? "add"
+        : text.startsWith("-")
+          ? "remove"
+          : "same";
     lines.push({ key: `l${index}`, kind, text });
   });
   return files;

@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { api } from "../../../src/http/ui/contract.js";
 import type {
-  AuditResponse, EventsResponse, OutboxResponse, SessionsResponse, ToolCallShow, ToolCallsResponse,
+  AuditResponse,
+  EventsResponse,
+  OutboxResponse,
+  SessionsResponse,
+  ToolCallShow,
+  ToolCallsResponse,
 } from "../../../src/http/ui/types.js";
 import { keys } from "./query-keys.js";
 import { usePollInterval } from "./stream-status.js";
@@ -26,11 +38,12 @@ export const PLUGINS_POLL_MS = 15_000;
 export const BROWSER_TABS_POLL_MS = 4_000;
 export const BROWSER_HELD_POLL_MS = 1_500;
 
-export const useDashboard = () => useQuery({
-  queryKey: keys.dashboard,
-  queryFn: ({ signal }) => call(api.dashboard, {}, signal),
-  refetchInterval: usePollInterval(DASHBOARD_POLL_MS),
-});
+export const useDashboard = () =>
+  useQuery({
+    queryKey: keys.dashboard,
+    queryFn: ({ signal }) => call(api.dashboard, {}, signal),
+    refetchInterval: usePollInterval(DASHBOARD_POLL_MS),
+  });
 
 /** MCP server names by id. */
 export function useMcpNames(): ReadonlyMap<string, string> {
@@ -45,179 +58,209 @@ const allEntries = (data: Pages<AuditResponse>) => ({ entries: data.pages.flatMa
 const allCalls = (data: Pages<ToolCallsResponse>) => ({ calls: data.pages.flatMap((page) => page.calls) });
 const allEvents = (data: Pages<EventsResponse>) => ({ events: data.pages.flatMap((page) => page.events) });
 const allOutbox = (data: Pages<OutboxResponse>) => ({
-  outbox: data.pages.flatMap((page) => page.outbox), receiver: data.pages[0]?.receiver ?? true,
+  outbox: data.pages.flatMap((page) => page.outbox),
+  receiver: data.pages[0]?.receiver ?? true,
 });
 
 /** Paged lists: newest first, one page fetched per "Load more". A refetch reloads every loaded page. */
-export const useSessions = () => useInfiniteQuery({
-  queryKey: keys.sessions,
-  queryFn: ({ signal, pageParam }) => call(api.sessions, { query: pageParam ? { cursor: pageParam } : {} }, signal),
-  initialPageParam: "",
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: allSessions,
-});
+export const useSessions = () =>
+  useInfiniteQuery({
+    queryKey: keys.sessions,
+    queryFn: ({ signal, pageParam }) => call(api.sessions, { query: pageParam ? { cursor: pageParam } : {} }, signal),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: allSessions,
+  });
 
-export const useSessionDetail = (key: string | null) => useQuery({
-  queryKey: keys.session(key ?? ""),
-  queryFn: ({ signal }) => call(api.session, { query: { key: key ?? "" } }, signal),
-  enabled: key !== null,
-  refetchInterval: usePollInterval(SESSION_POLL_MS),
-  retry: false,
-});
+export const useSessionDetail = (key: string | null) =>
+  useQuery({
+    queryKey: keys.session(key ?? ""),
+    queryFn: ({ signal }) => call(api.session, { query: { key: key ?? "" } }, signal),
+    enabled: key !== null,
+    refetchInterval: usePollInterval(SESSION_POLL_MS),
+    retry: false,
+  });
 
-export const useApprovals = () => useQuery({
-  queryKey: keys.approvals,
-  queryFn: ({ signal }) => call(api.approvals, {}, signal),
-  refetchInterval: usePollInterval(APPROVALS_POLL_MS),
-});
+export const useApprovals = () =>
+  useQuery({
+    queryKey: keys.approvals,
+    queryFn: ({ signal }) => call(api.approvals, {}, signal),
+    refetchInterval: usePollInterval(APPROVALS_POLL_MS),
+  });
 
-export const useTasks = () => useQuery({
-  queryKey: keys.tasks,
-  queryFn: ({ signal }) => call(api.tasks, {}, signal),
-  refetchInterval: usePollInterval(APPROVALS_POLL_MS),
-});
+export const useTasks = () =>
+  useQuery({
+    queryKey: keys.tasks,
+    queryFn: ({ signal }) => call(api.tasks, {}, signal),
+    refetchInterval: usePollInterval(APPROVALS_POLL_MS),
+  });
 
-export const useSchedules = () => useQuery({
-  queryKey: keys.schedules,
-  queryFn: ({ signal }) => call(api.schedules, {}, signal),
-});
+export const useSchedules = () =>
+  useQuery({
+    queryKey: keys.schedules,
+    queryFn: ({ signal }) => call(api.schedules, {}, signal),
+  });
 
-export const useCatalog = () => useQuery({
-  queryKey: keys.catalog,
-  queryFn: ({ signal }) => call(api.catalog, {}, signal),
-});
+export const useCatalog = () =>
+  useQuery({
+    queryKey: keys.catalog,
+    queryFn: ({ signal }) => call(api.catalog, {}, signal),
+  });
 
-export const useMemoryFiles = () => useQuery({
-  queryKey: keys.memory,
-  queryFn: ({ signal }) => call(api.memory, {}, signal),
-});
+export const useMemoryFiles = () =>
+  useQuery({
+    queryKey: keys.memory,
+    queryFn: ({ signal }) => call(api.memory, {}, signal),
+  });
 
-export const useMemoryFile = (path: string | null) => useQuery({
-  queryKey: keys.memoryFile(path ?? ""),
-  queryFn: ({ signal }) => call(api.memoryFile, { query: { path: path ?? "" } }, signal),
-  enabled: path !== null,
-  retry: false,
-});
+export const useMemoryFile = (path: string | null) =>
+  useQuery({
+    queryKey: keys.memoryFile(path ?? ""),
+    queryFn: ({ signal }) => call(api.memoryFile, { query: { path: path ?? "" } }, signal),
+    enabled: path !== null,
+    retry: false,
+  });
 
-export const useUsage = (days: number) => useQuery({
-  queryKey: keys.usage(days),
-  queryFn: ({ signal }) => call(api.usage, { query: { days } }, signal),
-});
+export const useUsage = (days: number) =>
+  useQuery({
+    queryKey: keys.usage(days),
+    queryFn: ({ signal }) => call(api.usage, { query: { days } }, signal),
+  });
 
-export const useWallet = () => useQuery({
-  queryKey: keys.wallet,
-  queryFn: ({ signal }) => call(api.wallet, {}, signal),
-});
+export const useWallet = () =>
+  useQuery({
+    queryKey: keys.wallet,
+    queryFn: ({ signal }) => call(api.wallet, {}, signal),
+  });
 
-export const usePolicy = () => useQuery({
-  queryKey: keys.policy,
-  queryFn: ({ signal }) => call(api.policy, {}, signal),
-});
+export const usePolicy = () =>
+  useQuery({
+    queryKey: keys.policy,
+    queryFn: ({ signal }) => call(api.policy, {}, signal),
+  });
 
-export const useRules = () => useQuery({
-  queryKey: keys.rules,
-  queryFn: ({ signal }) => call(api.rules, {}, signal),
-});
+export const useRules = () =>
+  useQuery({
+    queryKey: keys.rules,
+    queryFn: ({ signal }) => call(api.rules, {}, signal),
+  });
 
-export const useAudit = () => useInfiniteQuery({
-  queryKey: keys.audit,
-  queryFn: ({ signal, pageParam }) => call(api.audit, { query: pageParam ? { cursor: pageParam } : {} }, signal),
-  initialPageParam: "",
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: allEntries,
-});
+export const useAudit = () =>
+  useInfiniteQuery({
+    queryKey: keys.audit,
+    queryFn: ({ signal, pageParam }) => call(api.audit, { query: pageParam ? { cursor: pageParam } : {} }, signal),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: allEntries,
+  });
 
-export const useToolCalls = (show: ToolCallShow) => useInfiniteQuery({
-  queryKey: [...keys.toolCalls, show],
-  queryFn: ({ signal, pageParam }) => call(api.toolCalls, { query: pageParam ? { show, cursor: pageParam } : { show } }, signal),
-  initialPageParam: "",
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: allCalls,
-});
+export const useToolCalls = (show: ToolCallShow) =>
+  useInfiniteQuery({
+    queryKey: [...keys.toolCalls, show],
+    queryFn: ({ signal, pageParam }) =>
+      call(api.toolCalls, { query: pageParam ? { show, cursor: pageParam } : { show } }, signal),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: allCalls,
+  });
 
-export const useRoutineHistory = (name: string) => useQuery({
-  queryKey: keys.routineHistory(name),
-  queryFn: ({ signal }) => call(api.routineHistory, { params: { name } }, signal),
-});
+export const useRoutineHistory = (name: string) =>
+  useQuery({
+    queryKey: keys.routineHistory(name),
+    queryFn: ({ signal }) => call(api.routineHistory, { params: { name } }, signal),
+  });
 
-export const useSecrets = () => useQuery({
-  queryKey: keys.secrets,
-  queryFn: ({ signal }) => call(api.secrets, {}, signal),
-});
+export const useSecrets = () =>
+  useQuery({
+    queryKey: keys.secrets,
+    queryFn: ({ signal }) => call(api.secrets, {}, signal),
+  });
 
-export const useEvents = (status: string) => useInfiniteQuery({
-  queryKey: keys.events(status),
-  queryFn: ({ signal, pageParam }) => call(api.events, { query: { status, ...(pageParam ? { cursor: pageParam } : {}) } }, signal),
-  initialPageParam: "",
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: allEvents,
-});
+export const useEvents = (status: string) =>
+  useInfiniteQuery({
+    queryKey: keys.events(status),
+    queryFn: ({ signal, pageParam }) =>
+      call(api.events, { query: { status, ...(pageParam ? { cursor: pageParam } : {}) } }, signal),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: allEvents,
+  });
 
-export const useOutbox = () => useInfiniteQuery({
-  queryKey: keys.outbox,
-  queryFn: ({ signal, pageParam }) => call(api.outbox, { query: pageParam ? { cursor: pageParam } : {} }, signal),
-  initialPageParam: "",
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: allOutbox,
-});
+export const useOutbox = () =>
+  useInfiniteQuery({
+    queryKey: keys.outbox,
+    queryFn: ({ signal, pageParam }) => call(api.outbox, { query: pageParam ? { cursor: pageParam } : {} }, signal),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: allOutbox,
+  });
 
-export const useGoals = () => useQuery({
-  queryKey: keys.goals,
-  queryFn: ({ signal }) => call(api.goals, {}, signal),
-});
+export const useGoals = () =>
+  useQuery({
+    queryKey: keys.goals,
+    queryFn: ({ signal }) => call(api.goals, {}, signal),
+  });
 
-export const useSystem = () => useQuery({
-  queryKey: keys.system,
-  queryFn: ({ signal }) => call(api.system, {}, signal),
-  refetchInterval: SYSTEM_POLL_MS,
-});
+export const useSystem = () =>
+  useQuery({
+    queryKey: keys.system,
+    queryFn: ({ signal }) => call(api.system, {}, signal),
+    refetchInterval: SYSTEM_POLL_MS,
+  });
 
-export const usePlugins = () => useQuery({
-  queryKey: keys.plugins,
-  queryFn: ({ signal }) => call(api.plugins, {}, signal),
-  refetchInterval: PLUGINS_POLL_MS,
-});
+export const usePlugins = () =>
+  useQuery({
+    queryKey: keys.plugins,
+    queryFn: ({ signal }) => call(api.plugins, {}, signal),
+    refetchInterval: PLUGINS_POLL_MS,
+  });
 
-export const useWebhooks = () => useQuery({
-  queryKey: keys.webhooks,
-  queryFn: ({ signal }) => call(api.webhooks, {}, signal),
-});
+export const useWebhooks = () =>
+  useQuery({
+    queryKey: keys.webhooks,
+    queryFn: ({ signal }) => call(api.webhooks, {}, signal),
+  });
 
-export const useCheckpoints = () => useQuery({
-  queryKey: keys.checkpoints,
-  queryFn: ({ signal }) => call(api.checkpoints, {}, signal),
-});
+export const useCheckpoints = () =>
+  useQuery({
+    queryKey: keys.checkpoints,
+    queryFn: ({ signal }) => call(api.checkpoints, {}, signal),
+  });
 
 /** Comparing reads the whole workspace, so it is not repeated on focus or on a timer. */
-export const useCheckpoint = (id: string | null) => useQuery({
-  queryKey: keys.checkpoint(id ?? ""),
-  queryFn: ({ signal }) => call(api.checkpoint, { params: { id: id ?? "" } }, signal),
-  enabled: id !== null,
-  refetchOnWindowFocus: false,
-  retry: false,
-});
+export const useCheckpoint = (id: string | null) =>
+  useQuery({
+    queryKey: keys.checkpoint(id ?? ""),
+    queryFn: ({ signal }) => call(api.checkpoint, { params: { id: id ?? "" } }, signal),
+    enabled: id !== null,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
 
-export const useBrowserTabs = () => useQuery({
-  queryKey: keys.browserTabs,
-  queryFn: ({ signal }) => call(api.browserTabs, {}, signal),
-  refetchInterval: BROWSER_TABS_POLL_MS,
-});
+export const useBrowserTabs = () =>
+  useQuery({
+    queryKey: keys.browserTabs,
+    queryFn: ({ signal }) => call(api.browserTabs, {}, signal),
+    refetchInterval: BROWSER_TABS_POLL_MS,
+  });
 
 /** A picture of one tab, often while the operator has it. Pauses while this page is in the background. */
-export const useBrowserFrame = (key: string | null) => useQuery({
-  queryKey: keys.browserFrame(key ?? ""),
-  queryFn: ({ signal }) => call(api.browserFrame, { query: { key: key ?? "" } }, signal),
-  enabled: key !== null,
-  refetchInterval: (query) => (query.state.data?.held ? BROWSER_HELD_POLL_MS : BROWSER_TABS_POLL_MS),
-  retry: false,
-  // Pictures of signed-in pages are not worth keeping around.
-  gcTime: 0,
-});
+export const useBrowserFrame = (key: string | null) =>
+  useQuery({
+    queryKey: keys.browserFrame(key ?? ""),
+    queryFn: ({ signal }) => call(api.browserFrame, { query: { key: key ?? "" } }, signal),
+    enabled: key !== null,
+    refetchInterval: (query) => (query.state.data?.held ? BROWSER_HELD_POLL_MS : BROWSER_TABS_POLL_MS),
+    retry: false,
+    // Pictures of signed-in pages are not worth keeping around.
+    gcTime: 0,
+  });
 
-export const useOutreach = () => useQuery({
-  queryKey: keys.outreach,
-  queryFn: ({ signal }) => call(api.outreach, {}, signal),
-});
+export const useOutreach = () =>
+  useQuery({
+    queryKey: keys.outreach,
+    queryFn: ({ signal }) => call(api.outreach, {}, signal),
+  });
 
 export function invalidate(client: QueryClient, queryKeys: readonly QueryKey[]): void {
   for (const queryKey of queryKeys) void client.invalidateQueries({ queryKey });
@@ -239,13 +282,17 @@ export function useAction<TArgs, TResult>(options: {
   const pressed = useRef<Element | null>(null);
   useEffect(() => {
     shown.current = true;
-    return () => { shown.current = false; };
+    return () => {
+      shown.current = false;
+    };
   }, []);
   const client = useQueryClient();
   const toast = useToast();
   const mutation = useMutation({
     mutationFn: options.run,
-    onMutate: () => { pressed.current = document.activeElement; },
+    onMutate: () => {
+      pressed.current = document.activeElement;
+    },
     onSuccess: (result, args) => {
       toast(typeof options.success === "string" ? options.success : options.success(result, args));
       invalidate(client, [keys.dashboard, ...options.invalidates]);
@@ -260,7 +307,8 @@ export function useAction<TArgs, TResult>(options: {
     if (isPending) return;
     const button = pressed.current;
     pressed.current = null;
-    if (button instanceof HTMLElement && document.activeElement === document.body) button.focus({ preventScroll: true });
+    if (button instanceof HTMLElement && document.activeElement === document.body)
+      button.focus({ preventScroll: true });
   }, [isPending]);
   return mutation;
 }

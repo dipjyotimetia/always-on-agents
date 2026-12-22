@@ -1,5 +1,15 @@
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statfsSync,
+  statSync,
+} from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "../core/config.js";
@@ -17,10 +27,21 @@ const FIRST_CHECK_MS = 60_000;
 const CHILD_TIMEOUT_MS = 30 * 60_000;
 const SPARE_BYTES = 64 * 1024 * 1024;
 
-export type ManagedBackup = { out: string; bytes: number; encrypted: boolean; copy: string | null; pruned: string[]; warnings: string[] };
+export type ManagedBackup = {
+  out: string;
+  bytes: number;
+  encrypted: boolean;
+  copy: string | null;
+  pruned: string[];
+  warnings: string[];
+};
 
 function archivesIn(dir: string): string[] {
-  return readdirSync(dir).filter((name) => /^backup-.+\.aoa$/.test(name)).sort().reverse().map((name) => path.join(dir, name));
+  return readdirSync(dir)
+    .filter((name) => /^backup-.+\.aoa$/.test(name))
+    .sort()
+    .reverse()
+    .map((name) => path.join(dir, name));
 }
 
 /** Keeps the archive just written, whatever date the names of the others give. */
@@ -42,8 +63,12 @@ function sweepLeftovers(dir: string, now = Date.now()): void {
 
 function filesSize(dir: string): number {
   if (!existsSync(dir)) return 0;
-  return readdirSync(dir, { withFileTypes: true, recursive: true })
-    .reduce((sum, item) => sum + (item.isFile() ? statSync(path.join(item.parentPath, item.name), { throwIfNoEntry: false })?.size ?? 0 : 0), 0);
+  return readdirSync(dir, { withFileTypes: true, recursive: true }).reduce(
+    (sum, item) =>
+      sum +
+      (item.isFile() ? (statSync(path.join(item.parentPath, item.name), { throwIfNoEntry: false })?.size ?? 0) : 0),
+    0,
+  );
 }
 
 /** Refuse before writing: filling the disk would stop the agent itself. The snapshot, archive and check each need a copy. */
@@ -52,9 +77,12 @@ function assertSpace(config: Config): void {
   const stats = statfsSync(config.dataDir);
   const free = stats.bavail * stats.bsize;
   // The transcripts, a file for each run, can outgrow the database. They go into the archive only.
-  const need = statSync(config.dbPath).size * 3 + filesSize(config.transcriptsDir) + filesSize(config.memoryDir) + SPARE_BYTES;
+  const need =
+    statSync(config.dbPath).size * 3 + filesSize(config.transcriptsDir) + filesSize(config.memoryDir) + SPARE_BYTES;
   if (free < need) {
-    throw new BackupError(`not enough free disk space for a backup: ${Math.floor(free / 1e6)} MB free, about ${Math.ceil(need / 1e6)} MB needed`);
+    throw new BackupError(
+      `not enough free disk space for a backup: ${Math.floor(free / 1e6)} MB free, about ${Math.ceil(need / 1e6)} MB needed`,
+    );
   }
 }
 
@@ -100,10 +128,15 @@ export async function managedBackup(config: Config, passphrase: string | undefin
   }
   const keep = Math.max(1, config.backupKeep);
   const copy = config.backupCopyDir
-    ? copyArchive(config.backupCopyDir, result.manifest.instanceId, result.out, keep) : null;
+    ? copyArchive(config.backupCopyDir, result.manifest.instanceId, result.out, keep)
+    : null;
   return {
-    out: result.out, bytes: result.bytes, encrypted: result.manifest.encrypted, copy,
-    pruned: prune(listArchives(config), keep, result.out), warnings: result.warnings,
+    out: result.out,
+    bytes: result.bytes,
+    encrypted: result.manifest.encrypted,
+    copy,
+    pruned: prune(listArchives(config), keep, result.out),
+    warnings: result.warnings,
   };
 }
 
@@ -129,13 +162,23 @@ export function latestBackupAge(config: Pick<Config, "backupsDir">, now = Date.n
 export function backupInChild(signal: AbortSignal): Promise<void> {
   const [file = process.execPath, ...args] = selfCommand();
   return new Promise((resolve, reject) => {
-    const child = spawn(file, [...args, "backup", "--managed"], { stdio: ["ignore", "ignore", "pipe"], signal, timeout: CHILD_TIMEOUT_MS });
+    const child = spawn(file, [...args, "backup", "--managed"], {
+      stdio: ["ignore", "ignore", "pipe"],
+      signal,
+      timeout: CHILD_TIMEOUT_MS,
+    });
     let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-2_000); });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString("utf8")).slice(-2_000);
+    });
     child.once("error", reject);
     child.once("close", (code, killed) => {
       if (code === 0) return resolve();
-      const last = stderr.trim().split("\n").at(-1)?.replace(/^error: /, "");
+      const last = stderr
+        .trim()
+        .split("\n")
+        .at(-1)
+        ?.replace(/^error: /, "");
       reject(new Error(last || `backup exited with ${code ?? killed ?? "no status"}`));
     });
   });
@@ -143,7 +186,10 @@ export function backupInChild(signal: AbortSignal): Promise<void> {
 
 /** One check: back up when due, and tell the operator once a day when it fails. */
 export async function backupTick(opts: {
-  db: Db; config: Config; signal: AbortSignal; run?: (signal: AbortSignal) => Promise<void>;
+  db: Db;
+  config: Config;
+  signal: AbortSignal;
+  run?: (signal: AbortSignal) => Promise<void>;
 }): Promise<"off" | "fresh" | "done" | "failed"> {
   const { db, config, signal } = opts;
   if (config.backupKeep === 0) return "off";

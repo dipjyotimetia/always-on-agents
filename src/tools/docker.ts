@@ -10,15 +10,27 @@ const exec = promisify(execFile);
 
 // Never inherit Docker contexts, CLI proxy configuration or provider credentials.
 // Run the client outside the writable workspace, with only system executables.
-const client = { cwd: "/", env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: "/nonexistent",
-  DOCKER_CONFIG: "/nonexistent/.docker", DOCKER_HOST: "unix:///var/run/docker.sock" } };
+const client = {
+  cwd: "/",
+  env: {
+    PATH: "/usr/local/bin:/usr/bin:/bin",
+    HOME: "/nonexistent",
+    DOCKER_CONFIG: "/nonexistent/.docker",
+    DOCKER_HOST: "unix:///var/run/docker.sock",
+  },
+};
 
 function contains(parent: string, child: string): boolean {
   const rel = path.relative(parent, child);
   return rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel);
 }
 
-export function dockerCommand(config: Pick<Config, "workspaceDir" | "dataDir" | "sandboxHidePaths" | "dockerImage">, cwd: string, command: string, timeoutMs: number) {
+export function dockerCommand(
+  config: Pick<Config, "workspaceDir" | "dataDir" | "sandboxHidePaths" | "dockerImage">,
+  cwd: string,
+  command: string,
+  timeoutMs: number,
+) {
   const root = realpathSync(config.workspaceDir);
   const dir = realpathSync(cwd);
   if (!contains(root, dir) || !statSync(dir).isDirectory()) throw new Error("cwd must be inside the workspace");
@@ -32,18 +44,48 @@ export function dockerCommand(config: Pick<Config, "workspaceDir" | "dataDir" | 
   if (!uid || !gid) throw new Error("Docker executor requires a non-root user and group");
   const name = `aoa-command-${randomUUID()}`;
   const argv = [
-    "run", "--rm", "--name", name, "--label", "always-on-agents.sandbox=true",
-    "--pull=never", "--init", "--no-healthcheck", "--log-driver=none",
-    "--user", `${uid}:${gid}`, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-    "--network=none", "--pids-limit=128", "--cpus=1", "--memory=512m", "--memory-swap=512m",
-    "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777",
-    "--mount", `type=bind,src=${root},dst=/workspace,bind-recursive=disabled`,
-    "--workdir", "/workspace", "--env", "HOME=/tmp", "--entrypoint", "/bin/busybox",
+    "run",
+    "--rm",
+    "--name",
+    name,
+    "--label",
+    "always-on-agents.sandbox=true",
+    "--pull=never",
+    "--init",
+    "--no-healthcheck",
+    "--log-driver=none",
+    "--user",
+    `${uid}:${gid}`,
+    "--read-only",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--network=none",
+    "--pids-limit=128",
+    "--cpus=1",
+    "--memory=512m",
+    "--memory-swap=512m",
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777",
+    "--mount",
+    `type=bind,src=${root},dst=/workspace,bind-recursive=disabled`,
+    "--workdir",
+    "/workspace",
+    "--env",
+    "HOME=/tmp",
+    "--entrypoint",
+    "/bin/busybox",
     config.dockerImage,
     // Backstop if the runtime dies before it can remove the container.
-    "timeout", "-s", "KILL", String(Math.ceil(timeoutMs / 1000) + 2),
-    "/bin/sh", "-c", 'cd "$1" && exec /bin/sh -c "$2"', "agent",
-    path.posix.join("/workspace", path.relative(root, dir)), command,
+    "timeout",
+    "-s",
+    "KILL",
+    String(Math.ceil(timeoutMs / 1000) + 2),
+    "/bin/sh",
+    "-c",
+    'cd "$1" && exec /bin/sh -c "$2"',
+    "agent",
+    path.posix.join("/workspace", path.relative(root, dir)),
+    command,
   ];
   return { ...client, name, argv };
 }

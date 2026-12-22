@@ -98,7 +98,9 @@ export async function performSecretFill(opts: {
 }): Promise<{ content: string; untrusted: boolean }> {
   const { broker, fill } = opts;
   const fields = fill.fields.map(({ ref, secret }) => ({
-    ref, origins: broker.spec(secret)?.browser?.origins ?? [], value: () => broker.value(secret),
+    ref,
+    origins: broker.spec(secret)?.browser?.origins ?? [],
+    value: () => broker.value(secret),
   }));
   const out = await fillSecrets(opts.config, opts.browser, opts.key, fields, fill.submit, opts.expected);
   return { ...out, content: broker.redact(out.content) };

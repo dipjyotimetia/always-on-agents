@@ -14,8 +14,12 @@ let root: string;
 let runtime: Runtime;
 
 const config = () => ({
-  dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock" as const,
-  sandbox: "none" as const, compactWithModel: false, browser: false,
+  dataDir: path.join(root, "data"),
+  workspaceDir: path.join(root, "workspace"),
+  brain: "mock" as const,
+  sandbox: "none" as const,
+  compactWithModel: false,
+  browser: false,
 });
 
 async function restart(brain?: Brain): Promise<void> {
@@ -34,17 +38,23 @@ afterEach(async () => {
 
 function addTask(id: string, parentSessionKey = "main"): string {
   insertEvent(runtime.db, {
-    source: "task", sourceId: id, sessionKey: `task:${id}`,
+    source: "task",
+    sourceId: id,
+    sessionKey: `task:${id}`,
     payload: { type: "task", taskId: id, goal: `goal ${id}`, context: "", parentSessionKey, tainted: false },
   });
   return `task:${id}`;
 }
-const finish = (id: string) => runtime.db.run("UPDATE events SET status = 'done' WHERE source = 'task' AND source_id = ?", [id]);
+const finish = (id: string) =>
+  runtime.db.run("UPDATE events SET status = 'done' WHERE source = 'task' AND source_id = ?", [id]);
 const state = (id: string) => listTasks(runtime.db, "default").find((task) => task.id === id)?.state;
 const operatorStops = (taskId: string) => stopTask(runtime.db, { inboxId: "default", taskId, by: "the operator" });
-const eventRows = (sessionKey: string) => runtime.db.query<{ source: string; status: string; payload: string }, [string]>(
-  "SELECT source, status, payload FROM events WHERE session_key = ? ORDER BY id",
-).all(sessionKey);
+const eventRows = (sessionKey: string) =>
+  runtime.db
+    .query<{ source: string; status: string; payload: string }, [string]>(
+      "SELECT source, status, payload FROM events WHERE session_key = ? ORDER BY id",
+    )
+    .all(sessionKey);
 const tool = (name: string, args: Record<string, unknown> = {}, sessionKey = "main") => {
   const ctx: ToolContext = { db: runtime.db, config: runtime.config, inboxId: "default", sessionKey };
   const call: ToolCall = { id: "c", name, arguments: args };
@@ -52,7 +62,9 @@ const tool = (name: string, args: Record<string, unknown> = {}, sessionKey = "ma
 };
 function gate(): { opened: Promise<void>; open(): void } {
   let open = () => {};
-  const opened = new Promise<void>((resolve) => { open = resolve; });
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
   return { opened, open };
 }
 
@@ -63,7 +75,13 @@ describe("background task controls", () => {
     const asking = addTask("asking");
     addTask("over");
     for (const id of ["waiting", "asking", "over"]) finish(id);
-    createFollowup(runtime.db, { dueAt: new Date(Date.now() + 3_600_000), sessionKey: waiting, note: "again", minFollowupSeconds: 1, maxActiveFollowups: 5 });
+    createFollowup(runtime.db, {
+      dueAt: new Date(Date.now() + 3_600_000),
+      sessionKey: waiting,
+      note: "again",
+      minFollowupSeconds: 1,
+      maxActiveFollowups: 5,
+    });
     createDeferredCall(runtime.db, { sessionKey: asking, toolName: "run_command", args: { command: "ls" } });
     addTask("foreign", "other");
     expect(["queued", "waiting", "asking", "over"].map(state)).toEqual(["queued", "waiting", "approval", "done"]);
@@ -80,7 +98,10 @@ describe("background task controls", () => {
     addTask("foreign", "other");
     expect(tool("cancel_task", { task_id: "foreign" })).toMatchObject({ ok: false, content: "unknown task" });
     expect(tool("cancel_task", { task_id: "mine" }).ok).toBe(true);
-    expect(tool("cancel_task", { task_id: "mine" })).toMatchObject({ ok: false, content: "this task is already over (stopped)" });
+    expect(tool("cancel_task", { task_id: "mine" })).toMatchObject({
+      ok: false,
+      content: "this task is already over (stopped)",
+    });
     expect(state("foreign")).toBe("queued");
     expect(eventRows("main")).toEqual([]);
   });
@@ -90,9 +111,23 @@ describe("background task controls", () => {
     finish("parent");
     addTask("child", session);
     addTask("grandchild", "task:child");
-    createFollowup(runtime.db, { dueAt: new Date(Date.now() + 1_000), sessionKey: session, note: "again", minFollowupSeconds: 0, maxActiveFollowups: 5 });
-    const pending = createDeferredCall(runtime.db, { sessionKey: session, toolName: "run_command", args: { command: "ls" } });
-    const approved = createDeferredCall(runtime.db, { sessionKey: session, toolName: "run_command", args: { command: "id" } });
+    createFollowup(runtime.db, {
+      dueAt: new Date(Date.now() + 1_000),
+      sessionKey: session,
+      note: "again",
+      minFollowupSeconds: 0,
+      maxActiveFollowups: 5,
+    });
+    const pending = createDeferredCall(runtime.db, {
+      sessionKey: session,
+      toolName: "run_command",
+      args: { command: "ls" },
+    });
+    const approved = createDeferredCall(runtime.db, {
+      sessionKey: session,
+      toolName: "run_command",
+      args: { command: "id" },
+    });
     submitApproval(runtime.db, approved.id, "approved", "test");
 
     operatorStops("parent");
@@ -106,7 +141,11 @@ describe("background task controls", () => {
     }
     const reports = eventRows("main");
     expect(reports).toHaveLength(1);
-    expect(JSON.parse(reports[0]!.payload)).toMatchObject({ type: "task_result", taskId: "parent", outcome: "stopped" });
+    expect(JSON.parse(reports[0]!.payload)).toMatchObject({
+      type: "task_result",
+      taskId: "parent",
+      outcome: "stopped",
+    });
     expect(() => operatorStops("parent")).toThrow("already over");
   });
 
@@ -134,7 +173,12 @@ describe("background task controls", () => {
     await running;
     expect(signal?.aborted).toBe(true);
     release.open();
-    await restart({ complete: () => { calls++; return Promise.resolve({ type: "message", content: "again" }); } });
+    await restart({
+      complete: () => {
+        calls++;
+        return Promise.resolve({ type: "message", content: "again" });
+      },
+    });
     await runtime.runOnce();
     expect(calls).toBe(1);
     expect(state("busy")).toBe("stopped");
@@ -158,10 +202,20 @@ describe("background task controls", () => {
 
   it("drops an event that reaches a stopped task late instead of running it", async () => {
     let calls = 0;
-    await restart({ complete: () => { calls++; return Promise.resolve({ type: "message", content: "" }); } });
+    await restart({
+      complete: () => {
+        calls++;
+        return Promise.resolve({ type: "message", content: "" });
+      },
+    });
     addTask("late");
     stopTask(runtime.db, { inboxId: "default", taskId: "late", by: "the agent", from: "main" });
-    insertEvent(runtime.db, { source: "task_result", sourceId: "x", sessionKey: "task:late", payload: { type: "task_result", report: "hi" } });
+    insertEvent(runtime.db, {
+      source: "task_result",
+      sourceId: "x",
+      sessionKey: "task:late",
+      payload: { type: "task_result", report: "hi" },
+    });
     await runtime.runOnce();
     expect(calls).toBe(0);
     expect(isTaskStopped(runtime.db, "default", "task:late")).toBe(true);
@@ -178,16 +232,21 @@ describe("background task controls", () => {
     try {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("no address");
-      const stop = (id: string, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${address.port}/api/tasks/${id}/stop`, {
-        method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}",
-      }).then((res) => res.status);
+      const stop = (id: string, headers: Record<string, string> = {}) =>
+        fetch(`http://127.0.0.1:${address.port}/api/tasks/${id}/stop`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: "{}",
+        }).then((res) => res.status);
       const operator = { "x-approval-secret": secret };
       expect(await stop("web")).toBe(401);
       expect(state("web")).toBe("queued");
       expect(await stop("missing", operator)).toBe(404);
       expect(await stop("web", operator)).toBe(200);
       expect(await stop("web", operator)).toBe(409);
-      expect(runtime.db.query("SELECT action, target FROM audit_log WHERE action = 'task.stop'").all()).toEqual([{ action: "task.stop", target: "web" }]);
+      expect(runtime.db.query("SELECT action, target FROM audit_log WHERE action = 'task.stop'").all()).toEqual([
+        { action: "task.stop", target: "web" },
+      ]);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

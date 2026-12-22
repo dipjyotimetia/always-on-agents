@@ -19,7 +19,11 @@ const FILTERS: readonly { value: FeedFilter; label: string }[] = [
 function RunningNow() {
   const active = useLiveState(selectActive);
   const offline = useStreamStatus() === "offline";
-  return <Panel title={offline ? "Running when last seen" : "Running now"}><RunList runs={[...active.values()]} /></Panel>;
+  return (
+    <Panel title={offline ? "Running when last seen" : "Running now"}>
+      <RunList runs={[...active.values()]} />
+    </Panel>
+  );
 }
 
 export function Live() {
@@ -31,7 +35,10 @@ export function Live() {
   // Paused: keep showing the feed as it was, so reading is not interrupted.
   const [frozen, setFrozen] = useState<readonly LiveEvent[] | null>(null);
   const feed = frozen ?? live;
-  const events = useMemo(() => visibleFeed(feed, { filter, ...(session ? { session } : {}), limit: 300 }), [feed, filter, session]);
+  const events = useMemo(
+    () => visibleFeed(feed, { filter, ...(session ? { session } : {}), limit: 300 }),
+    [feed, filter, session],
+  );
   const newestFrozen = frozen?.[0]?.seq ?? 0;
   const newer = frozen ? live.filter((event) => event.seq > newestFrozen && event.type !== "turn").length : 0;
   const sessions = feedSessions(live);
@@ -45,7 +52,11 @@ export function Live() {
             <Tabs<FeedFilter> label="Event kind" options={FILTERS} value={filter} onChange={setFilter} />
             <select aria-label="Filter by session" value={session} onChange={(event) => setSession(event.target.value)}>
               <option value="">All sessions</option>
-              {sessions.map((key) => <option key={key} value={key}>{key}</option>)}
+              {sessions.map((key) => (
+                <option key={key} value={key}>
+                  {key}
+                </option>
+              ))}
             </select>
             <Button
               size="small"
@@ -55,11 +66,24 @@ export function Live() {
             >
               {frozen ? `Resume${newer > 0 ? ` (${newer} new)` : ""}` : "Pause scroll"}
             </Button>
-            <Button size="small" variant="ghost" onClick={() => { setFrozen(null); clear(); }}>Clear</Button>
+            <Button
+              size="small"
+              variant="ghost"
+              onClick={() => {
+                setFrozen(null);
+                clear();
+              }}
+            >
+              Clear
+            </Button>
           </>
         }
       >
-        <Feed events={events} feed={feed} empty={filter === "all" && !session ? undefined : "Nothing matches this filter yet."} />
+        <Feed
+          events={events}
+          feed={feed}
+          empty={filter === "all" && !session ? undefined : "Nothing matches this filter yet."}
+        />
       </Panel>
       <div className="stack">
         <RunningNow />

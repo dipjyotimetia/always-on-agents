@@ -57,10 +57,14 @@ const requireFile = createRequire(import.meta.url);
  */
 export function findPlugin(config: Config, name: string): { plugin: Plugin; builtIn: boolean } {
   const file = [`${name}.ts`, `${name}.js`, path.join(name, "index.ts"), path.join(name, "index.js")]
-    .map((item) => path.join(config.pluginsDir, item)).find((item) => existsSync(item));
+    .map((item) => path.join(config.pluginsDir, item))
+    .find((item) => existsSync(item));
   const known = builtinPlugins.find((item) => item.name === name);
   if (!file && known) return { plugin: known, builtIn: true };
-  if (!file) throw new Error(`there is no plugin named ${name}: it is not built in, and ${config.pluginsDir} has no ${name}.ts or ${name}.js`);
+  if (!file)
+    throw new Error(
+      `there is no plugin named ${name}: it is not built in, and ${config.pluginsDir} has no ${name}.ts or ${name}.js`,
+    );
   assertOwnFile(config, file);
   const loaded: unknown = requireFile(file);
   const exported = isRecord(loaded) && "default" in loaded ? loaded["default"] : loaded;
@@ -80,14 +84,23 @@ function assertOwnFile(config: Config, file: string): void {
   const real = realpathSync(file);
   const fromWorkspace = path.relative(realpathSync(config.workspaceDir), real);
   if (!fromWorkspace.startsWith("..") && !path.isAbsolute(fromWorkspace)) {
-    throw new Error(`${file} points into the agent's workspace, which the agent can change; keep the file itself in ${config.pluginsDir}`);
+    throw new Error(
+      `${file} points into the agent's workspace, which the agent can change; keep the file itself in ${config.pluginsDir}`,
+    );
   }
   for (const item of [real, path.dirname(real)]) {
-    if ((statSync(item).mode & 0o022) !== 0) throw new Error(`${item} can be changed by other users; run chmod go-w on it`);
+    if ((statSync(item).mode & 0o022) !== 0)
+      throw new Error(`${item} can be changed by other users; run chmod go-w on it`);
   }
 }
 
 function isPlugin(value: unknown): value is Plugin {
-  return isRecord(value) && typeof value["name"] === "string" && typeof value["description"] === "string" &&
-    typeof value["setup"] === "function" && isRecord(value["settings"]) && typeof value["settings"]["parse"] === "function";
+  return (
+    isRecord(value) &&
+    typeof value["name"] === "string" &&
+    typeof value["description"] === "string" &&
+    typeof value["setup"] === "function" &&
+    isRecord(value["settings"]) &&
+    typeof value["settings"]["parse"] === "function"
+  );
 }

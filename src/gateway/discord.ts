@@ -101,7 +101,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   const apiBase = opts.apiBase ?? API;
   const doFetch = opts.fetchImpl ?? fetch;
   const allowed = new Set(opts.allowedUserIds.map(String));
-  const channels = new Set([...(opts.allowedChannelIds ?? []), ...(opts.defaultChannelId ? [opts.defaultChannelId] : [])]);
+  const channels = new Set([
+    ...(opts.allowedChannelIds ?? []),
+    ...(opts.defaultChannelId ? [opts.defaultChannelId] : []),
+  ]);
   const approvals: DiscordApprovalMode = opts.approvals ?? "on";
   const perMinute = opts.rateLimitPerMinute ?? 20;
   let dmChannel: string | undefined;
@@ -133,20 +136,28 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (response.status === 204) return undefined;
     const text = await response.text();
     if (!response.ok) {
-      throw new DiscordHttpError(response.status, `discord ${method} ${route.replace(/\/[^/]*token[^/]*$/i, "")} returned ${response.status}: ${text.slice(0, 200)}`);
+      throw new DiscordHttpError(
+        response.status,
+        `discord ${method} ${route.replace(/\/[^/]*token[^/]*$/i, "")} returned ${response.status}: ${text.slice(0, 200)}`,
+      );
     }
     return text ? parseJson(text) : undefined;
   }
 
   async function send(channelId: string, content: string, extra: Record<string, unknown> = {}, signal?: AbortSignal) {
-    await rest("POST", `/channels/${channelId}/messages`, {
-      content: content.slice(0, 1990),
-      allowed_mentions: { parse: [] },
-      // SUPPRESS_EMBEDS: Discord would otherwise fetch every link in the text for a preview,
-      // which lets an injected run send data out in a URL without anyone opening it.
-      flags: 4,
-      ...extra,
-    }, signal);
+    await rest(
+      "POST",
+      `/channels/${channelId}/messages`,
+      {
+        content: content.slice(0, 1990),
+        allowed_mentions: { parse: [] },
+        // SUPPRESS_EMBEDS: Discord would otherwise fetch every link in the text for a preview,
+        // which lets an injected run send data out in a URL without anyone opening it.
+        flags: 4,
+        ...extra,
+      },
+      signal,
+    );
   }
 
   async function defaultChannel(signal?: AbortSignal): Promise<string> {
@@ -155,7 +166,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       const owner = opts.allowedUserIds[0];
       if (!owner) throw new Error("no Discord user to message");
       const channel = expectShape(
-        channelSchema, await rest("POST", "/users/@me/channels", { recipient_id: owner }, signal), "discord DM channel",
+        channelSchema,
+        await rest("POST", "/users/@me/channels", { recipient_id: owner }, signal),
+        "discord DM channel",
       );
       dmChannel = channel.id;
     }
@@ -163,7 +176,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   }
 
   async function handleCommand(channelId: string, text: string, userId: string): Promise<boolean> {
-    const audit = (action: string, target?: string) => recordAudit(opts.db, { actor: `discord:${userId}`, action, target });
+    const audit = (action: string, target?: string) =>
+      recordAudit(opts.db, { actor: `discord:${userId}`, action, target });
     const command = text.trim().split(/\s+/)[0]?.toLowerCase().replace(/^[!/]/, "");
     if (command) log.info("discord.command", { command, user: userId, channel: channelId });
     switch (command) {
@@ -181,7 +195,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       case "untaint":
         // Clearing taint lifts approval escalation, so it needs the same trust as approving.
         if (approvals !== "on") {
-          await send(channelId, "Clearing the untrusted-content mark is off in Discord (DISCORD_APPROVALS). Use the control UI or `always-on untaint`.");
+          await send(
+            channelId,
+            "Clearing the untrusted-content mark is off in Discord (DISCORD_APPROVALS). Use the control UI or `always-on untaint`.",
+          );
           return true;
         }
         // Clears the untrusted-content mark on this chat's session once you have checked it.
@@ -191,12 +208,15 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         return true;
       case "status": {
         const metrics = getBacklogMetrics(opts.db, opts.config);
-        await send(channelId, [
-          metrics.stopped ? "State: stopped" : "State: running",
-          `Events: ${JSON.stringify(metrics.events)}`,
-          `Pending approvals: ${metrics.deferredPending}`,
-          `Runs today: ${metrics.runsToday}, tokens today: ${metrics.tokensToday}`,
-        ].join("\n"));
+        await send(
+          channelId,
+          [
+            metrics.stopped ? "State: stopped" : "State: running",
+            `Events: ${JSON.stringify(metrics.events)}`,
+            `Pending approvals: ${metrics.deferredPending}`,
+            `Runs today: ${metrics.runsToday}, tokens today: ${metrics.tokensToday}`,
+          ].join("\n"),
+        );
         return true;
       }
       default:
@@ -210,7 +230,11 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const text = message.content ?? "";
     if (!text.trim()) return;
     if (!withinRate(message.author.id)) return;
-    if (/^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) && await handleCommand(message.channel_id, text, message.author.id)) return;
+    if (
+      /^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) &&
+      (await handleCommand(message.channel_id, text, message.author.id))
+    )
+      return;
     insertEvent(opts.db, {
       source: "chat",
       sourceId: `discord:${message.id}`,
@@ -249,7 +273,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const decision = match[1] === "a" ? "approved" : "denied";
     // Buttons from before a config change still exist in old messages.
     if (approvals === "off" || (decision === "approved" && approvals !== "on")) {
-      await callback({ type: 4, data: { content: "Approving from Discord is off. Use the control UI or the CLI.", flags: 64 } });
+      await callback({
+        type: 4,
+        data: { content: "Approving from Discord is off. Use the control UI or the CLI.", flags: 64 },
+      });
       return;
     }
     log.info("discord.approval", { deferredId, decision, user: user.id });
@@ -273,7 +300,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
 
   async function handleDispatch(type: string, data: unknown): Promise<void> {
     if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageCreateSchema, data, "discord MESSAGE_CREATE"));
-    else if (type === "INTERACTION_CREATE") await onInteraction(expectShape(interactionCreateSchema, data, "discord INTERACTION_CREATE"));
+    else if (type === "INTERACTION_CREATE")
+      await onInteraction(expectShape(interactionCreateSchema, data, "discord INTERACTION_CREATE"));
   }
 
   function targetChannel(message: Delivery): string | undefined {
@@ -283,8 +311,14 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
 
   /** One gateway connection; resolves when it closes. Resumes when it can. */
   async function connect(signal: AbortSignal, state: GatewayState): Promise<number | undefined> {
-    const url = state.resumeUrl && state.sessionId ? state.resumeUrl
-      : expectShape(gatewayBotSchema, await rest("GET", "/gateway/bot", undefined, signal), "discord gateway response").url;
+    const url =
+      state.resumeUrl && state.sessionId
+        ? state.resumeUrl
+        : expectShape(
+            gatewayBotSchema,
+            await rest("GET", "/gateway/bot", undefined, signal),
+            "discord gateway response",
+          ).url;
     const Socket: GatewaySocketFactory = opts.webSocketImpl ?? WebSocket;
     const ws = new Socket(`${url}/?v=10&encoding=json`, webSocketProxy(url));
     let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -317,7 +351,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         const packet = parsedPacket.data;
         if (packet.s !== null && packet.s !== undefined) state.seq = packet.s;
         switch (packet.op) {
-          case 10: { // hello
+          case 10: {
+            // hello
             const hello = helloSchema.safeParse(packet.d);
             if (!hello.success) {
               close();
@@ -330,17 +365,26 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
               ws.send(JSON.stringify({ op: 1, d: state.seq ?? null }));
             };
             // Discord asks for the first heartbeat after a random fraction of the interval.
-            firstBeat = setTimeout(() => {
-              beat();
-              heartbeat = setInterval(beat, interval);
-            }, Math.floor(interval * Math.random()));
+            firstBeat = setTimeout(
+              () => {
+                beat();
+                heartbeat = setInterval(beat, interval);
+              },
+              Math.floor(interval * Math.random()),
+            );
             if (state.sessionId && state.resumeUrl) {
               ws.send(JSON.stringify({ op: 6, d: { token: opts.token, session_id: state.sessionId, seq: state.seq } }));
             } else {
-              ws.send(JSON.stringify({
-                op: 2,
-                d: { token: opts.token, intents: opts.defaultChannelId ? GUILD_INTENTS : DIRECT_MESSAGES, properties: { os: "linux", browser: "always-on-agents", device: "always-on-agents" } },
-              }));
+              ws.send(
+                JSON.stringify({
+                  op: 2,
+                  d: {
+                    token: opts.token,
+                    intents: opts.defaultChannelId ? GUILD_INTENTS : DIRECT_MESSAGES,
+                    properties: { os: "linux", browser: "always-on-agents", device: "always-on-agents" },
+                  },
+                }),
+              );
             }
             break;
           }
@@ -382,12 +426,14 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   }
 
   async function deliverTo(message: Delivery, signal: AbortSignal, onPosted: () => void): Promise<void> {
-    const channelId = targetChannel(message) ?? await defaultChannel(signal);
+    const channelId = targetChannel(message) ?? (await defaultChannel(signal));
     const deferredId = stringField(message.meta, "deferredId");
     if (message.channel === "approval" && deferredId !== undefined) {
       const deferred = getDeferredCall(opts.db, deferredId);
       const header = showHidden(message.body.split("\n")[0] ?? "").slice(0, 300);
-      const args = deferred ? showHidden(JSON.stringify(parseJson(deferred.arguments_json), null, 1)).replaceAll("```", "'''") : "";
+      const args = deferred
+        ? showHidden(JSON.stringify(parseJson(deferred.arguments_json), null, 1)).replaceAll("```", "'''")
+        : "";
       // The operator must see everything they approve. When the arguments do not
       // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
       const fits = args.length <= APPROVAL_DETAIL_LIMIT;
@@ -401,13 +447,21 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         ...(fits && approvals === "on" ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${deferredId}` }] : []),
         ...(approvals !== "off" ? [{ type: 2, style: 4, label: "Deny", custom_id: `d:${deferredId}` }] : []),
       ];
-      const note = approvals === "on" ? "" : "\nApproving from Discord is off: approve it in the control UI or the CLI.";
-      await send(channelId, `${header}${detail}${fits ? note : ""}`, buttons.length ? { components: [{ type: 1, components: buttons }] } : {}, signal);
+      const note =
+        approvals === "on" ? "" : "\nApproving from Discord is off: approve it in the control UI or the CLI.";
+      await send(
+        channelId,
+        `${header}${detail}${fits ? note : ""}`,
+        buttons.length ? { components: [{ type: 1, components: buttons }] } : {},
+        signal,
+      );
       onPosted();
       return;
     }
-    const prefix = message.channel === "external"
-      ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n" : "";
+    const prefix =
+      message.channel === "external"
+        ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n"
+        : "";
     const text = `${prefix}${message.body}`;
     // Discord caps messages at 2,000 characters; split long reports.
     for (let start = 0; start < Math.min(text.length, 20_000); start += 1990) {
@@ -429,7 +483,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
           if (code !== undefined && FATAL_CLOSE.has(code)) {
             log.error("discord.gateway_fatal", {
               code,
-              hint: code === 4004 ? "check DISCORD_BOT_TOKEN" : "check the bot's intents (Message Content) in the Developer Portal",
+              hint:
+                code === 4004
+                  ? "check DISCORD_BOT_TOKEN"
+                  : "check the bot's intents (Message Content) in the Developer Portal",
             });
             return;
           }
@@ -453,7 +510,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       // HTTP refusal can be retried; a refused later chunk would repeat earlier ones.
       let posted = false;
       try {
-        await deliverTo(message, signal, () => { posted = true; });
+        await deliverTo(message, signal, () => {
+          posted = true;
+        });
       } catch (error) {
         if (!posted && definitelyRefused(error)) throw new DeliveryRejected(errorMessage(error));
         if (!posted) throwIfUnreachable(error);
@@ -461,7 +520,6 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       }
     },
   };
-
 }
 
 /** A non-2xx answer from the Discord REST API. */
@@ -479,5 +537,8 @@ function definitelyRefused(error: unknown): boolean {
 }
 
 type GatewayState = {
-  seq?: number | null; sessionId?: string | undefined; resumeUrl?: string | undefined; delayMs?: number | undefined;
+  seq?: number | null;
+  sessionId?: string | undefined;
+  resumeUrl?: string | undefined;
+  delayMs?: number | undefined;
 };

@@ -5,5 +5,9 @@ import { useTick } from "../lib/clock.js";
 export function Ago({ at, title }: { at: string | null | undefined; title?: string }) {
   useTick();
   if (!at) return null;
-  return <time dateTime={at} title={title ?? dateTime(at)}>{ago(at)}</time>;
+  return (
+    <time dateTime={at} title={title ?? dateTime(at)}>
+      {ago(at)}
+    </time>
+  );
 }

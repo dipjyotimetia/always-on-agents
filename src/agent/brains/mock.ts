@@ -12,7 +12,15 @@ export function createMockBrain(): Brain {
       const lastUser = [...input.messages].reverse().find((m) => m.role === "user");
       const text = lastUser && lastUser.role === "user" ? lastUser.content : "";
 
-      if (input.messages.some((message) => message.role === "system" && message.content.startsWith("You are") && message.content.includes("An operator decision and action result are present."))) return { type: "message", content: "" };
+      if (
+        input.messages.some(
+          (message) =>
+            message.role === "system" &&
+            message.content.startsWith("You are") &&
+            message.content.includes("An operator decision and action result are present."),
+        )
+      )
+        return { type: "message", content: "" };
 
       if (/duplicate|already reported|nothing to send/i.test(text)) {
         return {
@@ -25,18 +33,12 @@ export function createMockBrain(): Brain {
         };
       }
 
-      const followupMatch = text.match(
-        /check back in (\d+)\s*(seconds?|minutes?|hours?)/i,
-      );
+      const followupMatch = text.match(/check back in (\d+)\s*(seconds?|minutes?|hours?)/i);
       const [, count, rawUnit] = followupMatch ?? [];
       if (followupMatch && rawUnit !== undefined) {
         const n = Number(count);
         const unit = rawUnit.toLowerCase();
-        const seconds = unit.startsWith("hour")
-          ? n * 3600
-          : unit.startsWith("min")
-            ? n * 60
-            : n;
+        const seconds = unit.startsWith("hour") ? n * 3600 : unit.startsWith("min") ? n * 60 : n;
         return {
           type: "tool_calls",
           content: "Scheduling a follow-up.",
@@ -113,7 +115,8 @@ function payloadOf(event: unknown): Record<string, unknown> {
 function summarize(text: string): string {
   try {
     const parsed = parseJson(
-      text.replace(/^[\s\S]*?<<<(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)>>>\n[^\n]*\n/, "")
+      text
+        .replace(/^[\s\S]*?<<<(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)>>>\n[^\n]*\n/, "")
         .replace(/\n?<<<END_(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)>>>[\s\S]*$/, ""),
     );
     const { events } = recordOrEmpty(parsed);

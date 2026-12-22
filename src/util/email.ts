@@ -21,7 +21,10 @@ function onlyMailbox(value: string): string | undefined {
   const address = emailAddress(value);
   if (!MAILBOX.test(address)) return undefined;
   // Commas and addresses may stand in a name when all of it is quoted; "Doe, Ann <...>" is one sender too.
-  const name = value.trim().replace(/<[^<>]*>$/, "").trim();
+  const name = value
+    .trim()
+    .replace(/<[^<>]*>$/, "")
+    .trim();
   const quoted = /^"(?:[^"\\]|\\.)*"$/.test(name);
   return name !== value.trim() && !quoted && /[,;]/.test(name) && name.includes("@") ? undefined : address;
 }

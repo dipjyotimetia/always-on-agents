@@ -13,31 +13,56 @@ import { isRecord, parseJson, problemsOf } from "../util/json.js";
 const NAME = /^[a-z][a-z0-9-]{0,29}$/;
 /** Event sources the runtime itself writes or gives a meaning to; a webhook's name becomes its events' source. */
 export const RESERVED_SOURCES: ReadonlySet<string> = new Set([
-  "approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator", "email", "plugin",
+  "approval",
+  "timer",
+  "routine",
+  "task",
+  "task_result",
+  "chat",
+  "cli",
+  "operator",
+  "email",
+  "plugin",
 ]);
 
-const HEADER = z.string().regex(/^[A-Za-z0-9-]{1,64}$/, "must be a header name").transform((name) => name.toLowerCase());
+const HEADER = z
+  .string()
+  .regex(/^[A-Za-z0-9-]{1,64}$/, "must be a header name")
+  .transform((name) => name.toLowerCase());
 
-const entrySchema = z.strictObject({
-  type: z.enum(WEBHOOK_TYPES),
-  secret: z.string().refine(isSecretRef, "must be a reference (vault:name, env:NAME or op://vault/item/field), never the secret itself"),
-  enabled: z.boolean().default(true),
-  /** Event names to take, such as "issues.opened", or "issues" for all of them. Empty takes everything. */
-  events: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
-  /** hmac and token: the header that holds the signature or the token. */
-  header: HEADER.optional(),
-  /** hmac: text before the signature, such as "sha256=". */
-  prefix: z.string().max(20).optional(),
-  /** hmac: how the signature is written. */
-  encoding: z.enum(WEBHOOK_ENCODINGS).optional(),
-}).superRefine((entry, context) => {
-  const generic = entry.type === "hmac" || entry.type === "token";
-  if (generic && !entry.header) context.addIssue({ code: "custom", path: ["header"], message: `type ${entry.type} needs the header the service sends` });
-  if (!generic && entry.header) context.addIssue({ code: "custom", path: ["header"], message: `type ${entry.type} has its own header` });
-  if (entry.type !== "hmac" && (entry.prefix !== undefined || entry.encoding)) {
-    context.addIssue({ code: "custom", path: [], message: "prefix and encoding are only for type hmac" });
-  }
-});
+const entrySchema = z
+  .strictObject({
+    type: z.enum(WEBHOOK_TYPES),
+    secret: z
+      .string()
+      .refine(
+        isSecretRef,
+        "must be a reference (vault:name, env:NAME or op://vault/item/field), never the secret itself",
+      ),
+    enabled: z.boolean().default(true),
+    /** Event names to take, such as "issues.opened", or "issues" for all of them. Empty takes everything. */
+    events: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
+    /** hmac and token: the header that holds the signature or the token. */
+    header: HEADER.optional(),
+    /** hmac: text before the signature, such as "sha256=". */
+    prefix: z.string().max(20).optional(),
+    /** hmac: how the signature is written. */
+    encoding: z.enum(WEBHOOK_ENCODINGS).optional(),
+  })
+  .superRefine((entry, context) => {
+    const generic = entry.type === "hmac" || entry.type === "token";
+    if (generic && !entry.header)
+      context.addIssue({
+        code: "custom",
+        path: ["header"],
+        message: `type ${entry.type} needs the header the service sends`,
+      });
+    if (!generic && entry.header)
+      context.addIssue({ code: "custom", path: ["header"], message: `type ${entry.type} has its own header` });
+    if (entry.type !== "hmac" && (entry.prefix !== undefined || entry.encoding)) {
+      context.addIssue({ code: "custom", path: [], message: "prefix and encoding are only for type hmac" });
+    }
+  });
 export type Webhook = z.infer<typeof entrySchema>;
 
 export type WebhookConfig = {
@@ -47,8 +72,10 @@ export type WebhookConfig = {
 };
 
 export function parseWebhook(name: string, value: unknown): Webhook {
-  if (!NAME.test(name)) throw new Error("a webhook name is up to 30 lowercase letters, digits and hyphens, starting with a letter");
-  if (RESERVED_SOURCES.has(name)) throw new Error(`${name} is reserved for the agent's own events; choose another name`);
+  if (!NAME.test(name))
+    throw new Error("a webhook name is up to 30 lowercase letters, digits and hyphens, starting with a letter");
+  if (RESERVED_SOURCES.has(name))
+    throw new Error(`${name} is reserved for the agent's own events; choose another name`);
   const parsed = entrySchema.safeParse(value);
   if (parsed.success) return parsed.data;
   throw new Error(problemsOf(parsed.error));

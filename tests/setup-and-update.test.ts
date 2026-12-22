@@ -1,7 +1,19 @@
 /** Strict settings, the config and doctor commands, chat, daily backups, the background service and self-update. */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { printable, sendMessage, waitForReply } from "../src/cli/chat.js";
@@ -19,7 +31,17 @@ import { listArchives, verifyBackup } from "../src/ops/backup.js";
 import { assessExposure } from "../src/ops/exposure.js";
 import { installationDoctor } from "../src/ops/installation.js";
 import { checkProvider } from "../src/ops/provider-check.js";
-import { assetName, checkCandidate, checksumFor, downloadRelease, installedExecutable, isNewer, latestVersion, previousPath, withUpdateLock } from "../src/ops/update.js";
+import {
+  assetName,
+  checkCandidate,
+  checksumFor,
+  downloadRelease,
+  installedExecutable,
+  isNewer,
+  latestVersion,
+  previousPath,
+  withUpdateLock,
+} from "../src/ops/update.js";
 
 let root: string;
 let env: NodeJS.ProcessEnv;
@@ -55,7 +77,10 @@ function withSetting(name: string, value: string): () => Config {
 function notifications(config: Config): string[] {
   const db = openDb(config.dbPath);
   try {
-    return db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification' ORDER BY id").all().map((row) => row.body);
+    return db
+      .query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification' ORDER BY id")
+      .all()
+      .map((row) => row.body);
   } finally {
     db.close();
   }
@@ -88,7 +113,9 @@ describe("settings", () => {
   });
 
   it("keeps the backup copy away from the agent", () => {
-    expect(withSetting("BACKUP_COPY_DIR", path.join(root, "workspace", "b"))).toThrow("BACKUP_COPY_DIR must be outside");
+    expect(withSetting("BACKUP_COPY_DIR", path.join(root, "workspace", "b"))).toThrow(
+      "BACKUP_COPY_DIR must be outside",
+    );
     expect(withSetting("BACKUP_COPY_DIR", "/mnt/usb")().sandboxHidePaths).toContain("/mnt/usb");
   });
 
@@ -108,7 +135,8 @@ describe("settings", () => {
     const undocumented = [...names.keys()].filter((name) => !name.endsWith("_FILE") && !guide.includes(`\`${name}`));
     expect(undocumented).toEqual([]);
     const listed = [...example.matchAll(/^#?\s?([A-Z][A-Z0-9_]+)=/gm)].map((match) => match[1] ?? "");
-    const compose = /^(AOA_|COMPOSE_|INSTALL_BROWSER|GRAFANA_|LANGFUSE_(PORT|INIT|POSTGRES|CLICKHOUSE|REDIS|MINIO|SALT|ENCRYPTION|NEXTAUTH)|TS_|TAILSCALE_|OP_|DOCKER_)/;
+    const compose =
+      /^(AOA_|COMPOSE_|INSTALL_BROWSER|GRAFANA_|LANGFUSE_(PORT|INIT|POSTGRES|CLICKHOUSE|REDIS|MINIO|SALT|ENCRYPTION|NEXTAUTH)|TS_|TAILSCALE_|OP_|DOCKER_)/;
     expect(listed.filter((name) => !names.has(name) && !compose.test(name))).toEqual([]);
   });
 });
@@ -152,14 +180,20 @@ describe("config command", () => {
 });
 
 describe("provider check", () => {
-  const answer = (status: number, body = "{}") => () => Promise.resolve(new Response(body, { status }));
+  const answer =
+    (status: number, body = "{}") =>
+    () =>
+      Promise.resolve(new Response(body, { status }));
 
   it("tells a bad key, a wrong model and a network problem apart, without the key in the message", async () => {
     const config = loadConfig({ anthropicApiKey: "sk-secret", anthropicModel: "some-model", geminiApiKey: "AIza" });
     expect(await checkProvider(config, "anthropic", answer(200))).toEqual({ ok: true, model: "some-model" });
     expect(await checkProvider(config, "anthropic", answer(401))).toMatchObject({ ok: false, reason: "key" });
     expect(await checkProvider(config, "anthropic", answer(404))).toMatchObject({ ok: false, reason: "model" });
-    expect(await checkProvider(config, "gemini", answer(400, "API key not valid"))).toMatchObject({ ok: false, reason: "key" });
+    expect(await checkProvider(config, "gemini", answer(400, "API key not valid"))).toMatchObject({
+      ok: false,
+      reason: "key",
+    });
     const down = await checkProvider(config, "anthropic", () => Promise.reject(new Error("failed with sk-secret")));
     expect(down).toMatchObject({ ok: false, reason: "unreachable" });
     expect(JSON.stringify(down)).not.toContain("sk-secret");
@@ -169,13 +203,25 @@ describe("provider check", () => {
 describe("doctor", () => {
   async function checks(config: Config, db: ReturnType<typeof openDb>) {
     return healthChecks({
-      config, db, installation: await installationDoctor(config), database: databaseSummary(config),
-      exposure: assessExposure(config, { runningAsRoot: false }), pricing: { warnings: [] }, sandbox: "none", sandboxProbe: "skipped", probe: false,
+      config,
+      db,
+      installation: await installationDoctor(config),
+      database: databaseSummary(config),
+      exposure: assessExposure(config, { runningAsRoot: false }),
+      pricing: { warnings: [] },
+      sandbox: "none",
+      sandboxProbe: "skipped",
+      probe: false,
     });
   }
 
   it("says what is wrong and how to fix it", async () => {
-    const config = loadConfig({ brain: "anthropic", anthropicApiKey: "", backupCopyDir: path.join(root, "missing-disk"), browser: false });
+    const config = loadConfig({
+      brain: "anthropic",
+      anthropicApiKey: "",
+      backupCopyDir: path.join(root, "missing-disk"),
+      browser: false,
+    });
     const db = openDb(config.dbPath);
     const result = await checks(config, db);
     db.close();
@@ -218,8 +264,14 @@ describe("chat", () => {
   it("reports a message that was given up on", async () => {
     const config = loadConfig();
     const db = openDb(config.dbPath);
-    db.run("INSERT INTO events (source, source_id, session_key, payload, status, last_error) VALUES ('operator', 'x', 'cli', '{}', 'dead', 'no credit')");
-    expect(await waitForReply(db, "cli", { outboxId: 0, eventId: 1 })).toEqual({ replies: [], approvals: [], error: "no credit" });
+    db.run(
+      "INSERT INTO events (source, source_id, session_key, payload, status, last_error) VALUES ('operator', 'x', 'cli', '{}', 'dead', 'no credit')",
+    );
+    expect(await waitForReply(db, "cli", { outboxId: 0, eventId: 1 })).toEqual({
+      replies: [],
+      approvals: [],
+      error: "no credit",
+    });
     db.close();
   });
 
@@ -271,7 +323,16 @@ describe("daily backup", () => {
     expect(await backupTick({ db, config, signal, run: fails })).toBe("failed");
     expect(notifications(config)).toHaveLength(1);
     expect(notifications(config)[0]).toContain("disk full");
-    expect(await backupTick({ db, config, signal, run: async () => { await managedBackup(config, undefined); } })).toBe("done");
+    expect(
+      await backupTick({
+        db,
+        config,
+        signal,
+        run: async () => {
+          await managedBackup(config, undefined);
+        },
+      }),
+    ).toBe("done");
     expect(await backupTick({ db, config, signal, run: fails })).toBe("fresh");
     const [latest = ""] = listArchives(config);
     const yesterday = new Date(Date.now() - BACKUP_EVERY_MS - 60_000);
@@ -300,7 +361,11 @@ describe("background service", () => {
   it("quotes paths for systemd and passes on where the settings are", () => {
     expect(systemdQuote("/a b/$x%y", true)).toBe('"/a b/$$x%%y"');
     expect(() => systemdQuote("a\nExecStart=evil")).toThrow("line break");
-    const units = renderUnits(["/home/me/.local/bin/always-on"], { PATH: "/usr/bin", AOA_ENV_FILE: "/x/agent.env", OPENAI_API_KEY: "sk-secret" });
+    const units = renderUnits(["/home/me/.local/bin/always-on"], {
+      PATH: "/usr/bin",
+      AOA_ENV_FILE: "/x/agent.env",
+      OPENAI_API_KEY: "sk-secret",
+    });
     const text = units["always-on.service"];
     expect(text).toContain('ExecStart="/home/me/.local/bin/always-on" "serve"');
     expect(text).toContain('Environment="AOA_ENV_FILE=/x/agent.env"');
@@ -323,24 +388,32 @@ describe("release checks", () => {
   it("reads the latest release, and nothing when there is none", async () => {
     expect(await latestVersion(() => Promise.resolve(new Response("{}", { status: 404 })))).toBeUndefined();
     expect(await latestVersion(() => Promise.resolve(Response.json({ tag_name: "v1.4.0" })))).toBe("1.4.0");
-    await expect(latestVersion(() => Promise.resolve(Response.json({ tag_name: "nightly" })))).rejects.toThrow("unexpected tag");
+    await expect(latestVersion(() => Promise.resolve(Response.json({ tag_name: "nightly" })))).rejects.toThrow(
+      "unexpected tag",
+    );
   });
 
   it("downloads only what matches the checksum", async () => {
     const good = createHash("sha256").update("program").digest("hex");
     const asset = assetName("1.4.0");
     expect(checksumFor(`${good} *${asset}\n`, asset)).toBe(good);
-    const serve = (sum: string) => (url: string) => Promise.resolve(new Response(url.endsWith("SHA256SUMS") ? `${sum}  ${asset}\n` : "program"));
+    const serve = (sum: string) => (url: string) =>
+      Promise.resolve(new Response(url.endsWith("SHA256SUMS") ? `${sum}  ${asset}\n` : "program"));
     const target = path.join(root, "next");
     await downloadRelease("1.4.0", target, serve(good));
     expect(statSync(target).mode & 0o111).not.toBe(0);
-    await expect(downloadRelease("1.4.0", path.join(root, "bad"), serve("0".repeat(64)))).rejects.toThrow("does not match its checksum");
+    await expect(downloadRelease("1.4.0", path.join(root, "bad"), serve("0".repeat(64)))).rejects.toThrow(
+      "does not match its checksum",
+    );
   });
 
   it("refuses a build that cannot open this database", () => {
     const build = path.join(root, "candidate");
     const script = (state: string, code: number) => {
-      writeFileSync(build, `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.4.0; else echo '{"state":"${state}"}'; exit ${code}; fi\n`);
+      writeFileSync(
+        build,
+        `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.4.0; else echo '{"state":"${state}"}'; exit ${code}; fi\n`,
+      );
       chmodSync(build, 0o755);
     };
     script("current", 0);
@@ -358,7 +431,9 @@ describe("release checks", () => {
 
   it("runs one update at a time and takes over a dead one's lock", async () => {
     const file = path.join(root, "program");
-    await withUpdateLock(file, () => expect(withUpdateLock(file, () => Promise.resolve())).rejects.toThrow("another update is running"));
+    await withUpdateLock(file, () =>
+      expect(withUpdateLock(file, () => Promise.resolve())).rejects.toThrow("another update is running"),
+    );
     writeFileSync(`${file}.update-lock`, "999999999");
     expect(await withUpdateLock(file, () => Promise.resolve("ran"))).toBe("ran");
     // The pid of a program that happens to be running now, in a lock from long ago.
@@ -377,38 +452,72 @@ describe("update command", () => {
     executable = path.join(root, "always-on");
     steps = [];
     writeFileSync(executable, "old", { mode: 0o755 });
-    spyOn(console, "log").mockImplementation((line: unknown) => { steps.push(String(line)); });
+    spyOn(console, "log").mockImplementation((line: unknown) => {
+      steps.push(String(line));
+    });
     openDb(loadConfig().dbPath).close();
   });
-  afterEach(() => { spyOn(console, "log").mockRestore(); });
+  afterEach(() => {
+    spyOn(console, "log").mockRestore();
+  });
 
   const deps = (overrides: Partial<UpdateDeps> = {}): Partial<UpdateDeps> => ({
     executable: () => executable,
     latest: () => Promise.resolve(next),
-    download: (_version, target) => { writeFileSync(target, "new"); return Promise.resolve(); },
-    checkCandidate: () => { steps.push("checked"); },
-    backup: () => { steps.push("backup"); return Promise.resolve({ out: "b.aoa" }); },
+    download: (_version, target) => {
+      writeFileSync(target, "new");
+      return Promise.resolve();
+    },
+    checkCandidate: () => {
+      steps.push("checked");
+    },
+    backup: () => {
+      steps.push("backup");
+      return Promise.resolve({ out: "b.aoa" });
+    },
     serviceActive: () => true,
-    restart: () => { steps.push(`restart ${readFileSync(executable, "utf8")}`); return Promise.resolve(true); },
+    restart: () => {
+      steps.push(`restart ${readFileSync(executable, "utf8")}`);
+      return Promise.resolve(true);
+    },
     ...overrides,
   });
 
   it("checks, backs up, replaces and restarts, in that order", async () => {
     await updateCommand({}, deps());
-    expect(steps.filter((step) => /^(checked|backup|restart)/.test(step))).toEqual(["checked", "backup", "restart new"]);
+    expect(steps.filter((step) => /^(checked|backup|restart)/.test(step))).toEqual([
+      "checked",
+      "backup",
+      "restart new",
+    ]);
     expect(readFileSync(previousPath(executable), "utf8")).toBe("old");
     expect(readdirSync(root).filter((name) => /new-|lock|tmp/.test(name))).toEqual([]);
   });
 
   it("changes nothing when the check or the backup fails", async () => {
-    await expect(updateCommand({}, deps({ backup: () => Promise.reject(new Error("no space")) }))).rejects.toThrow("no space");
-    await expect(updateCommand({}, deps({ checkCandidate: () => { throw new Error("other database"); } }))).rejects.toThrow("other database");
+    await expect(updateCommand({}, deps({ backup: () => Promise.reject(new Error("no space")) }))).rejects.toThrow(
+      "no space",
+    );
+    await expect(
+      updateCommand(
+        {},
+        deps({
+          checkCandidate: () => {
+            throw new Error("other database");
+          },
+        }),
+      ),
+    ).rejects.toThrow("other database");
     expect(readFileSync(executable, "utf8")).toBe("old");
     expect(steps.some((step) => step.startsWith("restart"))).toBe(false);
   });
 
   it("puts the old version back when the new one does not start, and does not retry it at night", async () => {
-    const restart = () => { const which = readFileSync(executable, "utf8"); steps.push(`restart ${which}`); return Promise.resolve(which === "old"); };
+    const restart = () => {
+      const which = readFileSync(executable, "utf8");
+      steps.push(`restart ${which}`);
+      return Promise.resolve(which === "old");
+    };
     await expect(updateCommand({ scheduled: true }, deps({ restart }))).rejects.toThrow("was put back and is running");
     expect(readFileSync(executable, "utf8")).toBe("old");
     expect(notifications(loadConfig())[0]).toContain(`The update to ${next} did not go through`);

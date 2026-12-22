@@ -13,14 +13,19 @@ export interface LiveRun {
   turn(usage: TokenUsage): void;
   text(content: string, depth?: number, agent?: string): void;
   toolStart(call: ToolCall, depth?: number, agent?: string): void;
-  toolEnd(call: ToolCall, result: { ok: boolean; content: string; deferred?: boolean }, depth?: number, agent?: string): void;
+  toolEnd(
+    call: ToolCall,
+    result: { ok: boolean; content: string; deferred?: boolean },
+    depth?: number,
+    agent?: string,
+  ): void;
   end(outcome: { type: string; [key: string]: unknown }): void;
 }
 
 const RECENT = 400;
 
 function clip(value: unknown, max: number): string {
-  const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
@@ -89,8 +94,14 @@ export class LiveBus {
       try {
         run.lastActivityAt = new Date().toISOString();
         const event: LiveEvent = {
-          seq: ++this.counter, at: run.lastActivityAt, runId: id, sessionKey: run.sessionKey, type, depth,
-          agent: agent ?? run.agent, data,
+          seq: ++this.counter,
+          at: run.lastActivityAt,
+          runId: id,
+          sessionKey: run.sessionKey,
+          type,
+          depth,
+          agent: agent ?? run.agent,
+          data,
         };
         this.recentEvents.push(event);
         if (this.recentEvents.length > RECENT) this.recentEvents.splice(0, this.recentEvents.length - RECENT);
@@ -124,10 +135,18 @@ export class LiveBus {
       },
       toolEnd: (call, result, depth = 0, agent) => {
         if (depth === 0) delete run.current;
-        emit("tool.end", {
-          id: call.id, name: call.name, ok: result.ok, deferred: Boolean(result.deferred),
-          result: clip(result.content, 1_500),
-        }, depth, agent);
+        emit(
+          "tool.end",
+          {
+            id: call.id,
+            name: call.name,
+            ok: result.ok,
+            deferred: Boolean(result.deferred),
+            result: clip(result.content, 1_500),
+          },
+          depth,
+          agent,
+        );
       },
       end: (outcome) => {
         if (ended) return;

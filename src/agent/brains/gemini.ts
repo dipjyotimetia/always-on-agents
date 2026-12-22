@@ -6,13 +6,7 @@ import {
   type GenerateContentParameters,
   type GenerateContentResponse,
 } from "@google/genai";
-import type {
-  AgentMessage,
-  Brain,
-  BrainInput,
-  BrainOutput,
-  ToolCall,
-} from "../types.js";
+import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 import { recordOrEmpty } from "../../util/json.js";
 import { calledToolName } from "./tool-name.js";
 
@@ -31,12 +25,7 @@ export interface GeminiGenerateClient {
   models: {
     generateContent: (
       params: GenerateContentParameters,
-    ) => Promise<
-      Pick<
-        GenerateContentResponse,
-        "text" | "functionCalls" | "usageMetadata" | "candidates"
-      >
-    >;
+    ) => Promise<Pick<GenerateContentResponse, "text" | "functionCalls" | "usageMetadata" | "candidates">>;
   };
 }
 
@@ -59,17 +48,19 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
           ...(systemInstruction ? { systemInstruction } : {}),
           ...(input.signal ? { abortSignal: input.signal } : {}),
           automaticFunctionCalling: { disable: true },
-          ...(input.tools.length > 0 ? {
-            tools: [
-              {
-                functionDeclarations: input.tools.map((tool) => ({
-                  name: tool.name,
-                  description: tool.description,
-                  parametersJsonSchema: tool.inputSchema,
-                })),
-              },
-            ],
-          } : {}),
+          ...(input.tools.length > 0
+            ? {
+                tools: [
+                  {
+                    functionDeclarations: input.tools.map((tool) => ({
+                      name: tool.name,
+                      description: tool.description,
+                      parametersJsonSchema: tool.inputSchema,
+                    })),
+                  },
+                ],
+              }
+            : {}),
         },
       });
 
@@ -77,7 +68,8 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
       const usage = {
         inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
         // Thinking tokens are billed as output.
-        outputTokens: (response.usageMetadata?.candidatesTokenCount ?? 0) + (response.usageMetadata?.thoughtsTokenCount ?? 0),
+        outputTokens:
+          (response.usageMetadata?.candidatesTokenCount ?? 0) + (response.usageMetadata?.thoughtsTokenCount ?? 0),
         ...(cached > 0 ? { cacheReadTokens: cached } : {}),
       };
       const calls = response.functionCalls ?? [];
@@ -125,9 +117,7 @@ function createOfficialClient(opts: GeminiBrainOptions): GeminiGenerateClient {
 function geminiSystem(input: BrainInput): string {
   const parts = [
     input.cacheableSystemPrefix?.trim() ?? "",
-    ...input.messages
-      .filter((message) => message.role === "system")
-      .map((message) => message.content.trim()),
+    ...input.messages.filter((message) => message.role === "system").map((message) => message.content.trim()),
   ].filter(Boolean);
   return parts.join("\n\n");
 }
@@ -186,9 +176,7 @@ function toolName(messages: AgentMessage[], toolCallId: string): string {
   return "tool";
 }
 
-function geminiText(
-  response: Pick<GenerateContentResponse, "candidates">,
-): string {
+function geminiText(response: Pick<GenerateContentResponse, "candidates">): string {
   const parts = response.candidates?.[0]?.content?.parts ?? [];
   return parts
     .map((part) => part.text ?? "")

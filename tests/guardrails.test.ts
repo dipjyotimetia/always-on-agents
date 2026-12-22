@@ -19,9 +19,17 @@ let runtime: Runtime | undefined;
 
 function config(extra: Partial<Config> = {}): Partial<Config> {
   return {
-    dataDir, workspaceDir: workspace, brain: "mock", minFollowupSeconds: 0, maxRunsPerDay: 1000,
-    maxTokensPerDay: 10_000_000, sandbox: "none", compactWithModel: false, browser: false,
-    approvalSecret: "test-operator-secret-0123456789", ...extra,
+    dataDir,
+    workspaceDir: workspace,
+    brain: "mock",
+    minFollowupSeconds: 0,
+    maxRunsPerDay: 1000,
+    maxTokensPerDay: 10_000_000,
+    sandbox: "none",
+    compactWithModel: false,
+    browser: false,
+    approvalSecret: "test-operator-secret-0123456789",
+    ...extra,
   };
 }
 
@@ -48,14 +56,16 @@ const Report = z.object({
   agent: z.string(),
   status: z.string(),
   report: z.string(),
-  verification: z.object({
-    command: z.string(),
-    passed: z.boolean(),
-    passedBefore: z.boolean().optional(),
-    regression: z.boolean(),
-    repairRounds: z.number(),
-    output: z.string().optional(),
-  }).optional(),
+  verification: z
+    .object({
+      command: z.string(),
+      passed: z.boolean(),
+      passedBefore: z.boolean().optional(),
+      regression: z.boolean(),
+      repairRounds: z.number(),
+      output: z.string().optional(),
+    })
+    .optional(),
   flags: z.array(z.string()).optional(),
 });
 
@@ -68,7 +78,9 @@ function delegatingBrain(agent: string, workdir: string | undefined, sub: (input
       if (results.length === 0) {
         return {
           type: "tool_calls",
-          toolCalls: [call("delegate", { tasks: [{ agent, goal: "make the change", ...(workdir ? { workdir } : {}) }] })],
+          toolCalls: [
+            call("delegate", { tasks: [{ agent, goal: "make the change", ...(workdir ? { workdir } : {}) }] }),
+          ],
         };
       }
       return { type: "tool_calls", toolCalls: [call("notify_user", { text: results[0] ?? "" })] };
@@ -80,7 +92,9 @@ async function delegateOnce(brain: Brain, extra: Partial<Config> = {}): Promise<
   runtime = createRuntime({ config: config(extra), brain });
   insertEvent(runtime.db, { source: "cli", sourceId: `g-${seq}`, sessionKey: "guard", payload: { text: "go" } });
   await runtime.runOnce();
-  const body = runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").get()?.body ?? "[]";
+  const body =
+    runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").get()?.body ??
+    "[]";
   const [report] = z.array(Report).parse(JSON.parse(body));
   if (!report) throw new Error("no report");
   return report;
@@ -120,7 +134,9 @@ describe("stall detection", () => {
   });
 
   it("treats argument order and idempotency keys as the same call", () => {
-    expect(stableJson({ b: 1, a: [{ d: 2, c: 3 }], idempotencyKey: "k" })).toBe(stableJson({ a: [{ c: 3, d: 2 }], b: 1 }));
+    expect(stableJson({ b: 1, a: [{ d: 2, c: 3 }], idempotencyKey: "k" })).toBe(
+      stableJson({ a: [{ c: 3, d: 2 }], b: 1 }),
+    );
   });
 
   it("stops a main run that repeats the same call and tells the operator", async () => {
@@ -136,7 +152,9 @@ describe("stall detection", () => {
     insertEvent(runtime.db, { source: "cli", sourceId: "stall-1", sessionKey: "stall", payload: { text: "go" } });
     await runtime.runOnce();
     expect(turns).toBe(5);
-    const body = runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").get()?.body ?? "";
+    const body =
+      runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").get()?.body ??
+      "";
     expect(body).toContain("going in circles");
   });
 });
@@ -150,29 +168,39 @@ describe("verify gate", () => {
   it("sends a failing check back for repair and completes once it passes", async () => {
     writeAgent("coder", "tools: write_file, read_file\nverify: test -f repo/done.txt");
     mkdirSync(path.join(workspace, "repo"));
-    const report = await delegateOnce(delegatingBrain("coder", undefined, (input) => {
-      const rounds = repairs(input.messages);
-      if (rounds === 0) return { type: "message", content: "all done, tests pass" };
-      if (toolResults(input.messages).length === 0) {
-        return { type: "tool_calls", toolCalls: [call("write_file", { path: "repo/done.txt", content: "ok" })] };
-      }
-      return { type: "message", content: "created repo/done.txt" };
-    }));
+    const report = await delegateOnce(
+      delegatingBrain("coder", undefined, (input) => {
+        const rounds = repairs(input.messages);
+        if (rounds === 0) return { type: "message", content: "all done, tests pass" };
+        if (toolResults(input.messages).length === 0) {
+          return { type: "tool_calls", toolCalls: [call("write_file", { path: "repo/done.txt", content: "ok" })] };
+        }
+        return { type: "message", content: "created repo/done.txt" };
+      }),
+    );
     expect(report.status).toBe("completed");
     expect(existsSync(path.join(workspace, "repo/done.txt"))).toBe(true);
-    expect(report.verification).toMatchObject({ passed: true, passedBefore: false, regression: false, repairRounds: 1 });
+    expect(report.verification).toMatchObject({
+      passed: true,
+      passedBefore: false,
+      regression: false,
+      repairRounds: 1,
+    });
   });
 
   it("reports a regression when a passing check fails after the change, after the repair rounds run out", async () => {
     writeAgent("coder", "tools: write_file\nverify: test ! -f broken.txt");
     let replies = 0;
-    const report = await delegateOnce(delegatingBrain("coder", undefined, (input) => {
-      if (toolResults(input.messages).length === 0) {
-        return { type: "tool_calls", toolCalls: [call("write_file", { path: "broken.txt", content: "x" })] };
-      }
-      replies += 1;
-      return { type: "message", content: "done" };
-    }), { verifyRepairRounds: 2 });
+    const report = await delegateOnce(
+      delegatingBrain("coder", undefined, (input) => {
+        if (toolResults(input.messages).length === 0) {
+          return { type: "tool_calls", toolCalls: [call("write_file", { path: "broken.txt", content: "x" })] };
+        }
+        replies += 1;
+        return { type: "message", content: "done" };
+      }),
+      { verifyRepairRounds: 2 },
+    );
     expect(replies).toBe(3);
     expect(report.status).toBe("verify_failed");
     expect(existsSync(path.join(workspace, "broken.txt"))).toBe(false);
@@ -184,14 +212,19 @@ describe("verify gate", () => {
     writeAgent("coder", "tools: write_file\nverify: test -f marker");
     mkdirSync(path.join(workspace, "proj"));
     writeFileSync(path.join(workspace, "proj", "marker"), "");
-    const report = await delegateOnce(delegatingBrain("coder", "proj", () => ({ type: "message", content: "nothing to do" })));
+    const report = await delegateOnce(
+      delegatingBrain("coder", "proj", () => ({ type: "message", content: "nothing to do" })),
+    );
     expect(report.status).toBe("completed");
     await runtime?.close();
     const outside: Brain = {
       async complete(input) {
         const results = toolResults(input.messages);
         if (results.length === 0) {
-          return { type: "tool_calls", toolCalls: [call("delegate", { tasks: [{ agent: "coder", goal: "x", workdir: "../.." }] })] };
+          return {
+            type: "tool_calls",
+            toolCalls: [call("delegate", { tasks: [{ agent: "coder", goal: "x", workdir: "../.." }] })],
+          };
         }
         return { type: "tool_calls", toolCalls: [call("notify_user", { text: results[0] ?? "" })] };
       },
@@ -199,21 +232,25 @@ describe("verify gate", () => {
     runtime = createRuntime({ config: config(), brain: outside });
     insertEvent(runtime.db, { source: "cli", sourceId: "wd", sessionKey: "wd", payload: { text: "go" } });
     await runtime.runOnce();
-    const body = runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").get()?.body ?? "";
+    const body =
+      runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").get()?.body ??
+      "";
     expect(body).toContain("workdir");
   });
 
   it("flags test-weakening changes for review", async () => {
     writeAgent("coder", "tools: write_file");
-    const report = await delegateOnce(delegatingBrain("coder", undefined, (input) => {
-      if (toolResults(input.messages).length === 0) {
-        return {
-          type: "tool_calls",
-          toolCalls: [call("write_file", { path: "tests/math.test.ts", content: "it.skip(\"adds\", () => {});\n" })],
-        };
-      }
-      return { type: "message", content: "fixed" };
-    }));
+    const report = await delegateOnce(
+      delegatingBrain("coder", undefined, (input) => {
+        if (toolResults(input.messages).length === 0) {
+          return {
+            type: "tool_calls",
+            toolCalls: [call("write_file", { path: "tests/math.test.ts", content: 'it.skip("adds", () => {});\n' })],
+          };
+        }
+        return { type: "message", content: "fixed" };
+      }),
+    );
     expect(report.status).toBe("needs_review");
     expect(existsSync(path.join(workspace, "tests/math.test.ts"))).toBe(false);
     expect(report.flags?.join("\n")).toContain("tests/math.test.ts:1: skips or narrows tests");
@@ -229,7 +266,7 @@ describe("shortcut scan", () => {
       "@@ -10,2 +10,1 @@",
       "-  expect(total).toBe(5);",
       "-  expect(fee).toBe(1);",
-      "+  vi.mock(\"./pay\");",
+      '+  vi.mock("./pay");',
       "diff --git a/src/pay.ts b/src/pay.ts",
       "--- a/src/pay.ts",
       "+++ b/src/pay.ts",
@@ -262,7 +299,7 @@ describe("shortcut scan", () => {
 describe("outline_file", () => {
   it("lists TypeScript declarations with line numbers and skips control flow", () => {
     const source = [
-      "import x from \"y\";",
+      'import x from "y";',
       "export interface Shape { area(): number }",
       "export async function load(path: string): Promise<void> {",
       "  if (path) {",
@@ -288,7 +325,9 @@ describe("outline_file", () => {
   });
 
   it("outlines Python and Markdown, and refuses unknown types", () => {
-    expect(outlineText("m.py", "class A:\n    def f(self):\n        pass\nasync def g():\n    pass")).toContain("4\tasync def g():");
+    expect(outlineText("m.py", "class A:\n    def f(self):\n        pass\nasync def g():\n    pass")).toContain(
+      "4\tasync def g():",
+    );
     expect(outlineText("README.md", "# Title\ntext\n## Part")).toContain("3\t## Part");
     expect(() => outlineText("data.bin", "x")).toThrow("no outline");
   });

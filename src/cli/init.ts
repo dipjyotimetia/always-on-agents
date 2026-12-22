@@ -21,7 +21,10 @@ function isProvider(value: string): value is Provider {
 }
 
 const PROVIDER_NAMES: Record<Provider, string> = {
-  anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", mock: "None yet (offline demo, no key)",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  mock: "None yet (offline demo, no key)",
 };
 
 async function askProvider(): Promise<Provider> {
@@ -35,7 +38,11 @@ async function askProvider(): Promise<Provider> {
 }
 
 /** Ask for the key until the provider accepts it. An empty answer skips; a provider we cannot reach does not block setup. */
-async function askProviderKey(provider: Exclude<Provider, "mock">, variable: string, dirs: { dataDir: string; workspaceDir: string }): Promise<string | undefined> {
+async function askProviderKey(
+  provider: Exclude<Provider, "mock">,
+  variable: string,
+  dirs: { dataDir: string; workspaceDir: string },
+): Promise<string | undefined> {
   for (;;) {
     const key = (await prompt(`${variable} (input hidden, empty to skip): `)).trim();
     if (!key) return undefined;
@@ -52,27 +59,39 @@ async function askProviderKey(provider: Exclude<Provider, "mock">, variable: str
 
 /** Optional Discord chat. The token is checked first; nothing is stored when the user skips. */
 async function askDiscord(): Promise<ReadonlyMap<string, string> | undefined> {
-  console.error("\nDiscord lets you message the agent from your phone. You need a bot token and your user id (docs/setup/discord.md).");
-  if (!await confirm("Connect Discord now?", false)) return undefined;
+  console.error(
+    "\nDiscord lets you message the agent from your phone. You need a bot token and your user id (docs/setup/discord.md).",
+  );
+  if (!(await confirm("Connect Discord now?", false))) return undefined;
   for (;;) {
     const token = (await prompt("Discord bot token (input hidden, empty to skip): ")).trim();
     if (!token) return undefined;
     try {
       const response = await fetch("https://discord.com/api/v10/users/@me", {
-        headers: { authorization: `Bot ${token}` }, redirect: "error", signal: AbortSignal.timeout(15_000),
+        headers: { authorization: `Bot ${token}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
       });
       if (response.status === 401) {
         console.error("Discord rejected the token. Try again.");
         continue;
       }
       const name = stringField(recordOrEmpty(tryParseJson(await response.text())), "username");
-      console.error(response.ok && name ? `The token works (bot ${name}).` : `Saved without a check: Discord answered HTTP ${response.status}.`);
+      console.error(
+        response.ok && name
+          ? `The token works (bot ${name}).`
+          : `Saved without a check: Discord answered HTTP ${response.status}.`,
+      );
     } catch (error) {
       console.error(`Saved without a check: ${errorMessage(error).slice(0, 100)}.`);
     }
     let user = "";
-    while (!/^\d{15,22}$/.test(user)) user = await ask("Your Discord user id (a long number; only this account can talk to the agent): ");
-    return new Map([["DISCORD_BOT_TOKEN", token], ["DISCORD_ALLOWED_USER_IDS", user]]);
+    while (!/^\d{15,22}$/.test(user))
+      user = await ask("Your Discord user id (a long number; only this account can talk to the agent): ");
+    return new Map([
+      ["DISCORD_BOT_TOKEN", token],
+      ["DISCORD_ALLOWED_USER_IDS", user],
+    ]);
   }
 }
 
@@ -82,8 +101,13 @@ async function offerService(): Promise<boolean> {
     console.error(`\nNot set up to run in the background: ${problem}.`);
     return false;
   }
-  if (!await confirm("\nRun the agent in the background and start it with this computer?", true)) return false;
-  const autoUpdate = buildInfo() ? await confirm("Install new releases every night? A backup is made first, and a release that does not start is undone.", true) : false;
+  if (!(await confirm("\nRun the agent in the background and start it with this computer?", true))) return false;
+  const autoUpdate = buildInfo()
+    ? await confirm(
+        "Install new releases every night? A backup is made first, and a release that does not start is undone.",
+        true,
+      )
+    : false;
   try {
     const { healthy, notes } = await installService({ autoUpdate });
     for (const note of notes) console.error(note);
@@ -136,7 +160,8 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   const portFlag = options.port;
   const skipPassword = options.password === false;
   const nonInteractive = options.interactive === false;
-  if (providerFlag !== undefined && !isProvider(providerFlag)) throw new Error(`Use --provider ${PROVIDERS.join("|")}.`);
+  if (providerFlag !== undefined && !isProvider(providerFlag))
+    throw new Error(`Use --provider ${PROVIDERS.join("|")}.`);
   if (portFlag !== undefined && !(/^\d{1,5}$/.test(portFlag) && Number(portFlag) >= 1 && Number(portFlag) <= 65535)) {
     throw new Error("Use --port <1-65535>.");
   }
@@ -180,17 +205,22 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   const missing: string[] = [];
   const keyVar = isProvider(provider) && provider !== "mock" ? PROVIDER_KEY_ENV[provider] : undefined;
   if (keyVar && !values.get(keyVar) && !values.get(`${keyVar}_FILE`) && !env[keyVar] && !env[`${keyVar}_FILE`]) {
-    const key = interactive && isProvider(provider) && provider !== "mock" ? await askProviderKey(provider, keyVar, {
-      dataDir: values.get("DATA_DIR") ?? stateDir, workspaceDir: values.get("WORKSPACE_DIR") ?? stateDir,
-    }) : undefined;
+    const key =
+      interactive && isProvider(provider) && provider !== "mock"
+        ? await askProviderKey(provider, keyVar, {
+            dataDir: values.get("DATA_DIR") ?? stateDir,
+            workspaceDir: values.get("WORKSPACE_DIR") ?? stateDir,
+          })
+        : undefined;
     if (key) set(keyVar, key, true);
     else missing.push(keyVar);
   } else if (interactive && keyVar && env[keyVar] && !values.get(keyVar) && !values.get(`${keyVar}_FILE`)) {
     // A key exported in this shell is gone at the next login, and a background service never sees it.
-    if (await confirm(`${keyVar} is set in this shell. Save it to the settings file too?`, true)) set(keyVar, env[keyVar], true);
+    if (await confirm(`${keyVar} is set in this shell. Save it to the settings file too?`, true))
+      set(keyVar, env[keyVar], true);
   }
   if (interactive && !existing && !values.has("DISCORD_BOT_TOKEN") && !env["DISCORD_BOT_TOKEN"]) {
-    for (const [name, value] of await askDiscord() ?? []) set(name, value);
+    for (const [name, value] of (await askDiscord()) ?? []) set(name, value);
   }
 
   if (updates.size) {
@@ -213,13 +243,16 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
     try {
       while (!passwordConfigured) {
         const { password } = await passwords(false, "setup").catch((error: unknown) => {
-          if (error instanceof Error && error.name === "AbortError") throw new Error("cancelled; run `always-on init` again to finish");
+          if (error instanceof Error && error.name === "AbortError")
+            throw new Error("cancelled; run `always-on init` again to finish");
           console.error(errorMessage(error));
           return { password: undefined };
         });
         if (password === undefined) continue;
         await setPassword(db, config, "setup", password).then(
-          () => { passwordConfigured = true; },
+          () => {
+            passwordConfigured = true;
+          },
           (error: unknown) => console.error(errorMessage(error)),
         );
       }
@@ -250,17 +283,23 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
 export function describeInit(result: InitResult): string {
   const lines = [
     `${result.created ? "Created" : result.added.length ? "Updated" : "Kept"} ${result.file}` +
-      (result.added.length ? ` (added ${result.added.filter((key) => !/SECRET|KEY/.test(key)).concat(
-        result.added.some((key) => /SECRET|KEY/.test(key)) ? ["generated secrets"] : [],
-      ).join(", ")})` : ""),
+      (result.added.length
+        ? ` (added ${result.added
+            .filter((key) => !/SECRET|KEY/.test(key))
+            .concat(result.added.some((key) => /SECRET|KEY/.test(key)) ? ["generated secrets"] : [])
+            .join(", ")})`
+        : ""),
     `Data:      ${result.dataDir}${result.existingState ? " (existing instance reused)" : ""}`,
     `Workspace: ${result.workspaceDir}`,
     `Provider:  ${result.provider}`,
   ];
-  for (const key of result.missing) lines.push(`Missing:   ${key}. Add it to ${result.file} or the environment before serving.`);
-  lines.push(result.passwordConfigured
-    ? `Dashboard: ${result.url}`
-    : `Dashboard: ${result.url} after running: always-on auth setup`);
+  for (const key of result.missing)
+    lines.push(`Missing:   ${key}. Add it to ${result.file} or the environment before serving.`);
+  lines.push(
+    result.passwordConfigured
+      ? `Dashboard: ${result.url}`
+      : `Dashboard: ${result.url} after running: always-on auth setup`,
+  );
   if (result.running) lines.push("Running in the background. Talk to it: always-on chat    Check it: always-on doctor");
   else lines.push("Start:     always-on serve   (or in the background: always-on service install)");
   return lines.join("\n");

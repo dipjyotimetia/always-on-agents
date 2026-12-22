@@ -2,13 +2,21 @@ import { spawn } from "node:child_process";
 import type { CommandResult } from "./sandbox.js";
 
 export async function runProcess(
-  file: string, argv: readonly string[], cwd: string, env: Record<string, string>, timeoutMs: number,
-  limit: number, sandboxed: boolean, abort?: AbortSignal, cleanup?: () => Promise<void>,
+  file: string,
+  argv: readonly string[],
+  cwd: string,
+  env: Record<string, string>,
+  timeoutMs: number,
+  limit: number,
+  sandboxed: boolean,
+  abort?: AbortSignal,
+  cleanup?: () => Promise<void>,
 ): Promise<CommandResult> {
   abort?.throwIfAborted();
   return await new Promise<CommandResult>((resolve, reject) => {
     const child = spawn(file, argv, {
-      cwd, env,
+      cwd,
+      env,
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });

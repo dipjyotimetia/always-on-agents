@@ -13,17 +13,19 @@ export function createChatAdapters(opts: { db: Db; config: Config; onEvent?: () 
   const adapters: ChatAdapter[] = [];
   const { config } = opts;
   if (config.discordBotToken) {
-    adapters.push(createDiscordAdapter({
-      db: opts.db,
-      config,
-      token: config.discordBotToken,
-      allowedUserIds: config.discordAllowedUserIds,
-      ...(config.discordChannelId ? { defaultChannelId: config.discordChannelId } : {}),
-      allowedChannelIds: config.discordAllowedChannelIds,
-      approvals: config.discordApprovals,
-      rateLimitPerMinute: config.discordRateLimitPerMinute,
-      ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
-    }));
+    adapters.push(
+      createDiscordAdapter({
+        db: opts.db,
+        config,
+        token: config.discordBotToken,
+        allowedUserIds: config.discordAllowedUserIds,
+        ...(config.discordChannelId ? { defaultChannelId: config.discordChannelId } : {}),
+        allowedChannelIds: config.discordAllowedChannelIds,
+        approvals: config.discordApprovals,
+        rateLimitPerMinute: config.discordRateLimitPerMinute,
+        ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
+      }),
+    );
   }
   return adapters;
 }
@@ -33,13 +35,15 @@ export function createConnectors(opts: { db: Db; config: Config; onEvent?: () =>
   const { config } = opts;
   const connectors: Connector[] = [];
   if (config.agentmailApiKey && config.agentmailInboxId) {
-    connectors.push(createAgentMailConnector({
-      db: opts.db,
-      config,
-      apiKey: config.agentmailApiKey,
-      inboxId: config.agentmailInboxId,
-      ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
-    }));
+    connectors.push(
+      createAgentMailConnector({
+        db: opts.db,
+        config,
+        apiKey: config.agentmailApiKey,
+        inboxId: config.agentmailInboxId,
+        ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
+      }),
+    );
   }
   return connectors;
 }
@@ -62,8 +66,16 @@ export function routeDelivery(opts: {
     const route: { kind: string; deliver: DeliverFn } | undefined = connector
       ? { kind: `connector:${connector.name}`, deliver: connector.deliver }
       : message.channel === "external"
-        ? webhook ? { kind: "webhook", deliver: webhook } : chat ? { kind: `chat:${chat.name}`, deliver: chat.deliver } : undefined
-        : chat ? { kind: `chat:${chat.name}`, deliver: chat.deliver } : webhook ? { kind: "webhook", deliver: webhook } : undefined;
+        ? webhook
+          ? { kind: "webhook", deliver: webhook }
+          : chat
+            ? { kind: `chat:${chat.name}`, deliver: chat.deliver }
+            : undefined
+        : chat
+          ? { kind: `chat:${chat.name}`, deliver: chat.deliver }
+          : webhook
+            ? { kind: "webhook", deliver: webhook }
+            : undefined;
     // Nothing was sent, so the attempt can be retried (a route may be configured by then).
     if (!route) throw new DeliveryRejected(`no delivery route for channel ${message.channel}`);
     setActiveAttributes({ "aoa.delivery.destination": route.kind });

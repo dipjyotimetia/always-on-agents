@@ -41,14 +41,6 @@ export function addTokensToday(db: Db, inboxId: string, tokens: number): number 
   return getTokensToday(db, inboxId);
 }
 
-export function underDailyBudget(
-  db: Db,
-  inboxId: string,
-  maxRunsPerDay: number,
-  maxTokensPerDay: number,
-): boolean {
-  return (
-    getRunsToday(db, inboxId) < maxRunsPerDay &&
-    getTokensToday(db, inboxId) < maxTokensPerDay
-  );
+export function underDailyBudget(db: Db, inboxId: string, maxRunsPerDay: number, maxTokensPerDay: number): boolean {
+  return getRunsToday(db, inboxId) < maxRunsPerDay && getTokensToday(db, inboxId) < maxTokensPerDay;
 }
