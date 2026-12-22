@@ -117,11 +117,7 @@ export function costMicros(costUsd: number): number {
 }
 
 export function walletIsOpen(db: Db, account: string): boolean {
-  const row = db.prepare<{ c: number }, [string]>(
-    `SELECT COUNT(*) AS c FROM wallet_entries
-     WHERE account_id = ? AND kind IN ('fund','transfer_in')`,
-  ).get(account);
-  return (row?.c ?? 0) > 0;
+  return db.query("SELECT 1 FROM wallet_entries WHERE account_id = ? AND kind IN ('fund','transfer_in') LIMIT 1").get(account) !== null;
 }
 
 export function walletCanCoverRun(db: Db, account: string, reservation: number): boolean {
@@ -130,11 +126,11 @@ export function walletCanCoverRun(db: Db, account: string, reservation: number):
 }
 
 export function walletTotals(db: Db, account: string, now = nowIso()): WalletTotals {
+  // Each run adds entries and asks for these sums several times, so they read only an index (read_wallet_sums).
   const sums = db.prepare<{ credited: number; spent: number }, [string]>(
     `SELECT
-       COALESCE(SUM(CASE WHEN kind IN ('fund','transfer_in') THEN amount ELSE 0 END), 0) AS credited,
-       COALESCE(SUM(CASE WHEN kind IN ('debit','commit','transfer_out') THEN amount ELSE 0 END), 0) AS spent
-     FROM wallet_entries WHERE account_id = ?`,
+       (SELECT COALESCE(SUM(amount), 0) FROM wallet_entries WHERE account_id = ?1 AND kind IN ('fund','transfer_in')) AS credited,
+       (SELECT COALESCE(SUM(amount), 0) FROM wallet_entries WHERE account_id = ?1 AND kind IN ('debit','commit','transfer_out')) AS spent`,
   ).get(account);
   const holds = db.prepare<{ remaining: number }, [string, string]>(
     `SELECT h.amount - COALESCE((
@@ -142,8 +138,7 @@ export function walletTotals(db: Db, account: string, now = nowIso()): WalletTot
        WHERE c.hold_id = h.id AND c.kind IN ('commit','release')
      ), 0) AS remaining
      FROM wallet_entries h
-     WHERE h.account_id = ? AND h.kind = 'hold'
-       AND (h.expires_at IS NULL OR h.expires_at > ?)`,
+     WHERE +h.account_id = ? AND h.kind = 'hold' AND h.expires_at > ?`, // "+": pick the few open ones by date, not every hold of the account
   ).all(account, now);
   const held = holds.reduce((sum, row) => sum + Math.max(0, row.remaining), 0);
   const credited = sums?.credited ?? 0;
@@ -281,29 +276,42 @@ function debitOverrun(db: Db, hold: Entry, owed: number): void {
   });
 }
 
-/** Write release rows for holds whose ttl has passed, so the ledger shows why the funds returned. */
+/** Up to when each database's expired holds are released: a hold that expired before then is settled. */
+const releasedUpTo = new WeakMap<Db, string>();
+
+/**
+ * Write release rows for holds whose ttl has passed, so the ledger shows why the funds returned.
+ * This runs every few seconds, so it looks only at the holds that expired since the last time.
+ */
 export function releaseExpiredHolds(db: Db, now = nowIso()): number {
-  return withTransaction(db, () => {
-    const holds = db.prepare<Entry, [string]>(
-      `SELECT * FROM wallet_entries WHERE kind = 'hold' AND expires_at IS NOT NULL AND expires_at <= ?`,
-    ).all(now);
-    let released = 0;
+  const last = releasedUpTo.get(db) ?? "";
+  // After the clock was set back, a hold can expire before `last` again.
+  const since = last <= now ? last : "";
+  const released = withTransaction(db, () => {
+    const holds = db.prepare<Entry & { remaining: number }, [string, string]>(
+      `SELECT * FROM (
+         SELECT h.*, h.amount - COALESCE((
+           SELECT SUM(c.amount) FROM wallet_entries c WHERE c.hold_id = h.id AND c.kind IN ('commit','release')
+         ), 0) AS remaining
+         FROM wallet_entries h WHERE h.kind = 'hold' AND h.expires_at >= ? AND h.expires_at <= ?
+       ) WHERE remaining > 0`,
+    ).all(since, now);
     for (const hold of holds) {
-      const remaining = holdRemaining(db, hold);
-      if (remaining <= 0) continue;
       insertEntry(db, {
         accountId: hold.account_id,
         kind: "release",
-        amount: remaining,
+        amount: hold.remaining,
         idempotencyKey: `hold:${hold.id}:release`,
         reason: HOLD_EXPIRED,
         actor: "runtime",
         holdId: hold.id,
       });
-      released += 1;
     }
-    return released;
+    return holds.length;
   });
+  // Never past the clock: a hold placed from now on expires after it.
+  if (now <= nowIso()) releasedUpTo.set(db, now);
+  return released;
 }
 
 export function transfer(db: Db, opts: {
@@ -402,14 +410,6 @@ function findKey(db: Db, account: string, key: string): Entry | undefined {
   return db.prepare<Entry, [string, string]>(
     `SELECT * FROM wallet_entries WHERE account_id = ? AND idempotency_key = ?`,
   ).get(account, key) ?? undefined;
-}
-
-function holdRemaining(db: Db, hold: Entry): number {
-  const row = db.prepare<{ settled: number }, [number]>(
-    `SELECT COALESCE(SUM(amount), 0) AS settled FROM wallet_entries
-     WHERE hold_id = ? AND kind IN ('commit','release')`,
-  ).get(hold.id);
-  return hold.amount - (row?.settled ?? 0);
 }
 
 function insertEntry(db: Db, input: {

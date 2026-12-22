@@ -52,7 +52,8 @@ const CHUNK = 1024 * 1024;
 const TAG_BYTES = 16;
 const MAX_HEADER_BYTES = 64 * 1024;
 const MAX_PATH_BYTES = 4096;
-const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
+/** A line for every file: a few hundred bytes each, and each run leaves a transcript file. */
+const MAX_MANIFEST_BYTES = 512 * 1024 * 1024;
 const MIN_PASSPHRASE = 12;
 /** scrypt cost: N = 2^17, r = 8, p = 1 needs 128 MiB and takes about half a second. */
 export const DEFAULT_SCRYPT_N = 2 ** 17;
@@ -668,7 +669,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
         }
       }
       const manifest: Manifest = { ...manifestBase, files: manifestFiles };
-      const json = Buffer.from(JSON.stringify(manifest, null, 2), "utf8");
+      const json = Buffer.from(JSON.stringify(manifest), "utf8");
       yield entryHead("F", MANIFEST, 0o600, json.length);
       yield json;
       yield END;
@@ -1030,7 +1031,7 @@ function assertNotRunning(config: Config): void {
   const until = leases.map((lease) => lease.expires_at).sort().at(-1) ?? "";
   throw new BackupError(
     `the runtime is using ${config.dbPath} (worker lease held until ${until}). Stop it first: ` +
-    "`systemctl stop always-on-agents`, or `docker compose stop agent` and run the restore with " +
+    "`always-on service stop`, `systemctl stop always-on-agents` for a system unit, or `docker compose stop agent` and run the restore with " +
     "`docker compose run --rm -T agent restore - < backup.aoa`. A crashed process's lease expires after 30 s.",
   );
 }
@@ -1060,11 +1061,23 @@ function move(from: string, to: string): void {
 }
 
 /**
+ * Number new messages past every id used since the backup. The id is in the key a
+ * receiver dedupes by, so a reused one would make it drop a new message. Ids that
+ * follow the clock in milliseconds are past any earlier one, also after an earlier
+ * restore, and stay safe integers.
+ */
+function skipUsedOutboxIds(db: Database, now = Date.now()): void {
+  const moved = db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'outbox'").run(now);
+  if (moved.changes === 0) db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('outbox', ?)").run(now);
+}
+
+/**
  * Make restored state safe to resume: nothing was running when the restored
  * process starts, but rows say otherwise.
  */
 export function reconcileAfterRestore(db: Database): ReconcileReport {
   db.run("DELETE FROM operator_sessions");
+  skipUsedOutboxIds(db);
   const inboxes = db.query<{ inbox_id: string }, []>("SELECT DISTINCT inbox_id FROM events WHERE status = 'running'").all();
   let eventsRequeued = 0;
   for (const { inbox_id: inboxId } of inboxes) eventsRequeued += reclaimStaleRunning(db, inboxId);
@@ -1148,7 +1161,7 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
   const incoming = new Set(readdirSync(dataRoot));
   const keep = new Set([
     path.basename(config.backupsDir), path.basename(work),
-    PASSWORD_FILE, path.basename(config.browserProfileDir), path.basename(config.sdkHomeDir),
+    PASSWORD_FILE, path.basename(config.browserProfileDir), path.basename(config.sdkHomeDir), "update.json",
   ]);
   keep.add(path.basename(config.checkpointsDir));
   keep.add(path.basename(vaultKeyPath(config)));
@@ -1181,6 +1194,10 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
     }
     if (manifest.vaultKey === "excluded" && vault.source === "none") {
       warnings.push("the vault key was not in the backup; put the original DATA_DIR/vault.key back, or set VAULT_KEY");
+    }
+    const lost = vault.keyId === null ? 0 : mcpServersSealedElsewhere(db, vault.keyId);
+    if (lost > 0) {
+      warnings.push(`the stored credentials of ${lost} MCP server${lost === 1 ? "" : "s"} were sealed with another vault key; put the original DATA_DIR/vault.key back (or set VAULT_KEY), or enter them again`);
     }
     if (process.getuid?.() === 0 && statSync(config.dataDir).uid !== 0) {
       warnings.push(`restored files are owned by root but ${config.dataDir} is not; chown -R them to the service user before starting it`);
@@ -1223,6 +1240,16 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
   } finally {
     db.close();
   }
+}
+
+/** MCP servers with a secret or token that this key cannot open (src/vault/seal.ts). They would read as not set. */
+function mcpServersSealedElsewhere(db: Database, keyId: string): number {
+  return db.query<{ server_id: string; stored: string }, []>(
+    `SELECT server_id, secrets_json AS stored FROM mcp_secrets UNION ALL SELECT server_id, access_token FROM mcp_tokens
+     UNION ALL SELECT server_id, tokens_json FROM mcp_auth_state WHERE tokens_json IS NOT NULL`,
+  ).all().reduce((servers, row) => (
+    [...row.stored.matchAll(/sealed:v1:([0-9a-f]+):/g)].some((match) => match[1] !== keyId) ? servers.add(row.server_id) : servers
+  ), new Set<string>()).size;
 }
 
 /** A passphrase from --passphrase-file, BACKUP_PASSPHRASE_FILE or BACKUP_PASSPHRASE. Never from argv. */

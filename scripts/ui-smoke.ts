@@ -32,6 +32,7 @@ import { checkpoint } from "../src/tools/checkpoint.js";
 import { putVault } from "../src/vault/store.js";
 import { loadWebhooks } from "../src/webhooks/config.js";
 import { saveWebhook } from "../src/webhooks/manage.js";
+import { loadAgents } from "../src/agent/custom-agents.js";
 import { mapWithConcurrency } from "../src/agent/dispatch.js";
 import { fundAccount, inboxAccount } from "../src/wallet/ledger.js";
 import { VIEWS } from "../ui/src/lib/route.js";
@@ -149,7 +150,8 @@ async function seed(runtime: Runtime): Promise<Seeded> {
   mkdirSync(pending, { recursive: true });
   writeFileSync(path.join(pending, "SKILL.md"), "---\nname: invoice-triage\ndescription: Sort vendor invoices by age and flag disputes.\n---\n# Invoice triage\n\n1. List invoices.\n2. Flag those over 30 days.\n");
   mkdirSync(config.agentsDir, { recursive: true });
-  writeFileSync(path.join(config.agentsDir, "researcher.md"), "---\nname: researcher\ndescription: Reads the web and summarises sources.\ntools: web_fetch, read_memory\nmaxTurns: 8\n---\nYou research a question and cite every source.\n");
+  writeFileSync(path.join(config.agentsDir, "researcher.md"), "---\nname: researcher\ndescription: Reads the web and summarises sources.\ntools: web_fetch, read_memory\nmax_turns: 8\n---\nYou research a question and cite every source.\n");
+  loadAgents(config.agentsDir);
 
   // Two services that send events, one of them without its secret, and an entry with a mistake.
   saveWebhook(runtime, { name: "github", type: "github", events: ["issues.opened", "pull_request.opened"] });
@@ -296,6 +298,16 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   const decided = getDeferredCall(runtime.db, ids.approvalId)?.status;
   if (decided !== "approved" && decided !== "executed" && decided !== "failed") fail(`approve: status is ${decided}`);
 
+  // The conversation of a waiting call says so, and a decision leaves the keyboard at the next card.
+  await page.goto(`${base}/ui#/sessions/ui%3Ainbox-triage`);
+  await page.locator(".banner", { hasText: "1 action waits for your decision" }).getByRole("link", { name: "Review" }).click();
+  await page.waitForURL(/#\/approvals$/, { timeout: 4_000 });
+  createDeferredCall(runtime.db, { sessionKey: "ui:disk", toolName: "run_command", args: { command: "df -h /mnt/smoke" } });
+  const last = page.locator(".approval-pending", { hasText: "df -h /mnt/smoke" });
+  await last.getByRole("button", { name: "Deny" }).press("Enter");
+  await last.waitFor({ state: "detached", timeout: 8_000 });
+  if (!await page.locator(".approval h3:focus").count()) fail("approvals: a decision lost the focus");
+
   // Send a message in a new conversation; the mock brain answers with notify_user.
   await page.goto(`${base}/ui#/sessions`);
   await settle(page);
@@ -305,6 +317,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast(/Sent/);
   await page.waitForURL(/#\/sessions\/ui%3A/, { timeout: 8_000 });
   await page.locator(".msg-agent", { hasText: "Acknowledged" }).first().waitFor({ timeout: 15_000 });
+  if (!await page.locator("#composer:focus").count()) fail("chat: the message box lost the focus");
   await shot(page, "action-sent-message", false);
 
   // Pause and resume the agent.
@@ -584,6 +597,54 @@ async function takeOver(page: Page, base: string, runtime: Runtime, handoverId: 
   if (status !== "executed") fail(`handover: status is ${status}`);
 }
 
+/** Leaving, losing the network and an expired session must not lose what the operator typed, or act later by itself. */
+async function goWrong(browser: Browser, base: string, { db }: Runtime): Promise<void> {
+  // Not watched: the failed requests log console errors.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => fail(`trouble: page error: ${error.message}`));
+    await signIn(page, base);
+    const box = page.locator("#composer");
+    await page.goto(`${base}/ui#/sessions/ui%3Atrouble`);
+    await box.waitFor();
+    await context.setOffline(true);
+    await box.fill("keep this");
+    await box.press("Control+Enter");
+    await page.locator(".toast-bad").waitFor({ timeout: 4_000 }).catch(() => fail("trouble: sending without a network said nothing"));
+    await context.setOffline(false);
+    await page.waitForTimeout(500);
+    if (db.query("SELECT 1 FROM events WHERE session_key = 'ui:trouble'").get()) fail("trouble: a message that failed was sent later");
+
+    await page.route("**/api/messages", async (route) => {
+      await Bun.sleep(1_000);
+      await route.continue();
+    });
+    await page.goto(`${base}/ui#/sessions/new%20conversation`);
+    await box.fill("Say hello");
+    const answered = page.waitForResponse("**/api/messages");
+    await box.press("Control+Enter");
+    await page.goto(`${base}/ui#/usage`);
+    await answered;
+    await page.waitForTimeout(300);
+    if (!page.url().endsWith("#/usage")) fail("trouble: a slow answer took the operator away from the page they went to");
+
+    await page.getByLabel("Amount").fill("5");
+    await page.goto(`${base}/ui#/sessions/ui%3Atrouble`);
+    db.run("DELETE FROM operator_sessions WHERE digest = (SELECT digest FROM operator_sessions ORDER BY expires_at DESC LIMIT 1)");
+    // The server notices at its next ping at the latest.
+    await page.locator(".gate-error").waitFor({ timeout: 20_000 });
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await box.waitFor();
+    if (await box.inputValue() !== "keep this") fail("trouble: an expired session lost an unsent message");
+    await page.goto(`${base}/ui#/usage`);
+    if (await page.getByLabel("Amount").inputValue() !== "5") fail("trouble: leaving Usage lost the deposit form");
+  } finally {
+    await context.close();
+  }
+}
+
 async function main(): Promise<number> {
   if (!existsSync(path.join(uiDir, "index.html"))) {
     console.error("dist/ui is missing: run `bun run build` first");
@@ -671,7 +732,7 @@ async function main(): Promise<number> {
         await signIn(page, base);
       }
       if (size.name === "phone") shared ??= await context.storageState();
-      const extra = ["sessions/ui%3Avendor", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new", "schedules/new%20routine", "schedules/invoice-triage", "schedules/heartbeat", "audit/calls", "webhooks/github", "webhooks/new%20webhook", `checkpoints/${ids.checkpointId}`];
+      const extra = ["sessions/ui%3Avendor", "sessions/new%20conversation", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new", "schedules/new%20routine", "schedules/invoice-triage", "schedules/heartbeat", "audit/calls", "webhooks/github", "webhooks/new%20webhook", `checkpoints/${ids.checkpointId}`];
       await visitAll(page, base, prefix, extra, size);
       if (size.name === "phone") {
         await page.goto(`${base}/ui#/overview`);
@@ -704,9 +765,10 @@ async function main(): Promise<number> {
       await context.close();
     };
     const [desktop, phone, ...others] = sizes;
-    // These two change things, so they go first and one at a time. The rest only look.
+    // These change things, so they go first and one at a time. The rest only look.
     await visit("dark", desktop);
     await visit("dark", phone);
+    await goWrong(browser, base, runtime);
     const rest = [...others.map((size) => ["dark", size] as const), ["light", desktop] as const, ["light", phone] as const];
     await mapWithConcurrency(rest, 3, ([theme, size]) => visit(theme, size));
   } catch (error) {

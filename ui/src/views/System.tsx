@@ -4,7 +4,7 @@ import { DataTable } from "../components/DataTable.js";
 import { loadTone, Meter } from "../components/Meter.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Hint, KeyValue, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
-import { ago, bytes, count, dur, tokens, type Tone } from "../lib/format.js";
+import { ago, bytes, count, dur, plural, tokens, type Tone } from "../lib/format.js";
 import { useSystem } from "../lib/queries.js";
 import { formatRoute, type ViewProps } from "../lib/route.js";
 
@@ -34,7 +34,7 @@ function Overview({ s }: { s: SystemStatus }) {
       <Stat label="Agent memory" value={bytes(s.process.rssBytes)} note={`heap ${bytes(s.process.heapUsedBytes)}`} />
       <Stat label="Agent CPU" value={`${Math.round(s.process.cpuPercent)}%`} note={s.process.childCount === null ? "children unknown" : `${s.process.childCount} child process${s.process.childCount === 1 ? "" : "es"}`} />
       <Stat label="Event loop" value={loop ? `${loop.p99.toFixed(1)} ms` : "—"} note="p99 delay" attention={loop !== null && loop.p99 > 200} />
-      <Stat label="Remote access" value={POSTURE[s.exposure.posture].text} note={`${s.exposure.findings.length} findings`}
+      <Stat label="Remote access" value={POSTURE[s.exposure.posture].text} note={`${plural(s.exposure.findings.length, "finding")}`}
         attention={s.exposure.posture !== "ok"} href={formatRoute({ view: "system", param: "remote-access" })} />
     </Stats>
   );

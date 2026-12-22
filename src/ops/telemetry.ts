@@ -255,8 +255,8 @@ function metricDestination(config: TelemetryConfig): OtlpDestination | undefined
 /** Values the runtime itself holds that must never reach a span. */
 function runtimeSecretValues(config: Config): string[] {
   return [
-    config.anthropicApiKey, config.openaiApiKey, config.geminiApiKey, config.approvalSecret, config.webhookSecret,
-    config.discordBotToken, config.agentmailApiKey, config.braveSearchApiKey, config.vaultKey, config.langfuseSecretKey, config.langfusePublicKey,
+    // By name, so that a new provider or connector cannot be forgotten here.
+    ...Object.entries(config).flatMap(([name, value]) => (/(?:Key|Secret|Token)$/.test(name) ? [value] : [])),
     ...Object.values(config.otelHeaders),
   ].filter((value): value is string => typeof value === "string" && value.length >= 6);
 }
@@ -412,10 +412,6 @@ async function stopState(target: State, timeoutMs: number): Promise<void> {
   });
   await Promise.race([work.then(() => undefined), timeout]);
   if (timer) clearTimeout(timer);
-}
-
-export function telemetryEnabled(): boolean {
-  return state?.tracer !== undefined;
 }
 
 /* ---------- spans ---------- */

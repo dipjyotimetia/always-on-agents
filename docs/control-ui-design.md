@@ -139,7 +139,7 @@ Sidebar groups (desktop), in order:
 - **Capabilities**: Agents & skills, Memory, MCP servers (badge: open questions), Plugins, Webhooks (badges: what does not work); Agents & skills has a badge for skills to review
 - **Govern**: Usage, Policy, Audit log, Secrets, Logs (badge: given-up events and unconfirmed deliveries), Checkpoints, System
 
-Routes: `#/overview`, `#/live`, `#/sessions[/<key>]`, `#/approvals`, `#/goals[/<slug>]`,
+Routes: `#/overview`, `#/live`, `#/sessions[/<key>|/new conversation]`, `#/approvals`, `#/goals[/<slug>]`,
 `#/schedules`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/audit`, `#/secrets`,
 `#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/plugins`, `#/webhooks[/<name>|/new webhook]`, `#/checkpoints[/<id>]`, `#/system`. Unknown hashes go to Overview. Selection that is in component state
 today (memory file, session) moves into the route so the back button works.
@@ -167,12 +167,12 @@ say what would make the list non-empty.
 | Overview | Summary (state, daily run and token limits as meters, inbox, goals, spend, wallet); what waits for the operator (`lib/attention.ts`); Needs your decision and Running now when there is something; Live activity (last 40 feed items); Goals strip; Recent runs | Approve/Deny, open what a notice points to |
 | Live runs | Active run cards with turns, tokens, tool calls, current step; full feed with filters (all, tools, text, errors), pause-scroll toggle, subagent items indented by depth | Clear feed, open session |
 | Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Clear taint (confirm dialog) |
-| Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command or message open and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
+| Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command, message or new text of an edit open (and what it replaces under a label) and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
 | Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
 | Schedules | Routines table (when it runs, in words; status, next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, Save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
 | Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
 | Memory | File tree with sizes; file content as monospace text | none (read only) |
-| Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (idempotency key kept until success) |
+| Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (form and idempotency key kept until success, also when you leave the page) |
 | Policy | Permission rules with use counts and end dates; policy path, custom or default, rules rendered as key/value and JSON | Add rule, Remove |
 | Audit log | Decisions in words with who and when, newest first; tool calls (all, suspicious, refused) with outcome and flags; whether both chains are intact | Check the log (optionally against a noted hash) |
 | Secrets | 1Password status, catalog, vault entries, access audit | none |
@@ -346,8 +346,13 @@ Rendering
    the page reloads once. The old view stays until the next is ready.
 6. A `select` for a query is a function outside the hook, or it runs on every render.
 7. Relative times use `<Ago at={…} />`, which keeps them true while the page is open.
-8. Unsent messages are kept per conversation (`lib/drafts.ts`), in memory only,
-   and dropped at sign-out.
+8. Unsent messages, sent ones that still wait and a deposit being entered are kept
+   (`lib/drafts.ts`), in memory only, and dropped at sign-out. A session that
+   expires keeps them for the next sign-in.
+9. Requests are sent even when the browser says there is no network, so a button
+   fails at once with a message; nothing is held back and sent later.
+10. `useAction` moves to another page in `next`, not in `onSuccess`: it is skipped
+    when the operator has left before the answer came.
 
 The server compresses API answers over 1 KB with gzip and UI files with Brotli
 (`src/http/compress.ts`). The event stream is not compressed.
@@ -364,8 +369,8 @@ Look
 - `--panel` is see-through. Something that text scrolls under, such as a sticky
   table header, uses `--solid`. Browsers with scroll-driven animations show that
   colour only once the table has scrolled; the others always do.
-- `prefers-reduced-transparency` and `prefers-contrast: more` turn the glass and
-  the backdrop off; `prefers-contrast` also strengthens lines and muted text.
+- `prefers-reduced-transparency`, `prefers-contrast: more` and a browser without
+  `backdrop-filter` get `--solid` for the glass; the first two also turn the backdrop off; `prefers-contrast` also strengthens lines and muted text.
 - Body text stays at 4.5:1 or better on every surface.
 
 ## 16. Visual language

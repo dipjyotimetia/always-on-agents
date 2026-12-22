@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { loadConfig } from "../core/config.js";
 import { openDb, type Db } from "../core/db.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
@@ -27,6 +28,12 @@ function withDb<T>(fn: (db: Db) => T, show: (result: T) => void = (result) => pr
 export function setStopCommand(stop: boolean): void {
   const config = loadConfig();
   console.log(JSON.stringify(setStopped(config, stop, "local operator"), null, 2));
+  if (!existsSync(config.dbPath)) {
+    // Another user, folder or settings file than the agent's: it would go on while this says stopped.
+    console.error(`No agent has run with its data in ${config.dataDir}. If yours keeps it elsewhere, this did not reach it: run this as the agent's user, with the same DATA_DIR or AOA_ENV_FILE.`);
+    process.exitCode = 1;
+    return;
+  }
   try {
     const db = openDb(config.dbPath);
     try {

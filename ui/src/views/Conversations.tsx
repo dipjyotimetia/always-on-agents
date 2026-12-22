@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
@@ -10,20 +10,13 @@ import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary, summaryText } from "../lib/describe-call.js";
 import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
-import { readDraft, writeDraft } from "../lib/drafts.js";
+import { moveNewDraft, readDraft, readQueued, subscribeDrafts, takeDraft, updateQueued, writeDraft } from "../lib/drafts.js";
 import { useWorking } from "../lib/live.js";
-import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
-import { sessionHref, type ViewProps } from "../lib/route.js";
+import { keys, useAction, useApprovals, useSessionDetail, useSessions } from "../lib/queries.js";
+import { formatRoute, NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
-import { buildTranscript, countMessage, sameItem, type TranscriptItem } from "../lib/transcript.js";
+import { addQueued, buildTranscript, failedEvent, sameItem, stillQueued, type Queued, type TranscriptItem } from "../lib/transcript.js";
 
-/** `before` is how many copies of the text the transcript held when it was sent, so repeating "yes" still shows. */
-type Queued = { key: string; text: string; before: number; eventId: number | null };
-
-function arrived(queued: Queued, detail: TranscriptSource & Partial<Pick<SessionDetail, "events">>): boolean {
-  return countMessage(detail.transcript, queued.text) > queued.before ||
-    (detail.events?.some((event) => event.id === queued.eventId && event.status === "done") ?? false);
-}
 type DetailTab = "transcript" | "runs" | "events";
 
 function SessionList({ sessions, current, onNew, more }: {
@@ -103,8 +96,10 @@ const MESSAGE_PAGE = 150;
 
 type TranscriptSource = Pick<SessionDetail, "sessionKey" | "transcript">;
 
+const NONE_QUEUED: readonly Queued[] = [];
+
 function Transcript({ detail, queued, failed, working }: {
-  detail: TranscriptSource | null; queued: Queued | null; failed: boolean; working: boolean;
+  detail: TranscriptSource | null; queued: readonly Queued[]; failed: ReadonlySet<number>; working: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -114,8 +109,7 @@ function Transcript({ detail, queued, failed, working }: {
   const [from, setFrom] = useState(() => Math.max(0, items.length - MESSAGE_PAGE));
   const first = Math.min(from, Math.max(0, items.length - MESSAGE_PAGE));
   const fromEnd = useRef<number | null>(null);
-  const showQueued = queued !== null && detail !== null && queued.key === detail.sessionKey && !arrived(queued, detail);
-  const size = items.length + (showQueued ? 1 : 0) + (working ? 1 : 0);
+  const size = items.length + queued.length + (working ? 1 : 0);
   const sessionKey = detail?.sessionKey ?? "";
 
   // A conversation opens at its newest message, and follows new ones while scrolled to the end.
@@ -147,7 +141,7 @@ function Transcript({ detail, queued, failed, working }: {
         pinned.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 32;
       }}
     >
-      {items.length === 0 && !showQueued ? (
+      {items.length === 0 && queued.length === 0 ? (
         <EmptyState>
           {detail ? "No messages stored yet." : "Start a new conversation. The agent answers with tools and memory, the same as on Discord."}
         </EmptyState>
@@ -167,7 +161,11 @@ function Transcript({ detail, queued, failed, working }: {
         </Button>
       ) : null}
       {items.slice(first).map((item) => <Bubble key={item.key} item={item} />)}
-      {showQueued ? <div className="msg msg-user msg-queued"><span className="msg-who">{failed ? "you · could not be handled" : "you · queued"}</span>{queued.text}</div> : null}
+      {queued.map((item, index) => (
+        <div key={item.eventId ?? `q${index}`} className="msg msg-user msg-queued">
+          <span className="msg-who">{item.eventId !== null && failed.has(item.eventId) ? "you · could not be handled" : "you · queued"}</span>{item.text}
+        </div>
+      ))}
       {working ? (
         <div className="msg msg-agent msg-working">
           <span className="msg-who">agent</span>
@@ -181,30 +179,30 @@ function Transcript({ detail, queued, failed, working }: {
 /** Touch keyboards have no Ctrl key, so the hint would only crowd the box. */
 const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+Enter to send)";
 
-function Composer({ sessionKey, focus, onSent }: {
-  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void;
+function Composer({ sessionKey, focus, onSent, onShow }: {
+  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void; onShow(sessionKey: string, typing: boolean): void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(() => readDraft(sessionKey));
-  const write = (value: string) => {
-    setText(value);
-    writeDraft(sessionKey, value);
-  };
+  const text = useSyncExternalStore(subscribeDrafts, () => readDraft(sessionKey));
   useEffect(() => {
     if (focus) box.current?.focus();
   }, [focus]);
   const send = useAction({
-    run: (message: string) => call(api.sendMessage, { body: { text: message, ...(sessionKey ? { sessionKey } : {}) } }),
+    run: (message: { text: string; id: string }) => call(api.sendMessage, { body: { ...message, ...(sessionKey ? { sessionKey } : {}) } }),
     success: "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
-    onSuccess: (result, message) => {
-      write("");
-      onSent(result, message);
+    onSuccess: (result, { text: sent }) => onSent(result, sent),
+    next: (result) => {
+      if (!sessionKey) moveNewDraft(result.sessionKey);
+      onShow(result.sessionKey, document.activeElement === box.current);
     },
   });
   const submit = () => {
     const message = text.trim();
-    if (message && !send.isPending) send.mutate(message);
+    if (!message || send.isPending) return;
+    const { id, putBack } = takeDraft(sessionKey, message);
+    // useAction shows the error.
+    send.mutateAsync({ text: message, id }).catch(putBack);
   };
   return (
     <form
@@ -221,7 +219,7 @@ function Composer({ sessionKey, focus, onSent }: {
         rows={2}
         value={text}
         placeholder={sessionKey ? `Message ${sessionKey}${SEND_HINT}` : `Ask the agent to do something…${SEND_HINT}`}
-        onChange={(event) => write(event.target.value)}
+        onChange={(event) => writeDraft(sessionKey, event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
@@ -236,10 +234,35 @@ function Composer({ sessionKey, focus, onSent }: {
   );
 }
 
-function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: {
-  sessionKey: string | null; composing: boolean; onBack(): void; queued: Queued | null; setQueued(value: Queued | null): void; navigate: ViewProps["navigate"];
+/** What this conversation waits for, which its messages do not say. */
+function Standing({ detail }: { detail: SessionDetail }) {
+  const approvals = useApprovals().data?.approvals ?? [];
+  const waiting = approvals.filter((row) => row.status === "pending" && row.sessionKey === detail.sessionKey).length;
+  const failed = failedEvent(detail.events);
+  return (
+    <>
+      {waiting ? (
+        <p className="banner banner-warn">
+          {plural(waiting, "action waits", "actions wait")} for your decision. <a href={formatRoute({ view: "approvals", param: null })}>Review</a>
+        </p>
+      ) : null}
+      {failed ? (
+        <p className="banner banner-bad wrap">
+          “{eventSummary(failed.payload)}” {failed.status === "dead" ? "could not be handled" : "failed, and is tried again"}{failed.lastError ? ` (${failed.lastError.slice(0, 200)}).` : "."}
+          {failed.status === "dead" ? <> <a href={formatRoute({ view: "logs", param: "dead" })}>Retry it in Logs</a></> : null}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function Detail({ sessionKey, focus, onBack, onStart }: {
+  sessionKey: string | null; focus: boolean; onBack(): void;
+  /** The first message made a conversation. `typing`: the operator is still in the message box. */
+  onStart(sessionKey: string, typing: boolean): void;
 }) {
   const detail = useSessionDetail(sessionKey);
+  const queued = useSyncExternalStore(subscribeDrafts, readQueued);
   const confirm = useConfirm();
   const [tab, setTab] = useState<DetailTab>("transcript");
   const untaint = useAction({
@@ -250,13 +273,15 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
   const data = detail.data ?? null;
   const missing = detail.error instanceof ApiError && detail.error.status === 404;
   const working = useWorking(sessionKey);
-  // Once the sent message is in the transcript, drop the optimistic copy, so
+  const waiting = data ? stillQueued(queued, data) : queued;
+  const mine = sessionKey ? waiting.filter((item) => item.key === sessionKey) : NONE_QUEUED;
+  const failed = new Set((data?.events ?? []).filter((event) => event.status === "dead").map((event) => event.id));
+  // Once a sent message is in the transcript, drop the optimistic copy, so
   // it cannot reappear after compaction removes the original from the transcript.
-  const seen = queued !== null && data !== null && queued.key === data.sessionKey && arrived(queued, data);
-  const failed = queued !== null && (data?.events.some((event) => event.id === queued.eventId && event.status === "dead") ?? false);
+  const arrived = waiting.length < queued.length;
   useEffect(() => {
-    if (seen) setQueued(null);
-  }, [seen, setQueued]);
+    if (arrived && data) updateQueued((current) => stillQueued(current, data));
+  }, [arrived, data]);
 
   return (
     <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>
@@ -269,7 +294,7 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
               {data.title ? <span className="mono wrap">{sessionKey}</span> : null}
               <Badge tone="info">{data.engine}</Badge>
               {data.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-              <span>{plural(data.runs.length, "run")} · updated <Ago at={data.updatedAt} /></span>
+              <span>{plural(data.runs.length, "run")}{data.updatedAt ? <> · updated <Ago at={data.updatedAt} /></> : null}</span>
             </p>
           ) : null}
         </div>
@@ -297,6 +322,7 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
           This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for your approval here.
         </p>
       ) : null}
+      {data ? <Standing detail={data} /> : null}
       {sessionKey && data ? (
         <div className="chat-tabs">
           <Tabs<DetailTab>
@@ -314,7 +340,7 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
       {sessionKey && detail.isPending ? <div className="msgs"><Skeleton lines={5} /></div> : null}
       {sessionKey && detail.isError && !missing && !data ? <div className="msgs"><ErrorState error={detail.error} onRetry={() => void detail.refetch()} /></div> : null}
       {(!sessionKey || data || missing) && (tab === "transcript" || !data) ? (
-        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={queued} failed={failed} working={working} />
+        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={mine} failed={failed} working={working} />
       ) : null}
       {data && tab === "runs" ? (
         <div className="chat-table">
@@ -374,11 +400,13 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
       ) : null}
       <Composer
         sessionKey={sessionKey}
-        focus={composing && sessionKey === null}
+        focus={focus}
         onSent={(result, text) => {
-          setQueued({ key: result.sessionKey, text, eventId: result.eventId, before: data ? countMessage(data.transcript, text) : 0 });
+          updateQueued((current) => addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []));
+        }}
+        onShow={(key, typing) => {
           setTab("transcript");
-          if (!sessionKey) navigate({ view: "sessions", param: result.sessionKey });
+          if (!sessionKey) onStart(key, typing);
         }}
       />
     </section>
@@ -387,10 +415,11 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
 
 export function Conversations({ route, navigate }: ViewProps) {
   const sessions = useSessions();
-  const [composing, setComposing] = useState(false);
-  const [queued, setQueued] = useState<Queued | null>(null);
-  const key = route.param;
-  const showDetail = key !== null || composing;
+  const composing = route.param === NEW_SESSION;
+  const key = composing ? null : route.param;
+  const showDetail = route.param !== null;
+  /** The conversation just started from the message box, which keeps the focus. */
+  const [started, setStarted] = useState<string | null>(null);
   useListScroll(showDetail);
   return (
     <div className="split" data-detail={showDetail ? "true" : "false"}>
@@ -400,24 +429,19 @@ export function Conversations({ route, navigate }: ViewProps) {
             sessions={data.sessions}
             current={key}
             more={<LoadMore query={sessions} />}
-            onNew={() => {
-              setComposing(true);
-              navigate({ view: "sessions", param: null });
-            }}
+            onNew={() => navigate({ view: "sessions", param: NEW_SESSION })}
           />
         )}
       </QueryView>
       <Detail
         key={key ?? ""}
         sessionKey={key}
-        composing={composing}
-        queued={queued}
-        setQueued={setQueued}
-        navigate={navigate}
-        onBack={() => {
-          setComposing(false);
-          navigate({ view: "sessions", param: null });
+        focus={composing || (key !== null && key === started)}
+        onStart={(next, typing) => {
+          setStarted(typing ? next : null);
+          navigate({ view: "sessions", param: next });
         }}
+        onBack={() => navigate({ view: "sessions", param: null })}
       />
     </div>
   );

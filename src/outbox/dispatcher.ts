@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { abortable } from "../util/abort.js";
-import { parseJson, recordOrEmpty } from "../util/json.js";
+import { numberField, parseJson, recordOrEmpty, tryParseJson } from "../util/json.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
@@ -41,7 +41,7 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
   if ((url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
       url.username || url.password || url.hash) {
-    throw new Error("Delivery endpoint must be HTTPS or a loopback HTTP URL");
+    throw new Error("DELIVERY_WEBHOOK_URL must be an https:// URL, or http:// on this machine, without a password in it");
   }
   return async (message, signal) => {
     const response = await fetch(url, {
@@ -133,11 +133,14 @@ export async function runDispatcher(opts: {
               return false;
             }
             const reason = error.message;
-            const maxAttempts = error instanceof DeliveryUnreachable ? UNREACHABLE_ATTEMPTS : REJECTED_ATTEMPTS;
-            traced.set({ "aoa.outbox.status": row.attempts < maxAttempts ? "retry" : "failed" });
+            // Counted apart, so an outage does not use up the attempts a refusal gets.
+            const unreachable = error instanceof DeliveryUnreachable;
+            const refusals = (numberField(recordOrEmpty(tryParseJson(row.meta)), "refusals") ?? 0) + (unreachable ? 0 : 1);
+            const retry = unreachable ? row.attempts < UNREACHABLE_ATTEMPTS : refusals < REJECTED_ATTEMPTS;
+            traced.set({ "aoa.outbox.status": retry ? "retry" : "failed" });
             traced.fail(reason, "delivery_failed");
             countIncident("aoa.delivery.failures", { channel: row.channel });
-            finishOutboxAttempt(db, row, { type: "failed", reason, maxAttempts });
+            finishOutboxAttempt(db, row, { type: "failed", reason, retry, refusals });
             return false;
           } finally {
             clearInterval(watcher);

@@ -26,19 +26,17 @@ export function trustsServeHeaders(config: Config): boolean {
 }
 
 /**
- * Who is operating this request, or undefined. The operator secret always works.
- * With TAILSCALE_USERS set, a listed tailnet user is also accepted when:
+ * The tailnet user operating this request, or undefined. With TAILSCALE_USERS
+ * set, a listed user is accepted when:
  * - they connect straight to a tailnet address and tailscaled names them, or
  * - `tailscale serve` proxied them in through the serve socket (`viaServe`), and
  *   tailscaled agrees about the forwarded address.
  * Tagged devices and this machine itself never count, so the agent cannot
  * approve its own actions by calling the API from here.
  */
-export async function authenticateOperator(
+export async function tailnetOperator(
   config: Config, req: IncomingMessage, tailscale: TailscaleClient | undefined, viaServe = false,
 ): Promise<Operator | undefined> {
-  const secret = req.headers["x-approval-secret"];
-  if (typeof secret === "string" && secretsEqual(secret, config.approvalSecret)) return { via: "secret" };
   if (!tailscale || config.tailscaleUsers.length === 0) return undefined;
 
   const peer = String(req.socket.remoteAddress ?? "").replace(/^::ffff:/i, "");

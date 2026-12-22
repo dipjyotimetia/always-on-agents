@@ -38,8 +38,13 @@ async function load(id: ViewId): Promise<ViewModule> {
   try {
     return await LOADERS[id]();
   } catch (error) {
+    if (!navigator.onLine) {
+      // React keeps a failure for good, so Retry could never show this view: wait for the network instead.
+      await new Promise((resolve) => { window.addEventListener("online", resolve, { once: true }); });
+      return load(id);
+    }
     const last = Number(sessionStorage.getItem(RELOADED_KEY) ?? 0);
-    if (!navigator.onLine || Date.now() - last < RELOAD_AGAIN_MS) throw error;
+    if (Date.now() - last < RELOAD_AGAIN_MS) throw error;
     sessionStorage.setItem(RELOADED_KEY, String(Date.now()));
     window.location.reload();
     return new Promise(() => {});

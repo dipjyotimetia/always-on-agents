@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { Config } from "../core/config.js";
+import { UntrustedError } from "../util/errors.js";
 import { neverConnected } from "../util/failures.js";
 import { proxyFor } from "./proxy.js";
 
@@ -138,19 +139,63 @@ function linkTarget(raw: string, base?: string): string | undefined {
   }
 }
 
-/** Readable text of an HTML page or email, with each link's address after its text. */
+/** Where the part of a page that is not text and starts at `at` ends; undefined for an ordinary tag. */
+function hiddenEnd(html: string, at: number, ends: Map<string, number>): number | undefined {
+  const name = html.startsWith("<!--", at) ? "!--" : /^<(script|style|noscript|svg)\b/i.exec(html.slice(at, at + 12))?.[1]?.toLowerCase();
+  if (name === undefined) return undefined;
+  let end = ends.get(name) ?? 0;
+  if (end <= at) {
+    const close = name === "!--" ? /-->/g : new RegExp(`</${name}\\s*>`, "gi");
+    close.lastIndex = at;
+    end = close.exec(html) ? close.lastIndex : Number.POSITIVE_INFINITY;
+    ends.set(name, end);
+  }
+  // Never closed: only the tag itself is left out.
+  return Number.isFinite(end) ? end : undefined;
+}
+
+/**
+ * Readable text of an HTML page or email, with each link's address after its text.
+ * One pass from tag to tag: a stranger wrote the page, and patterns that look for a
+ * tag's other end can take minutes on one with thousands of unclosed tags.
+ */
 export function htmlToText(html: string, base?: string): string {
-  return decodeEntities(html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|h[1-6]|tr|section|article)>/gi, "\n")
-    .replace(/<a\s[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_all, double: string | undefined, single: string | undefined, label: string) => {
-      const target = linkTarget(double ?? single ?? "", base);
-      // Escaped, because the entities of the whole text are decoded at the end.
-      return target ? `${label} (${target.replaceAll("&", "&amp;")})` : label;
-    })
-    .replace(/<[^>]+>/g, " "))
+  let out = "";
+  let at = 0;
+  let link: string | undefined;
+  const endLink = () => {
+    // Escaped, because the entities of the whole text are decoded at the end.
+    if (link !== undefined) out += ` (${link.replaceAll("&", "&amp;")})`;
+    link = undefined;
+  };
+  /** Where each kind of hidden part next ends, so that it is looked up once. */
+  const ends = new Map<string, number>();
+  for (let open = html.indexOf("<"); open >= 0; open = html.indexOf("<", at)) {
+    out += html.slice(at, open);
+    at = open;
+    if (!/[a-z/!?]/i.test(html.charAt(open + 1))) {
+      out += "<";
+      at++;
+      continue;
+    }
+    const hidden = hiddenEnd(html, open, ends);
+    const close = hidden ?? html.indexOf(">", open) + 1;
+    if (close === 0) break;
+    at = close;
+    const tag = hidden === undefined ? html.slice(open, close) : "";
+    if (/^<(br\s*\/?|\/(p|div|li|h[1-6]|tr|section|article))>$/i.test(tag)) {
+      out += "\n";
+    } else if (link !== undefined && /^<\/a\s*>$/i.test(tag)) {
+      endLink();
+    } else if (/^<a\s/i.test(tag)) {
+      endLink();
+      const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+      link = href ? linkTarget(href[1] ?? href[2] ?? "", base) : undefined;
+    } else {
+      out += " ";
+    }
+  }
+  return decodeEntities(out + html.slice(at))
     .replace(/[ \t]+/g, " ")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
     .trim();
@@ -164,9 +209,9 @@ export function textWindow(text: string, offset: number, limit: number): string 
   return end < text.length ? `${part}\n[cut at character ${end} of ${text.length}; call again with offset ${end} to read on]` : part;
 }
 
-/** GET a public URL, following up to 5 redirects with each hop re-checked. */
+/** GET a public URL, following up to 5 redirects with each hop re-checked. `refused` says why the policy keeps a hop from the agent. */
 export async function webFetch(
-  config: Config, rawUrl: string, signal?: AbortSignal, offset = 0,
+  config: Config, rawUrl: string, signal?: AbortSignal, offset = 0, refused: (url: string) => string | undefined = () => undefined,
 ): Promise<{ url: string; status: number; contentType: string; text: string }> {
   let url = new URL(rawUrl);
   for (let hop = 0; hop < 6; hop++) {
@@ -179,7 +224,11 @@ export async function webFetch(
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel();
-      url = new URL(location, url);
+      const next = URL.parse(location, url.href);
+      if (!next) throw new Error("the page redirects to an address that is not valid");
+      url = next;
+      const why = refused(url.href);
+      if (why !== undefined) throw new UntrustedError(`the page redirects to ${url.hostname}, which is refused by policy: ${why}`);
       continue;
     }
     const contentType = response.headers.get("content-type") ?? "";

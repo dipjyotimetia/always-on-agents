@@ -1,5 +1,6 @@
 import { recordAudit } from "../ops/audit.js";
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config, DiscordApprovalMode } from "../core/config.js";
 import { checkRateLimit } from "../http/ratelimit.js";
@@ -14,6 +15,7 @@ import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
 import { expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
 import { log } from "../ops/log.js";
+import { showHidden } from "../http/ui/text.js";
 
 /**
  * Discord adapter. Inbound messages arrive over the Discord Gateway websocket
@@ -384,8 +386,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const deferredId = stringField(message.meta, "deferredId");
     if (message.channel === "approval" && deferredId !== undefined) {
       const deferred = getDeferredCall(opts.db, deferredId);
-      const header = (message.body.split("\n")[0] ?? "").slice(0, 300);
-      const args = deferred ? JSON.stringify(parseJson(deferred.arguments_json), null, 1).replaceAll("```", "'''") : "";
+      const header = showHidden(message.body.split("\n")[0] ?? "").slice(0, 300);
+      const args = deferred ? showHidden(JSON.stringify(parseJson(deferred.arguments_json), null, 1)).replaceAll("```", "'''") : "";
       // The operator must see everything they approve. When the arguments do not
       // fit, show a fingerprint and offer only Deny; approve from the CLI instead.
       const fits = args.length <= APPROVAL_DETAIL_LIMIT;
@@ -443,7 +445,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         backoff = Date.now() - started > 60_000 ? 1_000 : Math.min(backoff * 2, 60_000);
         const wait = Math.max(backoff, state.delayMs ?? 0);
         state.delayMs = undefined;
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        await delay(wait, undefined, { signal }).catch(() => undefined);
       }
     },
     async deliver(message, signal) {

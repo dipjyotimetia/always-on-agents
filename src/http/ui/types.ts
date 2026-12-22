@@ -226,6 +226,12 @@ export type ManagedRoutine = {
   setBy: string | null;
 };
 
+/** GET /api/schedules. */
+export type SchedulesView = SchedulesResponse & {
+  /** The zone routines are evaluated in, such as "Asia/Kolkata"; the browser's can be another. */
+  timeZone: string;
+};
+
 export type SchedulesResponse = {
   managed: ManagedRoutine[];
   routines: RoutineWithLastRun[];
@@ -257,6 +263,8 @@ export type PendingSkillCard = SkillCard & {
   untrusted: boolean;
   /** Installing it replaces an installed skill of the same name. */
   replaces: boolean;
+  /** Names this exact text, for approving it. */
+  version: string;
 };
 
 export type CatalogResponse = {

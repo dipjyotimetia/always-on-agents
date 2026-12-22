@@ -33,7 +33,9 @@ export function systemdQuote(value: string, command = false): string {
 /** Variables that decide where settings and state live; everything else is in the settings file. */
 function unitEnvironment(env: NodeJS.ProcessEnv): string[] {
   return ["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "AOA_ENV_FILE"].flatMap((name) => {
-    const value = env[name];
+    const raw = env[name];
+    // systemd starts the unit in another folder than the one this command runs in.
+    const value = name === "AOA_ENV_FILE" && raw && raw !== "none" ? path.resolve(raw) : raw;
     return value ? [`Environment=${systemdQuote(`${name}=${value}`)}`] : [];
   });
 }

@@ -1,3 +1,5 @@
+import { showHidden } from "../../../src/http/ui/text.js";
+
 /** Formatters shared by every view. Pure; `now` is a parameter so tests are stable. */
 
 export type Tone = "ok" | "warn" | "bad" | "info" | "neutral";
@@ -67,13 +69,13 @@ export function bytes(value: number): string {
   return `${(value / 1024 ** 4).toFixed(1)} TB`;
 }
 
-/** Pretty-print JSON given as a value or as JSON text; other text is returned as is. */
+/** Pretty-print JSON given as a value or as JSON text; other text keeps its layout. Nothing in it stays hidden. */
 export function prettyJson(value: unknown): string {
-  if (typeof value !== "string") return JSON.stringify(value, null, 2) ?? "";
+  if (typeof value !== "string") return showHidden(JSON.stringify(value, null, 2) ?? "");
   try {
-    return JSON.stringify(JSON.parse(value), null, 2) ?? value;
+    return showHidden(JSON.stringify(JSON.parse(value), null, 2) ?? value);
   } catch {
-    return value;
+    return showHidden(value);
   }
 }
 
@@ -105,7 +107,13 @@ export function label(status: string | null | undefined): string {
 /** "every 1h" for a routine or timer interval, or its cron in words. */
 export function schedule(cron: string | null, everySeconds: number | null): string {
   if (cron) return cronWords(cron) ?? cron;
-  return everySeconds ? `every ${dur(everySeconds)}` : "once";
+  return everySeconds ? every(everySeconds) : "once";
+}
+
+/** "every 90m": exact, in the largest unit that divides it, where dur() would round to 2h. */
+export function every(seconds: number): string {
+  const [size, unit] = ([[86_400, "d"], [3600, "h"], [60, "m"]] as const).find(([value]) => seconds % value === 0) ?? [1, "s"];
+  return `every ${seconds / size}${unit}`;
 }
 
 const CRON_ALIASES: Readonly<Record<string, string>> = {

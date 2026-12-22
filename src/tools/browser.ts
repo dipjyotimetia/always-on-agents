@@ -6,7 +6,7 @@ import { globMatch } from "../policy/policy.js";
 import { startEgressProxy } from "./egress.js";
 import { assertPublicUrl, textWindow } from "./web.js";
 import { describeElement, readSnapshot, REF } from "./page-snapshot.js";
-import { resolveForWrite } from "./fs.js";
+import { lockWorkspace, writeWorkspaceFile } from "./fs.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { numberField, stringField } from "../util/json.js";
 
@@ -267,6 +267,13 @@ function assertNotHeld(browser: BrowserManager, key: string): void {
   if (browser.isHeld(key)) throw new Error("the operator is using this tab right now; end this run or do something else until they hand it back");
 }
 
+/** The operator can take the tab over while an action runs. What they do there is not the model's to read. */
+function assertStillNotHeld(browser: BrowserManager, key: string): void {
+  if (browser.isHeld(key)) {
+    throw new Error("the operator took over this tab while the action ran. It may have taken effect; look at the page once they hand it back, before you repeat it");
+  }
+}
+
 function refArg(value: unknown): string {
   if (typeof value !== "string" || !REF.test(value)) throw new Error("ref must look like e12 or f1e3, from browser_snapshot");
   return value;
@@ -348,7 +355,7 @@ export async function runBrowserTool(
     // Runs once the operator has answered: whatever they did, the page they left is the result.
     const tabs = openTabs(browser, key);
     await browser.handBack(key);
-    return await guarded(browser, tabs, async () => await showPage(config, browser, tabs, 0));
+    return await guarded(browser, tabs, async () => await showPage(config, browser, key, tabs, 0));
   }
   assertNotHeld(browser, key);
   if (name === "browser_close") {
@@ -365,9 +372,11 @@ export async function runBrowserTool(
   const tabs = target ? await browser.open(key) : openTabs(browser, key);
   return await guarded(browser, tabs, async () => {
     if (expected) await assertSameTarget(tabs.active, name === "browser_press" ? undefined : refArg(args["ref"]), expected);
+    assertNotHeld(browser, key);
     const done = await actOnPage(config, tabs, name, args, target);
+    assertStillNotHeld(browser, key);
     if (done !== undefined) return { content: done, untrusted: !tabs.pages.every((page) => browser.trusted(page)) };
-    return await showPage(config, browser, tabs, numberField(args, "offset") ?? 0);
+    return await showPage(config, browser, key, tabs, numberField(args, "offset") ?? 0);
   });
 }
 
@@ -437,10 +446,10 @@ async function actOnPage(
       await page.goBack({ waitUntil: "domcontentloaded" });
       break;
     case "browser_screenshot": {
-      mkdirSync(path.join(config.workspaceDir, "screenshots"), { recursive: true });
-      // Resolved like write_file, so a planted symlink cannot send the PNG outside the workspace.
-      const file = resolveForWrite(config, path.join("screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`));
-      await page.screenshot({ path: file, fullPage: args["full_page"] === true });
+      const png = await page.screenshot({ fullPage: args["full_page"] === true });
+      // Written like write_file, so a planted symlink cannot send the PNG outside the workspace.
+      const file = await lockWorkspace(config, () =>
+        writeWorkspaceFile(config, path.join("screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`), png));
       return `saved screenshot to ${file} (${page.url()})`;
     }
     case "browser_snapshot":
@@ -482,7 +491,7 @@ async function settle(tabs: Tabs): Promise<void> {
 
 /** The active tab as the model sees it, once its address has been checked again. */
 async function showPage(
-  config: Config, browser: BrowserManager, tabs: Tabs, offset: number,
+  config: Config, browser: BrowserManager, key: string, tabs: Tabs, offset: number,
 ): Promise<{ content: string; untrusted: boolean }> {
   const page = tabs.active;
   const landed = page.url();
@@ -503,10 +512,12 @@ async function showPage(
     await settle(tabs);
     return await readSnapshot(page);
   });
+  const title = await page.title();
+  assertStillNotHeld(browser, key);
   const notes = tabs.notes.splice(0);
   const content = [
     `URL: ${page.url()}`,
-    `Title: ${await page.title()}`,
+    `Title: ${title}`,
     ...(tabs.pages.length > 1 ? [`Tabs: ${tabs.pages.length} open, showing ${tabs.pages.indexOf(page) + 1} (see browser_tabs)`] : []),
     ...notes.map((note) => `Note: ${note}`),
     "",
@@ -541,6 +552,7 @@ export async function fillSecrets(
     for (const [index, field] of fields.entries()) {
       assertOrigin(page.url(), field.origins);
       const value = await field.value();
+      assertNotHeld(browser, key);
       typed.push(value);
       try {
         await withElement(page, field.ref, async (element) => {
@@ -554,7 +566,8 @@ export async function fillSecrets(
       }
     }
     await settle(tabs);
-    const shown = await showPage(config, browser, tabs, 0);
+    assertStillNotHeld(browser, key);
+    const shown = await showPage(config, browser, key, tabs, 0);
     return { ...shown, content: hide(shown.content, typed) };
   });
 }

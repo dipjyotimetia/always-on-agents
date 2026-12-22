@@ -9,7 +9,7 @@ import { createRuntime, resolveTailnet, type Runtime } from "../src/core/runtime
 import type { Config } from "../src/core/config.js";
 import { loadConfig } from "../src/core/config.js";
 import { createIngressServer } from "../src/http/server.js";
-import { authenticateOperator } from "../src/http/auth.js";
+import { tailnetOperator } from "../src/http/auth.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { saveRoutine } from "../src/timers/routines.js";
@@ -534,7 +534,8 @@ describe("Tailscale access", () => {
       const codes = [];
       for (let i = 0; i < 5; i++) codes.push((await fetch(`${base}/api/dashboard`, { headers: { "x-approval-secret": "wrong" } })).status);
       expect(codes).toEqual([401, 401, 401, 429, 429]);
-      expect((await fetch(`${base}/api/dashboard`, { headers: operator })).status).toBe(200);
+      // A right guess must not stand out once the guesses are used up.
+      expect((await fetch(`${base}/api/dashboard`, { headers: operator })).status).toBe(429);
     } finally {
       await close();
     }
@@ -571,24 +572,24 @@ describe("Tailscale access", () => {
       message.headers = headers;
       return message;
     };
-    expect(await authenticateOperator(cfg, req("100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale", login: "me@example.com" });
-    expect(await authenticateOperator(cfg, req("::ffff:100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale" });
-    expect(await authenticateOperator(cfg, req("100.101.2.4", { "tailscale-user-login": "me@example.com" }), fakeTailscale)).toBeUndefined();
-    expect(await authenticateOperator(cfg, req("100.100.1.1"), fakeTailscale)).toBeUndefined();
+    expect(await tailnetOperator(cfg, req("100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale", login: "me@example.com" });
+    expect(await tailnetOperator(cfg, req("::ffff:100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale" });
+    expect(await tailnetOperator(cfg, req("100.101.2.4", { "tailscale-user-login": "me@example.com" }), fakeTailscale)).toBeUndefined();
+    expect(await tailnetOperator(cfg, req("100.100.1.1"), fakeTailscale)).toBeUndefined();
     // Headers on a direct connection are never read, even with the serve flag off.
-    expect(await authenticateOperator(cfg, req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
+    expect(await tailnetOperator(cfg, req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
     // This machine is refused by address even when tailscaled's ids would not match.
     const oddIds: TailscaleClient = {
       ...fakeTailscale,
       whois: async () => ({ login: "me@example.com", displayName: "Me", node: "atlas", nodeId: "other-id", tagged: false }),
       self: async () => SELF,
     };
-    expect(await authenticateOperator(cfg, req("100.100.1.1"), oddIds)).toBeUndefined();
-    expect(await authenticateOperator(cfg, req("fd7a:115c:a1e0::1"), oddIds)).toBeUndefined();
-    expect(await authenticateOperator(cfg, req("192.168.1.9", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
-    expect(await authenticateOperator({ ...cfg, tailscaleUsers: [] }, req("100.101.2.3"), fakeTailscale)).toBeUndefined();
+    expect(await tailnetOperator(cfg, req("100.100.1.1"), oddIds)).toBeUndefined();
+    expect(await tailnetOperator(cfg, req("fd7a:115c:a1e0::1"), oddIds)).toBeUndefined();
+    expect(await tailnetOperator(cfg, req("192.168.1.9", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
+    expect(await tailnetOperator({ ...cfg, tailscaleUsers: [] }, req("100.101.2.3"), fakeTailscale)).toBeUndefined();
     const broken: TailscaleClient = { ...fakeTailscale, whois: () => Promise.reject(new Error("down")), self: async () => SELF };
-    expect(await authenticateOperator(cfg, req("100.101.2.3"), broken)).toBeUndefined();
+    expect(await tailnetOperator(cfg, req("100.101.2.3"), broken)).toBeUndefined();
   });
 
   it("resolves HOST=tailscale and TAILSCALE_HOSTNAME=auto from tailscaled", async () => {

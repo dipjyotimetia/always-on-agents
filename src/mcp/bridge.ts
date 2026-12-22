@@ -8,6 +8,7 @@ import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } fr
 import { MCP_PROTOCOL_VERSION, McpConfigError, localToolName, parseLocalToolName, stripHeaderAnnotations } from "./protocol.js";
 import type { Client } from "./sdk.js";
 import {
+  CONNECT_FIRST,
   UnauthorizedError,
   createMcpClient,
   finishInteractiveAuth,
@@ -17,6 +18,7 @@ import {
 import {
   buildInputResponses,
   claimElicitation,
+  closeElicitation,
   createElicitation,
   finishElicitation,
   listEnabledRuntime,
@@ -79,6 +81,9 @@ type Waiter = {
   reject: (error: unknown) => void;
 };
 
+/** How long a run waits at its start for one server to list its tools. */
+const LIST_TIMEOUT_MS = 20_000;
+
 const waiters = new Map<string, Waiter>();
 
 export function clearMcpCache(): void {
@@ -89,7 +94,7 @@ export function clearMcpCache(): void {
 export async function mcpToolDefinitions(db: Db, signal: AbortSignal): Promise<ToolDef[]> {
   const lists = await Promise.all(listEnabledRuntime(db).map(async (server) => {
     try {
-      return await definitionsFor(db, server, signal);
+      return await definitionsFor(db, server, AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]));
     } catch (error) {
       if (signal.aborted) throw error;
       recordMcpStatus(db, server.id, safeMcpMessage(error), null);
@@ -115,7 +120,7 @@ export async function executeMcpTool(opts: McpCallOrigin & {
   try {
     const server = loadMcpRuntimeByName(opts.db, parsed.serverName);
     if (!server?.enabled) return fail(opts.call.id, "MCP server is disabled");
-    const prepared = await prepare(opts.db, server, parsed.remoteName, opts.call.arguments, opts.signal);
+    const prepared = await prepare(opts.db, server, opts.call.name, parsed.remoteName, opts.call.arguments, opts.signal);
     if (opts.askFirst === true || needsApproval(server, prepared.readOnly, opts.tainted === true)) {
       if (opts.subagent) {
         return fail(opts.call.id, "needs operator approval. Do not retry; include this request in your report so the parent agent can ask for approval.");
@@ -165,7 +170,7 @@ export async function testMcpServer(db: Db, id: string, signal: AbortSignal): Pr
   try {
     return await usingClient(db, server, signal, async (client) => {
       const discovered = describe(client);
-      if (server.features.tools) discovered.toolCount = (await client.listTools()).tools.length;
+      if (server.features.tools) discovered.toolCount = (await client.listTools(undefined, { signal })).tools.length;
       recordMcpStatus(db, id, null, discovered);
       return discovered;
     });
@@ -220,7 +225,7 @@ export function submitElicitation(db: Db, id: string, answers: unknown): { pendi
   if (!claimed) throw new McpConfigError("elicitation is no longer pending");
   const waiter = waiters.get(id);
   if (!waiter) {
-    restoreElicitation(db, id, "the agent run is no longer waiting");
+    closeElicitation(db, id, "the agent run is no longer waiting");
     throw new McpConfigError("the agent run is no longer waiting");
   }
   try {
@@ -237,22 +242,28 @@ export function submitElicitation(db: Db, id: string, answers: unknown): { pendi
 }
 
 async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSignal): Promise<ToolDef[]> {
+  if (needsSignIn(server)) return [];
   return usingClient(db, server, signal, async (client) => {
     const defs: ToolDef[] = [];
+    const names = new Set<string>();
     recordMcpStatus(db, server.id, null, describe(client));
     if (server.features.tools) {
-      for (const tool of (await client.listTools()).tools) {
+      for (const tool of (await client.listTools(undefined, { signal })).tools) {
         if (tool.name === "aoa_read_resource" || tool.name === "aoa_get_prompt" || defs.length >= 64) continue;
-        if (!/^[A-Za-z0-9_-]{1,80}$/.test(tool.name)) continue;
+        if (!/^[A-Za-z0-9_./-]{1,128}$/.test(tool.name)) continue;
+        const name = localToolName(server.name, tool.name);
+        // Providers refuse a list that names a tool twice.
+        if (names.has(name)) continue;
+        names.add(name);
         defs.push({
-          name: localToolName(server.name, tool.name),
+          name,
           description: `[MCP ${server.name}] ${tool.annotations?.readOnlyHint ? "Read-only. " : ""}${tool.description ?? tool.name}`.slice(0, 2000),
           inputSchema: toolSchema(stripHeaderAnnotations(tool.inputSchema)),
         });
       }
     }
     if (server.features.resources) {
-      const listed = await client.listResources().catch(() => ({ resources: [] }));
+      const listed = await client.listResources(undefined, { signal }).catch(() => ({ resources: [] }));
       const known = listed.resources.slice(0, 20).map((item: { uri: string }) => item.uri).join(", ");
       defs.push({
         name: localToolName(server.name, "aoa_read_resource"),
@@ -266,7 +277,7 @@ async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSig
       });
     }
     if (server.features.prompts) {
-      const listed = await client.listPrompts().catch(() => ({ prompts: [] }));
+      const listed = await client.listPrompts(undefined, { signal }).catch(() => ({ prompts: [] }));
       const known = listed.prompts.slice(0, 20).map((item: { name: string }) => item.name).join(", ");
       defs.push({
         name: localToolName(server.name, "aoa_get_prompt"),
@@ -289,6 +300,7 @@ async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSig
 async function prepare(
   db: Db,
   server: RuntimeMcpServer,
+  localName: string,
   remoteName: string,
   args: JsonObject,
   signal: AbortSignal,
@@ -316,13 +328,13 @@ async function prepare(
   }
   if (!server.features.tools) throw new McpConfigError("tools are disabled for this server");
   const tool = await usingClient(db, server, signal, async (client) =>
-    (await client.listTools()).tools.find((item: { name: string }) => item.name === remoteName));
+    (await client.listTools(undefined, { signal })).tools.find((item: { name: string }) => localToolName(server.name, item.name) === localName));
   if (!tool) throw new McpConfigError("MCP tool is not available");
   const description = typeof tool.description === "string" ? tool.description : undefined;
   return {
     method: "tools/call",
-    params: { name: remoteName, arguments: args },
-    label: remoteName,
+    params: { name: tool.name, arguments: args },
+    label: tool.name,
     readOnly: tool.annotations?.readOnlyHint === true,
     tool: {
       name: tool.name,
@@ -340,9 +352,6 @@ async function invoke(
   inboxId: string,
   sessionKey: string,
 ): Promise<string> {
-  if (server.authType === "oauth" && !server.token) {
-    throw new McpConfigError("Connect this OAuth server from the dashboard");
-  }
   return usingClient(db, server, signal, async (client) => {
     const { uri: rawUri, name: rawName, arguments: rawArguments } = prepared.params;
     if (prepared.method === "resources/read") {
@@ -356,7 +365,7 @@ async function invoke(
       const result = await client.getPrompt({ name, ...(args.success ? { arguments: args.data } : {}) }, { signal });
       return textOf(result).slice(0, 16_000);
     }
-    await client.listTools();
+    await client.listTools(undefined, { signal });
     const result = await client.callTool(
       { name: typeof rawName === "string" ? rawName : "", arguments: recordOrEmpty(rawArguments) },
       { signal },
@@ -366,6 +375,11 @@ async function invoke(
   }, { inboxId, sessionKey });
 }
 
+/** An OAuth server the operator has not connected yet. */
+function needsSignIn(server: RuntimeMcpServer): boolean {
+  return server.authType === "oauth" && !server.token;
+}
+
 async function usingClient<T>(
   db: Db,
   server: RuntimeMcpServer,
@@ -373,13 +387,17 @@ async function usingClient<T>(
   run: (client: Client) => Promise<T>,
   session: { inboxId: string; sessionKey: string } = { inboxId: "default", sessionKey: "mcp" },
 ): Promise<T> {
+  if (needsSignIn(server)) throw new McpConfigError(CONNECT_FIRST);
   const client = createMcpClient(server);
-  installHandlers(client, db, server, signal, session);
+  const closed = new AbortController();
+  installHandlers(client, db, server, AbortSignal.any([signal, closed.signal]), session);
   const transport = transportFor(db, server);
   try {
     await client.connect(transport, { signal });
     return await run(client);
   } finally {
+    // A question the call no longer waits for, such as the second of two when the first failed.
+    closed.abort(new Error("the MCP call ended"));
     await client.close().catch(() => undefined);
   }
 }
@@ -431,8 +449,10 @@ function waitForOperator(
     const finish = (error?: unknown, value?: unknown) => {
       waiters.delete(id);
       signal.removeEventListener("abort", onAbort);
-      if (error) reject(error);
-      else resolve(value);
+      if (error) {
+        closeElicitation(db, id, "the agent run is no longer waiting");
+        reject(error);
+      } else resolve(value);
     };
     const onAbort = () => finish(signal.reason ?? new Error("MCP request was cancelled"));
     signal.addEventListener("abort", onAbort, { once: true });
@@ -486,12 +506,15 @@ function needsApproval(server: RuntimeMcpServer, readOnly: boolean, tainted: boo
 }
 
 function toolSchema(schema: unknown): ToolInputSchema {
-  const { properties, required, additionalProperties } = recordOrEmpty(schema);
+  const { properties, required, additionalProperties, $defs, definitions } = recordOrEmpty(schema);
   return {
     type: "object",
     properties: isRecord(properties) ? properties : {},
     ...(Array.isArray(required) ? { required: required.filter((item): item is string => typeof item === "string") } : {}),
     ...(typeof additionalProperties === "boolean" ? { additionalProperties } : {}),
+    // What a $ref in the properties points to.
+    ...(isRecord($defs) ? { $defs } : {}),
+    ...(isRecord(definitions) ? { definitions } : {}),
   };
 }
 

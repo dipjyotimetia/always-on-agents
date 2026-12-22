@@ -13,7 +13,7 @@ import {
 } from "../memory/store.js";
 import { verifyProgressFile } from "../memory/verify.js";
 import { enqueueOutbox } from "../outbox/store.js";
-import { classifyRisk, createDeferredCall } from "../permissions/defer.js";
+import { createDeferredCall } from "../permissions/defer.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
@@ -29,7 +29,7 @@ import {
 import { MAX_OFFER_MESSAGE, normalizeTopic, outreachState, recordOffer, resolveOffer } from "../outbox/offers.js";
 import { errorMessage } from "../util/errors.js";
 import { inboxAccount, walletView } from "../wallet/ledger.js";
-import { asRecord, isStringArray, parseJson, stringField } from "../util/json.js";
+import { asRecord, isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
 import { parseExternalArgs } from "../outbox/external.js";
 
 export interface ToolContext {
@@ -49,9 +49,6 @@ export interface ToolContext {
    */
   forkSnapshot?: () => AgentMessage[];
 }
-
-/** Runtime tools whose deferred calls can run after approval (they can be raised to ask in untrusted sessions). */
-export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set(["set_goal", "spawn_task", "save_routine"]);
 
 /** Largest parent transcript, in JSON characters, that spawn_task copies into a fork. */
 export const MAX_FORK_CHARS = 200_000;
@@ -112,14 +109,18 @@ const REF_PROPERTY = { type: "string", description: "Element ref from the latest
 
 type CatalogEntry = { readonly def: ToolDef; execute?: ToolHandler["execute"] };
 
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
 function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
   const action = argText(call.arguments, "action", "send_external");
   if (action !== "send_external") return fail(call.id, "unsupported approval action");
   const { args: nested } = call.arguments;
   const args = asRecord(nested);
   if (!args) return fail(call.id, "approval arguments must be an object");
-  const problem = parseExternalArgs(args);
-  if (typeof problem === "string") return fail(call.id, problem);
+  const message = parseExternalArgs(args);
+  if (typeof message === "string") return fail(call.id, message);
   const deferred = createDeferredCall(ctx.db, {
     inboxId: ctx.inboxId,
     sessionKey: ctx.sessionKey,
@@ -129,7 +130,9 @@ function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
   enqueueOutbox(ctx.db, {
     inboxId: ctx.inboxId,
     channel: "approval",
-    body: `Approval required for ${action} (${deferred.id}): ${argText(call.arguments, "reason")}`,
+    // Who it goes to comes from the stored call; the reason is only the agent's word.
+    body: `Approval required for ${action} (${deferred.id}): ${oneLine(`to ${[...message.to, ...message.cc].join(", ")}, subject "${message.subject}"`)}. ` +
+      `${ctx.taint?.value ? "Careful: this conversation has read untrusted content. " : ""}The agent's reason: ${oneLine(argText(call.arguments, "reason"))}`,
     meta: { deferredId: deferred.id, toolName: action, arguments: args, sessionKey: ctx.sessionKey },
     idempotencyKey: `approval:${deferred.id}`,
   });
@@ -184,8 +187,6 @@ const CATALOG: readonly CatalogEntry[] = [
         return fail(call.id, "tool may only write agent or inferred_untrusted provenance");
       }
       const provenance: MemoryProvenance = requested;
-      const risk = classifyRisk("write_memory", { path: rel, provenance });
-      if (risk !== "allow") return fail(call.id, "memory write requires trusted authority");
       writeMemoryFile(ctx.config.memoryDir, rel, content, { provenance });
       return ok(call.id, `wrote ${rel} (provenance=${provenance})`);
     },
@@ -402,8 +403,9 @@ const CATALOG: readonly CatalogEntry[] = [
       if (!text) return fail(call.id, "empty notification");
       const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
       // Scope the key to this run's events: a retried run dedupes, but the same
-      // text in a later run (a routine's "nothing new today") is delivered again.
-      const runScope = ctx.eventIds?.length ? [...ctx.eventIds].sort((a, b) => a - b).join(",") : "adhoc";
+      // text in a later run (a routine's "nothing new today") is delivered again. An
+      // approved call has no events, and its id is that of the approval.
+      const runScope = ctx.eventIds?.length ? [...ctx.eventIds].sort((a, b) => a - b).join(",") : call.id;
       const key = `notify:${ctx.sessionKey}:${runScope}:${hash}`;
       const existing = ctx.db.prepare<{ status: string }, [string, string]>(
         "SELECT status FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
@@ -867,10 +869,35 @@ const CATALOG: readonly CatalogEntry[] = [
 
 export const TOOL_DEFS: ToolDef[] = CATALOG.map((entry) => entry.def);
 
+const INPUT_SCHEMAS = new Map(TOOL_DEFS.map((def) => [def.name, def.inputSchema]));
+
+/**
+ * What is wrong with a built-in tool's arguments, if anything. Checked before the policy, since
+ * a reply cut off in the middle of a write_file would otherwise empty the file. Lists and
+ * objects are left to the tool, which knows their items.
+ */
+export function argumentProblem(call: ToolCall): string | undefined {
+  const schema = INPUT_SCHEMAS.get(call.name);
+  if (!schema) return undefined;
+  const missing = (schema.required ?? []).filter((key) => call.arguments[key] === undefined || call.arguments[key] === null);
+  if (missing.length > 0) return `missing required argument: ${missing.join(", ")}`;
+  for (const [key, property] of Object.entries(schema.properties)) {
+    const value = call.arguments[key];
+    const type = stringField(recordOrEmpty(property), "type");
+    // Some models send null for an argument they leave out.
+    if (value === undefined || value === null || (type !== "string" && type !== "number" && type !== "boolean")) continue;
+    if (typeof value !== type) return `argument ${key} must be a ${type}`;
+  }
+  return undefined;
+}
+
 const HANDLERS = new Map<string, ToolHandler["execute"]>();
 for (const entry of CATALOG) {
   if (entry.execute) HANDLERS.set(entry.def.name, entry.execute);
 }
+
+/** Runtime tools whose deferred calls can run after approval: all that run here, since policy.json can make any of them ask. */
+export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set([...HANDLERS.keys()].filter((name) => name !== "request_approval"));
 
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
   try {

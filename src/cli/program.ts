@@ -97,7 +97,10 @@ Settings come from the environment (see .env.example). Values in the \`always-on
 
   program.command("serve")
     .description("start HTTP, worker, scheduler, dispatcher, chat adapters and connectors")
-    .action(async () => (await runtime()).serve());
+    .action(async () => {
+      const { serve } = await runtime();
+      await (await import("../util/service-process.js")).guardProcess(serve);
+    });
 
   program.command("once")
     .description("fire due timers, process one worker batch, drain the outbox")
@@ -426,7 +429,7 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .description("seal a value read from stdin (never from argv)")
     .argument("<name>")
     .addArgument(new Argument("<kind>").choices(["secret", "note"]))
-    .argument("[label...]")
+    .argument("<label...>", "what it is, for you and the agent")
     .action(async (name: string, kind: string, label: string[]) => (await store()).vaultPut(name, kind, words(label)));
   jsonOption(vault.command("list")).description("entries")
     .action(async (options: OutputOptions) => (await store()).vaultList(options));

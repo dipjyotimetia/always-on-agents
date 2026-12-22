@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { loadAgents } from "../../agent/custom-agents.js";
-import { listSkills, skillExists, skillFromUntrusted } from "../../memory/skills.js";
+import { listSkills, readSkill, skillExists, skillFromUntrusted } from "../../memory/skills.js";
 import { readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
 import { loadPolicy, type Policy } from "../../policy/policy.js";
@@ -20,7 +21,7 @@ import { listVault } from "../../vault/store.js";
 import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../../timers/routines.js";
-import { errorMessage } from "../../util/errors.js";
+import { errorMessage, InputError } from "../../util/errors.js";
 import { traceUrl } from "../../ops/telemetry.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
 import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
@@ -103,10 +104,10 @@ const TITLE_CHARS = 100;
 /** What the first event of a session asked or brought. Runs on a schedule are named after their routine already. */
 function sessionTitle(db: Db, sessionKey: string): string | null {
   if (sessionKey.startsWith("routine:")) return null;
-  // An event without a session of its own runs in "ephemeral:<event id>".
+  // An event without a session of its own runs in "ephemeral:<event id>". The sender chose the payload, so a title may be a number.
   const ephemeral = /^ephemeral:(\d{1,15})$/.exec(sessionKey)?.[1];
   const first = db.query<{ title: string | null; webhook: string | null; event: string | null }, [string | number]>(
-    `SELECT COALESCE(payload ->> '$.text', payload ->> '$.goal', payload ->> '$.subject', payload ->> '$.title', payload ->> '$.body.note') AS title,
+    `SELECT CAST(COALESCE(payload ->> '$.text', payload ->> '$.goal', payload ->> '$.subject', payload ->> '$.title', payload ->> '$.body.note') AS TEXT) AS title,
             payload ->> '$.webhook' AS webhook, payload ->> '$.event' AS event
      FROM events WHERE id = ${ephemeral ? "?" : "(SELECT MIN(id) FROM events WHERE session_key = ?)"} AND json_valid(payload)`,
   ).get(ephemeral ? Number(ephemeral) : sessionKey);
@@ -272,6 +273,11 @@ function withLastRun(db: Db, routine: Routine): RoutineWithLastRun {
   };
 }
 
+/** Which text waits under a pending skill's name: approval goes by name, and the agent can propose another once one is rejected. */
+export function pendingSkillVersion(config: Config, name: string): string {
+  return createHash("sha256").update(readSkill(config.skillsPendingDir, name)).digest("hex");
+}
+
 export function listCatalog(config: Config): CatalogResponse {
   const problems: string[] = [];
   // One unreadable file must not hide every other agent.
@@ -297,6 +303,7 @@ export function listCatalog(config: Config): CatalogResponse {
   const pendingSkills = listSkills(config.skillsPendingDir).map((skill) => ({
     name: skill.name, description: skill.description, content: readSkillFile(skill.dir),
     untrusted: skillFromUntrusted(skill.dir), replaces: skillExists(config.skillsDir, skill.name),
+    version: pendingSkillVersion(config, skill.name),
   }));
   return { agents, skills, pendingSkills, problems };
 }
@@ -325,7 +332,12 @@ export function listMemoryFiles(memoryDir: string): MemoryFileRow[] {
 }
 
 export function readMemory(memoryDir: string, relPath: string): MemoryFileResponse {
-  return { path: relPath, content: clip(readMemoryFile(memoryDir, relPath), 200_000) };
+  try {
+    return { path: relPath, content: clip(readMemoryFile(memoryDir, relPath), 200_000) };
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EISDIR") throw new InputError(`not a memory file: ${relPath}`);
+    throw error;
+  }
 }
 
 export function getUsage(db: Db, days: number): UsageResponse {

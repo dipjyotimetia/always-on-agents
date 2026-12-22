@@ -114,7 +114,7 @@ async function seed(runtime: Runtime): Promise<string> {
   for (const [name, note] of Object.entries(NOTES)) writeMemoryFile(config.memoryDir, `notes/${name.toLowerCase()}.md`, `# ${name}\n\n${note}\n`);
   mkdirSync(config.agentsDir, { recursive: true });
   for (const [name, text] of [["researcher", "Reads sources and reports what they say."], ["coder", "Changes code and runs the tests."], ["reviewer", "Checks a change before you see it."]]) {
-    writeFileSync(path.join(config.agentsDir, `${name}.md`), `---\nname: ${name}\ndescription: ${text}\ntools: read_memory, read_file, list_dir\nmaxTurns: 8\n---\n${text}\n`);
+    writeFileSync(path.join(config.agentsDir, `${name}.md`), `---\nname: ${name}\ndescription: ${text}\ntools: read_memory, read_file, list_dir\nmax_turns: 8\n---\n${text}\n`);
   }
 
   // Two weeks of runs, so the charts have something to say.

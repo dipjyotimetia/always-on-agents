@@ -1,22 +1,25 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import {
   APPROVAL_MODES, AUTH_TYPES, JWT_ALGS, LOG_LEVELS,
-  type McpCapabilityConfig, type McpFeatures, type PublicElicitation, type PublicMcpServer,
+  type DashboardSnapshot, type McpCapabilityConfig, type McpFeatures, type PublicElicitation, type PublicMcpServer,
 } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { Check, Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Count, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { plural, type Tone } from "../lib/format.js";
 import {
-  APPROVAL_LABELS, AUTH_LABELS, draftFrom, elicitationAnswers, needsIssuer, saveBody, usesClient, usesClientSecret, webUrl,
+  APPROVAL_LABELS, AUTH_LABELS, draftFrom, elicitationAnswers, needsIssuer, saveBody, usesClient, usesClientSecret, webUrl, withServer,
   type ElicitationAnswer, type McpDraft,
 } from "../lib/mcp-form.js";
-import { useAction, useDashboard } from "../lib/queries.js";
+import { useRecordDraft } from "../lib/record-draft.js";
+import { keys, useAction, useDashboard } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 
@@ -78,16 +81,19 @@ const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; hi
 ];
 
 function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSaved(server: PublicMcpServer): void }) {
-  const [draft, setDraft] = useState<McpDraft>(() => draftFrom(server));
+  const [draft, setDraft] = useRecordDraft<McpDraft>(draftFrom(server));
   const set = <K extends keyof McpDraft>(key: K, value: McpDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
+  const client = useQueryClient();
   const save = useAction({
     run: () => call(api.saveMcpServer, { body: saveBody(draft) }),
     success: (result) => `Saved ${result.server.name}`,
     invalidates: [],
     onSuccess: (result) => {
+      client.setQueryData<DashboardSnapshot>(keys.dashboard, (data) =>
+        data && { ...data, mcp: { ...data.mcp, servers: withServer(data.mcp.servers, result.server) } });
       setDraft(draftFrom(result.server));
-      onSaved(result.server);
     },
+    next: (result) => onSaved(result.server),
   });
   const { authType } = draft;
   const kept = (stored: boolean | undefined) => (stored ? "Saved. Leave empty to keep it." : undefined);
@@ -101,7 +107,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
     >
       <div className="form-row">
         <Field label="Name" hint="Letters, digits and hyphens. Tools appear as mcp_name__tool.">
-          <input required maxLength={32} pattern="[A-Za-z][A-Za-z0-9\-]*" autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => set("name", event.target.value)} />
+          <input required maxLength={32} pattern="[A-Za-z][A-Za-z0-9\-]*" title="Letters, digits and hyphens, starting with a letter." autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => set("name", event.target.value)} />
         </Field>
         <Field label="Address">
           <input required type="url" maxLength={2000} placeholder="https://example.com/mcp" spellCheck={false} value={draft.url} onChange={(event) => set("url", event.target.value)} />
@@ -179,6 +185,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
           <Select value={draft.logLevel} options={["", ...LOG_LEVELS]} labels={{ "": "Server default" }} onChange={(value) => set("logLevel", value)} />
         </Field>
       </Disclosure>
+      <FormProblem action={save} />
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending}>{server ? "Save changes" : "Add server"}</Button>
       </div>
@@ -221,7 +228,7 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
     run: () => call(api.deleteMcpServer, { body: { id: server.id } }),
     success: `Removed ${server.name}`,
     invalidates: [],
-    onSuccess: onDeleted,
+    next: onDeleted,
   });
   const state = serverState(server);
   const info = server.discovered;
@@ -338,6 +345,7 @@ function Elicitation({ item }: { item: PublicElicitation }) {
           </div>
         );
       })}
+      <FormProblem action={answer} />
       <div className="actions">
         <Button type="submit" variant="primary" size="large" disabled={busy}>{item.requests.some((request) => request.mode === "url") ? "Done, continue" : "Send answer"}</Button>
         {canDecline ? <Button size="large" disabled={busy} onClick={() => answer.mutate("decline")}>Decline</Button> : null}

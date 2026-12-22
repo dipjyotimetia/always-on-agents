@@ -2,7 +2,7 @@ import path from "node:path";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
 import { allowsUntrustedRead, evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
-import { applyStandingRules, commandFolder, noteRuleUse, type RuleInput } from "../policy/rules.js";
+import { applyStandingRules, noteRuleUse, targetRefusal, type RuleInput } from "../policy/rules.js";
 import type { AgentDefinition } from "./custom-agents.js";
 import { GENERAL_AGENT } from "./custom-agents.js";
 import type { McpManager } from "../tools/mcp.js";
@@ -12,10 +12,9 @@ import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { stageWorkspace } from "../tools/workspace.js";
 import { checkpoint } from "../tools/checkpoint.js";
 import {
-  editFileTool, listDirTool, readFileTool, realResolve, searchFilesTool, writeFileTool,
+  editFileTool, listDirTool, lockWorkspace, readFileTool, realResolve, searchFilesTool, within, writeFileTool,
 } from "../tools/fs.js";
 import { outlineFileTool } from "../tools/outline.js";
-import { RwLock } from "../util/rwlock.js";
 import { commandsReachNetwork, formatCommandResult, resolveSandbox, runCommand, workspaceCwd } from "../tools/sandbox.js";
 import {
   canWrite, openGate, repairPrompt, shortcutFlags, summarize, verifyOnce,
@@ -25,7 +24,7 @@ import { StallDetector } from "./stall.js";
 import { webFetch } from "../tools/web.js";
 import { BROWSER_TOOLS, browserTarget, runBrowserTool, secretFillTarget, type BrowserManager } from "../tools/browser.js";
 import { searchConfigured, webSearch } from "../tools/search.js";
-import { saveAttachment, type AttachmentReader } from "../tools/attachments.js";
+import { readsAttachments, saveAttachment, type AttachmentReader } from "../tools/attachments.js";
 import { SeenLinks } from "./seen-links.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -39,7 +38,8 @@ import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
 import { recordToolCall } from "../ops/tool-log.js";
 import type { ToolCallOutcome } from "../http/ui/types.js";
-import { TOOL_DEFS, argText, executeTool, type ToolContext } from "./tool-registry.js";
+import { TOOL_DEFS, argText, argumentProblem, executeTool, type ToolContext } from "./tool-registry.js";
+import { cutOffResult } from "./transcript.js";
 import type { AgentMessage, ModelUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
@@ -97,8 +97,11 @@ function isSystemTool(name: string): name is SystemToolName {
   return SYSTEM_TOOLS.has(name);
 }
 
-/** Defers by design, so the policy layer does not wrap it again. */
-const POLICY_EXEMPT = new Set(["request_approval"]);
+/** Defers by design, so an "ask" from the policy is already answered. Only a deny changes anything. */
+export const ALWAYS_DEFERS: ReadonlySet<string> = new Set(["request_approval"]);
+
+/** A background task reports to its parent session; it does not message the operator itself. */
+export const NOT_IN_TASKS: ReadonlySet<string> = new Set(["notify_user", "offer_help"]);
 
 /** Tools that use a secret; the secret broker checks and runs them. */
 export const SECRET_TOOLS = new Set(["proxied_request", "run_with_secret"]);
@@ -109,7 +112,7 @@ export const WEB_RESULT_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** Tools a subagent never gets: it reports to its parent instead of acting on the user's behalf. */
-const PARENT_ONLY = new Set([
+export const PARENT_ONLY = new Set([
   "notify_user", "request_approval", "proxied_request", "set_followup", "record_silence",
   "mark_progress_complete", "write_memory", "spawn_task", "list_tasks", "cancel_task", "propose_skill",
   "run_with_secret", "list_secrets", "browser_fill_secrets", "browser_handover",
@@ -126,18 +129,40 @@ export const CORE_TOOLS = new Set([
 type VerdictContext = Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace" | "links" | "plugins"> &
   Partial<Pick<DispatchContext, "db">>;
 
+/**
+ * The real path that policy rules see, so a symlink cannot dodge them. A path in a job's
+ * copy of the workspace stands for the same path in the original, however it is spelled.
+ */
+function policyPath(ctx: Pick<DispatchContext, "config" | "policyWorkspace">, requested: string): string {
+  const real = realResolve(path.resolve(ctx.config.workspaceDir, requested));
+  if (ctx.policyWorkspace === undefined) return real;
+  const copy = realResolve(ctx.config.workspaceDir);
+  return within(real, copy) ? realResolve(path.join(ctx.policyWorkspace, path.relative(copy, real))) : real;
+}
+
+/** Tools that read the workspace when the call names no path. */
+const DEFAULT_TO_WORKSPACE: ReadonlySet<string> = new Set(["list_dir", "search_files"]);
+
+/** Tools whose path is inside the memory folder. Path rules match the full path, as for files. */
+export const MEMORY_PATH_TOOLS: ReadonlySet<string> = new Set(["read_memory", "write_memory", "mark_progress_complete"]);
+
 export function policyVerdict(ctx: VerdictContext, call: ToolCall): PolicyVerdict {
-  const target = stringField(call.arguments, "path");
-  // Match path rules against the real target, so a symlink cannot dodge them.
-  const args = target !== undefined && SYSTEM_TOOLS.has(call.name)
-    ? { ...call.arguments, resolvedPath: realResolve(path.resolve(ctx.policyWorkspace ?? ctx.config.workspaceDir, target)) }
-    : { ...call.arguments };
+  const target = stringField(call.arguments, "path") ?? (DEFAULT_TO_WORKSPACE.has(call.name) ? "." : undefined);
+  let resolvedPath: string | undefined;
+  let cwd: string | undefined;
+  try {
+    if (target !== undefined && SYSTEM_TOOLS.has(call.name)) resolvedPath = policyPath(ctx, target);
+    if (target !== undefined && MEMORY_PATH_TOOLS.has(call.name)) resolvedPath = realResolve(path.resolve(ctx.config.memoryDir, target));
+    if (call.name === "run_command") cwd = policyPath(ctx, stringField(call.arguments, "cwd") ?? ".");
+  } catch (error) {
+    return { decision: "deny", reason: errorMessage(error) };
+  }
+  const args = { ...call.arguments, ...(resolvedPath === undefined ? {} : { resolvedPath }) };
   const plugin = ctx.plugins?.tool(call.name);
   const input: RuleInput = {
     tool: call.name, args, tainted: ctx.taint.value,
     ...(plugin ? { fallback: plugin.readOnly && !ctx.taint.value ? "allow" : "ask" } : {}),
-    ...(call.name === "run_command"
-      ? { cwd: commandFolder(ctx.policyWorkspace ?? ctx.config.workspaceDir, stringField(call.arguments, "cwd")) } : {}),
+    ...(cwd === undefined ? {} : { cwd }),
   };
   const decided = evaluatePolicy(ctx.policy, input);
   const verdict = ctx.db ? applyStandingRules(ctx.db, decided, input) : decided;
@@ -171,7 +196,8 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
       record({ outcome: "stopped" });
       throw error;
     }
-    record(outcomeOf(call, result, seen.verdict));
+    // A command killed by a stop still returns what it printed; it did not finish.
+    record(ctx.signal.aborted ? { outcome: "stopped" } : outcomeOf(call, result, seen.verdict));
     if (result.ok && !result.deferred && WEB_RESULT_TOOLS.has(call.name)) ctx.links?.add(result.content);
     return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
   });
@@ -211,6 +237,8 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     seen.verdict = { decision: "deny", reason };
     return fail(call.id, reason);
   }
+  const invalid = argumentProblem(call);
+  if (invalid) return fail(call.id, invalid);
   // Servers added in the dashboard (mcp_<server>__<tool>). Each server's own approval
   // mode decides whether a call waits for the operator; the policy file can still deny one.
   if (call.name.startsWith("mcp_") && !call.name.startsWith("mcp__")) {
@@ -248,36 +276,28 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     traced.set({ "aoa.secret.use": true });
     return await dispatchSecretFill(ctx, call, seen);
   }
-  if (POLICY_EXEMPT.has(call.name)) {
-    // It always waits for the operator, so only a "never" rule changes anything.
-    const verdict = applyStandingRules(ctx.db, { decision: "ask", reason: "always asks" }, { tool: call.name, args: call.arguments });
-    if (verdict.decision === "deny") {
-      seen.verdict = verdict;
-      countRule(ctx, verdict, call.name);
-      return fail(call.id, `denied by policy: ${verdict.reason}`);
+  const verdict = policyVerdict(ctx, call);
+  notePolicy(traced, verdict, seen);
+  countRule(ctx, verdict, call.name);
+  if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
+  if (verdict.decision === "ask" && !ALWAYS_DEFERS.has(call.name)) {
+    if (ctx.subagent) {
+      return fail(call.id, `needs operator approval (${verdict.reason}). Do not retry; include this request in your report so the parent agent can ask for approval.`);
     }
-  } else {
-    const verdict = policyVerdict(ctx, call);
-    notePolicy(traced, verdict, seen);
-    countRule(ctx, verdict, call.name);
-    if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
-    if (verdict.decision === "ask") {
-      if (ctx.subagent) {
-        return fail(call.id, `needs operator approval (${verdict.reason}). Do not retry; include this request in your report so the parent agent can ask for approval.`);
-      }
-      const problem = call.name === "save_routine" ? routineRequestProblem(ctx.config, call.arguments) : undefined;
-      if (problem) return fail(call.id, problem);
-      let target: Record<string, unknown> | undefined;
-      try {
-        // The operator decides on a page and an element, not on a bare ref.
-        target = ctx.browser && await browserTarget(ctx.browser, ctx.browserKey ?? ctx.sessionKey, call.name, call.arguments);
-      } catch (error) {
-        return failedCall(ctx, call, error);
-      }
-      const { page: _page, element: _element, ...args } = call.arguments;
-      const stored = target ? { ...call, arguments: { ...args, ...target } } : call;
-      return ctx.guard(() => deferToolCall(ctx, stored, verdict.reason));
+    // Its subagents work inside this run, which ends when a call waits.
+    if (call.name === "delegate") return fail(call.id, `denied by policy: ${verdict.reason}, and delegate cannot wait for approval`);
+    const problem = call.name === "save_routine" ? routineRequestProblem(ctx.config, call.arguments) : undefined;
+    if (problem) return fail(call.id, problem);
+    let target: Record<string, unknown> | undefined;
+    try {
+      // The operator decides on a page and an element, not on a bare ref.
+      target = ctx.browser && await browserTarget(ctx.browser, ctx.browserKey ?? ctx.sessionKey, call.name, call.arguments);
+    } catch (error) {
+      return failedCall(ctx, call, error);
     }
+    const { page: _page, element: _element, ...args } = call.arguments;
+    const stored = target ? { ...call, arguments: { ...args, ...target } } : call;
+    return ctx.guard(() => deferToolCall(ctx, stored, verdict.reason));
   }
   try {
     if (call.name.startsWith("mcp__")) {
@@ -290,11 +310,11 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
       if (!ctx.plugins) return fail(call.id, "no plugins are running");
       const content = await ctx.plugins.callTool(call.name, stripIdempotency(call.arguments), ctx.signal);
       ctx.taint.value = true;
-      return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
+      return { toolCallId: call.id, ok: true, content: wrapUntrusted(resultText(content)) };
     }
     if (SYSTEM_TOOLS.has(call.name)) {
-      const content = await executeSystemTool(ctx.config, call.name, call.arguments, ctx.signal);
-      if (call.name === "web_fetch" || call.name === "web_search" || (call.name === "run_command" && commandsReachNetwork(ctx.config))) {
+      const content = await executeSystemTool(ctx.config, call.name, call.arguments, ctx.signal, targetCheck(ctx, call.name));
+      if (returnsUntrusted(ctx.config, call.name, call.arguments, content)) {
         ctx.taint.value = true;
         return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
       }
@@ -374,7 +394,7 @@ async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, cal
         channel: "approval",
         body: `Approval required to use secret "${spec.name}" (${deferred.id})${reason ? `: ${reason}` : ""}
 ` +
-          `${describeUse(use).slice(0, 1500)}
+          `${clip(describeUse(use), 1500)}
 from ${spec.ref}`,
         meta: { deferredId: deferred.id, toolName: call.name, arguments: args, sessionKey: ctx.sessionKey, secret: spec.name },
         idempotencyKey: `approval:${deferred.id}`,
@@ -480,34 +500,50 @@ function policyArgs(use: SecretUse): Record<string, unknown> {
     : { secret: use.secret, command: use.command };
 }
 
-// Commands may mutate files even if their shell text looks read-only.
-const locks = new Map<string, { lock: RwLock; users: number }>();
-async function locked<T>(config: Config, work: () => T | Promise<T>): Promise<T> {
-  let lock = locks.get(config.workspaceDir);
-  if (!lock) {
-    lock = { lock: new RwLock(), users: 0 };
-    locks.set(config.workspaceDir, lock);
-  }
-  lock.users++;
+/** A plugin's result as text, whatever its code really returned. */
+export function resultText(value: unknown): string {
+  if (typeof value === "string") return value;
   try {
-    return await lock.lock.run("exclusive", work);
-  } finally {
-    if (--lock.users === 0) locks.delete(config.workspaceDir);
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return String(value);
   }
+}
+
+/** Why a rule keeps a file or an address that a running call came upon from the agent. */
+type TargetCheck = (target: { path: string } | { url: string }) => string | undefined;
+
+/** Checks what a search finds and where a page redirects. `approved` when the operator allowed this very call. */
+export function targetCheck(
+  ctx: Pick<DispatchContext, "db" | "config" | "policy" | "policyWorkspace">, tool: string, approved = false,
+): TargetCheck {
+  return (target) => targetRefusal(ctx.db, ctx.policy, {
+    tool, args: "path" in target ? { resolvedPath: policyPath(ctx, target.path) } : target,
+  }, approved);
+}
+
+/** Whether a system tool's result holds text from outside. */
+export function returnsUntrusted(config: Config, name: string, args: Record<string, unknown>, output: string): boolean {
+  if (name === "web_fetch" || name === "web_search") return true;
+  if (name === "write_file" || name === "edit_file") return false;
+  return (name === "run_command" && commandsReachNetwork(config)) || readsAttachments(config, args, output);
 }
 
 /** Execute a system tool with the given arguments. Also used to run approved deferred calls. */
 export async function executeSystemTool(
-  config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal,
+  config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal, refused?: TargetCheck,
 ): Promise<string> {
   if (!isSystemTool(name)) throw new Error(`not a system tool: ${name}`);
-  if (name === "web_fetch" || name === "web_search") return runSystemTool(config, name, args, signal);
-  return locked(config,
-    () => runSystemTool(config, name, args, signal));
+  if (name === "web_fetch" || name === "web_search") return runSystemTool(config, name, args, signal, refused);
+  return lockWorkspace(config, () => {
+    // A stop may have come while this call waited its turn.
+    signal?.throwIfAborted();
+    return runSystemTool(config, name, args, signal, refused);
+  });
 }
 
 async function runSystemTool(
-  config: Config, name: SystemToolName, args: Record<string, unknown>, signal?: AbortSignal,
+  config: Config, name: SystemToolName, args: Record<string, unknown>, signal?: AbortSignal, refused?: TargetCheck,
 ): Promise<string> {
   const str = (key: string) => stringField(args, key) ?? "";
   switch (name) {
@@ -524,7 +560,7 @@ async function runSystemTool(
     case "list_dir":
       return listDirTool(config, str("path") || ".");
     case "search_files":
-      return await searchFilesTool(config, str("pattern"), str("path") || ".");
+      return await searchFilesTool(config, str("pattern"), str("path") || ".", (file) => refused?.({ path: file }) !== undefined);
     case "write_file": {
       const id = await checkpoint(config, `before write_file ${str("path")}`);
       return `${writeFileTool(config, str("path"), str("content"))}${id ? ` (checkpoint ${id})` : ""}`;
@@ -549,7 +585,7 @@ async function runSystemTool(
       return `${formatCommandResult(result)}${id ? `\n(checkpoint ${id})` : ""}`;
     }
     case "web_fetch": {
-      const page = await webFetch(config, str("url"), signal, numberField(args, "offset"));
+      const page = await webFetch(config, str("url"), signal, numberField(args, "offset"), (url) => refused?.({ url }));
       return JSON.stringify({ url: page.url, status: page.status, contentType: page.contentType, text: page.text });
     }
     case "web_search":
@@ -586,11 +622,19 @@ function waiting(toolCallId: string, deferredId: string): ToolResult {
 export function approvalSummary(db: Db, name: string, args: Record<string, unknown>, tainted: boolean): string {
   if (name !== "save_routine") return summarizeArgs(name, args);
   const origin = tainted ? "Careful: this conversation has read untrusted content, which may have shaped this routine.\n" : "";
-  return `${origin}${describeRoutineRequest(db, args)}`.slice(0, 1800);
+  return clip(`${origin}${describeRoutineRequest(db, args)}`, 1800);
+}
+
+/** Cut a request for a message, and say so: what is missing may be the part that matters. */
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n[cut: ${text.length - max} more characters; read the full request before you approve]` : text;
 }
 
 export function summarizeArgs(name: string, args: Record<string, unknown>): string {
-  if (name === "run_command") return `$ ${argText(args, "command")}`.slice(0, 1500);
+  if (name === "run_command") {
+    const cwd = stringField(args, "cwd");
+    return `${clip(`$ ${argText(args, "command")}`, 1500)}${cwd ? `\nin ${cwd}` : ""}`;
+  }
   if (name === "write_file") return `write ${argText(args, "path")} (${argText(args, "content").length} chars)`;
   if (name === "edit_file") return `edit ${argText(args, "path")}`;
   if (name === "outline_file") return `outline ${argText(args, "path")}`;
@@ -603,9 +647,9 @@ export function summarizeArgs(name: string, args: Record<string, unknown>): stri
     const { page: _page, element: _element, ref: _ref, ...rest } = args;
     const what = stringField(args, "element");
     const more = Object.keys(rest).length > 0 ? ` with ${JSON.stringify(rest)}` : "";
-    return `${name.replace("browser_", "")}${what ? ` ${what}` : ""}${more}\non ${page}`.slice(0, 1500);
+    return clip(`${name.replace("browser_", "")}${what ? ` ${what}` : ""}${more}\non ${page}`, 1500);
   }
-  return JSON.stringify(args).slice(0, 1500);
+  return clip(JSON.stringify(args), 1500);
 }
 
 function stripIdempotency(args: Record<string, unknown>): Record<string, unknown> {
@@ -698,7 +742,7 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
 /** Run verification on a disposable copy so the check itself cannot change the candidate. */
 function gateRunner(ctx: DispatchContext): GateRunner {
   return async (command, cwd) => {
-    const job = await locked(ctx.config, () => stageWorkspace(ctx.config));
+    const job = await lockWorkspace(ctx.config, () => stageWorkspace(ctx.config));
     try {
       return await runCommand(job.config, {
         command, cwd: path.relative(ctx.config.workspaceDir, cwd) || ".", signal: ctx.signal,
@@ -747,12 +791,12 @@ export function notCopiedNote(names: readonly string[] | undefined): string {
 export async function workspaceJob<T>(
   parent: DispatchContext, run: (candidate: DispatchContext) => Promise<T>, publish: (result: T) => boolean,
 ): Promise<T> {
-  const job = await locked(parent.config, () => stageWorkspace(parent.config));
+  const job = await lockWorkspace(parent.config, () => stageWorkspace(parent.config));
   try {
     const candidate = { ...parent, config: job.config, policyWorkspace: parent.policyWorkspace ?? parent.config.workspaceDir, notCopied: job.skipped };
     const result = await run(candidate);
     if (publish(result)) {
-      await locked(parent.config, () => {
+      await lockWorkspace(parent.config, () => {
         parent.signal.throwIfAborted();
         parent.guard(job.promote);
       });
@@ -891,7 +935,7 @@ async function runCandidate(
       let stalled: string | undefined;
       for (const call of output.toolCalls) {
         parent.live?.toolStart(call, child.depth, def.name);
-        const result = await dispatchTool(child, call);
+        const result = output.truncated ? cutOffResult(call) : await dispatchTool(child, call);
         parent.live?.toolEnd(call, result, child.depth, def.name);
         const verdict = stall.record(call, result.content);
         if (verdict.kind === "stop") stalled = verdict.reason;

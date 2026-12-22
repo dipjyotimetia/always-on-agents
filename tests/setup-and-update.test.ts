@@ -361,6 +361,10 @@ describe("release checks", () => {
     await withUpdateLock(file, () => expect(withUpdateLock(file, () => Promise.resolve())).rejects.toThrow("another update is running"));
     writeFileSync(`${file}.update-lock`, "999999999");
     expect(await withUpdateLock(file, () => Promise.resolve("ran"))).toBe("ran");
+    // The pid of a program that happens to be running now, in a lock from long ago.
+    writeFileSync(`${file}.update-lock`, String(process.pid));
+    utimesSync(`${file}.update-lock`, new Date(0), new Date(0));
+    expect(await withUpdateLock(file, () => Promise.resolve("ran"))).toBe("ran");
   });
 });
 

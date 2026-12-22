@@ -1,7 +1,9 @@
+import { showHidden } from "../http/ui/text.js";
+
 /** How local and remote commands print: JSON for programs, a table for a person at a terminal. */
 
 export function print(value: unknown, pretty = false): void {
-  console.log(pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value));
+  console.log(showHidden((pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value)) ?? ""));
 }
 
 export type Column<T> = {
@@ -25,7 +27,7 @@ const GAP = "  ";
  * marks could make a command read as another.
  */
 export function cell(value: string | number | null | undefined): string {
-  return String(value ?? "").replace(/[\p{Cc}\p{Zl}\p{Zp}\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim();
+  return String(value ?? "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
 }
 
 function fit(text: string, width: number): string {

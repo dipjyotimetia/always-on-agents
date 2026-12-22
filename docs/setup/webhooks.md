@@ -20,7 +20,7 @@ Stripe, Slack, Linear, Sentry and Standard Webhooks senders show you their secre
 always-on webhook add stripe --type stripe --events invoice.payment_failed --secret-stdin < stripe-secret.txt
 ```
 
-`always-on webhook list` shows every webhook and its address, and `always-on webhook remove <name>` stops one. Changes apply at once, without a restart. With Docker, run the commands inside the container: `docker compose exec agent always-on webhook add ...`.
+`always-on webhook list` shows every webhook and its address, and `always-on webhook remove <name>` stops one. Changes apply at once, without a restart. With Docker, run the commands inside the container: `docker compose exec agent bun dist/cli.js webhook add ...` (with `-T` when the secret comes on stdin).
 
 | `--type` | Checks | Event names |
 | --- | --- | --- |

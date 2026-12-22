@@ -10,6 +10,7 @@ import { useConfirm } from "./ConfirmDialog.js";
 import { DataTable } from "./DataTable.js";
 import { QueryView } from "./ErrorState.js";
 import { Field, Select } from "./form.js";
+import { FormProblem } from "./FormProblem.js";
 import { Badge, Button, Disclosure, Panel, Skeleton } from "./primitives.js";
 
 const DECISIONS = ["ask", "deny", "allow"] as const;
@@ -81,6 +82,7 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
         {decision === "allow" ? <Field label="Days until it ends"><input required type="number" min={1} max={365} value={days} onChange={(event) => setDays(event.target.value)} /></Field> : null}
         <Field label="Note" hint="Optional. Shown with the rule."><input maxLength={300} value={note} onChange={(event) => setNote(event.target.value)} /></Field>
       </div>
+      <FormProblem action={add} />
       <div className="actions"><Button type="submit" variant="primary" disabled={add.isPending}>Add rule</Button></div>
     </form>
   );

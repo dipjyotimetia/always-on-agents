@@ -5,6 +5,8 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** Gemini's opaque signature for this call, which it wants back with the call. */
+  thoughtSignature?: string;
 }
 
 export interface ToolResult {
@@ -19,7 +21,8 @@ export type AgentMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
   | { role: "assistant"; content: string; toolCalls?: ToolCall[] }
-  | { role: "tool"; toolCallId: string; content: string };
+  /** `failed`: the call was refused or went wrong, so the text may repeat what the model asked for. */
+  | { role: "tool"; toolCallId: string; content: string; failed?: true };
 
 export type RunOutcome =
   | { type: "notified"; body: string }
@@ -66,7 +69,9 @@ export interface BrainServed {
 
 export type BrainOutput =
   | ({ type: "message"; content: string; usage?: TokenUsage } & BrainServed)
-  | ({ type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage } & BrainServed);
+  | ({ type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage;
+      /** The reply hit its length limit, so arguments may be missing: do not run the calls. */
+      truncated?: boolean } & BrainServed);
 
 export interface Brain {
   complete(input: BrainInput): Promise<BrainOutput>;

@@ -2,6 +2,14 @@ import type { Db } from "../core/db.js";
 
 type RateLimitRow = { window_start: number; count: number };
 
+/** Whether a bucket has nothing left this minute, without counting a request. */
+export function rateLimitExhausted(db: Db, bucket: string, limitPerMinute: number): boolean {
+  const row = db
+    .prepare<RateLimitRow, [string]>(`SELECT window_start, count FROM rate_limits WHERE bucket = ?`)
+    .get(bucket);
+  return row?.window_start === Math.floor(Date.now() / 60_000) && row.count >= limitPerMinute;
+}
+
 /** Fixed-window rate limiter stored in SQLite. */
 export function checkRateLimit(
   db: Db,

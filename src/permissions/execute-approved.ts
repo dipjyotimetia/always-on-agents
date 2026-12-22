@@ -7,12 +7,13 @@ import {
 } from "./defer.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
+import { loadPolicy, type Policy } from "../policy/policy.js";
 import { recordToolCall } from "../ops/tool-log.js";
 import type { ToolCallOutcome } from "../http/ui/types.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
-import { executeSystemTool, SECRET_TOOLS, SYSTEM_TOOLS } from "../agent/dispatch.js";
+import { executeSystemTool, policyVerdict, resultText, returnsUntrusted, SECRET_TOOLS, SYSTEM_TOOLS, targetCheck } from "../agent/dispatch.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
 import { describeUse, parseSecretFill, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
@@ -20,9 +21,10 @@ import { isSessionTainted } from "../core/db.js";
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
+import { localToolName } from "../mcp/protocol.js";
+import { loadMcpRuntime } from "../mcp/store.js";
 import { isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
 import { saveAttachment, type AttachmentReader } from "../tools/attachments.js";
-import { commandsReachNetwork } from "../tools/sandbox.js";
 import { APPROVABLE_RUNTIME_TOOLS, executeTool } from "../agent/tool-registry.js";
 import { completeExchanges, parseTranscript } from "../agent/transcript.js";
 
@@ -63,12 +65,39 @@ type ApprovedCallOptions = {
   guard: <T>(work: () => T) => T;
   deferredId: string;
   config?: Config;
+  /** The run's policy, so a broken edit of policy.json keeps the last good copy here too. */
+  policy?: Policy;
   mcp?: McpManager;
   plugins?: PluginHost;
   browser?: BrowserManager;
   secrets?: SecretBroker;
   readAttachment?: AttachmentReader;
 };
+
+/** The tool name and arguments that rules know a stored call by. */
+function ruledCall(db: Db, tool: string, args: Record<string, unknown>): { name: string; arguments: Record<string, unknown> } {
+  if (tool === "send_external") return { name: "request_approval", arguments: args };
+  if (tool === "browser_fill_secrets") return { name: tool, arguments: { url: args["page"] } };
+  if (tool !== "mcp_tool") return { name: tool, arguments: args };
+  const { method, params } = recordOrEmpty(args["prepared"]);
+  const remote = method === "resources/read" ? "aoa_read_resource" : method === "prompts/get" ? "aoa_get_prompt"
+    : stringField(recordOrEmpty(params), "name") ?? "";
+  const server = loadMcpRuntime(db, stringField(args, "serverId") ?? "")?.name ?? "";
+  return { name: localToolName(server, remote), arguments: recordOrEmpty(recordOrEmpty(params)["arguments"]) };
+}
+
+/**
+ * Why a stored call may not run although it was approved: a deny wins, as it does over a grant in the
+ * SDK engine. The rule may be newer than the request, or a link may lead somewhere else by now.
+ */
+function deniedNow(opts: ApprovedCallOptions, tool: string, args: Record<string, unknown>): string | undefined {
+  const { db, config, plugins } = opts;
+  if (!config) return undefined;
+  const verdict = policyVerdict({
+    db, config, policy: opts.policy ?? loadPolicy(config.policyPath), taint: { value: false }, ...(plugins ? { plugins } : {}),
+  }, { id: opts.deferredId, ...ruledCall(db, tool, args) });
+  return verdict.decision === "deny" ? `denied by policy: ${verdict.reason}` : undefined;
+}
 
 async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean; result: unknown }> {
   const row = getDeferredCall(opts.db, opts.deferredId);
@@ -91,13 +120,19 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
     .slice(0, 24);
 
   const secrets = opts.secrets;
+  const denied = deniedNow(opts, row.tool_name, args);
   if (SECRET_TOOLS.has(row.tool_name)) {
-    if (secrets) return await executeSecretUse({ ...opts, secrets, row, args, idemKey });
+    if (secrets) return await executeSecretUse({ ...opts, secrets, row, args, idemKey, denied });
     opts.guard(() => markDeferredFailed(opts.db, row.id, "no secrets are configured"));
     return { ok: false, result: { error: "no secrets are configured" } };
   }
 
-  if (row.tool_name === "browser_fill_secrets") return await executeSecretFill({ ...opts, row, args });
+  if (row.tool_name === "browser_fill_secrets") return await executeSecretFill({ ...opts, row, args, denied });
+
+  if (denied !== undefined) {
+    opts.guard(() => markDeferredFailed(opts.db, row.id, denied));
+    return { ok: false, result: { error: denied } };
+  }
 
   try {
     let result: unknown;
@@ -145,15 +180,21 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
             const stored = opts.db.query<{ transcript_json: string }, [string, string]>(
               "SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?",
             ).get(row.session_key, row.inbox_id);
+            const before = isSessionTainted(opts.db, row.inbox_id, row.session_key);
+            const taint = { value: before };
             const output = executeTool({
               db: opts.db, config, inboxId: row.inbox_id, sessionKey: row.session_key,
-              taint: { value: isSessionTainted(opts.db, row.inbox_id, row.session_key) },
+              taint, ...(secrets ? { secrets } : {}),
               eventIds: [],
               // A fork approved later copies the session as it was saved when the call was deferred.
               forkSnapshot: () => completeExchanges(parseTranscript(stored?.transcript_json ?? "[]")),
             }, { id: `approved-${row.id}`, name: row.tool_name, arguments: args });
             if (!output.ok) throw new Error(output.content);
-            const value = { tool: row.tool_name, output: output.content };
+            // Set when the tool returned what an untrusted session wrote, such as a memory file.
+            const value = {
+              tool: row.tool_name, output: secrets ? secrets.redact(output.content) : output.content,
+              ...(taint.value && !before ? { untrusted: true } : {}),
+            };
             markDeferredExecuted(opts.db, row.id, value);
             return value;
           });
@@ -182,16 +223,18 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
         } else if (isPlugin) {
           if (!opts.plugins) throw new Error("no plugins are running");
           const { idempotencyKey: _ignored, ...input } = args;
-          const output = await opts.plugins.callTool(row.tool_name, input, opts.signal);
+          const output = resultText(await opts.plugins.callTool(row.tool_name, input, opts.signal));
           result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
         } else if (isAttachment) {
           if (!opts.readAttachment) throw new Error("email is not configured");
           const output = await saveAttachment(opts.config, opts.readAttachment, args, opts.signal);
           result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
         } else {
-          const output = await executeSystemTool(opts.config, row.tool_name, args, opts.signal);
-          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" || row.tool_name === "web_search" ||
-            (row.tool_name === "run_command" && opts.config !== undefined && commandsReachNetwork(opts.config)) };
+          const { config } = opts;
+          const refused = row.tool_name === "search_files" || row.tool_name === "web_fetch"
+            ? targetCheck({ db: opts.db, config, policy: opts.policy ?? loadPolicy(config.policyPath) }, row.tool_name, true) : undefined;
+          const output = await executeSystemTool(config, row.tool_name, args, opts.signal, refused);
+          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: returnsUntrusted(config, row.tool_name, args, output) };
         }
         break;
       }
@@ -221,6 +264,7 @@ async function executeSecretUse(opts: {
   row: DeferredCall;
   args: Record<string, unknown>;
   idemKey: string;
+  denied: string | undefined;
 }): Promise<{ ok: boolean; result: unknown }> {
   const { db, row, secrets } = opts;
   const use = parseSecretUse(row.tool_name, opts.args);
@@ -237,6 +281,7 @@ async function executeSecretUse(opts: {
     return { ok: false, result: { error: message } };
   };
   if (typeof use === "string") return failWith(use);
+  if (opts.denied !== undefined) return failWith(opts.denied, "denied");
   if (!opts.config) return failWith("runtime config unavailable for approved tool");
   if (isSessionTainted(db, row.inbox_id, row.session_key)) {
     return failWith("secrets are off for this session because it has read untrusted content", "denied");
@@ -274,6 +319,7 @@ async function executeSecretFill(opts: {
   browser?: BrowserManager;
   row: DeferredCall;
   args: Record<string, unknown>;
+  denied: string | undefined;
 }): Promise<{ ok: boolean; result: unknown }> {
   const { db, row, args, secrets, browser, config } = opts;
   const fill = parseSecretFill(args);
@@ -296,6 +342,7 @@ async function executeSecretFill(opts: {
     return { ok: false, result: untrusted ? { error: message, untrusted } : { error: message } };
   };
   if (typeof fill === "string") return failWith(fill);
+  if (opts.denied !== undefined) return failWith(opts.denied, "denied");
   if (!config || !secrets || !browser) return failWith("secrets or browser control are turned off");
   if (!isStringArray(elements)) return failWith("the stored request does not name its fields");
   const problem = checkSecretFill(secrets, fill, page);

@@ -76,7 +76,7 @@ The control UI works on a phone, over [Tailscale](docs/setup/tailscale.md) with 
 
 ### On your own machine
 
-One file, for Linux or macOS, with no root, Bun or Docker. The agent works with your machine: it reads the folders you allow and runs commands in a sandbox (install `bubblewrap` and `git` first on Linux).
+One file, for Linux or macOS, with no root, Bun or Docker. The agent works with your machine: it reads the folders you allow and runs commands in a sandbox (on Linux, install `bubblewrap`, `git` and `ripgrep` first).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/install.sh | bash
@@ -108,7 +108,7 @@ git clone https://github.com/dipjyotimetia/always-on-agents.git && cd always-on-
 ./scripts/setup.sh
 ```
 
-Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (or builds it if that fails), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Create a password when prompted, then open <http://localhost:8787/ui>. If you skip setup, the dashboard accepts `APPROVAL_SECRET` from `.env` until you configure a password. Re-running it is safe; `./scripts/setup.sh update` upgrades (it backs up first, and returns to the old version if the new one does not start) and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
+Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (if that fails it asks what to do, or stops without a terminal), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Create a password when prompted, then open <http://localhost:8787/ui>. If you skip setup, the dashboard accepts `APPROVAL_SECRET` from `.env` until you configure a password. Re-running it is safe; `./scripts/setup.sh update` upgrades (it backs up first, and returns to the old version if the new one does not start) and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
 
 ### See what it is doing
 
@@ -267,7 +267,7 @@ Add-ons for either setup:
 
 ## Contributing
 
-Run `bun run check` (typecheck, lint and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks, ShellChecks the install scripts and validates every Compose combination it can generate, and builds and smoke-tests the Docker image, including the bubblewrap sandbox and a one-command install with the observability profile. [`release.yml`](.github/workflows/release.yml) publishes the image. See [Development](docs/development.md).
+Run `bun run check` (typecheck, lint and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks, ShellChecks the install scripts and validates every Compose combination it can generate, and builds and smoke-tests the Docker image, including the bubblewrap sandbox and a one-command install with the observability profile. [`release.yml`](.github/workflows/release.yml) publishes the images and executables. See [Development](docs/development.md).
 
 ## License
 

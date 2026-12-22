@@ -3,9 +3,11 @@ import { createAnthropicBrain } from "./anthropic.js";
 import { createGeminiBrain } from "./gemini.js";
 import { createMockBrain } from "./mock.js";
 import { createOpenAiBrain } from "./openai.js";
-import { providerForModel, requireKey, resolveBrainKind, type ResolvedBrain } from "./label.js";
+import { defaultModel, providerForModel, requireKey, resolveBrainKind, type ResolvedBrain } from "./label.js";
 import type { Brain } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
+import { failureKind } from "../../util/failures.js";
+import { isRecord } from "../../util/json.js";
 import { log } from "../../ops/log.js";
 import { countIncident, spanEvent } from "../../ops/telemetry.js";
 
@@ -24,19 +26,9 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
   };
 }
 
-function modelFor(config: Config, kind: ResolvedBrain, model: string | undefined): string {
-  if (model) return model;
-  switch (kind) {
-    case "anthropic": return config.anthropicModel;
-    case "openai": return config.openaiModel;
-    case "gemini": return config.geminiModel;
-    default: return "mock";
-  }
-}
-
 /** A brain for one provider, with an optional model override. */
 export function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
-  return labeled(createUnlabeledBrain(config, kind, model), kind, modelFor(config, kind, model));
+  return labeled(createUnlabeledBrain(config, kind, model), kind, model ?? defaultModel(config, kind));
 }
 
 function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: string): Brain {
@@ -69,6 +61,8 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
 
 /**
  * Try each brain in order. A provider error (not an abort) falls through to the next one.
+ * When all fail, an outage wins over other errors: the event then waits for the provider to
+ * come back, instead of dying because a fallback has a bad key.
  * Used for BRAIN_FALLBACK, e.g. BRAIN=anthropic BRAIN_FALLBACK=openai,gemini.
  */
 export function withFallback(brains: Brain[]): Brain {
@@ -78,12 +72,14 @@ export function withFallback(brains: Brain[]): Brain {
     ...(only?.label ? { label: only.label } : {}),
     async complete(input) {
       let last: unknown;
+      let outage: unknown;
       for (const brain of brains) {
         try {
           return await brain.complete(input);
         } catch (error) {
           if (input.signal?.aborted) throw error;
           last = error;
+          if (outage === undefined && failureKind(error) === "outage") outage = error;
           const provider = brain.label?.provider ?? "unknown";
           log.error("brain.fallback", { error: errorMessage(error), provider, model: brain.label?.model });
           // Recorded on the active chat span, so the trace shows which provider failed before the one that answered.
@@ -93,9 +89,38 @@ export function withFallback(brains: Brain[]): Brain {
           countIncident("aoa.brain.fallbacks", { provider });
         }
       }
-      throw last instanceof Error ? last : new Error(String(last));
+      const thrown = outage ?? last;
+      throw thrown instanceof Error ? thrown : new Error(String(thrown));
     },
   };
+}
+
+/**
+ * Text cut in the middle of an emoji, or sent that way by a server, holds half a character.
+ * Providers can refuse a request over it, and it would stay in the transcript, so the session
+ * would fail for good. The half is replaced with U+FFFD on the way out.
+ */
+export function sendingWholeCharacters(brain: Brain): Brain {
+  return {
+    ...(brain.label ? { label: brain.label } : {}),
+    complete: (input) => brain.complete({
+      ...input,
+      messages: input.messages.map((message) => message.role === "assistant" && message.toolCalls
+        ? { ...message, content: message.content.toWellFormed(), toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: wholeCharacters(call.arguments) })) }
+        : { ...message, content: message.content.toWellFormed() }),
+      tools: input.tools.map((tool) => ({ ...tool, description: tool.description.toWellFormed() })),
+      ...(input.cacheableSystemPrefix === undefined ? {} : { cacheableSystemPrefix: input.cacheableSystemPrefix.toWellFormed() }),
+    }),
+  };
+}
+
+function wholeCharacters(args: Record<string, unknown>): Record<string, unknown> {
+  const fix = (value: unknown): unknown => {
+    if (typeof value === "string") return value.toWellFormed();
+    if (Array.isArray(value)) return value.map(fix);
+    return isRecord(value) ? wholeCharacters(value) : value;
+  };
+  return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, fix(value)]));
 }
 
 export type BrainResolver = (model?: string) => Brain;
@@ -134,7 +159,7 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
           // A fallback without a key is skipped.
         }
       }
-      brain = withFallback(chain);
+      brain = sendingWholeCharacters(withFallback(chain));
       cache.set(key, brain);
     }
     return brain;

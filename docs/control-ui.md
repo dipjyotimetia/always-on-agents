@@ -23,7 +23,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 ### Overview
 
-What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen.
+What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
 In the terminal: `always-on metrics`.
 
@@ -37,7 +37,7 @@ Every model turn, assistant message and tool call as it happens, including fan-o
 
 ### Conversations
 
-Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). When a run ended without a message, the list says so and the run says why. Untrusted sessions can be cleared here.
+Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. Untrusted sessions can be cleared here.
 
 In the terminal: `always-on chat`.
 
@@ -45,7 +45,7 @@ In the terminal: `always-on chat`.
 
 ### Approvals
 
-Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided and links to the audit log.
+Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. The history shows who decided and links to the audit log.
 
 In the terminal: `always-on approval list`.
 
@@ -69,7 +69,7 @@ In the terminal: `always-on goal list`, `always-on offers`.
 
 ### Schedules
 
-Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it. The heartbeat and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on here; when `HEARTBEAT_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers and follow-ups are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
+Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it, and its times are in the agent's time zone (`TZ`), which the page names. The heartbeat and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on here; when `HEARTBEAT_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers and follow-ups are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
 
 In the terminal: `always-on routine list`, `always-on heartbeat enable`, `always-on dream enable`.
 

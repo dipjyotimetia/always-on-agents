@@ -182,7 +182,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     "INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   ).run(key, value);
   const seen = (messageId: string) => Boolean(db.query<{ id: number }, [string]>(
-    "SELECT id FROM events WHERE source = 'email' AND source_id = ?",
+    "SELECT id FROM events WHERE inbox_id = 'default' AND source = 'email' AND source_id = ?",
   ).get(`agentmail:${messageId}`));
 
   function senderAllowed(from: string): boolean {
@@ -349,7 +349,8 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         signal,
       }), "agentmail message list");
       for (const item of list.messages ?? []) {
-        if (item.timestamp > newest) newest = item.timestamp;
+        // One date that cannot be read must not stop the cursor for good.
+        if (item.timestamp > newest && !Number.isNaN(Date.parse(item.timestamp))) newest = item.timestamp;
         if (item.labels?.includes("sent") || held.has(item.message_id) || unwanted.has(item.message_id) || seen(item.message_id)) continue;
         if (await take(item.message_id, signal)) added++;
       }

@@ -114,11 +114,13 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) => withRunt
   const database = databaseSummary(runtime.config);
   const exposure = await gatherExposure(runtime.config, runtime.tailscale, { sandbox });
   const pricing = pricingDoctor(runtime.config);
+  const agentProblems: string[] = [];
+  const agents = loadAgents(runtime.config.agentsDir, (file, error) => { agentProblems.push(`${file}: ${errorMessage(error)}`); });
   const telemetryProbe = probeExporters ? await probeTelemetry(runtime.config) : undefined;
   const checks = await healthChecks({
     config: runtime.config, db: runtime.db, installation, database, exposure, pricing, sandbox, sandboxProbe: probe,
     ...(setupProblem ? { setupProblem } : {}), ...(telemetryProbe ? { telemetryProbe } : {}), probe: probeExporters,
-    secretProblems: runtime.secrets.problems, pluginProblems: runtime.plugins.problems,
+    agentProblems, secretProblems: runtime.secrets.problems, pluginProblems: runtime.plugins.problems,
     webhookProblems: await webhookProblems(runtime),
   });
   const ok = !checks.some((check) => check.status === "fail");
@@ -156,7 +158,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) => withRunt
       },
     } : {}),
     inContainer: existsSync("/.dockerenv") || existsSync("/run/.containerenv"),
-    agents: [...loadAgents(runtime.config.agentsDir).keys()],
+    agents: [...agents.keys()],
     skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
     runningAsRoot: process.getuid?.() === 0,
     database,

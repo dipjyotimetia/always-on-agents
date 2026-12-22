@@ -999,7 +999,8 @@
   margin: 0;
 }
 
-.stack > .banner {
+.stack > .banner,
+.form > .banner {
   border-radius: var(--r1);
 }
 

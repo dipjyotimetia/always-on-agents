@@ -2,7 +2,8 @@ name: Release
 
 # Builds, tests and publishes always-on-agents. See docs/release-and-distribution.md.
 #
-#   main          CI checks -> candidate images (sha-<short>) -> image and native
+#   main          CI checks -> candidate images (sha-<short>, and
+#                 sha-<short>-X.Y.Z for a tag) -> image and native
 #                 tests -> move edge / edge-nobrowser to the tested digests.
 #   tag vX.Y.Z    The same, for the exact tagged commit, then: a draft GitHub
 #                 Release with four executables, SHA256SUMS and attestations;
@@ -40,7 +41,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       release: ${{ steps.v.outputs.release }}
       stable: ${{ steps.v.outputs.stable }}
-      short: ${{ steps.v.outputs.short }}
+      candidate: ${{ steps.v.outputs.candidate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,9 +56,8 @@ jobs:
           set -euo pipefail
           pkg="$(jq -r .version package.json)"
           short="$(git rev-parse --short=7 HEAD)"
-          echo "short=$short" >> "$GITHUB_OUTPUT"
           if [ "$REF_TYPE" != tag ]; then
-            printf 'version=%s\nrelease=false\nstable=false\n' "$pkg-dev.$short" >> "$GITHUB_OUTPUT"
+            printf 'version=%s\ncandidate=%s\nrelease=false\nstable=false\n' "$pkg-dev.$short" "sha-$short" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! [[ "$REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
@@ -70,16 +70,17 @@ jobs:
           if gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null | grep -qx false; then
             echo "::error::Release $REF_NAME is already published. Publish a new patch version instead."; exit 1
           fi
-          # A draft release means an earlier run of this tag stopped part-way; resuming
-          # it is allowed, and publish only accepts tags already on the tested digests.
-          draft="$(gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null || true)"
-          if [ "$draft" != true ] && docker manifest inspect "$IMAGE:$version" >/dev/null 2>&1; then
-            echo "::error::$IMAGE:$version already exists. Published versions are never overwritten."; exit 1
+          # To resume a release that stopped part-way, re-run its failed jobs: that skips
+          # this job and keeps the tested digests. A full re-run would build new ones.
+          if docker manifest inspect "$IMAGE:$version" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:$version already exists and is never overwritten. Re-run only the failed jobs, or publish a new patch version."; exit 1
           fi
           stable=true
           case "$version" in *-*) stable=false ;; esac
           {
             echo "version=$version"
+            # Its own tag: the run for the same commit on main builds other images.
+            echo "candidate=sha-$short-$version"
             echo "release=true"
             echo "stable=$stable"
           } >> "$GITHUB_OUTPUT"
@@ -144,7 +145,7 @@ jobs:
             latest=false
             suffix=${{ matrix.suffix }}
           tags: |
-            type=sha
+            type=raw,value=${{ needs.prepare.outputs.candidate }}
           labels: |
             org.opencontainers.image.title=always-on-agents
             org.opencontainers.image.description=Always-on personal agent runtime (Bun, TypeScript)${{ matrix.variant == 'nobrowser' && ', without Chromium' || '' }}
@@ -203,16 +204,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Resolve the sha-<short> tags to digests once; later jobs use only these
+      - name: Resolve the candidate tags to digests once; later jobs use only these
         id: d
         env:
-          SHORT: ${{ needs.prepare.outputs.short }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
         run: |
           set -euo pipefail
           for pair in full= nobrowser=-nobrowser; do
             name="${pair%%=*}" suffix="${pair#*=}"
-            digest="$(docker buildx imagetools inspect "$IMAGE:sha-$SHORT$suffix" --format '{{json .Manifest.Digest}}' | tr -d '"')"
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for sha-$SHORT$suffix"; exit 1; }
+            digest="$(docker buildx imagetools inspect "$IMAGE:$CANDIDATE$suffix" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $CANDIDATE$suffix"; exit 1; }
             echo "$name=$digest" >> "$GITHUB_OUTPUT"
           done
 

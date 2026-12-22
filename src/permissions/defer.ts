@@ -143,45 +143,6 @@ function queueDecision(
   });
 }
 
-/** Dangerous-action classifier (auto mode stand-in). */
-export function classifyRisk(
-  toolName: string,
-  args: Record<string, unknown>,
-): "allow" | "block" | "defer" {
-  if (
-    toolName === "request_approval" ||
-    toolName === "send_external" ||
-    toolName === "proxied_request"
-  ) {
-    return "defer";
-  }
-  if (toolName === "mark_progress_complete") {
-    return "allow";
-  }
-  if (toolName === "shell" || toolName === "bash") {
-    const { command } = args;
-    const cmd = String(command ?? "");
-    if (
-      /\b(rm\s+-rf|mkfs|dd\s+if=|curl\s+[^\n]*\|\s*(ba)?sh|wget\s+[^\n]*\|\s*(ba)?sh|chmod\s+777)\b/i.test(
-        cmd,
-      )
-    ) {
-      return "block";
-    }
-    if (/\b(curl|wget|nc|ncat|ssh|scp)\b/i.test(cmd)) {
-      return "defer";
-    }
-  }
-  if (toolName === "write_memory") {
-    const { provenance, path } = args;
-    const prov = String(provenance ?? "");
-    const p = String(path ?? "");
-    if (p === "instructions.md") return "block";
-    if (prov === "user" && !p.startsWith("notes/preferences")) return "defer";
-  }
-  return "allow";
-}
-
 /**
  * Record an operator decision and queue the approval event that resumes the session,
  * in one transaction. Shared by the HTTP endpoint and chat adapters.

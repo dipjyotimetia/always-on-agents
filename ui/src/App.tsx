@@ -12,7 +12,7 @@ import { useRoute } from "./lib/use-route.js";
 import { preloadViews, VIEW_COMPONENTS } from "./lib/views.js";
 
 function Signed() {
-  const { signOut } = useAuth();
+  const { expire } = useAuth();
   const [route, navigate] = useRoute();
   // The bars follow a click at once; the old view stays until the next one is ready, so nothing flashes.
   const next = useDeferredValue(route);
@@ -22,7 +22,7 @@ function Signed() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new view starts at its top.
   useEffect(() => { window.scrollTo(0, 0); }, [shown.view]);
   return (
-    <LiveProvider onUnauthorized={signOut}>
+    <LiveProvider onUnauthorized={expire}>
       <Shell route={route} navigate={navigate} loading={shown !== route}>
         <ErrorBoundary resetKey={shown.view}>
           <Suspense fallback={<Skeleton lines={6} block />}>

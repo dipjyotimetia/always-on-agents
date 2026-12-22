@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/label.js";
@@ -33,18 +33,34 @@ function envString(name: string): string | undefined {
   return process.env[name]?.trim() ? process.env[name] : undefined;
 }
 
-function resolvedPath(raw: string | undefined): string | undefined {
-  return raw ? path.resolve(raw) : undefined;
+/** An absolute path. Only a shell expands ~, so a settings file would create a folder with that name. */
+function fullPath(name: string, raw: string): string {
+  if (/^~(\/|$)/.test(raw)) throw new Error(`${name}: ~ is not expanded in settings; write the full path, such as ${path.join(homedir(), raw.slice(1))}`);
+  return path.resolve(raw);
 }
 
-/** A whole number of 0 or more. A typo such as 2oo stops startup instead of becoming 2. */
-function envInt(name: string, fallback: number): number {
+function envPath(name: string): string | undefined {
+  const raw = envString(name);
+  return raw === undefined ? undefined : fullPath(name, raw);
+}
+
+function envPaths(name: string): string[] {
+  return envList(name).map((item) => fullPath(name, item));
+}
+
+/** A whole number of MIN or more. A typo such as 2oo stops startup instead of becoming 2. */
+function envInt(name: string, fallback: number, min = 0, hint = ""): number {
   const raw = envString(name)?.trim();
   if (raw === undefined) return fallback;
   const n = Number(raw);
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new Error(`${name} must be a whole number, got "${raw}"`);
+  if (n < min) throw new Error(`${name} must be ${min} or more, got ${raw}${hint}`);
   return n;
 }
+
+/** For caps that some take 0 to lift: here it would leave every message waiting. */
+const NO_ZERO = "; there is no value for unlimited. To pause the agent, use always-on stop";
+const IN_MS = "; it is in milliseconds, so 60000 is a minute";
 
 function parseVaultKey(raw: string | undefined): string | undefined {
   if (!raw?.trim()) return undefined;
@@ -61,8 +77,16 @@ export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): s
   SETTINGS.set(name, { secret: true });
   if (!SETTINGS.has(`${name}_FILE`)) SETTINGS.set(`${name}_FILE`, { secret: false });
   const file = env[`${name}_FILE`];
-  if (file) return readFileSync(file, "utf8").trim() || undefined;
-  return env[name] || undefined;
+  if (!file?.trim()) return env[name]?.trim() ? env[name] : undefined;
+  let value: string;
+  try {
+    value = readFileSync(file, "utf8").trim();
+  } catch (error) {
+    throw new Error(`${name}_FILE: cannot read ${file} (${error instanceof Error ? error.message : String(error)})`, { cause: error });
+  }
+  // Going on without it would mean the demo model, or a new operator secret at each start.
+  if (!value) throw new Error(`${name}_FILE: ${file} is empty; put the value in it, or remove the setting`);
+  return value;
 }
 
 /** True when the value is one of the given string literals. */
@@ -84,6 +108,17 @@ function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:
   if (raw === undefined) return fallback;
   return raw.split(separator).map((item) => item.trim()).filter(Boolean);
 }
+
+/** A list whose entries must have a form that can match; a wrong one would be ignored without a word. */
+function envMatching(name: string, form: RegExp, expected: string, separator?: RegExp): string[] {
+  const items = envList(name, [], separator);
+  const wrong = items.find((item) => !form.test(item));
+  if (wrong !== undefined) throw new Error(`${name}: "${wrong}" can never match; use ${expected}`);
+  return items;
+}
+
+const DISCORD_ID = /^\d+$/;
+const DISCORD_ID_HELP = "the number that Discord's Copy ID gives (turn on Developer Mode), not a name";
 
 const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisfies readonly BrainKind[];
 export const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
@@ -130,11 +165,12 @@ export function runningInContainer(env: NodeJS.ProcessEnv = process.env): boolea
     Boolean(container || KUBERNETES_SERVICE_HOST || AOA_VERSION) || (IS_SANDBOX === "1" && Boolean(SANDBOX_ID));
 }
 
-function envNumber(name: string, fallback: number): number {
+/** An amount of money above 0. */
+function envBudget(name: string, fallback: number): number {
   const raw = envString(name)?.trim();
   if (raw === undefined) return fallback;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) throw new Error(`${name} must be a number of 0 or more, got "${raw}"`);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${name} must be a number above 0, got "${raw}"${NO_ZERO}`);
   return n;
 }
 
@@ -493,13 +529,13 @@ function makeDir(dir: string, setting: "DATA_DIR" | "WORKSPACE_DIR"): void {
 }
 
 function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
-  const dataDir = path.resolve(overrides.dataDir ?? envString("DATA_DIR") ?? "./data");
+  const dataDir = path.resolve(overrides.dataDir ?? envPath("DATA_DIR") ?? "./data");
   makeDir(dataDir, "DATA_DIR");
   closeToOthers(dataDir);
   mkdirSync(path.join(dataDir, "memory"), { recursive: true });
   mkdirSync(path.join(dataDir, "transcripts"), { recursive: true });
   const workspaceDir = path.resolve(
-    overrides.workspaceDir ?? envString("WORKSPACE_DIR") ?? path.join(path.dirname(dataDir), "workspace"),
+    overrides.workspaceDir ?? envPath("WORKSPACE_DIR") ?? path.join(path.dirname(dataDir), "workspace"),
   );
   makeDir(workspaceDir, "WORKSPACE_DIR");
   return { dataDir, workspaceDir };
@@ -513,7 +549,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     transcriptsDir: path.join(dataDir, "transcripts"),
     stopPath: path.join(dataDir, "STOP"),
     workspaceDir,
-    readRoots: overrides.readRoots ?? envList("FS_READ_ROOTS").map((item) => path.resolve(item)),
+    readRoots: overrides.readRoots ?? envPaths("FS_READ_ROOTS"),
     policyPath: path.join(dataDir, "policy.json"),
     secretsPath: path.join(dataDir, "secrets.json"),
     secretsCacheSeconds: overrides.secretsCacheSeconds ?? 300,
@@ -528,7 +564,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     checkpointsDir: path.join(dataDir, "checkpoints"),
     backupsDir: path.join(dataDir, "backups"),
     backupKeep: overrides.backupKeep ?? envInt("BACKUP_KEEP", 7),
-    backupCopyDir: overrides.backupCopyDir ?? resolvedPath(envString("BACKUP_COPY_DIR")),
+    backupCopyDir: overrides.backupCopyDir ?? envPath("BACKUP_COPY_DIR"),
     browserProfileDir: path.join(dataDir, "browser-profile"),
     sdkHomeDir: path.join(dataDir, "sdk-home"),
   };
@@ -544,12 +580,12 @@ function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
     openaiApiKey: overrides.openaiApiKey ?? envSecret("OPENAI_API_KEY"),
     openaiModel: overrides.openaiModel ?? envString("OPENAI_MODEL") ?? "gpt-5.5",
     openaiBaseUrl: overrides.openaiBaseUrl ?? envString("OPENAI_BASE_URL") ?? "https://api.openai.com/v1",
-    geminiApiKey: overrides.geminiApiKey ?? envSecret("GEMINI_API_KEY") ?? envString("GOOGLE_API_KEY"),
+    geminiApiKey: overrides.geminiApiKey ?? envSecret("GEMINI_API_KEY") ?? envSecret("GOOGLE_API_KEY"),
     geminiModel: overrides.geminiModel ?? envString("GEMINI_MODEL") ?? "gemini-3.8-flash",
     geminiBaseUrl: overrides.geminiBaseUrl ?? envString("GEMINI_BASE_URL"),
     engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
-    maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envNumber("MAX_BUDGET_USD_PER_RUN", 2),
+    maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envBudget("MAX_BUDGET_USD_PER_RUN", 2),
     compactWithModel: overrides.compactWithModel ?? true,
     costPerMTokIn: overrides.costPerMTokIn ?? 3,
     costPerMTokOut: overrides.costPerMTokOut ?? 15,
@@ -559,11 +595,11 @@ function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
 
 function limitsConfig(overrides: Partial<Config>): LimitsConfig {
   return {
-    maxTurnsPerRun: overrides.maxTurnsPerRun ?? envInt("MAX_TURNS_PER_RUN", 40),
-    maxTokensPerRun: overrides.maxTokensPerRun ?? envInt("MAX_TOKENS_PER_RUN", 400_000),
-    maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000),
-    maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200),
-    maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000),
+    maxTurnsPerRun: overrides.maxTurnsPerRun ?? envInt("MAX_TURNS_PER_RUN", 40, 1, NO_ZERO),
+    maxTokensPerRun: overrides.maxTokensPerRun ?? envInt("MAX_TOKENS_PER_RUN", 400_000, 1, NO_ZERO),
+    maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000, 1000, IN_MS),
+    maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200, 1, NO_ZERO),
+    maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000, 1, NO_ZERO),
     minFollowupSeconds: overrides.minFollowupSeconds ?? 60,
     maxActiveFollowups: overrides.maxActiveFollowups ?? 20,
     retentionDays: overrides.retentionDays ?? envInt("RETENTION_DAYS", 0),
@@ -594,13 +630,13 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     allowPublicBind: overrides.allowPublicBind ?? envBool("ALLOW_PUBLIC_BIND", false),
     allowFunnelEvents: overrides.allowFunnelEvents ?? envBool("ALLOW_FUNNEL_EVENTS", false),
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
-    uiDir: "uiDir" in overrides ? overrides.uiDir : resolvedPath(envString("UI_DIR")),
+    uiDir: "uiDir" in overrides ? overrides.uiDir : envPath("UI_DIR"),
     // Host values may carry a port, so this list splits on commas only.
-    allowedHosts: overrides.allowedHosts ?? envList("ALLOWED_HOSTS", [], /,/),
+    allowedHosts: overrides.allowedHosts ?? envMatching("ALLOWED_HOSTS", /^[^/*\s]+$/, "a host name, with :port if clients send it, and no https://", /,/),
     trustedProxies: overrides.trustedProxies ?? envList("TRUSTED_PROXIES", [], /,/),
     publicOrigin: overrides.publicOrigin ?? (envString("PUBLIC_ORIGIN") || undefined),
     socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
-    tailscaleUsers: (overrides.tailscaleUsers ?? envList("TAILSCALE_USERS", [], /,/)).map((login) => login.toLowerCase()),
+    tailscaleUsers: (overrides.tailscaleUsers ?? envMatching("TAILSCALE_USERS", /^[^@\s]+@[^@\s]+$/, "a full login such as you@example.com or you@github", /,/)).map((login) => login.toLowerCase()),
     tailscaleNodes: (overrides.tailscaleNodes ?? envList("TAILSCALE_NODES", [], /,/)).map((node) => node.toLowerCase().replace(/\.$/, "")),
     tailscaleHostname: overrides.tailscaleHostname ?? (envString("TAILSCALE_HOSTNAME") || undefined),
     tailscaleSocket: overrides.tailscaleSocket ?? envString("TAILSCALE_SOCKET") ?? "/var/run/tailscale/tailscaled.sock",
@@ -624,8 +660,8 @@ function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
     executorSocket: overrides.executorSocket ?? envString("EXECUTOR_SOCKET") ?? "/run/aoa-executor/command.sock",
     dockerImage: overrides.dockerImage ?? envString("SANDBOX_DOCKER_IMAGE") ?? "alpine:3.22",
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
-    sandboxHidePaths: overrides.sandboxHidePaths ?? [...defaultHiddenPaths(), ...envList("SANDBOX_HIDE_PATHS").map((item) => path.resolve(item))],
-    commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),
+    sandboxHidePaths: overrides.sandboxHidePaths ?? [...defaultHiddenPaths(), ...envPaths("SANDBOX_HIDE_PATHS")],
+    commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000, 1000, IN_MS),
     maxToolOutputBytes: overrides.maxToolOutputBytes ?? 64_000,
     webFetchMaxBytes: overrides.webFetchMaxBytes ?? 400_000,
     webFetchAllowPrivate: overrides.webFetchAllowPrivate ?? envBool("WEB_FETCH_ALLOW_PRIVATE", false),
@@ -643,9 +679,9 @@ function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
 function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
   return {
     discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
-    discordAllowedUserIds: overrides.discordAllowedUserIds ?? envList("DISCORD_ALLOWED_USER_IDS"),
+    discordAllowedUserIds: overrides.discordAllowedUserIds ?? envMatching("DISCORD_ALLOWED_USER_IDS", DISCORD_ID, DISCORD_ID_HELP),
     discordChannelId: overrides.discordChannelId ?? envString("DISCORD_CHANNEL_ID"),
-    discordAllowedChannelIds: overrides.discordAllowedChannelIds ?? envList("DISCORD_ALLOWED_CHANNEL_IDS", [], /,/),
+    discordAllowedChannelIds: overrides.discordAllowedChannelIds ?? envMatching("DISCORD_ALLOWED_CHANNEL_IDS", DISCORD_ID, DISCORD_ID_HELP, /,/),
     discordApprovals: overrides.discordApprovals ?? envEnum("DISCORD_APPROVALS", DISCORD_APPROVAL_MODES, "on"),
     discordRateLimitPerMinute: overrides.discordRateLimitPerMinute ?? 20,
     agentmailApiKey: overrides.agentmailApiKey ?? envSecret("AGENTMAIL_API_KEY"),
@@ -655,7 +691,7 @@ function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
       // Set but empty means polling only, so blank is not the same as unset here.
       : envString("AGENTMAIL_WEBSOCKET_URL") ?? (process.env["AGENTMAIL_WEBSOCKET_URL"] === undefined ? "wss://ws.agentmail.to" : undefined),
     agentmailPollSeconds: overrides.agentmailPollSeconds ?? 60,
-    agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envList("AGENTMAIL_ALLOWED_SENDERS", [], /,/))
+    agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envMatching("AGENTMAIL_ALLOWED_SENDERS", /^[^@\s]*@[^@\s]+$/, "you@example.com, or @example.com for a whole domain", /,/))
       .map((sender) => sender.toLowerCase()),
   };
 }
@@ -762,7 +798,7 @@ function assertHttpUrl(name: string, value: string | undefined): void {
   } catch {
     throw new Error(`${name} must be an http(s) URL`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`${name} must be an http(s) URL`);
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`${name} must be an http(s) URL, starting with http:// or https://`);
   if (url.username || url.password) throw new Error(`${name} must not carry credentials; use headers or keys`);
 }
 
@@ -795,8 +831,89 @@ function assertTelemetry(config: Config): void {
   if (!samplers.includes(config.otelTracesSampler)) throw new Error(`Unknown OTEL_TRACES_SAMPLER value: ${config.otelTracesSampler}`);
 }
 
+/** Unknown zones count as UTC without a word, so every routine would run at the wrong hour. */
+function assertTimeZone(): void {
+  const zone = envString("TZ")?.trim();
+  if (!zone || zone.startsWith(":") || new Intl.DateTimeFormat().resolvedOptions().timeZone !== "UTC") return;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+  } catch {
+    throw new Error(`TZ: "${zone}" is not a known time zone; use a name such as Australia/Sydney or UTC`);
+  }
+}
+
+/** The Claude Agent SDK runs Claude and nothing else. A caller that passes brain: "mock" replaces the SDK too. */
+function assertEngine(config: Config, overrides: Partial<Config>): void {
+  if (config.engine !== "claude-agent-sdk" || overrides.brain === "mock") return;
+  if (config.brain !== "auto" && config.brain !== "anthropic") {
+    throw new Error(`ENGINE=claude-agent-sdk runs Claude only, so BRAIN=${config.brain} has no effect. Set BRAIN=anthropic, or ENGINE=native`);
+  }
+  if (!config.anthropicApiKey) throw new Error("ENGINE=claude-agent-sdk needs ANTHROPIC_API_KEY. Set it, or use ENGINE=native");
+}
+
+function inside(child: string, parent: string): boolean {
+  return child === parent || parent === path.sep || child.startsWith(parent + path.sep);
+}
+
+/** Where a path leads once its links are followed: a mount in the sandbox follows them too. */
+function realPath(target: string): string {
+  if (existsSync(target)) return realpathSync(target);
+  const parent = path.dirname(target);
+  return parent === target ? target : path.join(realPath(parent), path.basename(target));
+}
+
+/** The files that hold the runtime's own secrets: each NAME_FILE of a secret, and the settings file. */
+function secretFiles(): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const [name, { secret }] of SETTINGS) {
+    const file = secret ? envPath(`${name}_FILE`) : undefined;
+    if (file) files.set(`${name}_FILE`, file);
+  }
+  const { AOA_ENV_FILE: settings } = process.env;
+  if (settings && settings !== "none") files.set("AOA_ENV_FILE", path.resolve(settings));
+  return files;
+}
+
+function assertPaths(config: Config): void {
+  const data = realPath(config.dataDir);
+  const workspace = realPath(config.workspaceDir);
+  if (inside(workspace, data) || inside(data, workspace)) {
+    throw new Error("WORKSPACE_DIR and DATA_DIR must not contain each other");
+  }
+  for (const root of config.readRoots) {
+    if (inside(data, realPath(root))) throw new Error(`FS_READ_ROOTS entry ${root} would expose DATA_DIR to the agent`);
+  }
+  for (const hidden of config.sandboxHidePaths) {
+    if (inside(workspace, realPath(hidden))) {
+      throw new Error(`WORKSPACE_DIR ${config.workspaceDir} is inside ${hidden}, which is hidden from the agent, so it could use no file. Move the workspace, or take the path out of SANDBOX_HIDE_PATHS`);
+    }
+  }
+  // The agent could replace these, or open them as the service user.
+  for (const [name, file] of [...secretFiles(), ["SOCKET_PATH", config.socketPath], ["TAILSCALE_SERVE_SOCKET", config.tailscaleServeSocket]] as const) {
+    if (file && inside(realPath(path.resolve(file)), workspace)) throw new Error(`${name} is in WORKSPACE_DIR, where the agent can change it; move it elsewhere`);
+  }
+  if (config.socketPath && config.tailscaleServeSocket && path.resolve(config.socketPath) === path.resolve(config.tailscaleServeSocket)) {
+    throw new Error("SOCKET_PATH and TAILSCALE_SERVE_SOCKET must be different files; most installations need only TAILSCALE_SERVE_SOCKET");
+  }
+  const copies = config.backupCopyDir === undefined ? undefined : realPath(config.backupCopyDir);
+  if (copies !== undefined && [workspace, data].some((dir) => inside(copies, dir) || inside(dir, copies))) {
+    throw new Error("BACKUP_COPY_DIR must be outside WORKSPACE_DIR and DATA_DIR");
+  }
+}
+
+function assertServices(config: Config): void {
+  assertHttpUrl("ANTHROPIC_BASE_URL", config.anthropicBaseUrl);
+  assertHttpUrl("OPENAI_BASE_URL", config.openaiBaseUrl);
+  assertHttpUrl("GEMINI_BASE_URL", config.geminiBaseUrl);
+  assertHttpUrl("AGENTMAIL_BASE_URL", config.agentmailBaseUrl);
+}
+
 function assertConfig(config: Config, overrides: Partial<Config>): void {
   assertTelemetry(config);
+  assertTimeZone();
+  assertEngine(config, overrides);
+  assertPaths(config);
+  assertServices(config);
   if (config.sandbox === "docker") {
     if (!path.isAbsolute(config.executorSocket)) throw new Error("EXECUTOR_SOCKET must be absolute");
     if (config.engine !== "native") throw new Error("SANDBOX=docker requires ENGINE=native");
@@ -805,18 +922,6 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
   }
   for (const limit of [config.commandTimeoutMs, config.maxToolOutputBytes]) {
     if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 2147483647) throw new Error("Invalid command timeout or output limit");
-  }
-  const inside = (child: string, parent: string) => child === parent || parent === path.sep || child.startsWith(parent + path.sep);
-  if (inside(config.workspaceDir, config.dataDir) || inside(config.dataDir, config.workspaceDir)) {
-    throw new Error("WORKSPACE_DIR and DATA_DIR must not contain each other");
-  }
-  for (const root of config.readRoots) {
-    if (inside(config.dataDir, root)) {
-      throw new Error(`FS_READ_ROOTS entry ${root} would expose DATA_DIR to the agent`);
-    }
-  }
-  if (config.backupCopyDir && [config.workspaceDir, config.dataDir].some((dir) => inside(config.backupCopyDir ?? "", dir) || inside(dir, config.backupCopyDir ?? ""))) {
-    throw new Error("BACKUP_COPY_DIR must be outside WORKSPACE_DIR and DATA_DIR");
   }
   if (!Number.isSafeInteger(config.port) || config.port < 0 || config.port > 65535) throw new Error("PORT must be from 0 to 65535");
   if (config.searxngUrl !== undefined && !/^https?:\/\//.test(config.searxngUrl)) throw new Error("SEARXNG_URL must be an http or https URL");
@@ -856,6 +961,9 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
   }
   parseHourRange(`${config.outreachHours.start}-${config.outreachHours.end}`);
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
+  if (config.approvalSecret === config.webhookSecret) {
+    throw new Error("APPROVAL_SECRET and WEBHOOK_SECRET must differ: whoever signs events could approve tool calls. Make a new one with: openssl rand -hex 32");
+  }
   if (!Number.isSafeInteger(config.discordRateLimitPerMinute) || config.discordRateLimitPerMinute < 1) {
     throw new Error("discordRateLimitPerMinute must be 1 or more");
   }
@@ -878,7 +986,7 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
   if (!isLoopbackHost(config.host) &&
       ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
        config.approvalSecret.length < 24 || !config.webhookSecret)) {
-    throw new Error("Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET");
+    throw new Error("Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET, the first with 24 characters or more. Make each with: openssl rand -hex 32");
   }
   if ((config.publicOrigin || config.tailscaleServeSocket) && config.approvalSecret.length < 24) {
     throw new Error("APPROVAL_SECRET needs at least 24 characters when the control UI is reachable from other machines");
@@ -905,9 +1013,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...telemetryConfig(overrides),
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
-  // Archives hold memory and transcripts: keep them from the agent wherever they are.
-  const passphraseFile = resolvedPath(envString("BACKUP_PASSPHRASE_FILE"));
-  config.sandboxHidePaths = [...config.sandboxHidePaths, ...[config.backupCopyDir, passphraseFile].filter((item) => item !== undefined)];
+  // Archives hold memory and transcripts, and secret files the runtime's own keys: keep them from the agent wherever they are.
+  config.sandboxHidePaths = [...config.sandboxHidePaths, ...(config.backupCopyDir ? [config.backupCopyDir] : []), ...secretFiles().values()];
   assertConfig(config, overrides);
   return config;
 }

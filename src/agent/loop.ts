@@ -9,7 +9,7 @@ import type { InboxEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import { getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
-import { eventsPrompt, wrapUntrusted } from "./injection.js";
+import { eventsPrompt, interruptedNote, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
   AgentMessage,
@@ -24,7 +24,7 @@ import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { StallDetector } from "./stall.js";
 import {
-  agentToolDefs, dispatchTool, notCopiedNote, WEB_RESULT_TOOLS, workspaceJob, type DispatchContext,
+  agentToolDefs, dispatchTool, NOT_IN_TASKS, notCopiedNote, WEB_RESULT_TOOLS, workspaceJob, type DispatchContext,
 } from "./dispatch.js";
 import { canWrite } from "./gates.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
@@ -36,14 +36,17 @@ import { GENERAL_AGENT } from "./custom-agents.js";
 import type { BrainResolver } from "./brains/factory.js";
 import { listSkills } from "../memory/skills.js";
 import { indexMessages } from "../memory/search.js";
-import { findTaskEvent, insertEvent } from "../inbox/store.js";
+import { findTaskEvent } from "../inbox/store.js";
+import { reportTask } from "../inbox/tasks.js";
 import type { BrowserManager } from "../tools/browser.js";
 import type { AttachmentReader } from "../tools/attachments.js";
 import { searchConfigured } from "../tools/search.js";
 import { SeenLinks } from "./seen-links.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
-import { buildSummary, compactMessages, completeExchanges, parseTranscript } from "./transcript.js";
+import {
+  buildSummary, completeExchanges, cutOffResult, earlierSummary, parseTranscript, planCompaction, withSummary,
+} from "./transcript.js";
 import { countIncident, currentTraceId, span, type SpanHandle } from "../ops/telemetry.js";
 import { tracedComplete } from "./traced.js";
 import { roundUsd } from "../ops/pricing.js";
@@ -126,9 +129,6 @@ interface PreparedRun {
   approval?: ApprovalState;
   task: InboxEvent | undefined;
   taskPayload: JsonObject | undefined;
-  parentTaskId: unknown;
-  taskGoal: unknown;
-  taskParent: unknown;
   agent: AgentDefinition | undefined;
   taint: { value: boolean };
   tools: ToolDef[];
@@ -223,6 +223,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     if (decision === "approved") {
       const execution = await executeApprovedCall({
         db, deferredId, inboxId, sessionKey, signal, guard, config,
+        ...(services.policy ? { policy: services.policy } : {}),
         ...(services.mcp ? { mcp: services.mcp } : {}),
         ...(services.plugins ? { plugins: services.plugins } : {}),
         ...(services.browser ? { browser: services.browser } : {}),
@@ -250,7 +251,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   // A task resumed after an approval has no task event in this batch; look up the original.
   const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
   const taskPayload = task ? asRecord(safeJson(task.payload)) : undefined;
-  const { taskId: parentTaskId, goal: taskGoal, parentSessionKey: taskParent, fork: taskFork } = recordOrEmpty(taskPayload);
+  const { parentSessionKey: taskParent, fork: taskFork } = recordOrEmpty(taskPayload);
   const agentName = routine?.agent || stringField(recordOrEmpty(taskPayload), "agent") || undefined;
   if (agentName && !agents.has(agentName)) throw new Error(`unknown agent: ${agentName}`);
   const agent = agentName ? agents.get(agentName) : task ? GENERAL_AGENT : undefined;
@@ -265,8 +266,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     browser: Boolean(services.browser), secrets: Boolean(services.secrets?.size),
     search: searchConfigured(config), email: Boolean(services.readAttachment),
   })
-    // A background task reports to its parent session; it does not message the operator itself.
-    .filter((tool) => !(task && (tool.name === "notify_user" || tool.name === "offer_help")));
+    .filter((tool) => !(task && NOT_IN_TASKS.has(tool.name)));
   const agentCatalog = [...agents.values()].map((item) => `- ${item.name}: ${item.description}`).join("\n");
   const skillCatalog = skills.map((item) => `- ${item.name}: ${item.description}`).join("\n");
   const cacheablePrefix = [
@@ -295,6 +295,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
       events.some((event) => event.source === "email")
         ? EMAIL_GUIDANCE : "",
       services.plugins?.guidance(events) ?? "",
+      interruptedNote(events),
       "High-risk actions must use request_approval or proxied_request. A tool result starting with deferred: means an operator must approve it; end the run.",
       "wallet_balance shows the spend purse when one has been funded. You cannot add credits.",
     ]
@@ -366,9 +367,6 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     ...(approval ? { approval } : {}),
     task,
     taskPayload,
-    parentTaskId,
-    taskGoal,
-    taskParent,
     agent,
     taint,
     tools,
@@ -389,9 +387,19 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
   let deferredSummary: string | undefined;
   let turns = 0;
   let stalled: string | undefined;
+  const maxTurns = run.agent?.maxTurns ?? config.maxTurnsPerRun;
   const stall = new StallDetector(config.stallRepeatLimit);
+  // Saved before the model acts on what it read, not at the commit: a follow-up or task it
+  // makes next outlives a run that fails. Setting the mark is monotonic, so it needs no fence.
+  let marked = false;
+  const saveTaint = (): void => {
+    if (marked || !run.taint.value) return;
+    markSessionTainted(run.db, run.inboxId, run.sessionKey);
+    marked = true;
+  };
+  saveTaint();
 
-  while (turns < config.maxTurnsPerRun) {
+  while (turns < maxTurns) {
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
       return { outcome: { type: "error", error: "token budget exceeded" }, finalText };
     }
@@ -411,7 +419,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
 
     if (output.type === "message") {
-      transcript.push({ role: "assistant", content: output.content });
+      if (output.content.trim()) transcript.push({ role: "assistant", content: output.content });
       finalText = output.content.trim();
       if (taskPayload) {
         silenceReason = "task report delivered to the parent session";
@@ -443,7 +451,8 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
 
     for (const call of output.toolCalls) {
       opts.liveRun?.toolStart(call);
-      const result = await dispatchTool(toolCtx, call);
+      const result = output.truncated ? cutOffResult(call) : await dispatchTool(toolCtx, call);
+      saveTaint();
       opts.liveRun?.toolEnd(call, result);
       const verdict = stall.record(call, result.content);
       if (verdict.kind === "stop") stalled = verdict.reason;
@@ -451,6 +460,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
         role: "tool",
         toolCallId: result.toolCallId,
         content: verdict.kind === "warn" ? `${result.content}\n\n${verdict.note}` : result.content,
+        ...(result.ok ? {} : { failed: true as const }),
       });
 
       if (call.name === "record_silence" && result.ok) {
@@ -488,7 +498,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
   }
 
-  if (finalText === undefined && !deferredId && !silenceReason && !notified && turns >= config.maxTurnsPerRun) {
+  if (finalText === undefined && !deferredId && !silenceReason && !notified && turns >= maxTurns) {
     // The loop ran out before the model finished: say so rather than ending in silence.
     const lastText = transcript.findLast((message) => message.role === "assistant" && message.content.trim() !== "")?.content.trim();
     finalText = `I stopped after ${turns} steps, the limit for one run, before finishing.` +
@@ -527,40 +537,22 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
 }
 
 function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | undefined): RunResult {
-  const { opts, db, config, inboxId, sessionKey, events, guard, usage, taint, transcript, agent, task, taskPayload, parentTaskId, taskGoal, taskParent } = run;
-  const compacted = compactMessages(transcript, config.sessionMaxMessages, config.sessionKeepRecent);
+  const { opts, db, config, inboxId, sessionKey, events, guard, usage, taint, transcript, agent, task } = run;
+  // Stored whole: the next run compacts it when it starts, where a model can write the summary.
+  const kept = [...transcript.filter((message) => message.role === "system"), ...completeExchanges(transcript)];
   if (finalText) opts.runSpan?.content("langfuse.observation.output", finalText);
   guard(() => {
-    saveSession(db, inboxId, sessionKey, compacted, config);
+    saveSession(db, inboxId, sessionKey, kept);
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, run.runStart)));
-    persistTranscriptFile(config, sessionKey, events, compacted, outcome);
+    persistTranscriptFile(config, sessionKey, events, kept, outcome);
     logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name);
-    if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
-        typeof taskParent === "string") {
-      insertEvent(db, {
-        inboxId,
-        source: "task_result",
-        // One report per batch: a retried task, or one that ran again after a follow-up, reports again.
-        sourceId: `${String(parentTaskId ?? task.id)}:${events.map((event) => event.id).join(",")}`,
-        sessionKey: taskParent,
-        payload: {
-          type: "task_result",
-          taskId: parentTaskId,
-          agent: agent?.name ?? "general",
-          goal: taskGoal,
-          outcome: outcome.type,
-          report: (finalText ?? "").slice(0, 20_000),
-          tainted: taint.value,
-        },
-        maxAttempts: config.eventMaxAttempts,
-      });
-    }
+    if (task) reportTask(db, config, { task, events, agent: agent?.name, outcome: outcome.type, report: finalText ?? "", tainted: taint.value });
     opts.onCommit?.(outcome);
   });
   return {
     outcome,
-    transcript: compacted,
+    transcript: kept,
     eventIds: events.map((event) => event.id),
     usage,
   };
@@ -604,7 +596,8 @@ function seenLinks(events: readonly InboxEvent[], prior: readonly AgentMessage[]
   for (const message of prior) {
     if (message.role === "assistant") {
       for (const call of message.toolCalls ?? []) if (WEB_RESULT_TOOLS.has(call.name)) webCalls.add(call.id);
-    } else if (message.role === "tool" && webCalls.has(message.toolCallId)) {
+    } else if (message.role === "tool" && message.failed !== true && webCalls.has(message.toolCallId)) {
+      // An error can quote the call, and so an address the model composed.
       links.add(message.content);
     }
   }
@@ -629,14 +622,7 @@ function saveSession(
   inboxId: string,
   sessionKey: string,
   transcript: AgentMessage[],
-  config: Config,
 ): void {
-  const summary = buildSummary(transcript);
-  const stored = compactMessages(
-    transcript,
-    config.sessionMaxMessages,
-    config.sessionKeepRecent,
-  );
   db.prepare(
     `INSERT INTO sessions (session_key, inbox_id, transcript_json, compact_summary, updated_at)
      VALUES (?, ?, ?, ?, ?)
@@ -645,7 +631,8 @@ function saveSession(
        compact_summary = excluded.compact_summary,
        updated_at = excluded.updated_at
      WHERE sessions.inbox_id = excluded.inbox_id`,
-  ).run(sessionKey, inboxId, JSON.stringify(stored), summary, nowIso());
+    // The conversation list shows this line, next to what the operator wrote: only the agent's side goes in.
+  ).run(sessionKey, inboxId, JSON.stringify(transcript), buildSummary(transcript.filter((m) => m.role !== "user")), nowIso());
 }
 
 /**
@@ -659,12 +646,10 @@ export async function compactWithSummary(
   signal: AbortSignal,
   onUsage?: (usage: ModelUsage) => void,
 ): Promise<AgentMessage[]> {
-  const plain = compactMessages(messages, config.sessionMaxMessages, config.sessionKeepRecent);
-  if (!summarizer || plain === messages || plain.length === messages.length) return plain;
-  const marker = plain.find((message) => message.role === "user" && message.content.startsWith("[compacted "));
-  if (!marker) return plain;
-  const keptRecent = plain.slice(plain.indexOf(marker) + 1);
-  const dropped = messages.filter((message) => message.role !== "system" && !keptRecent.includes(message));
+  const plan = planCompaction(messages, config.sessionMaxMessages, config.sessionKeepRecent);
+  const { dropped } = plan;
+  const plain = withSummary(plan, buildSummary(dropped));
+  if (!summarizer || dropped.length === 0) return plain;
   return span("aoa.compaction", {
     attributes: { "aoa.compaction.dropped_messages": dropped.length, "langfuse.observation.type": "chain" },
   }, async (traced) => {
@@ -684,9 +669,7 @@ export async function compactWithSummary(
         return plain;
       }
       traced.set({ "aoa.compaction.summary": "model" });
-      return plain.map((message): AgentMessage => message === marker
-        ? { role: "user", content: `[compacted ${dropped.length} earlier messages; model summary]\n${output.content.trim().slice(0, 4000)}` }
-        : message);
+      return withSummary(plan, output.content.trim().slice(0, 4000), "; model summary");
     } catch (error) {
       if (signal.aborted) throw error;
       traced.set({ "aoa.compaction.summary": "snippets", "aoa.compaction.model_error": true });
@@ -696,13 +679,16 @@ export async function compactWithSummary(
 }
 
 function renderForSummary(messages: AgentMessage[]): string {
-  return messages.map((message) => {
+  // An earlier summary stands for everything before it, so it goes in whole.
+  const earlier = messages.map(earlierSummary).filter((text) => text !== undefined);
+  const rest = messages.filter((message) => earlierSummary(message) === undefined).map((message) => {
     if (message.role === "assistant") {
       const calls = message.toolCalls?.map((call) => `  -> ${call.name} ${JSON.stringify(call.arguments).slice(0, 300)}`).join("\n");
       return `assistant: ${message.content.slice(0, 1500)}${calls ? `\n${calls}` : ""}`;
     }
     return `${message.role}: ${message.content.slice(0, 1500)}`;
   }).join("\n").slice(-60_000);
+  return [...earlier.map((text) => `summary of what came before:\n${text}`), rest].join("\n");
 }
 
 function persistTranscriptFile(

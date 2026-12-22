@@ -59,7 +59,7 @@ Docker installations update with `./scripts/setup.sh update`; see the [quick sta
 
 ### Optional programs
 
-Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
 
 ## Operator login
 
@@ -157,7 +157,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `outbox reconcile <id> missing` | Queue a confirmed missing delivery with its original key. |
 | `telemetry status` | OpenTelemetry and Langfuse settings: endpoints, header names, auth mode and capture flags, never keys. |
 | `telemetry test` | Send one test trace (an agent span with a generation and a tool call), flush it, and print what each destination answered. Exits 1 when a destination refused it or none is configured. |
-| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). Each model call is costed at the price of the model that answered it. |
+| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days: whole UTC days, today included). Each model call is costed at the price of the model that answered it. |
 | `pricing` | The per-model prices in use and where each came from (`pricing.json`, the built-in table or the fallback), and the configured models' price sources. See [Model prices](configuration.md#model-prices). |
 | `stop` | Create the STOP file: pause processing and stop active calls. |
 | `resume` | Remove the STOP file. |
@@ -184,6 +184,8 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `POST /api/auth/logout` | current session | Revoke the current session and clear the browser cookie. |
 | `GET /api/whoami` | none | Who is signed in, if anyone. |
 | `/api/*` | operator | Control API used by the UI. |
+| `POST /api/messages` | operator | Send the agent a message. JSON body: `text`, `sessionKey` (left out: a new conversation), `id` (a UUID you make; the same one again does not queue the message twice). |
+| `POST /api/skills/<name>/approve` | operator | Install a proposed skill. JSON body: `version` from `GET /api/catalog`; 409 when another version is waiting by now. |
 | `GET /api/wallet` | operator | Wallet balance and recent ledger entries. |
 | `POST /api/wallet/fund` | operator | Add credits. JSON body: `amount`, `note`, `idempotencyKey`, `account`. |
 | `GET /api/goals` | operator | Goals, the active-goal cap and the heartbeat routine with its last run. |
@@ -199,7 +201,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `/api/browser` and below | operator | The agent's open pages, a picture of one, and [taking it over](tools-and-agents.md#take-over-the-browser). |
 | `GET /api/security` | operator | The remote-access posture alone: listeners, sign-in methods, Tailscale and Funnel state, and findings. |
 
-Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
+Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none` (except when an MCP sign-in sends your browser back to `/mcp/oauth/callback`); and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
 
 ## Ingest events
 
@@ -225,10 +227,11 @@ curl --fail-with-body http://127.0.0.1:8787/events \
   ```
 
 - `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli`, `operator`, `email` and `plugin` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:`, `chat:`, `ui:`, `cli:`, `email:` or `plugin:`.
+- `sessionKey` is optional: up to 200 letters, digits and `_:.#@/-`, starting with a letter or digit. Anything else is refused with 400.
 - `sourceId` (or `id`) is required. A repeated `source` and `sourceId` is deduplicated.
 - `payload` is what the agent sees; without it the whole body is used.
 
-The response reports whether the event was inserted. Processing and delivery happen independently after ingestion. Webhook events are untrusted: in those sessions, writes, commands and fetches need approval (see [Trust and taint](architecture.md#trust-and-taint)).
+The response reports whether the event was inserted. Processing and delivery happen independently after ingestion. Webhook events are untrusted: in those sessions, writes, commands and web addresses the model made up need approval (see [Trust and taint](architecture.md#trust-and-taint)).
 
 ## Approvals
 
@@ -281,7 +284,7 @@ A message goes out at most once an hour for each kind, and Overview shows the co
 
 ## Routines and timers
 
-A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
+A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`. With both a day of the month and a weekday, it runs when either matches, or only when both do if one of them starts with `*`, as in classic cron. When the clocks change, a routine with set hours runs once if its hour repeats, and right after the change if its time is skipped; one with `*` in the hour field, such as `*/15 * * * *`, keeps its pace. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
 
 ```bash
 always-on routine save release-digest 3600 "Review release notes and report actionable changes."

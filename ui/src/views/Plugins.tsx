@@ -4,7 +4,7 @@ import { Ago } from "../components/Ago.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Hint, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
-import { dur, type Tone } from "../lib/format.js";
+import { every, type Tone } from "../lib/format.js";
 import { keys, useAction, usePlugins } from "../lib/queries.js";
 
 const TONES: Record<PluginStatus["state"], Tone> = { running: "ok", waiting: "warn", failing: "bad", broken: "bad", off: "neutral" };
@@ -44,7 +44,7 @@ function PluginPanel({ plugin }: { plugin: PluginStatus }) {
           <KeyValue
             items={[
               ...(plugin.everySeconds !== null ? [
-                { term: "Checks", value: `every ${dur(plugin.everySeconds)}` },
+                { term: "Checks", value: every(plugin.everySeconds) },
                 { term: "Last check", value: plugin.lastCheckAt ? <Ago at={plugin.lastCheckAt} /> : "not yet" },
                 ...(plugin.nextCheckAt ? [{ term: "Next check", value: <Ago at={plugin.nextCheckAt} /> }] : []),
               ] : []),

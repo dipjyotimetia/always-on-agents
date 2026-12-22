@@ -32,7 +32,7 @@ it("holds stale sends for reconciliation without reclaiming a healthy job or acc
   expect(retryOutbox(db, row.id)).toBe(false);
   expect(resolveDelivery(db, row.id, "sent")).toBe(true);
   expect(resolveDelivery(db, row.id, "missing")).toBe(false);
-  expect(finishOutboxAttempt(db, previous, { type: "failed", reason: "late" })).toBe(false);
+  expect(finishOutboxAttempt(db, previous, { type: "failed", reason: "late", retry: true, refusals: 1 })).toBe(false);
   expect(db.query("SELECT status FROM outbox ORDER BY id").all()).toEqual([{ status: "sent" }, { status: "sending" }]);
 });
 

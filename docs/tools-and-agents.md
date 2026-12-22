@@ -83,7 +83,7 @@ List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjs
 
 ## Custom agents and fan-out
 
-Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`](../examples/agents)). The frontmatter names the agent and sets its `description`, `tools` (names or globs), `model` and `max_turns`; the body is its prompt.
+Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`](../examples/agents)). The frontmatter names the agent and sets its `description`, `tools` (names or globs), `model` and `max_turns`; the body is its prompt. A file whose limits cannot be read is not used (see [Configuration](configuration.md#agents)). `tools` holds in both engines: under `ENGINE=claude-agent-sdk` a native name also stands for the SDK's tool (`read_file` for `Read`, `run_command` for `Bash`), and the runtime's own tools for memory, goals and messages are always there.
 
 - **In-run fan-out.** The main agent calls `delegate` with up to 10 tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval, use secrets, write memory, set goals, make offers or touch the dreaming buffer; a call that needs approval is reported back to the parent. Subagents cannot spawn their own.
 - **Durable fan-out.** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
@@ -123,11 +123,15 @@ These gates apply to `delegate` in the native engine. The Claude Agent SDK engin
 
 ### Remote MCP servers
 
-Add a server under **MCP servers** in the control UI: a name, its address, how to sign in (none, a bearer token, OAuth in your browser, client credentials or a private key) and when to ask you (every call, calls that change something, or never). **Test connection** reaches the server and lists what it offers. For OAuth, save first, then start the sign-in from the same page; it shows the redirect address to register with the provider.
+Add a server under **MCP servers** in the control UI: a name, its address, how to sign in (none, a bearer token, OAuth in your browser, client credentials or a private key) and when to ask you (every call, calls that change something, or never). **Test connection** reaches the server and lists what it offers. For OAuth, save first, then start the sign-in from the same page; it shows the redirect address to register with the provider. Until you have signed in, runs do not see that server's tools. When a sign-in can no longer be renewed, the server's error asks you to connect it again.
 
-A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer.
+A run waits up to 20 seconds for a server to list its tools and goes on without them after that. A tool name that is longer than 64 characters with the `mcp_<server>__` prefix, or has a dot or slash in it, is offered under a rewritten name that ends in a short hash; use that name, as the tool-call log shows it, in rules. An answer over 16 MB fails the call.
+
+A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer. When the run ends first, the question goes away.
 
 Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/vault.key`) and are never sent back to the browser. If the key changes, enter them again.
+
+A saved token or client secret is not sent to a new address: when you change the server's address, enter it again (a client secret stays while the issuer you entered is the same). With OAuth, the server itself names the sign-in service. Fill in **Issuer** to accept only the one you expect; the sign-in is refused when the server names another. A server on the internet cannot point the runtime at a private or local address. If your own server's sign-in service has one, enter it as the issuer.
 
 ### Workspace snapshots
 
@@ -135,7 +139,7 @@ Native writable delegates, verification checks, background task batches and Dock
 
 Snapshots support 16 MiB of ordinary file contents and 8,192 entries, including directories. The top-level `.git`, nested repositories, links, special files and `node_modules` folders are left out of the copy and never touched on publication; the job is told which paths it cannot see. Use a dedicated workspace with a writable parent directory on the same filesystem. Keep dependencies in the toolchain image for large projects.
 
-Publication compares contents and modes against the original base under the runtime lock, path by path. Jobs that changed different files both publish. A path that another job changed in a different way causes a conflict; rerun that job against the updated base. Changed files are staged and swapped, with every earlier swap undone on an I/O error. This is single-host coordination. Keep other writers out during publication and inspect leftover `.aoa-promote-*` directories after a hard crash. The staging mechanism does not isolate unsandboxed host commands or external tool side effects.
+Publication compares contents and modes against the original base under the runtime lock, path by path. Jobs that changed different files both publish. A path that another job changed in a different way causes a conflict; rerun that job against the updated base. Changed files are staged and swapped, with every earlier swap undone on an I/O error. This is single-host coordination. Keep other writers out during publication. If the runtime is killed during one, you get a message that names the leftover `.aoa-promote-*` directory, which holds the files it had replaced. Job copies a killed runtime left behind (`.aoa-job-*`) are deleted after a day. The staging mechanism does not isolate unsandboxed host commands or external tool side effects.
 
 ### Stall guard
 
@@ -147,9 +151,9 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 
 - **Memory.** `DATA_DIR/memory/` holds `instructions.md` (yours; the agent must not edit it), a memory index, notes and progress files. The stable part is loaded at the start of every run and cached by Anthropic models.
 - **Session search.** Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
-- **Compaction.** Long sessions are compacted with a model-written summary, and the agent is told to save what it needs to memory first.
+- **Compaction.** A long session is compacted when its next run starts, with a model-written summary, or with snippets of what was asked, said and returned when that model call fails. An earlier summary is carried into the next one. The agent is told to save what it needs to memory first.
 - **Dreaming.** `always-on dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
-- **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
+- **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. If you reject one and the agent proposes another under that name, a control UI page that still shows the old text cannot install the new one. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
 - **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`, or [**Checkpoints**](control-ui.md#checkpoints) in the control UI. A rollback saves the workspace as it is first, and stops if it cannot.
 - **Usage.** `always-on usage 7` shows runs, tokens and estimated cost per day and agent.
 

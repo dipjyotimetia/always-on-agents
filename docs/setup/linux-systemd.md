@@ -11,17 +11,18 @@ Host access is safe only with the agent separated from its own runtime data. Run
 - Linux with systemd.
 - [Bun](https://bun.sh) 1.4.5 or later.
 - bubblewrap, git (for checkpoints) and ripgrep.
+- socat, if you use `ENGINE=claude-agent-sdk`: the SDK's sandbox needs it next to bubblewrap.
 - An API key for Anthropic, OpenAI or Gemini.
 
 ## Install
 
 ```bash
-sudo apt install bubblewrap git ripgrep        # or dnf / pacman
+sudo apt install bubblewrap socat git ripgrep  # or dnf / pacman
 sudo useradd --system --create-home --home-dir /var/lib/always-on-agents aoa
 sudo install -d -o aoa -g aoa -m 700 /var/lib/always-on-agents/{data,workspace}
 sudo git clone https://github.com/dipjyotimetia/always-on-agents /opt/always-on-agents
 cd /opt/always-on-agents && sudo bun install --frozen-lockfile && sudo bun run build
-sudo install -d -m 700 /etc/always-on-agents
+sudo install -d -m 750 -g aoa /etc/always-on-agents
 sudo install -m 600 deploy/env.example /etc/always-on-agents/env   # then fill in keys
 sudo install -m 644 deploy/always-on-agents.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now always-on-agents
@@ -48,8 +49,8 @@ To let the agent read your projects, add them to `FS_READ_ROOTS` (colon- or comm
 
 - `ProtectSystem=strict` with `ReadWritePaths=/var/lib/always-on-agents`, so the service can write only its data and workspace;
 - `ProtectHome=read-only`, `PrivateTmp`, `PrivateDevices`, `NoNewPrivileges` and an empty capability set; the agent user never needs `sudo`;
-- kernel, clock, hostname and control group protections, a native-only system call architecture, and limits of 4 GB memory and 512 tasks;
-- `RestrictNamespaces=no`, because bubblewrap needs to create namespaces;
+- kernel module, clock, hostname and control group protections, a native-only system call architecture, and limits of 4 GB memory and 512 tasks;
+- `RestrictNamespaces=no`, because bubblewrap needs to create namespaces, and no `ProtectKernelTunables` or `ProtectKernelLogs`, because with either bubblewrap cannot mount `/proc` and the service refuses to start;
 - `RuntimeDirectory=always-on-agents` (`/run/always-on-agents`, mode 0700), which holds the private socket for `tailscale serve`.
 
 The unit orders itself after `tailscaled.service` but does not require it.

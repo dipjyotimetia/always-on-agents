@@ -140,6 +140,13 @@ export function listEnabledRuntime(db: Db): RuntimeMcpServer[] {
   return rows.map((row) => hydrate(db, row));
 }
 
+/** Whether a sign-in made with one version of a server's settings is also good for the other. */
+export function sameSignIn(a: SignInSettings, b: SignInSettings): boolean {
+  return a.url === b.url && a.authType === b.authType && a.issuer === b.issuer && a.clientId === b.clientId;
+}
+
+type SignInSettings = Pick<PublicMcpServer, "url" | "authType" | "issuer" | "clientId">;
+
 export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServer {
   const existing = typeof input.id === "string" && input.id
     ? loadMcpRuntime(db, input.id)
@@ -160,7 +167,7 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   if (duplicate) throw new McpConfigError("an MCP server with that name already exists");
 
   const url = assertFetchableUrl(requiredString(input.url, "url", 2000));
-  if (url.search) throw new McpConfigError("MCP URL cannot include a query");
+  if (url.search) throw new McpConfigError("Address: leave out the part after ?");
   const authType = oneOf(input.authType, AUTH_TYPES, "auth type");
   const clientId = optionalString(input.clientId, 200);
   const scopes = optionalString(input.scopes, 500);
@@ -193,6 +200,14 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   if (authType !== "bearer") secrets.token = "";
   if (authType !== "oauth" && authType !== "client_credentials") secrets.clientSecret = "";
   if (authType !== "private_key_jwt") secrets.privateKeyPem = "";
+  if (existing && new URL(existing.url).origin !== url.origin) {
+    // A stored credential was given for one address; it must not go to another unseen.
+    if (secrets.token && !input.token) throw new McpConfigError("the server's address changed: enter the token again");
+    // A client secret goes to the issuer, so it may stay while that is named and the same.
+    if (secrets.clientSecret && !input.clientSecret && !(issuer && issuer === existing.issuer)) {
+      throw new McpConfigError("the server's address changed: enter the client secret again");
+    }
+  }
   if (authType === "bearer" && !secrets.token) throw new McpConfigError("bearer token is required");
   if (authType === "client_credentials" && !secrets.clientSecret) throw new McpConfigError("client secret is required");
   if (authType === "private_key_jwt") {
@@ -202,8 +217,7 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
 
   const id = existing?.id ?? randomUUID();
   const now = nowIso();
-  const identityChanged = !existing || existing.url !== url.href || existing.authType !== authType
-    || existing.issuer !== issuer || existing.clientId !== clientId;
+  const identityChanged = !existing || !sameSignIn(existing, { url: url.href, authType, issuer, clientId });
   db.prepare(
     `INSERT INTO mcp_servers
       (id, name, url, enabled, auth_type, client_id, scopes, issuer, algorithm, approval, log_level,
@@ -214,12 +228,14 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
        client_id = excluded.client_id, scopes = excluded.scopes, issuer = excluded.issuer,
        algorithm = excluded.algorithm, approval = excluded.approval, log_level = excluded.log_level,
        features_json = excluded.features_json, capabilities_json = excluded.capabilities_json,
-       roots_json = excluded.roots_json, updated_at = excluded.updated_at`,
+       roots_json = excluded.roots_json, discovered_json = excluded.discovered_json, last_error = excluded.last_error,
+       last_checked_at = excluded.last_checked_at, updated_at = excluded.updated_at`,
   ).run(
     id, name, url.href, input.enabled === false ? 0 : 1, authType, clientId, scopes, issuer, algorithm,
     approval, logLevel, JSON.stringify(features), JSON.stringify(capabilities), JSON.stringify(roots),
-    existing?.discovered ? JSON.stringify(existing.discovered) : null,
-    existing?.lastError ?? null, existing?.lastCheckedAt ?? null,
+    // What the last check found holds only for the settings it was made with.
+    existing?.discovered && !identityChanged ? JSON.stringify(existing.discovered) : null,
+    identityChanged ? null : existing.lastError, identityChanged ? null : existing.lastCheckedAt,
     now, now,
   );
   db.prepare(
@@ -252,11 +268,6 @@ export function saveMcpToken(db: Db, serverId: string, token: StoredToken): void
        issuer = excluded.issuer`,
   ).run(serverId, sealText(db, sealContext(serverId, "accessToken"), token.accessToken),
     token.refreshToken ? sealText(db, sealContext(serverId, "refreshToken"), token.refreshToken) : null, token.expiresAt ?? null, token.scope, token.issuer);
-}
-
-export function clearMcpToken(db: Db, serverId: string): void {
-  db.prepare("DELETE FROM mcp_tokens WHERE server_id = ?").run(serverId);
-  db.prepare("DELETE FROM mcp_auth_state WHERE server_id = ?").run(serverId);
 }
 
 export type PersistedAuth = {
@@ -420,12 +431,11 @@ export function restoreElicitation(db: Db, id: string, error: string): void {
   ).run(error.slice(0, 300), nowIso(), id);
 }
 
-export function reopenElicitation(db: Db, id: string, manual: JsonObject, auto: JsonObject, requestState?: string): void {
+/** Nobody waits for the answer any more, so the operator is not asked for it either. */
+export function closeElicitation(db: Db, id: string, reason: string): void {
   db.prepare(
-    `UPDATE mcp_elicitations
-     SET status = 'pending', manual_json = ?, auto_json = ?, request_state = ?, error = NULL, updated_at = ?
-     WHERE id = ?`,
-  ).run(JSON.stringify(manual), JSON.stringify(auto), requestState ?? null, nowIso(), id);
+    `UPDATE mcp_elicitations SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending','submitting')`,
+  ).run(reason.slice(0, 300), nowIso(), id);
 }
 
 export function buildInputResponses(manual: JsonObject, answers: unknown): JsonObject {
@@ -676,16 +686,16 @@ function parseStoredRoots(raw: string): McpRoot[] {
 function parseRoots(value: unknown): McpRoot[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new McpConfigError("roots must be a list");
-  if (value.length > 20) throw new McpConfigError("root limit is 20");
+  if (value.length > 20) throw new McpConfigError("Folders: at most 20");
   return value.map((item: unknown): McpRoot => {
     if (!isRecord(item)) throw new McpConfigError("root is invalid");
     const { uri: rawUri, name: rawName } = item;
-    const uri = requiredString(rawUri, "root URI", 2000);
+    const uri = requiredString(rawUri, "Folders: an address", 2000);
     let parsed: URL;
     try {
       parsed = new URL(uri);
     } catch {
-      throw new McpConfigError("root URI is invalid");
+      throw new McpConfigError("Folders: each line starts with file://");
     }
     if (parsed.protocol !== "file:") assertFetchableUrl(uri);
     const name = optionalString(rawName, 80);

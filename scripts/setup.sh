@@ -780,8 +780,8 @@ build_image() {
   fi
 }
 
-# Make sure the agent image exists locally: pull it, or build it when it
-# cannot be pulled (not published yet, private, or offline).
+# Make sure the agent image exists locally: pull it, or build it when asked.
+# What happens when the default image cannot be pulled is in stable_unavailable.
 ensure_image() {
   local img saved
   img="$(current_image)"

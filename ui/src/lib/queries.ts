@@ -1,44 +1,15 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api } from "../../../src/http/ui/contract.js";
 import type {
-  AuditResponse, ChangeTopic, EventsResponse, OutboxResponse, SessionsResponse, ToolCallShow, ToolCallsResponse,
+  AuditResponse, EventsResponse, OutboxResponse, SessionsResponse, ToolCallShow, ToolCallsResponse,
 } from "../../../src/http/ui/types.js";
+import { keys } from "./query-keys.js";
 import { usePollInterval } from "./stream-status.js";
 import { useToast } from "../components/Toasts.js";
 import { call, errorText } from "./api.js";
 
-/** Query keys, one per endpoint. Prefixes (["session"], ["events"]) invalidate every variant. */
-export const keys = {
-  dashboard: ["dashboard"],
-  sessions: ["sessions"],
-  session: (key: string) => ["session", key],
-  approvals: ["approvals"],
-  tasks: ["tasks"],
-  schedules: ["schedules"],
-  catalog: ["catalog"],
-  memory: ["memory"],
-  memoryFile: (path: string) => ["memory", "file", path],
-  usage: (days: number) => ["usage", days],
-  wallet: ["wallet"],
-  policy: ["policy"],
-  rules: ["rules"],
-  audit: ["audit"],
-  toolCalls: ["tool-calls"],
-  routineHistory: (name: string) => ["schedules", "history", name],
-  secrets: ["secrets"],
-  events: (status: string) => ["events", status],
-  outbox: ["outbox"],
-  goals: ["goals"],
-  outreach: ["outreach"],
-  system: ["system"],
-  plugins: ["plugins"],
-  webhooks: ["webhooks"],
-  checkpoints: ["checkpoints"],
-  checkpoint: (id: string) => ["checkpoints", "detail", id],
-  browserTabs: ["browser", "tabs"],
-  browserFrame: (key: string) => ["browser", "frame", key],
-} as const;
+export { keys };
 
 /**
  * Poll intervals for when the live feed is down. While it is up, "changed"
@@ -248,45 +219,6 @@ export const useOutreach = () => useQuery({
   queryFn: ({ signal }) => call(api.outreach, {}, signal),
 });
 
-/** What each "changed" topic of the live feed can change. */
-export const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
-  events: [keys.dashboard, ["events"], keys.tasks, keys.webhooks],
-  outbox: [keys.dashboard, keys.outbox],
-  approvals: [keys.dashboard, keys.approvals, ["session"], keys.tasks],
-  sessions: [keys.dashboard, keys.sessions, ["session"]],
-  runs: [keys.dashboard, keys.sessions, ["session"], ["usage"]],
-  schedules: [keys.dashboard, keys.schedules, keys.goals, keys.tasks],
-  wallet: [keys.dashboard, keys.wallet],
-  outreach: [keys.dashboard, keys.outreach],
-  mcp: [keys.dashboard],
-  secrets: [keys.secrets],
-  // A rule changes which waiting calls can be allowed ahead of time.
-  rules: [keys.rules, keys.approvals, keys.dashboard],
-  audit: [keys.audit],
-  tool_calls: [keys.toolCalls],
-  control: [keys.dashboard],
-  goals: [keys.dashboard, keys.goals],
-  catalog: [keys.catalog, keys.dashboard],
-  webhooks: [keys.webhooks, keys.dashboard, keys.schedules],
-  checkpoints: [keys.checkpoints],
-};
-
-export function topicKeys(topics: readonly ChangeTopic[]): QueryKey[] {
-  const seen = new Set<string>();
-  const out: QueryKey[] = [];
-  for (const queryKey of topics.flatMap((topic) => TOPIC_KEYS[topic])) {
-    const id = JSON.stringify(queryKey);
-    if (!seen.has(id)) {
-      seen.add(id);
-      out.push(queryKey);
-    }
-  }
-  return out;
-}
-
-/** Memory and workspace files have no change topic: a finished run refetches them. */
-export const RUN_END_KEYS: readonly QueryKey[] = [keys.memory, keys.checkpoints];
-
 export function invalidate(client: QueryClient, queryKeys: readonly QueryKey[]): void {
   for (const queryKey of queryKeys) void client.invalidateQueries({ queryKey });
 }
@@ -300,16 +232,35 @@ export function useAction<TArgs, TResult>(options: {
   success: string | ((result: TResult, args: TArgs) => string);
   invalidates: readonly QueryKey[];
   onSuccess?: (result: TResult, args: TArgs) => void;
+  /** Where to go next. Skipped when the operator has left meanwhile, so a slow answer does not take them away from where they are. */
+  next?: (result: TResult, args: TArgs) => void;
 }) {
+  const shown = useRef(false);
+  const pressed = useRef<Element | null>(null);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
   const client = useQueryClient();
   const toast = useToast();
-  return useMutation({
+  const mutation = useMutation({
     mutationFn: options.run,
+    onMutate: () => { pressed.current = document.activeElement; },
     onSuccess: (result, args) => {
       toast(typeof options.success === "string" ? options.success : options.success(result, args));
       invalidate(client, [keys.dashboard, ...options.invalidates]);
       options.onSuccess?.(result, args);
+      if (shown.current) options.next?.(result, args);
     },
     onError: (error) => toast(errorText(error), true),
   });
+  const { isPending } = mutation;
+  // A button loses the focus while it is disabled: give it back once it works again.
+  useEffect(() => {
+    if (isPending) return;
+    const button = pressed.current;
+    pressed.current = null;
+    if (button instanceof HTMLElement && document.activeElement === document.body) button.focus({ preventScroll: true });
+  }, [isPending]);
+  return mutation;
 }

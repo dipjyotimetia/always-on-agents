@@ -1,5 +1,5 @@
 import {
-  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync,
+  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -90,6 +90,26 @@ export function captureWorkspace(config: Config, skipped: string[] = []): Tree {
   return snapshot(config.workspaceDir, skipped);
 }
 
+const JOB_PREFIX = ".aoa-job-";
+const PROMOTE_PREFIX = ".aoa-promote-";
+/** Far longer than a run may last; the folder beside the workspace may hold another instance's jobs. */
+const ABANDONED_MS = 24 * 3_600_000;
+
+/**
+ * What a killed runtime left beside the workspace: copies jobs worked in, deleted here, and
+ * publications cut off half way, returned because they hold the only copy of files moved aside.
+ */
+export function sweepAbandonedJobs(config: Config, now = Date.now()): string[] {
+  const parent = path.dirname(config.workspaceDir);
+  const age = (name: string) => now - (statSync(path.join(parent, name), { throwIfNoEntry: false })?.mtimeMs ?? now);
+  const names = readdirSync(parent).filter((name) => name.startsWith(JOB_PREFIX) || name.startsWith(PROMOTE_PREFIX));
+  for (const name of names) {
+    if (name.startsWith(JOB_PREFIX) && age(name) > ABANDONED_MS) rmSync(path.join(parent, name), { recursive: true, force: true });
+  }
+  // Publishing never yields to anything else, so one older than a minute has ended.
+  return names.filter((name) => name.startsWith(PROMOTE_PREFIX) && age(name) > 60_000).map((name) => path.join(parent, name));
+}
+
 type Entry = Tree[number];
 
 function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
@@ -114,7 +134,7 @@ export function promote(config: Config, before: Tree, after: Tree) {
   const changed = [...new Set([...old.keys(), ...next.keys()])].filter((name) => !sameEntry(old.get(name), next.get(name)));
   if (changed.length === 0) return;
   const root = config.workspaceDir;
-  const work = mkdtempSync(path.join(path.dirname(root), ".aoa-promote-"));
+  const work = mkdtempSync(path.join(path.dirname(root), PROMOTE_PREFIX));
   const staged = path.join(work, "new");
   const saved = path.join(work, "old");
   const undo: Array<() => void> = [];
@@ -142,7 +162,9 @@ export function promote(config: Config, before: Tree, after: Tree) {
     }).sort((a, b) => depth(b) - depth(a));
     for (const [index, name] of removed.entries()) {
       if (old.get(name)?.data !== null) {
-        const aside = path.join(saved, String(index));
+        // In a folder of its own, under its own name, for whoever has to put it back.
+        const aside = path.join(saved, String(index), path.basename(name));
+        mkdirSync(path.dirname(aside));
         renameSync(inBase(name), aside);
         undo.push(() => renameSync(aside, inBase(name)));
       } else if (readdirSync(inBase(name)).length === 0) {
@@ -199,7 +221,7 @@ export function promote(config: Config, before: Tree, after: Tree) {
 export function stageWorkspace(config: Config) {
   const skipped: string[] = [];
   const before = captureWorkspace(config, skipped);
-  const work = mkdtempSync(path.join(path.dirname(config.workspaceDir), ".aoa-job-"));
+  const work = mkdtempSync(path.join(path.dirname(config.workspaceDir), JOB_PREFIX));
   const workspaceDir = path.join(work, "workspace");
   const close = () => rmSync(work, { recursive: true, force: true });
   try {

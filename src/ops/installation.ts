@@ -60,6 +60,7 @@ export async function installationDoctor(config: Config) {
     ui: config.enableUi ? uiSummary(config) : "disabled",
     browser: await checkBrowser(config),
     git: git ? { ok: true, path: git } : { ok: false, problem: "git not found: checkpoints and rollback are unavailable" },
+    ripgrep: Bun.which("rg") ?? null,
     bubblewrap: Bun.which("bwrap") ?? null,
     docker: Bun.which("docker") ?? null,
   };

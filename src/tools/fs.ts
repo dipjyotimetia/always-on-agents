@@ -1,18 +1,55 @@
 import { execFile } from "node:child_process";
 import {
-  existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Config } from "../core/config.js";
+import { RwLock } from "../util/rwlock.js";
 
-function within(child: string, parent: string): boolean {
+export function within(child: string, parent: string): boolean {
   return child === parent || parent === path.sep || child.startsWith(parent + path.sep);
 }
 
-/** Resolve through symlinks as far as the path exists, so links cannot escape a root. */
+/** What Linux follows in one path before it gives up. */
+const MAX_LINKS = 40;
+
+function linkTarget(file: string): string | undefined {
+  try {
+    return readlinkSync(file);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Follow every link in an absolute path, one component at a time as the system does, even when its target does not exist. */
+function followLinks(target: string): string {
+  const { root } = path.parse(target);
+  const parts = (text: string) => text.split(path.sep).filter(Boolean).reverse();
+  const pending = parts(target.slice(root.length));
+  let real = root;
+  let links = 0;
+  for (let part = pending.pop(); part !== undefined; part = pending.pop()) {
+    const next = path.join(real, part);
+    const link = part === "." || part === ".." ? undefined : linkTarget(next);
+    if (link === undefined) {
+      real = next;
+      continue;
+    }
+    if (++links > MAX_LINKS) throw new Error("too many symbolic links in path");
+    if (path.isAbsolute(link)) real = root;
+    pending.push(...parts(link));
+  }
+  return real;
+}
+
+/**
+ * Resolve through symlinks, so links cannot escape a root. A link whose target does
+ * not exist yet is followed too: writing through it would create that target.
+ */
 export function realResolve(target: string): string {
-  let existing = target;
+  const absolute = path.resolve(target);
+  let existing = existsSync(absolute) ? absolute : followLinks(absolute);
   const rest: string[] = [];
   while (!existsSync(existing)) {
     rest.unshift(path.basename(existing));
@@ -77,12 +114,46 @@ export function readFileTool(
   return truncate(body, config.maxToolOutputBytes) + more;
 }
 
-export function writeFileTool(config: Config, requested: string, content: string): string {
+const locks = new Map<string, { lock: RwLock; users: number }>();
+
+/**
+ * Hold the workspace while files in it are read or written. Commands take it too: they
+ * may change files, or swap a link between a path check and its use, whatever their text says.
+ */
+export async function lockWorkspace<T>(config: Config, work: () => T | Promise<T>): Promise<T> {
+  let lock = locks.get(config.workspaceDir);
+  if (!lock) {
+    lock = { lock: new RwLock(), users: 0 };
+    locks.set(config.workspaceDir, lock);
+  }
+  lock.users++;
+  try {
+    return await lock.lock.run("exclusive", work);
+  } finally {
+    if (--lock.users === 0) locks.delete(config.workspaceDir);
+  }
+}
+
+/** Write a workspace file through a rename, which replaces a link instead of following it. Returns its real path. */
+export function writeWorkspaceFile(config: Config, requested: string, content: string | Uint8Array, mode?: number): string {
   const file = resolveForWrite(config, requested);
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = path.join(path.dirname(file), `.aoa-${randomUUID()}.tmp`);
-  writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
-  renameSync(temp, file);
+  // The new file takes the old one's place, so a script must stay executable.
+  const kept = mode === undefined ? statSync(file, { throwIfNoEntry: false })?.mode : undefined;
+  try {
+    writeFileSync(temp, content, { flag: "wx", ...(mode === undefined ? {} : { mode }) });
+    if (kept !== undefined) chmodSync(temp, kept & 0o777);
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  return file;
+}
+
+export function writeFileTool(config: Config, requested: string, content: string): string {
+  const file = writeWorkspaceFile(config, requested, content);
   return `wrote ${path.relative(config.workspaceDir, file) || file} (${Buffer.byteLength(content)} bytes)`;
 }
 
@@ -107,7 +178,16 @@ export function listDirTool(config: Config, requested: string): string {
   return entries.join("\n") || "(empty)";
 }
 
-export async function searchFilesTool(config: Config, pattern: string, requested = "."): Promise<string> {
+/** The file a line of `rg --null` output is about. */
+function matchedFile(line: string): string | undefined {
+  const end = line.includes("\0") ? line.indexOf("\0") : line.lastIndexOf(": binary file matches");
+  return end > 0 ? line.slice(0, end) : undefined;
+}
+
+/** Search file contents. `refused` leaves out the files a policy rule keeps from the agent. */
+export async function searchFilesTool(
+  config: Config, pattern: string, requested = ".", refused: (file: string) => boolean = () => false,
+): Promise<string> {
   const dir = resolveForRead(config, requested);
   if (!pattern) throw new Error("pattern is required");
   const hidden = [config.dataDir, ...config.sandboxHidePaths]
@@ -115,7 +195,7 @@ export async function searchFilesTool(config: Config, pattern: string, requested
   // Asynchronous, so a slow search does not stall lease renewal and HTTP.
   const rg = await new Promise<{ status: number | null; stdout: string; stderr: string; missing: boolean }>((resolve) => {
     execFile("rg", [
-      "--line-number", "--max-count", "20", "--max-columns", "300", "--no-follow",
+      "--line-number", "--with-filename", "--null", "--max-count", "20", "--max-columns", "300", "--no-follow",
       ...hidden, "--regexp", pattern, dir,
     ], { encoding: "utf8", timeout: 30_000, maxBuffer: 4_000_000 }, (error, stdout, stderr) => {
       const code = error && "code" in error ? error.code : 0;
@@ -130,12 +210,18 @@ export async function searchFilesTool(config: Config, pattern: string, requested
   if (rg.status !== 0) throw new Error(rg.stderr.trim() || "search failed");
   // rg's --glob excludes are relative to the search root, so filter hidden paths here too.
   const blocked = [config.dataDir, ...config.sandboxHidePaths].map((item) => realResolve(item));
+  const shown = new Map<string, boolean>();
   const lines = rg.stdout.split("\n").filter((line) => {
-    const file = line.split(":")[0] ?? "";
-    if (!file) return false;
-    const real = realResolve(path.resolve(file));
-    return !blocked.some((item) => within(real, item));
-  });
+    const file = matchedFile(line);
+    if (file === undefined || !path.isAbsolute(file)) return false;
+    let show = shown.get(file);
+    if (show === undefined) {
+      const real = realResolve(file);
+      show = !blocked.some((item) => within(real, item)) && !refused(real);
+      shown.set(file, show);
+    }
+    return show;
+  }).map((line) => line.replace("\0", ":"));
   return lines.length ? truncate(lines.join("\n"), config.maxToolOutputBytes) : "no matches";
 }
 

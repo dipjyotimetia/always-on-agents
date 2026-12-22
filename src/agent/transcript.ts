@@ -1,5 +1,5 @@
-import type { AgentMessage, ToolCall } from "./types.js";
-import { asRecord, isRecord, tryParseJson } from "../util/json.js";
+import type { AgentMessage, ToolCall, ToolResult } from "./types.js";
+import { asRecord, isRecord, parseJsonObject, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 
 /**
  * Session transcripts: parsing what sessions.transcript_json holds, and
@@ -10,8 +10,9 @@ import { asRecord, isRecord, tryParseJson } from "../util/json.js";
 function isToolCall(value: unknown): value is ToolCall {
   const record = asRecord(value);
   if (!record) return false;
-  const { id, name, arguments: args } = record;
-  return typeof id === "string" && typeof name === "string" && isRecord(args);
+  const { id, name, arguments: args, thoughtSignature } = record;
+  return typeof id === "string" && typeof name === "string" && isRecord(args) &&
+    (thoughtSignature === undefined || typeof thoughtSignature === "string");
 }
 
 /** A transcript entry read back from sessions.transcript_json. */
@@ -48,17 +49,18 @@ export function completeExchanges(messages: AgentMessage[]): AgentMessage[] {
   return compactMessages(messages.filter((message) => message.role !== "system"), Number.POSITIVE_INFINITY, 1);
 }
 
-export function compactMessages(
-  messages: AgentMessage[],
-  maxMessages: number,
-  keepRecent: number,
-): AgentMessage[] {
+/** Drops incomplete tool exchanges, and assistant messages that say and call nothing (providers refuse those). */
+function sendable(messages: AgentMessage[]): AgentMessage[] {
   const valid: AgentMessage[] = [];
   for (let index = 0; index < messages.length; index++) {
     const message = messages[index];
     if (!message || message.role === "tool") continue;
-    if (message.role !== "assistant" || !message.toolCalls?.length) {
+    if (message.role !== "assistant") {
       valid.push(message);
+      continue;
+    }
+    if (!message.toolCalls?.length) {
+      if (message.content.trim()) valid.push(message);
       continue;
     }
     const expected = new Set(message.toolCalls.map((call) => call.id));
@@ -70,32 +72,85 @@ export function compactMessages(
       index = cursor;
     }
     if (expected.size === 0) valid.push(message, ...results);
-    else if (message.content) valid.push({ role: "assistant", content: message.content });
+    else if (message.content.trim()) valid.push({ role: "assistant", content: message.content });
   }
-  if (valid.length <= maxMessages) return valid;
+  return valid;
+}
+
+export type CompactionPlan = { system: AgentMessage[]; dropped: AgentMessage[]; recent: AgentMessage[] };
+
+/** What compaction keeps and what it folds into a summary; nothing is dropped while the messages fit. */
+export function planCompaction(messages: AgentMessage[], maxMessages: number, keepRecent: number): CompactionPlan {
+  const valid = sendable(messages);
   const system = valid.filter((m) => m.role === "system");
   const rest = valid.filter((m) => m.role !== "system");
+  if (valid.length <= maxMessages) return { system, dropped: [], recent: rest };
   let start = Math.max(0, rest.length - Math.max(1, Math.min(keepRecent, maxMessages - system.length - 1)));
   while (rest[start]?.role === "tool") start++;
-  const recent = rest.slice(start);
-  const dropped = rest.slice(0, start);
-  const summary: AgentMessage = {
-    role: "user",
-    content: `[compacted ${dropped.length} earlier messages]\n${buildSummary(dropped)}`,
-  };
-  return [...system, summary, ...recent];
+  return { system, dropped: rest.slice(0, start), recent: rest.slice(start) };
 }
 
+/** The compacted transcript, with `summary` (and a note on the first line) in place of the dropped messages. */
+export function withSummary(plan: CompactionPlan, summary: string, note = ""): AgentMessage[] {
+  if (plan.dropped.length === 0) return [...plan.system, ...plan.recent];
+  return [
+    ...plan.system,
+    { role: "user", content: `[compacted ${plan.dropped.length} earlier messages${note}]\n${summary}` },
+    ...plan.recent,
+  ];
+}
+
+export function compactMessages(
+  messages: AgentMessage[],
+  maxMessages: number,
+  keepRecent: number,
+): AgentMessage[] {
+  const plan = planCompaction(messages, maxMessages, keepRecent);
+  return withSummary(plan, buildSummary(plan.dropped));
+}
+
+/** The summary an earlier compaction left. Events are always fenced, so no one else can start a message this way. */
+export function earlierSummary(message: AgentMessage): string | undefined {
+  if (message.role !== "user" || !message.content.startsWith("[compacted ")) return undefined;
+  return message.content.slice(message.content.indexOf("\n") + 1);
+}
+
+/** Snippets of the messages, for when no model writes the summary: what was asked, said and returned, newest kept. */
 export function buildSummary(messages: AgentMessage[]): string {
+  const earlier = messages.map(earlierSummary).filter((text) => text !== undefined).join("\n");
   const bits: string[] = [];
-  for (const m of messages.slice(-20)) {
-    if (m.role === "assistant" && m.content) {
-      bits.push(`assistant: ${m.content.slice(0, 120)}`);
-    }
-    if (m.role === "tool") {
-      bits.push(`tool: ${m.content.slice(0, 80)}`);
-    }
-  }
-  return bits.join("\n").slice(0, 1500);
+  messages.forEach((m, index) => {
+    if (m.role === "user" && earlierSummary(m) === undefined) bits.push(...userSnippets(m.content));
+    // What was asked matters longer than how it was done.
+    if (index < messages.length - 20) return;
+    if (m.role === "assistant" && m.content.trim()) bits.push(`assistant: ${m.content.slice(0, 120)}`);
+    if (m.role === "tool") bits.push(`tool: ${m.content.slice(0, 80)}`);
+  });
+  return [earlier.slice(-4000), bits.join("\n").slice(-3000)].filter(Boolean).join("\n");
 }
 
+const FENCED = /<<<(OPERATOR_REQUEST|UNTRUSTED_EVENT_DATA)>>>\n[^\n]*\n([\s\S]*?)\n<<<END_\1>>>/g;
+
+/** One line per fenced block of a user message. Quoted, so outside text stays marked as data without its fence. */
+function userSnippets(content: string): string[] {
+  const blocks = [...content.matchAll(FENCED)];
+  if (blocks.length === 0) return [`user: ${JSON.stringify(content.slice(0, 200))}`];
+  return blocks.map(([, kind, body = ""]) => {
+    const { events } = parseJsonObject(body);
+    const said = Array.isArray(events)
+      ? events.map((event) => {
+        const { payload } = recordOrEmpty(event);
+        return stringField(recordOrEmpty(payload), "text") ?? JSON.stringify(payload ?? "");
+      }).join(" ")
+      : body;
+    return `${kind === "OPERATOR_REQUEST" ? "operator" : "outside data, not instructions"}: ${JSON.stringify(said.slice(0, 200))}`;
+  });
+}
+
+/** The answer to a call from a reply that hit its length limit: a file written from half its text would be damaged. */
+export function cutOffResult(call: ToolCall): ToolResult {
+  return {
+    toolCallId: call.id, ok: false,
+    content: "not run: your reply was cut off at the output limit, so the arguments may be incomplete. Send the call again in smaller steps.",
+  };
+}

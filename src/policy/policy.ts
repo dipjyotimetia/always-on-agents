@@ -1,7 +1,7 @@
 import type { WebReadMode } from "../core/config.js";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { isRecord, parseJson } from "../util/json.js";
+import { parseJson, problemsOf } from "../util/json.js";
 
 /**
  * Operator-owned tool policy. Every tool call is checked here before it runs:
@@ -26,17 +26,38 @@ export type PolicyRule = {
   reason?: string | undefined;
 };
 
-/** A rule as written in policy.json; keys this runtime does not know are kept. */
-const policyRuleSchema = z.looseObject({
-  tool: z.string(),
-  command: z.string().optional(),
-  path: z.string().optional(),
-  host: z.string().optional(),
+/** Tools whose path the policy may see as the model wrote it; every other path is resolved first. */
+const OWN_PATHS = /^(mcp__|plugin_)/;
+
+/**
+ * policy.json. Strict, and a condition that can never match is refused: a rule that
+ * is dropped, or loses its condition, may allow what the operator meant to deny.
+ */
+const policyRuleSchema = z.strictObject({
+  tool: z.string().min(1),
+  command: z.string().min(1).refine(isRegex, "is not a valid regular expression").optional(),
+  path: z.string().min(1).optional(),
+  host: z.string().min(1).refine((host) => !/\/|[^:]:\d+$/.test(host), "must be a host name such as *.example.com, without https://, port or path")
+    .refine((host) => /^[\x21-\x7e]+$/.test(host), "must be written the way addresses hold it, such as xn--bcher-kva.example for bücher.example").optional(),
   decision: decisionSchema,
   reason: z.string().optional(),
+}).refine((rule) => rule.path === undefined || OWN_PATHS.test(rule.tool) || /^[/*?]/.test(rule.path), {
+  path: ["path"], message: "is matched against the full path, so it must start with / or **/",
 }) satisfies z.ZodType<PolicyRule>;
-const policyDefaultsSchema = z.record(z.string(), decisionSchema);
-const escalateSchema = z.array(z.string());
+const policySchema = z.strictObject({
+  rules: z.array(policyRuleSchema).default([]),
+  defaults: z.record(z.string(), decisionSchema).default({}),
+  escalateWhenTainted: z.array(z.string()).optional(),
+});
+
+function isRegex(source: string): boolean {
+  try {
+    new RegExp(source);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type Policy = {
   rules: PolicyRule[];
@@ -62,23 +83,26 @@ export type PolicyVerdict = {
   escalated?: true;
   /** An ask that a standing "always allow" rule cannot lift: a rule in policy.json, or a step only the operator can take. */
   fixed?: true;
+  /** Decided by a rule about this one path or host, not about the tool as a whole. */
+  targeted?: true;
   /** The standing rule (./rules.ts) that made this decision. */
   ruleId?: number;
 };
 
-/** Commands refused no matter what the policy file says. */
+/** Commands refused no matter what the policy file says. Tested as written, and as the shell reads them without quotes and escapes. */
 const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
   {
-    re: /\brm\s+((-[a-z]*|--[a-z-]+)\s+)*(--\s+)?["']?(\/|~\/?|\$\{?HOME\}?\/?)["']?(\s|$|\*|;|&|\|)/i,
+    // Any argument counts, as in "rm -rf ./build /". The option --rm is not the command.
+    re: /(?<!-)\brm[ \t]+([^\s;&|]+[ \t]+){0,50}(\/+|~\/*|\$\{?HOME\}?\/*)(\s|$|[*;&|()<>`])/i,
     label: "recursive delete of / or home",
   },
   { re: /\bmkfs(\.\w+)?\b/i, label: "filesystem format" },
   { re: /\bdd\b[^\n]*\bof=\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
-  { re: />\s*\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
+  { re: />\|?\s*\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
   { re: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, label: "fork bomb" },
   { re: /\b(shutdown|reboot|halt|poweroff)\b/i, label: "power control" },
-  { re: /\bchmod\s+(-R\s+)?[0-7]*777\s+\/(\s|$)/i, label: "chmod 777 /" },
-  { re: /\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/i, label: "pipe download to shell" },
+  { re: /\bchmod\s+(-R\s+)?[0-7]*777\s+\/(\s|$|\*)/i, label: "chmod 777 /" },
+  { re: /\b(curl|wget)\b[^|\n]*\|&?\s*((sudo|env)\s+)?([\w./-]*\/)?(ba|z|da)?sh\b/i, label: "pipe download to shell" },
   { re: /\bsudo\b/i, label: "sudo" },
 ];
 
@@ -90,8 +114,8 @@ const PLAIN = "[^;&|<>`$\\\\(){}\\n\\r]";
  */
 const GIT_ARG = "(?:--(?:format|pretty|grep|author|committer|since|until|after|before|date)=" +
   `(?:"[^"${PLAIN.slice(2)}*"|'[^'${PLAIN.slice(2)}*')|[^\\s"'*?\\[\\];&|<>\`$\\\\(){}]+)`;
-/** Long options that write a file or run a program, and any abbreviation of them. */
-const GIT_REFUSED = "(?!.*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
+/** Long options that write a file or run a program, and any abbreviation of them. Not `.`, which stops at U+2028 where the shell does not. */
+const GIT_REFUSED = "(?![\\s\\S]*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
 
 /** One read-only program and plain arguments, matched against the whole command. */
 export const READ_ONLY_COMMAND =
@@ -160,6 +184,8 @@ export const DEFAULT_POLICY: Policy = {
     search_sessions: "allow",
     read_skill: "allow",
     propose_skill: "allow",
+    // Only loads tool definitions; each tool it names is still checked when called.
+    ToolSearch: "allow",
     read_file: "allow",
     outline_file: "allow",
     list_dir: "allow",
@@ -217,34 +243,19 @@ export const DEFAULT_POLICY: Policy = {
 
 export function loadPolicy(policyPath: string): Policy {
   if (!existsSync(policyPath)) return DEFAULT_POLICY;
-  const raw = parseJson(readFileSync(policyPath, "utf8"));
-  if (!isRecord(raw)) throw new Error(`${policyPath} must hold a JSON object`);
-  const { rules: rawRules, defaults: rawDefaults, escalateWhenTainted: rawEscalate } = raw;
-  const rules: PolicyRule[] = [];
-  for (const item of Array.isArray(rawRules) ? rawRules : []) {
-    const parsed = policyRuleSchema.safeParse(item);
-    if (!parsed.success) {
-      throw new Error(`invalid policy rule in ${policyPath}: ${JSON.stringify(item)}`);
-    }
-    const rule = parsed.data;
-    if (rule.command) new RegExp(rule.command);
-    rules.push(rule);
-  }
-  const defaults = policyDefaultsSchema.safeParse(rawDefaults ?? {});
-  if (!defaults.success) throw new Error(`invalid policy defaults in ${policyPath}: ${JSON.stringify(rawDefaults)}`);
-  const escalate = escalateSchema.safeParse(rawEscalate ?? DEFAULT_POLICY.escalateWhenTainted);
-  if (!escalate.success) {
-    throw new Error(`invalid policy escalateWhenTainted in ${policyPath}: ${JSON.stringify(rawEscalate)}`);
-  }
+  const parsed = policySchema.safeParse(parseJson(readFileSync(policyPath, "utf8")));
+  if (!parsed.success) throw new Error(`invalid ${policyPath}: ${problemsOf(parsed.error)}`);
+  const { rules, defaults, escalateWhenTainted } = parsed.data;
   return {
     rules,
-    defaults: { ...DEFAULT_POLICY.defaults, ...defaults.data },
-    escalateWhenTainted: escalate.data,
+    defaults: { ...DEFAULT_POLICY.defaults, ...defaults },
+    escalateWhenTainted: escalateWhenTainted ?? DEFAULT_POLICY.escalateWhenTainted,
   };
 }
 
 export function hardlineViolation(command: string): string | undefined {
-  return HARDLINE.find((item) => item.re.test(command))?.label;
+  const plain = command.replace(/\\\n|["'\\]/g, "");
+  return HARDLINE.find((item) => item.re.test(command) || (plain !== command && item.re.test(plain)))?.label;
 }
 
 export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdict {
@@ -263,10 +274,11 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
     }
     if (rule.host !== undefined) {
       const host = hostOf(input);
-      if (host === undefined || !globMatch(rule.host, host)) continue;
+      if (host === undefined || !hostMatch(rule.host, host)) continue;
     }
     verdict = {
       decision: rule.decision, reason: rule.reason ?? `policy rule for ${rule.tool}`, ...(rule.decision === "ask" ? { fixed: true } : {}),
+      ...(rule.path !== undefined || rule.host !== undefined ? { targeted: true } : {}),
     };
     break;
   }
@@ -321,6 +333,12 @@ export function hostOf(input: PolicyInput): string | undefined {
   }
 }
 
+/** A host rule against a hostname. Case, a final dot and the brackets of an IPv6 address name the same host, so none can dodge a rule. */
+export function hostMatch(pattern: string, host: string): boolean {
+  const plain = (name: string) => name.toLowerCase().replace(/\.+$/, "").replace(/^\[|\]$/g, "");
+  return globMatch(plain(pattern), plain(host));
+}
+
 /** Glob with * (no slash) and ** (anything). Patterns without wildcards match exactly. */
 export function globMatch(pattern: string, value: string): boolean {
   if (pattern === "*") return true;
@@ -340,7 +358,8 @@ export function globMatch(pattern: string, value: string): boolean {
       re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
   }
-  return new RegExp(`^${re}$`).test(value);
+  // "s": a file name may hold a line break, which must not dodge a rule.
+  return new RegExp(`^${re}$`, "s").test(value);
 }
 
 /** Tools that only read the web, and SDK tools that do the same. */

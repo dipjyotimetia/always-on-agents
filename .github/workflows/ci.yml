@@ -43,6 +43,12 @@ jobs:
         run: |
           docker pull alpine:3.22
           TEST_DOCKER_SANDBOX=1 AOA_TEST_CANARY=private bun test tests/docker-sandbox.test.ts
+      - name: Install bubblewrap and ripgrep for the sandbox and search tests
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
+          # GitHub's Ubuntu runners restrict unprivileged user namespaces through AppArmor.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --unshare-user --unshare-net true
       - name: Install Chromium for the browser tests
         run: bunx playwright-core install --with-deps chromium
       - name: Run tests
@@ -75,7 +81,7 @@ jobs:
               jq -e '[.services[] | .ports[]? | .host_ip] | all(. == "127.0.0.1")'
             # The agent never receives the bundled services' own secrets.
             (cd "$dir" && docker compose config --format json) |
-              jq -e '.services.agent.environment | [.GRAFANA_ADMIN_PASSWORD, .LANGFUSE_POSTGRES_PASSWORD, .LANGFUSE_INIT_USER_PASSWORD] | all(. == "")'
+              jq -e '.services.agent.environment | [.TS_AUTHKEY, .GRAFANA_ADMIN_PASSWORD, .LANGFUSE_POSTGRES_PASSWORD, .LANGFUSE_INIT_USER_PASSWORD] | all(. == "")'
             # A second run changes nothing.
             cp "$dir/.env" "$dir/env.first"
             # shellcheck disable=SC2086

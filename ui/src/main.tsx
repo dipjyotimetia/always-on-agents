@@ -21,9 +21,14 @@ const client = new QueryClient({
     queries: {
       staleTime: 2_000,
       refetchOnWindowFocus: true,
+      // Always ask: the server may be this machine, and a button that waits for a network says nothing.
+      networkMode: "always",
+      refetchOnReconnect: true,
       // A 4xx will not get better by asking again.
       retry: (failures, error) => !(error instanceof ApiError && error.status < 500) && failures < 2,
     },
+    // Otherwise an approval pressed without a network is held back in silence, and sent whenever one returns.
+    mutations: { networkMode: "always" },
   },
 });
 

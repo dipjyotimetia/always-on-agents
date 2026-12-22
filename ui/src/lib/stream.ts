@@ -1,6 +1,6 @@
 import { CHANGE_TOPICS, type ChangeTopic, type LiveEvent, type StreamHello } from "../../../src/http/ui/types.js";
 import { isRecord } from "./guards.js";
-import { authHeaders } from "./api.js";
+import { authHeaders } from "./auth-headers.js";
 import { createBackoff } from "./backoff.js";
 import { isLiveEvent, parseHello, type LiveStatus } from "./live-reducer.js";
 import { createSseParser } from "./sse.js";
@@ -9,7 +9,7 @@ import { routeUrl, streamRoute } from "../../../src/http/ui/contract.js";
 /**
  * The live feed: GET /api/stream?since=<seq> read with fetch, so the auth
  * header applies. The server pings every 15 seconds; 45 seconds of silence
- * drops the connection. Reconnects back off from 1 to 15 seconds.
+ * drops the connection, and so does a connect that takes over 15. Reconnects back off from 1 to 15 seconds.
  */
 
 export type StreamHandlers = {
@@ -21,6 +21,7 @@ export type StreamHandlers = {
   onUnauthorized(): void;
 };
 
+const CONNECT_MS = 15_000;
 const WATCHDOG_MS = 45_000;
 const MIN_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 15_000;
@@ -41,7 +42,23 @@ export function openStream(handlers: StreamHandlers): () => void {
 
   const readOnce = async (): Promise<"again" | "stop"> => {
     handlers.onStatus("connecting");
-    const res = await fetch(routeUrl(streamRoute, { query: { since: handlers.since() } }), { headers: authHeaders(), signal, cache: "no-store" });
+    const attempt = new AbortController();
+    const abort = () => attempt.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    let watchdog = setTimeout(abort, CONNECT_MS);
+    try {
+      return await read(attempt.signal, () => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(abort, WATCHDOG_MS);
+      });
+    } finally {
+      clearTimeout(watchdog);
+      signal.removeEventListener("abort", abort);
+    }
+  };
+
+  const read = async (attempt: AbortSignal, arm: () => void): Promise<"again" | "stop"> => {
+    const res = await fetch(routeUrl(streamRoute, { query: { since: handlers.since() } }), { headers: authHeaders(), signal: attempt, cache: "no-store" });
     if (res.status === 401) {
       handlers.onUnauthorized();
       return "stop";
@@ -51,41 +68,29 @@ export function openStream(handlers: StreamHandlers): () => void {
     handlers.onStatus("live");
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     const parser = createSseParser();
-    let watchdog: ReturnType<typeof setTimeout> | undefined;
-    const arm = () => {
-      clearTimeout(watchdog);
-      watchdog = setTimeout(() => {
-        reader.cancel().catch(() => {});
-      }, WATCHDOG_MS);
-    };
     arm();
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        arm();
-        for (const message of parser.push(value)) {
-          let data: unknown;
-          try {
-            data = JSON.parse(message.data);
-          } catch {
-            continue;
-          }
-          if (message.event === "hello") {
-            const hello = parseHello(data);
-            if (hello) handlers.onHello(hello);
-          } else if (message.event === "live" && isLiveEvent(data)) {
-            handlers.onEvent(data);
-          } else if (message.event === "changed") {
-            const topics = parseChanged(data);
-            if (topics.length > 0) handlers.onChanged(topics);
-          }
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return "again";
+      arm();
+      for (const message of parser.push(value)) {
+        let data: unknown;
+        try {
+          data = JSON.parse(message.data);
+        } catch {
+          continue;
+        }
+        if (message.event === "hello") {
+          const hello = parseHello(data);
+          if (hello) handlers.onHello(hello);
+        } else if (message.event === "live" && isLiveEvent(data)) {
+          handlers.onEvent(data);
+        } else if (message.event === "changed") {
+          const topics = parseChanged(data);
+          if (topics.length > 0) handlers.onChanged(topics);
         }
       }
-    } finally {
-      clearTimeout(watchdog);
     }
-    return "again";
   };
 
   const loop = async () => {

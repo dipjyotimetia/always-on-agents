@@ -1,5 +1,5 @@
 import type { BacklogMetrics, PluginProblem, PublicElicitation, PublicMcpServer } from "../../../src/http/ui/types.js";
-import { plural } from "./format.js";
+import { clock, plural } from "./format.js";
 import type { LiveStatus } from "./live-reducer.js";
 import { formatRoute, type Route } from "./route.js";
 
@@ -87,8 +87,12 @@ export function attention(d: AttentionSource): Notice[] {
   return out;
 }
 
-export function streamNotice(status: LiveStatus): Notice | undefined {
+/** `readAt` is when the dashboard last answered (0 for never): the server may be gone, not only the feed. */
+export function streamNotice(status: LiveStatus, readAt: number): Notice | undefined {
   return status === "offline"
-    ? { id: "stream", tone: "warn", title: "Live updates are off.", detail: "Reconnecting. Until then this page refreshes every few seconds." }
+    ? {
+      id: "stream", tone: "warn", title: "Live updates are off.",
+      detail: `Reconnecting.${readAt ? ` The agent's state was last read at ${clock(new Date(readAt).toISOString())}.` : ""}`,
+    }
     : undefined;
 }

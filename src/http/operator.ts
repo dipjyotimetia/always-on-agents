@@ -3,8 +3,10 @@ import { isIP } from "node:net";
 import { login, revoke, session, SESSION_SECONDS, verifier } from "../operator/sessions.js";
 import { recordAudit } from "../ops/audit.js";
 import { log } from "../ops/log.js";
-import { authenticateOperator } from "./auth.js";
-import { checkRateLimit } from "./ratelimit.js";
+import { countIncident } from "../ops/telemetry.js";
+import { secretsEqual, tailnetOperator, type Operator } from "./auth.js";
+import { HttpError } from "./errors.js";
+import { checkRateLimit, rateLimitExhausted } from "./ratelimit.js";
 import { isLoopbackAddress, isTailnetAddress } from "./tailscale.js";
 import { fromTrustedProxy, proxiedClient, viaPublicOrigin } from "./proxy-trust.js";
 import type { HandlerDeps } from "./server.js";
@@ -62,12 +64,36 @@ export function activeSession(deps: Pick<HandlerDeps, "db" | "config" | "serveLi
   return token && safeTransport(deps, req) ? session(deps.db, deps.config, token, cli) : undefined;
 }
 
-export async function requestOperator(deps: HandlerDeps, req: IncomingMessage) {
+/**
+ * Who is operating this request, or undefined: a session, the operator secret or a
+ * tailnet user. Throws 429 once a client has sent too many wrong secrets. From then on
+ * its secret is not compared, so a right guess looks like a wrong one, while a session
+ * or a tailnet identity still works.
+ */
+export async function requestOperator(deps: HandlerDeps, req: IncomingMessage): Promise<Operator | undefined> {
   // An expired CLI credential must never silently fall back to ambient identity.
   if (req.headers.authorization !== undefined) return activeSession(deps, req);
+  const signedIn = activeSession(deps, req);
+  if (signedIn) return signedIn;
+  const { "x-approval-secret": secret } = req.headers;
+  let refused = false;
+  if (secret !== undefined) {
+    // Its own bucket: requests without a secret, such as a signed-out tab's, must not use it up.
+    const bucket = `secret:${clientKey(deps, req)}`;
+    refused = rateLimitExhausted(deps.db, bucket, deps.config.rateLimitPerMinute);
+    if (!refused) {
+      if (secretsEqual(String(secret), deps.config.approvalSecret)) return { via: "secret" };
+      checkRateLimit(deps.db, bucket, deps.config.rateLimitPerMinute);
+    }
+  }
   // Behind a proxy the peer is the proxy, so its tailnet identity says nothing about the caller.
   const tailscale = fromTrustedProxy(deps.config, req) ? undefined : deps.tailscale;
-  return activeSession(deps, req) ?? await authenticateOperator(deps.config, req, tailscale, deps.serveListener);
+  const operator = await tailnetOperator(deps.config, req, tailscale, deps.serveListener);
+  if (!operator && refused) {
+    countIncident("aoa.http.rate_limited", { route: "operator" });
+    throw new HttpError(429, "too many failed sign-ins");
+  }
+  return operator;
 }
 
 let verifying = 0;
@@ -101,7 +127,8 @@ export async function authRoute(
   let input: Record<string, unknown>;
   try {
     input = await body();
-  } catch {
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
     return reply(400, { error: "Invalid login request." });
   }
   const parsed = z.safeParse(authRoutes.login.body, input);

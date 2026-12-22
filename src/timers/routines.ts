@@ -204,7 +204,8 @@ export function listRoutineHistory(db: Db, name: string) {
     `SELECT e.id AS event_id, COALESCE(e.session_key, 'ephemeral:' || e.id) AS session_key, e.status, e.attempts, e.last_error, e.created_at,
         (SELECT l.outcome FROM run_log l, json_each(l.event_ids) ids
           WHERE l.session_key = COALESCE(e.session_key, 'ephemeral:' || e.id) AND ids.value = e.id ORDER BY l.id DESC LIMIT 1) AS outcome
-     FROM events e WHERE e.routine = ?1 OR (e.source = 'routine' AND e.session_key = 'routine:' || ?1)
-     ORDER BY e.id DESC LIMIT 20`,
+     FROM events e WHERE e.id IN (
+       SELECT id FROM events WHERE routine = ?1 OR (source = 'routine' AND session_key = 'routine:' || ?1) ORDER BY id DESC LIMIT 20)
+     ORDER BY e.id DESC`,
   ).all(routine.name);
 }

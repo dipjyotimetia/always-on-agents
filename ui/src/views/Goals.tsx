@@ -11,7 +11,7 @@ import { api } from "../../../src/http/ui/contract.js";
 import { call } from "../lib/api.js";
 import { ago, dateTime, schedule } from "../lib/format.js";
 import { keys, useAction, useGoals, useOutreach } from "../lib/queries.js";
-import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
+import { NEW_SESSION, formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 
 const GROUPS: readonly { status: GoalStatus; label: string }[] = [
@@ -29,7 +29,7 @@ function GoalList({ goals, selected }: { goals: readonly Goal[]; selected: strin
   if (goals.length === 0) {
     return (
       <section className="panel split-list" aria-label="Goals">
-        <EmptyState action={<a className="btn btn-small" href={formatRoute({ view: "sessions", param: null })}>Start a conversation</a>}>
+        <EmptyState action={<a className="btn btn-small" href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start a conversation</a>}>
           No goals yet. Ask the agent to set one, with an outcome and how you will know it is done.
         </EmptyState>
       </section>

@@ -87,12 +87,13 @@ export function reclaimStaleSending(db: Db, olderThanMs = 60_000): number {
 export function finishOutboxAttempt(
   db: Db,
   row: OutboxMessage,
-  result: { type: "uncertain"; reason: string } | { type: "sent" } | { type: "suppressed"; reason: string } | { type: "failed"; reason: string; maxAttempts?: number },
+  result: { type: "uncertain"; reason: string } | { type: "sent" } | { type: "suppressed"; reason: string } | { type: "failed"; reason: string; retry: boolean; refusals: number },
 ): boolean {
   const now = nowIso();
-  const status = result.type === "uncertain" ? "failed" : result.type === "failed" && row.attempts < (result.maxAttempts ?? 5) ? "pending" : result.type;
+  const status = result.type === "uncertain" ? "failed" : result.type === "failed" && result.retry ? "pending" : result.type;
   const meta = recordOrEmpty(tryParseJson(row.meta));
   if (result.type === "uncertain") Object.assign(meta, { uncertain: true, uncertainAt: now });
+  if (result.type === "failed" && result.refusals > 0) Object.assign(meta, { refusals: result.refusals });
   const updated = db.prepare(
     `UPDATE outbox SET status = ?, updated_at = ?, sent_at = ?, meta = ?
      WHERE id = ? AND status = 'sending' AND attempts = ? AND updated_at = ?`,
@@ -127,7 +128,7 @@ export function resolveDelivery(db: Db, id: number, decision: "retry" | "sent" |
   return withTransaction(db, () => {
     const row = db.query<Pick<OutboxMessage, "meta">, [number]>("SELECT meta FROM outbox WHERE id = ? AND status = 'failed'").get(id);
     if (!row) return false;
-    const { uncertain, uncertainAt: _at, error: _error, ...meta } = recordOrEmpty(tryParseJson(row.meta));
+    const { uncertain, uncertainAt: _at, error: _error, refusals: _refusals, ...meta } = recordOrEmpty(tryParseJson(row.meta));
     if (Boolean(uncertain) !== (decision !== "retry")) return false;
     const now = nowIso();
     if (uncertain) Object.assign(meta, { reconciledAt: now, outcome: decision });

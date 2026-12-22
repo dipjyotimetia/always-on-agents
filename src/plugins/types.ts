@@ -1,6 +1,3 @@
-import type { ToolInputSchema } from "../agent/types.js";
-import type { DeliverFn, Delivery } from "../outbox/dispatcher.js";
-
 /**
  * The plugin interface. A plugin watches or talks to one outside service: it can
  * check something on a schedule, keep a connection open, give the agent tools and
@@ -11,6 +8,9 @@ import type { DeliverFn, Delivery } from "../outbox/dispatcher.js";
  * What a plugin reports is always untrusted: its events and tool results mark the
  * session, and it cannot speak as the operator or decide an approval. Its code is
  * trusted, though: it runs inside the runtime's own process.
+ *
+ * This file imports nothing, so a plugin's author can copy it next to the plugin, and
+ * nothing internal is part of the interface.
  */
 export const PLUGIN_API_VERSION = 1;
 
@@ -37,7 +37,7 @@ export interface PluginContext<Settings = unknown> {
    * Events with the same topic share a conversation. Returns false for a repeat.
    */
   emit(event: PluginEvent): boolean;
-  /** Commit state and events together, so a crash neither loses nor repeats any. */
+  /** Commit state and events together, so a crash neither loses nor repeats any. Async work is refused. */
   transaction<T>(work: () => T): T;
   /** Tell the operator directly, without a model run. The same key is only ever sent once. */
   notify(text: string, key: string): void;
@@ -46,6 +46,7 @@ export interface PluginContext<Settings = unknown> {
    * model reads. Values are kept for an hour; `fresh` reads it again, for a rejected key.
    */
   secret(ref: string, options?: { fresh?: boolean }): Promise<string>;
+  /** Write a line to the service log. Values read with secret() are taken out. */
   log(message: string, fields?: Record<string, unknown>): void;
 }
 
@@ -68,17 +69,37 @@ export type PluginEvent = {
 export const MAX_EVENT_CHARS = 16_000;
 
 export interface PluginParts {
-  /** Check for something new, on a schedule. Throw when it fails: it is retried with growing delays. */
+  /** Check for something new, on a schedule. Throw when it fails, which includes taking over 5 minutes: it is retried with growing delays. */
   readonly poll?: { readonly everySeconds: number; run(signal: AbortSignal): Promise<void> };
   /** Keep a connection open until the signal aborts. Restarted with growing delays when it ends early. */
   start?(signal: AbortSignal): Promise<void>;
   /** Tools for the agent, offered as plugin_<plugin>__<tool>. */
   readonly tools?: readonly PluginTool[];
-  /** Deliver approved external messages this plugin accepts. */
-  readonly outbound?: { accepts(message: Delivery): boolean; deliver: DeliverFn };
+  /**
+   * Deliver approved external messages this plugin accepts, by their recipients. A failed delivery
+   * is retried only when the error has `notSent: true`, because otherwise the message may have gone out.
+   */
+  readonly outbound?: {
+    accepts(message: PluginMessage): boolean;
+    deliver(message: PluginMessage, signal: AbortSignal): Promise<void> | void;
+  };
   /** Short facts for the control UI, such as today's usage. Never secrets. */
   status?(): PluginFact[];
 }
+
+/** A message to someone else, as the operator approved it. */
+export type PluginMessage = {
+  /** Recipients in the form the agent wrote them; at least one. */
+  to: readonly string[];
+  cc: readonly string[];
+  /** Empty when the agent gave none. */
+  subject: string;
+  body: string;
+  /** Id of the message this one answers. */
+  inReplyTo?: string;
+  /** The same for every attempt at one message, for a service that refuses repeats. */
+  idempotencyKey: string;
+};
 
 export type PluginFact = { label: string; value: string; problem?: boolean };
 
@@ -86,7 +107,8 @@ export interface PluginTool {
   /** Lowercase letters, digits and underscores. */
   readonly name: string;
   readonly description: string;
-  readonly input: ToolInputSchema;
+  /** JSON schema of the arguments. */
+  readonly input: { type: "object"; properties: Record<string, unknown>; required?: string[]; [key: string]: unknown };
   /** True when it only reads. Other tools wait for approval unless the policy allows them. */
   readonly readOnly: boolean;
   run(args: Record<string, unknown>, signal: AbortSignal): Promise<string>;

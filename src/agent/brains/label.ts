@@ -37,15 +37,21 @@ export function resolveBrainKind(config: Config): ResolvedBrain {
 
 export function brainLabel(config: Config): { brain: ResolvedBrain; model: string } {
   const brain = resolveBrainKind(config);
-  const model =
-    brain === "anthropic"
-      ? config.anthropicModel
-      : brain === "openai"
-        ? config.openaiModel
-        : brain === "gemini"
-          ? config.geminiModel
-          : "mock";
-  return { brain, model };
+  return { brain, model: defaultModel(config, brain) };
+}
+
+/** The model a provider runs when nothing names one. Every provider is spelled out: "mock" is priced as free. */
+export function defaultModel(config: Config, kind: ResolvedBrain): string {
+  switch (kind) {
+    case "anthropic": return config.anthropicModel;
+    case "openai": return config.openaiModel;
+    case "gemini": return config.geminiModel;
+    case "mock": return "mock";
+    default: {
+      const unknown: never = kind;
+      throw new Error(`Unknown brain: ${String(unknown)}`);
+    }
+  }
 }
 
 export function requireKey(

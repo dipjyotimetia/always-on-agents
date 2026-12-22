@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import { WEBHOOK_ENCODINGS, WEBHOOK_TYPES, type WebhookRow, type WebhookSavedResponse, type WebhooksResponse } from "../../../src/http/ui/types.js";
@@ -5,6 +6,7 @@ import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { Copy } from "../components/Copy.js";
 import { QueryView } from "../components/ErrorState.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { Check, Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Count, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
@@ -13,8 +15,9 @@ import type { Tone } from "../lib/format.js";
 import { keys, useAction, useSchedules, useWebhooks } from "../lib/queries.js";
 import { formatRoute, newRoutineHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import {
-  EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, type WebhookDraft,
+  EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, withWebhook, type WebhookDraft,
 } from "../lib/webhook-form.js";
 
 const NEW = "new webhook";
@@ -58,17 +61,20 @@ function WebhookList({ webhooks, selected, onNew }: { webhooks: readonly Webhook
   );
 }
 
-function WebhookForm({ hook, onSaved }: { hook: WebhookRow | undefined; onSaved(result: WebhookSavedResponse): void }) {
-  const [draft, setDraft] = useState<WebhookDraft>(() => webhookDraft(hook));
+function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; onSaved(result: WebhookSavedResponse): void; onOpen?(name: string): void }) {
+  const client = useQueryClient();
+  const [draft, setDraft] = useRecordDraft<WebhookDraft>(webhookDraft(hook));
   const change = (patch: Partial<WebhookDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const save = useAction({
     run: () => call(api.saveWebhook, { body: webhookBody(draft, hook === undefined) }),
     success: (result) => `Saved ${result.webhook.name}`,
     invalidates: [keys.webhooks, keys.schedules, keys.secrets],
     onSuccess: (result) => {
+      client.setQueryData<WebhooksResponse>(keys.webhooks, (data) => data && { ...data, webhooks: withWebhook(data.webhooks, result.webhook) });
       setDraft(webhookDraft(result.webhook));
       onSaved(result);
     },
+    next: (result) => onOpen?.(result.webhook.name),
   });
   return (
     <form
@@ -82,7 +88,7 @@ function WebhookForm({ hook, onSaved }: { hook: WebhookRow | undefined; onSaved(
         <div className="form-row">
           <Field label="Service"><Select value={draft.type} options={WEBHOOK_TYPES} labels={TYPE_LABELS} onChange={(type) => setDraft((current) => withType(current, type))} /></Field>
           <Field label="Name" hint="Lowercase letters, digits and hyphens. Routines start on this name.">
-            <input required maxLength={30} pattern="[a-z][a-z0-9\-]*" autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
+            <input required maxLength={30} pattern="[a-z][a-z0-9\-]*" title="Lowercase letters, digits and hyphens, starting with a letter." autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
           </Field>
         </div>
       )}
@@ -92,7 +98,7 @@ function WebhookForm({ hook, onSaved }: { hook: WebhookRow | undefined; onSaved(
       {usesHeader(draft.type) ? (
         <div className="form-row">
           <Field label="Header" hint={draft.type === "hmac" ? "The one that holds the signature." : "The one that holds the token."}>
-            <input required maxLength={64} pattern="[A-Za-z0-9\-]+" placeholder={draft.type === "hmac" ? "X-Signature" : "Authorization"} autoComplete="off" spellCheck={false} value={draft.header} onChange={(event) => change({ header: event.target.value })} />
+            <input required maxLength={64} pattern="[A-Za-z0-9\-]+" title="A header name: letters, digits and hyphens." placeholder={draft.type === "hmac" ? "X-Signature" : "Authorization"} autoComplete="off" spellCheck={false} value={draft.header} onChange={(event) => change({ header: event.target.value })} />
           </Field>
           {draft.type === "hmac" ? (
             <>
@@ -120,13 +126,18 @@ function WebhookForm({ hook, onSaved }: { hook: WebhookRow | undefined; onSaved(
         ) : null}
       </div>
       <Check label="Accept events" hint="Off keeps these settings and refuses requests." checked={draft.enabled} onChange={(enabled) => change({ enabled })} />
+      <FormProblem action={save} />
       <div className="actions"><Button type="submit" variant="primary" disabled={save.isPending}>{hook ? "Save changes" : "Add webhook"}</Button></div>
     </form>
   );
 }
 
+function useStartedBy(hook: WebhookRow) {
+  return useSchedules().data?.routines.filter((routine) => routine.trigger?.source === hook.name) ?? [];
+}
+
 function Routines({ hook }: { hook: WebhookRow }) {
-  const routines = useSchedules().data?.routines.filter((routine) => routine.trigger?.source === hook.name) ?? [];
+  const routines = useStartedBy(hook);
   return (
     <div className="stack">
       {routines.length ? (
@@ -149,8 +160,9 @@ function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
     run: () => call(api.removeWebhook, { params: { name: hook.name } }),
     success: `Removed ${hook.name}`,
     invalidates: [keys.webhooks, keys.secrets],
-    onSuccess: onBack,
+    next: onBack,
   });
+  const started = useStartedBy(hook).map((routine) => routine.name);
   const { tone, text } = state(hook);
   const setup = SETUP_HINTS[hook.type];
   return (
@@ -168,7 +180,7 @@ function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
           onClick={async () => {
             const ok = await confirm({
               title: `Remove ${hook.name}?`,
-              body: "Its address stops working, and a secret kept here for it is retired. Events already received stay.",
+              body: `Its address stops working, and a secret kept here for it is retired. Events already received stay.${started.length ? ` Nothing starts ${started.join(", ")} any more.` : ""}`,
               confirm: "Remove webhook",
               tone: "danger",
             });
@@ -252,15 +264,13 @@ export function Webhooks({ route, navigate }: ViewProps) {
   const go = (param: string | null) => navigate({ view: "webhooks", param });
   const saved = ({ webhook, secret }: WebhookSavedResponse) => {
     if (secret) setMade({ name: webhook.name, secret });
-    if (route.param !== webhook.name) go(webhook.name);
   };
   return (
     <QueryView query={webhooks} skeleton={<Skeleton lines={8} block />}>
       {(data) => {
         const adding = route.param === NEW;
         const shown = adding ? undefined : data.webhooks.find((hook) => hook.name === route.param) ?? (route.param ? undefined : data.webhooks[0]);
-        // Just saved: the list is on its way.
-        const missing = route.param !== null && !adding && made?.name !== route.param;
+        const missing = route.param !== null && !adding;
         return (
           <div className="grid">
             <div className="split" data-detail={route.param ? "true" : "false"}>
@@ -281,7 +291,7 @@ export function Webhooks({ route, navigate }: ViewProps) {
                     <div className="chat-title"><h2>{missing ? "Webhook not found" : "Add a webhook"}</h2></div>
                   </header>
                   <div className="panel-body">
-                    {missing ? <EmptyState>There is no webhook named {route.param}.</EmptyState> : <WebhookForm hook={undefined} onSaved={saved} />}
+                    {missing ? <EmptyState>There is no webhook named {route.param}.</EmptyState> : <WebhookForm hook={undefined} onSaved={saved} onOpen={go} />}
                   </div>
                 </section>
               )}

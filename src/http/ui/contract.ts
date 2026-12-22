@@ -17,7 +17,7 @@ import {
   type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
   type McpServerResponse, type McpTestResponse, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
   type OkResponse, type OutboxResponse, type OutreachResponse, type PluginsResponse, type PolicyView, type ReopenResponse,
-  type RoutineHistoryResponse, type RoutineRunResponse, type RoutineToggleResponse, type RuleResponse, type RulesResponse, type SchedulesResponse, type SecretsView,
+  type RoutineHistoryResponse, type RoutineRunResponse, type RoutineToggleResponse, type RuleResponse, type RulesResponse, type SchedulesView, type SecretsView,
   type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
   type SystemStatus, type TasksResponse, type UsageResponse, type WalletView, type WebhookSavedResponse, type WebhooksResponse, type WhoamiResponse,
 } from "./types.js";
@@ -136,7 +136,7 @@ export const controlRoutes = {
     params: z.object({ id: segment("invalid task id") }),
     returns: returns<OkResponse>(),
   }),
-  schedules: route({ method: "GET", path: "/api/schedules", returns: returns<SchedulesResponse>() }),
+  schedules: route({ method: "GET", path: "/api/schedules", returns: returns<SchedulesView>() }),
   catalog: route({ method: "GET", path: "/api/catalog", returns: returns<CatalogResponse>() }),
   memory: route({ method: "GET", path: "/api/memory", returns: returns<MemoryResponse>() }),
   memoryFile: route({
@@ -303,6 +303,8 @@ export const controlRoutes = {
         ))),
         z.transform((key) => key || undefined),
       ),
+      /** Made by the client, one per message: sending it again after a lost answer does not queue a second one. */
+      id: z.optional(z.uuid({ error: "id must be a UUID" })),
     }),
     returns: returns<SendMessageResponse>(),
   }),
@@ -345,7 +347,13 @@ export const controlRoutes = {
     returns: returns<RoutineToggleResponse>(),
   }),
   cancelTimer: route({ method: "POST", path: "/api/timers/:id/cancel", params: rowId("invalid timer id"), returns: returns<OkResponse>() }),
-  approveSkill: route({ method: "POST", path: "/api/skills/:name/approve", params: name, returns: returns<OkResponse>() }),
+  approveSkill: route({
+    method: "POST", path: "/api/skills/:name/approve",
+    params: name,
+    /** The `version` that was read. Another proposal waiting under this name by now is refused, not installed. */
+    body: z.object({ version: z.optional(z.string()) }),
+    returns: returns<OkResponse>(),
+  }),
   rejectSkill: route({ method: "POST", path: "/api/skills/:name/reject", params: name, returns: returns<OkResponse>() }),
   retryEvent: route({
     method: "POST", path: "/api/events/:id/retry",

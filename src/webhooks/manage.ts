@@ -6,8 +6,9 @@ import { OWN_SECRET_TYPES, type WebhookEncoding, type WebhookRow, type WebhooksR
 import { isOpRef, isVaultRef } from "../secrets/catalog.js";
 import { errorMessage, InputError } from "../util/errors.js";
 import { isRecord, stringField } from "../util/json.js";
-import { listVault, putVault, retireVault } from "../vault/store.js";
+import { listVault, putVault, retireVault, type VaultInfo } from "../vault/store.js";
 import { loadWebhooks, parseWebhook, readEntries, writeWebhook } from "./config.js";
+import { usableSecret } from "./verify.js";
 
 /** Listing, saving and removing webhooks, for the CLI and the control UI. */
 
@@ -50,6 +51,7 @@ export function saveWebhook({ config, db }: Store, input: WebhookInput): { secre
   if (input.create && existing !== undefined) throw new InputError(`there is already a webhook named ${name}`, 409);
   const given = input.secret?.trim();
   if (input.secret !== undefined && !given) throw new InputError("the secret is empty");
+  if (given && !usableSecret(type, given)) throw new InputError("the secret has no key in it: copy the whole signing secret");
   if ([given, input.secretRef, input.newSecret].filter(Boolean).length > 1) throw new InputError("give the secret or where it is kept, not both");
   const stored = isRecord(existing) ? stringField(existing, "secret") : undefined;
   const kept = given || input.secretRef || input.newSecret ? undefined : stored;
@@ -90,7 +92,7 @@ export async function listWebhooks(
 ): Promise<WebhooksResponse> {
   const { webhooks, problems } = loadWebhooks(config.webhooksConfigPath);
   const { origin, funnel } = await webhookOrigin(config, options.tailscale);
-  const vault = new Map(listVault(db).map((row) => [row.name, row.status]));
+  const vault = new Map(listVault(db).map((row) => [row.name, row]));
   // The newest id comes from the index alone; the row is read once.
   const last = db.query<{ at: string }, [string]>(
     "SELECT created_at AS at FROM events WHERE id = (SELECT MAX(id) FROM events WHERE inbox_id = 'default' AND source = ?)",
@@ -105,8 +107,12 @@ export async function listWebhooks(
 }
 
 /** Why a secret cannot be read, as far as this machine can tell without asking 1Password. */
-function secretProblem(ref: string, vault: ReadonlyMap<string, string>, onePassword: boolean | undefined): string | null {
-  if (isVaultRef(ref)) return vault.get(ref.slice("vault:".length)) === "active" ? null : `${ref} is not in the vault`;
+function secretProblem(ref: string, vault: ReadonlyMap<string, VaultInfo>, onePassword: boolean | undefined): string | null {
+  if (isVaultRef(ref)) {
+    const entry = vault.get(ref.slice("vault:".length));
+    if (entry?.status !== "active") return `${ref} is not in the vault`;
+    return entry.expiresAt && Date.parse(entry.expiresAt) <= Date.now() ? `${ref} has expired` : null;
+  }
   if (isOpRef(ref)) return onePassword === false ? "1Password is not set up, so this secret cannot be read" : null;
   return process.env[ref.slice("env:".length)] ? null : `${ref.slice("env:".length)} is not set in the agent's environment`;
 }

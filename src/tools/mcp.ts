@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -5,7 +6,7 @@ import { z } from "zod";
 import { networkEnv } from "./proxy.js";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
-import { isRecord, isStringArray, parseJson, stringField } from "../util/json.js";
+import { isRecord, isStringArray, parseJson, problemsOf, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
 
 /**
@@ -29,8 +30,11 @@ export type McpServerSpec = {
 
 export type McpConfig = { servers: Record<string, McpServerSpec> };
 
-const mcpServerSpecSchema = z.object({
-  command: z.string(),
+/** Strict: a key such as "disabled" that other programs know would otherwise be ignored, and the server started. */
+const mcpServerSpecSchema = z.strictObject({
+  /** Written by many programs; stdio is the only kind here. */
+  type: z.literal("stdio").optional(),
+  command: z.string().min(1),
   args: z.array(z.string()).optional(),
   env: z.record(z.string(), z.string()).optional(),
   cwd: z.string().optional(),
@@ -40,16 +44,20 @@ export function loadMcpConfig(file: string): McpConfig {
   if (!existsSync(file)) return { servers: {} };
   const raw = parseJson(readFileSync(file, "utf8"));
   if (!isRecord(raw)) throw new Error(`${file} must hold a JSON object`);
-  const { servers: listed, mcpServers } = raw;
+  const { servers: listed, mcpServers, ...others } = raw;
+  const unknown = Object.keys(others);
+  if (unknown.length > 0) throw new Error(`${file}: unknown ${unknown.join(", ")}; the servers go under "servers"`);
+  if (listed !== undefined && mcpServers !== undefined) throw new Error(`${file} has both "servers" and "mcpServers"; keep one`);
   const entries = listed ?? mcpServers ?? {};
   if (!isRecord(entries)) throw new Error(`${file}: servers must be an object`);
   const servers: Record<string, McpServerSpec> = {};
   for (const [name, spec] of Object.entries(entries)) {
     if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) throw new Error(`invalid MCP server name: ${name}`);
-    if (!isRecord(spec) || stringField(spec, "command") === undefined) throw new Error(`MCP server ${name} needs a command`);
+    if (!isRecord(spec) || stringField(spec, "command") === undefined) throw new Error(`MCP server ${name} needs a command; add a remote server in the control UI instead`);
     const parsed = mcpServerSpecSchema.safeParse(spec);
-    if (!parsed.success) throw new Error(`invalid MCP server ${name}: ${parsed.error.message.slice(0, 200)}`);
-    servers[name] = parsed.data;
+    if (!parsed.success) throw new Error(`${file}: MCP server ${name}: ${problemsOf(parsed.error)}`);
+    const { type: _stdio, ...server } = parsed.data;
+    servers[name] = server;
   }
   return { servers };
 }
@@ -58,12 +66,39 @@ export function expandEnv(env: Record<string, string> = {}): Record<string, stri
   const { PATH: systemPath = "/usr/bin:/bin" } = process.env;
   const out: Record<string, string> = { PATH: systemPath };
   for (const [key, value] of Object.entries(env)) {
-    out[key] = value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name: string) => process.env[name] ?? "");
+    out[key] = value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name: string) => {
+      const found = process.env[name];
+      if (found === undefined) log.warn("mcp.variable_unset", { variable: name, message: `mcp.json gives ${key} the value of ${name}, which is not set` });
+      return found ?? "";
+    });
   }
   return out;
 }
 
-type Connected = { client: Client; tools: ToolDef[] };
+/** `remote` holds the server's own name of each offered tool. */
+type Connected = { client: Client; tools: ToolDef[]; remote: Map<string, string> };
+
+/** The longest name that model providers accept. */
+const MAX_NAME = 64;
+
+/** The server a tool name belongs to: when one server's name starts another's, the longest that fits. */
+function ownerOf(name: string, servers: readonly string[]): string | undefined {
+  return servers.filter((server) => name.startsWith(`mcp__${server}__`)).sort((a, b) => b.length - a.length)[0];
+}
+
+/**
+ * The name a server's tool is offered under. A name that providers would refuse, or that
+ * reads as another server's, is rewritten with a hash of the original, so that no two tools
+ * share one. It depends only on the names in mcp.json, because approvals and rules store it.
+ */
+export function mcpToolName(server: string, tool: string, servers: readonly string[]): string {
+  const plain = `mcp__${server}__${tool}`;
+  const clash = ownerOf(plain, servers) !== server;
+  const name = `mcp__${server}__${tool.replace(clash ? /[^A-Za-z0-9-]+/g : /[^A-Za-z0-9_-]/g, "-")}`;
+  if (name === plain && name.length <= MAX_NAME) return name;
+  const hash = createHash("sha256").update(plain).digest("hex").slice(0, 8);
+  return `${name.slice(0, MAX_NAME - hash.length - 1)}_${hash}`;
+}
 
 const MCP_CALL_TIMEOUT_MS = 120_000;
 
@@ -119,12 +154,20 @@ export class McpManager {
             await client.close().catch(() => undefined);
             throw error;
           });
-          const tools: ToolDef[] = listed.map((tool) => ({
-            name: `mcp__${name}__${tool.name}`.slice(0, 64),
-            description: `[MCP ${name}] ${tool.description ?? tool.name}`.slice(0, 1024),
-            inputSchema: normalizeSchema(tool.inputSchema),
-          }));
-          return { client, tools };
+          const tools: ToolDef[] = [];
+          const remote = new Map<string, string>();
+          for (const tool of listed) {
+            const local = mcpToolName(name, tool.name, this.serverNames);
+            // Providers refuse a list that names a tool twice.
+            if (remote.has(local)) continue;
+            remote.set(local, tool.name);
+            tools.push({
+              name: local,
+              description: `[MCP ${name}] ${tool.description ?? tool.name}`.slice(0, 1024),
+              inputSchema: normalizeSchema(tool.inputSchema),
+            });
+          }
+          return { client, tools, remote };
         } catch (error) {
           log.error("mcp.connect_failed", { server: name, error: errorMessage(error) });
           this.connected.delete(name);
@@ -143,23 +186,19 @@ export class McpManager {
   }
 
   async callTool(fullName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ ok: boolean; content: string }> {
-    const match = fullName.match(/^mcp__([a-zA-Z0-9_-]+)__(.+)$/);
-    if (!match) throw new Error(`not an MCP tool: ${fullName}`);
-    const [, server, toolPrefix] = match;
-    if (server === undefined || toolPrefix === undefined) throw new Error(`not an MCP tool: ${fullName}`);
+    const server = ownerOf(fullName, this.serverNames);
+    if (server === undefined) throw new Error(`no MCP server offers ${fullName}`);
     const connected = await this.connect(server);
     if (!connected) throw new Error(`MCP server ${server} is unavailable`);
+    const tool = connected.remote.get(fullName);
+    if (tool === undefined) throw new Error(`unknown MCP tool: ${fullName}`);
     // From here on a failure may carry the server's own words.
     const remote = (error: unknown): never => {
       if (signal?.aborted) throw error;
       throw new UntrustedError(errorMessage(error));
     };
-    const listed = await listAllTools(connected.client).catch(remote);
-    const tool = listed.find((item) => `mcp__${server}__${item.name}`.slice(0, 64) === fullName) ??
-      listed.find((item) => item.name === toolPrefix);
-    if (!tool) throw new Error(`unknown MCP tool: ${fullName}`);
     const result = await connected.client.callTool(
-      { name: tool.name, arguments: args },
+      { name: tool, arguments: args },
       undefined,
       { timeout: MCP_CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
     ).catch(remote);
@@ -180,12 +219,15 @@ export class McpManager {
 
 function normalizeSchema(schema: unknown): ToolInputSchema {
   if (isRecord(schema)) {
-    const { type, properties, required } = schema;
+    const { type, properties, required, $defs, definitions } = schema;
     if (type === "object") {
       return {
         type: "object",
         properties: isRecord(properties) ? properties : {},
         ...(isStringArray(required) ? { required } : {}),
+        // What a $ref in the properties points to.
+        ...(isRecord($defs) ? { $defs } : {}),
+        ...(isRecord(definitions) ? { definitions } : {}),
       };
     }
   }

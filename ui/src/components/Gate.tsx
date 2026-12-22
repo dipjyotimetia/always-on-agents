@@ -24,7 +24,7 @@ export function Gate() {
         <span className="mark mark-big" aria-hidden="true" />
         <div>
           <h1>{name}</h1>
-          <p className="muted">{!allowed ? "Sign in through localhost or Tailscale Serve." : password ? "Sign in to the control panel." : "Use APPROVAL_SECRET or run always-on auth setup to create a password."}</p>
+          <p className="muted">{!whoami ? "Waiting for the agent." : !allowed ? "Sign in through localhost or Tailscale Serve." : password ? "Sign in to the control panel." : "Use APPROVAL_SECRET or run always-on auth setup to create a password."}</p>
         </div>
         {error ? <p className="gate-error" role="alert">{error}</p> : null}
         <label className="field">

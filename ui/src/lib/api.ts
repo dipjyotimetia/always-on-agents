@@ -1,19 +1,13 @@
 import * as z from "zod/mini";
 import { issueText, routeUrl, type CallArgs, type ResponseOf, type Route } from "../../../src/http/ui/contract.js";
 import type { ErrorCode } from "../../../src/http/ui/types.js";
+import { authHeaders } from "./auth-headers.js";
 import { isRecord, str } from "./guards.js";
 
 let unauthorized: () => void = () => {};
 
 export function onUnauthorized(handler: () => void): void {
   unauthorized = handler;
-}
-
-export function authHeaders(json = false): Record<string, string> {
-  return {
-    "x-aoa-csrf": "1",
-    ...(json ? { "content-type": "application/json" } : {}),
-  };
 }
 
 export class ApiError extends Error {
@@ -33,7 +27,10 @@ export class ApiError extends Error {
 }
 
 async function request(path: string, init: RequestInit): Promise<Response> {
-  const res = await fetch(path, { cache: "no-store", ...init });
+  const res = await fetch(path, { cache: "no-store", ...init }).catch((error: unknown) => {
+    if (init.signal?.aborted) throw error;
+    throw new Error("Cannot reach the server.");
+  });
   if (res.ok) return res;
   let message = `HTTP ${res.status}`;
   let code: string | undefined;

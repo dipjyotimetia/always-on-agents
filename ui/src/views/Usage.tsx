@@ -1,12 +1,14 @@
-import { useRef, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type { UsageResponse, UsageRow, WalletView } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
 import { BarChart, type Bar } from "../components/BarChart.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
+import { clearDeposit, depositKey, readDeposit, subscribeDrafts, writeDeposit } from "../lib/drafts.js";
 import { count, tokens, usd, usdExact } from "../lib/format.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
 
@@ -44,23 +46,17 @@ function byAgent(rows: readonly UsageRow[]): AgentTotals[] {
 }
 
 function FundForm() {
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  // One key per intended deposit: a retry after a lost response is not counted twice.
-  const idempotencyKey = useRef(crypto.randomUUID());
+  const { amount, note } = useSyncExternalStore(subscribeDrafts, readDeposit);
   const fund = useAction({
     run: () => call(api.fundWallet, {
-      body: { amount: amount.trim(), note: note.trim(), idempotencyKey: idempotencyKey.current, account: "inbox:default" },
+      body: { amount: amount.trim(), note: note.trim(), idempotencyKey: depositKey(), account: "inbox:default" },
     }),
     success: (result) => `Wallet funded: ${usdExact(result.wallet.availableUsd)} available`,
     invalidates: [keys.wallet],
-    onSuccess: () => {
-      idempotencyKey.current = crypto.randomUUID();
-      setAmount("");
-      setNote("");
-    },
+    onSuccess: clearDeposit,
   });
   return (
+    <>
     <form
       className="fund"
       onSubmit={(event) => {
@@ -70,14 +66,16 @@ function FundForm() {
     >
       <label className="field">
         <span>Amount (USD)</span>
-        <input inputMode="decimal" placeholder="5.00" required value={amount} onChange={(event) => setAmount(event.target.value)} />
+        <input inputMode="decimal" placeholder="5.00" required value={amount} onChange={(event) => writeDeposit({ amount: event.target.value })} />
       </label>
       <label className="field field-grow">
         <span>Note</span>
-        <input placeholder="optional" value={note} onChange={(event) => setNote(event.target.value)} />
+        <input placeholder="optional" value={note} onChange={(event) => writeDeposit({ note: event.target.value })} />
       </label>
       <Button type="submit" variant="primary" disabled={fund.isPending}>Add funds</Button>
     </form>
+    <FormProblem action={fund} />
+    </>
   );
 }
 
@@ -103,23 +101,21 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
   );
 }
 
-function UsageBody({ usage, wallet, days, setDays }: { usage: UsageResponse; wallet: WalletView | undefined; days: Range; setDays(days: Range): void }) {
+function UsageBody({ usage, wallet, days }: { usage: UsageResponse; wallet: ReturnType<typeof useWallet>; days: Range }) {
+  const view = wallet.data;
   return (
-    <div className="grid">
+    <>
       <Stats>
         <Stat label="Estimated spend" value={usd(usage.totals.costUsd)} note={`last ${days} days`} />
         <Stat label="Runs" value={count(usage.totals.runs)} />
         <Stat label="Input tokens" value={tokens(usage.totals.tokensIn)} />
         <Stat label="Output tokens" value={tokens(usage.totals.tokensOut)} />
-        <Stat label="Wallet available" value={wallet ? (wallet.open ? usdExact(wallet.availableUsd) : "Off") : "…"} />
-        <Stat label="Wallet held" value={wallet?.open ? usdExact(wallet.heldUsd) : "—"} />
+        <Stat label="Wallet available" value={view ? (view.open ? usdExact(view.availableUsd) : "Off") : wallet.isError ? "Unknown" : "…"} />
+        <Stat label="Wallet held" value={view?.open ? usdExact(view.heldUsd) : "—"} />
       </Stats>
-      <Panel
-        title="Spend per day"
-        actions={<Tabs<Range> label="Range" value={days} onChange={setDays} options={RANGES.map((value) => ({ value, label: `${value} days` }))} />}
-      >
+      <Panel title="Spend per day">
         <BarChart bars={spendBars(usage.rows, days)} label={`Estimated spend per day, last ${days} days`} />
-        <p className="hint-block">Estimates use each model’s list price, which DATA_DIR/pricing.json can override, or the cost the Agent SDK reports.</p>
+        <p className="hint-block">Days start at midnight UTC. Estimates use each model’s list price, which DATA_DIR/pricing.json can override, or the cost the Agent SDK reports.</p>
       </Panel>
       <div className="grid cols-even">
         <Panel title="By agent" flush>
@@ -151,8 +147,7 @@ function UsageBody({ usage, wallet, days, setDays }: { usage: UsageResponse; wal
           />
         </Panel>
       </div>
-      {wallet ? <WalletPanel wallet={wallet} /> : null}
-    </div>
+    </>
   );
 }
 
@@ -161,8 +156,16 @@ export function Usage() {
   const usage = useUsage(days);
   const wallet = useWallet();
   return (
-    <QueryView query={usage} skeleton={<><Skeleton lines={2} block /><Skeleton lines={6} /></>}>
-      {(data) => <UsageBody usage={data} wallet={wallet.data} days={days} setDays={setDays} />}
-    </QueryView>
+    <div className="grid">
+      {/* Outside the query: a new range loads anew, and its button would lose the keyboard's focus. */}
+      <div className="view-tabs">
+        <Tabs<Range> label="Range" value={days} onChange={setDays} options={RANGES.map((value) => ({ value, label: `${value} days` }))} />
+      </div>
+      <QueryView query={usage} skeleton={<><Skeleton lines={2} block /><Skeleton lines={6} /></>}>
+        {(data) => <UsageBody usage={data} wallet={wallet} days={days} />}
+      </QueryView>
+      {/* Outside the range's query, so that it stays while another range loads. */}
+      <QueryView query={wallet} skeleton={<Skeleton lines={4} block />}>{(data) => <WalletPanel wallet={data} />}</QueryView>
+    </div>
   );
 }

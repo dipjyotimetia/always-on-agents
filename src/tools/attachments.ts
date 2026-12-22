@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { numberField, stringField } from "../util/json.js";
-import { resolveForWrite } from "./fs.js";
+import { lockWorkspace, realResolve, within, writeWorkspaceFile } from "./fs.js";
 import { textWindow } from "./web.js";
 
 /** An email attachment as its provider serves it. */
@@ -19,6 +19,23 @@ export type AttachmentReader = (messageId: string, attachmentId: string, signal:
 const FOLDER = "attachments";
 const TEXT_TYPE = /^text\/|[/+](json|xml|yaml|csv)\b/i;
 
+/** A saved attachment, wherever its path shows up. */
+const SAVED = new RegExp(`\\b${FOLDER}/[0-9a-f]{8}-`);
+
+/**
+ * Whether a file tool or command read saved attachments, going by the paths it named and
+ * printed. They are a stranger's words in every session, not only the one that saved them.
+ */
+export function readsAttachments(config: Config, args: Record<string, unknown>, output: string, cwd = stringField(args, "cwd") ?? "."): boolean {
+  const folder = path.join(realResolve(config.workspaceDir), FOLDER);
+  if (!existsSync(folder)) return false;
+  const from = path.resolve(config.workspaceDir, cwd);
+  const named = stringField(args, "path") ?? stringField(args, "file_path") ?? ".";
+  const target = realResolve(path.resolve(from, named));
+  return within(target, folder) || SAVED.test(target) || SAVED.test(output) ||
+    new RegExp(`\\b${FOLDER}\\b`).test(stringField(args, "command") ?? "");
+}
+
 /** Save an attachment in the workspace's attachments folder and return its text, if it has any. */
 export async function saveAttachment(
   config: Config, read: AttachmentReader, args: Record<string, unknown>, signal: AbortSignal,
@@ -30,9 +47,8 @@ export async function saveAttachment(
   // The sender chose the name: keep plain characters, and add a prefix so no name hides a file or replaces another email's.
   const safe = path.basename(attachment.filename.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]/gu, "_").replace(/^\.+/, "").slice(-100) || "attachment";
   const prefix = createHash("sha256").update(`${messageId}\n${attachmentId}`).digest("hex").slice(0, 8);
-  mkdirSync(path.join(config.workspaceDir, FOLDER), { recursive: true });
-  const file = resolveForWrite(config, path.join(FOLDER, `${prefix}-${safe}`));
-  writeFileSync(file, attachment.bytes, { mode: 0o600 });
+  const file = await lockWorkspace(config, () =>
+    writeWorkspaceFile(config, path.join(FOLDER, `${prefix}-${safe}`), attachment.bytes, 0o600));
   const text = attachment.text ?? (TEXT_TYPE.test(attachment.contentType) ? Buffer.from(attachment.bytes).toString("utf8") : undefined);
   return [
     `Saved ${file} (${attachment.contentType || "unknown type"}, ${attachment.bytes.byteLength} bytes)`,

@@ -91,6 +91,9 @@ export function newRoutineHref(source: string): string {
   return formatRoute({ view: "schedules", param: `${NEW_ROUTINE}/${source}` });
 }
 
+/** The page to start a conversation on. Session keys have no spaces, so it is never one of them. */
+export const NEW_SESSION = "new conversation";
+
 /** Link to a conversation. */
 export function sessionHref(sessionKey: string): string {
   return formatRoute({ view: "sessions", param: sessionKey });

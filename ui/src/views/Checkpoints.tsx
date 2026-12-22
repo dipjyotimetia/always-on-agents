@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import type { CheckpointDetail, CheckpointFile, CheckpointRow, CheckpointsResponse } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
@@ -146,10 +146,15 @@ function Detail({ row, id, onBack }: { row: CheckpointRow | undefined; id: strin
 export function Checkpoints({ route, navigate }: ViewProps) {
   const checkpoints = useCheckpoints();
   useListScroll(route.param !== null);
+  // The newest one on arrival, and that one from then on: a restore adds a checkpoint, and
+  // showing it instead would put a Restore that undoes the last one under the same finger.
+  const [opened, setOpened] = useState<string | null>(null);
+  const rows = checkpoints.data?.checkpoints;
+  if (rows?.[0] && !rows.some((row) => row.id === opened)) setOpened(rows[0].id);
   return (
     <QueryView query={checkpoints} skeleton={<Skeleton lines={8} block />}>
       {(data) => {
-        const id = route.param ?? data.checkpoints[0]?.id ?? null;
+        const id = route.param ?? opened;
         return (
           <div className="grid">
             <div className="split" data-detail={route.param ? "true" : "false"}>

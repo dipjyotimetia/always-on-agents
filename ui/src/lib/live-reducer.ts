@@ -97,7 +97,9 @@ export function applyToRun(run: ActiveRun | undefined, event: LiveEvent): Active
 export function liveReducer(state: LiveState, action: LiveAction): LiveState {
   switch (action.type) {
     case "status":
-      return action.status === state.status ? state : { ...state, status: action.status };
+      // Trying again is not being back: "offline" stays until the server answers.
+      return action.status === state.status || (action.status === "connecting" && state.status === "offline")
+        ? state : { ...state, status: action.status };
     case "hello": {
       const { hello } = action;
       // A new epoch means the runtime restarted and its sequence numbers began again.

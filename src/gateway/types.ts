@@ -9,9 +9,12 @@ import type { Delivery, DeliverFn } from "../outbox/dispatcher.js";
  */
 export interface ChatAdapter {
   readonly name: string;
-  /** Receive messages until the signal aborts. */
+  /** Receive messages until the signal aborts. Reconnect here: an error that leaves this ends the service. */
   start(signal: AbortSignal): Promise<void>;
-  /** Deliver one outbox message. Throw to retry. */
+  /**
+   * Deliver one outbox message. Throw DeliveryRejected when nothing was sent, and it is tried again.
+   * After any other error the message may have gone out, so it waits for the operator.
+   */
   deliver: DeliverFn;
 }
 
@@ -22,11 +25,11 @@ export interface ChatAdapter {
  */
 export interface Connector {
   readonly name: string;
-  /** Receive until the signal aborts. */
+  /** Receive until the signal aborts. Reconnect here: an error that leaves this ends the service. */
   start(signal: AbortSignal): Promise<void>;
   /** Whether this connector should deliver this approved external message. */
   accepts(message: Delivery): boolean;
-  /** Deliver one approved external message. Throw to retry. */
+  /** Deliver one approved external message. Errors count as they do for a chat adapter. */
   deliver: DeliverFn;
   /** Fetch an attachment of a message this connector received. */
   readonly readAttachment?: AttachmentReader;

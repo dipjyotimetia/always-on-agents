@@ -67,6 +67,13 @@ export function withType(draft: WebhookDraft, type: WebhookType): WebhookDraft {
   };
 }
 
+/** The webhooks with one that was just saved, so its page can open before the list is read again. */
+export function withWebhook(webhooks: readonly WebhookRow[], saved: WebhookRow): WebhookRow[] {
+  return webhooks.some((hook) => hook.name === saved.name)
+    ? webhooks.map((hook) => (hook.name === saved.name ? saved : hook))
+    : [...webhooks, saved];
+}
+
 type WebhookBody = CallArgs<ControlRoutes["saveWebhook"]>["body"];
 
 export function webhookBody(draft: WebhookDraft, create: boolean): WebhookBody {

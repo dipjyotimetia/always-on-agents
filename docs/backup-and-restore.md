@@ -60,7 +60,7 @@ The vault's entries are sealed with a key from `VAULT_KEY` or `DATA_DIR/vault.ke
 - **Unencrypted archive:** it is left out, with a warning. Copy it separately, or pass `--include-vault-key` to put it in anyway (another warning: anyone with the file can then open every vault entry).
 - **Key from `VAULT_KEY`:** it is never written to an archive. The manifest records `"vaultKey": "env"` and a restore reminds you to set the same `VAULT_KEY`.
 
-After a restore, the summary says how many active vault entries the available key can open.
+After a restore, the summary says how many active vault entries the available key can open, and warns when MCP server credentials, sealed with the same key, need another one.
 
 ## Back up
 
@@ -85,7 +85,7 @@ cd /opt/always-on-agents
 sudo sh -c 'set -a; . /etc/always-on-agents/env; BACKUP_PASSPHRASE_FILE=/etc/always-on-agents/backup-pass; exec sudo -E -u aoa "$(command -v bun)" dist/cli.js backup'
 ```
 
-The passphrase file must be readable by `aoa` (`chown aoa /etc/always-on-agents/backup-pass; chmod 600`). For the daily backup, set `BACKUP_PASSPHRASE_FILE` and `BACKUP_COPY_DIR` in `/etc/always-on-agents/env`, and add the copy folder to `ReadWritePaths=` with `systemctl edit always-on-agents`. No timer is needed.
+The passphrase file must be readable by `aoa`: `sudo chown aoa /etc/always-on-agents/backup-pass`, mode 600, in a folder `aoa` may enter (the guide makes it `root:aoa`, mode 750). For the daily backup, set `BACKUP_PASSPHRASE_FILE` and `BACKUP_COPY_DIR` in `/etc/always-on-agents/env`, and add the copy folder to `ReadWritePaths=` with `systemctl edit always-on-agents`. No timer is needed.
 
 ### In Docker
 
@@ -107,7 +107,7 @@ An archive written inside the container (without `--out -`) lands in the volume 
 A host cron entry for a nightly backup:
 
 ```cron
-15 3 * * * cd /home/me/always-on-agents && ./scripts/setup.sh backup --passphrase-file /home/me/.aoa-backup-pass >>backups/backup.log 2>&1
+15 3 * * * cd /home/me/always-on-agents && mkdir -p backups && ./scripts/setup.sh backup --passphrase-file /home/me/.aoa-backup-pass >>backups/backup.log 2>&1
 ```
 
 ## Restore
@@ -121,13 +121,14 @@ A restore:
 1. Refuses while a worker lease on the target database is live, that is while the service is running (or within 30 seconds of a crash).
 2. Refuses when `DATA_DIR` already holds data, unless `--force`.
 3. Extracts everything into `DATA_DIR/.restore-<time>/`, rejecting absolute paths, `..`, links, duplicates and anything outside `data/` and `workspace/`. It checks every file against the manifest, runs `integrity_check` on the database, and refuses a database whose schema version is not this build's. Nothing in `DATA_DIR` has changed yet.
-4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/` and `sdk-home/` stay where they are, and so do `checkpoints/` and `vault.key` when the archive has none. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.
+4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/`, `sdk-home/` and `update.json` stay where they are, and so do `checkpoints/` and `vault.key` when the archive has none. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.
 5. Opens the database and makes in-flight state safe:
 
 | Restored state | After restore | Why |
 | --- | --- | --- |
 | Events `running` | `pending` again, or `dead` once out of attempts (the same rule as crash recovery) | No run survives a restore. |
 | Outbox `sending` | `failed`, with `meta.uncertain = true` and an explanation | The message may have been delivered after the backup was taken. It is never re-sent on its own. Check the receiver, then `always-on outbox reconcile <id> missing` the ones that did not arrive. |
+| Outbox ids | New messages get much higher ids (they continue from the time of the restore) | A receiver recognises repeats by the id. A message sent after the backup may have used the next one, and a new message under it would be dropped. |
 | Approvals `pending` past their expiry | `expired` | As the runtime would on its next pass. Unexpired approvals stay pending. |
 | Wallet holds still open | Released | The run that placed them is gone. |
 | Worker lease | Expired (the fence is kept) | The next `serve` takes it at once. |

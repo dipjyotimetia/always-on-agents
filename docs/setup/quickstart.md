@@ -1,6 +1,6 @@
 # Quick start with one command
 
-[`scripts/setup.sh`](../../scripts/setup.sh) installs the agent with Docker Compose: it writes a `.env` with generated secrets and your model choice, pulls the published image (or builds it), starts the stack and waits until the agent reports ready. It keeps the hardening described in [Docker](docker.md): a non-root user, a read-only root filesystem, every capability dropped, and the control UI published on `127.0.0.1` only.
+[`scripts/setup.sh`](../../scripts/setup.sh) installs the agent with Docker Compose: it writes a `.env` with generated secrets and your model choice, pulls the published image (or builds it with `--build`), starts the stack and waits until the agent reports ready. It keeps the hardening described in [Docker](docker.md): a non-root user, a read-only root filesystem, every capability dropped, and the control UI published on `127.0.0.1` only.
 
 ## Requirements
 
@@ -59,6 +59,7 @@ Interactive installation offers password setup after the service becomes ready. 
 | `--yes`, `-y` | Never asks. |
 | `--show-secret` | Prints the operator secret and generated passwords at the end. By default they stay in `.env`. |
 | `update [--skip-backup]` | Backs up, refreshes the compose files (outside a clone), pulls the image and restarts. Returns to the previous version when the new one does not start. |
+| `backup [--out FILE] [--passphrase-file FILE]` | Saves a verified backup on this machine. See [Back up](#back-up). |
 | `uninstall [--purge]` | Removes the containers. Asks before deleting the data volumes; `--purge` deletes them without asking. |
 
 Environment variables: `AOA_REF` (Git ref the files are downloaded from, default `main`), `AOA_REPO`, `AOA_HOME`, `AOA_IMAGE`, `AOA_WAIT_SECONDS` (default 180), `GRAFANA_PORT`, `LANGFUSE_PORT`, `LANGFUSE_INIT_USER_EMAIL`, `NO_COLOR`.
@@ -149,7 +150,7 @@ What is traced and what content is captured is described in [Observability](../o
 | `Docker Compose X is too old` | Install a current Compose plugin (`docker-compose-plugin` from Docker's repository, or Docker Desktop). |
 | `permission denied` talking to the daemon | `sudo usermod -aG docker $USER`, then log out and in; or use rootless Docker. |
 | `Port 8787 is already in use` | `--port 8790`. For Grafana or Langfuse: `GRAFANA_PORT=3005 ./scripts/setup.sh`, `LANGFUSE_PORT=3105 ./scripts/setup.sh`. |
-| `denied` when pulling `ghcr.io/...` | No release published yet, or the package is still private. The script builds locally; to skip the pull attempt use `--build`. |
+| `denied` when pulling `ghcr.io/...` | No release published yet, or the package is still private. The script offers `edge` or a source build, or stops without a terminal: choose with `--image` or `--build`. |
 | Build fails at `apt-get` or `playwright install` | The build needs network access to Debian mirrors and Playwright's CDN. Use `--no-browser` to skip Chromium, or pull the published image. |
 | The agent does not become ready | The script prints the last log lines. `docker compose logs agent` shows the rest; `docker compose exec agent bun dist/cli.js doctor` checks the configuration. A model key that is set but wrong shows up here. |
 | `otel-lgtm: set GRAFANA_ADMIN_PASSWORD` in its logs | The observability profile is on without a password in `.env`. Re-run the script with `--with-observability`. |

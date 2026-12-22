@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { WEBHOOK_ENCODINGS, WEBHOOK_TYPES } from "../http/ui/types.js";
 import { isSecretRef } from "../secrets/catalog.js";
-import { isRecord, parseJson } from "../util/json.js";
+import { isRecord, parseJson, problemsOf } from "../util/json.js";
 
 /**
  * DATA_DIR/webhooks.json: the outside services that may send events to
@@ -51,7 +51,7 @@ export function parseWebhook(name: string, value: unknown): Webhook {
   if (RESERVED_SOURCES.has(name)) throw new Error(`${name} is reserved for the agent's own events; choose another name`);
   const parsed = entrySchema.safeParse(value);
   if (parsed.success) return parsed.data;
-  throw new Error(parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`).join("; "));
+  throw new Error(problemsOf(parsed.error));
 }
 
 /** The entries as written, for reading and for editing one without touching the others. */

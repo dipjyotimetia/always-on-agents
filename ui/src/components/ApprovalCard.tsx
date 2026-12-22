@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { ApprovalRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "./Ago.js";
@@ -20,6 +21,7 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
   const pending = item.status === "pending";
   const handover = /^(sdk:)?browser_handover$/.test(item.toolName);
   const summary = describeCall(item.toolName, item.arguments, useMcpNames());
+  const card = useRef<HTMLElement>(null);
   const decide = useAction({
     run: (answer: "approved" | "denied" | "always") =>
       call(api.decideApproval, {
@@ -28,12 +30,17 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
     success: (_result, answer) =>
       answer === "denied" ? `Denied ${item.toolName}` : answer === "always" ? `Approved ${item.toolName}, and added a rule` : `Approved ${item.toolName}`,
     invalidates: [keys.approvals, keys.sessions, keys.session(item.sessionKey), keys.rules],
+    // This card goes away: a keyboard carries on at the next one, on its title so that Enter decides nothing by accident.
+    next: () => {
+      const other = card.current?.nextElementSibling ?? card.current?.previousElementSibling;
+      (other?.querySelector("h3") ?? document.getElementById("main"))?.focus({ preventScroll: true });
+    },
   });
   const busy = decide.isPending || decide.isSuccess;
   return (
-    <article className={pending ? "approval approval-pending" : "approval"}>
+    <article ref={card} className={pending ? "approval approval-pending" : "approval"}>
       <div className="approval-head">
-        <h3 className="wrap">{summary.title}</h3>
+        <h3 className="wrap" tabIndex={-1}>{summary.title}</h3>
         {pending ? null : <StatusBadge status={item.status} />}
       </div>
       <p className="approval-meta">
@@ -45,10 +52,16 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
       </p>
       {summary.facts.length ? (
         <dl className="facts">
-          {summary.facts.map((fact) => <div key={fact.term}><dt>{fact.term}</dt><dd>{fact.value}</dd></div>)}
+          {summary.facts.map((fact) => <div key={`${fact.term}:${fact.value}`}><dt>{fact.term}</dt><dd>{fact.value}</dd></div>)}
         </dl>
       ) : null}
       {summary.body?.text ? <pre className={summary.body.code ? "code code-short" : "code code-short code-prose"}>{summary.body.text}</pre> : null}
+      {summary.parts?.map((part) => (
+        <div key={part.label} className="stack">
+          <p className="meta wrap">{part.label}</p>
+          <pre className="code code-short">{part.text}</pre>
+        </div>
+      ))}
       {pending && item.note ? <p className="banner banner-warn">{item.note}</p> : null}
       {pending && item.tainted && !handover ? (
         <p className="banner banner-warn">This conversation has read untrusted content, which may have shaped this request.</p>
