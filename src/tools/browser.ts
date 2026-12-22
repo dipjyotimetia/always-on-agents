@@ -6,7 +6,8 @@ import type { Config } from "../core/config.js";
 import { globMatch } from "../policy/policy.js";
 import { assertPublicUrl } from "./web.js";
 import { resolveForWrite } from "./fs.js";
-import { errorMessage } from "../util/errors.js";
+import { errorMessage, UntrustedError } from "../util/errors.js";
+import { stringField } from "../util/json.js";
 
 /**
  * Browser control through Playwright. One persistent Chromium profile lives in
@@ -223,17 +224,12 @@ export async function runBrowserTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<{ content: string; untrusted: boolean }> {
-  const str = (field: string) => {
-    const value = args[field];
-    return typeof value === "string" ? value : "";
-  };
-  const { submit, full_page: fullPage } = args;
   if (name === "browser_close") {
     await browser.closePage(key);
     return { content: "closed the tab", untrusted: false };
   }
   // Check the target before starting Chromium, so a refused URL costs nothing.
-  const target = name === "browser_navigate" ? new URL(str("url")) : undefined;
+  const target = name === "browser_navigate" ? new URL(stringField(args, "url") ?? "") : undefined;
   if (target) {
     if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error("only http and https URLs");
     await assertPublicUrl(target, config.webFetchAllowPrivate);
@@ -242,6 +238,20 @@ export async function runBrowserTool(
     throw new Error("this session's tab was closed after 30 minutes without use; open the page again with browser_navigate");
   }
   const page = await browser.page(key);
+  try {
+    return await actOnPage(config, browser, page, name, args, target);
+  } catch (error) {
+    // Playwright quotes the page's own markup in its errors.
+    if (page.isClosed() || page.url() === "about:blank" || browser.trusted(page)) throw error;
+    throw new UntrustedError(errorMessage(error));
+  }
+}
+
+async function actOnPage(
+  config: Config, browser: BrowserManager, page: Page, name: string, args: Record<string, unknown>, target: URL | undefined,
+): Promise<{ content: string; untrusted: boolean }> {
+  const str = (field: string) => stringField(args, field) ?? "";
+  const { submit, full_page: fullPage } = args;
   const ref = (value: string) => {
     if (!/^e\d{1,4}$/.test(value)) throw new Error("ref must look like e12, from browser_snapshot");
     return page.locator(`[data-aoa-ref="${value}"]`).first();

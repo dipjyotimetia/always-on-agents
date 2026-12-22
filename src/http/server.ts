@@ -257,7 +257,7 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   if (inboxId !== undefined && inboxId !== "default") return reply(400, { error: "unknown inboxId; leave it out" });
 
   const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
-  if (sessionKey && /^(routine|ephemeral|task|chat):/.test(sessionKey)) {
+  if (sessionKey && /^(routine|ephemeral|task|chat|ui|cli|email):/.test(sessionKey)) {
     return reply(400, { error: "reserved session key" });
   }
   const result = insertEvent(deps.db, {

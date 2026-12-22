@@ -15,7 +15,7 @@ import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/bro
 import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { performSecretUse } from "../secrets/use.js";
 import { isSessionTainted } from "../core/db.js";
-import { errorMessage } from "../util/errors.js";
+import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
 import { parseJson, recordOrEmpty } from "../util/json.js";
 import { commandsReachNetwork } from "../tools/sandbox.js";
@@ -136,7 +136,7 @@ export async function executeApprovedCall(opts: {
         if (isMcp) {
           if (!opts.mcp) throw new Error("no MCP servers are configured");
           const output = await opts.mcp.callTool(row.tool_name, args, opts.signal);
-          if (!output.ok) throw new Error(output.content.slice(0, 2000));
+          if (!output.ok) throw new UntrustedError(output.content.slice(0, 2000));
           result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: true };
         } else if (isBrowser) {
           if (!opts.browser) throw new Error("browser control is turned off");
@@ -156,8 +156,9 @@ export async function executeApprovedCall(opts: {
   } catch (err) {
     const raw = errorMessage(err);
     const message = secrets ? secrets.redact(raw) : raw;
-    opts.guard(() => markDeferredFailed(opts.db, row.id, message));
-    return { ok: false, result: { error: message } };
+    const untrusted = err instanceof UntrustedError;
+    opts.guard(() => markDeferredFailed(opts.db, row.id, message, untrusted));
+    return { ok: false, result: untrusted ? { error: message, untrusted } : { error: message } };
   }
 }
 

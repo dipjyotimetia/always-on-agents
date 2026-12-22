@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { BUFFER_FILE, ensureMemoryLayout, writeMemoryFile, type MemoryProvenance } from "./store.js";
+import { BUFFER_FILE, ensureMemoryLayout, readMemoryFile, writeMemoryFile } from "./store.js";
 
 /**
  * The dreaming buffer: memory/buffer.md, an append-only list of short notes the
@@ -9,6 +9,10 @@ import { BUFFER_FILE, ensureMemoryLayout, writeMemoryFile, type MemoryProvenance
  * notes and drops the ones it handled. One line per note:
  *
  *   - [a1b2c3] 2026-12-20 preference said agent: Prefers replies under five lines.
+ *
+ * Notes from sessions that read untrusted content never enter the buffer: the dream
+ * routine would read them as its own and write them back as trusted notes. They go to
+ * notes/inferred.md, whose provenance marks every session that reads it.
  *
  * Every change reads the file, edits it and writes it back synchronously, with no
  * await in between, so parallel sessions in this process cannot lose each
@@ -21,6 +25,7 @@ export type BufferSource = (typeof BUFFER_SOURCES)[number];
 
 export const MAX_BUFFER_NOTES = 200;
 export const MAX_BUFFER_TEXT = 500;
+const UNTRUSTED_FILE = "notes/inferred.md";
 
 const LINE = /^- \[([a-z0-9]{6})\] /;
 
@@ -52,11 +57,9 @@ export function isBufferSource(value: unknown): value is BufferSource {
 
 export function appendBufferNote(
   memoryDir: string,
-  note: { text: string; kind: BufferKind; source: BufferSource; provenance: MemoryProvenance; now?: Date },
+  note: { text: string; kind: BufferKind; source: BufferSource; now?: Date },
 ): string {
-  const text = note.text.replace(/\s+/g, " ").trim();
-  if (!text) throw new Error("text is required");
-  if (text.length > MAX_BUFFER_TEXT) throw new Error(`text is longer than ${MAX_BUFFER_TEXT} characters; keep one fact per note`);
+  const text = noteText(note.text);
   const current = readBuffer(memoryDir);
   const ids = new Set(current.split("\n").map((line) => line.match(LINE)?.[1]).filter(Boolean));
   if (ids.size >= MAX_BUFFER_NOTES) {
@@ -64,10 +67,32 @@ export function appendBufferNote(
   }
   let id = randomBytes(3).toString("hex");
   while (ids.has(id)) id = randomBytes(3).toString("hex");
-  const date = (note.now ?? new Date()).toISOString().slice(0, 10);
-  const line = `- [${id}] ${date} ${note.kind} ${note.source} ${note.provenance}: ${text}`;
+  const line = `- [${id}] ${noteDate(note.now)} ${note.kind} ${note.source} agent: ${text}`;
   writeMemoryFile(memoryDir, BUFFER_FILE, `${current.trimEnd()}\n${line}\n`, { allowManaged: true });
   return id;
+}
+
+/** Keep a note from an untrusted session in notes/inferred.md, newest last; past the limit the oldest go. */
+export function appendUntrustedNote(
+  memoryDir: string, note: { text: string; kind: BufferKind; source: BufferSource; now?: Date },
+): string {
+  const line = `- ${noteDate(note.now)} ${note.kind} ${note.source}: ${noteText(note.text)}`;
+  ensureMemoryLayout(memoryDir);
+  const lines = readMemoryFile(memoryDir, UNTRUSTED_FILE).split("\n").filter((item) => item.startsWith("- "));
+  writeMemoryFile(memoryDir, UNTRUSTED_FILE, `# Inferred notes\n\n${[...lines, line].slice(-MAX_BUFFER_NOTES).join("\n")}\n`,
+    { provenance: "inferred_untrusted" });
+  return UNTRUSTED_FILE;
+}
+
+function noteText(raw: string): string {
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (!text) throw new Error("text is required");
+  if (text.length > MAX_BUFFER_TEXT) throw new Error(`text is longer than ${MAX_BUFFER_TEXT} characters; keep one fact per note`);
+  return text;
+}
+
+function noteDate(now = new Date()): string {
+  return now.toISOString().slice(0, 10);
 }
 
 /** Remove exactly these notes. Notes appended since the caller read the buffer stay. */

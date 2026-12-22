@@ -12,12 +12,12 @@ function gitArgs(config: Config, args: string[]): string[] {
   return [`--git-dir=${path.join(config.checkpointsDir, "store.git")}`, `--work-tree=${config.workspaceDir}`, ...args];
 }
 
-function gitOptions(config: Config) {
+function gitOptions(config: Config, maxBuffer = 16_000_000) {
   const { PATH: systemPath = "/usr/bin:/bin" } = process.env;
   return {
     encoding: "utf8" as const,
     timeout: 60_000,
-    maxBuffer: 16_000_000,
+    maxBuffer,
     env: {
       PATH: systemPath,
       GIT_AUTHOR_NAME: "always-on-agents",
@@ -30,19 +30,61 @@ function gitOptions(config: Config) {
   };
 }
 
-function git(config: Config, args: string[]): { ok: boolean; out: string } {
-  const result = spawnSync("git", gitArgs(config, args), gitOptions(config));
+type GitResult = { ok: boolean; out: string };
+
+function git(config: Config, args: string[], input = ""): GitResult {
+  const result = spawnSync("git", gitArgs(config, args), { ...gitOptions(config, bufferFor(args)), input });
   if (result.error) return { ok: false, out: result.error.message };
   return { ok: result.status === 0, out: `${result.stdout}${result.stderr}`.trim() };
 }
 
 /** Like git(), without blocking the event loop (lease renewal, HTTP) while it runs. */
-function gitAsync(config: Config, args: string[]): Promise<{ ok: boolean; out: string }> {
+function gitAsync(config: Config, args: string[], input = ""): Promise<GitResult> {
   return new Promise((resolve) => {
-    execFile("git", gitArgs(config, args), gitOptions(config), (error, stdout, stderr) => {
+    const child = execFile("git", gitArgs(config, args), gitOptions(config, bufferFor(args)), (error, stdout, stderr) => {
       resolve({ ok: !error, out: `${stdout}${stderr}`.trim() || (error ? error.message : "") });
     });
+    child.stdin?.on("error", () => undefined); // git may exit before it reads; its status says why
+    child.stdin?.end(input);
   });
+}
+
+/** The listing has a line for every file in the workspace. */
+const LIST = ["ls-files", "--stage", "-z"];
+const bufferFor = (args: string[]) => (args === LIST ? 256_000_000 : undefined);
+
+/**
+ * Bring the store's index up to date with the workspace, one git call at a time.
+ *
+ * These git calls run outside the command sandbox. A repository inside the workspace
+ * would be recorded as a submodule, and git runs `git status` in a recorded submodule
+ * whenever it looks for changes: that reads the nested repository's own settings and
+ * starts the programs they name, which a sandboxed command can write. So such entries
+ * are dropped from the index before anything compares it with the workspace.
+ */
+function* updateIndex(): Generator<[args: string[], input?: string], boolean, GitResult> {
+  for (const step of ["before", "after"] as const) {
+    const listed = yield [LIST];
+    if (!listed.ok) return false;
+    const nested = listed.out.split("\0").flatMap((line) => /^160000 \S+ \d\t([\s\S]+)$/.exec(line)?.[1] ?? []);
+    if (nested.length > 0 && !(yield [["update-index", "-z", "--force-remove", "--stdin"], `${nested.join("\0")}\0`]).ok) return false;
+    if (step === "before" && !(yield [["add", "--all", "--", "."]]).ok) return false;
+  }
+  return true;
+}
+
+function stage(config: Config): boolean {
+  const steps = updateIndex();
+  let next = steps.next();
+  while (!next.done) next = steps.next(git(config, ...next.value));
+  return next.value;
+}
+
+async function stageAsync(config: Config): Promise<boolean> {
+  const steps = updateIndex();
+  let next = steps.next();
+  while (!next.done) next = steps.next(await gitAsync(config, ...next.value));
+  return next.value;
 }
 
 function ensureStore(config: Config): boolean {
@@ -63,7 +105,7 @@ function ensureStore(config: Config): boolean {
 /** Snapshot the workspace. Returns the commit id, or undefined when nothing changed or git is missing. */
 export function checkpoint(config: Config, label: string): string | undefined {
   if (!config.checkpoints || !ensureStore(config)) return undefined;
-  if (!git(config, ["add", "--all", "--", "."]).ok) return undefined;
+  if (!stage(config)) return undefined;
   const commit = git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
   if (!commit.ok) return undefined;
   const head = git(config, ["rev-parse", "--short", "HEAD"]);
@@ -78,7 +120,7 @@ export async function checkpointAsync(config: Config, label: string): Promise<st
   if (!config.checkpoints) return undefined;
   mkdirSync(config.checkpointsDir, { recursive: true });
   if (!(await gitAsync(config, ["rev-parse", "--git-dir"])).ok && !ensureStore(config)) return undefined;
-  if (!(await gitAsync(config, ["add", "--all", "--", "."])).ok) return undefined;
+  if (!(await stageAsync(config))) return undefined;
   const commit = await gitAsync(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
   if (!commit.ok) return undefined;
   const head = await gitAsync(config, ["rev-parse", "--short", "HEAD"]);
@@ -109,7 +151,7 @@ export function rollback(config: Config, id: string, file?: string): string {
 export function diffCheckpoint(config: Config, id: string): string {
   if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
   if (!ensureStore(config)) return "";
-  git(config, ["add", "--all", "--", "."]);
+  if (!stage(config)) return "";
   return git(config, ["diff", "--stat", id]).out;
 }
 
@@ -120,7 +162,7 @@ export function diffCheckpoint(config: Config, id: string): string {
 export function diffPatch(config: Config, id: string, folder?: string): string | undefined {
   if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error("checkpoint id must be a commit hash");
   if (!config.checkpoints || !ensureStore(config)) return undefined;
-  if (!git(config, ["add", "--all", "--", "."]).ok) return undefined;
+  if (!stage(config)) return undefined;
   const pathspec = folder ? path.relative(config.workspaceDir, folder) || "." : ".";
   const result = git(config, ["diff", "--no-color", "--no-ext-diff", "-U0", id, "--", pathspec]);
   return result.ok ? result.out : undefined;

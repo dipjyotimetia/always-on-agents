@@ -37,6 +37,15 @@ export function resolveForRead(config: Config, requested: string): string {
   return real;
 }
 
+/** Resolve a folder that a search walks: refused when a protected location lies inside it, which the search would read. */
+export function resolveForSearch(config: Config, requested: string): string {
+  const real = resolveForRead(config, requested);
+  if ([config.dataDir, ...config.sandboxHidePaths].some((item) => existsSync(item) && within(realResolve(item), real))) {
+    throw new Error("this folder contains protected files; search a folder below it");
+  }
+  return real;
+}
+
 export function resolveForWrite(config: Config, requested: string): string {
   const absolute = path.resolve(config.workspaceDir, requested);
   const real = realResolve(absolute);

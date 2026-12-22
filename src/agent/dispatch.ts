@@ -33,7 +33,7 @@ import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
 import { TOOL_DEFS, argText, executeTool, type ToolContext } from "./tool-registry.js";
 import type { AgentMessage, ModelUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
-import { errorMessage } from "../util/errors.js";
+import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeMcpTool } from "../mcp/bridge.js";
 import { asRecord, numberField, stringField } from "../util/json.js";
 import { countIncident, span, type SpanHandle } from "../ops/telemetry.js";
@@ -145,10 +145,15 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     const verdict = policyVerdict(ctx, call);
     notePolicy(traced, verdict);
     if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
-    const result = await executeMcpTool({
-      db: ctx.db, call, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, signal: ctx.signal, guard: ctx.guard,
-      tainted: ctx.taint.value, subagent: ctx.subagent,
-    });
+    let result: ToolResult | null;
+    try {
+      result = await executeMcpTool({
+        db: ctx.db, call, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, signal: ctx.signal, guard: ctx.guard,
+        tainted: ctx.taint.value, subagent: ctx.subagent,
+      });
+    } catch (error) {
+      return failedCall(ctx, call, error);
+    }
     if (!result) return fail(call.id, `unknown MCP tool: ${call.name}`);
     if (!result.ok || result.deferred) return result;
     // Whatever a remote server returns is data, and the session that read it is tainted.
@@ -202,9 +207,16 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     if (call.name === "delegate") return await runDelegation(ctx, call);
     return ctx.guard(() => executeTool(ctx, call));
   } catch (error) {
-    if (ctx.signal.aborted) throw error;
-    return fail(call.id, errorMessage(error));
+    return failedCall(ctx, call, error);
   }
+}
+
+/** A tool that threw. An error a remote server or page wrote is data, like its results. */
+function failedCall(ctx: DispatchContext, call: ToolCall, error: unknown): ToolResult {
+  if (ctx.signal.aborted) throw error;
+  if (!(error instanceof UntrustedError)) return fail(call.id, errorMessage(error));
+  ctx.taint.value = true;
+  return fail(call.id, wrapUntrusted(error.message));
 }
 
 /**

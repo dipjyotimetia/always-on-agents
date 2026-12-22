@@ -4,6 +4,17 @@ export function errorMessage(error: unknown): string {
 }
 
 /**
+ * An error whose message a remote server or page may have written. Whoever shows it
+ * to the model must wrap it as data and mark the session as untrusted.
+ */
+export class UntrustedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UntrustedError";
+  }
+}
+
+/**
  * A bad request from whoever called the store: an unknown name, an invalid
  * path, a conflict with current state. The HTTP layer maps it to `status`;
  * tools show the message as is.

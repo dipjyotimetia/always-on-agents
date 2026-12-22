@@ -13,6 +13,7 @@ export function isPrivateAddress(address: string): boolean {
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
+      address.startsWith("192.0.0.") ||
       (a === 198 && (b === 18 || b === 19));
   }
   if (version === 6) {
@@ -38,11 +39,14 @@ function mappedIpv4(tail: string): string {
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
 }
 
-/** Link-local ranges, where cloud metadata services live (169.254.169.254, fd00:ec2::254). */
+/** Where cloud metadata services live: link-local ranges, fd00:ec2::254, and the Alibaba and Oracle addresses. */
 function isMetadataAddress(address: string): boolean {
   const lower = address.toLowerCase();
   if (lower.startsWith("::ffff:")) return isMetadataAddress(mappedIpv4(lower.slice(7)));
-  if (isIP(lower) === 4) return lower.startsWith("169.254.");
+  if (isIP(lower) === 4) return lower.startsWith("169.254.") || lower === "100.100.100.200" || lower === "192.0.0.192";
+  // The same IPv4 addresses, written for NAT64 (64:ff9b::a9fe:a9fe) or 6to4 (2002:a9fe:a9fe::).
+  const embedded = /^64:ff9b::([0-9a-f:.]+)$/.exec(lower)?.[1] ?? /^2002:([0-9a-f]{1,4}:[0-9a-f]{1,4})/.exec(lower)?.[1];
+  if (embedded !== undefined && isIP(mappedIpv4(embedded)) === 4) return isMetadataAddress(mappedIpv4(embedded));
   return /^fe[89ab]/.test(lower) || lower.startsWith("fd00:ec2:");
 }
 

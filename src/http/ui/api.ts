@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { loadAgents } from "../../agent/custom-agents.js";
-import { listSkills } from "../../memory/skills.js";
+import { listSkills, skillExists, skillFromUntrusted } from "../../memory/skills.js";
 import { readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
 import { loadPolicy } from "../../policy/policy.js";
@@ -192,6 +192,7 @@ export function listCatalog(config: Config): CatalogResponse {
   }));
   const pendingSkills = listSkills(config.skillsPendingDir).map((skill) => ({
     name: skill.name, description: skill.description, content: readSkillFile(skill.dir),
+    untrusted: skillFromUntrusted(skill.dir), replaces: skillExists(config.skillsDir, skill.name),
   }));
   return { agents, skills, pendingSkills, problems };
 }

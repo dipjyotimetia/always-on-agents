@@ -3,7 +3,7 @@ import { insertEvent } from "../inbox/store.js";
 import {
   findRoutine, listRoutineHistory, listRoutines, parseRoutineSchedule, saveRoutine, setRoutinePaused, testRoutine,
 } from "../timers/routines.js";
-import { approveSkill, listSkills, rejectSkill, skillExists, skillSchedule } from "../memory/skills.js";
+import { approveSkill, listSkills, rejectSkill, skillExists, skillFromUntrusted, skillSchedule } from "../memory/skills.js";
 import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
 import { goalLine, listGoals, readGoalText, setGoalStatus, isGoalStatus } from "../memory/goals.js";
 import { listOffers, outreachState, reopenTopic } from "../outbox/offers.js";
@@ -157,7 +157,12 @@ export const agents = () =>
   withRuntime((runtime) => print([...loadAgents(runtime.config.agentsDir).values()], true));
 
 export const skillList = (pending: boolean) => withRuntime((runtime) => {
-  print(listSkills(pending ? runtime.config.skillsPendingDir : runtime.config.skillsDir), true);
+  const { skillsDir, skillsPendingDir } = runtime.config;
+  print(pending
+    ? listSkills(skillsPendingDir).map((skill) => ({
+      ...skill, untrusted: skillFromUntrusted(skill.dir), replaces: skillExists(skillsDir, skill.name),
+    }))
+    : listSkills(skillsDir), true);
 });
 
 export const skillApprove = (name: string) => withRuntime((runtime) => {

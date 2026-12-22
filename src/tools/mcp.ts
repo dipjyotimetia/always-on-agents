@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
-import { errorMessage } from "../util/errors.js";
+import { errorMessage, UntrustedError } from "../util/errors.js";
 import { isRecord, isStringArray, parseJson, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
 
@@ -148,7 +148,12 @@ export class McpManager {
     if (server === undefined || toolPrefix === undefined) throw new Error(`not an MCP tool: ${fullName}`);
     const connected = await this.connect(server);
     if (!connected) throw new Error(`MCP server ${server} is unavailable`);
-    const listed = await listAllTools(connected.client);
+    // From here on a failure may carry the server's own words.
+    const remote = (error: unknown): never => {
+      if (signal?.aborted) throw error;
+      throw new UntrustedError(errorMessage(error));
+    };
+    const listed = await listAllTools(connected.client).catch(remote);
     const tool = listed.find((item) => `mcp__${server}__${item.name}`.slice(0, 64) === fullName) ??
       listed.find((item) => item.name === toolPrefix);
     if (!tool) throw new Error(`unknown MCP tool: ${fullName}`);
@@ -156,7 +161,7 @@ export class McpManager {
       { name: tool.name, arguments: args },
       undefined,
       { timeout: MCP_CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
-    );
+    ).catch(remote);
     const content = Array.isArray(result.content)
       ? result.content.map((block: { type: string; text?: string }) =>
         block.type === "text" ? block.text ?? "" : `[${block.type} content]`).join("\n")

@@ -3,6 +3,7 @@ import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../agent/ty
 import type { Db } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
+import { UntrustedError } from "../util/errors.js";
 import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import { MCP_PROTOCOL_VERSION, McpConfigError, localToolName, parseLocalToolName, stripHeaderAnnotations } from "./protocol.js";
 import type { Client } from "./sdk.js";
@@ -98,7 +99,8 @@ export async function mcpToolDefinitions(db: Db, signal: AbortSignal): Promise<T
 
 /**
  * Run a tool of a dashboard-configured server, or defer it for approval. The
- * result is text from a remote server: callers must treat it as untrusted.
+ * result is text from a remote server: callers must treat it as untrusted. Throws
+ * UntrustedError when the server failed, because its message may be the server's.
  */
 export async function executeMcpTool(opts: McpCallOrigin & {
   db: Db;
@@ -129,7 +131,8 @@ export async function executeMcpTool(opts: McpCallOrigin & {
     return ok(opts.call.id, result);
   } catch (error) {
     if (opts.signal.aborted) throw error;
-    return fail(opts.call.id, safeMcpMessage(error));
+    if (error instanceof McpConfigError) return fail(opts.call.id, error.message);
+    throw new UntrustedError(safeMcpMessage(error));
   }
 }
 
@@ -146,7 +149,10 @@ export async function executeApprovedMcp(opts: {
   if (!serverId || !prepared.success) throw new McpConfigError("stored MCP call is invalid");
   const server = loadMcpRuntime(opts.db, serverId);
   if (!server?.enabled) throw new McpConfigError("MCP server is disabled");
-  const text = await invoke(opts.db, server, prepared.data, opts.signal, opts.inboxId, opts.sessionKey);
+  const text = await invoke(opts.db, server, prepared.data, opts.signal, opts.inboxId, opts.sessionKey).catch((error: unknown) => {
+    if (opts.signal.aborted || error instanceof McpConfigError) throw error;
+    throw new UntrustedError(safeMcpMessage(error));
+  });
   // The text comes from the remote server, so the session that reads it becomes tainted.
   return { status: "ok", result: text.slice(0, 4000), untrusted: true };
 }

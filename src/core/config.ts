@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
@@ -438,9 +438,21 @@ export interface TelemetryConfig {
 
 export interface Config extends PathsConfig, ModelConfig, LimitsConfig, HttpConfig, WorkerConfig, SandboxConfig, GatewayConfig, ProactiveConfig, TelemetryConfig {}
 
+/** DATA_DIR holds conversations and the database: other accounts on this machine must not read it. */
+function closeToOthers(dataDir: string): void {
+  const { mode, uid } = statSync(dataDir);
+  if ((mode & 0o007) === 0 || uid !== process.getuid?.()) return;
+  try {
+    chmodSync(dataDir, mode & 0o770);
+  } catch {
+    // Some mounts have fixed modes; `always-on doctor` still reports the folder.
+  }
+}
+
 function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
   const dataDir = path.resolve(overrides.dataDir ?? envString("DATA_DIR") ?? "./data");
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  closeToOthers(dataDir);
   mkdirSync(path.join(dataDir, "memory"), { recursive: true });
   mkdirSync(path.join(dataDir, "transcripts"), { recursive: true });
   const workspaceDir = path.resolve(
@@ -817,6 +829,9 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
       ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
        config.approvalSecret.length < 24 || !config.webhookSecret)) {
     throw new Error("Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET");
+  }
+  if ((config.publicOrigin || config.tailscaleServeSocket) && config.approvalSecret.length < 24) {
+    throw new Error("APPROVAL_SECRET needs at least 24 characters when the control UI is reachable from other machines");
   }
   for (const value of [config.maxWallMsPerRun, config.leaseTtlMs, config.deliveryTimeoutMs,
     config.workerIdleMs, config.schedulerIntervalMs, config.dispatcherIntervalMs]) {
