@@ -209,13 +209,15 @@ busy run does not re-render the app per token.
 
 ## 10. Visual design
 
-The look is an evolution of the current one, kept as tokens in `tokens.css`:
+The colours, type and shapes are in [section 16](#16-visual-language), and how the
+glass is built is in section 15. They live as tokens in `tokens.css`. What holds
+whatever the look:
 
-- Dark default (`--bg #121415`, panels `#1b1e1f`, lime accent `#ddf69b`), light
-  theme (`--bg #f6f6f3`, olive accent `#4f6b12`); semantic `--ok --warn --danger --info`.
-- 4px spacing scale (`--s1`..`--s8`), radii 8/12/16, one elevation for overlays.
-- Type: system sans 14/1.5; mono for numbers, ids, tool names; tabular numerals in tables.
-- Status is never colour alone: badges carry text, feed dots pair with labels.
+- One neutral palette in two themes: graphite (`--bg #0b0c0e`) and pale grey
+  (`--bg #eceeee`), with semantic `--ok --warn --danger --info`.
+- 4px spacing scale (`--s1`..`--s8`), radii 10/18/24, one elevation for overlays.
+- Mono for ids, commands and tool names; tabular numerals in tables.
+- Status is never colour alone: a dot always has its word.
 - Motion: 120ms fades on overlays and toasts only; all disabled under
   `prefers-reduced-motion`.
 - Focus: 2px accent outline on `:focus-visible`; dialogs trap focus (native
@@ -368,7 +370,7 @@ Look
 
 ## 16. Visual language
 
-These replace the colours, type and shapes of section 10.
+These rules cover the control UI, the project site (`site/`) and the README banner.
 
 1. **Neutral first.** The backdrop is one soft light on graphite (dark) or pale
    grey (light), with no coloured glow. Surfaces, links and buttons have no hue.

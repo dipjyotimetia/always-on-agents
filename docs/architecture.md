@@ -49,8 +49,8 @@ flowchart TB
     Run -->|"message or approval request"| Outbox
     Outbox -->|"dispatcher"| Out
 
-    classDef store fill:#26301d,stroke:#8aa45f,color:#f4f6ee
-    classDef gate fill:#ddf69b,stroke:#5c7430,color:#1f2a1b
+    classDef store fill:#23262a,stroke:#6b7279,color:#f3f4f5
+    classDef gate fill:#d3ee8a,stroke:#6f931c,color:#15181a
     class Inbox,Outbox,Memory,Approval store
     class Policy gate
 ```

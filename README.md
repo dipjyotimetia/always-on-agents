@@ -2,9 +2,9 @@
 
 <p align="center">
 <a href="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml"><img src="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-<img src="https://img.shields.io/badge/Bun-1.4.5%2B-ddf69b?logo=bun&logoColor=white&labelColor=1f2a1b" alt="Bun 1.4.5 or later">
-<img src="https://img.shields.io/badge/TypeScript-strict-ddf69b?logo=typescript&logoColor=white&labelColor=1f2a1b" alt="Strict TypeScript">
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ddf69b?labelColor=1f2a1b" alt="MIT license"></a>
+<img src="https://img.shields.io/badge/Bun-1.4.5%2B-3a3e43?logo=bun&logoColor=white&labelColor=17191c" alt="Bun 1.4.5 or later">
+<img src="https://img.shields.io/badge/TypeScript-strict-3a3e43?logo=typescript&logoColor=white&labelColor=17191c" alt="Strict TypeScript">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a3e43?labelColor=17191c" alt="MIT license"></a>
 </p>
 
 <p align="center">
@@ -202,8 +202,8 @@ flowchart TB
     Run -->|"message or approval request"| Outbox
     Outbox -->|"dispatcher"| Out
 
-    classDef store fill:#26301d,stroke:#8aa45f,color:#f4f6ee
-    classDef gate fill:#ddf69b,stroke:#5c7430,color:#1f2a1b
+    classDef store fill:#23262a,stroke:#6b7279,color:#f3f4f5
+    classDef gate fill:#d3ee8a,stroke:#6f931c,color:#15181a
     class Inbox,Outbox,Memory,Approval store
     class Policy gate
 ```
