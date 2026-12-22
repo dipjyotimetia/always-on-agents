@@ -91,6 +91,8 @@ export const READ_ONLY_COMMAND =
 /** Tools that write a file at a path the agent chooses (native and Claude Agent SDK names). */
 const FILE_WRITE_TOOLS = ["write_file", "edit_file", "Write", "Edit"] as const;
 
+const GIT_WRITE_REASON = "writes to .git can make git run other programs";
+
 export const DEFAULT_POLICY: Policy = {
   rules: [
     // Git runs programs named in .git/config and .git/hooks, and the read-only git
@@ -101,7 +103,7 @@ export const DEFAULT_POLICY: Policy = {
       tool,
       path: target,
       decision: "ask",
-      reason: "writes to .git can make git run other programs",
+      reason: GIT_WRITE_REASON,
     }))),
     {
       tool: "run_command",
@@ -238,6 +240,12 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
       .filter((pattern) => globMatch(pattern, input.tool))
       .sort((a, b) => specificity(b) - specificity(a))[0];
     verdict = { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
+    // A policy.json with its own rules drops the .git rules above, and macOS opens .GIT as
+    // .git. Only a rule the operator wrote for these tools can allow such a write.
+    if (verdict.decision === "allow" && FILE_WRITE_TOOLS.some((tool) => tool === input.tool) &&
+        pathOf(input)?.toLowerCase().split("/").includes(".git")) {
+      verdict = { decision: "ask", reason: GIT_WRITE_REASON };
+    }
   }
   if (input.tainted && verdict.decision === "allow" &&
       policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {

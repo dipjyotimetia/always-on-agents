@@ -193,11 +193,17 @@ export type AgentCard = {
 };
 
 export type SkillCard = { name: string; description: string; content: string };
+export type PendingSkillCard = SkillCard & {
+  /** The session that proposed it had read untrusted content. */
+  untrusted: boolean;
+  /** Installing it replaces an installed skill of the same name. */
+  replaces: boolean;
+};
 
 export type CatalogResponse = {
   agents: AgentCard[];
   skills: SkillCard[];
-  pendingSkills: SkillCard[];
+  pendingSkills: PendingSkillCard[];
   /** Agent files that could not be read, with why. */
   problems: string[];
 };

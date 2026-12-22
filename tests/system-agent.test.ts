@@ -676,7 +676,7 @@ describe("review hardening", () => {
     expect(await decision("Read", { file_path: path.join(dataDir, "runtime.db") })).toBe("deny");
     expect(await decision("Bash", { command: "rm -rf /" })).toBe("deny");
     expect(await decision("Bash", { command: "ls" })).toBe("ask"); // no sandbox in tests
-    expect(await decision("WebFetch", { url: "https://example.com" })).toBe("allow");
+    expect(await decision("WebFetch", { url: "https://93.184.216.34/" })).toBe("allow");
     expect(taint.value).toBe(true);
     expect(await decision("Write", { file_path: path.join(workspace, "a.txt"), content: "" })).toBe("ask");
   });

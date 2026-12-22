@@ -242,7 +242,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | Path under `DATA_DIR` | Contents |
 | --- | --- |
 | `runtime.db` | Events, timers, routines, sessions, approvals, outbox, run history, secret audit log and the session search index. |
-| `memory/` | `instructions.md` (operator-owned), the memory index, notes, progress files, goals in `goals/<slug>.md` and the dreaming buffer `buffer.md`. The agent changes goals and the buffer only through their tools, never `write_memory`. |
+| `memory/` | `instructions.md` (operator-owned), the memory index, notes, progress files, goals in `goals/<slug>.md` and the dreaming buffer `buffer.md`. The agent changes goals and the buffer only through their tools, never `write_memory`. Notes recorded while a session has read untrusted content go to `notes/inferred.md`, not the buffer. |
 | `transcripts/` | Per-run transcript snapshots. |
 | `STOP` | Present while the agent is paused. Its presence stops new runs and signals active calls to stop. |
 | `policy.json` | Operator tool policy (optional; defaults are built in). |

@@ -78,6 +78,15 @@ function settingsChecks(config: Config): Check[] {
   return checks.length ? checks : [{ status: "ok", name: "Settings", detail: file }];
 }
 
+/** Startup closes DATA_DIR to other accounts; this reports a mount or owner where it could not. */
+function dataDirChecks(config: Config): Check[] {
+  if ((statSync(config.dataDir).mode & 0o007) === 0) return [];
+  return [{
+    status: "fail", name: "Data", detail: `other users can read ${config.dataDir}, which holds your conversations`,
+    fix: `chmod 700 ${config.dataDir}`,
+  }];
+}
+
 function runningCheck(config: Config): Check {
   const name = "Agent";
   if (isStopped(config)) return { status: "warn", name, detail: "stopped by the kill switch: it takes messages but runs nothing", fix: "always-on resume" };
@@ -110,7 +119,7 @@ function backupCheck(config: Config): Check {
 
 export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   const { config, installation, database, exposure, sandbox } = facts;
-  const checks: Check[] = [runningCheck(config), await modelCheck(config, facts.probe), ...settingsChecks(config)];
+  const checks: Check[] = [runningCheck(config), await modelCheck(config, facts.probe), ...settingsChecks(config), ...dataDirChecks(config)];
   if (facts.setupProblem && checks[1]?.status !== "fail") checks.push({ status: "fail", name: "Setup", detail: facts.setupProblem });
 
   const healthy = database.integrity === "ok" || database.integrity === "not checked";

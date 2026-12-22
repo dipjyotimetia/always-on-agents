@@ -19,7 +19,7 @@ import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } fro
 import { wrapUntrusted } from "./injection.js";
 import { goalLine, GOAL_LIMITS, GOAL_STATUSES, isGoalStatus, listGoals, MAX_ACTIVE_GOALS, readGoalText, saveGoal } from "../memory/goals.js";
 import {
-  appendBufferNote, BUFFER_KINDS, BUFFER_SOURCES, dropBufferNotes, isBufferKind, isBufferSource, MAX_BUFFER_TEXT,
+  appendBufferNote, appendUntrustedNote, BUFFER_KINDS, BUFFER_SOURCES, dropBufferNotes, isBufferKind, isBufferSource, MAX_BUFFER_TEXT,
 } from "../memory/buffer.js";
 import { MAX_OFFER_MESSAGE, normalizeTopic, outreachState, recordOffer, resolveOffer } from "../outbox/offers.js";
 import { errorMessage } from "../util/errors.js";
@@ -287,9 +287,9 @@ const CATALOG: readonly CatalogEntry[] = [
       const { kind, source } = call.arguments;
       if (!isBufferKind(kind)) return fail(call.id, `kind must be one of ${BUFFER_KINDS.join(", ")}`);
       if (!isBufferSource(source)) return fail(call.id, "source must be said or inferred");
-      const id = appendBufferNote(ctx.config.memoryDir, {
-        text: argText(call.arguments, "text"), kind, source, provenance: provenanceOf(ctx),
-      });
+      const note = { text: argText(call.arguments, "text"), kind, source };
+      if (ctx.taint?.value) return ok(call.id, `saved to ${appendUntrustedNote(ctx.config.memoryDir, note)}, because this session read untrusted content`);
+      const id = appendBufferNote(ctx.config.memoryDir, note);
       return ok(call.id, `buffered note ${id}`);
     },
   ),
@@ -501,6 +501,7 @@ const CATALOG: readonly CatalogEntry[] = [
     ["name", "content"],
     (ctx, call) => ok(call.id, proposeSkill(
       ctx.config.skillsPendingDir, argText(call.arguments, "name"), argText(call.arguments, "content"),
+      { untrusted: ctx.taint?.value === true },
     )),
   ),
   defineSchema(

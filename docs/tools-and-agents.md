@@ -25,7 +25,7 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `notify_user`, `record_silence`, `set_followup`, `request_approval` | Message you, finish quietly, schedule a follow-up, or ask for approval of a high-risk action such as an external send | allow |
 | `set_goal`, `list_goals` | Create, update and list long-horizon goals; see [Goals and the heartbeat](#goals-and-the-heartbeat) | allow (`set_goal` asks in untrusted sessions) |
 | `offer_help`, `resolve_offer` | Send you an unsolicited suggestion within the [outreach budget](#outreach-budget), and record your answer | allow; `offer_help` is refused in untrusted sessions |
-| `buffer_note`, `drop_buffer_notes` | Append a durable fact to the [dreaming buffer](#dreaming-buffer), and remove notes once the dream routine has merged them | allow; dropping is refused in untrusted sessions |
+| `buffer_note`, `drop_buffer_notes` | Append a durable fact to the [dreaming buffer](#dreaming-buffer), and remove notes once the dream routine has merged them | allow; in untrusted sessions `buffer_note` writes to `notes/inferred.md` instead and dropping is refused |
 
 Every call goes through the operator policy in `DATA_DIR/policy.json` (see [policy.json](configuration.md#policyjson)). `ask` stores the exact arguments, sends you an approval request, and ends the run; once you approve, the stored arguments run exactly once. A fixed blocklist of destructive commands is refused whatever the policy says.
 
@@ -112,7 +112,7 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 - **Session search.** Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
 - **Compaction.** Long sessions are compacted with a model-written summary, and the agent is told to save what it needs to memory first.
 - **Dreaming.** `always-on dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
-- **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`.
+- **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
 - **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`.
 - **Usage.** `always-on usage 7` shows runs, tokens and estimated cost per day and agent.
 
@@ -150,9 +150,11 @@ During ordinary conversations the agent records durable facts with `buffer_note(
 - [a1b2c3] 2026-12-20 preference said agent: Prefers replies under five lines.
 ```
 
-The line holds a short id, the date, the kind (`preference`, `decision`, `correction`, `lesson` or `context`), the source (`said` by you or `inferred`), the provenance (`inferred_untrusted` in an untrusted session) and the text (at most 500 characters). The buffer holds at most 200 notes; past that the agent is told to wait for the dream routine. `write_memory` refuses `buffer.md`; `read_memory buffer.md` works.
+The line holds a short id, the date, the kind (`preference`, `decision`, `correction`, `lesson` or `context`), the source (`said` by you or `inferred`), the writer (always `agent`) and the text (at most 500 characters). The buffer holds at most 200 notes; past that the agent is told to wait for the dream routine. `write_memory` refuses `buffer.md`; `read_memory buffer.md` works.
 
-The dream routine reads the buffer first, merges notes into topic notes (what you said beats what was inferred, newer beats older), leaves unclear contradictions in the buffer, and calls `drop_buffer_notes` only for the ids it wrote successfully. Removal re-reads the file, so notes appended meanwhile by other sessions survive. Buffer notes are treated as data, not instructions.
+A session that has read untrusted content cannot write to the buffer at all: the dream routine reads the buffer as its own trusted work and merges it into notes, so a note planted there from an injected run would be laundered into a trusted note. `buffer_note` from such a session appends to `notes/inferred.md` instead, which is stamped `provenance: inferred_untrusted`, so every later session that reads it is itself marked untrusted.
+
+The dream routine reads the buffer first, merges notes into topic notes (what you said beats what was inferred, newer beats older), leaves unclear contradictions in the buffer, and calls `drop_buffer_notes` only for the ids it wrote successfully. Removal re-reads the file, so notes appended meanwhile by other sessions survive. It does not read `notes/inferred.md` as a source to merge from, because doing so would mark the dream run untrusted. Buffer notes are treated as data, not instructions.
 
 ## Scheduled skills
 

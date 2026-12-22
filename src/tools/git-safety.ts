@@ -11,7 +11,8 @@ import { workspaceCwd } from "./sandbox.js";
  * working directory. Policy makes writes inside a `.git` directory wait for the
  * operator, but the workspace can hold a repository in other shapes: a `.git`
  * file that points at an ordinary folder, or a folder laid out like a bare
- * repository. Returns why such a repository must not be used without approval.
+ * repository. Git also takes a folder that holds only HEAD and a `commondir` file
+ * naming the folder with the rest. Returns why such a repository must not be used without approval.
  */
 export function untrustedGitDir(config: Config, requestedCwd?: string): string | undefined {
   const root = realResolve(config.workspaceDir);
@@ -37,7 +38,8 @@ export function untrustedGitDir(config: Config, requestedCwd?: string): string |
       return undefined;
     }
     if (stat && existsSync(path.join(marker, "HEAD"))) return undefined;
-    if (["HEAD", "objects", "refs"].every((name) => existsSync(path.join(dir, name)))) {
+    const has = (name: string) => existsSync(path.join(dir, name));
+    if (has("HEAD") && (has("commondir") || (has("objects") && has("refs")))) {
       return "this folder is laid out as a git repository the agent can write";
     }
     dir = path.dirname(dir);

@@ -99,12 +99,13 @@ export function markDeferredExecuted(
   ).run(nowIso(), JSON.stringify(result), id);
 }
 
-export function markDeferredFailed(db: Db, id: string, error: string): void {
+/** `result` is the error, plus `untrusted: true` when a remote server or page may have written it. */
+export function markDeferredFailed(db: Db, id: string, error: string, untrusted = false): void {
   db.prepare(
     `UPDATE deferred_calls
      SET status = 'failed', executed_at = ?, result_json = ?
      WHERE id = ?`,
-  ).run(nowIso(), JSON.stringify({ error }), id);
+  ).run(nowIso(), JSON.stringify(untrusted ? { error, untrusted } : { error }), id);
 }
 
 /**

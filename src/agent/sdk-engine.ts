@@ -16,7 +16,8 @@ import { DEFAULT_POLICY, evaluatePolicy, type Policy } from "../policy/policy.js
 import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
 import { checkpointAsync } from "../tools/checkpoint.js";
-import { resolveForRead, resolveForWrite } from "../tools/fs.js";
+import { resolveForRead, resolveForSearch, resolveForWrite } from "../tools/fs.js";
+import { assertPublicUrl } from "../tools/web.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { eventsPrompt, wrapUntrusted } from "./injection.js";
@@ -35,7 +36,7 @@ import type { Db } from "../core/db.js";
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import type { Brain } from "./types.js";
 import type { LiveRun } from "../ops/live.js";
-import { errorMessage } from "../util/errors.js";
+import { errorMessage, UntrustedError } from "../util/errors.js";
 import { asRecord, type JsonObject, parseJson, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import {
   currentTraceId, openSpan, recordModelMetric, recordToolMetric, type OpenSpan, type SpanHandle,
@@ -96,12 +97,35 @@ export function grantKey(tool: string, input: Record<string, unknown>): string {
   return JSON.stringify({ tool, input: essential });
 }
 
+/** Tools that walk a folder instead of reading one file. */
+const SEARCH_TOOLS = new Set(["Glob", "Grep"]);
+
+/** The folder a Glob pattern starts from. Throws on a pattern that can leave it. */
+function globBase(from: string, pattern: string): string {
+  const fixed = pattern.split(/[*?[{]/)[0] ?? "";
+  if (/(^|[/{,])\.\.([/},]|$)/.test(pattern) || /^~|[{,]\s*[/~]/.test(pattern)) {
+    throw new Error("use a plain pattern below one folder, and name the folder in path");
+  }
+  return path.resolve(from, fixed.slice(0, fixed.lastIndexOf("/") + 1));
+}
+
+/** WebFetch runs inside the SDK, so the address rules of web_fetch are applied before it starts. */
+async function refusedUrl(config: Config, name: string, input: Record<string, unknown>): Promise<string | undefined> {
+  if (name !== "WebFetch") return undefined;
+  try {
+    await assertPublicUrl(new URL(argText(input, "url")), config.webFetchAllowPrivate);
+    return undefined;
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+
 type Precheck = { decision: "allow" | "deny" | "ask"; reason: string };
 
 /** Path rules and the operator policy for one SDK tool call. Shared by the hook and canUseTool. */
 function precheck(
   opts: { config: Config; policy: Policy; taint: { value: boolean } },
-  name: string, input: Record<string, unknown>,
+  name: string, input: Record<string, unknown>, cwd?: string,
 ): Precheck {
   let resolvedPath: string | undefined;
   try {
@@ -109,6 +133,9 @@ function precheck(
     if (WRITE_TOOLS.has(name)) {
       if (!target) return { decision: "deny", reason: "missing file path" };
       resolvedPath = resolveForWrite(opts.config, target);
+    } else if (SEARCH_TOOLS.has(name)) {
+      resolvedPath = resolveForSearch(opts.config, target ?? cwd ?? ".");
+      if (name === "Glob") resolveForSearch(opts.config, globBase(resolvedPath, argText(input, "pattern")));
     } else if (READ_TOOLS.has(name) && target) {
       resolvedPath = resolveForRead(opts.config, target);
     }
@@ -122,7 +149,7 @@ function precheck(
     return { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox is available` };
   }
   if (name === "Bash" && verdict.decision === "allow" && startsGit(argText(input, "command"))) {
-    const problem = untrustedGitDir(opts.config);
+    const problem = untrustedGitDir(opts.config, cwd);
     if (problem) return { decision: "ask", reason: `${verdict.reason}; raised to ask because ${problem}` };
   }
   return verdict;
@@ -144,12 +171,18 @@ function readsUntrusted(name: string, config: Config): boolean {
  */
 export function createPolicyHook(opts: {
   config: Config; policy: Policy; taint: { value: boolean };
+  /** Filled with why a call must wait, by tool-use id; the permission gate reads it. */
+  raised?: Map<string, string>;
 }): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const args = recordOrEmpty(input.tool_input);
     const name = sdkToolName(input.tool_name, input.mcp_server);
-    const verdict = precheck(opts, name, args);
+    // Bash keeps its folder between calls, so checks use the session's current one.
+    const checked = precheck(opts, name, args, input.cwd);
+    const refused = checked.decision === "deny" ? undefined : await refusedUrl(opts.config, name, args);
+    const verdict: Precheck = refused === undefined ? checked : { decision: "deny", reason: refused };
+    if (verdict.decision === "ask") opts.raised?.set(input.tool_use_id, verdict.reason);
     if (verdict.decision === "allow") {
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return {};
@@ -175,10 +208,15 @@ export function createPermissionGate(opts: {
   guard: <T>(work: () => T) => T;
   grants: Map<string, string>;
   onDeferred: (id: string) => void;
+  raised?: Map<string, string>;
 }): CanUseTool {
   return async (toolName, input, options): Promise<PermissionResult> => {
     const name = sdkToolName(toolName, options.mcpServer);
-    const checked = precheck(opts, name, input);
+    let checked = precheck(opts, name, input);
+    // The gate does not learn the session's folder, so it keeps what the hook found there.
+    const raised = opts.raised?.get(options.toolUseID);
+    opts.raised?.delete(options.toolUseID);
+    if (raised !== undefined && checked.decision === "allow") checked = { decision: "ask", reason: raised };
     // Deny (path rules, hardline, policy) wins even over an operator grant.
     if (checked.decision === "deny") return { behavior: "deny", message: `denied: ${checked.reason}` };
 
@@ -322,7 +360,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         if (result.untrusted) taint.value = true;
         return { content: [{ type: "text" as const, text: result.untrusted ? wrapUntrusted(result.content) : result.content }] };
       } catch (error) {
-        return { content: [{ type: "text" as const, text: errorMessage(error) }], isError: true };
+        const untrusted = error instanceof UntrustedError;
+        if (untrusted) taint.value = true;
+        const text = errorMessage(error);
+        return { content: [{ type: "text" as const, text: untrusted ? wrapUntrusted(text) : text }], isError: true };
       }
     }
     if (taskPayload && name === "offer_help") {
@@ -438,6 +479,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const prompt = routineContext?.dynamicContext ? `${request}\n\n${routineContext.dynamicContext}` : request;
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
+  const raised = new Map<string, string>();
   const options: Options = {
     abortController: abort,
     cwd: config.workspaceDir,
@@ -445,9 +487,9 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     systemPrompt: { type: "preset", preset: "claude_code", append },
     settingSources: [],
     permissionMode: "default",
-    hooks: { PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint })] }] },
+    hooks: { PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint, raised })] }] },
     canUseTool: createPermissionGate({
-      db, config, policy, inboxId, sessionKey, taint, guard, grants, onDeferred: (id) => { deferredId = id; },
+      db, config, policy, inboxId, sessionKey, taint, guard, grants, raised, onDeferred: (id) => { deferredId = id; },
     }),
     mcpServers,
     agents: Object.fromEntries([...agents.values()].map((item) => [item.name, {

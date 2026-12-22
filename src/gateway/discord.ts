@@ -138,6 +138,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     await rest("POST", `/channels/${channelId}/messages`, {
       content: content.slice(0, 1990),
       allowed_mentions: { parse: [] },
+      // SUPPRESS_EMBEDS: Discord would otherwise fetch every link in the text for a preview,
+      // which lets an injected run send data out in a URL without anyone opening it.
+      flags: 4,
       ...extra,
     }, signal);
   }

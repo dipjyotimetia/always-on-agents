@@ -1,4 +1,4 @@
-import type { AgentCard as Agent, SkillCard } from "../../../src/http/ui/types.js";
+import type { AgentCard as Agent, PendingSkillCard, SkillCard } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { QueryView } from "../components/ErrorState.js";
 import { IconAlert } from "../components/icons.js";
@@ -25,7 +25,7 @@ function AgentCard({ agent }: { agent: Agent }) {
   );
 }
 
-function Skill({ skill, pending }: { skill: SkillCard; pending: boolean }) {
+function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCard }) {
   const install = useAction({
     run: () => call(api.approveSkill, { params: { name: skill.name } }),
     success: `Installed ${skill.name}`,
@@ -42,9 +42,11 @@ function Skill({ skill, pending }: { skill: SkillCard; pending: boolean }) {
       <div className="card-head">
         <b>{skill.name}</b>
         {pending ? <Badge tone="warn">proposed by agent</Badge> : null}
+        {pending?.replaces ? <Badge tone="warn">replaces the installed one</Badge> : null}
+        {pending?.untrusted ? <Badge tone="bad">after reading untrusted content</Badge> : null}
       </div>
       <p className="muted">{skill.description}</p>
-      <Disclosure summary="SKILL.md" open={pending}><pre className="code">{skill.content}</pre></Disclosure>
+      <Disclosure summary="SKILL.md" open={Boolean(pending)}><pre className="code">{skill.content}</pre></Disclosure>
       {pending ? (
         <div className="actions">
           <Button variant="primary" disabled={busy} onClick={() => install.mutate(undefined)}>Install</Button>
@@ -72,7 +74,7 @@ export function Agents() {
           ) : null}
           {data.pendingSkills.length ? (
             <Panel title="Skills waiting for review" actions={<Badge tone="warn">{data.pendingSkills.length}</Badge>}>
-              <div className="cards">{data.pendingSkills.map((skill) => <Skill key={skill.name} skill={skill} pending />)}</div>
+              <div className="cards">{data.pendingSkills.map((skill) => <Skill key={skill.name} skill={skill} pending={skill} />)}</div>
             </Panel>
           ) : null}
           <Panel title="Agents" actions={<span className="hint mono">DATA_DIR/agents/*.md</span>}>
@@ -84,7 +86,7 @@ export function Agents() {
           </Panel>
           <Panel title="Skills" actions={<span className="hint mono">DATA_DIR/skills/&lt;name&gt;/SKILL.md</span>}>
             {data.skills.length ? (
-              <div className="cards">{data.skills.map((skill) => <Skill key={skill.name} skill={skill} pending={false} />)}</div>
+              <div className="cards">{data.skills.map((skill) => <Skill key={skill.name} skill={skill} />)}</div>
             ) : (
               <EmptyState>No skills installed. Skills the agent proposes wait above for your review.</EmptyState>
             )}
