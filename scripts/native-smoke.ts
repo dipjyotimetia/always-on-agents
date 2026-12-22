@@ -117,7 +117,7 @@ try {
 
   const auth = await run(["auth", "setup", "--password-stdin"], workB, `${PASSWORD}\n`);
   check("auth setup", auth.code === 0, auth.stderr.trim());
-  const doctor = await run(["doctor"], workB);
+  const doctor = await run(["doctor", "--json"], workB);
   check("doctor", doctor.code === 0 && doctor.stdout.includes('"source": "embedded"'), doctor.stderr.trim().slice(0, 200));
 
   const approval = /^APPROVAL_SECRET=(.+)$/m.exec(first)?.[1] ?? "";

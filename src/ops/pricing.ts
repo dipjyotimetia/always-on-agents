@@ -12,7 +12,7 @@ import { log } from "./log.js";
  *
  *   1. DATA_DIR/pricing.json (operator overrides, re-read when it changes);
  *   2. the mock brain is free; the built-in table below;
- *   3. COST_PER_MTOK_IN / COST_PER_MTOK_OUT for anything else.
+ *   3. a fixed fallback rate ($3 in, $15 out) for anything else.
  *
  * A row matches a model by exact id, by `<id>-<date>` (a dated snapshot such as
  * claude-haiku-4-5-20251001 or gpt-5.5-2026-04-23), or, when its id ends in `*`,
@@ -70,7 +70,7 @@ export type ResolvedPrice = Rates & {
  *
  * Models whose ids or prices could not be confirmed on those pages are left out
  * (Claude Fable 5.1 and 5, gpt-5.4-nano, gpt-5-mini, Gemini 2.5 and 3.5 Flash):
- * they use the COST_PER_MTOK_* fallback until listed here or in pricing.json.
+ * they use the fallback rate until listed here or in pricing.json.
  * Batch, priority, fast-mode and data-residency rates are not modelled.
  */
 const OPENAI_LONG = 272_000;

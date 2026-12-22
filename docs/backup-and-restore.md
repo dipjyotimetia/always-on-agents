@@ -2,6 +2,8 @@
 
 `always-on backup` writes one archive with everything needed to bring an agent back: a consistent copy of the database, memory, your operator files and, when the archive is encrypted, the vault key. `always-on restore` puts it back into a stopped instance, checks everything first, keeps what it replaces, and leaves the agent paused until you have looked.
 
+The running agent also makes one by itself every day. See [Daily backups](#daily-backups).
+
 The database also records its schema version. A build opens only a database with its own schema version; there are no migrations.
 
 ## What a backup holds
@@ -10,7 +12,7 @@ The database also records its schema version. A build opens only a database with
 | --- | --- |
 | `runtime.db` | A `VACUUM INTO` snapshot: consistent while the service runs and writes, with nothing left in a `-wal` file. Events, timers, routines, sessions, approvals, outbox, run history, the wallet ledger, sealed vault entries, MCP servers and tokens. |
 | `memory/`, `transcripts/` | Copied file by file. They are not written in one transaction with the database, so a file the agent writes during the backup may be a moment newer or older than the database. Run `always-on stop` first for an exact point in time. |
-| `policy.json`, `secrets.json`, `mcp.json`, `agents/`, `skills/`, `skills-pending/` | Operator files, when present. `secrets.json` is the catalog of names and targets; it holds no values. |
+| `policy.json`, `secrets.json`, `mcp.json`, `pricing.json`, `agents/`, `skills/`, `skills-pending/` | Operator files, when present. `secrets.json` is the catalog of names and targets; it holds no values. |
 | `vault.key` | Only in an encrypted archive, or with `--include-vault-key`. See [the vault key](#the-vault-key). |
 | `checkpoints/` and the workspace | Only with `--include-workspace`. |
 | `manifest.json` | Format version, time, app version, schema version, instance id, the size and SHA-256 of every file, whether it is encrypted, what was left out and why, and counts of pending events, approvals, queued messages and timers. |
@@ -18,6 +20,22 @@ The database also records its schema version. A build opens only a database with
 Never in the archive: the `STOP` file, `backups/`, `browser-profile/` (sign-ins and caches), `sdk-home/`, the database's `-wal` and `-shm` files, symbolic links and special files, the Playwright browsers, `.env`, API keys, `VAULT_KEY`, 1Password tokens and anything else that lives in the environment. Keep `.env` (or your systemd environment file) somewhere safe yourself: a restored agent needs the same `APPROVAL_SECRET`, model keys and connector tokens. Anything else found at the top of `DATA_DIR` is listed in the manifest under `excluded`.
 
 Operator login sessions are stripped from archives and cleared on restore. The destination keeps its local `operator.argon2` verifier. On a new machine, run `always-on auth setup` before exposing the service. Conversation sessions are restored as usual.
+
+## Daily backups
+
+`always-on serve`, in every kind of installation, makes a backup when the newest one is a day old. It runs in its own process, and a new archive is read back and checked in full before older ones are deleted. The newest seven are kept (`BACKUP_KEEP`; `0` turns this off).
+
+They are in `DATA_DIR/backups`, on the same disk as the agent. To survive a broken disk, also keep a copy elsewhere:
+
+```bash
+always-on config set BACKUP_COPY_DIR=/mnt/backup-disk
+```
+
+The folder must exist and be outside `DATA_DIR` and the workspace. When the disk is not mounted the backup fails with a message instead of filling the empty mount point. In Docker, mount the folder into the container first, writable for uid 10001.
+
+Set `BACKUP_PASSPHRASE_FILE` to encrypt them. Without it, anyone who can read the archives can read the agent's memory, and the [vault key](#the-vault-key) is left out, so copy that separately if you use the vault.
+
+If a backup fails, the agent sends you a message (once a day) and tries again every hour. `always-on doctor` and the System view show how old the last one is.
 
 ## Encryption
 
@@ -53,7 +71,7 @@ always-on backup verify <file|-> [--passphrase-file <file>]
 
 - Without `--out` the archive goes to `DATA_DIR/backups/backup-<time>.aoa` (mode 0600, folder 0700). That folder is inside `DATA_DIR`, so the agent's tools cannot read it, but it is on the same disk: copy archives elsewhere.
 - `--out -` writes the archive to stdout and the summary to stderr.
-- `--keep <n>` keeps the newest `n` archives in `DATA_DIR/backups` and deletes older ones, for scheduled backups.
+- `--keep <n>` keeps the newest `n` archives in `DATA_DIR/backups` and deletes older ones. The daily backup counts these too.
 - `backup verify` reads the header, decrypts, checks every checksum against the manifest, runs `PRAGMA integrity_check` on the database in a temporary folder under `DATA_DIR/backups`, and prints the manifest summary. It exits non-zero on any problem, including a backup whose schema is newer than this build.
 
 The service can keep running during a backup.
@@ -64,34 +82,10 @@ Run it as the service user with the service's environment, as the [systemd guide
 
 ```bash
 cd /opt/always-on-agents
-sudo sh -c 'set -a; . /etc/always-on-agents/env; BACKUP_PASSPHRASE_FILE=/etc/always-on-agents/backup-pass; exec sudo -E -u aoa "$(command -v bun)" dist/cli.js backup --keep 14'
+sudo sh -c 'set -a; . /etc/always-on-agents/env; BACKUP_PASSPHRASE_FILE=/etc/always-on-agents/backup-pass; exec sudo -E -u aoa "$(command -v bun)" dist/cli.js backup'
 ```
 
-The passphrase file must be readable by `aoa` (`chown aoa /etc/always-on-agents/backup-pass; chmod 600`). A systemd timer for a nightly backup:
-
-```ini
-# /etc/systemd/system/always-on-agents-backup.service
-[Unit]
-Description=always-on-agents backup
-
-[Service]
-Type=oneshot
-User=aoa
-WorkingDirectory=/opt/always-on-agents
-EnvironmentFile=/etc/always-on-agents/env
-Environment=BACKUP_PASSPHRASE_FILE=/etc/always-on-agents/backup-pass
-ExecStart=/usr/local/bin/bun dist/cli.js backup --keep 14
-
-# /etc/systemd/system/always-on-agents-backup.timer
-[Timer]
-OnCalendar=*-*-* 03:15
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-`systemctl enable --now always-on-agents-backup.timer`. Then copy `DATA_DIR/backups/*.aoa` off the machine with your usual tool. Plain cron works the same way, with the same command as the service.
+The passphrase file must be readable by `aoa` (`chown aoa /etc/always-on-agents/backup-pass; chmod 600`). For the daily backup, set `BACKUP_PASSPHRASE_FILE` and `BACKUP_COPY_DIR` in `/etc/always-on-agents/env`, and add the copy folder to `ReadWritePaths=` with `systemctl edit always-on-agents`. No timer is needed.
 
 ### In Docker
 
@@ -124,7 +118,7 @@ always-on restore <file|-> [--passphrase-file <file>] [--force] [--no-stop]
 
 A restore:
 
-1. Refuses while a worker lease on the target database is live, that is while the service is running (or within `LEASE_TTL_MS`, 30 s, of a crash).
+1. Refuses while a worker lease on the target database is live, that is while the service is running (or within 30 seconds of a crash).
 2. Refuses when `DATA_DIR` already holds data, unless `--force`.
 3. Extracts everything into `DATA_DIR/.restore-<time>/`, rejecting absolute paths, `..`, links, duplicates and anything outside `data/` and `workspace/`. It checks every file against the manifest, runs `integrity_check` on the database, and refuses a database whose schema version is not this build's. Nothing in `DATA_DIR` has changed yet.
 4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/` and `sdk-home/` stay where they are, and so do `checkpoints/` and `vault.key` when the archive has none. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.

@@ -9,17 +9,18 @@ export type TranscriptItem =
   | { kind: "tool"; key: string; name: string; arguments: unknown; result: string | undefined }
   | { kind: "compacted"; key: string; title: string; text: string };
 
-const UNTRUSTED = /<<<UNTRUSTED_EVENT_DATA>>>\n[^\n]*\n([\s\S]*?)\n<<<END_UNTRUSTED_EVENT_DATA>>>/;
+const BLOCK = /<<<(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)>>>\n[^\n]*\n([\s\S]*?)\n<<<END_\1>>>/g;
 
 /**
- * Event payloads are wrapped as untrusted JSON. Show operator messages as the
- * operator typed them and approval results as a sentence; anything else as is.
+ * Events arrive as fenced JSON: the operator's requests, then other data. Show
+ * operator messages as typed and approval results as a sentence; anything else as is.
  */
 export function messageText(content: string): string {
   try {
-    const parsed: unknown = JSON.parse(UNTRUSTED.exec(content)?.[1] ?? content);
+    const blocks = [...content.matchAll(BLOCK)].map((match): unknown => JSON.parse(match[2] ?? ""));
+    const [parsed, ...rest] = blocks.length > 0 ? blocks : [JSON.parse(content)];
     if (!isRecord(parsed)) return content;
-    const events = records(parsed["events"]);
+    const events = [parsed, ...rest].flatMap((block) => (isRecord(block) ? records(block["events"]) : []));
     const payloads = events.map((event) => event["payload"]);
     if (events.length > 0 && payloads.every((payload) => isRecord(payload) && payload["type"] === "operator_message")) {
       return payloads.map((payload) => (isRecord(payload) ? str(payload, "text") ?? "" : "")).join("\n\n");

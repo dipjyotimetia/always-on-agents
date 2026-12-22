@@ -1,0 +1,439 @@
+/** Strict settings, the config and doctor commands, chat, daily backups, the background service and self-update. */
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import { printable, sendMessage, waitForReply } from "../src/cli/chat.js";
+import { describeChecks, healthChecks } from "../src/cli/doctor.js";
+import { databaseSummary } from "../src/cli/data.js";
+import { renderUnits, systemdQuote } from "../src/cli/service.js";
+import { applySettings, configSetCommand, settingNames, unknownSettings } from "../src/cli/settings.js";
+import { updateCommand, type UpdateDeps } from "../src/cli/update.js";
+import { loadConfig, type Config } from "../src/core/config.js";
+import { openDb } from "../src/core/db.js";
+import { createRuntime } from "../src/core/runtime.js";
+import { appVersion } from "../src/core/version.js";
+import { BACKUP_EVERY_MS, backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
+import { listArchives, verifyBackup } from "../src/ops/backup.js";
+import { assessExposure } from "../src/ops/exposure.js";
+import { installationDoctor } from "../src/ops/installation.js";
+import { checkProvider } from "../src/ops/provider-check.js";
+import { assetName, checkCandidate, checksumFor, downloadRelease, installedExecutable, isNewer, latestVersion, previousPath, withUpdateLock } from "../src/ops/update.js";
+
+let root: string;
+let env: NodeJS.ProcessEnv;
+
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), "aoa-setup-update-"));
+  env = { ...process.env };
+  process.env["DATA_DIR"] = path.join(root, "data");
+  process.env["WORKSPACE_DIR"] = path.join(root, "workspace");
+  process.env["AOA_ENV_FILE"] = path.join(root, "agent.env");
+  process.env["XDG_CONFIG_HOME"] = path.join(root, "config");
+  process.env["BRAIN"] = "mock";
+});
+
+afterEach(() => {
+  for (const name of Object.keys(process.env)) if (!(name in env)) delete process.env[name];
+  Object.assign(process.env, env);
+  process.exitCode = 0;
+  rmSync(root, { recursive: true, force: true });
+});
+
+function withSetting(name: string, value: string): () => Config {
+  return () => {
+    process.env[name] = value;
+    try {
+      return loadConfig();
+    } finally {
+      delete process.env[name];
+    }
+  };
+}
+
+function notifications(config: Config): string[] {
+  const db = openDb(config.dbPath);
+  try {
+    return db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification' ORDER BY id").all().map((row) => row.body);
+  } finally {
+    db.close();
+  }
+}
+
+describe("settings", () => {
+  it("refuses a typo instead of guessing", () => {
+    expect(withSetting("MAX_RUNS_PER_DAY", "2oo")).toThrow('MAX_RUNS_PER_DAY must be a whole number, got "2oo"');
+    expect(withSetting("MAX_TOKENS_PER_DAY", "-1")).toThrow("whole number");
+    expect(withSetting("TELEMETRY_REDACT_PII", "ture")).toThrow("must be true or false");
+    expect(withSetting("SANDBOX", "bwarp")).toThrow("Use one of auto, bwrap, docker, none");
+    expect(withSetting("PORT", "70000")).toThrow("PORT must be from 0 to 65535");
+  });
+
+  it("treats a blank value as not set", () => {
+    expect(withSetting("ANTHROPIC_MODEL", "")().anthropicModel).toBe(loadConfig().anthropicModel);
+    expect(withSetting("MAX_RUNS_PER_DAY", " ")().maxRunsPerDay).toBe(200);
+    expect(withSetting("TELEMETRY_REDACT_PII", "")().telemetryRedactPii).toBe(true);
+  });
+
+  it("reads BROWSER=firefox as a desktop setting, not as a mistake", () => {
+    expect(withSetting("BROWSER", "firefox")().browser).toBe(false);
+  });
+
+  it("adds hidden paths to the defaults instead of replacing them", () => {
+    const hidden = withSetting("SANDBOX_HIDE_PATHS", "/srv/private")().sandboxHidePaths;
+    expect(hidden).toContain("/srv/private");
+    expect(hidden).toContain(path.join(homedir(), ".ssh"));
+    expect(hidden).toContain(path.join(root, "config", "always-on"));
+  });
+
+  it("keeps the backup copy away from the agent", () => {
+    expect(withSetting("BACKUP_COPY_DIR", path.join(root, "workspace", "b"))).toThrow("BACKUP_COPY_DIR must be outside");
+    expect(withSetting("BACKUP_COPY_DIR", "/mnt/usb")().sandboxHidePaths).toContain("/mnt/usb");
+  });
+
+  it("lists every setting, also when the current ones are broken", () => {
+    process.env["MAX_BUDGET_USD_PER_RUN"] = "two";
+    const names = settingNames();
+    delete process.env["MAX_BUDGET_USD_PER_RUN"];
+    expect(names.get("ANTHROPIC_API_KEY")).toEqual({ secret: true });
+    expect(names.get("LANGFUSE_BASE_URL")).toEqual({ secret: false });
+    expect(names.has("LEASE_TTL_MS")).toBe(false);
+  });
+
+  it("documents every setting in .env.example or the configuration guide, and no other", () => {
+    const guide = readFileSync("docs/configuration.md", "utf8");
+    const example = readFileSync(".env.example", "utf8");
+    const names = settingNames();
+    const undocumented = [...names.keys()].filter((name) => !name.endsWith("_FILE") && !guide.includes(`\`${name}`));
+    expect(undocumented).toEqual([]);
+    const listed = [...example.matchAll(/^#?\s?([A-Z][A-Z0-9_]+)=/gm)].map((match) => match[1] ?? "");
+    const compose = /^(AOA_|COMPOSE_|INSTALL_BROWSER|GRAFANA_|LANGFUSE_(PORT|INIT|POSTGRES|CLICKHOUSE|REDIS|MINIO|SALT|ENCRYPTION|NEXTAUTH)|TS_|TAILSCALE_|OP_|DOCKER_)/;
+    expect(listed.filter((name) => !names.has(name) && !compose.test(name))).toEqual([]);
+  });
+});
+
+describe("config command", () => {
+  const file = () => readFileSync(path.join(root, "agent.env"), "utf8");
+
+  it("saves a setting that works and refuses one that does not", async () => {
+    await configSetCommand(["MAX_RUNS_PER_DAY=50", "BACKUP_KEEP=3"], {});
+    expect(file()).toContain("MAX_RUNS_PER_DAY=50\nBACKUP_KEEP=3\n");
+    expect(statSync(path.join(root, "agent.env")).mode & 0o077).toBe(0);
+    await expect(configSetCommand(["MAX_RUNS_PER_DAY=lots"], {})).rejects.toThrow("not saved: MAX_RUNS_PER_DAY");
+    expect(file()).toContain("MAX_RUNS_PER_DAY=50");
+    await applySettings(new Map([["BACKUP_KEEP", undefined]]));
+    expect(file()).not.toContain("BACKUP_KEEP");
+  });
+
+  it("suggests the right name and keeps secrets off the command line", async () => {
+    await expect(configSetCommand(["MAX_RUN_PER_DAY=5"], {})).rejects.toThrow("Did you mean MAX_RUNS_PER_DAY?");
+    const secret = configSetCommand(["OPENAI_API_KEY=sk-visible"], {});
+    await expect(secret).rejects.toThrow("OPENAI_API_KEY is a secret");
+    await secret.catch((error: unknown) => expect(String(error)).not.toContain("sk-visible"));
+  });
+
+  it("lets one mistake be fixed while another remains", async () => {
+    writeFileSync(path.join(root, "agent.env"), "PORT=abc\n");
+    process.env["PORT"] = "abc";
+    await configSetCommand(["BACKUP_KEEP=3"], {});
+    expect(file()).toContain("BACKUP_KEEP=3");
+    await configSetCommand(["PORT=9000"], {});
+    expect(file()).toContain("PORT=9000");
+  });
+
+  it("points out names that nothing reads", () => {
+    const config = loadConfig();
+    writeFileSync(path.join(root, "agent.env"), "MAX_RUN_PER_DAY=5\nLEASE_TTL_MS=1\nHTTPS_PROXY=x\nJIRA_TOKEN=x\n");
+    writeFileSync(config.mcpConfigPath, '{"mcpServers":{"jira":{"command":"x","env":{"T":"${JIRA_TOKEN}"}}}}');
+    expect(unknownSettings(config).map((item) => item.name)).toEqual(["MAX_RUN_PER_DAY", "LEASE_TTL_MS"]);
+    expect(unknownSettings(config)[0]?.suggestion).toBe("MAX_RUNS_PER_DAY");
+  });
+});
+
+describe("provider check", () => {
+  const answer = (status: number, body = "{}") => () => Promise.resolve(new Response(body, { status }));
+
+  it("tells a bad key, a wrong model and a network problem apart, without the key in the message", async () => {
+    const config = loadConfig({ anthropicApiKey: "sk-secret", anthropicModel: "some-model", geminiApiKey: "AIza" });
+    expect(await checkProvider(config, "anthropic", answer(200))).toEqual({ ok: true, model: "some-model" });
+    expect(await checkProvider(config, "anthropic", answer(401))).toMatchObject({ ok: false, reason: "key" });
+    expect(await checkProvider(config, "anthropic", answer(404))).toMatchObject({ ok: false, reason: "model" });
+    expect(await checkProvider(config, "gemini", answer(400, "API key not valid"))).toMatchObject({ ok: false, reason: "key" });
+    const down = await checkProvider(config, "anthropic", () => Promise.reject(new Error("failed with sk-secret")));
+    expect(down).toMatchObject({ ok: false, reason: "unreachable" });
+    expect(JSON.stringify(down)).not.toContain("sk-secret");
+  });
+});
+
+describe("doctor", () => {
+  async function checks(config: Config, db: ReturnType<typeof openDb>) {
+    return healthChecks({
+      config, db, installation: await installationDoctor(config), database: databaseSummary(config),
+      exposure: assessExposure(config, { runningAsRoot: false }), pricing: { warnings: [] }, sandbox: "none", sandboxProbe: "skipped", probe: false,
+    });
+  }
+
+  it("says what is wrong and how to fix it", async () => {
+    const config = loadConfig({ brain: "anthropic", anthropicApiKey: "", backupCopyDir: path.join(root, "missing-disk"), browser: false });
+    const db = openDb(config.dbPath);
+    const result = await checks(config, db);
+    db.close();
+    expect(result.find((check) => check.name === "Model")).toMatchObject({ status: "fail" });
+    expect(result.find((check) => check.name === "Backup")).toMatchObject({ status: "fail" });
+    expect(result.find((check) => check.name === "Agent")?.fix).toContain("always-on service install");
+    const text = describeChecks(result);
+    expect(text).toContain("✗ Model");
+    expect(text).toContain("Fix: ");
+    expect(text).toMatch(/2 problems to fix/);
+  });
+
+  it("has no failures on a fresh, valid setup", async () => {
+    const config = loadConfig({ browser: false });
+    const db = openDb(config.dbPath);
+    const result = await checks(config, db);
+    db.close();
+    expect(result.filter((check) => check.status === "fail")).toEqual([]);
+  });
+});
+
+describe("chat", () => {
+  it("returns the agent's answer and pending approvals from the inbox", async () => {
+    const runtime = createRuntime({ config: { ...loadConfig(), minFollowupSeconds: 0 } });
+    try {
+      const say = async (text: string) => {
+        const reply = sendMessage(runtime.db, "cli", text, { pollMs: 10 });
+        await runtime.runOnce();
+        return reply;
+      };
+      expect((await say("good morning")).replies).toEqual(["Acknowledged: good morning"]);
+      const asked = await say("send external mail");
+      expect(asked.approvals.map((item) => item.tool_name)).toEqual(["send_external"]);
+      expect(asked.replies).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("reports a message that was given up on", async () => {
+    const config = loadConfig();
+    const db = openDb(config.dbPath);
+    db.run("INSERT INTO events (source, source_id, session_key, payload, status, last_error) VALUES ('operator', 'x', 'cli', '{}', 'dead', 'no credit')");
+    expect(await waitForReply(db, "cli", { outboxId: 0, eventId: 1 })).toEqual({ replies: [], approvals: [], error: "no credit" });
+    db.close();
+  });
+
+  it("strips terminal control sequences", () => {
+    expect(printable("safe\u001b[2J\u202e text\n\tok 👩‍💻")).toBe("safe[2J text\n\tok 👩‍💻");
+  });
+});
+
+describe("daily backup", () => {
+  function seeded(overrides: Partial<Config> = {}): Config {
+    const config = loadConfig({ backupKeep: 2, ...overrides });
+    openDb(config.dbPath).close();
+    writeFileSync(config.pricingPath, "{}");
+    return config;
+  }
+
+  it("verifies, copies to another disk and keeps the newest", async () => {
+    const copies = path.join(root, "disk");
+    mkdirSync(copies);
+    const config = seeded({ backupCopyDir: copies });
+    for (const day of ["01", "02"]) {
+      const old = path.join(config.backupsDir, `backup-2026-01-${day}T00-00-00-000Z.aoa`);
+      mkdirSync(config.backupsDir, { recursive: true });
+      writeFileSync(old, "old");
+    }
+    const result = await managedBackup(config, undefined);
+    expect(listArchives(config)).toHaveLength(2);
+    expect(listArchives(config)[0]).toBe(result.out);
+    expect(result.pruned).toHaveLength(1);
+    expect(result.copy).toStartWith(path.join(copies, "always-on-"));
+    expect(readFileSync(result.copy ?? "")).toEqual(readFileSync(result.out));
+    const verified = await verifyBackup({ input: result.copy ?? "", tmpDir: config.backupsDir });
+    expect(verified.manifest.files.map((file) => file.path)).toContain("data/pricing.json");
+  });
+
+  it("keeps the local backup and fails loudly when the other disk is not mounted", async () => {
+    const config = seeded({ backupCopyDir: path.join(root, "unmounted") });
+    await expect(managedBackup(config, undefined)).rejects.toThrow("is the disk mounted?");
+    expect(listArchives(config)).toHaveLength(1);
+    expect(existsSync(path.join(root, "unmounted"))).toBe(false);
+  });
+
+  it("runs once a day and tells the operator once when it fails", async () => {
+    const config = seeded();
+    const db = openDb(config.dbPath);
+    const signal = new AbortController().signal;
+    const fails = () => Promise.reject(new Error("disk full"));
+    expect(await backupTick({ db, config, signal, run: fails })).toBe("failed");
+    expect(await backupTick({ db, config, signal, run: fails })).toBe("failed");
+    expect(notifications(config)).toHaveLength(1);
+    expect(notifications(config)[0]).toContain("disk full");
+    expect(await backupTick({ db, config, signal, run: async () => { await managedBackup(config, undefined); } })).toBe("done");
+    expect(await backupTick({ db, config, signal, run: fails })).toBe("fresh");
+    const [latest = ""] = listArchives(config);
+    const yesterday = new Date(Date.now() - BACKUP_EVERY_MS - 60_000);
+    utimesSync(latest, yesterday, yesterday);
+    expect(latestBackupAge(config)).toBeGreaterThan(BACKUP_EVERY_MS);
+    expect(await backupTick({ db, config, signal, run: () => Promise.resolve() })).toBe("done");
+    expect(await backupTick({ db, config: { ...config, backupKeep: 0 }, signal, run: fails })).toBe("off");
+    db.close();
+  });
+
+  it("removes only its own old leftovers", async () => {
+    const config = seeded();
+    mkdirSync(config.backupsDir, { recursive: true });
+    const old = new Date(Date.now() - 86_400_000);
+    for (const name of [".snapshot-dead", "backup-x.aoa.partial-1", "my-notes.txt"]) {
+      const file = path.join(config.backupsDir, name);
+      writeFileSync(file, "x");
+      utimesSync(file, old, old);
+    }
+    await managedBackup(config, undefined);
+    expect(readdirSync(config.backupsDir).filter((name) => !name.endsWith(".aoa"))).toEqual(["my-notes.txt"]);
+  });
+});
+
+describe("background service", () => {
+  it("quotes paths for systemd and passes on where the settings are", () => {
+    expect(systemdQuote("/a b/$x%y", true)).toBe('"/a b/$$x%%y"');
+    expect(() => systemdQuote("a\nExecStart=evil")).toThrow("line break");
+    const units = renderUnits(["/home/me/.local/bin/always-on"], { PATH: "/usr/bin", AOA_ENV_FILE: "/x/agent.env", OPENAI_API_KEY: "sk-secret" });
+    const text = units["always-on.service"];
+    expect(text).toContain('ExecStart="/home/me/.local/bin/always-on" "serve"');
+    expect(text).toContain('Environment="AOA_ENV_FILE=/x/agent.env"');
+    expect(text).toContain("Restart=always");
+    expect(text).not.toContain("sk-secret");
+    expect(units["always-on-update.service"]).toContain('"update" "--scheduled"');
+  });
+});
+
+describe("release checks", () => {
+  it("compares versions", () => {
+    expect(isNewer("0.2.0", "0.1.9")).toBe(true);
+    expect(isNewer("0.10.0", "0.9.0")).toBe(true);
+    expect(isNewer("0.1.0", "0.1.0")).toBe(false);
+    expect(isNewer("0.1.0", "0.2.0")).toBe(false);
+    expect(isNewer("0.2.0", "0.2.0-rc.1")).toBe(true);
+    expect(isNewer("0.2.0-rc.2", "0.1.0")).toBe(false);
+  });
+
+  it("reads the latest release, and nothing when there is none", async () => {
+    expect(await latestVersion(() => Promise.resolve(new Response("{}", { status: 404 })))).toBeUndefined();
+    expect(await latestVersion(() => Promise.resolve(Response.json({ tag_name: "v1.4.0" })))).toBe("1.4.0");
+    await expect(latestVersion(() => Promise.resolve(Response.json({ tag_name: "nightly" })))).rejects.toThrow("unexpected tag");
+  });
+
+  it("downloads only what matches the checksum", async () => {
+    const good = createHash("sha256").update("program").digest("hex");
+    const asset = assetName("1.4.0");
+    expect(checksumFor(`${good} *${asset}\n`, asset)).toBe(good);
+    const serve = (sum: string) => (url: string) => Promise.resolve(new Response(url.endsWith("SHA256SUMS") ? `${sum}  ${asset}\n` : "program"));
+    const target = path.join(root, "next");
+    await downloadRelease("1.4.0", target, serve(good));
+    expect(statSync(target).mode & 0o111).not.toBe(0);
+    await expect(downloadRelease("1.4.0", path.join(root, "bad"), serve("0".repeat(64)))).rejects.toThrow("does not match its checksum");
+  });
+
+  it("refuses a build that cannot open this database", () => {
+    const build = path.join(root, "candidate");
+    const script = (state: string, code: number) => {
+      writeFileSync(build, `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.4.0; else echo '{"state":"${state}"}'; exit ${code}; fi\n`);
+      chmodSync(build, 0o755);
+    };
+    script("current", 0);
+    expect(() => checkCandidate(build, "1.4.0")).not.toThrow();
+    expect(() => checkCandidate(build, "1.5.0")).toThrow("reports version 1.4.0");
+    script("does not match this build", 1);
+    expect(() => checkCandidate(build, "1.4.0")).toThrow("another database format");
+  });
+
+  it("acts on the installed program also when the previous one runs it", () => {
+    const file = path.join(root, "always-on");
+    writeFileSync(previousPath(file), "");
+    expect(installedExecutable(previousPath(file))).toBe(path.join(realpathSync(root), "always-on"));
+  });
+
+  it("runs one update at a time and takes over a dead one's lock", async () => {
+    const file = path.join(root, "program");
+    await withUpdateLock(file, () => expect(withUpdateLock(file, () => Promise.resolve())).rejects.toThrow("another update is running"));
+    writeFileSync(`${file}.update-lock`, "999999999");
+    expect(await withUpdateLock(file, () => Promise.resolve("ran"))).toBe("ran");
+  });
+});
+
+describe("update command", () => {
+  const next = "99.0.0";
+  let executable: string;
+  let steps: string[];
+
+  beforeEach(() => {
+    executable = path.join(root, "always-on");
+    steps = [];
+    writeFileSync(executable, "old", { mode: 0o755 });
+    spyOn(console, "log").mockImplementation((line: unknown) => { steps.push(String(line)); });
+    openDb(loadConfig().dbPath).close();
+  });
+  afterEach(() => { spyOn(console, "log").mockRestore(); });
+
+  const deps = (overrides: Partial<UpdateDeps> = {}): Partial<UpdateDeps> => ({
+    executable: () => executable,
+    latest: () => Promise.resolve(next),
+    download: (_version, target) => { writeFileSync(target, "new"); return Promise.resolve(); },
+    checkCandidate: () => { steps.push("checked"); },
+    backup: () => { steps.push("backup"); return Promise.resolve({ out: "b.aoa" }); },
+    serviceActive: () => true,
+    restart: () => { steps.push(`restart ${readFileSync(executable, "utf8")}`); return Promise.resolve(true); },
+    ...overrides,
+  });
+
+  it("checks, backs up, replaces and restarts, in that order", async () => {
+    await updateCommand({}, deps());
+    expect(steps.filter((step) => /^(checked|backup|restart)/.test(step))).toEqual(["checked", "backup", "restart new"]);
+    expect(readFileSync(previousPath(executable), "utf8")).toBe("old");
+    expect(readdirSync(root).filter((name) => /new-|lock|tmp/.test(name))).toEqual([]);
+  });
+
+  it("changes nothing when the check or the backup fails", async () => {
+    await expect(updateCommand({}, deps({ backup: () => Promise.reject(new Error("no space")) }))).rejects.toThrow("no space");
+    await expect(updateCommand({}, deps({ checkCandidate: () => { throw new Error("other database"); } }))).rejects.toThrow("other database");
+    expect(readFileSync(executable, "utf8")).toBe("old");
+    expect(steps.some((step) => step.startsWith("restart"))).toBe(false);
+  });
+
+  it("puts the old version back when the new one does not start, and does not retry it at night", async () => {
+    const restart = () => { const which = readFileSync(executable, "utf8"); steps.push(`restart ${which}`); return Promise.resolve(which === "old"); };
+    await expect(updateCommand({ scheduled: true }, deps({ restart }))).rejects.toThrow("was put back and is running");
+    expect(readFileSync(executable, "utf8")).toBe("old");
+    expect(notifications(loadConfig())[0]).toContain(`The update to ${next} did not go through`);
+    steps.length = 0;
+    await updateCommand({ scheduled: true }, deps({ restart }));
+    expect(steps.join()).toContain(`Skipping ${next}`);
+    // Asking for it by hand still tries again.
+    await updateCommand({}, deps());
+    expect(readFileSync(executable, "utf8")).toBe("new");
+  });
+
+  it("tells the operator about a nightly update", async () => {
+    await updateCommand({ scheduled: true }, deps());
+    expect(notifications(loadConfig())).toEqual([`I updated from ${appVersion()} to ${next}.`]);
+  });
+
+  it("only looks with --check, and does nothing without a newer release", async () => {
+    await updateCommand({ check: true }, deps());
+    await updateCommand({}, deps({ latest: () => Promise.resolve(undefined) }));
+    await updateCommand({}, deps({ latest: () => Promise.resolve(appVersion()) }));
+    expect(readFileSync(executable, "utf8")).toBe("old");
+    expect(steps.join("\n")).toContain("No release has been published yet");
+  });
+
+  it("goes back to the previous version, and forward again", async () => {
+    await expect(updateCommand({ rollback: true }, deps())).rejects.toThrow("no previous version");
+    writeFileSync(previousPath(executable), "#!/bin/sh\necho 0.0.9\n", { mode: 0o755 });
+    await updateCommand({ rollback: true }, deps());
+    expect(readFileSync(executable, "utf8")).toContain("0.0.9");
+    expect(readFileSync(previousPath(executable), "utf8")).toBe("old");
+  });
+});

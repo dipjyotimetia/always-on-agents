@@ -23,6 +23,7 @@ import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
 import type { TailscaleClient } from "./tailscale.js";
 import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
+import { latestBackupAge } from "../ops/auto-backup.js";
 import { gatherExposure } from "../ops/exposure.js";
 import type { ErrorCode, StreamChanged, SystemStatus } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
@@ -386,6 +387,11 @@ function changeWatcher(deps: ControlDeps): ChangeWatcher {
 let fallbackMonitor: SystemMonitor | undefined;
 
 /** GET /api/system: host, process, storage, loops, queue and remote-access posture. Operator only. */
+function backupStatus(config: Config): SystemStatus["backup"] {
+  const age = latestBackupAge(config);
+  return { keep: config.backupKeep, latestAt: age === null ? null : new Date(Date.now() - age).toISOString() };
+}
+
 export async function systemStatus(deps: ControlDeps): Promise<SystemStatus> {
   const { db, config } = deps;
   let monitor = deps.system;
@@ -399,6 +405,7 @@ export async function systemStatus(deps: ControlDeps): Promise<SystemStatus> {
     process: monitor.process(),
     storage: diskUsage(config),
     database: databaseSize(config),
+    backup: backupStatus(config),
     loops: loopStatus(deps.health, db, config),
     queue: queueStatus(db, config, deps.live?.active().length ?? 0),
     exposure: await gatherExposure(config, deps.tailscale),

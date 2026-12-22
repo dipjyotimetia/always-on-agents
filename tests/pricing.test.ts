@@ -162,7 +162,7 @@ describe("run costs", () => {
     expect(runCost(runtime)).toBeCloseTo(2 * GPT55 + HAIKU45, 6);
   });
 
-  it("costs a model with no listed price at COST_PER_MTOK_IN/OUT, and doctor says so", async () => {
+  it("costs a model with no listed price at the fallback rate, and doctor says so", async () => {
     const brain = labeled({ provider: "openai", model: "gpt-unlisted" }, async () => ({ type: "message", content: "", usage: USAGE }));
     runtime = createRuntime({ config: runtimeConfig(), brain, deliver: async () => {} });
     insertEvent(runtime.db, { source: "cli", sourceId: "unknown", sessionKey: "cli:unknown", payload: { text: "hi" } });

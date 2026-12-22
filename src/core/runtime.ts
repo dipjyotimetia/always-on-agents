@@ -38,6 +38,7 @@ import { DREAM_INSTRUCTION } from "../memory/dream.js";
 import { configureTelemetry, logContentRules, observeRuntime } from "../ops/telemetry.js";
 import { Health } from "../ops/health.js";
 import { SystemMonitor } from "../ops/system.js";
+import { runBackups } from "../ops/auto-backup.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
 import { log } from "../ops/log.js";
@@ -279,6 +280,7 @@ export function createRuntime(opts: {
         runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),
         runDispatcher({ db, config, deliver, signal: serviceSignal, health }),
         sweepApprovals(db, config, serviceSignal),
+        runBackups({ db, config, signal: serviceSignal }),
       ];
       try {
         await Promise.all(jobs);

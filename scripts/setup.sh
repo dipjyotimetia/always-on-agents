@@ -3,7 +3,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/setup.sh | bash
 #   ./scripts/setup.sh [options]            # from a clone
-#   ./scripts/setup.sh update | uninstall
+#   ./scripts/setup.sh update               # backup, new image, undo if it does not start
+#   ./scripts/setup.sh uninstall
 #   ./scripts/setup.sh backup [--out FILE] [--passphrase-file FILE]
 #
 # It writes .env (mode 0600) with generated secrets and your model choice,
@@ -50,7 +51,7 @@ die() { printf '%serror:%s %s\n' "$C_RED" "$C_OFF" "$*" >&2; exit 1; }
 usage() {
   cat <<'EOF'
 Usage: setup.sh [install] [options]
-       setup.sh update [--dir DIR]
+       setup.sh update [--dir DIR] [--image REF] [--skip-backup]
        setup.sh uninstall [--dir DIR] [--purge] [--yes]
        setup.sh backup [--dir DIR] [--out FILE] [--passphrase-file FILE]
 
@@ -80,6 +81,7 @@ Options:
   --no-start             Write the configuration only.
   --yes, -y              Do not ask; use defaults (mock when no key is available).
   --show-secret          Print the generated operator secret and passwords at the end.
+  --skip-backup          With update: do not back up first.
   --purge                With uninstall: also delete the data volumes.
   --out FILE             With backup: where to save the archive on this host
                          (default DIR/backups/always-on-agents-<time>.aoa, mode 0600).
@@ -312,6 +314,7 @@ preflight_docker() {
 # ----------------------------------------------------------------------------
 # Files
 
+REFRESHED_FILES="" # "<rel>:<stamp>" of the files install_files replaced, for restore_files
 CHECKOUT=""
 SCRIPT_HOME="" # an install directory holding this script (scripts/setup.sh)
 AOA_DIR=""
@@ -358,11 +361,22 @@ install_files() {
     if [ -f "$dest" ]; then
       if cmp -s "$tmp" "$dest"; then rm -f "$tmp" && continue; fi
       cp -p "$dest" "$dest.bak.$stamp"
+      REFRESHED_FILES="$REFRESHED_FILES $rel:$stamp"
       say "${C_DIM}Updated $rel (previous copy: $rel.bak.$stamp)${C_OFF}"
     fi
     mv "$tmp" "$dest"
   done
   chmod +x "$AOA_DIR/scripts/setup.sh" 2>/dev/null || true
+}
+
+# Put back the compose files that install_files replaced in this run.
+restore_files() {
+  local item rel
+  for item in $REFRESHED_FILES; do
+    rel="${item%:*}"
+    mv "$AOA_DIR/$rel.bak.${item##*:}" "$AOA_DIR/$rel"
+  done
+  REFRESHED_FILES=""
 }
 
 resolve_dir() {
@@ -842,6 +856,29 @@ wait_http() { # wait_http URL SECONDS -> 0 when it answers 2xx/3xx
   return 1
 }
 
+# The image an update replaces; empty outside an update of a running agent.
+OLD_IMAGE_ID="" OLD_PIN="" UPDATE_BACKUP=""
+
+# The new version did not start: run the old image with the old files again.
+# Data needs no restore, because a build refuses a database of another format
+# instead of changing it. Exits; returns only when there is nothing to undo.
+undo_update() {
+  local ref where=""
+  [ -n "$OLD_IMAGE_ID" ] || return 0
+  step "The new version did not start. Going back to the previous one"
+  restore_files
+  ref="${OLD_PIN:-$(default_image)}"
+  # A tag such as latest now names the new image; a digest still names the old one.
+  case "$ref" in *@*) ;; *) docker tag "$OLD_IMAGE_ID" "$ref" </dev/null || true ;; esac
+  pin_image "$ref"
+  OLD_IMAGE_ID=""
+  if [ -n "$UPDATE_BACKUP" ]; then where=" A backup from before the update is in the data volume: $UPDATE_BACKUP."; fi
+  if dc up -d --no-build </dev/null && wait_ready; then
+    die "The update did not start, so the previous version is running again. The log above says why.$where"
+  fi
+  die "The update did not start, and the previous version did not come back either. See: cd $AOA_DIR && docker compose logs agent.$where"
+}
+
 start_stack() {
   refresh_compose_env
   dc config -q </dev/null || die "docker compose rejected the configuration in $AOA_DIR (see above)."
@@ -850,7 +887,10 @@ start_stack() {
   step "Pulling the other images"
   dc pull --ignore-buildable --quiet </dev/null || warn "Some images could not be pulled; Compose will try again on start."
   step "Starting the stack"
-  dc up -d --no-build --remove-orphans </dev/null || die "docker compose up failed (see above)."
+  if ! dc up -d --no-build --remove-orphans </dev/null; then
+    undo_update
+    die "docker compose up failed (see above)."
+  fi
   # --remove-orphans leaves services of a profile that was switched off.
   if [ "$WITH_OBSERVABILITY" = false ] && [ "$OPT_OBSERVABILITY" = off ]; then
     dc --profile observability rm --stop --force otel-lgtm </dev/null >/dev/null 2>&1 || true
@@ -860,6 +900,7 @@ start_stack() {
     dc ps </dev/null >&2 || true
     say ""
     dc logs --tail 80 agent </dev/null >&2 || true
+    undo_update
     die "The agent did not report ready in time. Check the logs above, then: cd $AOA_DIR && docker compose logs -f agent"
   fi
   say "${C_GRN}The agent is ready.${C_OFF}"
@@ -910,7 +951,7 @@ summary() {
   say "  docker compose exec agent bun dist/cli.js telemetry test  # send a test trace"
   say "  docker compose logs -f agent                               # follow the logs"
   say "  docker compose stop                                        # stop (docker compose up -d starts it again)"
-  say "  ./scripts/setup.sh update                                  # pull the new image and restart"
+  say "  ./scripts/setup.sh update                                  # back up, get the new image and restart"
   say "  ./scripts/setup.sh backup --passphrase-file FILE           # encrypted backup saved on this host"
   say "  ./scripts/setup.sh uninstall                               # remove the containers (asks before deleting data)"
   say ""
@@ -950,6 +991,20 @@ cmd_install() {
 cmd_update() {
   [ -f "$ENV_FILE" ] || die "No .env in $AOA_DIR. Run the install first."
   preflight_docker
+  refresh_compose_env
+  if service_running agent; then
+    OLD_IMAGE_ID="$(docker inspect -f '{{.Image}}' "$(dc ps -q agent </dev/null)" 2>/dev/null </dev/null || true)"
+    OLD_PIN="$(env_get AOA_IMAGE)"
+    if [ "$OPT_SKIP_BACKUP" = false ]; then
+      step "Backing up first"
+      UPDATE_BACKUP="$(dc exec -T agent bun dist/cli.js backup --managed </dev/null)" ||
+        die "The backup failed (see above), so nothing was changed. To update anyway: ./scripts/setup.sh update --skip-backup"
+      UPDATE_BACKUP="$(sed -n 's/^ *"out": "\(.*\)",*$/\1/p' <<<"$UPDATE_BACKUP" | head -n 1)"
+      say "Saved ${UPDATE_BACKUP:-a backup} in the data volume."
+    fi
+  else
+    warn "The agent is not running, so there is no backup and no automatic way back."
+  fi
   if [ "$MODE" = in-place ]; then
     say "Running from a checkout: update the source with git pull first; the compose files here are used as they are."
   else
@@ -1022,7 +1077,7 @@ main() {
   COMMAND=install
   OPT_PROVIDER="" OPT_SANDBOX="" OPT_LANGFUSE="" OPT_OBSERVABILITY=""
   OPT_NO_BROWSER=false OPT_BUILD=false OPT_IMAGE="${AOA_IMAGE:-}" OPT_PORT="" OPT_DIR=""
-  OPT_START=true OPT_SHOW_SECRET=false OPT_PURGE=false ASSUME_YES=false
+  OPT_START=true OPT_SHOW_SECRET=false OPT_PURGE=false OPT_SKIP_BACKUP=false ASSUME_YES=false
   OPT_OUT="" OPT_PASSPHRASE_FILE=""
   PROVIDER="" PROVIDER_EXPLICIT=false UI_PORT=8787 GRAFANA_UI_PORT=3000 LANGFUSE_UI_PORT=3100
   WITH_SANDBOX=false WITH_LANGFUSE=false WITH_OBSERVABILITY=false
@@ -1062,6 +1117,7 @@ main() {
       --no-start) OPT_START=false ;;
       --show-secret) OPT_SHOW_SECRET=true ;;
       --purge) OPT_PURGE=true ;;
+      --skip-backup) OPT_SKIP_BACKUP=true ;;
       -y | --yes) ASSUME_YES=true ;;
       -h | --help) usage && return 0 ;;
       *) usage >&2 && die "Unknown argument: $1" ;;

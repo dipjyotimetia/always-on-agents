@@ -12,7 +12,7 @@ import { log } from "../ops/log.js";
 /**
  * Email through an AgentMail inbox (https://agentmail.to).
  *
- * Inbound: the inbox is listed every AGENTMAIL_POLL_SECONDS from a stored cursor,
+ * Inbound: the inbox is listed every minute from a stored cursor,
  * and a websocket subscription triggers a check as soon as mail arrives. Both are
  * outbound connections, so this works behind NAT with no public webhook. Each
  * message becomes an `email` inbox event in a session per email thread. Email is

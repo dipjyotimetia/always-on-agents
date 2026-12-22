@@ -1,0 +1,163 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { loadConfig, type Config } from "../core/config.js";
+import { openDb } from "../core/db.js";
+import { appVersion, packaging } from "../core/version.js";
+import { enqueueOutbox } from "../outbox/store.js";
+import { managedBackup } from "../ops/auto-backup.js";
+import { liveLeases, readPassphrase } from "../ops/backup.js";
+import {
+  checkCandidate, downloadRelease, installedExecutable, isNewer, latestVersion, previousPath, restorePrevious, swapBack, swapIn, UpdateError, withUpdateLock,
+} from "../ops/update.js";
+import { errorMessage } from "../util/errors.js";
+import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { restartAndWait, serviceActive } from "./service.js";
+
+export interface UpdateOptions {
+  check?: boolean;
+  rollback?: boolean;
+  /** Run by the nightly timer: skip a version that failed before, and report through the agent's own messages. */
+  scheduled?: boolean;
+}
+
+/** Everything that touches the network, the service or the executable, so tests can replace it. */
+export interface UpdateDeps {
+  executable: () => string;
+  latest: () => Promise<string | undefined>;
+  download: (version: string, target: string) => Promise<void>;
+  checkCandidate: (file: string, version: string) => void;
+  backup: (config: Config) => Promise<{ out: string }>;
+  serviceActive: () => boolean;
+  restart: (config: Config) => Promise<boolean>;
+}
+
+const defaults: UpdateDeps = {
+  executable: () => installedExecutable(),
+  latest: () => latestVersion(),
+  download: (version, target) => downloadRelease(version, target),
+  checkCandidate,
+  backup: (config) => managedBackup(config, readPassphrase(undefined)),
+  serviceActive,
+  restart: (config) => restartAndWait(config),
+};
+
+const IDLE_WAIT_MS = 15 * 60_000;
+
+const statePath = (config: Config) => path.join(config.dataDir, "update.json");
+
+/** The version that failed to start here, so the nightly update does not install it again. */
+function failedVersion(config: Config): string | undefined {
+  const file = statePath(config);
+  return existsSync(file) ? stringField(recordOrEmpty(tryParseJson(readFileSync(file, "utf8"))), "failed") : undefined;
+}
+
+/** Let running work finish. A run interrupted by the restart is retried, so after the wait we go on. */
+async function waitForIdle(config: Config): Promise<void> {
+  const db = openDb(config.dbPath);
+  try {
+    const running = () => db.query<{ n: number }, []>("SELECT count(*) AS n FROM events WHERE status = 'running'").get()?.n ?? 0;
+    const deadline = Date.now() + IDLE_WAIT_MS;
+    if (running() > 0) console.log("Waiting for the current work to finish...");
+    while (running() > 0 && Date.now() < deadline) await delay(2_000);
+  } finally {
+    db.close();
+  }
+}
+
+function tellOperator(config: Config, body: string, key: string): void {
+  const db = openDb(config.dbPath);
+  try {
+    enqueueOutbox(db, { channel: "notification", body, idempotencyKey: key });
+  } finally {
+    db.close();
+  }
+}
+
+export async function updateCommand(options: UpdateOptions, overrides: Partial<UpdateDeps> = {}): Promise<void> {
+  const deps = { ...defaults, ...overrides };
+  const current = appVersion();
+  if (options.rollback) return rollbackCommand(deps);
+
+  const latest = await deps.latest();
+  if (!latest) {
+    console.log(`You have ${current}. No release has been published yet.`);
+    return;
+  }
+  if (!isNewer(latest, current)) {
+    console.log(`You have the latest version (${current}).`);
+    return;
+  }
+  if (options.check) {
+    console.log(`Version ${latest} is available (you have ${current}). Install it with: always-on update`);
+    return;
+  }
+  if (!overrides.executable && packaging() !== "executable") {
+    throw new UpdateError(packaging() === "container"
+      ? `version ${latest} is available. This runs in a container: update it on the host with ./scripts/setup.sh update`
+      : `version ${latest} is available. This is a source checkout: update it with git pull, bun install and bun run build`);
+  }
+  const config = loadConfig();
+  if (options.scheduled && failedVersion(config) === latest) {
+    console.log(`Skipping ${latest}: it did not start here, or you went back from it. Run \`always-on update\` to try again.`);
+    return;
+  }
+  const executable = deps.executable();
+  try {
+    await withUpdateLock(executable, () => install(deps, config, executable, current, latest));
+  } catch (error) {
+    if (options.scheduled) {
+      tellOperator(config, `The update to ${latest} did not go through, and ${current} keeps running: ${errorMessage(error).slice(0, 300)}`, `update-failed:${latest}`);
+    }
+    throw error;
+  }
+  if (options.scheduled) tellOperator(config, `I updated from ${current} to ${latest}.`, `updated:${current}:${latest}`);
+}
+
+async function install(deps: UpdateDeps, config: Config, executable: string, current: string, latest: string): Promise<void> {
+  const next = `${executable}.new-${randomBytes(4).toString("hex")}`;
+  try {
+    console.log(`Downloading ${latest}...`);
+    await deps.download(latest, next);
+    deps.checkCandidate(next, latest);
+    if (existsSync(config.dbPath)) {
+      const { out } = await deps.backup(config);
+      console.log(`Backed up to ${out}`);
+    }
+    const managed = deps.serviceActive();
+    if (managed) await waitForIdle(config);
+    swapIn(executable, next);
+    if (managed && !await deps.restart(config)) {
+      restorePrevious(executable);
+      writeFileSync(statePath(config), `${JSON.stringify({ failed: latest, at: new Date().toISOString() })}\n`, { mode: 0o600 });
+      const recovered = await deps.restart(config);
+      throw new UpdateError(`${latest} did not start, so ${current} was put back${recovered ? " and is running" : ", but it is not running either; see `always-on service logs`"}`);
+    }
+    rmSync(statePath(config), { force: true });
+    console.log(`Updated from ${current} to ${latest}. Undo with: always-on update --rollback`);
+    if (!managed && liveLeases(config.dbPath).length > 0) console.log("The running agent still uses the old version; restart it to finish.");
+  } finally {
+    rmSync(next, { force: true });
+  }
+}
+
+async function rollbackCommand(deps: UpdateDeps): Promise<void> {
+  if (deps.executable === defaults.executable && packaging() !== "executable") throw new UpdateError("rollback is for the standalone executable");
+  const config = loadConfig();
+  const executable = deps.executable();
+  await withUpdateLock(executable, async () => {
+    const previous = previousPath(executable);
+    if (!existsSync(previous)) throw new UpdateError("there is no previous version to go back to");
+    const { stdout } = Bun.spawnSync([previous, "--version"]);
+    const version = stdout.toString().trim();
+    deps.checkCandidate(previous, version);
+    const managed = deps.serviceActive();
+    if (managed) await waitForIdle(config);
+    swapBack(executable);
+    // The nightly update would otherwise bring the version you just left straight back.
+    writeFileSync(statePath(config), `${JSON.stringify({ failed: appVersion(), at: new Date().toISOString() })}\n`, { mode: 0o600 });
+    if (managed && !await deps.restart(config)) throw new UpdateError(`went back to ${version}, but it did not start; see \`always-on service logs\``);
+    console.log(`Went back to ${version}.${!managed && liveLeases(config.dbPath).length > 0 ? " Restart the running agent to use it." : ""}`);
+  });
+}

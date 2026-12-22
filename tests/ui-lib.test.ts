@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { eventsPrompt } from "../src/agent/injection.js";
 import type { ActiveRun, LiveEvent, LiveEventType, PublicMcpServer } from "../src/http/ui/types.js";
 import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
 import { decidedBy, describeCall, eventSummary } from "../ui/src/lib/describe-call.js";
@@ -187,6 +188,8 @@ describe("transcript", () => {
 
   it("unwraps operator messages and approval results", () => {
     expect(messageText(wrapped({ events: [{ payload: { type: "operator_message", text: "check the disk" } }] }))).toBe("check the disk");
+    const request = eventsPrompt([{ id: 1, source: "operator", sourceId: "a", payload: { type: "operator_message", text: "check the disk" } }], ["Earlier report"]);
+    expect(messageText(request)).toBe("check the disk");
     expect(messageText(JSON.stringify({ type: "approval_result", decision: "approved" }))).toBe("You approved the pending action.");
     expect(messageText("hello")).toBe("hello");
     expect(messageText(wrapped({ events: [{ payload: { type: "webhook" } }] }))).toContain("UNTRUSTED");

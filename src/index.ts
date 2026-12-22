@@ -31,7 +31,7 @@ export { isStopped } from "./core/stop.js";
 export { getBacklogMetrics } from "./ops/metrics.js";
 export { listSilences, silenceStats } from "./ops/silence.js";
 export { verifyProgressFile } from "./memory/verify.js";
-export { screenForInjection, wrapUntrusted } from "./agent/injection.js";
+export { eventsPrompt, screenForInjection, wrapUntrusted } from "./agent/injection.js";
 export { getDashboardSnapshot } from "./http/ui/snapshot.js";
 export { listMcpServers, saveMcpServer, deleteMcpServer } from "./mcp/store.js";
 export { MCP_PROTOCOL_VERSION } from "./mcp/protocol.js";

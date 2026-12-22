@@ -56,7 +56,7 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
     add("webhook.unsigned", config.requireWebhookSecret ? "info" : "warn",
       config.requireWebhookSecret
         ? "WEBHOOK_SECRET is unset: POST /events accepts only callers with the operator secret."
-        : "REQUIRE_WEBHOOK_SECRET=false and WEBHOOK_SECRET unset: any local process can post events.",
+        : "Unsigned events are accepted: any local process can post them.",
       "Set WEBHOOK_SECRET and sign events (x-signature, x-timestamp).");
   } else if (!config.webhookRequireTimestamp) {
     add("webhook.replay", "info", "Signed events without x-timestamp are accepted, so a captured request can be replayed once old events are pruned.",

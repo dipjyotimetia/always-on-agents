@@ -1,12 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { createInterface } from "node:readline/promises";
 import { defaultStateDir, loadConfig, PROVIDER_KEY_ENV, RESOLVED_BRAINS } from "../core/config.js";
 import { openDb } from "../core/db.js";
+import { buildInfo } from "../core/build-info.js";
+import { checkProvider } from "../ops/provider-check.js";
 import { passwords, prompt } from "../operator/cli.js";
 import { setPassword, verifier } from "../operator/sessions.js";
+import { errorMessage } from "../util/errors.js";
+import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { envFilePath, loadEnvFile, readEnvFile, updateEnvFile } from "./env-file.js";
+import { installService, serviceInstalled, serviceUnavailable } from "./service.js";
+import { ask, confirm, interactiveTerminal } from "./terminal.js";
 
 const PROVIDERS = RESOLVED_BRAINS;
 type Provider = (typeof PROVIDERS)[number];
@@ -15,16 +20,77 @@ function isProvider(value: string): value is Provider {
   return PROVIDERS.some((item) => item === value);
 }
 
-export function interactiveTerminal(): boolean {
-  return Boolean(process.stdin.isTTY && process.stderr.isTTY);
+const PROVIDER_NAMES: Record<Provider, string> = {
+  anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", mock: "None yet (offline demo, no key)",
+};
+
+async function askProvider(): Promise<Provider> {
+  console.error("\nWhich model provider should the agent use?");
+  for (const [index, name] of PROVIDERS.entries()) console.error(`  ${index + 1}) ${PROVIDER_NAMES[name]}`);
+  for (;;) {
+    const answer = (await ask(`Choose 1-${PROVIDERS.length} [1]: `)).toLowerCase() || "1";
+    const chosen = PROVIDERS[Number(answer) - 1] ?? answer;
+    if (isProvider(chosen)) return chosen;
+  }
 }
 
-async function ask(question: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true, historySize: 0 });
+/** Ask for the key until the provider accepts it. An empty answer skips; a provider we cannot reach does not block setup. */
+async function askProviderKey(provider: Exclude<Provider, "mock">, variable: string, dirs: { dataDir: string; workspaceDir: string }): Promise<string | undefined> {
+  for (;;) {
+    const key = (await prompt(`${variable} (input hidden, empty to skip): `)).trim();
+    if (!key) return undefined;
+    const field = `${provider}ApiKey` as const;
+    const result = await checkProvider(loadConfig({ ...dirs, [field]: key }), provider);
+    if (result.ok) console.error(`The key works (${result.model}).`);
+    else if (result.reason === "key") {
+      console.error(`${result.message}. Try again.`);
+      continue;
+    } else console.error(`Saved without a full check: ${result.message}.`);
+    return key;
+  }
+}
+
+/** Optional Discord chat. The token is checked first; nothing is stored when the user skips. */
+async function askDiscord(): Promise<ReadonlyMap<string, string> | undefined> {
+  console.error("\nDiscord lets you message the agent from your phone. You need a bot token and your user id (docs/setup/discord.md).");
+  if (!await confirm("Connect Discord now?", false)) return undefined;
+  for (;;) {
+    const token = (await prompt("Discord bot token (input hidden, empty to skip): ")).trim();
+    if (!token) return undefined;
+    try {
+      const response = await fetch("https://discord.com/api/v10/users/@me", {
+        headers: { authorization: `Bot ${token}` }, redirect: "error", signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status === 401) {
+        console.error("Discord rejected the token. Try again.");
+        continue;
+      }
+      const name = stringField(recordOrEmpty(tryParseJson(await response.text())), "username");
+      console.error(response.ok && name ? `The token works (bot ${name}).` : `Saved without a check: Discord answered HTTP ${response.status}.`);
+    } catch (error) {
+      console.error(`Saved without a check: ${errorMessage(error).slice(0, 100)}.`);
+    }
+    let user = "";
+    while (!/^\d{15,22}$/.test(user)) user = await ask("Your Discord user id (a long number; only this account can talk to the agent): ");
+    return new Map([["DISCORD_BOT_TOKEN", token], ["DISCORD_ALLOWED_USER_IDS", user]]);
+  }
+}
+
+async function offerService(): Promise<boolean> {
+  const problem = serviceUnavailable();
+  if (problem) {
+    console.error(`\nNot set up to run in the background: ${problem}.`);
+    return false;
+  }
+  if (!await confirm("\nRun the agent in the background and start it with this computer?", true)) return false;
+  const autoUpdate = buildInfo() ? await confirm("Install new releases every night? A backup is made first, and a release that does not start is undone.", true) : false;
   try {
-    return (await rl.question(question)).trim();
-  } finally {
-    rl.close();
+    const { healthy, notes } = await installService({ autoUpdate });
+    for (const note of notes) console.error(note);
+    return healthy;
+  } catch (error) {
+    console.error(`The background service was not set up: ${errorMessage(error)}`);
+    return false;
   }
 }
 
@@ -40,6 +106,8 @@ export interface InitResult {
   missing: string[];
   passwordConfigured: boolean;
   url: string;
+  /** The background service was set up by this run and is up. */
+  running: boolean;
 }
 
 /** True when this user has a settings file, so a bare `always-on` can start serving. */
@@ -102,22 +170,27 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   setDefault("BROWSER", boolLiteral(env["BROWSER"]) ?? (env["BROWSER_EXECUTABLE"] ? "true" : "false"));
 
   set("BRAIN", providerFlag, true);
-  let provider = values.get("BRAIN") ?? env["BRAIN"];
-  if (!provider && interactive) {
-    const answer = (await ask(`Model provider (${PROVIDERS.join(", ")}) [mock]: `)).toLowerCase() || "mock";
-    if (!isProvider(answer)) throw new Error(`Unknown provider ${answer}. Use one of ${PROVIDERS.join(", ")}.`);
-    provider = answer;
-  }
+  // A blank BRAIN= line is no choice.
+  let provider = values.get("BRAIN") || env["BRAIN"] || undefined;
   // Without a choice, use a hosted provider whose key is already in the environment.
-  provider ??= Object.entries(PROVIDER_KEY_ENV).find(([, key]) => env[key] || env[`${key}_FILE`])?.[0] ?? "mock";
-  setDefault("BRAIN", provider);
+  provider ??= Object.entries(PROVIDER_KEY_ENV).find(([, key]) => env[key] || env[`${key}_FILE`])?.[0];
+  provider ??= interactive ? await askProvider() : "mock";
+  set("BRAIN", provider, !values.get("BRAIN"));
 
   const missing: string[] = [];
   const keyVar = isProvider(provider) && provider !== "mock" ? PROVIDER_KEY_ENV[provider] : undefined;
   if (keyVar && !values.get(keyVar) && !values.get(`${keyVar}_FILE`) && !env[keyVar] && !env[`${keyVar}_FILE`]) {
-    const key = interactive ? await prompt(`${keyVar} (input hidden, empty to skip): `) : "";
-    if (key.trim()) setDefault(keyVar, key.trim());
+    const key = interactive && isProvider(provider) && provider !== "mock" ? await askProviderKey(provider, keyVar, {
+      dataDir: values.get("DATA_DIR") ?? stateDir, workspaceDir: values.get("WORKSPACE_DIR") ?? stateDir,
+    }) : undefined;
+    if (key) set(keyVar, key, true);
     else missing.push(keyVar);
+  } else if (interactive && keyVar && env[keyVar] && !values.get(keyVar) && !values.get(`${keyVar}_FILE`)) {
+    // A key exported in this shell is gone at the next login, and a background service never sees it.
+    if (await confirm(`${keyVar} is set in this shell. Save it to the settings file too?`, true)) set(keyVar, env[keyVar], true);
+  }
+  if (interactive && !existing && !values.has("DISCORD_BOT_TOKEN") && !env["DISCORD_BOT_TOKEN"]) {
+    for (const [name, value] of await askDiscord() ?? []) set(name, value);
   }
 
   if (updates.size) {
@@ -135,16 +208,27 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
 
   let passwordConfigured = Boolean(verifier(config));
   if (!passwordConfigured && interactive && !skipPassword) {
-    console.error("Create the operator password for the dashboard (at least 15 characters).");
-    const { password } = await passwords(false, "setup");
+    console.error("\nCreate the operator password for the dashboard (at least 15 characters).");
     const db = openDb(config.dbPath);
     try {
-      await setPassword(db, config, "setup", password);
-      passwordConfigured = true;
+      while (!passwordConfigured) {
+        const { password } = await passwords(false, "setup").catch((error: unknown) => {
+          if (error instanceof Error && error.name === "AbortError") throw new Error("cancelled; run `always-on init` again to finish");
+          console.error(errorMessage(error));
+          return { password: undefined };
+        });
+        if (password === undefined) continue;
+        await setPassword(db, config, "setup", password).then(
+          () => { passwordConfigured = true; },
+          (error: unknown) => console.error(errorMessage(error)),
+        );
+      }
     } finally {
       db.close();
     }
   }
+
+  const running = interactive && !serviceInstalled() ? await offerService() : false;
 
   const host = config.host === "0.0.0.0" || config.host === "::" ? "localhost" : config.host;
   return {
@@ -158,6 +242,7 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
     missing,
     passwordConfigured,
     url: `http://${host.includes(":") ? `[${host}]` : host}:${config.port}/ui`,
+    running,
   };
 }
 
@@ -176,6 +261,7 @@ export function describeInit(result: InitResult): string {
   lines.push(result.passwordConfigured
     ? `Dashboard: ${result.url}`
     : `Dashboard: ${result.url} after running: always-on auth setup`);
-  lines.push("Start:     always-on serve");
+  if (result.running) lines.push("Running in the background. Talk to it: always-on chat    Check it: always-on doctor");
+  else lines.push("Start:     always-on serve   (or in the background: always-on service install)");
   return lines.join("\n");
 }

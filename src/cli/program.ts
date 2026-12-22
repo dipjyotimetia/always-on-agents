@@ -13,6 +13,8 @@ const runtime = () => import("./runtime.js");
 const local = () => import("../operator/local.js");
 const data = () => import("./data.js");
 const operator = () => import("../operator/cli.js");
+const service = () => import("./service.js");
+const settings = () => import("./settings.js");
 
 function integer(label: string, min = 0) {
   return (value: string): number => {
@@ -43,7 +45,12 @@ export function createProgram(): Command {
     .enablePositionalOptions()
     .showHelpAfterError("(run with --help for usage)")
     .addHelpText("after", `
-Running \`always-on\` with no command serves when initialized; on a terminal it offers \`init\` first.
+Start here:
+  always-on init        set up: model, key, password, background service
+  always-on chat        talk to the agent
+  always-on doctor      check that everything works, and how to fix what does not
+
+With no command, \`always-on\` runs init the first time and serves after that.
 Settings come from the environment (see .env.example). Values in the \`always-on init\` file
 (AOA_ENV_FILE, default ~/.config/always-on/agent.env) fill in variables that are not already set.`)
     .hook("preAction", () => {
@@ -55,7 +62,8 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   program.helpCommand("help [command]", "show help for a command");
 
   program.command("init")
-    .description("create or complete the per-user settings file and state directories")
+    .alias("setup")
+    .description("set up this user's agent; run it again to complete or change the setup")
     .addOption(new Option("--provider <name>", "model provider").choices(RESOLVED_BRAINS))
     .option("--port <n>", "HTTP port (1-65535)")
     .option("--non-interactive", "never prompt (also -y, --yes)")
@@ -86,9 +94,48 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .action(async () => (await runtime()).once());
 
   program.command("doctor")
-    .description("check sandbox, workspace, installation and configuration")
-    .option("--probe", "also send an empty OTLP request to each telemetry destination")
-    .action(async (options: { probe?: boolean }) => (await runtime()).doctor(options));
+    .description("check that everything works, and say how to fix what does not (exit 1 on a problem)")
+    .option("--probe", "also ask the model provider and each telemetry destination")
+    .option("--json", "print the checks and the full report as JSON")
+    .action(async (options: { probe?: boolean; json?: boolean }) => (await runtime()).doctor(options));
+
+  const unit = program.command("service").description("run the agent in the background (systemd user service)");
+  unit.command("install").description("start now and at every boot; run again to refresh or change it")
+    .option("--auto-update", "install new releases every night, with a backup first and automatic undo")
+    .option("--no-auto-update", "turn nightly updates off")
+    .action(async (options: { autoUpdate?: boolean }) => (await service()).serviceInstallCommand(options));
+  unit.command("uninstall").description("stop and remove the service; settings and data stay")
+    .action(async () => (await service()).serviceUninstallCommand());
+  for (const action of ["start", "stop", "restart"] as const) {
+    unit.command(action).description(`${action} the service`).action(async () => (await service()).serviceControlCommand(action));
+  }
+  unit.command("status").description("whether it runs (exit 3 when it does not)").action(async () => (await service()).serviceStatusCommand());
+  unit.command("logs").description("recent log lines")
+    .option("-f, --follow", "keep printing new lines")
+    .option("-n, --lines <n>", "how many lines", integer("lines", 1), 100)
+    .action(async (options: { follow?: boolean; lines: number }) => (await service()).serviceLogsCommand(options));
+
+  program.command("update")
+    .description("install the newest release: backup first, automatic undo when it does not start")
+    .option("--check", "only say whether there is a newer release")
+    .option("--rollback", "go back to the version before the last update")
+    .addOption(new Option("--scheduled").hideHelp())
+    .action(async (options: { check?: boolean; rollback?: boolean; scheduled?: boolean }) =>
+      (await import("./update.js")).updateCommand(options));
+
+  const config = program.command("config").description("read and change the settings file");
+  config.command("list").description("settings in the file; secrets are hidden")
+    .option("--all", "include every setting that can be set")
+    .action(async (options: { all?: boolean }) => (await settings()).configListCommand(options));
+  config.command("get").argument("<name>").description("the value in effect; secrets are hidden")
+    .action(async (name: string) => (await settings()).configGetCommand(name));
+  config.command("set").description("check and save settings; asks for the value when only a name is given")
+    .argument("<name[=value]...>")
+    .option("--stdin", "read one value from stdin")
+    .action(async (items: string[], options: { stdin?: boolean }) => (await settings()).configSetCommand(items, options));
+  config.command("unset").argument("<name...>").description("remove settings, back to the default")
+    .action(async (names: string[]) => (await settings()).configUnsetCommand(names));
+  config.command("path").description("where the settings file is").action(async () => (await settings()).configPathCommand());
 
   program.command("stop")
     .description("create the STOP kill switch")
@@ -149,6 +196,13 @@ Settings come from the environment (see .env.example). Values in the \`always-on
 
   // --- Events, approvals and delivery -------------------------------------------
   program.commandsGroup("Events and approvals:");
+
+  program.command("chat")
+    .description("talk to the running agent; with a message, send it, print the answer and exit")
+    .argument("[message...]")
+    .option("--session <name>", "conversation to continue", "cli")
+    .action(async (message: string[], options: { session: string }) =>
+      (await import("./chat.js")).chatCommand(words(message), options));
 
   program.command("ingest")
     .description("insert an inbox event: {source, sourceId|id, sessionKey, payload}")
@@ -330,7 +384,8 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .option("--include-workspace", "include the workspace")
     .option("--include-vault-key", "include the vault key (needs a passphrase)")
     .option("--keep <n>", "keep the newest n archives", integer("keep", 1))
-    .action(async (options: { out?: string; keep?: number; includeWorkspace?: boolean; includeVaultKey?: boolean; passphraseFile?: string }) =>
+    .addOption(new Option("--managed").hideHelp())
+    .action(async (options: { managed?: boolean; out?: string; keep?: number; includeWorkspace?: boolean; includeVaultKey?: boolean; passphraseFile?: string }) =>
       (await data()).backupCommand(options));
   passphraseOption(backup.command("verify"))
     .description("check checksums, decryption and the database's integrity")
@@ -373,16 +428,21 @@ Settings come from the environment (see .env.example). Values in the \`always-on
  * run init first; under a service manager, never prompt.
  */
 export async function defaultCommand(): Promise<string[]> {
-  const { describeInit, initCommand, interactiveTerminal, isInitialized } = await import("./init.js");
+  const { describeInit, initCommand, isInitialized } = await import("./init.js");
+  const { interactiveTerminal } = await import("./terminal.js");
   // Initialized, or configured by the service manager's environment.
-  if (isInitialized() || process.env["APPROVAL_SECRET"] || process.env["APPROVAL_SECRET_FILE"]) return ["serve"];
+  if (isInitialized() || process.env["APPROVAL_SECRET"] || process.env["APPROVAL_SECRET_FILE"]) {
+    // Someone typing the bare command while the service runs wants to know how it is doing, not a second server.
+    return interactiveTerminal() && (await service()).serviceActive() ? ["doctor"] : ["serve"];
+  }
   if (!interactiveTerminal()) {
     const { envFilePath } = await import("./env-file.js");
     console.error(`No settings at ${envFilePath() ?? "(AOA_ENV_FILE=none)"}.
 Run \`always-on init\` once, or set APPROVAL_SECRET, WEBHOOK_SECRET, BRAIN and DATA_DIR and run \`always-on serve\`.`);
     process.exit(1);
   }
-  console.error("First run: setting up always-on for this user.");
-  console.error(describeInit(await initCommand()));
-  return ["serve"];
+  console.error("Welcome. A few questions, then your agent is ready.");
+  const result = await initCommand();
+  console.error(`\n${describeInit(result)}`);
+  return result.running ? ["service", "status"] : ["serve"];
 }

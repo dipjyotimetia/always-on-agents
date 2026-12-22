@@ -37,29 +37,30 @@ export function readEnvFile(file: string): Map<string, string> | undefined {
   return parseEnvFile(readFileSync(file, "utf8"));
 }
 
+const HEADER = "# always-on settings written by `always-on init`. Keep private (mode 0600).";
+
 /**
  * Set KEYs in FILE, keeping every other line (comments, `export` lines, unknown
  * entries) as written. An existing KEY= or `export KEY=` line is replaced in
- * place; new keys are appended. Atomic, mode 0600, in a 0700 directory.
+ * place, or dropped when its new value is undefined; new keys are appended.
+ * Atomic, mode 0600, in a 0700 directory.
  */
-const HEADER = "# always-on settings written by `always-on init`. Keep private (mode 0600).";
-
-export function updateEnvFile(file: string, updates: ReadonlyMap<string, string>): void {
+export function updateEnvFile(file: string, updates: ReadonlyMap<string, string | undefined>): void {
   for (const [key, value] of updates) {
     if (!KEY.test(key)) throw new Error(`Invalid setting name ${key}.`);
-    if (/[\r\n]/.test(value)) throw new Error(`${key} cannot contain a line break.`);
+    if (value !== undefined && /[\r\n]/.test(value)) throw new Error(`${key} cannot contain a line break.`);
   }
   const lines = existsSync(file) ? readFileSync(file, "utf8").replace(/\n$/, "").split("\n") : [HEADER];
   const pending = new Map(updates);
-  const out = lines.map((line) => {
-    const match = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/.exec(line);
-    const key = match?.[1];
-    if (!key || !updates.has(key)) return line;
-    if (!pending.has(key)) return undefined; // a later duplicate of a replaced key
+  const out = lines.flatMap((line) => {
+    const key = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/.exec(line)?.[1];
+    if (!key || !updates.has(key)) return [line];
+    if (!pending.has(key)) return []; // a later duplicate of a replaced key
     pending.delete(key);
-    return `${key}=${updates.get(key) ?? ""}`;
-  }).filter((line) => line !== undefined);
-  for (const [key, value] of pending) out.push(`${key}=${value}`);
+    const value = updates.get(key);
+    return value === undefined ? [] : [`${key}=${value}`];
+  });
+  for (const [key, value] of pending) if (value !== undefined) out.push(`${key}=${value}`);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomBytes(6).toString("hex")}`;
   writeFileSync(temp, out.join("\n") + "\n", { mode: 0o600, flag: "wx" });

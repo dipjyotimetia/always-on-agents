@@ -18,7 +18,7 @@ DISCORD_ALLOWED_USER_IDS=123456789012345678     # required; comma-separated for 
 # DISCORD_CHANNEL_ID=234567890123456789         # optional: use a server channel
 ```
 
-Restart the service. `always-on doctor` lists `discord` under `chat` when the adapter is on.
+Restart the service, then send the bot a direct message. `always-on init` asks for these two values on a new installation and checks the token; `always-on config set DISCORD_ALLOWED_USER_IDS=<your id> DISCORD_BOT_TOKEN` adds them later.
 
 - Without `DISCORD_CHANNEL_ID` the bot listens to DMs only, and sends notifications by DM to the first allowed user.
 - With `DISCORD_CHANNEL_ID` it also reads server channels (this needs the Message Content intent) and posts notifications to that channel.
@@ -30,12 +30,11 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 ```bash
 # DISCORD_ALLOWED_CHANNEL_IDS=345678901234567890  # other server channels to listen in
 # DISCORD_APPROVALS=deny-only                      # on | deny-only | off
-# DISCORD_RATE_LIMIT_PER_MINUTE=20
 ```
 
 - The bot always accepts DMs from allowed users and `DISCORD_CHANNEL_ID`. Other server channels are ignored unless listed in `DISCORD_ALLOWED_CHANNEL_IDS`, so an allowed user cannot reach the agent from a busy public server by accident.
 - A Discord approval rests on one factor, your Discord account. With `deny-only`, approval requests carry only **Deny** and you approve in the control UI (over Tailscale) or the CLI. `off` removes the buttons. Both also turn off `!untaint`, which lifts approval escalation. Old **Approve** buttons still in the channel are refused.
-- Each allowed user gets `DISCORD_RATE_LIMIT_PER_MINUTE` messages and button presses a minute; extra ones are dropped and logged.
+- Each allowed user gets 20 messages and button presses a minute; extra ones are dropped and logged.
 - Every command and button press is logged with the Discord user ID (`discord.command`, `discord.approval`).
 - If the bot token leaks, the holder can read what the bot sees and post as it, but cannot speak or press buttons as you. Reset the token in the Developer Portal. If your Discord account is taken over, the holder can chat with the agent; `deny-only` keeps them from approving anything.
 

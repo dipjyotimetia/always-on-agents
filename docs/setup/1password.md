@@ -68,7 +68,7 @@ Each entry's name is lowercase letters, digits and `_`, starting with a letter. 
 - **Commands.** `run_with_secret` only runs inside bubblewrap. The value is passed through the environment, never on the command line, where other processes could read it.
 - **No redirects.** Credentialed requests refuse redirects. If a request is interrupted after it starts, verify the result at the service before approving another attempt.
 - **Audit log.** Every request, refusal, use and failure is recorded with the session, target and outcome, never the value. View it in the control UI under **Secrets** or with `always-on secrets audit`.
-- **Caching.** Values are cached in memory for `SECRETS_CACHE_SECONDS` (default 300) to stay within 1Password's rate limits. Rotating a secret in 1Password takes effect after that.
+- **Caching.** Values are cached in memory for five minutes to stay within 1Password's rate limits. Rotating a secret in 1Password takes effect after that.
 
 ## Why this design
 

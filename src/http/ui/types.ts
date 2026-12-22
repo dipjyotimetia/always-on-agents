@@ -415,6 +415,8 @@ export type SystemStatus = {
   process: ProcessStatus;
   storage: DiskUsage[];
   database: { bytes: number; walBytes: number };
+  /** The daily backup: how many are kept (0 = off) and when the newest was made. */
+  backup: { keep: number; latestAt: string | null };
   loops: LoopStatus[];
   queue: QueueStatus;
   exposure: ExposureReport;

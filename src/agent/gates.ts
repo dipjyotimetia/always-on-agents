@@ -10,7 +10,7 @@ import type { AgentDefinition } from "./custom-agents.js";
  *
  * - verify: the agent's `verify` command (from its definition) runs before and
  *   after the work. Only exit code 0 counts as passing. A failure goes back to the
- *   subagent as a repair list, up to VERIFY_REPAIR_ROUNDS times.
+ *   subagent as a repair list, up to verifyRepairRounds times.
  * - ratchet: when the check passed before the subagent started and fails after,
  *   the report says the change regressed it.
  * - shortcuts: the diff of the subagent's work is scanned for skipped or deleted

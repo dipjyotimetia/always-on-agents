@@ -19,7 +19,7 @@ import { checkpointAsync } from "../tools/checkpoint.js";
 import { resolveForRead, resolveForWrite } from "../tools/fs.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
-import { wrapUntrusted } from "./injection.js";
+import { eventsPrompt, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { summarizeArgs } from "./dispatch.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
@@ -432,11 +432,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     `---\n${memory.stablePrefix}`,
   ].filter(Boolean).join("\n\n");
 
-  const eventsPrompt = approvalNote || wrapUntrusted({
-    type: "events",
-    events: events.map((event) => ({ id: event.id, source: event.source, sourceId: event.source_id, payload: parse(event.payload) ?? event.payload })),
-  });
-  const prompt = routineContext?.dynamicContext ? `${eventsPrompt}\n\n${routineContext.dynamicContext}` : eventsPrompt;
+  const request = approvalNote || eventsPrompt(
+    events.map((event) => ({ id: event.id, source: event.source, sourceId: event.source_id, payload: parse(event.payload) ?? event.payload })),
+  );
+  const prompt = routineContext?.dynamicContext ? `${request}\n\n${routineContext.dynamicContext}` : request;
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
   const options: Options = {

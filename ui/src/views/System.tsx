@@ -4,7 +4,7 @@ import { DataTable } from "../components/DataTable.js";
 import { loadTone, Meter } from "../components/Meter.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Hint, KeyValue, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
-import { bytes, count, dur, tokens, type Tone } from "../lib/format.js";
+import { ago, bytes, count, dur, tokens, type Tone } from "../lib/format.js";
 import { useSystem } from "../lib/queries.js";
 import { formatRoute, type ViewProps } from "../lib/route.js";
 
@@ -96,9 +96,14 @@ function Agent({ s }: { s: SystemStatus }) {
   );
 }
 
+function backupText({ keep, latestAt }: SystemStatus["backup"]): string {
+  if (keep === 0) return "Daily backup off";
+  return latestAt ? `Last backup ${ago(latestAt)}` : "No backup yet";
+}
+
 function Storage({ s }: { s: SystemStatus }) {
   return (
-    <Panel title="Storage" flush actions={<span className="hint">{`Database ${bytes(s.database.bytes)} · WAL ${bytes(s.database.walBytes)}`}</span>}>
+    <Panel title="Storage" flush actions={<span className="hint">{`Database ${bytes(s.database.bytes)} · WAL ${bytes(s.database.walBytes)} · ${backupText(s.backup)}`}</span>}>
       <DataTable
         rows={s.storage}
         rowKey={(row) => row.label}

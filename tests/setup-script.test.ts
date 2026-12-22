@@ -22,7 +22,7 @@ case "$1" in
   image)
     if [ "$2" = inspect ] && has "$FAKE_CACHED" "$3"; then echo '[{}]'; exit 0; fi
     exit 1 ;;
-  inspect) exit 0 ;;
+  inspect) [ -z "$FAKE_RUNNING" ] || echo sha256:old; exit 0 ;;
   compose)
     shift
     while [ $# -gt 0 ]; do
@@ -31,7 +31,11 @@ case "$1" in
     case "$1" in
       version) echo 2.30.0 ;;
       build) printf 'build-tag %s\n' "$(grep '^AOA_IMAGE=' .env | tail -n 1)" >> "$FAKE_LOG"; [ -z "$FAKE_BUILD_FAIL" ] || exit 1 ;;
-      exec) echo '{"passwordConfigured":true}' ;;
+      ps) [ -z "$FAKE_RUNNING" ] || echo cid1 ;;
+      exec) case "$*" in
+          *"cli.js backup"*) [ -z "$FAKE_BACKUP_FAIL" ] || exit 1; printf '{\n  "out": "/data/backups/b.aoa",\n  "bytes": 1\n}\n' ;;
+          *) echo '{"passwordConfigured":true}' ;;
+        esac ;;
       *) : ;;
     esac
     exit 0 ;;
@@ -40,6 +44,7 @@ exit 0
 `;
 
 const FAKE_CURL = `#!/usr/bin/env bash
+if [ -n "$FAKE_BROKEN" ] && [ "$(grep -c 'up -d' "$FAKE_LOG")" -le "$FAKE_BROKEN" ]; then exit 22; fi
 for a in "$@"; do case "$a" in *%\\{http_code\\}*) printf 200 ;; esac; done
 exit 0
 `;
@@ -63,7 +68,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-async function setup(args: string[], fake: { pullable?: string[]; cached?: string[]; buildFails?: boolean } = {}) {
+async function setup(args: string[], fake: { pullable?: string[]; cached?: string[]; buildFails?: boolean; running?: boolean; backupFails?: boolean; brokenStarts?: number } = {}) {
   writeFileSync(log, "");
   const port = 20000 + Math.floor(Math.random() * 20000);
   const proc = Bun.spawn(["bash", SCRIPT, ...args, "--yes", "--dir", dir, "--port", String(port)], {
@@ -75,6 +80,9 @@ async function setup(args: string[], fake: { pullable?: string[]; cached?: strin
       FAKE_LOG: log,
       FAKE_PULLABLE: (fake.pullable ?? []).join(" "),
       FAKE_CACHED: (fake.cached ?? []).join(" "),
+      FAKE_RUNNING: fake.running ? "1" : "",
+      FAKE_BACKUP_FAIL: fake.backupFails ? "1" : "",
+      FAKE_BROKEN: fake.brokenStarts ? String(fake.brokenStarts) : "",
       FAKE_BUILD_FAIL: fake.buildFails ? "1" : "",
     },
     stdin: "ignore", stdout: "pipe", stderr: "pipe",
@@ -177,4 +185,48 @@ describe("setup.sh image selection", () => {
     expect(result.code).not.toBe(0);
     expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0`);
   });
+});
+
+describe("setup.sh update", () => {
+  const latest = `${REPO}:latest`;
+
+  it("backs up before it pulls", async () => {
+    await existing(latest);
+    const result = await setup(["update"], { pullable: [latest], running: true });
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("/data/backups/b.aoa");
+    expect(result.calls.indexOf("cli.js backup")).toBeGreaterThan(-1);
+    expect(result.calls.indexOf("cli.js backup")).toBeLessThan(result.calls.indexOf(`pull ${latest}`));
+  });
+
+  it("changes nothing when the backup fails", async () => {
+    await existing(latest);
+    const result = await setup(["update"], { pullable: [latest], running: true, backupFails: true });
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain("nothing was changed");
+    expect(result.calls).not.toMatch(/^pull|up -d/m);
+    const forced = await setup(["update", "--skip-backup"], { pullable: [latest], running: true, backupFails: true });
+    expect(forced.code).toBe(0);
+  });
+
+  it("runs the previous image and files again when the new version does not start", async () => {
+    await existing(latest);
+    const compose = path.join(dir, "compose.yaml");
+    writeFileSync(compose, "services: {} # old\n");
+    const result = await setup(["update"], { pullable: [latest], running: true, brokenStarts: 1 });
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain("previous version is running again");
+    expect(result.calls).toContain(`tag sha256:old ${latest}`);
+    expect(result.calls.match(/up -d/g)?.length).toBe(2);
+    expect(saved("AOA_IMAGE")).toBe(latest);
+    expect(readFileSync(compose, "utf8")).toBe("services: {} # old\n");
+  }, 20_000);
+
+  it("goes back to the previous pin, and says so when that does not start either", async () => {
+    await existing(`${REPO}:0.1.0`);
+    const result = await setup(["update", "--image", `${REPO}:0.2.0`], { pullable: [`${REPO}:0.2.0`], running: true, brokenStarts: 9 });
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain("did not come back either");
+    expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0`);
+  }, 30_000);
 });

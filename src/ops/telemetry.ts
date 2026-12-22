@@ -50,7 +50,7 @@ export interface SpanHandle {
    * unless a destination captures content. Content of an untrusted session, or
    * marked untrusted, is replaced by a placeholder unless TELEMETRY_CAPTURE_UNTRUSTED
    * is on. Otherwise secrets are redacted, personal data masked and the text cut
-   * to TELEMETRY_MAX_CONTENT_CHARS; stripped again for destinations that do not capture.
+   * to telemetryMaxContentChars; stripped again for destinations that do not capture.
    */
   content(key: string, value: unknown, opts?: { untrusted?: boolean }): void;
   /**

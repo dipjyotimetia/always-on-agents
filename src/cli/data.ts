@@ -1,5 +1,6 @@
 import { loadConfig, type Config } from "../core/config.js";
 import { inspectSchema } from "../core/schema-version.js";
+import { managedBackup } from "../ops/auto-backup.js";
 import { createBackup, listArchives, readPassphrase, restoreBackup, verifyBackup } from "../ops/backup.js";
 
 /** Schema and backup state for `doctor` and `db status`. */
@@ -41,6 +42,8 @@ export async function backupVerifyCommand(input: string, options: PassphraseOpti
 }
 
 export interface BackupOptions extends PassphraseOptions {
+  /** The daily backup of `serve`: verify, copy to BACKUP_COPY_DIR, keep BACKUP_KEEP. */
+  managed?: boolean;
   out?: string;
   keep?: number;
   includeWorkspace?: boolean;
@@ -49,6 +52,11 @@ export interface BackupOptions extends PassphraseOptions {
 
 export async function backupCommand(options: BackupOptions): Promise<void> {
   const config = loadConfig();
+  if (options.managed) {
+    const { passphrase } = passphraseFrom(options);
+    console.log(JSON.stringify(await managedBackup(config, passphrase), null, 2));
+    return;
+  }
   const result = await createBackup({
     config,
     includeWorkspace: options.includeWorkspace === true,

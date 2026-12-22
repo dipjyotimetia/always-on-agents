@@ -103,13 +103,13 @@ The Claude Agent SDK engine builds the same tree from the SDK's message stream: 
 
 **Linking.** An inbox event stores the trace context it was created in (`events.trace_parent`): the `POST /events` span, the timer that fired, or the parent run that spawned a task. The run span links to those contexts, so a backend can jump from a run to its cause. A run that resumes after an approval links to the run that asked for it. Deliveries are separate traces so a slow receiver does not hold a run's trace open.
 
-**Langfuse mapping.** The run is an `agent` observation, model calls are `generation`s with usage and cost at the price of the model that answered ([Configuration: model prices](configuration.md#model-prices)), tools are `tool`s and the verify gate a `guardrail`. The session key becomes the Langfuse session (`langfuse.session.id`), `langfuse.trace.name` is the routine name or the event sources, `langfuse.trace.tags` lists the event sources, and `LANGFUSE_ENVIRONMENT` / `LANGFUSE_RELEASE` go on every span.
+**Langfuse mapping.** The run is an `agent` observation, model calls are `generation`s with usage and cost at the price of the model that answered ([Configuration: model prices](configuration.md#model-prices)), tools are `tool`s and the verify gate a `guardrail`. The session key becomes the Langfuse session (`langfuse.session.id`), `langfuse.trace.name` is the routine name or the event sources, `langfuse.trace.tags` lists the event sources, and `LANGFUSE_ENVIRONMENT` goes on every span.
 
 **In the control UI**, the Runs tab of a conversation shows each run's short trace id. With `TRACE_URL_TEMPLATE` set it links to the trace.
 
 ## Metrics
 
-Metrics are exported only when an OTLP metrics endpoint is set (`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`), every `OTEL_METRIC_EXPORT_INTERVAL` ms. Langfuse does not receive metrics. Labels are low-cardinality: never prompts, commands or session keys. In Prometheus, dots become underscores and counters get `_total`.
+Metrics are exported only when an OTLP metrics endpoint is set (`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`), every minute. Langfuse does not receive metrics. Labels are low-cardinality: never prompts, commands or session keys. In Prometheus, dots become underscores and counters get `_total`.
 
 | Metric | Type | Unit | Labels |
 | --- | --- | --- | --- |
@@ -149,7 +149,6 @@ All settings are environment variables; the full table is in [Configuration](con
 | `OTEL_EXPORTER_OTLP_HEADERS` | unset | Headers for the OTLP endpoint only. `_FILE` accepted. |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | `always-on-agents` | Resource attributes. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Standard samplers. |
-| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Metric export interval (ms). |
 | `OTEL_CAPTURE_CONTENT` | `false` | Content on OTLP spans. |
 | `TELEMETRY_CAPTURE_UNTRUSTED` | `false` | Also export content from untrusted sessions and tool results. |
 | `TELEMETRY_REDACT_PII` | `true` | Mask e-mail, phone, card, IBAN, IP and credential-shaped text in exported content. |
@@ -157,11 +156,9 @@ All settings are environment variables; the full table is in [Configuration](con
 | `OTEL_SDK_DISABLED` | `false` | Everything off, Langfuse included. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | unset | Turn Langfuse export on. `_FILE` accepted. |
 | `LANGFUSE_PROJECT_ID` | unset | Bearer auth with a `langfuse-project-id` header instead of Basic auth. |
-| `LANGFUSE_BASE_URL` (alias `LANGFUSE_HOST`) | `https://cloud.langfuse.com` | Langfuse URL. |
+| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` | Langfuse URL. |
 | `LANGFUSE_CAPTURE_CONTENT` | `false` | Content on Langfuse spans (`setup.sh --with-langfuse` sets it to `true`). |
-| `LANGFUSE_ENVIRONMENT`, `LANGFUSE_RELEASE` | unset | Trace environment and release. |
-| `LANGFUSE_INGESTION_VERSION` | `4` | `x-langfuse-ingestion-version` header; empty sends none. |
-| `TELEMETRY_MAX_CONTENT_CHARS` | `8000` | Cut captured strings to this length. |
+| `LANGFUSE_ENVIRONMENT` | unset | Trace environment. |
 | `TRACE_URL_TEMPLATE` | unset | UI link to a trace, with `{traceId}`. |
 
 The runtime sends spans to Langfuse's OTLP endpoint (`<LANGFUSE_BASE_URL>/api/public/otel/v1/traces`) itself; it does not use the Langfuse SDK. Langfuse documents this endpoint at [langfuse.com/integrations/native/opentelemetry](https://langfuse.com/integrations/native/opentelemetry).
@@ -173,7 +170,7 @@ Spans always carry structure: span names, models, token counts, cost, durations,
 | Setting | Trusted content | Untrusted content | Masking |
 | --- | --- | --- | --- |
 | Capture off (`LANGFUSE_CAPTURE_CONTENT=false`, `OTEL_CAPTURE_CONTENT=false`; the defaults) | Not sent | Not sent | Applies to session ids, trace names, tool names and error text, which are always sent |
-| Capture on for a destination | Sent, cut to `TELEMETRY_MAX_CONTENT_CHARS` | A placeholder such as `[withheld: untrusted content, 1832 chars]` | Secrets redacted, then personal data masked (`TELEMETRY_REDACT_PII`, default on) |
+| Capture on for a destination | Sent, cut to 8,000 characters | A placeholder such as `[withheld: untrusted content, 1832 chars]` | Secrets redacted, then personal data masked (`TELEMETRY_REDACT_PII`, default on) |
 | Capture on and `TELEMETRY_CAPTURE_UNTRUSTED=true` | Sent | Sent | Same as above |
 
 Capture is set per destination: `LANGFUSE_CAPTURE_CONTENT` for Langfuse and `OTEL_CAPTURE_CONTENT` for the OTLP endpoint. A destination without capture never receives content attributes, even if another one does. At startup the runtime logs one `telemetry.content` line that names each destination and whether it receives no content, trusted content only, or all content.
@@ -196,7 +193,7 @@ Captured text, and the few strings that are always sent, go through three steps 
 
 1. **Secret redaction by value.** The secret broker replaces the value of every secret in `secrets.json` it has loaded, and a filter replaces the runtime's own secrets (model keys, `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `VAULT_KEY`, the Langfuse keys, OTLP headers) with `[redacted]`.
 2. **Personal-data and credential masking** (`TELEMETRY_REDACT_PII=true`, the default): e-mail addresses `[email]`; phone numbers in international (`+44 20 7946 0958`) or common national forms (`(415) 555-0132`, `415-555-0132`, `020 7946 0958`) `[phone]`; card numbers that pass the Luhn check `[card]`; IBANs that pass the mod-97 check `[iban]`; IPv4 and IPv6 addresses `[ip]`; `Authorization` headers and `Bearer` tokens, JWTs, PEM private keys, common API key formats (`sk-...`, `ghp_...`, `github_pat_...`, `xox...`, `AKIA...`, `AIza...`, `glpat-...`, `npm_...`, `ops_...`), `password=`/`token=`/`api_key=`-style assignments, and credentials in URLs (`user:pass@` and `?token=`) `[credential]` / `[api_key]` / `[jwt]` / `[private_key]`. Your own patterns from `TELEMETRY_REDACT_PATTERNS_FILE` run after these.
-3. **Truncation** to `TELEMETRY_MAX_CONTENT_CHARS`. Only that much text (plus a small margin) is scanned, so masking stays fast on large tool outputs.
+3. **Truncation** to 8,000 characters. Only that much text (plus a small margin) is scanned, so masking stays fast on large tool outputs.
 
 Masking also applies, with a short keyed hash instead of a bare type, to the identifiers that are always sent: the session key (`gen_ai.conversation.id`, `langfuse.session.id`), the trace name and tags, event sources and tool names. `email:dave@example.com` becomes `email:[email:3f2a9c1d]`, which stays the same for every run, so Langfuse still groups a session's traces. The hash is keyed with `APPROVAL_SECRET`; when that is generated per start (loopback setups without it in `.env`), the hashes change on restart. A tool name the model invented is masked the same way and, in metrics, counted as `unknown`.
 
@@ -237,9 +234,9 @@ Invalid lines are skipped and reported in a `telemetry.redact_pattern_invalid` l
 | Check | Fails when |
 | --- | --- |
 | `database` | `SELECT 1` against SQLite fails. |
-| `worker` | The worker has not renewed its inbox lease within `LEASE_TTL_MS`, or the lease row has expired. Also reports `lease: held`. |
-| `scheduler` | No scheduler tick for 3 × `SCHEDULER_INTERVAL_MS` (at least 15 s). |
-| `dispatcher` | No dispatcher loop for 3 × `DISPATCHER_INTERVAL_MS` or 2 × `DELIVERY_TIMEOUT_MS` (at least 15 s). With no delivery receiver configured it reports idle and passes. |
+| `worker` | The worker has not renewed its inbox lease within 30 seconds, or the lease row has expired. Also reports `lease: held`. |
+| `scheduler` | No scheduler tick for 15 seconds. |
+| `dispatcher` | No dispatcher loop for 20 seconds. With no delivery receiver configured it reports idle and passes. |
 | `stop` | Never: it reports `stopped: true` while the STOP file exists, since pausing is an operator decision. |
 
 The loop checks apply under `always-on serve`. Use `/health` for liveness (restart when it fails) and `/ready` for readiness and container health checks.
@@ -252,11 +249,11 @@ The loop checks apply under `always-on serve`. Use `/health` for liveness (resta
 | Log line `telemetry.export_failed` with `ECONNREFUSED` | Wrong host or port. Inside Compose, use service names (`http://otel-lgtm:4318`, `http://langfuse-web:3000`), not `localhost`. |
 | `status: 404` from the OTLP endpoint | The URL path. The base variable gets `/v1/traces` added; the per-signal variables are used as given. A gRPC port (4317) does not speak HTTP. |
 | `status: 401` or `403` from Langfuse | Keys from another project or region. Cloud EU is `https://cloud.langfuse.com`, US is `https://us.cloud.langfuse.com`. With `LANGFUSE_PROJECT_ID` set, the id must match the secret key's project. |
-| Langfuse shows traces late or not at all on an older self-hosted version | Set `LANGFUSE_INGESTION_VERSION=` (empty) to stop sending the v4 ingestion header, or upgrade Langfuse. |
+| Langfuse shows traces late or not at all on an older self-hosted version | Upgrade Langfuse: traces are sent with the v4 ingestion header. |
 | Spans arrive but no input or output | The destination's capture setting is off (`OTEL_CAPTURE_CONTENT` and `LANGFUSE_CAPTURE_CONTENT` default to false). |
 | `[withheld: untrusted content, N chars]` in content | The run's session read untrusted content, or the event came from an untrusted source. See [What counts as untrusted](#what-counts-as-untrusted). |
 | `[email]`, `[phone]`, `[card]` or `[credential]` in content | Personal-data masking (`TELEMETRY_REDACT_PII`). |
 | `[redacted]` in content | A secret value appeared in the text; that is intended. |
-| No metrics | Metrics need `OTEL_EXPORTER_OTLP_ENDPOINT` or `..._METRICS_ENDPOINT`; Langfuse alone exports traces only. The first export happens after `OTEL_METRIC_EXPORT_INTERVAL`. |
+| No metrics | Metrics need `OTEL_EXPORTER_OTLP_ENDPOINT` or `..._METRICS_ENDPOINT`; Langfuse alone exports traces only. The first export happens after a minute. |
 | The last spans before a restart are missing | Shutdown flushes for up to 5 seconds. A `SIGKILL` loses whatever was still queued. |
 | `/ready` returns 503 with `worker: not started` | The process is not running `serve`, or another process holds the inbox lease. |

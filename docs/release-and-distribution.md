@@ -27,7 +27,7 @@ Updated 20 December 2026. The P0 items and most of P1 are implemented. What has 
 
 Still open: optional integrations in the executable (Playwright with `BROWSER_EXECUTABLE`, 1Password, MCP subprocesses, Claude Agent SDK, telemetry), macOS signing and notarization (release notes document the quarantine step), image size measurements, the systemd guide, and all of P2.
 
-Found during implementation: a container killed with `docker rm -f` leaves its worker lease held. A replacement started at once exits with `inbox default already leased by another worker` until `LEASE_TTL_MS` (30 seconds) passes; with `--restart unless-stopped` it recovers after that. The documented upgrade stops the old container gracefully, which releases the lease.
+Found during implementation: a container killed with `docker rm -f` leaves its worker lease held. A replacement started at once exits with `inbox default already leased by another worker` until 30 seconds have passed; with `--restart unless-stopped` it recovers after that. The documented upgrade stops the old container gracefully, which releases the lease.
 
 ## What works today
 
@@ -257,9 +257,9 @@ Complete these before recommending the new installation paths to general users.
 
 ### P2 — Additional channels
 
-- [ ] Add Homebrew and a version-aware installer that selects the correct architecture, verifies downloads and preserves configuration.
+- [x] Add a version-aware installer that selects the correct architecture, verifies downloads and preserves configuration: [`scripts/install.sh`](../scripts/install.sh). Homebrew is still open.
 - [ ] Evaluate Windows AMD64 after validating filesystem permissions, paths, subprocesses, shutdown, sandbox behavior and native dependencies.
-- [ ] Add opt-in update checks that respect version pins. Show backup requirements and schema compatibility before replacing an installation.
+- [x] Add opt-in updates that back up and check schema compatibility before replacing an installation: `always-on update` and `service install --auto-update` ([Updates](operations.md#updates)), and `setup.sh update` for Docker.
 
 ## Release checks and publication
 
@@ -296,6 +296,8 @@ gh attestation verify oci://ghcr.io/dipjyotimetia/always-on-agents:0.1.0 \
 Stop on any verification failure. Compare the attested source revision with the recorded release commit before running the executable.
 
 ## Upgrade and recovery
+
+`always-on update` and `setup.sh update` do steps 1 to 3 and 5 below for you. A release that raises the schema version needs a way to move existing data, since `update` refuses it otherwise. The installer and `update` read the latest GitHub Release, so they start working with the first published `vX.Y.Z` tag.
 
 1. **Record the current installation.** Keep the working executable or image digest, matching Compose files, data paths and schema version from `always-on db status`. For Docker, use `docker exec always-on-agents bun dist/cli.js db status`.
 2. **Back up before upgrading.** Follow [backup and restore](backup-and-restore.md). Use an encrypted backup to include the vault key and `--include-workspace` when workspace recovery is required. Keep a separate protected copy of the environment and backup passphrase. The archive excludes environment secrets and operator sessions.
