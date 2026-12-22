@@ -1,3 +1,4 @@
+import type { AttachmentReader } from "../tools/attachments.js";
 import type { Delivery, DeliverFn } from "../outbox/dispatcher.js";
 
 /**
@@ -27,6 +28,8 @@ export interface Connector {
   accepts(message: Delivery): boolean;
   /** Deliver one approved external message. Throw to retry. */
   deliver: DeliverFn;
+  /** Fetch an attachment of a message this connector received. */
+  readonly readAttachment?: AttachmentReader;
 }
 
 /** The parts of a WebSocket the gateways use, so tests can pass a stand-in. */

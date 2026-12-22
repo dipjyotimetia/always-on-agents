@@ -247,7 +247,7 @@ describe("local vault", () => {
         },
       },
     }));
-    const catalog = loadSecretCatalog(file);
+    const { catalog } = loadSecretCatalog(file);
     expect(catalog.get("github")?.ref).toBe("vault:github");
     const broker = new SecretBroker({
       resolveVault: (name) => revealVault(runtime.db, runtime.config, name, { kind: "secret" }),

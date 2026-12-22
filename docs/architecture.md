@@ -56,7 +56,7 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 | [`ui`](../ui) | The control UI: a React 19 single-page app built by Vite into `dist/ui`. `src/lib/` holds the API client, auth, the live-stream client and its pure reducer and SSE parser, hash routes, formatters and query hooks; `src/components/` the shell and shared components; `src/views/` one component per view. |
 | [`src/operator`](../src/operator) | Local administration, remote CLI, application sessions and shared operator controls. Runtime and backup command handlers load separately from [src/cli](../src/cli). |
 | [`src/executor.ts`](../src/executor.ts) | Separate restricted Docker job service. Only the executor account requires Docker permissions. |
-| [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`), web fetch (`web.ts`), the Playwright browser (`browser.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
+| [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`), web fetch and search (`web.ts`, `search.ts`), the Playwright browser (`browser.ts`, `page-snapshot.ts`) and the proxy it reaches the network through (`egress.ts`), email attachments (`attachments.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
 | [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
 
 ## Observability
@@ -154,9 +154,9 @@ Every session carries a trust mark. Events from trusted sources (`cli`, `routine
 
 A session also becomes untrusted during a run when it reads:
 
-- a `web_fetch` result;
+- a `web_fetch` or `web_search` result, or an email attachment;
 - the output of any MCP tool;
-- a browser page whose host does not match `BROWSER_TRUSTED_HOSTS`;
+- a browser page whose host, or the host of a frame in it, does not match `BROWSER_TRUSTED_HOSTS`;
 - the response body or networked command output of a secret use, unless that secret has `trustOutput: true`;
 - the result of an approved call that was itself untrusted;
 - `search_sessions` hits from a session that is itself untrusted;
@@ -165,8 +165,9 @@ A session also becomes untrusted during a run when it reads:
 
 What you send (chat, terminal, control UI, routines) reaches the model as a request to act on. Everything else is wrapped as data, screened for common injection phrases, and marked as not to be followed; it cannot imitate your part. In an untrusted session:
 
-- writes, commands, fetches, background tasks, browser actions and MCP calls that the policy would allow are raised to `ask` (the policy's `escalateWhenTainted` list);
-- secrets cannot be used at all, even with approval.
+- writes, commands, background tasks, browser actions and MCP calls that the policy would allow are raised to `ask` (the policy's `escalateWhenTainted` list);
+- a web address is opened without asking only if the run was given it or read it on a page (`src/agent/seen-links.ts`); one the model composed asks (see [Reading the web](tools-and-agents.md#reading-the-web));
+- secrets cannot be used in requests or commands, even with approval. Signing in to a website with one is possible, on the secret's own sites and with approval each time.
 
 The mark is sticky: injected text stays in the transcript, so later runs in that session stay untrusted. Once you have checked the session, clear the mark with `always-on untaint <session-key>`, `!untaint` in Discord, or the control UI.
 

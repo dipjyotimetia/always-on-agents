@@ -1,9 +1,9 @@
 import type { Db } from "../core/db.js";
 import { hardlineViolation } from "../policy/policy.js";
-import { isOpRef, isVaultRef, urlAllowed, type SecretCatalog, type SecretSpec } from "./catalog.js";
+import { isOneTimeRef, isOpRef, isVaultRef, urlAllowed, type SecretCatalog, type SecretSpec } from "./catalog.js";
 import type { SecretResolver } from "./onepassword.js";
 import { errorMessage } from "../util/errors.js";
-import { parseJson, stringField } from "../util/json.js";
+import { asRecord, parseJson, stringField } from "../util/json.js";
 
 /** A request to use one secret, exactly as stored for approval. */
 export type SecretUse =
@@ -19,6 +19,10 @@ const MIN_REDACT_LENGTH = 6;
  */
 export class SecretBroker {
   private catalog: SecretCatalog = new Map();
+  /** What is wrong with secrets.json, for the operator; those entries are left out. */
+  problems: readonly string[] = [];
+  /** When each secret that could not be loaded was last tried. */
+  private readonly failedAt = new Map<string, number>();
   private readonly cache = new Map<string, { ref: string; value: string; at: number }>();
   /** Every form of every value seen, mapped to its secret's name. Never shrinks. */
   private readonly known = new Map<string, string>();
@@ -67,6 +71,7 @@ export class SecretBroker {
       description: spec.description,
       ...(spec.http ? { http: { urls: spec.http.urls, methods: spec.http.methods, returnsBody: spec.http.returnBody } } : {}),
       ...(spec.command ? { command: { env: spec.command.env, pattern: spec.command.pattern, network: spec.command.network } } : {}),
+      ...(spec.browser ? { browser: { origins: spec.browser.origins } } : {}),
       approval: spec.approval,
     }));
   }
@@ -118,6 +123,7 @@ export class SecretBroker {
       throw new Error(`unsupported secret ref for ${name}`);
     }
     if (!value) throw new Error(`secret ${name} is empty or missing`);
+    if (isOneTimeRef(spec.ref)) return value;
     this.remember(name, value);
     this.cache.set(name, { ref: spec.ref, value, at: Date.now() });
     return value;
@@ -134,6 +140,19 @@ export class SecretBroker {
       }
     }
     return errors;
+  }
+
+  /**
+   * Load what warm() could not and what was added to secrets.json since, so
+   * redaction knows those values too. A failure is tried again after five minutes.
+   */
+  async warmMissing(now = Date.now()): Promise<void> {
+    for (const [name, spec] of this.catalog) {
+      if (this.cache.get(name)?.ref === spec.ref || isOneTimeRef(spec.ref)) continue;
+      if (now - (this.failedAt.get(name) ?? 0) < 300_000) continue;
+      this.failedAt.set(name, now);
+      await this.value(name).catch(() => undefined);
+    }
   }
 
   remember(name: string, value: string): void {
@@ -209,6 +228,25 @@ export function listSecretAccess(db: Db, limit = 100): SecretAccessRow[] {
     `SELECT id, at, secret, session_key AS sessionKey, tool, target, outcome, deferred_id AS deferredId, detail
      FROM secret_access ORDER BY id DESC LIMIT ?`,
   ).all(limit);
+}
+
+/** Secrets to type into fields of the open page, in order. */
+export type SecretFill = { fields: { ref: string; secret: string }[]; submit: boolean };
+
+const MAX_FILL_FIELDS = 5;
+
+export function parseSecretFill(args: Record<string, unknown>): SecretFill | string {
+  const { fields: raw, submit } = args;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_FILL_FIELDS) return `fields needs 1 to ${MAX_FILL_FIELDS} entries`;
+  const fields: SecretFill["fields"] = [];
+  for (const item of raw) {
+    const entry = asRecord(item) ?? {};
+    const ref = stringField(entry, "ref");
+    const secret = stringField(entry, "secret");
+    if (ref === undefined || secret === undefined) return "each field needs a ref and a secret name";
+    fields.push({ ref, secret });
+  }
+  return { fields, submit: submit === true };
 }
 
 /** The use a tool call asks for, or an error. */

@@ -251,11 +251,14 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker): S
   let error: string | null = null;
   let catalog: JsonObject[] = [];
   try {
-    catalog = [...loadSecretCatalog(config.secretsPath).values()].map((spec) => ({
+    const loaded = loadSecretCatalog(config.secretsPath);
+    if (loaded.problems.length > 0) error = loaded.problems.join("\n");
+    catalog = [...loaded.catalog.values()].map((spec) => ({
       name: spec.name, ref: spec.ref, description: spec.description, approval: spec.approval,
       trustOutput: spec.trustOutput,
       http: spec.http ? { urls: spec.http.urls, methods: spec.http.methods, header: spec.http.header, returnBody: spec.http.returnBody } : null,
       command: spec.command ?? null,
+      browser: spec.browser ?? null,
     }));
   } catch (err) {
     error = errorMessage(err);

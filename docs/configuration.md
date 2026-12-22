@@ -25,7 +25,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 - **Booleans** are `true`/`false`, `yes`/`no`, `on`/`off` or `1`/`0`, in any case.
 - **A blank value** (`NAME=`) counts as not set, so the default applies. The one exception is `AGENTMAIL_WEBSOCKET_URL`.
 - **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS`, `TAILSCALE_NODES`, `DISCORD_ALLOWED_CHANNEL_IDS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
-- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
+- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
 - **Mistakes stop startup.** An invalid number, boolean, provider or mode is an error that names the variable. The runtime never guesses, because a typo in a limit or a guard would otherwise switch it off.
 
 ## Environment variables
@@ -117,6 +117,16 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `SANDBOX_HIDE_PATHS` | empty | More paths to hide from file tools and sandboxed commands. Always hidden, whatever you set: `DATA_DIR`, `BACKUP_COPY_DIR`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`. |
 | `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command. |
 | `WEB_FETCH_ALLOW_PRIVATE` | `false` | Let `web_fetch` and the browser reach private and loopback addresses. Cloud metadata addresses (169.254.0.0/16, `fe80::/10`, `fd00:ec2::254`) stay blocked. |
+| `WEB_READ_UNTRUSTED` | `links` | What an untrusted session may read on the web without approval. `links`: addresses it was given or found on a page, and searches. `any`: every public address. `ask`: nothing. See [Reading the web](tools-and-agents.md#reading-the-web). |
+
+### Web search
+
+Set one to offer `web_search` in the native engine. With both, SearXNG is used.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SEARXNG_URL` | unset | Base URL of your [SearXNG](https://docs.searxng.org/) instance; a private address is fine. Its `search.formats` setting must include `json`. |
+| `BRAVE_SEARCH_API_KEY` | unset | Key for the [Brave Search API](https://brave.com/search/api/). `BRAVE_SEARCH_API_KEY_FILE` reads it from a file. |
 
 ### Browser
 
@@ -125,7 +135,7 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `BROWSER` | `true` | Offer the `browser_*` tools. |
 | `BROWSER_HEADLESS` | `true` | Run Chromium headless. Set false to sign in to sites once with a visible browser. |
 | `BROWSER_EXECUTABLE` | unset | Chrome or Chromium binary. Unset uses Playwright's own download. |
-| `BROWSER_TRUSTED_HOSTS` | empty | Host globs (such as `*.mycompany.com`) whose page content does not mark the session untrusted. |
+| `BROWSER_TRUSTED_HOSTS` | empty | Host globs (such as `*.mycompany.com`) whose page content does not mark the session untrusted. Every frame in the page must match too. |
 | `PLAYWRIGHT_BROWSERS_PATH` | Playwright default | Read by Playwright: where its Chromium download lives. |
 
 ### Heartbeat, dreaming and outreach
@@ -313,7 +323,7 @@ Every tool call is checked against the operator policy before it runs. Without a
 
 - **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks) and `host` (a glob tested against the URL's hostname), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
 - **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`.
-- **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `spawn_task`, `proxied_request`, `set_goal`, browser navigate, click, type and press, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools). If your file sets this list, add `set_goal` to it: the heartbeat reads goals as a trusted routine, so a goal written from an untrusted session should need your approval.
+- **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `web_search`, `spawn_task`, `proxied_request`, `set_goal`, browser navigate, click, type, select, press and hover, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools). [`WEB_READ_UNTRUSTED`](#host-access-and-sandbox) then decides which web reads on it go ahead without asking; `rules` that say `ask` or `deny` still win. If your file sets this list, add `set_goal` to it: the heartbeat reads goals as a trusted routine, so a goal written from an untrusted session should need your approval.
 
 In globs, `*` matches anything except `/`, `**` matches anything, and `?` matches one character.
 
@@ -357,7 +367,7 @@ Custom agents are Markdown files in `DATA_DIR/agents/<name>.md`. See [`examples/
 ---
 name: researcher
 description: Reads web pages and local files to answer a focused question, with sources.
-tools: web_fetch, read_file, outline_file, list_dir, search_files, search_sessions
+tools: web_search, web_fetch, browser_navigate, browser_snapshot, read_file, outline_file, list_dir, search_files, search_sessions
 model: claude-haiku-5-5
 max_turns: 20
 ---

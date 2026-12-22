@@ -75,6 +75,26 @@ export function describeCall(toolName: string, rawArgs: unknown, servers: Readon
   if ((name === "edit_file" || name === "Edit" || name === "MultiEdit") && path) {
     return { title: `Edit ${path}`, ...rest(args, ["path", "file_path"]) };
   }
+  const page = str(args, "page");
+  if (name === "browser_fill_secrets" && page) {
+    const fields = Array.isArray(args["fields"]) ? args["fields"].map((field) => str(parse(field), "secret") ?? "?") : [];
+    const elements = Array.isArray(args["elements"]) ? args["elements"].map(String) : [];
+    return {
+      title: `Sign in with ${fields.join(", ")}`,
+      facts: [
+        { term: "page", value: page },
+        ...fields.map((secret, at) => ({ term: secret, value: `into ${elements[at] ?? "an unknown field"}` })),
+        ...(args["submit"] === true ? [{ term: "then", value: "press Enter" }] : []),
+      ],
+    };
+  }
+  if (name.startsWith("browser_") && page) {
+    const action = words(name.slice("browser_".length));
+    const element = str(args, "element");
+    // The page comes first, in full: the element's name is the page's own claim.
+    const others = rest(args, ["page", "element", "ref"]);
+    return { title: `${action.charAt(0).toUpperCase()}${action.slice(1)}${element ? ` ${element}` : " in the browser"}`, ...others, facts: [{ term: "page", value: page }, ...others.facts] };
+  }
   const url = str(args, "url");
   if (url) return { title: `${str(args, "method") ?? "Open"} ${url.length > 90 ? `${url.slice(0, 90)}…` : url}`, ...rest(args, ["url", "method"]) };
   const title = words(name.replace(/^mcp_{1,2}/, "").replace("__", ": "));

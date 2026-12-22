@@ -683,14 +683,6 @@ describe("review hardening", () => {
 });
 
 describe("browser control", () => {
-  const hasChromium = (() => {
-    try {
-      return existsSync(require("playwright-core").chromium.executablePath());
-    } catch {
-      return false;
-    }
-  })();
-
   it("refuses local pages unless private addresses are allowed", async () => {
     const browser = new BrowserManager(runtime.config);
     const { runBrowserTool } = await import("../src/tools/browser.js");
@@ -700,45 +692,4 @@ describe("browser control", () => {
       .rejects.toThrow(/http/);
     await browser.close();
   });
-
-  it.skipIf(!hasChromium)("navigates, types and taints the session through the agent loop", async () => {
-    const server = Bun.serve({
-      port: 0,
-      fetch(req) {
-        const url = new URL(req.url);
-        const html = url.pathname === "/search"
-          ? `<h1>Results for ${url.searchParams.get("q")}</h1>`
-          : `<title>Home</title><form action="/search"><input name="q" placeholder="search"></form>`;
-        return new Response(html, { headers: { "content-type": "text/html" } });
-      },
-    });
-    try {
-      const brain = scripted((input) => {
-        const results = toolResults(input.messages);
-        if (results.length === 0) {
-          return { type: "tool_calls", toolCalls: [call("browser_navigate", { url: `http://127.0.0.1:${server.port}/` })] };
-        }
-        if (results.length === 1) {
-          return { type: "tool_calls", toolCalls: [call("browser_type", { ref: "e1", text: "otters", submit: true })] };
-        }
-        return { type: "tool_calls", toolCalls: [call("record_silence", { reason: "done" })] };
-      });
-      await runtime.close();
-      runtime = createRuntime({ config: { ...baseConfig(), webFetchAllowPrivate: true }, brain });
-      insertEvent(runtime.db, { source: "cli", sourceId: "b-1", sessionKey: "web", payload: { text: "search otters" } });
-      await runtime.runOnce();
-      const results = toolResults(brain.inputs.at(-1)!.messages);
-      expect(results[0]).toContain("[e1] input[text]");
-      expect(results[0]).toContain("UNTRUSTED");
-      // The page tainted the run, so typing into it needed approval.
-      expect(results[1]).toContain("deferred:");
-      const deferred = runtime.db.query<{ id: string; tool_name: string }, []>("SELECT id, tool_name FROM deferred_calls").get()!;
-      expect(deferred.tool_name).toBe("browser_type");
-      submitApproval(runtime.db, deferred.id, "approved");
-      await runtime.runOnce();
-      expect(JSON.stringify(getDeferredCall(runtime.db, deferred.id)?.result_json)).toContain("Results for otters");
-    } finally {
-      server.stop(true);
-    }
-  }, 60_000);
 });

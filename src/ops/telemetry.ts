@@ -256,7 +256,7 @@ function metricDestination(config: TelemetryConfig): OtlpDestination | undefined
 function runtimeSecretValues(config: Config): string[] {
   return [
     config.anthropicApiKey, config.openaiApiKey, config.geminiApiKey, config.approvalSecret, config.webhookSecret,
-    config.discordBotToken, config.agentmailApiKey, config.vaultKey, config.langfuseSecretKey, config.langfusePublicKey,
+    config.discordBotToken, config.agentmailApiKey, config.braveSearchApiKey, config.vaultKey, config.langfuseSecretKey, config.langfusePublicKey,
     ...Object.values(config.otelHeaders),
   ].filter((value): value is string => typeof value === "string" && value.length >= 6);
 }

@@ -11,13 +11,15 @@ import { sessionHref } from "../lib/route.js";
 function AllowedUse({ entry }: { entry: Record<string, unknown> }) {
   const http = entry["http"];
   const command = entry["command"];
+  const browser = entry["browser"];
   return (
     <span className="chips">
       {isRecord(http) ? <Badge tone="info">{`${strings(http["methods"]).join(",") || "GET"} ${strings(http["urls"]).join(" ")}`}</Badge> : null}
       {isRecord(command) ? (
         <Badge tone="info">{`${str(command, "env") ?? "env"} for ${str(command, "pattern") ?? "?"}${bool(command, "network") ? " (network)" : ""}`}</Badge>
       ) : null}
-      {!isRecord(http) && !isRecord(command) ? <span className="muted">—</span> : null}
+      {isRecord(browser) ? <Badge tone="info">{`sign in at ${strings(browser["origins"]).join(" ")}`}</Badge> : null}
+      {!isRecord(http) && !isRecord(command) && !isRecord(browser) ? <span className="muted">—</span> : null}
     </span>
   );
 }
@@ -40,7 +42,7 @@ export function Secrets() {
                 { term: "Local vault", value: `${view.vault.length} sealed entries. Catalog refs use vault:name` },
               ]}
             />
-            {view.error ? <><p className="banner banner-bad">The catalog could not be read.</p><pre className="code">{view.error}</pre></> : null}
+            {view.error ? <><p className="banner banner-bad">Some of the catalog is not in use.</p><pre className="code">{view.error}</pre></> : null}
           </Panel>
           <Panel title="Catalog" flush actions={<span className="hint">Values are never shown here or to the agent</span>}>
             <DataTable

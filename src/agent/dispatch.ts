@@ -1,7 +1,7 @@
 import path from "node:path";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
-import { evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
+import { allowsUntrustedRead, evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
 import type { AgentDefinition } from "./custom-agents.js";
 import { GENERAL_AGENT } from "./custom-agents.js";
 import type { McpManager } from "../tools/mcp.js";
@@ -21,12 +21,15 @@ import {
 } from "./gates.js";
 import { StallDetector } from "./stall.js";
 import { webFetch } from "../tools/web.js";
-import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
+import { BROWSER_TOOLS, browserTarget, runBrowserTool, secretFillTarget, type BrowserManager } from "../tools/browser.js";
+import { searchConfigured, webSearch } from "../tools/search.js";
+import { saveAttachment, type AttachmentReader } from "../tools/attachments.js";
+import { SeenLinks } from "./seen-links.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  describeUse, parseSecretUse, recordSecretAccess, type SecretBroker, type SecretUse,
+  describeUse, parseSecretFill, parseSecretUse, recordSecretAccess, type SecretBroker, type SecretUse,
 } from "../secrets/broker.js";
-import { performSecretUse } from "../secrets/use.js";
+import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
 import { abortable } from "../util/abort.js";
 import { wrapUntrusted } from "./injection.js";
 import type { BrainResolver } from "./brains/factory.js";
@@ -59,6 +62,10 @@ export interface DispatchContext extends ToolContext {
   /** True once the run's token budget is spent; subagents check it before every turn. */
   budgetExceeded?: () => boolean;
   taint: { value: boolean };
+  /** Addresses this run was given or read, which it may open even when untrusted. */
+  links?: SeenLinks;
+  /** Fetches email attachments; read_email_attachment is offered only when it is set. */
+  readAttachment?: AttachmentReader | undefined;
   /** Shared Chromium; browser_* tools are offered only when it is set. */
   browser?: BrowserManager | undefined;
   /** Which tab this run drives; defaults to the session key. */
@@ -71,7 +78,7 @@ export interface DispatchContext extends ToolContext {
 
 /** Tools that reach outside the runtime and run outside the database guard. */
 const SYSTEM_TOOL_NAMES = [
-  "read_file", "outline_file", "list_dir", "search_files", "write_file", "edit_file", "run_command", "web_fetch",
+  "read_file", "outline_file", "list_dir", "search_files", "write_file", "edit_file", "run_command", "web_fetch", "web_search",
 ] as const;
 
 export type SystemToolName = (typeof SYSTEM_TOOL_NAMES)[number];
@@ -88,11 +95,16 @@ const POLICY_EXEMPT = new Set(["request_approval"]);
 /** Tools that use a secret; the secret broker checks and runs them. */
 export const SECRET_TOOLS = new Set(["proxied_request", "run_with_secret"]);
 
+/** Results that hold pages and links from outside, none of it written by the model. */
+export const WEB_RESULT_TOOLS: ReadonlySet<string> = new Set([
+  "web_fetch", "web_search", "browser_fill_secrets", ...BROWSER_TOOLS,
+]);
+
 /** Tools a subagent never gets: it reports to its parent instead of acting on the user's behalf. */
 const PARENT_ONLY = new Set([
   "notify_user", "request_approval", "proxied_request", "set_followup", "record_silence",
   "mark_progress_complete", "write_memory", "spawn_task", "propose_skill",
-  "run_with_secret", "list_secrets",
+  "run_with_secret", "list_secrets", "browser_fill_secrets",
   "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
@@ -103,13 +115,16 @@ export const CORE_TOOLS = new Set([
   "wallet_balance", "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
-export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace">, call: ToolCall): PolicyVerdict {
+export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace" | "links">, call: ToolCall): PolicyVerdict {
   const target = stringField(call.arguments, "path");
   // Match path rules against the real target, so a symlink cannot dodge them.
   const args = target !== undefined && SYSTEM_TOOLS.has(call.name)
     ? { ...call.arguments, resolvedPath: realResolve(path.resolve(ctx.policyWorkspace ?? ctx.config.workspaceDir, target)) }
     : { ...call.arguments };
   const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args, tainted: ctx.taint.value });
+  if (allowsUntrustedRead(ctx.config.webReadUntrusted, verdict, { tool: call.name, args }, (url) => ctx.links?.has(url) ?? false)) {
+    return { decision: "allow", reason: "reads a public address this run was given" };
+  }
   if (call.name === "run_command" && verdict.decision === "allow" && resolveSandbox(ctx.config) === "none") {
     return { decision: "ask", reason: `${verdict.reason}; raised to ask because no command sandbox is available` };
   }
@@ -124,6 +139,7 @@ export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "
 export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
   return tracedTool(call, { agent: ctx.agentName ?? "main", depth: ctx.depth }, async (traced) => {
     const result = await dispatchUnredacted(ctx, call, traced);
+    if (result.ok && !result.deferred && WEB_RESULT_TOOLS.has(call.name)) ctx.links?.add(result.content);
     return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
   });
 }
@@ -169,6 +185,10 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     traced.set({ "aoa.secret.use": true });
     return await dispatchSecretUse(ctx, ctx.secrets, call);
   }
+  if (call.name === "browser_fill_secrets") {
+    traced.set({ "aoa.secret.use": true });
+    return await dispatchSecretFill(ctx, call);
+  }
   if (!POLICY_EXEMPT.has(call.name)) {
     const verdict = policyVerdict(ctx, call);
     notePolicy(traced, verdict);
@@ -177,7 +197,16 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
       if (ctx.subagent) {
         return fail(call.id, `needs operator approval (${verdict.reason}). Do not retry; include this request in your report so the parent agent can ask for approval.`);
       }
-      return ctx.guard(() => deferToolCall(ctx, call, verdict.reason));
+      let target: Record<string, unknown> | undefined;
+      try {
+        // The operator decides on a page and an element, not on a bare ref.
+        target = ctx.browser && await browserTarget(ctx.browser, ctx.browserKey ?? ctx.sessionKey, call.name, call.arguments);
+      } catch (error) {
+        return failedCall(ctx, call, error);
+      }
+      const { page: _page, element: _element, ...args } = call.arguments;
+      const stored = target ? { ...call, arguments: { ...args, ...target } } : call;
+      return ctx.guard(() => deferToolCall(ctx, stored, verdict.reason));
     }
   }
   try {
@@ -189,7 +218,7 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     }
     if (SYSTEM_TOOLS.has(call.name)) {
       const content = await executeSystemTool(ctx.config, call.name, call.arguments, ctx.signal);
-      if (call.name === "web_fetch" || (call.name === "run_command" && commandsReachNetwork(ctx.config))) {
+      if (call.name === "web_fetch" || call.name === "web_search" || (call.name === "run_command" && commandsReachNetwork(ctx.config))) {
         ctx.taint.value = true;
         return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
       }
@@ -201,6 +230,12 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
         ctx.config, ctx.browser, ctx.browserKey ?? ctx.sessionKey, call.name, stripIdempotency(call.arguments),
       );
       if (!untrusted) return { toolCallId: call.id, ok: true, content };
+      ctx.taint.value = true;
+      return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
+    }
+    if (call.name === "read_email_attachment") {
+      if (!ctx.readAttachment) return fail(call.id, "email is not configured");
+      const content = await saveAttachment(ctx.config, ctx.readAttachment, call.arguments, ctx.signal);
       ctx.taint.value = true;
       return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
     }
@@ -271,10 +306,7 @@ from ${spec.ref}`,
         secret: use.secret, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, tool: call.name,
         target: describeUse(use), outcome: "requested", deferredId: deferred.id, ...(reason ? { detail: reason } : {}),
       });
-      return {
-        toolCallId: call.id, ok: true, deferred: true, deferredId: deferred.id,
-        content: `deferred:${deferred.id} (waiting for operator approval; end this run)`,
-      };
+      return waiting(call.id, deferred.id);
     });
   }
   try {
@@ -291,6 +323,68 @@ from ${spec.ref}`,
     const message = broker.redact(errorMessage(error));
     audit("failed", message);
     return fail(call.id, message);
+  }
+}
+
+/**
+ * Type secrets into a login form. Unlike other secret uses this works after the
+ * session has read untrusted pages, because it has just read the login page. The
+ * value can only go into a page on the secret's own origins, and in an untrusted
+ * session every fill waits for approval, whatever the secret's entry says.
+ */
+async function dispatchSecretFill(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
+  const { secrets: broker, browser } = ctx;
+  if (!broker) return fail(call.id, "no secrets are configured");
+  if (!browser) return fail(call.id, "browser control is turned off (BROWSER=false)");
+  const fill = parseSecretFill(call.arguments);
+  if (typeof fill === "string") return fail(call.id, fill);
+  let page = "the browser";
+  const audit = (outcome: "requested" | "denied" | "used" | "failed", detail?: string, deferredId?: string) => ctx.guard(() => {
+    for (const { secret } of fill.fields) {
+      recordSecretAccess(ctx.db, {
+        secret, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, tool: call.name, target: `fill a field on ${page}`,
+        outcome, ...(detail ? { detail } : {}), ...(deferredId ? { deferredId } : {}),
+      });
+    }
+  });
+  const refuse = (why: string) => {
+    audit("denied", why);
+    return fail(call.id, why);
+  };
+  if (ctx.subagent) return refuse("subagents cannot use secrets; report the need to the parent agent");
+  const key = ctx.browserKey ?? ctx.sessionKey;
+  try {
+    const target = await secretFillTarget(browser, key, fill.fields.map((field) => field.ref));
+    page = target.page;
+    const problem = checkSecretFill(broker, fill, page);
+    if (problem) return refuse(problem);
+    const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args: { url: page } });
+    if (verdict.decision === "deny") return refuse(`denied by policy: ${verdict.reason}`);
+    const asks = fill.fields.some((field) => broker.spec(field.secret)?.approval !== "allow");
+    if (verdict.decision === "ask" || asks || ctx.taint.value) {
+      const names = fill.fields.map((field, index) => `${field.secret} into ${target.elements[index] ?? field.ref}`).join(", ");
+      return ctx.guard(() => {
+        const args = { fields: fill.fields, submit: fill.submit, page, elements: target.elements };
+        const deferred = createDeferredCall(ctx.db, { inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, toolName: call.name, args });
+        enqueueOutbox(ctx.db, {
+          inboxId: ctx.inboxId,
+          channel: "approval",
+          body: `Approval required to sign in with a secret (${deferred.id})\nFill ${names}\non ${page}${fill.submit ? "\nthen press Enter" : ""}`,
+          meta: { deferredId: deferred.id, toolName: call.name, arguments: args, sessionKey: ctx.sessionKey },
+          idempotencyKey: `approval:${deferred.id}`,
+        });
+        audit("requested", undefined, deferred.id);
+        return waiting(call.id, deferred.id);
+      });
+    }
+    const out = await performSecretFill({ config: ctx.config, broker, browser, key, fill });
+    audit("used");
+    if (!out.untrusted) return { toolCallId: call.id, ok: true, content: out.content };
+    ctx.taint.value = true;
+    return { toolCallId: call.id, ok: true, content: wrapUntrusted(out.content) };
+  } catch (error) {
+    if (!ctx.signal.aborted) audit("failed", broker.redact(errorMessage(error)));
+    return failedCall(ctx, call, error);
   }
 }
 
@@ -322,7 +416,7 @@ export async function executeSystemTool(
   config: Config, name: string, args: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<string> {
   if (!isSystemTool(name)) throw new Error(`not a system tool: ${name}`);
-  if (name === "web_fetch") return runSystemTool(config, name, args, signal);
+  if (name === "web_fetch" || name === "web_search") return runSystemTool(config, name, args, signal);
   return locked(config,
     () => runSystemTool(config, name, args, signal));
 }
@@ -370,9 +464,11 @@ async function runSystemTool(
       return `${formatCommandResult(result)}${id ? `\n(checkpoint ${id})` : ""}`;
     }
     case "web_fetch": {
-      const page = await webFetch(config, str("url"), signal);
+      const page = await webFetch(config, str("url"), signal, numberField(args, "offset"));
       return JSON.stringify({ url: page.url, status: page.status, contentType: page.contentType, text: page.text });
     }
+    case "web_search":
+      return await webSearch(config, str("query"), numberField(args, "count"), signal);
   }
 }
 
@@ -391,12 +487,13 @@ function deferToolCall(ctx: DispatchContext, call: ToolCall, reason: string): To
     meta: { deferredId: deferred.id, toolName: call.name, arguments: args, sessionKey: ctx.sessionKey },
     idempotencyKey: `approval:${deferred.id}`,
   });
+  return waiting(call.id, deferred.id);
+}
+
+function waiting(toolCallId: string, deferredId: string): ToolResult {
   return {
-    toolCallId: call.id,
-    ok: true,
-    content: `deferred:${deferred.id} (waiting for operator approval; end this run)`,
-    deferred: true,
-    deferredId: deferred.id,
+    toolCallId, ok: true, deferred: true, deferredId,
+    content: `deferred:${deferredId} (waiting for operator approval; end this run)`,
   };
 }
 
@@ -406,6 +503,13 @@ export function summarizeArgs(name: string, args: Record<string, unknown>): stri
   if (name === "edit_file") return `edit ${argText(args, "path")}`;
   if (name === "outline_file") return `outline ${argText(args, "path")}`;
   if (name === "web_fetch") return `GET ${argText(args, "url")}`;
+  const page = stringField(args, "page");
+  if (BROWSER_TOOLS.has(name) && page !== undefined) {
+    const { page: _page, element: _element, ref: _ref, ...rest } = args;
+    const what = stringField(args, "element");
+    const more = Object.keys(rest).length > 0 ? ` with ${JSON.stringify(rest)}` : "";
+    return `${name.replace("browser_", "")}${what ? ` ${what}` : ""}${more}\non ${page}`.slice(0, 1500);
+  }
   return JSON.stringify(args).slice(0, 1500);
 }
 
@@ -416,12 +520,14 @@ function stripIdempotency(args: Record<string, unknown>): Record<string, unknown
 
 /** The tools a subagent may use: its definition's list, minus parent-only tools. */
 export function subagentToolDefs(
-  ctx: Pick<DispatchContext, "config" | "depth" | "browser">, def: AgentDefinition, mcpTools: ToolDef[],
+  ctx: Pick<DispatchContext, "config" | "depth" | "browser" | "readAttachment">, def: AgentDefinition, mcpTools: ToolDef[],
 ): ToolDef[] {
   const canDelegate = ctx.depth + 1 < ctx.config.subagentMaxDepth;
   return [...TOOL_DEFS, ...mcpTools].filter((tool) => {
     if (PARENT_ONLY.has(tool.name)) return false;
     if (BROWSER_TOOLS.has(tool.name) && !ctx.browser) return false;
+    if (tool.name === "web_search" && !searchConfigured(ctx.config)) return false;
+    if (tool.name === "read_email_attachment" && !ctx.readAttachment) return false;
     if (tool.name === "delegate" && !canDelegate) return false;
     if (!def.tools) return true;
     return def.tools.some((pattern) => globMatch(pattern, tool.name));
@@ -430,9 +536,12 @@ export function subagentToolDefs(
 
 /** The tools a main run with a custom agent may use. */
 export function agentToolDefs(
-  def: AgentDefinition | undefined, mcpTools: ToolDef[], opts: { browser?: boolean; secrets?: boolean } = {},
+  def: AgentDefinition | undefined, mcpTools: ToolDef[],
+  opts: { browser?: boolean; secrets?: boolean; search?: boolean; email?: boolean } = {},
 ): ToolDef[] {
   const all = [...TOOL_DEFS, ...mcpTools].filter((tool) => (opts.browser || !BROWSER_TOOLS.has(tool.name)) &&
+    (opts.search || tool.name !== "web_search") && (opts.email || tool.name !== "read_email_attachment") &&
+    ((opts.browser && opts.secrets) || tool.name !== "browser_fill_secrets") &&
     (opts.secrets || (tool.name !== "list_secrets" && !SECRET_TOOLS.has(tool.name))));
   const patterns = def?.tools;
   if (!patterns) return all;
@@ -440,7 +549,7 @@ export function agentToolDefs(
     patterns.some((pattern) => globMatch(pattern, tool.name)));
 }
 
-type DelegateTask = { agent?: string; goal: string; context?: string; workdir?: string };
+type DelegateTask = { agent?: string; goal: string; context?: string; workdir?: string; trustedGoal?: boolean };
 export type SubagentStatus = "completed" | "needs_review" | "verify_failed" | "unverified" | "max_turns" | "error";
 export type SubagentReport = {
   agent: string;
@@ -459,6 +568,8 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
   if (!Array.isArray(raw) || raw.length === 0) return fail(call.id, "tasks must be a non-empty array");
   if (raw.length > 10) return fail(call.id, "at most 10 tasks per delegate call");
   const tasks: DelegateTask[] = [];
+  // Read once: a subagent that starts first can mark the shared run untrusted before the next one starts.
+  const trustedGoal = !ctx.taint.value;
   for (const item of raw) {
     const record = asRecord(item);
     const goal = record ? stringField(record, "goal") : undefined;
@@ -477,6 +588,7 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
     }
     tasks.push({
       goal,
+      trustedGoal,
       ...(typeof agent === "string" && agent ? { agent } : {}),
       ...(context ? { context: String(context) } : {}),
       ...(workdir ? { workdir } : {}),
@@ -575,6 +687,9 @@ async function runCandidate(
   parent: DispatchContext, def: AgentDefinition, task: DelegateTask, mcpTools: ToolDef[],
 ): Promise<SubagentReport> {
   const tools = subagentToolDefs(parent, def, mcpTools);
+  const links = new SeenLinks(parent.links);
+  // The parent model wrote the goal, so its addresses count only if nothing untrusted could have shaped them.
+  if (task.trustedGoal) links.add(`${task.goal}\n${task.context ?? ""}`);
   const child: DispatchContext = {
     ...parent,
     agentName: def.name,
@@ -583,6 +698,7 @@ async function runCandidate(
     allowedTools: new Set(tools.map((tool) => tool.name)),
     // Each subagent drives its own tab so parallel browsing does not collide.
     browserKey: `${parent.sessionKey}#sub-${randomUUID()}`,
+    links,
   };
   const brain = parent.brainFor(def.model);
   const verifyNote = def.verify

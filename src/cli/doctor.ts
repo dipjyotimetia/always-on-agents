@@ -33,6 +33,8 @@ export interface DoctorFacts {
   /** Why the runtime's services could not be built. */
   setupProblem?: string;
   telemetryProbe?: Record<string, ExportStatus>;
+  /** Entries of secrets.json that are not in use, and why. */
+  secretProblems?: readonly string[];
   /** Also ask the model provider and the telemetry destinations. */
   probe: boolean;
 }
@@ -144,6 +146,7 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
       ? { status: "ok", name: "Browser", detail: "Chromium found" }
       : { status: "warn", name: "Browser", detail: installation.browser.problem ?? "not available" });
   }
+  for (const problem of facts.secretProblems ?? []) checks.push({ status: "fail", name: "Secrets", detail: problem, fix: `edit ${config.secretsPath}, then always-on secrets check` });
   if (config.enableUi && !passwordSet(config) && config.tailscaleUsers.length === 0) {
     checks.push({ status: "warn", name: "Dashboard", detail: "no operator password yet", fix: "always-on auth setup" });
   }

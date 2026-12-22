@@ -323,6 +323,13 @@ export interface WorkerConfig {
   autoNotifyBareText: boolean;
 }
 
+/**
+ * links: addresses that appeared in what the run was given or read. any: every
+ * public address. ask: none, so each one waits for approval.
+ */
+const WEB_READ_MODES = ["links", "any", "ask"] as const;
+export type WebReadMode = (typeof WEB_READ_MODES)[number];
+
 /** Workspace sandbox, web fetch, checkpoints, and the browser. */
 export interface SandboxConfig {
   sandbox: SandboxMode;
@@ -335,6 +342,11 @@ export interface SandboxConfig {
   maxToolOutputBytes: number;
   webFetchMaxBytes: number;
   webFetchAllowPrivate: boolean;
+  /** What a session that has read untrusted content may open without approval. */
+  webReadUntrusted: WebReadMode;
+  /** Base URL of the operator's SearXNG; with it or a Brave key, web_search is offered. */
+  searxngUrl: string | undefined;
+  braveSearchApiKey: string | undefined;
   checkpoints: boolean;
   /** Turn the browser_* tools on. */
   browser: boolean;
@@ -583,6 +595,9 @@ function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
     maxToolOutputBytes: overrides.maxToolOutputBytes ?? 64_000,
     webFetchMaxBytes: overrides.webFetchMaxBytes ?? 400_000,
     webFetchAllowPrivate: overrides.webFetchAllowPrivate ?? envBool("WEB_FETCH_ALLOW_PRIVATE", false),
+    webReadUntrusted: overrides.webReadUntrusted ?? envEnum("WEB_READ_UNTRUSTED", WEB_READ_MODES, "links"),
+    searxngUrl: overrides.searxngUrl ?? envString("SEARXNG_URL")?.trim(),
+    braveSearchApiKey: overrides.braveSearchApiKey ?? envSecret("BRAVE_SEARCH_API_KEY"),
     checkpoints: overrides.checkpoints ?? true,
     browser: overrides.browser ?? envBrowser(),
     browserHeadless: overrides.browserHeadless ?? envBool("BROWSER_HEADLESS", true),
@@ -770,6 +785,7 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
     throw new Error("BACKUP_COPY_DIR must be outside WORKSPACE_DIR and DATA_DIR");
   }
   if (!Number.isSafeInteger(config.port) || config.port < 0 || config.port > 65535) throw new Error("PORT must be from 0 to 65535");
+  if (config.searxngUrl !== undefined && !/^https?:\/\//.test(config.searxngUrl)) throw new Error("SEARXNG_URL must be an http or https URL");
   if (Boolean(config.agentmailApiKey) !== Boolean(config.agentmailInboxId)) {
     throw new Error("Set both AGENTMAIL_API_KEY and AGENTMAIL_INBOX_ID to use email, or neither");
   }

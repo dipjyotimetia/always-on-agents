@@ -43,6 +43,8 @@ jobs:
         run: |
           docker pull alpine:3.22
           TEST_DOCKER_SANDBOX=1 AOA_TEST_CANARY=private bun test tests/docker-sandbox.test.ts
+      - name: Install Chromium for the browser tests
+        run: bunx playwright-core install --with-deps chromium
       - name: Run tests
         run: bun run test
 

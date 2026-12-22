@@ -1,6 +1,6 @@
 # Secrets from 1Password
 
-The agent can use passwords and tokens without ever seeing them. You list each usable secret in `DATA_DIR/secrets.json`. When a use is approved, the runtime fetches the value from 1Password, puts it into an HTTPS header or one command's environment, and scrubs it from everything that comes back.
+The agent can use passwords and tokens without ever seeing them. You list each usable secret in `DATA_DIR/secrets.json`. When a use is approved, the runtime fetches the value from 1Password, puts it into an HTTPS header, one command's environment or a website's sign-in form, and scrubs it from everything that comes back.
 
 Secret tools are offered by the native engine only (`ENGINE=native`).
 
@@ -15,7 +15,9 @@ Secret tools are offered by the native engine only (`ENGINE=native`).
 
    Either way the runtime reads it once at startup and removes both variables from its own environment, so MCP servers (including `${VAR}` expansion in `mcp.json`), the browser and sandboxed commands never inherit it.
 4. Write `DATA_DIR/secrets.json` (format below; see [`examples/secrets.json`](../../examples/secrets.json)).
-5. Run `always-on secrets check` to fetch each secret once. It prints names and errors, never values.
+5. Run `always-on secrets check` to fetch each secret once. It prints names and errors, never values, and exits with an error when an entry is wrong or a value cannot be fetched.
+
+An entry with a mistake is left out and the others keep working. `secrets check`, `secrets list`, `doctor` and the **Secrets** page say what is wrong with it.
 
 ## secrets.json
 
@@ -37,6 +39,11 @@ Secret tools are offered by the native engine only (`ENGINE=native`).
         "network": true
       },
       "approval": "ask"
+    },
+    "shop_password": {
+      "ref": "op://Agent/Shop login/password",
+      "description": "Password for my account at shop.example.com",
+      "browser": { "origins": ["https://shop.example.com"] }
     }
   }
 }
@@ -44,7 +51,7 @@ Secret tools are offered by the native engine only (`ENGINE=native`).
 
 Each entry's name is lowercase letters, digits and `_`, starting with a letter. An entry has:
 
-- `ref`: where the value lives, `op://vault/item/[section/]field`, `env:NAME` for an environment variable, or `vault:name` for a value sealed with `always-on vault put`.
+- `ref`: where the value lives, `op://vault/item/[section/]field` (names may contain spaces; `?attribute=otp` gives the current one-time password and `?ssh-format=openssh` an SSH key in that format), `env:NAME` for an environment variable, or `vault:name` for a value sealed with `always-on vault put`.
 - `description`: what the agent sees, so it knows when to use the secret.
 - `http` (optional), for `proxied_request`:
   - `urls`: allowed HTTPS URLs. A URL ending in `/` covers everything below it; otherwise the match is exact.
@@ -55,14 +62,25 @@ Each entry's name is lowercase letters, digits and `_`, starting with a letter. 
   - `env`: the variable name the command receives, such as `GH_TOKEN`. Variables the sandbox sets itself (such as `PATH` and `HOME`) are refused.
   - `pattern`: a regex the whole command must match.
   - `network`: whether the sandbox gets network for this command (default on).
-- `approval`: `ask` (default) or `allow`.
+- `browser` (optional), for `browser_fill_secrets`:
+  - `origins`: the sites whose pages this value may be typed into, such as `https://accounts.example.com`. List the exact origin that shows the sign-in form, without a path.
+- `approval`: `ask` (default) or `allow`. Signing in to a website asks anyway, unless the site is in `BROWSER_TRUSTED_HOSTS`.
 - `trustOutput`: treat the output of this secret's uses as trusted (default false).
+
+## Signing in to websites
+
+With `browser` entries for a username, a password and, if the site uses them, a one-time password, the agent can sign in by itself: it opens the sign-in page, then calls `browser_fill_secrets` with the fields and the secret for each. You get one approval card that names the page, each field and each secret.
+
+- The value goes only into a page, and a frame in it, on one of the secret's `origins`. This is checked again on the field itself as it is filled, so a page that redirects or looks like the real one does not get it.
+- When you approve, the tab must still show the same page and the same fields. Otherwise nothing is typed and the agent asks again.
+- The value is hidden in what the agent reads back, and password fields always read as `[hidden]`. A site that shows a password in another form could still reveal it.
+- You stay signed in, because the browser keeps its profile in `DATA_DIR`. To sign in yourself instead, see [Browser control](../tools-and-agents.md#browser-control).
 
 ## How it is kept safe
 
 - **The model sees names, never values or references.** `list_secrets` shows names, descriptions and allowed targets. The token, `secrets.json` and the cache live outside anything a tool can read.
 - **Approval by default.** A use with `approval: "ask"` stores the exact URL or command and sends you an approval card that names the secret, its `op://` reference and the target; the stored request runs once after you approve. `approval: "allow"` skips the card, but only for the pinned URLs or command pattern. A policy rule for `proxied_request` or `run_with_secret` can still raise a use to `ask` or deny it (command and host rules apply).
-- **No secrets in untrusted sessions.** A session that has read webhook payloads, email, web pages, browser pages or MCP output cannot use secrets at all, even with approval. Subagents cannot use them either.
+- **No secrets in untrusted sessions.** A session that has read webhook payloads, email, web pages, browser pages or MCP output cannot use secrets in requests or commands, even with approval. Subagents cannot use them either. Signing in to a website is the exception, because the agent has to read the sign-in page first: it works in such a session, only on the secret's own sites and only with your approval each time.
 - **Output is untrusted.** A response body or the output of a networked command is treated as untrusted content, so after it the session cannot use secrets again. Set `trustOutput: true` for services you trust.
 - **Redaction.** Every value the runtime has fetched, plus its base64, URL-encoded, JSON-escaped and hex forms, is replaced with `[secret:<name>]` in every tool result, approval result and stored transcript. All secrets are fetched at startup so redaction covers files written before a restart. Redaction is a safety net: a command that transforms the value (reversing it, for example) would get around it, which is why commands are pinned to a pattern and approved.
 - **Commands.** `run_with_secret` only runs inside bubblewrap. The value is passed through the environment, never on the command line, where other processes could read it.
