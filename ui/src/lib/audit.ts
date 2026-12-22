@@ -9,7 +9,7 @@ const WORDS: Readonly<Record<string, string>> = {
   "rule.add": "Added a rule", "rule.remove": "Removed a rule", "rule.used": "Ran a call a rule allows",
   "routine.save": "Saved a routine", "routine.delete": "Deleted a routine", "routine.pause": "Paused a routine",
   "routine.resume": "Resumed a routine", "routine.run": "Ran a routine now",
-  "agent.stop": "Stopped the agent", "agent.resume": "Resumed the agent",
+  "agent.stop": "Stopped the agent", "agent.resume": "Resumed the agent", "task.stop": "Stopped a background task",
   "session.untaint": "Cleared an untrusted mark", "skill.approve": "Approved a skill", "skill.reject": "Rejected a skill",
   "operator.sign_in": "Signed in", "operator.sign_out_all": "Signed everyone out", "operator.password_set": "Set the password",
   "wallet.fund": "Added funds", "wallet.transfer": "Moved funds", "goal.status": "Changed a goal", "outreach.reopen": "Reopened a topic",

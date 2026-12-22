@@ -120,7 +120,7 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
   }
   if (context.sandbox === "none") {
     add("sandbox.none", "warn", "Commands run unsandboxed (every command needs approval).",
-      "Install bubblewrap, or see docs/setup/docker.md for the sandbox profile.");
+      "Install bubblewrap; inside a container or sandbox see docs/setup/sandboxes.md.");
   }
   if (context.runningAsRoot) {
     add("process.root", inContainer ? "warn" : "high", "The runtime runs as root.",

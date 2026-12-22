@@ -41,7 +41,7 @@ start() {
     -p "127.0.0.1:$port:8787" \
     -v "$name:/var/lib/always-on-agents" \
     -e BRAIN=mock -e APPROVAL_SECRET="$approval" -e WEBHOOK_SECRET="$webhook" \
-    -e DOCKER_LOOPBACK=true -e ALLOWED_HOSTS="127.0.0.1:$port,localhost:$port" "$ref" >/dev/null
+    -e DOCKER_LOOPBACK=true "$ref" >/dev/null
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$base/ready" >/dev/null
 }
 

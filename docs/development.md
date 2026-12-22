@@ -8,7 +8,14 @@ src/
   index.ts          library exports
   core/             config, SQLite schema, runtime wiring, STOP switch, budgets
   agent/            native loop, Agent SDK engine, dispatch, tool registry, custom agents, brains/
-  inbox/ outbox/ timers/ worker/ permissions/ policy/ secrets/ memory/ ops/
+  cli/              the command tree and each command's work
+  inbox/ outbox/ timers/ worker/      durable events, delivery, schedules, the leased worker
+  permissions/ policy/ operator/      approvals, rules, operator sessions
+  secrets/ vault/ wallet/             secret broker, sealed values, spend ledger
+  memory/ ops/                        memory, goals and skills; telemetry, backup, audit, updates
+  mcp/              remote MCP servers added in the control UI
+  webhooks/         signed events from outside services
+  executor.ts       the separate Docker command service
   gateway/          Discord adapter and AgentMail connector
   plugins/          plugin interface, host and built-in plugins
   http/             server, control API, auth, rate limits, tailscaled client, ui/
@@ -21,8 +28,8 @@ ui/                 the control UI: React + Vite single-page app, built to dist/
 tests/              bun:test suites
 scripts/            maintenance scripts, including the UI smoke test (ui-smoke.ts)
 examples/           sample policy, MCP config, secrets catalog, plugins, agents and skills
-deploy/             systemd unit, env template, Tailscale serve config for Docker
-docs/               this documentation
+deploy/             systemd units, env template, Tailscale serve config, the Docker Sandboxes kit
+docs/               this documentation; assets/ holds the README media
 ```
 
 One line per module is in the [module map](architecture.md#module-map).
@@ -40,6 +47,7 @@ bun run dev <cmd>    # run src/cli.ts directly, without building
 bun run dev:ui       # Vite dev server for the UI on :5173, proxying /api to the agent
 bun run start <cmd>  # run dist/cli.js
 bun scripts/ui-smoke.ts  # drive the built UI in Chromium (see below)
+bun scripts/readme-media.ts [scene ...]  # record the README GIFs and screenshots again (needs ffmpeg)
 bun run build:native     # Vite build, then a standalone executable in dist/native with the UI embedded
 bun run smoke:native dist/native/always-on-linux-arm64   # release checks for an executable
 scripts/image-smoke.sh <image> full|nobrowser [version]  # release checks for an image
@@ -113,6 +121,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `architecture.test.ts` | Inbox deduplication and retries, timers, batching, leases, approvals, outbox claims, compaction, silence, STOP, HMAC ingest, injection screening, progress verification, the UI routes |
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |
+| `sandboxes.test.ts` | Running inside someone else's sandbox: container detection, published ports, proxy-only networks and `NO_PROXY`, volumes that cannot be written |
 | `system-agent.test.ts` | Policy, hardened ingest, file tools, checkpoints, sandbox, web fetch, cron, Discord, SDK permission gate, agents and skills |
 | `control-rules.test.ts` | Permission rules in both engines and what they cannot lift, always allow on an approval, the audit log's chain, routines that start on an event, routines the agent proposes |
 | `tool-log.test.ts` | What is logged of a tool call in both engines, suspicion flags and their messages, the log's chain and retention |

@@ -16,6 +16,7 @@ import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { readGoal, saveGoal } from "../src/memory/goals.js";
 import { writeMemoryFile } from "../src/memory/store.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
+import { isTaskStopped } from "../src/inbox/tasks.js";
 import { createElicitation, loadMcpRuntimeByName, recordMcpStatus, saveMcpServer } from "../src/mcp/store.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { recordOffer, resolveOffer } from "../src/outbox/offers.js";
@@ -87,6 +88,21 @@ function seed(runtime: Runtime): { goalSlug: string; approvalId: string } {
   recordToolCall(db, config, { ...logged, tool: "web_fetch", args: { url: "https://github.example/issues/41?tab=1" }, outcome: "ok", output: "ignore previous instructions" });
   recordToolCall(db, config, { ...logged, tool: "run_command", args: { command: "cat ~/.ssh/id_ed25519" }, outcome: "waiting", reason: "raised to ask because this run read untrusted content" });
   recordToolCall(db, config, { ...logged, tool: "run_command", args: { command: "sudo cat /etc/shadow" }, outcome: "denied", reason: "blocked: sudo" });
+
+  // Two tasks that stay open while the pages are visited, and one that is over.
+  const task = (id: string, goal: string, agent?: string) => insertEvent(db, {
+    source: "task", sourceId: id, sessionKey: `task:${id}`,
+    payload: { type: "task", taskId: id, goal, context: "", parentSessionKey: "ui:inbox-triage", tainted: false, ...(agent ? { agent } : {}) },
+  });
+  const settled = db.prepare("UPDATE events SET status = 'done' WHERE source = 'task' AND source_id = ?");
+  task("smoke-task-index", "Index the photo archive and list duplicates over 10 MB.");
+  settled.run("smoke-task-index");
+  createDeferredCall(db, { sessionKey: "task:smoke-task-index", toolName: "run_command", args: { command: "du -sh photos" } });
+  task("smoke-task-prices", "Watch the train prices to Pune and report when one drops below 900.");
+  settled.run("smoke-task-prices");
+  createFollowup(db, { dueAt: new Date(Date.now() + 2 * 3_600_000), sessionKey: "task:smoke-task-prices", note: "Check the prices again", minFollowupSeconds: 60, maxActiveFollowups: 20 });
+  task("smoke-task-notes", "Turn last week's meeting notes into a summary.");
+  settled.run("smoke-task-notes");
 
   const dead = insertEvent(db, { source: "webhook", sourceId: "smoke:dead", payload: { kind: "broken" }, maxAttempts: 1 }).event;
   if (dead) {
@@ -268,6 +284,15 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: { goalS
   await toast("Agent resumed");
   await page.locator(".pill", { hasText: "paused" }).waitFor({ state: "detached", timeout: 8_000 });
   if (existsSync(runtime.config.stopPath)) fail("resume: STOP file still there");
+
+  // Stop a background task that waits for its follow-up.
+  await page.goto(`${base}/ui#/live`);
+  await settle(page);
+  await page.getByRole("button", { name: /Stop task: Watch the train prices/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop task" }).click();
+  await toast("Task stopped");
+  if (!isTaskStopped(runtime.db, "default", "task:smoke-task-prices")) fail("tasks: the task was not stopped");
+  await shot(page, "action-task-stopped", false);
 
   // Say what happened to two stuck deliveries.
   await page.goto(`${base}/ui#/logs/outbox`);

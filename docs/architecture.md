@@ -9,28 +9,104 @@ See the [architecture review and hardening priorities](architecture-review.md) f
 ## How the runtime works
 
 ```mermaid
-flowchart TD
-    Ingress["Webhook, CLI, Discord, email or control UI"] --> Inbox[("SQLite inbox")]
-    Timers[("Follow-ups and routines")] --> Scheduler["Scheduler"]
-    Scheduler -->|"Insert due event"| Inbox
-    Inbox -->|"Claim ready events"| Worker["Leased worker"]
-    Worker -->|"Batch by session"| Run["Bounded agent run"]
-    Run <-->|"Load and save context"| Memory[("Sessions and file-backed memory")]
-    Run <-->|"Messages and tool calls"| Model["Model provider"]
-    Run -->|"Schedule a follow-up"| Timers
-    Run -->|"Queue a notification or approval request"| Outbox[("SQLite outbox")]
-    Outbox --> Dispatcher["Dispatcher"]
-    Dispatcher -->|"Deliver with idempotency key"| Receiver["Chat adapter, connector or webhook receiver"]
-    Run -->|"Record a quiet outcome"| Silence["Run log"]
+flowchart TB
+    subgraph Sources["What wakes it"]
+        direction LR
+        You(["You: control UI, Discord, CLI"])
+        World(["Email, webhooks, plugins"])
+    end
+
+    subgraph Service["One Bun process, on your machine or in any sandbox"]
+        Inbox[("Inbox<br/>deduplicated, in order per session")]
+        Scheduler["Scheduler<br/>routines, follow-ups, heartbeat"]
+        Worker["Leased worker<br/>several sessions at once"]
+        Run["Bounded run<br/>native loop or Claude Agent SDK"]
+        Policy{"Policy and your rules"}
+        Approval[("Waiting for approval<br/>exact arguments stored")]
+        Tools["Tools<br/>files, web, browser, MCP, plugins, secrets"]
+        Outbox[("Outbox<br/>idempotency keys")]
+        Memory[("Sessions, memory, goals")]
+    end
+
+    Shell["Command sandbox<br/>bubblewrap or Docker, offline by default"]
+    Model(["Model provider<br/>Anthropic, OpenAI, Gemini"])
+    Out(["Discord, email, your webhook"])
+
+    You -->|"trusted"| Inbox
+    World -->|"always untrusted"| Inbox
+    Scheduler -->|"insert due event"| Inbox
+    Inbox -->|"claim by session"| Worker
+    Worker --> Run
+    Run <--> Model
+    Run <--> Memory
+    Run -->|"spawn a background task"| Inbox
+    Run -->|"every tool call"| Policy
+    Policy -->|"allow"| Tools
+    Policy -->|"ask"| Approval
+    Approval -->|"you approve: run once"| Tools
+    Tools --> Shell
+    Run -->|"schedule a follow-up"| Scheduler
+    Run -->|"message or approval request"| Outbox
+    Outbox -->|"dispatcher"| Out
+
+    classDef store fill:#26301d,stroke:#8aa45f,color:#f4f6ee
+    classDef gate fill:#ddf69b,stroke:#5c7430,color:#1f2a1b
+    class Inbox,Outbox,Memory,Approval store
+    class Policy gate
 ```
+
+Every box with a round top is a table in SQLite or a file, so a crash loses nothing: the next worker picks up from what was stored.
 
 | Primitive | What it does |
 | --- | --- |
 | Inbox | Stores events before processing. The inbox ID, source, and source ID identify a delivery, so a repeated delivery is deduplicated. Events with the same `sessionKey` share conversation history. An event with no session key starts its own session. |
 | Timers | The scheduler inserts a due event and updates its timer in one transaction. One-shot follow-ups finish after firing. Recurring timers skip missed intervals and advance to the next slot. |
 | Memory | SQLite holds session transcripts. The memory directory holds operator instructions, notes, and task progress. Old conversation messages can be compacted while preserving complete tool exchanges. |
-| Permissions | External sends, credentialed requests and any tool call the policy marks `ask` wait for an operator decision. The runtime stores the proposed arguments before approval and uses them when executing the action. |
+| Policy | Every tool call is allowed, asked about or denied by `policy.json`, your permission rules and whether the session has read untrusted content. |
+| Approvals | External sends, credentialed requests and any tool call the policy marks `ask` wait for an operator decision. The runtime stores the proposed arguments before approval and uses them when executing the action. |
+| Background tasks | `spawn_task` queues an event in a session of its own, so it runs beside the conversation, survives a restart, and reports back as a `task_result` event. You can [stop one](tools-and-agents.md#stopping-a-task) in the control UI, and the agent can stop those it started. The stop is stored, so a run in progress saves nothing more. |
 | Outbox | Stores notifications separately from agent runs. A dispatcher sends them when a receiver is configured. Runs can finish quietly when there is nothing to report. |
+
+## Where things run
+
+The model can be talked into anything by text it reads, so the boundaries are processes and folders, not prompts. This is what sits on which side of them.
+
+```mermaid
+flowchart TB
+    subgraph Outer["Optional outer sandbox: Docker, Docker Sandboxes, gVisor, Kubernetes"]
+        subgraph Process["Service process"]
+            HTTP["HTTP API and control UI"]
+            Core["Worker, policy, approvals"]
+            Broker["Secret broker, vault"]
+            HostTools["File tools, web fetch, plugins"]
+            Egress["Address check for the browser"]
+        end
+        Bwrap["Shell command in bubblewrap"]
+        Chromium["Headless Chromium"]
+        StdioMcp["Local MCP servers, no sandbox"]
+        Data[("DATA_DIR: database, policy, keys, memory")]
+        Workspace[("Workspace and read roots")]
+    end
+    Executor["Docker executor, separate account"]
+    Job["One container per command, on a snapshot"]
+    Net(["Internet, or an outer proxy"])
+
+    HTTP --> Core
+    Core --> Broker --> Data
+    Core --> Data
+    Core --> HostTools --> Workspace
+    HostTools --> Net
+    Core --> Chromium --> Egress --> Net
+    Core -->|"SANDBOX=bwrap"| Bwrap --> Workspace
+    Core --> StdioMcp --> Net
+    Core -->|"SANDBOX=docker"| Executor --> Job
+    Job -.->|"checked changes only"| Workspace
+```
+
+- **`DATA_DIR` is on the service's side only.** File tools refuse it and no command sandbox mounts it, so the agent cannot change its own policy, approvals or keys.
+- **Commands have one inner sandbox at most.** It is bubblewrap (`SANDBOX=bwrap`) or a container started by [`src/executor.ts`](../src/executor.ts) under another account (`SANDBOX=docker`). When neither is available, nothing is lost quietly: every command waits for your approval, and `always-on doctor` says why.
+- **The whole service can run inside somebody else's sandbox.** It needs one writable folder, one port and a way to the model provider, directly or through `HTTPS_PROXY`. See [Run it inside a sandbox](setup/sandboxes.md).
+- **Plugins and local MCP servers are code you chose to trust.** They are not sandboxed. What they return is still treated as untrusted.
 
 ## Module map
 
@@ -38,28 +114,30 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 
 | Folder | What it holds |
 | --- | --- |
-| [`src/core`](../src/core) | Configuration from the environment (`config.ts`), the SQLite schema (`db.ts`), the schema version check (`schema-version.ts`), the build version (`version.ts`), the runtime that wires every service together (`runtime.ts`), the STOP kill switch (`stop.ts`) and daily budgets (`budgets.ts`). |
-| [`src/agent`](../src/agent) | The native run loop (`loop.ts`), the Claude Agent SDK engine (`sdk-engine.ts`), tool dispatch, policy checks and subagents (`dispatch.ts`), tool definitions (`tool-registry.ts`), transcript parsing and compaction (`transcript.ts`), the heartbeat instruction and context (`heartbeat.ts`), routine preflight shared by both engines (`routine-run.ts`), traced model and tool calls shared by the native loop and subagents (`traced.ts`), custom agent files (`custom-agents.ts`), prompt-injection screening (`injection.ts`), shared types (`types.ts`) and the model providers in `brains/` (`anthropic.ts`, `openai.ts`, `gemini.ts`, `mock.ts`, `factory.ts`). |
-| [`src/inbox`](../src/inbox) | Durable inbox events: insert with deduplication, claim per session, retry with backoff, dead-letter. |
+| [`src/core`](../src/core) | Configuration from the environment (`config.ts`), the SQLite schema (`db.ts`), the schema version check (`schema-version.ts`), the build version (`version.ts`, `build-info.ts`, `self.ts`), the runtime that wires every service together (`runtime.ts`), the STOP kill switch (`stop.ts`) and daily budgets (`budgets.ts`). |
+| [`src/agent`](../src/agent) | The native run loop (`loop.ts`), the Claude Agent SDK engine (`sdk-engine.ts`), tool dispatch, policy checks and subagents (`dispatch.ts`), tool definitions (`tool-registry.ts`), transcript parsing and compaction (`transcript.ts`), the heartbeat instruction and context (`heartbeat.ts`), routine preflight shared by both engines (`routine-run.ts`), traced model and tool calls shared by the native loop and subagents (`traced.ts`), custom agent files (`custom-agents.ts`), the checks on a subagent's "done" (`gates.ts`), noticing a run that goes in circles (`stall.ts`), the web addresses a run was given or read (`seen-links.ts`), tool-call logging for the SDK engine (`sdk-tool-log.ts`), prompt-injection screening (`injection.ts`), shared types (`types.ts`) and the model providers in `brains/` (`anthropic.ts`, `openai.ts`, `gemini.ts`, `mock.ts`, `factory.ts`, `label.ts`). |
+| [`src/inbox`](../src/inbox) | Durable inbox events: insert with deduplication, claim per session, retry with backoff, dead-letter (`store.ts`), and listing and stopping background tasks (`tasks.ts`). |
 | [`src/outbox`](../src/outbox) | Outbound messages (`store.ts`), the delivery loop and webhook sender (`dispatcher.ts`), approved third-party sends (`external.ts`) and the outreach budget for unsolicited offers (`offers.ts`). |
 | [`src/timers`](../src/timers) | One-shot follow-ups and recurring schedules (`store.ts`), named routines, including code-provisioned ones and routines that run a skill (`routines.ts`), routines that start on an inbox event (`triggers.ts`), routines the operator or agent asks for (`routine-request.ts`), the cron parser (`cron.ts`) and the scheduler loop (`scheduler.ts`). |
 | [`src/worker`](../src/worker) | The worker loop (`worker.ts`), the fenced worker lease (`lease.ts`) and the in-process wake signal (`wake.ts`). |
 | [`src/permissions`](../src/permissions) | Deferred calls and approvals (`defer.ts`) and running an approved call exactly once (`execute-approved.ts`). |
 | [`src/policy`](../src/policy) | The operator tool policy: defaults, rules, the fixed command blocklist and taint escalation (`policy.ts`), and the operator's permission rules on top of it (`rules.ts`). |
 | [`src/secrets`](../src/secrets) | The secret catalog (`catalog.ts`), 1Password resolution (`onepassword.ts`), the broker that injects, redacts and audits values (`broker.ts`) and secret use in requests and commands (`use.ts`). |
-| [`src/vault`](../src/vault) | The local encrypted vault. Catalog entries with `vault:name` open a sealed value here; the model never receives it. |
-| [`src/wallet`](../src/wallet) | The append-only spend ledger. A funded wallet reserves the per-run budget, then charges the estimated token cost. |
+| [`src/vault`](../src/vault) | The local encrypted vault (`store.ts`) and sealing of single columns, such as MCP credentials (`seal.ts`). Catalog entries with `vault:name` open a sealed value here; the model never receives it. |
+| [`src/wallet`](../src/wallet) | The append-only spend ledger (`ledger.ts`). A funded wallet reserves the per-run budget, then charges the estimated token cost. |
 | [`src/memory`](../src/memory) | File-backed memory (`store.ts`), goals (`goals.ts`), the dreaming buffer (`buffer.ts`), full-text session search (`search.ts`), skills (`skills.ts`), the nightly dream instruction (`dream.ts`) and the progress-file verifier (`verify.ts`). |
-| [`src/ops`](../src/ops) | Backlog, usage and budget metrics (`metrics.ts`), the live run feed for the control UI (`live.ts`), silence outcomes exported for evaluation (`silence.ts`), the OpenTelemetry and Langfuse facade with spans, metrics and the content gate that withholds untrusted content (`telemetry.ts`), personal-data and credential masking for exported text (`redact.ts`), per-model prices and run cost (`pricing.ts`, with the `pricing` command and doctor report in `pricing-report.ts`), its OTLP/HTTP JSON transport (`otlp.ts`), loop heartbeats behind `GET /ready` (`health.ts`) the JSON logger that adds trace ids (`log.ts`) and backup, verify and restore with post-restore reconciliation (`backup.ts`), the hash-chained audit log (`audit.ts`), and the log of tool calls with its suspicion flags (`tool-log.ts`). |
+| [`src/ops`](../src/ops) | Backlog, usage and budget metrics (`metrics.ts`), the live run feed for the control UI (`live.ts`), silence outcomes exported for evaluation (`silence.ts`), the OpenTelemetry and Langfuse facade with spans, metrics and the content gate that withholds untrusted content (`telemetry.ts`), personal-data and credential masking for exported text (`redact.ts`), per-model prices and run cost (`pricing.ts`, with the `pricing` command and doctor report in `pricing-report.ts`), its OTLP/HTTP JSON transport (`otlp.ts`), loop heartbeats behind `GET /ready` (`health.ts`), the JSON logger that adds trace ids (`log.ts`) and backup, verify and restore with post-restore reconciliation (`backup.ts`), the hash-chained audit log (`audit.ts`), the log of tool calls with its suspicion flags (`tool-log.ts`), the daily backup (`auto-backup.ts`), pruning old history (`retention.ts`), self-update (`update.ts`), the exposure check (`exposure.ts`), host and process figures (`system.ts`), what is installed (`installation.ts`), the provider key check (`provider-check.ts`) and the change counters that tell the control UI what to refetch (`changes.ts`). |
 | [`src/gateway`](../src/gateway) | The `ChatAdapter` and `Connector` interfaces (`types.ts`), their registration and delivery routing (`index.ts`), the Discord adapter (`discord.ts`) and the AgentMail email connector (`agentmail.ts`). |
 | [`src/plugins`](../src/plugins) | The plugin interface (`types.ts`), reading `plugins.json` and loading plugin files (`config.ts`), the host that schedules checks and connects plugins to the inbox, tools and outbox (`host.ts`), and the built-in plugins in `builtin/` (`x.ts`). |
-| [`src/http`](../src/http) | The HTTP server and ingest routes (`server.ts`), the control API (`control.ts`), operator authentication (`auth.ts`, `operator.ts`), rate limiting (`ratelimit.ts`), the tailscaled LocalAPI client (`tailscale.ts`) and the control UI's server side in `ui/`: static serving of the built app with its CSP (`static.ts`), read models (`api.ts`), the overview (`snapshot.ts`), the import-free wire types the browser shares (`types.ts`) and the route table that the server, the UI and the remote CLI share (`contract.ts`). |
+| [`src/http`](../src/http) | The HTTP server and ingest routes (`server.ts`), the control API (`control.ts`), operator authentication (`auth.ts`, `operator.ts`), rate limiting (`ratelimit.ts`), reverse-proxy trust (`proxy-trust.ts`), response compression (`compress.ts`), the tailscaled LocalAPI client (`tailscale.ts`) and the control UI's server side in `ui/`: static serving of the built app with its CSP (`static.ts`, or `embedded.ts` in a standalone executable), read models (`api.ts`), the overview (`snapshot.ts`), the import-free wire types the browser shares (`types.ts`) and the route table that the server, the UI and the remote CLI share (`contract.ts`). |
 | [`ui`](../ui) | The control UI: a React 19 single-page app built by Vite into `dist/ui`. `src/lib/` holds the API client, auth, the live-stream client and its pure reducer and SSE parser, hash routes, formatters and query hooks; `src/components/` the shell and shared components; `src/views/` one component per view. |
-| [`src/operator`](../src/operator) | Local administration, remote CLI, application sessions and shared operator controls. Runtime and backup command handlers load separately from [src/cli](../src/cli). |
+| [`src/operator`](../src/operator) | Commands on the local database (`local.ts`), the remote CLI (`cli.ts`), the password and application sessions (`sessions.ts`) and shared operator controls (`control.ts`). |
+| [`src/cli`](../src/cli) | The command tree (`program.ts`) and what its commands load: settings and database commands (`store.ts`), commands that need the runtime (`runtime.ts`), backup and restore (`data.ts`), guided setup (`init.ts`), `config` (`settings.ts`, `env-file.ts`), `chat` (`chat.ts`), `doctor` (`doctor.ts`), the systemd user service (`service.ts`), `update` (`update.ts`), and printing and prompts (`output.ts`, `terminal.ts`). |
+| [`src/mcp`](../src/mcp) | Remote MCP servers added in the control UI: their settings, sealed credentials and pending questions (`store.ts`), discovery, tool calls and approvals (`bridge.ts`), the SDK client and transports (`sdk.ts`), the OAuth callback (`http.ts`) and shared limits and names (`protocol.ts`). Servers from `mcp.json` are in `src/tools/mcp.ts`. |
 | [`src/executor.ts`](../src/executor.ts) | Separate restricted Docker job service. Only the executor account requires Docker permissions. |
-| [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`), web fetch and search (`web.ts`, `search.ts`), the Playwright browser (`browser.ts`, `page-snapshot.ts`), the operator's side of it (`browser-operator.ts`) and the proxy it reaches the network through (`egress.ts`), email attachments (`attachments.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
+| [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), file outlines (`outline.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`, `process.ts`), workspace snapshots for the Docker executor and its client (`workspace.ts`, `executor-client.ts`), safe git reads (`git-safety.ts`), web fetch and search (`web.ts`, `search.ts`), the Playwright browser (`browser.ts`, `page-snapshot.ts`), the operator's side of it (`browser-operator.ts`) and the proxy it reaches the network through (`egress.ts`), the machine's own outbound proxy (`proxy.ts`), email attachments (`attachments.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
 | [`src/webhooks`](../src/webhooks) | Events from outside services: reading `webhooks.json` (`config.ts`), and checking each service's signature and naming its event (`verify.ts`). |
-| [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), email addresses (`email.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
+| [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), why a run failed and whether to retry (`failures.ts`), email addresses (`email.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
 
 ## Observability
 
@@ -84,7 +162,7 @@ Goals feed a trusted routine, so `set_goal` needs approval in untrusted sessions
 
 ## Event lifecycle
 
-1. **Ingest.** An event arrives from `POST /events`, `always-on ingest`, a Discord message, an email, a control UI message, a fired timer or routine, an approval decision, or a background task. It is written to the inbox in one transaction. A second event with the same inbox ID, source and source ID is not inserted again. An event that matches a [routine's trigger](operations.md#start-on-an-event) is tied to that routine in the same transaction, delayed if the routine is at its hourly limit, and later runs in a batch of its own.
+1. **Ingest.** An event arrives from `POST /events`, a service's webhook (`POST /hooks/<name>`), a plugin, `always-on ingest`, a Discord message, an email, a control UI message, a fired timer or routine, an approval decision, or a background task. It is written to the inbox in one transaction. A second event with the same inbox ID, source and source ID is not inserted again. An event that matches a [routine's trigger](operations.md#start-on-an-event) is tied to that routine in the same transaction, delayed if the routine is at its hourly limit, and later runs in a batch of its own.
 2. **Claim.** The worker holds a lease on the inbox and renews it while a model call is active. It claims ready events grouped by session and keeps up to `WORKER_CONCURRENCY` sessions running at once. A slot that finishes takes the next waiting session right away. Events within one session run in order, and a failed event holds back the later ones in its session until it is retried.
 3. **Run.** The run loads the session transcript and the memory prefix, calls the model, and executes tool calls through the operator policy. Runs are bounded by wall time (`MAX_WALL_MS_PER_RUN`), turns (`MAX_TURNS_PER_RUN`) and tokens (`MAX_TOKENS_PER_RUN`), and the worker stops starting runs once a daily budget (`MAX_RUNS_PER_DAY`, `MAX_TOKENS_PER_DAY`) is spent. Daily budgets are tracked in UTC. When a spend wallet has been funded, the worker also reserves `MAX_BUDGET_USD_PER_RUN` before the run and charges the estimated token cost when it finishes. An unfunded wallet does not change this step.
 4. **Commit.** Results are written in transactions that first check the worker still owns its lease (a fenced lease), so a worker that lost the lease cannot overwrite its successor's work. If the worker exits mid-run, its successor can reclaim the event. Creating the STOP file aborts active runs. Processing failures back off before retrying and move to the dead-letter state after three attempts. A provider outage is told apart: the event waits with growing delays (15 seconds to 15 minutes, about six hours in total) without using its attempts or the day's runs, and you get one message a day about it. Nothing ends in silence: a run that reaches its turn limit says so, an event that is given up on is reported, and a background task reports to the session that started it.

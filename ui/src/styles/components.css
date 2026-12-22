@@ -824,6 +824,7 @@
   font-size: 12.5px;
   list-style: none;
   min-height: 24px;
+  overflow-wrap: anywhere;
   max-width: 100%;
 }
 
@@ -1164,6 +1165,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
+}
+
+.run-head .badge {
+  flex: none;
 }
 
 .run-key {

@@ -19,7 +19,7 @@ import {
   type OkResponse, type OutboxResponse, type OutreachResponse, type PluginsResponse, type PolicyView, type ReopenResponse,
   type RoutineHistoryResponse, type RoutineRunResponse, type RoutineToggleResponse, type RuleResponse, type RulesResponse, type SchedulesResponse, type SecretsView,
   type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
-  type SystemStatus, type UsageResponse, type WalletView, type WhoamiResponse,
+  type SystemStatus, type TasksResponse, type UsageResponse, type WalletView, type WhoamiResponse,
 } from "./types.js";
 
 /* ---------- route definitions ---------- */
@@ -128,6 +128,12 @@ export const controlRoutes = {
     method: "GET", path: "/api/approvals",
     query: z.object({ pending: flag }),
     returns: returns<ApprovalsResponse>(),
+  }),
+  tasks: route({ method: "GET", path: "/api/tasks", returns: returns<TasksResponse>() }),
+  stopTask: route({
+    method: "POST", path: "/api/tasks/:id/stop",
+    params: z.object({ id: segment("invalid task id") }),
+    returns: returns<OkResponse>(),
   }),
   schedules: route({ method: "GET", path: "/api/schedules", returns: returns<SchedulesResponse>() }),
   catalog: route({ method: "GET", path: "/api/catalog", returns: returns<CatalogResponse>() }),

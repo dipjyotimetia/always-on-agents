@@ -2,6 +2,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import type { LiveEvent } from "../../../src/http/ui/types.js";
 import { Feed } from "../components/FeedItem.js";
 import { Button, Panel, Tabs } from "../components/primitives.js";
+import { TaskList } from "../components/TaskList.js";
 import { RunList } from "../components/RunCard.js";
 import { IconPause, IconPlay } from "../components/icons.js";
 import { selectActive, selectFeed, useClearFeed, useLiveState } from "../lib/live.js";
@@ -59,7 +60,10 @@ export function Live() {
       >
         <Feed events={events} feed={feed} empty={filter === "all" && !session ? undefined : "Nothing matches this filter yet."} />
       </Panel>
-      <RunningNow />
+      <div className="stack">
+        <RunningNow />
+        <TaskList />
+      </div>
     </div>
   );
 }

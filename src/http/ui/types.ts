@@ -193,6 +193,26 @@ export type LastRun = { outcome: string; createdAt: string };
 
 export type RoutineWithLastRun = RoutineRow & { lastRun: LastRun | null };
 
+/** What a background task is doing: "approval" waits for the operator, "waiting" for its own follow-up. */
+export type TaskState = "running" | "approval" | "queued" | "waiting" | "done" | "failed" | "stopped";
+
+export type TaskRow = {
+  id: string;
+  sessionKey: string;
+  /** The session that started it. */
+  parentSessionKey: string | null;
+  state: TaskState;
+  /** Not over yet, so it can be stopped. */
+  open: boolean;
+  goal: string;
+  agent: string;
+  createdAt: string;
+  updatedAt: string;
+  /** When its follow-up is due, while it waits for one. */
+  dueAt: string | null;
+};
+export type TasksResponse = { tasks: TaskRow[] };
+
 export type SchedulesResponse = {
   routines: RoutineWithLastRun[];
   timers: TimerRow[];

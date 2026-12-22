@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
 import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
+import { listTasks, stopTask } from "../inbox/tasks.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
 import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
@@ -96,6 +97,12 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     return detail;
   },
   approvals: ({ query }, { db, config }) => ({ approvals: listApprovals(db, config, query.pending ? -1 : 100, query.pending) }),
+  tasks: (_, { db }) => ({ tasks: listTasks(db, "default") }),
+  stopTask: ({ params }, { db, deps }) => {
+    stopTask(db, { inboxId: "default", taskId: params.id, by: "the operator" });
+    deps.onEvent?.();
+    return { ok: true };
+  },
   schedules: (_, { db }) => listSchedules(db),
   catalog: (_, { config }) => listCatalog(config),
   memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),
@@ -338,6 +345,7 @@ const AUDITED: Changes = {
   runRoutine: ({ params }) => ({ action: "routine.run", target: params.name }),
   approveSkill: ({ params }) => ({ action: "skill.approve", target: params.name }),
   rejectSkill: ({ params }) => ({ action: "skill.reject", target: params.name }),
+  stopTask: ({ params }) => ({ action: "task.stop", target: params.id }),
   retryEvent: ({ params }) => ({ action: "event.retry", target: `event ${params.id}` }),
   resolveDelivery: ({ params, body }) => ({ action: `delivery.${body.decision}`, target: `message ${params.id}` }),
   fundWallet: ({ body }) => ({ action: "wallet.fund", target: body.account ?? "inbox:default", detail: `${body.amount} USD` }),

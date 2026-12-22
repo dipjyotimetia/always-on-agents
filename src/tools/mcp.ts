@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod";
+import { networkEnv } from "./proxy.js";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { isRecord, isStringArray, parseJson, stringField } from "../util/json.js";
@@ -15,7 +16,7 @@ import { log } from "../ops/log.js";
  *
  * Each server gets the variables listed in its env block (with ${VAR}
  * expanded from the runtime environment), PATH, and the MCP SDK's defaults
- * (HOME, USER, LOGNAME, SHELL, TERM), never the runtime's API keys. Servers run
+ * (HOME, USER, LOGNAME, SHELL, TERM), and the machine's proxy settings, never the runtime's API keys. Servers run
  * as the runtime's user outside the sandbox, so only configure ones you trust.
  * Tools are exposed as mcp__<server>__<tool>; the policy default for them is ask.
  */
@@ -102,7 +103,7 @@ export class McpManager {
           const transport = new StdioClientTransport({
             command: spec.command,
             args: spec.args ?? [],
-            env: expandEnv(spec.env),
+            env: { ...networkEnv({ credentials: true }), ...expandEnv(spec.env) },
             ...(spec.cwd ? { cwd: spec.cwd } : {}),
             stderr: "ignore",
           });

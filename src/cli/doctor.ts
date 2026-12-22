@@ -139,7 +139,14 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   }
 
   if (sandbox === "none") {
-    checks.push({ status: "warn", name: "Sandbox", detail: "none, so every shell command waits for your approval", fix: "install bubblewrap (sudo apt install bubblewrap)" });
+    // Installed but refused is the usual case inside a container, where installing it again changes nothing.
+    const refused = installation.bubblewrap !== null && config.sandbox !== "none";
+    checks.push({
+      status: "warn", name: "Sandbox",
+      detail: refused ? "bubblewrap cannot start here, so every shell command waits for your approval" : "none, so every shell command waits for your approval",
+      fix: refused ? "allow it user namespaces, or keep approving commands: docs/setup/sandboxes.md"
+        : config.sandbox === "none" ? "set SANDBOX=auto" : "install bubblewrap (sudo apt install bubblewrap)",
+    });
   } else {
     const works = /hidden|succeeded/.test(facts.sandboxProbe);
     checks.push({ status: works ? "ok" : "fail", name: "Sandbox", detail: works ? `${sandbox}, and it hides your data` : `${sandbox}: ${facts.sandboxProbe}` });

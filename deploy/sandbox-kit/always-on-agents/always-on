@@ -1,0 +1,22 @@
+#!/bin/sh
+# The CLI inside the sandbox, for example `always-on doctor`. The first call makes the
+# two secrets the service needs and keeps them in the data volume, which the agent's
+# file tools and sandboxed commands cannot read.
+set -eu
+umask 077
+data="${DATA_DIR:-/var/lib/always-on-agents/data}"
+secrets="$data/service.env"
+mkdir -p "$data"
+if [ ! -s "$secrets" ]; then
+  random() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+  tmp="$(mktemp "$data/.service.XXXXXX")"
+  printf 'APPROVAL_SECRET=%s\nWEBHOOK_SECRET=%s\n' "$(random)" "$(random)" > "$tmp"
+  # Of two first calls at once, one file wins and both use it.
+  ln "$tmp" "$secrets" 2>/dev/null || [ -s "$secrets" ]
+  rm -f "$tmp"
+fi
+set -a
+# shellcheck source=/dev/null
+. "$secrets"
+set +a
+exec bun /app/dist/cli.js "$@"

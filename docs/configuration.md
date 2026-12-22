@@ -46,7 +46,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `ALLOW_PUBLIC_BIND` | `false` | Allow a wildcard `HOST` outside a container. Only behind a firewall that keeps the port off the internet. |
 | `PORT` | `8787` | TCP port. |
 | `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. The Host header check is skipped on the socket. |
-| `ALLOWED_HOSTS` | empty | Extra `Host` header values accepted besides loopback, for example behind a reverse proxy. Include `:port` if clients send it. |
+| `ALLOWED_HOSTS` | empty | Extra `Host` header values accepted besides loopback names (on any port), for example behind a reverse proxy. Include `:port` if clients send it. |
 | `TRUSTED_PROXIES` | empty | Addresses or CIDR ranges your reverse proxy connects from, such as `127.0.0.1`. Its `X-Forwarded-For` then names the client for rate limits. Headers from any other address are ignored. See [reverse proxies](setup/remote-access.md#other-tunnels-and-reverse-proxies). |
 | `PUBLIC_ORIGIN` | unset | The one `https://` origin that proxy serves, such as `https://agent.example.com`. Turns on browser sign-in through it. Needs `TRUSTED_PROXIES`. |
 | `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |

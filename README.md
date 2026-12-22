@@ -1,8 +1,66 @@
-# always-on-agents
+<p align="center"><img src="docs/assets/banner.svg" alt="always-on-agents: a personal agent that keeps working when you close the laptop, and asks before it does anything risky" width="100%"></p>
 
-A Bun and TypeScript runtime for a personal agent that lives on your Linux machine. It reacts to Discord messages, email, webhooks, schedules and your approvals. It can read and write files, run sandboxed commands, browse the web, call MCP servers, use secrets from 1Password without seeing them, and fan work out to custom subagents. The service stays available while model calls happen in short, bounded runs. SQLite and a file-backed memory store preserve work across runs and process restarts. The design follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
+<p align="center">
+<a href="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml"><img src="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<img src="https://img.shields.io/badge/Bun-1.4.5%2B-ddf69b?logo=bun&logoColor=white&labelColor=1f2a1b" alt="Bun 1.4.5 or later">
+<img src="https://img.shields.io/badge/TypeScript-strict-ddf69b?logo=typescript&logoColor=white&labelColor=1f2a1b" alt="Strict TypeScript">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ddf69b?labelColor=1f2a1b" alt="MIT license"></a>
+</p>
 
-Showcase site: <https://dipjyotimetia.github.io/always-on-agents/>
+<p align="center">
+<a href="#install">Install</a> · <a href="#see-it-work">See it work</a> · <a href="#features">Features</a> · <a href="#run-it-in-any-sandbox">Sandboxes</a> · <a href="#how-it-works">How it works</a> · <a href="#documentation">Docs</a> · <a href="https://dipjyotimetia.github.io/always-on-agents/">Website</a>
+</p>
+
+One Bun and TypeScript process that runs a personal agent around the clock. It reacts to Discord, email, webhooks and schedules. It works with files, commands, the web, MCP servers and secrets it never sees, and hands work out to subagents. Each model call is a short, bounded run, and SQLite keeps everything that matters between them, so a crash or a restart loses nothing. The design follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
+
+<p align="center"><img src="docs/assets/approve.gif" alt="You ask the agent to chase an invoice. It drafts the email, stops, and sends it only after you press Approve." width="100%"></p>
+<p align="center"><sub>Ask for something. It does the reading and drafting, then stops at the step that needs you.</sub></p>
+
+## See it work
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/assets/live.gif" alt="The live view while three subagents work in parallel, then stopping a background task" width="100%"><br><b>Fan out, and watch</b><br>One question becomes three parallel subagents. Every model turn and tool call shows up live, and a background task stops with one button.</td>
+<td width="50%" valign="top"><img src="docs/assets/browser.gif" alt="Taking over the agent's browser to type a sign-in code, then handing it back" width="100%"><br><b>Take over the browser</b><br>The agent meets a sign-in code. You type it into its browser, hand the page back, and it carries on. What you type is not stored.</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="34%" align="center"><img src="docs/assets/phone.gif" alt="Approving a command from a phone" width="260"></td>
+<td valign="middle">
+
+### In your pocket
+
+The control UI works on a phone, over [Tailscale](docs/setup/tailscale.md) with your tailnet identity or with a password.
+
+- Approve or deny the exact command, email or request
+- Follow a run while it happens
+- Pause the agent from the top bar
+- Prefer chat? [Discord](docs/setup/discord.md) has the same approval buttons
+
+</td>
+</tr>
+</table>
+
+### A closer look
+
+<table>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/overview-light.webp"><img src="docs/assets/overview-dark.webp" alt="The overview page" width="100%"></picture><br><b>Overview</b><br>What it is doing, what it needs from you and what it costs.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/audit-light.webp"><img src="docs/assets/audit-dark.webp" alt="The audit log" width="100%"></picture><br><b>Audit log</b><br>Every tool call, in a hash chain you can check. Here, an email tried to get at an SSH key and was refused.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/goals-light.webp"><img src="docs/assets/goals-dark.webp" alt="The goals page" width="100%"></picture><br><b>Goals</b><br>Long-running goals it moves forward on a heartbeat, with a limit on how often it may bother you.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/usage-light.webp"><img src="docs/assets/usage-dark.webp" alt="The usage page" width="100%"></picture><br><b>Usage</b><br>Spend and tokens by agent and day, with daily caps and an optional prepaid wallet.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/policy-light.webp"><img src="docs/assets/policy-dark.webp" alt="The policy page" width="100%"></picture><br><b>Policy</b><br>What it may do alone, what it must ask about and what it may never do.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/live-light.webp"><img src="docs/assets/live-dark.webp" alt="The live view with a list of background tasks" width="100%"></picture><br><b>Background tasks</b><br>Work that goes on by itself for hours or days. See where each task is, and stop the ones you no longer need.</td>
+</tr>
+</table>
+
+<p align="center"><sub>Recorded from the real control UI with made-up data and a scripted model, by <a href="scripts/readme-media.ts">scripts/readme-media.ts</a>. The screenshots follow your GitHub theme.</sub></p>
 
 ## Install
 
@@ -49,28 +107,98 @@ Read [the script](scripts/setup.sh) before you pipe it into a shell. It generate
 ./scripts/setup.sh --with-langfuse        # self-hosted Langfuse for LLM traces
 ```
 
-Langfuse is optional. Leave its keys unset to skip it. To disable an existing installation, run `./scripts/setup.sh --without-langfuse`. This keeps the keys for reuse and sets `LANGFUSE_ENABLED=false` without affecting Grafana. Run `./scripts/setup.sh --with-langfuse` to re-enable the local stack.
-
-`--with-observability` adds the Compose `observability` profile: every run, model call and tool call becomes an OpenTelemetry trace, with metrics for runs, tokens, cost and queues on a provisioned dashboard at <http://localhost:3000>. `--with-langfuse` adds a self-hosted Langfuse at <http://localhost:3100> with a project, API keys and a login created for you. Both can run together, and the control UI links each run to its trace. To send to a backend you already run (Grafana Cloud, Honeycomb, Langfuse Cloud), set `OTEL_EXPORTER_OTLP_ENDPOINT` or the `LANGFUSE_*` keys instead; see [Observability](docs/observability.md).
+Every run, model call and tool call becomes an OpenTelemetry trace, and the control UI links each run to its trace. Both are optional and can run together. `./scripts/setup.sh --without-langfuse` turns Langfuse off and keeps its keys. To use a backend you already have, see [Observability](docs/observability.md).
 
 ## Features
+
+### Keeps going
 
 - **Durable by design.** A SQLite inbox, timers, outbox and run log. Events are deduplicated, retried with backoff and dead-lettered; a leased worker can crash mid-run and its successor picks up the work.
 - **Looks after itself.** A verified backup every day, with an optional copy on another disk. Updates that back up first, check the release's checksum, wait for work to finish and undo themselves when the new version does not start.
 - **Bounded runs.** Per-run limits on turns, tokens and wall time, and daily run and token budgets.
-- **Spend wallet.** An optional purse. Until you fund it, the daily caps work as before. Once funded, each run reserves the per-run budget and then charges the estimated token cost. The agent can read the balance and cannot add credits.
-- **Local secret vault.** `always-on vault put` seals a value on disk. A catalog entry with `vault:name` uses it the same way as a 1Password or env secret: the agent never sees the value.
+- **Routines and follow-ups.** Routines on an interval, a cron schedule or an incoming event such as an email from one sender, each with its own session and history, routines that run an approved skill, and agent-scheduled follow-ups. The agent can propose a routine; you approve it.
+- **Goals, heartbeat and an outreach budget.** Long-horizon goals the agent advances on a code-provisioned heartbeat, and unsolicited suggestions limited in code by a daily cap, quiet hours, declined topics and a backoff. See [Persistent-agent patterns](docs/architecture.md#persistent-agent-patterns).
+
+### Stays in bounds
+
 - **Approvals for risky actions.** An operator policy decides every tool call: allow, ask or deny. `ask` stores the exact arguments and runs them once after you approve from the control UI, Discord, the CLI or HTTP.
 - **Permission rules you manage in the UI.** Always allow one exact command or tool from its approval card, ask first, or never. Always-allow rules expire and never apply once a session has read untrusted content.
 - **An audit log that shows tampering.** Every tool call with what became of it, and every approval, rule, routine and control change, with who made it, in append-only hash chains you can verify. Suspicious calls, such as a try at credential files, are flagged and sent to you.
 - **Host access with a sandbox.** File tools limited to a workspace and read roots, and commands in bubblewrap or [disposable Docker containers](docs/setup/docker-commands.md) with networking off by default. Workspace checkpoints you can diff and roll back.
 - **Untrusted content is tracked.** Sessions that read webhooks, email, web pages or MCP output are marked untrusted, and their risky actions need approval.
+- **Local secret vault.** `always-on vault put` seals a value on disk. A catalog entry with `vault:name` uses it the same way as a 1Password or env secret: the agent never sees the value.
+- **Spend wallet.** An optional purse. Until you fund it, the daily caps work as before. Once funded, each run reserves the per-run budget and then charges the estimated token cost. The agent can read the balance and cannot add credits.
+
+### Gets work done
+
 - **Several models.** Anthropic, OpenAI or Gemini through their official SDKs, with fallback, or the Claude Agent SDK as an alternative engine. A deterministic mock model for tests.
-- **Routines and follow-ups.** Routines on an interval, a cron schedule or an incoming event such as an email from one sender, each with its own session and history, routines that run an approved skill, and agent-scheduled follow-ups. The agent can propose a routine; you approve it.
-- **Goals, heartbeat and an outreach budget.** Long-horizon goals the agent advances on a code-provisioned heartbeat, and unsolicited suggestions limited in code by a daily cap, quiet hours, declined topics and a backoff. See [Persistent-agent patterns](docs/architecture.md#persistent-agent-patterns).
-- **Custom agents and skills.** Markdown agent definitions for parallel subagents and durable background tasks, operator-approved skills, session search and nightly memory curation.
-- **Control UI.** A React app served by the agent itself, with live runs, conversations, approvals, goals and outreach, schedules, memory, usage, policy, secrets and logs. It works on a phone and is reachable over Tailscale with your tailnet identity.
+- **Custom agents and skills.** Markdown agent definitions for parallel subagents, durable background tasks that you or the agent can stop, operator-approved skills, session search and nightly memory curation.
 - **Chat and email.** A Discord adapter with approval buttons, and an AgentMail inbox where every outbound email is approved.
+- **Control UI.** A React app served by the agent itself, with live runs, conversations, approvals, goals and outreach, schedules, memory, usage, policy, secrets and logs. It works on a phone and is reachable over Tailscale with your tailnet identity.
+
+## Run it in any sandbox
+
+The whole agent runs inside a sandbox with no privileges, no kernel features and no direct route to the internet: one writable folder, one port and a way to the model provider are enough. If the outer sandbox does not allow the inner one that the agent uses for its commands, it says so and asks you before every command.
+
+| Sandbox | How |
+| --- | --- |
+| [Docker Sandboxes](docs/setup/sandboxes.md#docker-sandboxes) | `sbx run -d --name always-on ./deploy/sandbox-kit/always-on-agents` |
+| [gVisor](docs/setup/sandboxes.md#gvisor) | `runtime: runsc` in a Compose override |
+| [Kubernetes and containerd](docs/setup/sandboxes.md) | Any non-root user, a read-only root and a volume |
+| [Hardened Docker](docs/setup/docker.md) | What `setup.sh` starts: non-root, read-only, no capabilities |
+
+[Run it inside a sandbox](docs/setup/sandboxes.md) says what each one needs, and which of them CI runs and which have only been checked by hand or not at all.
+
+## How it works
+
+```mermaid
+flowchart TB
+    subgraph Sources["What wakes it"]
+        direction LR
+        You(["You: control UI, Discord, CLI"])
+        World(["Email, webhooks, plugins"])
+    end
+
+    subgraph Service["One Bun process, on your machine or in any sandbox"]
+        Inbox[("Inbox<br/>deduplicated, in order per session")]
+        Scheduler["Scheduler<br/>routines, follow-ups, heartbeat"]
+        Worker["Leased worker<br/>several sessions at once"]
+        Run["Bounded run<br/>native loop or Claude Agent SDK"]
+        Policy{"Policy and your rules"}
+        Approval[("Waiting for approval<br/>exact arguments stored")]
+        Tools["Tools<br/>files, web, browser, MCP, plugins, secrets"]
+        Outbox[("Outbox<br/>idempotency keys")]
+        Memory[("Sessions, memory, goals")]
+    end
+
+    Shell["Command sandbox<br/>bubblewrap or Docker, offline by default"]
+    Model(["Model provider<br/>Anthropic, OpenAI, Gemini"])
+    Out(["Discord, email, your webhook"])
+
+    You -->|"trusted"| Inbox
+    World -->|"always untrusted"| Inbox
+    Scheduler -->|"insert due event"| Inbox
+    Inbox -->|"claim by session"| Worker
+    Worker --> Run
+    Run <--> Model
+    Run <--> Memory
+    Run -->|"spawn a background task"| Inbox
+    Run -->|"every tool call"| Policy
+    Policy -->|"allow"| Tools
+    Policy -->|"ask"| Approval
+    Approval -->|"you approve: run once"| Tools
+    Tools --> Shell
+    Run -->|"schedule a follow-up"| Scheduler
+    Run -->|"message or approval request"| Outbox
+    Outbox -->|"dispatcher"| Out
+
+    classDef store fill:#26301d,stroke:#8aa45f,color:#f4f6ee
+    classDef gate fill:#ddf69b,stroke:#5c7430,color:#1f2a1b
+    class Inbox,Outbox,Memory,Approval store
+    class Policy gate
+```
+
+Events land in a durable inbox. A leased worker claims them per session and starts a bounded run. Every tool call goes through the policy, and what needs you is stored with its exact arguments and runs once, after you approve. See [Architecture](docs/architecture.md) for the lifecycle, [where things run](docs/architecture.md#where-things-run), the module map and the trust model.
 
 ## Run it from source
 
@@ -112,35 +240,17 @@ Add-ons for either setup:
 | AgentMail | An email inbox for the agent, with approved replies. | [Email](docs/setup/email.md) |
 | Observability | OpenTelemetry traces and metrics in Grafana, or LLM traces in Langfuse. | [Observability](docs/observability.md) |
 
-## How it works
-
-```mermaid
-flowchart TD
-    Ingress["Webhook, CLI, Discord, email or control UI"] --> Inbox[("SQLite inbox")]
-    Timers[("Follow-ups and routines")] --> Scheduler["Scheduler"]
-    Scheduler -->|"Insert due event"| Inbox
-    Inbox -->|"Claim ready events"| Worker["Leased worker"]
-    Worker -->|"Batch by session"| Run["Bounded agent run"]
-    Run <-->|"Load and save context"| Memory[("Sessions and file-backed memory")]
-    Run <-->|"Messages and tool calls"| Model["Model provider"]
-    Run -->|"Schedule a follow-up"| Timers
-    Run -->|"Queue a notification or approval request"| Outbox[("SQLite outbox")]
-    Outbox --> Dispatcher["Dispatcher"]
-    Dispatcher -->|"Deliver with idempotency key"| Receiver["Chat adapter, connector or webhook receiver"]
-    Run -->|"Record a quiet outcome"| Silence["Run log"]
-```
-
-Events land in a durable inbox. A leased worker claims them per session and starts a bounded run. The run calls the model and tools through the operator policy, and anything that needs you is stored as an approval request and delivered through the outbox. See [Architecture](docs/architecture.md) for the full lifecycle, the module map and the trust model.
-
 ## Documentation
 
-- [Architecture](docs/architecture.md): primitives, module map, event lifecycle, engines, trust and taint.
+- [Architecture](docs/architecture.md): diagrams, primitives, module map, event lifecycle, engines, trust and taint.
 - [Plugins](docs/plugins.md): follow accounts on [X](docs/setup/x.md), or write your own.
 - [Configuration](docs/configuration.md): every environment variable, `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](docs/operations.md): CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
 - [Tools, agents and skills](docs/tools-and-agents.md): the tool list, browser, MCP, custom agents, memory and checkpoints.
 - [Observability](docs/observability.md): OpenTelemetry, Langfuse, and the bundled Grafana and Langfuse stacks.
 - [Security model and limits](docs/security.md).
+- [Run it inside a sandbox](docs/setup/sandboxes.md): Docker Sandboxes, gVisor, Kubernetes and proxy-only networks.
+- [Webhooks](docs/setup/webhooks.md) from GitHub, GitLab, Stripe, Slack and others, and [remote access](docs/setup/remote-access.md).
 - Setup: [quick start](docs/setup/quickstart.md), [systemd](docs/setup/linux-systemd.md), [Docker](docs/setup/docker.md), [Tailscale](docs/setup/tailscale.md), [1Password](docs/setup/1password.md), [Discord](docs/setup/discord.md), [Email](docs/setup/email.md).
 - [Development](docs/development.md): scripts, typing and lint rules, tests, extending the runtime, CI.
 

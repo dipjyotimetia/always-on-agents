@@ -290,7 +290,7 @@ export function createRuntime(opts: {
       if (sandbox === "none") {
         log.warn("runtime.warning", {
           message: `${sandboxOffReason(config)}: run_command and Bash always require approval. ` +
-            "Install bubblewrap to sandbox commands; under Docker see docs/setup/docker.md.",
+            "Install bubblewrap to sandbox commands; inside a container or sandbox see docs/setup/sandboxes.md.",
         });
       }
 

@@ -2,6 +2,8 @@
 
 To run individual commands in disposable containers from a native Linux service, see [Docker command sandbox](docker-commands.md). Keep the Docker socket out of Compose.
 
+For Docker Sandboxes, gVisor, Kubernetes and networks behind a proxy, see [Run it inside a sandbox](sandboxes.md).
+
 Docker gives the agent an isolated container that sees only the image, its data volume and folders you mount. For full host administration (systemd, packages, your home), run it natively under [systemd](linux-systemd.md) instead.
 
 [`compose.yaml`](../../compose.yaml) runs the published image (or builds it from the [`Dockerfile`](../../Dockerfile): Bun, bubblewrap, git and a headless Chromium matched to Playwright) as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
@@ -21,7 +23,7 @@ docker compose exec agent bun dist/cli.js approval list
 
 Compose 2.24.0 or later is needed.
 
-The control UI is on `http://127.0.0.1:8787/ui` (loopback only). Inside the container the runtime listens on all interfaces, which is why both secrets are required; Compose refuses to start without them. If you publish a different host port with `PORT`, add `localhost:<port>` to `ALLOWED_HOSTS`.
+The control UI is on `http://127.0.0.1:8787/ui` (loopback only). Inside the container the runtime listens on all interfaces, which is why both secrets are required; Compose refuses to start without them. `PORT` publishes it on another host port.
 
 Run any other CLI command the same way: `docker compose exec agent bun dist/cli.js <command>`. See the [CLI reference](../operations.md#cli-reference).
 
