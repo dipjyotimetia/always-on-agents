@@ -51,22 +51,39 @@ export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 type ViewableQuery<T> = { data: T | undefined; isError: boolean; error: unknown; refetch(): unknown };
 
 export function QueryView<T>({
-  query, children, skeleton,
-}: { query: ViewableQuery<T>; children(data: T): ReactNode; skeleton?: ReactNode }) {
+  query,
+  children,
+  skeleton,
+}: {
+  query: ViewableQuery<T>;
+  children(data: T): ReactNode;
+  skeleton?: ReactNode;
+}) {
   if (query.data !== undefined) return <>{children(query.data)}</>;
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   return <>{skeleton ?? <Skeleton lines={4} />}</>;
 }
 
 /** "Load more" under a paged list; nothing once the last page is in. */
-export function LoadMore({ query }: {
+export function LoadMore({
+  query,
+}: {
   query: { hasNextPage: boolean; isFetchingNextPage: boolean; isFetchNextPageError: boolean; fetchNextPage(): unknown };
 }) {
   if (!query.hasNextPage) return null;
   return (
     <div className="actions actions-center">
-      <Button size="small" variant="ghost" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-        {query.isFetchingNextPage ? "Loading…" : query.isFetchNextPageError ? "Could not load more. Try again" : "Load more"}
+      <Button
+        size="small"
+        variant="ghost"
+        disabled={query.isFetchingNextPage}
+        onClick={() => void query.fetchNextPage()}
+      >
+        {query.isFetchingNextPage
+          ? "Loading…"
+          : query.isFetchNextPageError
+            ? "Could not load more. Try again"
+            : "Load more"}
       </Button>
     </div>
   );

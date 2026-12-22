@@ -1,11 +1,30 @@
 import { Database } from "bun:sqlite";
 import {
-  createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual,
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  scrypt,
+  timingSafeEqual,
 } from "node:crypto";
 import { once } from "node:events";
 import {
-  chmodSync, closeSync, cpSync, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync,
-  readSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync,
+  closeSync,
+  cpSync,
+  createReadStream,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from "node:fs";
 import { open as openFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -221,7 +240,14 @@ function frameAad(headerDigest: Buffer, counter: number, final: boolean): Buffer
   return aad;
 }
 
-function sealFrame(key: Buffer, prefix: Buffer, digest: Buffer, counter: number, final: boolean, plain: Buffer): Buffer {
+function sealFrame(
+  key: Buffer,
+  prefix: Buffer,
+  digest: Buffer,
+  counter: number,
+  final: boolean,
+  plain: Buffer,
+): Buffer {
   if (counter > 0xffff_ffff) throw new BackupError("archive too large for one key");
   const cipher = createCipheriv("aes-256-gcm", key, frameNonce(prefix, counter));
   cipher.setAAD(frameAad(digest, counter, final));
@@ -233,7 +259,11 @@ function sealFrame(key: Buffer, prefix: Buffer, digest: Buffer, counter: number,
 }
 
 async function* encryptFrames(
-  source: AsyncIterable<Buffer>, key: Buffer, prefix: Buffer, digest: Buffer, chunkSize: number,
+  source: AsyncIterable<Buffer>,
+  key: Buffer,
+  prefix: Buffer,
+  digest: Buffer,
+  chunkSize: number,
 ): AsyncGenerator<Buffer> {
   let pending: Buffer = Buffer.alloc(0);
   let counter = 0;
@@ -250,7 +280,11 @@ async function* encryptFrames(
 }
 
 async function* decryptFrames(
-  reader: ByteReader, key: Buffer, prefix: Buffer, digest: Buffer, chunkSize: number,
+  reader: ByteReader,
+  key: Buffer,
+  prefix: Buffer,
+  digest: Buffer,
+  chunkSize: number,
 ): AsyncGenerator<Buffer> {
   for (let counter = 0; ; counter += 1) {
     if (counter > 0xffff_ffff) throw new BackupError("archive has too many frames");
@@ -318,7 +352,8 @@ function intIn(record: JsonObject, key: string, min: number, max: number): numbe
 function parseHeader(raw: unknown): Header {
   if (!isRecord(raw)) throw new BackupError("archive header is not an object");
   const format = intIn(raw, "format", 1, 1_000_000);
-  if (format > FORMAT) throw new BackupError(`archive format ${format} is newer than this build reads (${FORMAT}); upgrade first`);
+  if (format > FORMAT)
+    throw new BackupError(`archive format ${format} is newer than this build reads (${FORMAT}); upgrade first`);
   if (stringField(raw, "compression") !== "gzip") throw new BackupError("archive uses an unknown compression");
   const { encrypted, kdf, cipher } = raw;
   if (typeof encrypted !== "boolean") throw new BackupError("archive header is missing 'encrypted'");
@@ -336,7 +371,9 @@ function parseHeader(raw: unknown): Header {
     throw new BackupError("encrypted archive header is incomplete");
   }
   return {
-    format, compression: "gzip", encrypted,
+    format,
+    compression: "gzip",
+    encrypted,
     kdf: { name: "scrypt", N, r: intIn(kdf, "r", 1, 32), p: intIn(kdf, "p", 1, 16), salt, check },
     cipher: { name: "aes-256-gcm", chunkSize: intIn(cipher, "chunkSize", 1024, 16 * CHUNK), noncePrefix },
   };
@@ -372,7 +409,13 @@ export function assertSafeEntryPath(entryPath: string): void {
   if (parts.some((part) => part === "" || part === "." || part === "..")) throw bad("path traversal");
   const [root, first] = parts;
   if (parts.length < 2 || (root !== "data" && root !== "workspace")) throw bad("outside data/ and workspace/");
-  if (root === "data" && (first?.toLowerCase().startsWith(PASSWORD_FILE) || first === "backups" || first === "STOP" || first?.startsWith(".restore-"))) {
+  if (
+    root === "data" &&
+    (first?.toLowerCase().startsWith(PASSWORD_FILE) ||
+      first === "backups" ||
+      first === "STOP" ||
+      first?.startsWith(".restore-"))
+  ) {
     throw bad("reserved DATA_DIR path");
   }
 }
@@ -380,7 +423,8 @@ export function assertSafeEntryPath(entryPath: string): void {
 /** Resolve an archive path under a root, and prove it stays there. */
 function targetFor(root: string, relative: string): string {
   const full = path.resolve(root, ...relative.split("/"));
-  if (full !== root && !full.startsWith(root + path.sep)) throw new BackupError(`archive entry ${relative} escapes the target`);
+  if (full !== root && !full.startsWith(root + path.sep))
+    throw new BackupError(`archive entry ${relative} escapes the target`);
   return full;
 }
 
@@ -458,7 +502,9 @@ function countRows(db: Database): BackupCounts {
 
 function instanceIdOf(db: Database): string | null {
   try {
-    return db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'instance_id'").get()?.value ?? null;
+    return (
+      db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'instance_id'").get()?.value ?? null
+    );
   } catch {
     return null;
   }
@@ -548,9 +594,12 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
       if (copy.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operator_sessions'").get()) {
         copy.run("PRAGMA secure_delete=ON; DELETE FROM operator_sessions; PRAGMA wal_checkpoint(TRUNCATE)");
       }
-      const integrity = copy.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all()
+      const integrity = copy
+        .query<{ integrity_check: string }, []>("PRAGMA integrity_check")
+        .all()
         .map((row) => row.integrity_check);
-      if (integrity.join() !== "ok") throw new BackupError(`database snapshot failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
+      if (integrity.join() !== "ok")
+        throw new BackupError(`database snapshot failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
       manifestCounts = countRows(copy);
       schemaVersion = storedSchemaVersion(copy);
       instanceId = instanceIdOf(copy);
@@ -564,21 +613,40 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
     let vaultKey: Manifest["vaultKey"];
     if (config.vaultKey) {
       vaultKey = "env";
-      warnings.push("the vault key comes from VAULT_KEY and is not in the archive; keep it with the backup, a restore needs it");
+      warnings.push(
+        "the vault key comes from VAULT_KEY and is not in the archive; keep it with the backup, a restore needs it",
+      );
     } else if (!existsSync(vaultFile)) {
       vaultKey = "none";
     } else if (encrypted || opts.includeVaultKey) {
       vaultKey = "included";
       sources.push({ entry: "data/vault.key", file: vaultFile });
-      if (!encrypted) warnings.push("the vault key is in an UNENCRYPTED archive: anyone with the file can open every vault entry");
+      if (!encrypted)
+        warnings.push("the vault key is in an UNENCRYPTED archive: anyone with the file can open every vault entry");
     } else {
       vaultKey = "excluded";
-      warnings.push("the vault key is not in this unencrypted archive; copy DATA_DIR/vault.key separately, or use a passphrase");
+      warnings.push(
+        "the vault key is not in this unencrypted archive; copy DATA_DIR/vault.key separately, or use a passphrase",
+      );
     }
 
     // What a backup holds, from the paths the runtime owns.
-    const files = [config.policyPath, config.secretsPath, config.mcpConfigPath, config.pricingPath, config.pluginsConfigPath, config.webhooksConfigPath];
-    const dirs = [config.memoryDir, config.transcriptsDir, config.agentsDir, config.skillsDir, config.skillsPendingDir, config.pluginsDir];
+    const files = [
+      config.policyPath,
+      config.secretsPath,
+      config.mcpConfigPath,
+      config.pricingPath,
+      config.pluginsConfigPath,
+      config.webhooksConfigPath,
+    ];
+    const dirs = [
+      config.memoryDir,
+      config.transcriptsDir,
+      config.agentsDir,
+      config.skillsDir,
+      config.skillsPendingDir,
+      config.pluginsDir,
+    ];
     if (opts.includeWorkspace) dirs.push(config.checkpointsDir);
     const rel = (file: string) => path.relative(config.dataDir, file).split(path.sep).join("/");
     for (const file of files) {
@@ -740,7 +808,9 @@ async function readHeader(reader: ByteReader): Promise<{ header: Header; digest:
   } catch {
     throw new BackupError("archive header is not valid JSON");
   }
-  const digest = createHash("sha256").update(Buffer.concat([magic, lengthBytes, json])).digest();
+  const digest = createHash("sha256")
+    .update(Buffer.concat([magic, lengthBytes, json]))
+    .digest();
   return { header: parseHeader(raw), digest };
 }
 
@@ -762,7 +832,9 @@ async function readArchive(input: ArchiveInput, passphrase: string | undefined, 
       const { kdf, cipher } = header;
       if (!kdf || !cipher) throw new BackupError("encrypted archive header is incomplete");
       if (passphrase === undefined) {
-        throw new BackupError("the archive is encrypted: give --passphrase-file, BACKUP_PASSPHRASE_FILE or BACKUP_PASSPHRASE");
+        throw new BackupError(
+          "the archive is encrypted: give --passphrase-file, BACKUP_PASSPHRASE_FILE or BACKUP_PASSPHRASE",
+        );
       }
       const key = await deriveKey(passphrase, Buffer.from(kdf.salt, "base64"), kdf.N, kdf.r, kdf.p);
       const expected = Buffer.from(kdf.check);
@@ -812,7 +884,10 @@ async function readArchive(input: ArchiveInput, passphrase: string | undefined, 
         consumed = true;
       })();
       await onEntry(entry, mode, size, data);
-      if (!consumed) for await (const _ of data) { /* drain what the sink did not read */ }
+      if (!consumed)
+        for await (const _ of data) {
+          /* drain what the sink did not read */
+        }
       seen.set(entry, { size, sha256: hash.digest("hex") });
     }
     if (!(await reader.atEnd())) throw new BackupError("archive has data after its end marker");
@@ -823,7 +898,8 @@ async function readArchive(input: ArchiveInput, passphrase: string | undefined, 
       listed.add(file.path);
       const got = seen.get(file.path);
       if (!got) throw new BackupError(`archive is missing ${file.path}`);
-      if (got.size !== file.size || got.sha256 !== file.sha256) throw new BackupError(`checksum mismatch for ${file.path}`);
+      if (got.size !== file.size || got.sha256 !== file.sha256)
+        throw new BackupError(`checksum mismatch for ${file.path}`);
     }
     for (const entry of seen.keys()) {
       if (!listed.has(entry)) throw new BackupError(`archive has ${entry}, which its manifest does not list`);
@@ -880,7 +956,9 @@ function parseManifest(text: string): Manifest {
     workspace,
     files: parsedFiles,
     excluded: Array.isArray(excluded)
-      ? excluded.filter(isRecord).map((item) => ({ path: stringField(item, "path") ?? "", reason: stringField(item, "reason") ?? "" }))
+      ? excluded
+          .filter(isRecord)
+          .map((item) => ({ path: stringField(item, "path") ?? "", reason: stringField(item, "reason") ?? "" }))
       : [],
     counts: {
       pendingEvents: n("pendingEvents"),
@@ -908,7 +986,10 @@ async function writeEntryFile(file: string, mode: number, data: AsyncIterable<Bu
 function integrityOf(dbFile: string): string[] {
   const db = new Database(dbFile, { readonly: true, strict: true });
   try {
-    return db.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all().map((row) => row.integrity_check);
+    return db
+      .query<{ integrity_check: string }, []>("PRAGMA integrity_check")
+      .all()
+      .map((row) => row.integrity_check);
   } finally {
     db.close();
   }
@@ -936,7 +1017,11 @@ export type VerifyResult = {
 };
 
 /** Check an archive end to end: header, authentication, every checksum, and integrity_check of its database. */
-export async function verifyBackup(opts: { input: ArchiveInput; passphrase?: string; tmpDir: string }): Promise<VerifyResult> {
+export async function verifyBackup(opts: {
+  input: ArchiveInput;
+  passphrase?: string;
+  tmpDir: string;
+}): Promise<VerifyResult> {
   ensurePrivateDir(opts.tmpDir);
   const work = path.join(opts.tmpDir, `.verify-${fileTimestamp()}-${process.pid}`);
   ensurePrivateDir(work);
@@ -952,7 +1037,8 @@ export async function verifyBackup(opts: { input: ArchiveInput; passphrase?: str
     });
     if (!dbFile) throw new BackupError("archive has no database");
     const integrity = integrityOf(dbFile);
-    if (integrity.join() !== "ok") throw new BackupError(`database failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
+    if (integrity.join() !== "ok")
+      throw new BackupError(`database failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
     const archiveSchema = schemaOf(dbFile);
     return {
       ok: true,
@@ -991,7 +1077,10 @@ export type ReconcileReport = {
 
 export type RestoreResult = {
   restoredFrom: string;
-  manifest: Pick<Manifest, "createdAt" | "appVersion" | "schemaVersion" | "instanceId" | "encrypted" | "vaultKey" | "workspace">;
+  manifest: Pick<
+    Manifest,
+    "createdAt" | "appVersion" | "schemaVersion" | "instanceId" | "encrypted" | "vaultKey" | "workspace"
+  >;
   files: number;
   previousData: string | null;
   stopped: boolean;
@@ -1016,9 +1105,12 @@ export function liveLeases(dbPath: string, now = new Date()): LiveLease[] {
   const db = new Database(dbPath, { readonly: true, strict: true });
   try {
     db.run("PRAGMA busy_timeout = 5000");
-    const table = db.query<{ one: number }, []>("SELECT 1 AS one FROM sqlite_master WHERE type = 'table' AND name = 'leases'").get();
+    const table = db
+      .query<{ one: number }, []>("SELECT 1 AS one FROM sqlite_master WHERE type = 'table' AND name = 'leases'")
+      .get();
     if (!table) return [];
-    return db.query<LiveLease, [string]>("SELECT inbox_id, owner, expires_at FROM leases WHERE expires_at > ?")
+    return db
+      .query<LiveLease, [string]>("SELECT inbox_id, owner, expires_at FROM leases WHERE expires_at > ?")
       .all(now.toISOString());
   } finally {
     db.close();
@@ -1028,11 +1120,15 @@ export function liveLeases(dbPath: string, now = new Date()): LiveLease[] {
 function assertNotRunning(config: Config): void {
   const leases = liveLeases(config.dbPath);
   if (leases.length === 0) return;
-  const until = leases.map((lease) => lease.expires_at).sort().at(-1) ?? "";
+  const until =
+    leases
+      .map((lease) => lease.expires_at)
+      .sort()
+      .at(-1) ?? "";
   throw new BackupError(
     `the runtime is using ${config.dbPath} (worker lease held until ${until}). Stop it first: ` +
-    "`always-on service stop`, `systemctl stop always-on-agents` for a system unit, or `docker compose stop agent` and run the restore with " +
-    "`docker compose run --rm -T agent restore - < backup.aoa`. A crashed process's lease expires after 30 s.",
+      "`always-on service stop`, `systemctl stop always-on-agents` for a system unit, or `docker compose stop agent` and run the restore with " +
+      "`docker compose run --rm -T agent restore - < backup.aoa`. A crashed process's lease expires after 30 s.",
   );
 }
 
@@ -1078,16 +1174,20 @@ function skipUsedOutboxIds(db: Database, now = Date.now()): void {
 export function reconcileAfterRestore(db: Database): ReconcileReport {
   db.run("DELETE FROM operator_sessions");
   skipUsedOutboxIds(db);
-  const inboxes = db.query<{ inbox_id: string }, []>("SELECT DISTINCT inbox_id FROM events WHERE status = 'running'").all();
+  const inboxes = db
+    .query<{ inbox_id: string }, []>("SELECT DISTINCT inbox_id FROM events WHERE status = 'running'")
+    .all();
   let eventsRequeued = 0;
   for (const { inbox_id: inboxId } of inboxes) eventsRequeued += reclaimStaleRunning(db, inboxId);
   const outboxUncertain = markSendingUncertain(
-    db, "uncertain: was being sent when the backup was taken and may have been delivered; check, then `always-on outbox reconcile <id> missing`",
+    db,
+    "uncertain: was being sent when the backup was taken and may have been delivered; check, then `always-on outbox reconcile <id> missing`",
   );
   const approvalsExpired = expireDeferredCalls(db);
   // No run survives a restore, so every open hold is released.
   const holdsReleased = releaseExpiredHolds(db, FAR_FUTURE);
-  const leasesCleared = db.prepare("UPDATE leases SET expires_at = ? WHERE expires_at > ?")
+  const leasesCleared = db
+    .prepare("UPDATE leases SET expires_at = ? WHERE expires_at > ?")
     .run(new Date().toISOString(), new Date().toISOString()).changes;
   return { eventsRequeued, outboxUncertain, approvalsExpired, holdsReleased, leasesCleared };
 }
@@ -1128,14 +1228,19 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
     const restoredDb = path.join(dataRoot, path.basename(config.dbPath));
     if (!existsSync(restoredDb)) throw new BackupError("archive has no database");
     const integrity = integrityOf(restoredDb);
-    if (integrity.join() !== "ok") throw new BackupError(`database failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
+    if (integrity.join() !== "ok")
+      throw new BackupError(`database failed integrity_check: ${integrity.slice(0, 5).join("; ")}`);
     const archiveSchema = schemaOf(restoredDb);
     if (archiveSchema !== SCHEMA_VERSION) {
       throw new BackupError(
         `the backup has database schema ${archiveSchema}, which does not match this build (${SCHEMA_VERSION}); restore it with the build that wrote it`,
       );
     }
-    if (opts.stop !== false) writeFileSync(path.join(dataRoot, path.basename(config.stopPath)), `stopped by restore at ${now.toISOString()}\n`);
+    if (opts.stop !== false)
+      writeFileSync(
+        path.join(dataRoot, path.basename(config.stopPath)),
+        `stopped by restore at ${now.toISOString()}\n`,
+      );
   } catch (error) {
     rmSync(work, { recursive: true, force: true });
     throw error;
@@ -1151,17 +1256,29 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
   ensurePrivateDir(config.backupsDir);
   const aside = path.join(config.backupsDir, `pre-restore-${stamp}`);
   ensurePrivateDir(aside);
-  writeFileSync(path.join(aside, "RESTORE.json"), `${JSON.stringify({
-    startedAt: now.toISOString(),
-    note: "DATA_DIR contents before the restore. If the restore stopped half way, move these back into DATA_DIR.",
-    restoring: path.basename(work),
-  }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(
+    path.join(aside, "RESTORE.json"),
+    `${JSON.stringify(
+      {
+        startedAt: now.toISOString(),
+        note: "DATA_DIR contents before the restore. If the restore stopped half way, move these back into DATA_DIR.",
+        restoring: path.basename(work),
+      },
+      null,
+      2,
+    )}\n`,
+    { mode: 0o600 },
+  );
   // Left in place: what a backup never holds (browser sign-ins, the SDK home), and
   // the checkpoints and vault key when this archive does not bring its own.
   const incoming = new Set(readdirSync(dataRoot));
   const keep = new Set([
-    path.basename(config.backupsDir), path.basename(work),
-    PASSWORD_FILE, path.basename(config.browserProfileDir), path.basename(config.sdkHomeDir), "update.json",
+    path.basename(config.backupsDir),
+    path.basename(work),
+    PASSWORD_FILE,
+    path.basename(config.browserProfileDir),
+    path.basename(config.sdkHomeDir),
+    "update.json",
   ]);
   keep.add(path.basename(config.checkpointsDir));
   keep.add(path.basename(vaultKeyPath(config)));
@@ -1177,8 +1294,10 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
     const asideWorkspace = path.join(aside, "workspace");
     ensurePrivateDir(asideWorkspace);
     mkdirSync(config.workspaceDir, { recursive: true });
-    for (const name of readdirSync(config.workspaceDir)) move(path.join(config.workspaceDir, name), path.join(asideWorkspace, name));
-    for (const name of readdirSync(workspaceRoot)) move(path.join(workspaceRoot, name), path.join(config.workspaceDir, name));
+    for (const name of readdirSync(config.workspaceDir))
+      move(path.join(config.workspaceDir, name), path.join(asideWorkspace, name));
+    for (const name of readdirSync(workspaceRoot))
+      move(path.join(workspaceRoot, name), path.join(config.workspaceDir, name));
   }
   rmSync(work, { recursive: true, force: true });
   for (const dir of [config.memoryDir, config.transcriptsDir]) mkdirSync(dir, { recursive: true });
@@ -1197,13 +1316,19 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
     }
     const lost = vault.keyId === null ? 0 : mcpServersSealedElsewhere(db, vault.keyId);
     if (lost > 0) {
-      warnings.push(`the stored credentials of ${lost} MCP server${lost === 1 ? "" : "s"} were sealed with another vault key; put the original DATA_DIR/vault.key back (or set VAULT_KEY), or enter them again`);
+      warnings.push(
+        `the stored credentials of ${lost} MCP server${lost === 1 ? "" : "s"} were sealed with another vault key; put the original DATA_DIR/vault.key back (or set VAULT_KEY), or enter them again`,
+      );
     }
     if (process.getuid?.() === 0 && statSync(config.dataDir).uid !== 0) {
-      warnings.push(`restored files are owned by root but ${config.dataDir} is not; chown -R them to the service user before starting it`);
+      warnings.push(
+        `restored files are owned by root but ${config.dataDir} is not; chown -R them to the service user before starting it`,
+      );
     }
     if (vault.active > vault.openable) {
-      warnings.push(`${vault.active - vault.openable} of ${vault.active} active vault entries cannot be opened with the available key`);
+      warnings.push(
+        `${vault.active - vault.openable} of ${vault.active} active vault entries cannot be opened with the available key`,
+      );
     }
     const stopped = existsSync(config.stopPath);
     return {
@@ -1225,14 +1350,20 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
         pendingEvents: count("SELECT count(*) AS n FROM events WHERE status = 'pending'"),
         pendingApprovals: count("SELECT count(*) AS n FROM deferred_calls WHERE status = 'pending'"),
         queuedOutbox: count("SELECT count(*) AS n FROM outbox WHERE status = 'pending'"),
-        uncertainOutbox: count("SELECT count(*) AS n FROM outbox WHERE status = 'failed' AND json_extract(meta, '$.uncertain') = 1"),
+        uncertainOutbox: count(
+          "SELECT count(*) AS n FROM outbox WHERE status = 'failed' AND json_extract(meta, '$.uncertain') = 1",
+        ),
         activeTimers: count("SELECT count(*) AS n FROM timers WHERE status = 'active'"),
       },
       vault,
       warnings,
       next: [
         ...(stopped ? ["review, then `always-on resume` to let the agent run and send"] : []),
-        ...(reconciled.outboxUncertain > 0 ? ["check the receivers of uncertain outbox rows, then `always-on outbox reconcile <id> missing` the ones that did not arrive"] : []),
+        ...(reconciled.outboxUncertain > 0
+          ? [
+              "check the receivers of uncertain outbox rows, then `always-on outbox reconcile <id> missing` the ones that did not arrive",
+            ]
+          : []),
         "`always-on approval list` for approvals still waiting",
         "`always-on doctor` to check the configuration",
       ],
@@ -1244,12 +1375,19 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
 
 /** MCP servers with a secret or token that this key cannot open (src/vault/seal.ts). They would read as not set. */
 function mcpServersSealedElsewhere(db: Database, keyId: string): number {
-  return db.query<{ server_id: string; stored: string }, []>(
-    `SELECT server_id, secrets_json AS stored FROM mcp_secrets UNION ALL SELECT server_id, access_token FROM mcp_tokens
+  return db
+    .query<{ server_id: string; stored: string }, []>(
+      `SELECT server_id, secrets_json AS stored FROM mcp_secrets UNION ALL SELECT server_id, access_token FROM mcp_tokens
      UNION ALL SELECT server_id, tokens_json FROM mcp_auth_state WHERE tokens_json IS NOT NULL`,
-  ).all().reduce((servers, row) => (
-    [...row.stored.matchAll(/sealed:v1:([0-9a-f]+):/g)].some((match) => match[1] !== keyId) ? servers.add(row.server_id) : servers
-  ), new Set<string>()).size;
+    )
+    .all()
+    .reduce(
+      (servers, row) =>
+        [...row.stored.matchAll(/sealed:v1:([0-9a-f]+):/g)].some((match) => match[1] !== keyId)
+          ? servers.add(row.server_id)
+          : servers,
+      new Set<string>(),
+    ).size;
 }
 
 /** A passphrase from --passphrase-file, BACKUP_PASSPHRASE_FILE or BACKUP_PASSPHRASE. Never from argv. */

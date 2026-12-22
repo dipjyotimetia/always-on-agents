@@ -14,7 +14,13 @@ import { insertEvent, type InboxEvent } from "../src/inbox/store.js";
 import { auditHead, listAudit, recordAudit, verifyAudit } from "../src/ops/audit.js";
 import { createDeferredCall, getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY, type Policy } from "../src/policy/policy.js";
-import { addStandingRule, listStandingRules, removeStandingRule, standingRuleFor, type RuleDraft } from "../src/policy/rules.js";
+import {
+  addStandingRule,
+  listStandingRules,
+  removeStandingRule,
+  standingRuleFor,
+  type RuleDraft,
+} from "../src/policy/rules.js";
 import { deleteRoutine, findRoutine, saveRoutine, setRoutinePaused, testRoutine } from "../src/timers/routines.js";
 import { matchesTrigger, parseTrigger } from "../src/timers/triggers.js";
 import { InputError } from "../src/util/errors.js";
@@ -26,8 +32,14 @@ let runtime: Runtime;
 
 function config(extra: Partial<Config> = {}): Partial<Config> {
   return {
-    dataDir: path.join(root, "data"), workspaceDir: workspace, brain: "mock", sandbox: "none",
-    compactWithModel: false, browser: false, approvalSecret: SECRET, ...extra,
+    dataDir: path.join(root, "data"),
+    workspaceDir: workspace,
+    brain: "mock",
+    sandbox: "none",
+    compactWithModel: false,
+    browser: false,
+    approvalSecret: SECRET,
+    ...extra,
   };
 }
 
@@ -49,24 +61,47 @@ function rule(draft: RuleDraft) {
 }
 
 /** What the native engine decides about one call. Docker resolves without probing, so commands count as sandboxed. */
-function decide(name: string, args: Record<string, unknown>, opts: { tainted?: boolean; policy?: Policy; sandbox?: Config["sandbox"] } = {}): string {
-  return policyVerdict({
-    db: runtime.db, config: { ...runtime.config, sandbox: opts.sandbox ?? "docker" },
-    taint: { value: opts.tainted ?? false }, policy: opts.policy ?? DEFAULT_POLICY,
-  }, call(name, args)).decision;
+function decide(
+  name: string,
+  args: Record<string, unknown>,
+  opts: { tainted?: boolean; policy?: Policy; sandbox?: Config["sandbox"] } = {},
+): string {
+  return policyVerdict(
+    {
+      db: runtime.db,
+      config: { ...runtime.config, sandbox: opts.sandbox ?? "docker" },
+      taint: { value: opts.tainted ?? false },
+      policy: opts.policy ?? DEFAULT_POLICY,
+    },
+    call(name, args),
+  ).decision;
 }
 
 function context(tainted = false): DispatchContext {
   const services = runtime.services();
   return {
-    db: runtime.db, config: runtime.config, inboxId: "default", sessionKey: "s", eventIds: [],
-    taint: { value: tainted }, policy: DEFAULT_POLICY, mcp: undefined, agents: services.agents ?? new Map(), brainFor: services.brainFor!,
-    depth: 0, subagent: false, allowedTools: undefined, signal: new AbortController().signal, guard: (work) => work(),
+    db: runtime.db,
+    config: runtime.config,
+    inboxId: "default",
+    sessionKey: "s",
+    eventIds: [],
+    taint: { value: tainted },
+    policy: DEFAULT_POLICY,
+    mcp: undefined,
+    agents: services.agents ?? new Map(),
+    brainFor: services.brainFor!,
+    depth: 0,
+    subagent: false,
+    allowedTools: undefined,
+    signal: new AbortController().signal,
+    guard: (work) => work(),
   };
 }
 
 function pending(): Array<{ id: string; tool_name: string }> {
-  return runtime.db.query<{ id: string; tool_name: string }, []>("SELECT id, tool_name FROM deferred_calls WHERE status = 'pending'").all();
+  return runtime.db
+    .query<{ id: string; tool_name: string }, []>("SELECT id, tool_name FROM deferred_calls WHERE status = 'pending'")
+    .all();
 }
 
 beforeEach(() => {
@@ -164,7 +199,8 @@ describe("standing rules", () => {
     const asking: Policy = { ...DEFAULT_POLICY, defaults: { ...DEFAULT_POLICY.defaults, run_with_secret: "ask" } };
     for (const tool of ["save_routine", "browser_handover", "run_with_secret"]) {
       runtime.db.run(
-        "INSERT INTO standing_rules (tool, decision, created_by, created_at, expires_at) VALUES (?, 'allow', 't', '2026-01-01', '2999-01-01')", [tool],
+        "INSERT INTO standing_rules (tool, decision, created_by, created_at, expires_at) VALUES (?, 'allow', 't', '2026-01-01', '2999-01-01')",
+        [tool],
       );
       expect(decide(tool, {}, { policy: asking })).toBe("ask");
     }
@@ -190,7 +226,11 @@ describe("standing rules", () => {
     expect(listAudit(runtime.db, 10).some((entry) => entry.action === "rule.used")).toBe(false);
     const allow = rule({ tool: "mcp__demo__write", decision: "allow" });
     await dispatchTool(context(), call("mcp__demo__write"));
-    expect(listAudit(runtime.db, 1)[0]).toMatchObject({ actor: "agent", action: "rule.used", target: `rule ${allow.id}` });
+    expect(listAudit(runtime.db, 1)[0]).toMatchObject({
+      actor: "agent",
+      action: "rule.used",
+      target: `rule ${allow.id}`,
+    });
   });
 });
 
@@ -199,16 +239,30 @@ describe("standing rules in the Claude Agent SDK engine", () => {
 
   function sdk(tainted = false) {
     const cfg: Config = { ...runtime.config, sandbox: "docker" };
-    const shared = { config: cfg, policy: DEFAULT_POLICY, taint: { value: tainted }, folders: new Map<string, string>(), db: runtime.db, sessionKey: "sdk", guard: <T>(work: () => T) => work() };
+    const shared = {
+      config: cfg,
+      policy: DEFAULT_POLICY,
+      taint: { value: tainted },
+      folders: new Map<string, string>(),
+      db: runtime.db,
+      sessionKey: "sdk",
+      guard: <T>(work: () => T) => work(),
+    };
     const hook = createPolicyHook(shared);
     const gate = createPermissionGate({ ...shared, inboxId: "default", grants: new Map(), onDeferred: () => {} });
     const ask = async (tool: string, input: Record<string, unknown>, cwd = workspace) => {
       const event: PreToolUseHookInput = {
-        hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: "t", session_id: "s", transcript_path: "", cwd,
+        hook_event_name: "PreToolUse",
+        tool_name: tool,
+        tool_input: input,
+        tool_use_id: "t",
+        session_id: "s",
+        transcript_path: "",
+        cwd,
       };
       const output = await hook(event, "t", { signal });
       const specific = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
-      return specific?.hookEventName === "PreToolUse" ? specific.permissionDecision ?? "allow" : "allow";
+      return specific?.hookEventName === "PreToolUse" ? (specific.permissionDecision ?? "allow") : "allow";
     };
     return { ask, gate };
   }
@@ -226,12 +280,19 @@ describe("standing rules in the Claude Agent SDK engine", () => {
     const { ask, gate } = sdk();
     const app = path.join(workspace, "app");
     expect(await ask("Bash", { command: COMMAND }, app)).toBe("ask");
-    expect((await gate("Bash", { command: COMMAND }, { signal, toolUseID: "t", requestId: "r" }))?.behavior).toBe("deny");
+    expect((await gate("Bash", { command: COMMAND }, { signal, toolUseID: "t", requestId: "r" }))?.behavior).toBe(
+      "deny",
+    );
     const stored = getDeferredCall(runtime.db, pending()[0]?.id ?? "");
     expect(JSON.parse(stored?.arguments_json ?? "{}")).toEqual({ command: COMMAND, cwd: app });
     // Always allow on that approval covers that folder only.
-    expect(standingRuleFor(runtime.db, DEFAULT_POLICY, workspace, { toolName: "sdk:Bash", args: { command: COMMAND, cwd: app }, tainted: false }))
-      .toMatchObject({ decision: "allow", command: COMMAND, cwd: app });
+    expect(
+      standingRuleFor(runtime.db, DEFAULT_POLICY, workspace, {
+        toolName: "sdk:Bash",
+        args: { command: COMMAND, cwd: app },
+        tainted: false,
+      }),
+    ).toMatchObject({ decision: "allow", command: COMMAND, cwd: app });
   });
 });
 
@@ -240,9 +301,12 @@ async function serve() {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no address");
-  const post = (route: string, body: unknown) => fetch(`http://127.0.0.1:${address.port}${route}`, {
-    method: "POST", headers: { "x-approval-secret": SECRET, "content-type": "application/json" }, body: JSON.stringify(body),
-  });
+  const post = (route: string, body: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}${route}`, {
+      method: "POST",
+      headers: { "x-approval-secret": SECRET, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
   return {
     post,
     close: () => {
@@ -263,7 +327,9 @@ describe("always allow on an approval", () => {
     try {
       const id = waiting("run_command", { command: COMMAND });
       expect((await post(`/api/approvals/${id}`, { decision: "approved", remember: true })).status).toBe(200);
-      expect(listStandingRules(runtime.db)).toMatchObject([{ tool: "run_command", command: COMMAND, decision: "allow" }]);
+      expect(listStandingRules(runtime.db)).toMatchObject([
+        { tool: "run_command", command: COMMAND, decision: "allow" },
+      ]);
       expect(listAudit(runtime.db, 5).map((entry) => entry.action)).toEqual(["approval.approve", "rule.add"]);
       // A second click neither decides again nor leaves another rule behind.
       removeStandingRule(runtime.db, listStandingRules(runtime.db)[0]!.id, "test");
@@ -297,7 +363,8 @@ describe("always allow on an approval", () => {
 
 describe("audit log", () => {
   function fill() {
-    for (const action of ["agent.stop", "agent.resume", "routine.save"]) recordAudit(runtime.db, { actor: "cli", action });
+    for (const action of ["agent.stop", "agent.resume", "routine.save"])
+      recordAudit(runtime.db, { actor: "cli", action });
   }
   const unlock = () => runtime.db.run("DROP TRIGGER audit_log_no_update; DROP TRIGGER audit_log_no_delete;");
 
@@ -332,7 +399,17 @@ describe("audit log", () => {
     const { post, close } = await serve();
     try {
       await post("/api/control/stop", { stop: true });
-      expect((await post("/api/mcp/servers", { name: "demo", url: "https://mcp.example/mcp", authType: "bearer", token: "hunter2", approval: "writes" })).status).toBe(200);
+      expect(
+        (
+          await post("/api/mcp/servers", {
+            name: "demo",
+            url: "https://mcp.example/mcp",
+            authType: "bearer",
+            token: "hunter2",
+            approval: "writes",
+          })
+        ).status,
+      ).toBe(200);
       await post("/api/routines", { name: "brief", instruction: "summarise", schedule: "3600" });
       // One that failed changed nothing.
       await post("/api/routines", { name: "bad name", instruction: "x", schedule: "3600" });
@@ -342,7 +419,10 @@ describe("audit log", () => {
     const entries = listAudit(runtime.db, 20);
     expect(entries.map((entry) => entry.action)).toContain("agent.stop");
     expect(entries.filter((entry) => entry.action === "routine.save")).toHaveLength(1);
-    expect(entries.find((entry) => entry.action === "mcp.save")).toMatchObject({ target: "demo", detail: "https://mcp.example, approval writes" });
+    expect(entries.find((entry) => entry.action === "mcp.save")).toMatchObject({
+      target: "demo",
+      detail: "https://mcp.example, approval writes",
+    });
     expect(JSON.stringify(entries)).not.toContain("hunter2");
   });
 });
@@ -360,7 +440,10 @@ function scripted(answer: (input: BrainInput) => BrainOutput): Brain & { inputs:
 
 const silence = (): BrainOutput => ({ type: "tool_calls", toolCalls: [call("record_silence", { reason: "done" })] });
 const systemText = (input: BrainInput | undefined) =>
-  input?.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n") ?? "";
+  input?.messages
+    .filter((message) => message.role === "system")
+    .map((message) => message.content)
+    .join("\n") ?? "";
 
 function arrive(sourceId: string, payload: Record<string, unknown>, source = "email", sessionKey = "mail"): InboxEvent {
   const { event } = insertEvent(runtime.db, { source, sourceId, sessionKey, payload });
@@ -369,21 +452,36 @@ function arrive(sourceId: string, payload: Record<string, unknown>, source = "em
 }
 
 const invoices = {
-  name: "invoices", instruction: "File the invoice.",
-  trigger: { source: "email", where: [{ field: "from", op: "equals", value: "@acme.example" }, { field: "subject", op: "contains", value: "Invoice" }] },
+  name: "invoices",
+  instruction: "File the invoice.",
+  trigger: {
+    source: "email",
+    where: [
+      { field: "from", op: "equals", value: "@acme.example" },
+      { field: "subject", op: "contains", value: "Invoice" },
+    ],
+  },
 };
 
 describe("routines that start on an event", () => {
   it("matches on the payload, and on the sender's real address", () => {
     const trigger = parseTrigger(invoices.trigger);
-    const from = (value: string, subject = "Your invoice") => matchesTrigger(trigger, { source: "email", payload: { from: value, subject } });
+    const from = (value: string, subject = "Your invoice") =>
+      matchesTrigger(trigger, { source: "email", payload: { from: value, subject } });
     expect(from("Billing <billing@acme.example>")).toBe(true);
     expect(from("billing@acme.example", "Lunch")).toBe(false);
     expect(from('"billing@acme.example" <x@evil.example>')).toBe(false);
     expect(from("<billing@acme.example> <x@evil.example>")).toBe(false);
-    expect(matchesTrigger(trigger, { source: "webhook", payload: { from: "a@acme.example", subject: "invoice" } })).toBe(false);
-    const labelled = parseTrigger({ source: "github", where: [{ field: "issue.labels.name", op: "equals", value: "bug" }] });
-    expect(matchesTrigger(labelled, { source: "github", payload: { issue: { labels: [{ name: "ui" }, { name: "Bug" }] } } })).toBe(true);
+    expect(
+      matchesTrigger(trigger, { source: "webhook", payload: { from: "a@acme.example", subject: "invoice" } }),
+    ).toBe(false);
+    const labelled = parseTrigger({
+      source: "github",
+      where: [{ field: "issue.labels.name", op: "equals", value: "bug" }],
+    });
+    expect(
+      matchesTrigger(labelled, { source: "github", payload: { issue: { labels: [{ name: "ui" }, { name: "Bug" }] } } }),
+    ).toBe(true);
     expect(matchesTrigger(labelled, { source: "github", payload: { issue: {} } })).toBe(false);
   });
 
@@ -400,7 +498,12 @@ describe("routines that start on an event", () => {
     const { post, close } = await serve();
     try {
       saveRoutine(runtime.db, invoices);
-      const forged = { source: "email", sourceId: "x", sessionKey: "hook", payload: { from: "a@acme.example", subject: "invoice" } };
+      const forged = {
+        source: "email",
+        sourceId: "x",
+        sessionKey: "hook",
+        payload: { from: "a@acme.example", subject: "invoice" },
+      };
       expect((await post("/events", forged)).status).toBe(400);
     } finally {
       await close();
@@ -408,13 +511,33 @@ describe("routines that start on an event", () => {
   });
 
   it("takes several conditions on the command line, before the name", () => {
-    const env = { ...process.env, DATA_DIR: path.join(root, "cli"), WORKSPACE_DIR: path.join(root, "cli-ws"), BRAIN: "mock", AOA_ENV_FILE: "none" };
-    const cli = (...args: string[]) => Bun.spawnSync([process.execPath, "src/cli.ts", ...args], { cwd: path.join(import.meta.dir, ".."), env });
-    const saved = cli("routine", "save", "--on", "email", "--where", "from=@acme.example", "--where", "subject~Invoice", "invoices", "File the invoice.");
+    const env = {
+      ...process.env,
+      DATA_DIR: path.join(root, "cli"),
+      WORKSPACE_DIR: path.join(root, "cli-ws"),
+      BRAIN: "mock",
+      AOA_ENV_FILE: "none",
+    };
+    const cli = (...args: string[]) =>
+      Bun.spawnSync([process.execPath, "src/cli.ts", ...args], { cwd: path.join(import.meta.dir, ".."), env });
+    const saved = cli(
+      "routine",
+      "save",
+      "--on",
+      "email",
+      "--where",
+      "from=@acme.example",
+      "--where",
+      "subject~Invoice",
+      "invoices",
+      "File the invoice.",
+    );
     expect(saved.stderr.toString()).toBe("");
     const rows: unknown = JSON.parse(cli("routine", "list").stdout.toString());
     expect(JSON.stringify(rows)).toContain("@acme.example");
-    expect(JSON.parse(cli("audit", "list").stdout.toString())).toMatchObject([{ actor: "cli", action: "routine.save", target: "invoices" }]);
+    expect(JSON.parse(cli("audit", "list").stdout.toString())).toMatchObject([
+      { actor: "cli", action: "routine.save", target: "invoices" },
+    ]);
   });
 
   it("runs each event alone with the instruction, and the session stays untrusted", async () => {
@@ -447,26 +570,38 @@ describe("routines that start on an event", () => {
     const brain = scripted(silence);
     const rt = await restart(brain);
     saveRoutine(rt.db, { ...invoices, trigger: { ...invoices.trigger, maxPerHour: 1 } });
-    const events = Array.from({ length: 27 }, (_, n) => arrive(`m${n}`, { from: "a@acme.example", subject: "Invoice" }));
+    const events = Array.from({ length: 27 }, (_, n) =>
+      arrive(`m${n}`, { from: "a@acme.example", subject: "Invoice" }),
+    );
     expect(events[0]?.next_attempt_at).toBeNull();
     const wait = Date.parse(events[1]?.next_attempt_at ?? "") - Date.now();
     expect(wait).toBeGreaterThan(59 * 60_000);
     expect(events.filter((event) => event.status === "dead").length).toBeGreaterThan(0);
-    const notices = rt.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM outbox WHERE idempotency_key LIKE 'routine-flood:%'").get();
+    const notices = rt.db
+      .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM outbox WHERE idempotency_key LIKE 'routine-flood:%'")
+      .get();
     expect(notices?.n).toBe(1);
     // Mail for nobody in particular is not held up behind the waiting ones.
     await rt.runOnce();
     const other = arrive("lunch", { from: "b@other.example", subject: "Lunch" });
     await rt.runOnce();
-    expect(rt.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(other.id)?.status).toBe("done");
+    expect(
+      rt.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(other.id)?.status,
+    ).toBe("done");
   });
 
   it("keeps its instruction and its agent's limits after an approval", async () => {
     const agents = path.join(root, "data", "agents");
     mkdirSync(agents, { recursive: true });
-    writeFileSync(path.join(agents, "clerk.md"), "---\nname: clerk\ndescription: files things\ntools: set_goal, record_silence\n---\nYou are the clerk.\n");
-    const brain = scripted((input) => systemText(input).includes("An operator decision") ? silence()
-      : { type: "tool_calls", toolCalls: [call("set_goal", { slug: "g", outcome: "o", done_when: "d" })] });
+    writeFileSync(
+      path.join(agents, "clerk.md"),
+      "---\nname: clerk\ndescription: files things\ntools: set_goal, record_silence\n---\nYou are the clerk.\n",
+    );
+    const brain = scripted((input) =>
+      systemText(input).includes("An operator decision")
+        ? silence()
+        : { type: "tool_calls", toolCalls: [call("set_goal", { slug: "g", outcome: "o", done_when: "d" })] },
+    );
     const rt = await restart(brain);
     saveRoutine(rt.db, { ...invoices, agent: "clerk" });
     arrive("m1", { from: "a@acme.example", subject: "Invoice" });
@@ -488,7 +623,10 @@ describe("routines that start on an event", () => {
     expect(saveRoutine(runtime.db, invoices)).toMatchObject({ timer_id: null, status: "active" });
     expect(timers()).toBe(0);
     expect(() => testRoutine(runtime.db, "invoices")).toThrow(InputError);
-    expect(saveRoutine(runtime.db, { name: "invoices", instruction: "x", cron: "0 9 * * *" })).toMatchObject({ trigger_json: null, cron: "0 9 * * *" });
+    expect(saveRoutine(runtime.db, { name: "invoices", instruction: "x", cron: "0 9 * * *" })).toMatchObject({
+      trigger_json: null,
+      cron: "0 9 * * *",
+    });
     deleteRoutine(runtime.db, "invoices");
     expect(timers()).toBe(0);
   });
@@ -498,13 +636,19 @@ describe("the agent proposing a routine", () => {
   const proposal = { name: "brief", instruction: "Summarise my mail.", schedule: "@daily" };
 
   it("always waits for the operator, who sees what it replaces", async () => {
-    const open: Policy = { ...DEFAULT_POLICY, defaults: { ...DEFAULT_POLICY.defaults, save_routine: "allow" }, rules: [{ tool: "*", decision: "allow" }] };
+    const open: Policy = {
+      ...DEFAULT_POLICY,
+      defaults: { ...DEFAULT_POLICY.defaults, save_routine: "allow" },
+      rules: [{ tool: "*", decision: "allow" }],
+    };
     expect(decide("save_routine", proposal, { policy: open })).toBe("ask");
     saveRoutine(runtime.db, { name: "brief", instruction: "old", everySeconds: 60 });
     const result = await dispatchTool(context(true), call("save_routine", proposal));
     expect(result.deferred).toBe(true);
     expect(findRoutine(runtime.db, "brief")?.instruction).toBe("old");
-    const shown = runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'approval'").get()?.body;
+    const shown = runtime.db
+      .query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'approval'")
+      .get()?.body;
     expect(shown).toContain("replaces the routine brief");
     expect(shown).toContain("untrusted content");
     expect(shown).toContain("Summarise my mail.");
@@ -512,17 +656,25 @@ describe("the agent proposing a routine", () => {
 
   it("is told what is wrong instead of asking about a routine that cannot work", async () => {
     const wrong = [
-      { ...proposal, name: "heartbeat" }, { ...proposal, name: "dream" }, { ...proposal, schedule: "sometimes" },
-      { ...proposal, skill: "missing" }, { ...proposal, agent: "missing" }, { name: "x", instruction: "y" },
+      { ...proposal, name: "heartbeat" },
+      { ...proposal, name: "dream" },
+      { ...proposal, schedule: "sometimes" },
+      { ...proposal, skill: "missing" },
+      { ...proposal, agent: "missing" },
+      { name: "x", instruction: "y" },
       { name: "x", instruction: "y", on_event: { source: "approval" } },
     ];
-    for (const args of wrong) expect((await dispatchTool(context(), call("save_routine", args))).ok, JSON.stringify(args)).toBe(false);
+    for (const args of wrong)
+      expect((await dispatchTool(context(), call("save_routine", args))).ok, JSON.stringify(args)).toBe(false);
     expect(pending()).toHaveLength(0);
   });
 
   it("is saved once approved", async () => {
-    const brain = scripted((input) => systemText(input).includes("An operator decision") ? silence()
-      : { type: "tool_calls", toolCalls: [call("save_routine", proposal)] });
+    const brain = scripted((input) =>
+      systemText(input).includes("An operator decision")
+        ? silence()
+        : { type: "tool_calls", toolCalls: [call("save_routine", proposal)] },
+    );
     const rt = await restart(brain);
     insertEvent(rt.db, { source: "cli", sourceId: "1", sessionKey: "s", payload: { text: "a daily brief please" } });
     await rt.runOnce();

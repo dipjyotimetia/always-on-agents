@@ -49,23 +49,31 @@ const agentMailMessageSchema = z.object({
   html: z.string().nullish(),
   extracted_text: z.string().nullish(),
   in_reply_to: z.string().nullish(),
-  attachments: z.array(z.object({
-    attachment_id: z.string().nullish(),
-    filename: z.string().nullish(),
-    size: z.number().nullish(),
-    content_type: z.string().nullish(),
-  })).nullish(),
+  attachments: z
+    .array(
+      z.object({
+        attachment_id: z.string().nullish(),
+        filename: z.string().nullish(),
+        size: z.number().nullish(),
+        content_type: z.string().nullish(),
+      }),
+    )
+    .nullish(),
 });
 type AgentMailMessage = z.infer<typeof agentMailMessageSchema>;
 
 /** A page of the message listing; items carry a preview only, not the body. */
 const listMessagesResponseSchema = z.object({
-  messages: z.array(z.object({
-    message_id: z.string(),
-    timestamp: z.string(),
-    from: z.string().nullish(),
-    labels: z.array(z.string()).nullish(),
-  })).nullish(),
+  messages: z
+    .array(
+      z.object({
+        message_id: z.string(),
+        timestamp: z.string(),
+        from: z.string().nullish(),
+        labels: z.array(z.string()).nullish(),
+      }),
+    )
+    .nullish(),
   next_page_token: z.string().nullish(),
 });
 
@@ -147,12 +155,16 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
   };
 
   /** Call the REST API; the parsed JSON body is returned unvalidated, so callers check its shape. */
-  async function api(method: "GET" | "POST", route: string, init: {
-    query?: Record<string, string | undefined>;
-    body?: unknown;
-    headers?: Record<string, string>;
-    signal?: AbortSignal | undefined;
-  } = {}): Promise<unknown> {
+  async function api(
+    method: "GET" | "POST",
+    route: string,
+    init: {
+      query?: Record<string, string | undefined>;
+      body?: unknown;
+      headers?: Record<string, string>;
+      signal?: AbortSignal | undefined;
+    } = {},
+  ): Promise<unknown> {
     const url = new URL(`${base}${route}`);
     for (const [key, value] of Object.entries(init.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, value);
@@ -171,19 +183,30 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     });
     const text = await response.text();
-    if (!response.ok) throw new AgentMailHttpError(response.status, `agentmail ${method} ${route} returned ${response.status}: ${text.slice(0, 200)}`);
+    if (!response.ok)
+      throw new AgentMailHttpError(
+        response.status,
+        `agentmail ${method} ${route} returned ${response.status}: ${text.slice(0, 200)}`,
+      );
     return text ? parseJson(text) : undefined;
   }
 
-  const readState = (key: string) => db.query<{ value: string }, [string]>(
-    "SELECT value FROM schema_meta WHERE key = ?",
-  ).get(key)?.value;
-  const writeState = (key: string, value: string) => db.prepare(
-    "INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(key, value);
-  const seen = (messageId: string) => Boolean(db.query<{ id: number }, [string]>(
-    "SELECT id FROM events WHERE inbox_id = 'default' AND source = 'email' AND source_id = ?",
-  ).get(`agentmail:${messageId}`));
+  const readState = (key: string) =>
+    db.query<{ value: string }, [string]>("SELECT value FROM schema_meta WHERE key = ?").get(key)?.value;
+  const writeState = (key: string, value: string) =>
+    db
+      .prepare(
+        "INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, value);
+  const seen = (messageId: string) =>
+    Boolean(
+      db
+        .query<{ id: number }, [string]>(
+          "SELECT id FROM events WHERE inbox_id = 'default' AND source = 'email' AND source_id = ?",
+        )
+        .get(`agentmail:${messageId}`),
+    );
 
   function senderAllowed(from: string): boolean {
     const allowed = config.agentmailAllowedSenders;
@@ -216,7 +239,10 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         ...(message.in_reply_to ? { inReplyTo: message.in_reply_to } : {}),
         text: bodyText(message).slice(0, MAX_TEXT),
         attachments: (message.attachments ?? []).map((item) => ({
-          id: item.attachment_id ?? "", filename: item.filename ?? "", size: item.size ?? 0, contentType: item.content_type ?? "",
+          id: item.attachment_id ?? "",
+          filename: item.filename ?? "",
+          size: item.size ?? 0,
+          contentType: item.content_type ?? "",
         })),
       },
       maxAttempts: config.eventMaxAttempts,
@@ -298,17 +324,27 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     const since = readState(noticeKey) ?? readState(startKey) ?? new Date().toISOString();
     if (readState(noticeKey) !== undefined && Date.now() - Date.parse(since) < WITHHELD_NOTICE_MS) return;
     const now = new Date().toISOString();
-    const list = expectShape(listMessagesResponseSchema, await api("GET", `${inboxPath}/messages`, {
-      query: {
-        after: since, ascending: "true", limit: "100",
-        include_spam: "true", include_blocked: "true", include_unauthenticated: "true",
-      },
-      signal,
-    }), "agentmail message list");
+    const list = expectShape(
+      listMessagesResponseSchema,
+      await api("GET", `${inboxPath}/messages`, {
+        query: {
+          after: since,
+          ascending: "true",
+          limit: "100",
+          include_spam: "true",
+          include_blocked: "true",
+          include_unauthenticated: "true",
+        },
+        signal,
+      }),
+      "agentmail message list",
+    );
     const counts = new Map<string, number>();
     const senders = new Set<string>();
     for (const item of list.messages ?? []) {
-      const reason = item.labels?.includes(HELD_LABEL) ? "held by Agent Armor" : WITHHELD_LABELS.find((label) => item.labels?.includes(label));
+      const reason = item.labels?.includes(HELD_LABEL)
+        ? "held by Agent Armor"
+        : WITHHELD_LABELS.find((label) => item.labels?.includes(label));
       // With a sender list, mail from anyone else would not have reached the agent anyway.
       if (!reason || item.labels?.includes("sent") || !senderAllowed(item.from ?? "")) continue;
       counts.set(reason, (counts.get(reason) ?? 0) + 1);
@@ -320,7 +356,8 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     const reasons = [...counts].map(([reason, count]) => `${count} ${reason}`).join(", ");
     enqueueOutbox(db, {
       channel: "notification",
-      body: `${total}${list.next_page_token ? " or more" : ""} email${total === 1 ? "" : "s"} to ${inboxId} did not reach the agent: ${reasons}.` +
+      body:
+        `${total}${list.next_page_token ? " or more" : ""} email${total === 1 ? "" : "s"} to ${inboxId} did not reach the agent: ${reasons}.` +
         `${senders.size ? ` Claimed senders: ${[...senders].slice(0, 5).join(", ")}${senders.size > 5 ? " and others" : ""}.` : ""}` +
         " Check them in the AgentMail console.",
       idempotencyKey: `agentmail-withheld:${inboxId}:${since}`,
@@ -344,14 +381,24 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     let added = 0;
     let pageToken: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
-      const list = expectShape(listMessagesResponseSchema, await api("GET", `${inboxPath}/messages`, {
-        query: { after, ascending: "true", limit: String(PAGE_SIZE), page_token: pageToken },
-        signal,
-      }), "agentmail message list");
+      const list = expectShape(
+        listMessagesResponseSchema,
+        await api("GET", `${inboxPath}/messages`, {
+          query: { after, ascending: "true", limit: String(PAGE_SIZE), page_token: pageToken },
+          signal,
+        }),
+        "agentmail message list",
+      );
       for (const item of list.messages ?? []) {
         // One date that cannot be read must not stop the cursor for good.
         if (item.timestamp > newest && !Number.isNaN(Date.parse(item.timestamp))) newest = item.timestamp;
-        if (item.labels?.includes("sent") || held.has(item.message_id) || unwanted.has(item.message_id) || seen(item.message_id)) continue;
+        if (
+          item.labels?.includes("sent") ||
+          held.has(item.message_id) ||
+          unwanted.has(item.message_id) ||
+          seen(item.message_id)
+        )
+          continue;
         if (await take(item.message_id, signal)) added++;
       }
       pageToken = list.next_page_token ?? undefined;
@@ -376,7 +423,9 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     const url = new URL(address);
     if (url.protocol !== "https:") throw new Error("the attachment address is not https");
     const init = { redirect: "error" as const, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) };
-    const response = opts.fetchImpl ? await opts.fetchImpl(url, init) : await fetchChecked(url, await assertPublicUrl(url, false), init);
+    const response = opts.fetchImpl
+      ? await opts.fetchImpl(url, init)
+      : await fetchChecked(url, await assertPublicUrl(url, false), init);
     if (!response.ok) throw new Error(`the attachment download returned HTTP ${response.status}`);
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -391,16 +440,29 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
   async function readAttachment(messageId: string, attachmentId: string, signal: AbortSignal): Promise<Attachment> {
     // Only mail that reached the agent: not what the sender list or AgentMail kept out.
     if (!seen(messageId)) throw new Error("unknown message_id; use the messageId of an email event");
-    const info = expectShape(attachmentSchema, await api(
-      "GET", `${inboxPath}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`, { signal },
-    ), "agentmail attachment");
-    if (info.size > MAX_ATTACHMENT_BYTES) throw new Error(`the attachment is larger than ${MAX_ATTACHMENT_BYTES / 1e6} MB`);
+    const info = expectShape(
+      attachmentSchema,
+      await api(
+        "GET",
+        `${inboxPath}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+        { signal },
+      ),
+      "agentmail attachment",
+    );
+    if (info.size > MAX_ATTACHMENT_BYTES)
+      throw new Error(`the attachment is larger than ${MAX_ATTACHMENT_BYTES / 1e6} MB`);
     const bytes = await download(info.download_url, MAX_ATTACHMENT_BYTES, signal);
     // The file is what matters; without the extracted text it can still be used from the workspace.
-    const text = info.text_url ? await download(info.text_url, MAX_ATTACHMENT_TEXT_BYTES, signal)
-      .then((data) => Buffer.from(data).toString("utf8")).catch(() => undefined) : undefined;
+    const text = info.text_url
+      ? await download(info.text_url, MAX_ATTACHMENT_TEXT_BYTES, signal)
+          .then((data) => Buffer.from(data).toString("utf8"))
+          .catch(() => undefined)
+      : undefined;
     return {
-      filename: info.filename ?? "", contentType: info.content_type ?? "", bytes, ...(text !== undefined ? { text } : {}),
+      filename: info.filename ?? "",
+      contentType: info.content_type ?? "",
+      bytes,
+      ...(text !== undefined ? { text } : {}),
     };
   }
 
@@ -463,7 +525,11 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     const body = sendBody(email);
     try {
       if (email.inReplyTo) {
-        await api("POST", `${inboxPath}/messages/${encodeURIComponent(email.inReplyTo)}/reply`, { body, headers, signal });
+        await api("POST", `${inboxPath}/messages/${encodeURIComponent(email.inReplyTo)}/reply`, {
+          body,
+          headers,
+          signal,
+        });
       } else {
         await api("POST", `${inboxPath}/messages/send`, { body: { ...body, subject: email.subject }, headers, signal });
       }

@@ -9,8 +9,7 @@ export type JsonObject = Record<string, unknown>;
 
 /* ---------- live feed ---------- */
 
-export type LiveEventType =
-  | "run.start" | "run.agent" | "turn" | "text" | "tool.start" | "tool.end" | "run.end";
+export type LiveEventType = "run.start" | "run.agent" | "turn" | "text" | "tool.start" | "tool.end" | "run.end";
 
 export type LiveEvent = {
   seq: number;
@@ -46,9 +45,24 @@ export type StreamHello = { epoch: string; seq: number; active: ActiveRun[] };
  * "catalog", "webhooks" and "checkpoints" come from files.
  */
 export const CHANGE_TOPICS = [
-  "events", "outbox", "approvals", "sessions", "runs", "schedules", "wallet", "outreach", "mcp", "secrets",
-  "rules", "audit", "tool_calls", "control", "goals", "catalog",
-  "webhooks", "checkpoints",
+  "events",
+  "outbox",
+  "approvals",
+  "sessions",
+  "runs",
+  "schedules",
+  "wallet",
+  "outreach",
+  "mcp",
+  "secrets",
+  "rules",
+  "audit",
+  "tool_calls",
+  "control",
+  "goals",
+  "catalog",
+  "webhooks",
+  "checkpoints",
 ] as const;
 export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 
@@ -241,7 +255,13 @@ export type SchedulesResponse = {
 };
 
 export type RoutineRunRow = {
-  eventId: number; sessionKey: string; status: string; attempts: number; error: string | null; outcome: string | null; createdAt: string;
+  eventId: number;
+  sessionKey: string;
+  status: string;
+  attempts: number;
+  error: string | null;
+  outcome: string | null;
+  createdAt: string;
 };
 
 export type RoutineHistoryResponse = { runs: RoutineRunRow[] };
@@ -365,19 +385,33 @@ export type StandingRuleRow = {
   uses: number;
 };
 
-export type RulesResponse = { rules: StandingRuleRow[]; tools: string[]; /** False when every command asks anyway. */ commandsSandboxed: boolean };
+export type RulesResponse = {
+  rules: StandingRuleRow[];
+  tools: string[];
+  /** False when every command asks anyway. */ commandsSandboxed: boolean;
+};
 export type RuleResponse = { ok: true; rule: StandingRuleRow };
 
 /* ---------- audit log ---------- */
 
 export type AuditRow = {
-  id: number; at: string; actor: string; action: string; target: string; detail: string; hash: string;
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  detail: string;
+  hash: string;
 };
 
 export type AuditResponse = { entries: AuditRow[]; nextCursor: string | null };
 
 export type AuditCheckResponse = {
-  ok: boolean; entries: number; head: string; brokenAt: number | null; problem: string | null;
+  ok: boolean;
+  entries: number;
+  head: string;
+  brokenAt: number | null;
+  problem: string | null;
 };
 
 export type AuditVerifyResponse = AuditCheckResponse & { toolCalls: AuditCheckResponse };
@@ -386,7 +420,13 @@ export type AuditVerifyResponse = AuditCheckResponse & { toolCalls: AuditCheckRe
 export type ToolCallOutcome = "ok" | "failed" | "denied" | "waiting" | "stopped";
 
 export const SUSPICION_FLAGS = [
-  "blocked_command", "hostile_command", "credentials", "private_address", "secret_untrusted", "repeated_denials", "planted_text",
+  "blocked_command",
+  "hostile_command",
+  "credentials",
+  "private_address",
+  "secret_untrusted",
+  "repeated_denials",
+  "planted_text",
 ] as const;
 export type SuspicionFlag = (typeof SUSPICION_FLAGS)[number];
 
@@ -394,8 +434,17 @@ export const TOOL_CALL_FILTERS = ["all", "flagged", "denied"] as const;
 export type ToolCallShow = (typeof TOOL_CALL_FILTERS)[number];
 
 export type ToolCallRow = {
-  id: number; at: string; sessionKey: string; agent: string; tool: string; target: string; outcome: ToolCallOutcome; reason: string;
-  tainted: boolean; flags: SuspicionFlag[]; durationMs: number;
+  id: number;
+  at: string;
+  sessionKey: string;
+  agent: string;
+  tool: string;
+  target: string;
+  outcome: ToolCallOutcome;
+  reason: string;
+  tainted: boolean;
+  flags: SuspicionFlag[];
+  durationMs: number;
 };
 
 export type ToolCallsResponse = { calls: ToolCallRow[]; nextCursor: string | null };
@@ -655,28 +704,13 @@ export type ReopenResponse = { ok: true; reopened: number };
 
 /* ---------- MCP servers (settings under /api/mcp) ---------- */
 
-export const AUTH_TYPES = [
-  "none",
-  "bearer",
-  "oauth",
-  "client_credentials",
-  "private_key_jwt",
-] as const;
+export const AUTH_TYPES = ["none", "bearer", "oauth", "client_credentials", "private_key_jwt"] as const;
 export type AuthType = (typeof AUTH_TYPES)[number];
 
 export const APPROVAL_MODES = ["always", "writes", "never"] as const;
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 
-export const LOG_LEVELS = [
-  "debug",
-  "info",
-  "notice",
-  "warning",
-  "error",
-  "critical",
-  "alert",
-  "emergency",
-] as const;
+export const LOG_LEVELS = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
 export const JWT_ALGS = ["RS256", "PS256", "ES256"] as const;
@@ -791,8 +825,12 @@ export type BacklogMetrics = {
 };
 
 export type SnapshotRunRow = {
-  id: number; sessionKey: string | null; outcome: string;
-  tokensIn: number | null; tokensOut: number | null; createdAt: string;
+  id: number;
+  sessionKey: string | null;
+  outcome: string;
+  tokensIn: number | null;
+  tokensOut: number | null;
+  createdAt: string;
 };
 
 /** What the shell and the overview show. It is read again on almost every change, so it holds only that. */
@@ -843,7 +881,17 @@ export type PluginsResponse = { plugins: PluginStatus[]; configPath: string };
 /* ---------- webhooks ---------- */
 
 /** Services whose signature scheme is built in, then two generic ones for everything else. */
-export const WEBHOOK_TYPES = ["github", "gitlab", "stripe", "slack", "linear", "sentry", "standard", "hmac", "token"] as const;
+export const WEBHOOK_TYPES = [
+  "github",
+  "gitlab",
+  "stripe",
+  "slack",
+  "linear",
+  "sentry",
+  "standard",
+  "hmac",
+  "token",
+] as const;
 export type WebhookType = (typeof WEBHOOK_TYPES)[number];
 export const WEBHOOK_ENCODINGS = ["hex", "base64"] as const;
 export type WebhookEncoding = (typeof WEBHOOK_ENCODINGS)[number];
@@ -894,7 +942,12 @@ export type CheckpointsResponse = {
 };
 
 /** `added`: the file is newer than the checkpoint. Line counts are null for a file that is not text. */
-export type CheckpointFile = { path: string; change: "added" | "changed" | "deleted"; added: number | null; removed: number | null };
+export type CheckpointFile = {
+  path: string;
+  change: "added" | "changed" | "deleted";
+  added: number | null;
+  removed: number | null;
+};
 
 /** What changed in the workspace since a checkpoint. */
 export type CheckpointDetail = CheckpointRow & {
@@ -939,8 +992,22 @@ export type BrowserFrame = {
 };
 
 export const BROWSER_KEYS = [
-  "Enter", "Tab", "Shift+Tab", "Backspace", "Delete", "Escape", "Space",
-  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", "Control+A",
+  "Enter",
+  "Tab",
+  "Shift+Tab",
+  "Backspace",
+  "Delete",
+  "Escape",
+  "Space",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  "Control+A",
 ] as const;
 export type BrowserKey = (typeof BROWSER_KEYS)[number];
 
@@ -977,6 +1044,15 @@ export type AuthStatusResponse = { passwordConfigured: boolean; tailscale: boole
 
 /** Machine-readable failure class; the message is for people. */
 export type ErrorCode =
-  | "invalid_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "payload_too_large"
-  | "unsupported_media_type" | "rate_limited" | "internal" | "bad_gateway" | "error";
+  | "invalid_request"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "payload_too_large"
+  | "unsupported_media_type"
+  | "rate_limited"
+  | "internal"
+  | "bad_gateway"
+  | "error";
 export type ErrorResponse = { error: string; code?: ErrorCode };

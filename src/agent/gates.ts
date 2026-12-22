@@ -53,7 +53,10 @@ export function canWrite(def: AgentDefinition): boolean {
 
 function matches(pattern: string, name: string): boolean {
   if (!pattern.includes("*")) return pattern === name;
-  const escaped = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+  const escaped = pattern
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
   return new RegExp(`^${escaped}$`).test(name);
 }
 
@@ -62,7 +65,10 @@ function matches(pattern: string, name: string): boolean {
  * verify command once for the ratchet baseline. Undefined when there is nothing to gate.
  */
 export async function openGate(
-  config: Config, def: AgentDefinition, requestedWorkdir: string | undefined, run: GateRunner,
+  config: Config,
+  def: AgentDefinition,
+  requestedWorkdir: string | undefined,
+  run: GateRunner,
 ): Promise<Gate | undefined> {
   const writes = canWrite(def);
   if (!def.verify && !writes) return undefined;
@@ -111,7 +117,14 @@ export function summarize(gate: Gate, last: VerifyRun | undefined, repairRounds:
   if (!def.verify) return undefined;
   const rel = workdir === gate.config.workspaceDir ? "." : workdir.slice(gate.config.workspaceDir.length + 1);
   if (skipped || !last) {
-    return { command: def.verify, workdir: rel, passed: false, regression: false, repairRounds, skipped: skipped ?? "not run" };
+    return {
+      command: def.verify,
+      workdir: rel,
+      passed: false,
+      regression: false,
+      repairRounds,
+      skipped: skipped ?? "not run",
+    };
   }
   return {
     command: def.verify,
@@ -131,16 +144,34 @@ export async function shortcutFlags(gate: Gate): Promise<string[]> {
   return patch ? scanPatch(patch) : [];
 }
 
-const TEST_PATH = /(^|\/)(tests?|__tests__|spec|specs)\/|[._-](test|spec)\.[a-z]+$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/i;
+const TEST_PATH =
+  /(^|\/)(tests?|__tests__|spec|specs)\/|[._-](test|spec)\.[a-z]+$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/i;
 
 const ADDED_RULES: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /\b(it|test|describe|context)\.(skip|only|todo)\s*\(|\bx(it|describe|test)\s*\(/, label: "skips or narrows tests" },
-  { pattern: /@pytest\.mark\.(skip|skipif|xfail)|pytest\.skip\(|@unittest\.(skip|expectedFailure)/, label: "skips tests" },
+  {
+    pattern: /\b(it|test|describe|context)\.(skip|only|todo)\s*\(|\bx(it|describe|test)\s*\(/,
+    label: "skips or narrows tests",
+  },
+  {
+    pattern: /@pytest\.mark\.(skip|skipif|xfail)|pytest\.skip\(|@unittest\.(skip|expectedFailure)/,
+    label: "skips tests",
+  },
   { pattern: /\bt\.Skip(Now|f)?\(|#\[ignore\]/, label: "skips tests" },
   { pattern: /--passWithNoTests|--no-verify|\|\|\s*true\s*$/, label: "lets a failing check pass" },
-  { pattern: /\b(jest|vi)\.mock\(|\bmock\.module\(|\bsinon\.(stub|mock|fake)\b/, label: "adds a mock (check it does not replace the code under test)" },
-  { pattern: /\bunittest\.mock\b|\bMagicMock\b|\bmock\.patch\b|@patch\(|\bmonkeypatch\.setattr\b|\bgomock\b|\bmockall\b/, label: "adds a mock (check it does not replace the code under test)" },
-  { pattern: /@ts-(ignore|nocheck|expect-error)|eslint-disable|biome-ignore|#\s*type:\s*ignore|#\s*noqa|#!\[allow\(/, label: "silences a type or lint check" },
+  {
+    pattern: /\b(jest|vi)\.mock\(|\bmock\.module\(|\bsinon\.(stub|mock|fake)\b/,
+    label: "adds a mock (check it does not replace the code under test)",
+  },
+  {
+    pattern:
+      /\bunittest\.mock\b|\bMagicMock\b|\bmock\.patch\b|@patch\(|\bmonkeypatch\.setattr\b|\bgomock\b|\bmockall\b/,
+    label: "adds a mock (check it does not replace the code under test)",
+  },
+  {
+    pattern:
+      /@ts-(ignore|nocheck|expect-error)|(eslint|oxlint)-disable|biome-ignore|#\s*type:\s*ignore|#\s*noqa|#!\[allow\(/,
+    label: "silences a type or lint check",
+  },
 ];
 
 const ASSERTION = /\b(expect|assert\w*)\s*[(.]|\bassert\s|\bt\.(Error|Fatal)f?\(/;

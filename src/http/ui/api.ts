@@ -28,13 +28,43 @@ import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
 import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
 import { listOffers, outreachState } from "../../outbox/offers.js";
 import type {
-  ToolCallRow, ApprovalContext, ApprovalRow, AuditRow, CatalogResponse, EventRow, GoalsResponse, MemoryFileResponse, MemoryFileRow, OutboxRow, OutreachResponse,
-  PolicyView, RoutineRow, RoutineRunRow, RoutineWithLastRun, SchedulesResponse, StandingRuleRow, SecretsView, SessionDetail, SessionEventRow, SessionListRow,
-  SessionRunRow, TimerRow, TranscriptEntry, UsageResponse, WalletView,
+  ToolCallRow,
+  ApprovalContext,
+  ApprovalRow,
+  AuditRow,
+  CatalogResponse,
+  EventRow,
+  GoalsResponse,
+  MemoryFileResponse,
+  MemoryFileRow,
+  OutboxRow,
+  OutreachResponse,
+  PolicyView,
+  RoutineRow,
+  RoutineRunRow,
+  RoutineWithLastRun,
+  SchedulesResponse,
+  StandingRuleRow,
+  SecretsView,
+  SessionDetail,
+  SessionEventRow,
+  SessionListRow,
+  SessionRunRow,
+  TimerRow,
+  TranscriptEntry,
+  UsageResponse,
+  WalletView,
 } from "./types.js";
 
 export type {
-  ApprovalRow, EventRow, OutboxRow, SessionEventRow, SessionListRow, SessionRunRow, TimerRow, TranscriptEntry,
+  ApprovalRow,
+  EventRow,
+  OutboxRow,
+  SessionEventRow,
+  SessionListRow,
+  SessionRunRow,
+  TimerRow,
+  TranscriptEntry,
 } from "./types.js";
 
 /** Read models for the control UI. Everything here is a query; nothing writes. */
@@ -83,8 +113,9 @@ function sessionCursor(cursor: string | undefined): [string, string] | undefined
 export function listSessions(db: Db, limit = 100, cursor?: string): Page<SessionListRow> {
   const after = sessionCursor(cursor);
   // updated_at sits behind the transcript in each row, so the order comes from an index (READ_INDEXES in core/db.ts).
-  const rows = db.query<Omit<SessionListRow, "title">, (string | number)[]>(
-    `SELECT s.session_key AS sessionKey, s.tainted, s.updated_at AS updatedAt,
+  const rows = db
+    .query<Omit<SessionListRow, "title">, (string | number)[]>(
+      `SELECT s.session_key AS sessionKey, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
             (SELECT ROUND(COALESCE(SUM(cost_usd), 0), 4) FROM run_log r
               WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id) AS costUsd,
@@ -94,7 +125,8 @@ export function listSessions(db: Db, limit = 100, cursor?: string): Page<Session
      FROM sessions s
      ${after ? "WHERE (s.updated_at, s.session_key) < (?, ?)" : ""}
      ORDER BY s.updated_at DESC, s.session_key DESC LIMIT ?`,
-  ).all(...(after ?? []), limit + 1);
+    )
+    .all(...(after ?? []), limit + 1);
   const { rows: kept, nextCursor } = page(rows, limit, (row) => `${row.updatedAt}|${row.sessionKey}`);
   return { rows: kept.map((row) => ({ ...row, title: sessionTitle(db, row.sessionKey) })), nextCursor };
 }
@@ -106,11 +138,13 @@ function sessionTitle(db: Db, sessionKey: string): string | null {
   if (sessionKey.startsWith("routine:")) return null;
   // An event without a session of its own runs in "ephemeral:<event id>". The sender chose the payload, so a title may be a number.
   const ephemeral = /^ephemeral:(\d{1,15})$/.exec(sessionKey)?.[1];
-  const first = db.query<{ title: string | null; webhook: string | null; event: string | null }, [string | number]>(
-    `SELECT CAST(COALESCE(payload ->> '$.text', payload ->> '$.goal', payload ->> '$.subject', payload ->> '$.title', payload ->> '$.body.note') AS TEXT) AS title,
+  const first = db
+    .query<{ title: string | null; webhook: string | null; event: string | null }, [string | number]>(
+      `SELECT CAST(COALESCE(payload ->> '$.text', payload ->> '$.goal', payload ->> '$.subject', payload ->> '$.title', payload ->> '$.body.note') AS TEXT) AS title,
             payload ->> '$.webhook' AS webhook, payload ->> '$.event' AS event
      FROM events WHERE id = ${ephemeral ? "?" : "(SELECT MIN(id) FROM events WHERE session_key = ?)"} AND json_valid(payload)`,
-  ).get(ephemeral ? Number(ephemeral) : sessionKey);
+    )
+    .get(ephemeral ? Number(ephemeral) : sessionKey);
   const title = (first?.title ?? [first?.webhook, first?.event].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim();
   return title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS)}…` : title || null;
 }
@@ -121,23 +155,28 @@ function idCursor(cursor: string | undefined): number | undefined {
   return id;
 }
 
-export function getSessionDetail(
-  db: Db, sessionKey: string, traceUrlTemplate?: string,
-): SessionDetail | undefined {
-  const row = db.query<SessionRow, [string]>(
-    `SELECT session_key, inbox_id, status, tainted, updated_at, compact_summary, transcript_json, sdk_session_id
+export function getSessionDetail(db: Db, sessionKey: string, traceUrlTemplate?: string): SessionDetail | undefined {
+  const row = db
+    .query<SessionRow, [string]>(
+      `SELECT session_key, inbox_id, status, tainted, updated_at, compact_summary, transcript_json, sdk_session_id
      FROM sessions WHERE session_key = ? ORDER BY updated_at DESC LIMIT 1`,
-  ).get(sessionKey);
-  const runs: SessionRunRow[] = db.query<Omit<SessionRunRow, "traceUrl">, [string]>(
-    `SELECT id, outcome, silence_reason AS silenceReason, tokens_in AS tokensIn, tokens_out AS tokensOut,
+    )
+    .get(sessionKey);
+  const runs: SessionRunRow[] = db
+    .query<Omit<SessionRunRow, "traceUrl">, [string]>(
+      `SELECT id, outcome, silence_reason AS silenceReason, tokens_in AS tokensIn, tokens_out AS tokensOut,
             cost_usd AS costUsd, agent, created_at AS createdAt, trace_id AS traceId
      FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 30`,
-  ).all(sessionKey).map((run) => ({ ...run, traceUrl: traceUrl(traceUrlTemplate, run.traceId) }));
-  const events = db.query<SessionEventRow, [string]>(
-    `SELECT id, source, status, attempts, last_error AS lastError, created_at AS createdAt,
+    )
+    .all(sessionKey)
+    .map((run) => ({ ...run, traceUrl: traceUrl(traceUrlTemplate, run.traceId) }));
+  const events = db
+    .query<SessionEventRow, [string]>(
+      `SELECT id, source, status, attempts, last_error AS lastError, created_at AS createdAt,
             substr(payload, 1, 2000) AS payload
      FROM events WHERE session_key = ? ORDER BY id DESC LIMIT 30`,
-  ).all(sessionKey);
+    )
+    .all(sessionKey);
   if (!row && runs.length === 0 && events.length === 0) return undefined;
   return {
     sessionKey,
@@ -163,12 +202,19 @@ export function withApprovalContext<T extends PendingCall>(db: Db, config: Confi
   const taintOf = db.query<{ tainted: number }, [string]>("SELECT tainted FROM sessions WHERE session_key = ?");
   return rows.map((row) => {
     const tainted = taintOf.get(row.sessionKey)?.tainted === 1;
-    const rule = row.status === "pending" && policy ? rememberedRule(db, config, policy, { ...row, tainted }) : undefined;
+    const rule =
+      row.status === "pending" && policy ? rememberedRule(db, config, policy, { ...row, tainted }) : undefined;
     const args = recordOrEmpty(tryParseJson(row.arguments));
-    const replaced = row.status === "pending" && /^(sdk:)?save_routine$/.test(row.toolName) && findRoutine(db, stringField(args, "name")?.trim() ?? "");
+    const replaced =
+      row.status === "pending" &&
+      /^(sdk:)?save_routine$/.test(row.toolName) &&
+      findRoutine(db, stringField(args, "name")?.trim() ?? "");
     return {
-      ...row, tainted,
-      note: replaced ? `This replaces the routine ${replaced.name} you have now: ${clip(replaced.instruction, 300)}` : null,
+      ...row,
+      tainted,
+      note: replaced
+        ? `This replaces the routine ${replaced.name} you have now: ${clip(replaced.instruction, 300)}`
+        : null,
       remember: rule ? `${describeRule(rule)}${rule.command ? "" : ", with any arguments"}` : null,
     };
   });
@@ -176,12 +222,17 @@ export function withApprovalContext<T extends PendingCall>(db: Db, config: Confi
 
 /** The rule "Always allow" adds for a waiting call, if one could answer it. */
 export function rememberedRule(
-  db: Db, config: Config, policy: Policy, call: { toolName: string; arguments: string; tainted: boolean },
+  db: Db,
+  config: Config,
+  policy: Policy,
+  call: { toolName: string; arguments: string; tainted: boolean },
 ): RuleDraft | undefined {
   // Without a sandbox every command asks, whatever the rules say.
   if (/^(sdk:)?(run_command|Bash)$/.test(call.toolName) && !commandsSandboxed(config)) return undefined;
   return standingRuleFor(db, policy, config.workspaceDir, {
-    toolName: call.toolName, args: recordOrEmpty(tryParseJson(call.arguments)), tainted: call.tainted,
+    toolName: call.toolName,
+    args: recordOrEmpty(tryParseJson(call.arguments)),
+    tainted: call.tainted,
   });
 }
 
@@ -195,8 +246,19 @@ export function commandsSandboxed(config: Config): boolean {
 
 export function ruleView(rule: StandingRule): StandingRuleRow {
   return {
-    id: rule.id, tool: rule.tool, command: rule.command, cwd: rule.cwd, path: rule.path, host: rule.host, decision: rule.decision,
-    note: rule.note, createdBy: rule.created_by, createdAt: rule.created_at, expiresAt: rule.expires_at, lastUsedAt: rule.last_used_at, uses: rule.uses,
+    id: rule.id,
+    tool: rule.tool,
+    command: rule.command,
+    cwd: rule.cwd,
+    path: rule.path,
+    host: rule.host,
+    decision: rule.decision,
+    note: rule.note,
+    createdBy: rule.created_by,
+    createdAt: rule.created_at,
+    expiresAt: rule.expires_at,
+    lastUsedAt: rule.last_used_at,
+    uses: rule.uses,
   };
 }
 
@@ -207,69 +269,112 @@ export function getAuditPage(db: Db, limit: number, cursor?: string): Page<Audit
 
 export function getToolCallPage(db: Db, limit: number, filter: ToolCallFilter, cursor?: string): Page<ToolCallRow> {
   const rows = listToolCalls(db, limit + 1, idCursor(cursor), filter).map((row) => ({
-    id: row.id, at: row.at, sessionKey: row.session_key, agent: row.agent, tool: row.tool, target: row.target, outcome: row.outcome, reason: row.reason,
-    tainted: row.tainted === 1, flags: SUSPICION_FLAGS.filter((flag) => row.flags.split(" ").includes(flag)), durationMs: row.duration_ms,
+    id: row.id,
+    at: row.at,
+    sessionKey: row.session_key,
+    agent: row.agent,
+    tool: row.tool,
+    target: row.target,
+    outcome: row.outcome,
+    reason: row.reason,
+    tainted: row.tainted === 1,
+    flags: SUSPICION_FLAGS.filter((flag) => row.flags.split(" ").includes(flag)),
+    durationMs: row.duration_ms,
   }));
   return page(rows, limit, (row) => String(row.id));
 }
 
 export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly = false): ApprovalRow[] {
-  return withApprovalContext(db, config, db.query<Omit<ApprovalRow, keyof ApprovalContext>, [number]>(
-    `SELECT id, session_key AS sessionKey, tool_name AS toolName, arguments_json AS arguments, status,
+  return withApprovalContext(
+    db,
+    config,
+    db
+      .query<Omit<ApprovalRow, keyof ApprovalContext>, [number]>(
+        `SELECT id, session_key AS sessionKey, tool_name AS toolName, arguments_json AS arguments, status,
             created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt, resolved_by AS resolvedBy,
             executed_at AS executedAt, substr(COALESCE(result_json, ''), 1, 2000) AS result
      FROM deferred_calls ${pendingOnly ? "WHERE status = 'pending'" : ""}
      ORDER BY ${pendingOnly ? "" : "CASE status WHEN 'pending' THEN 0 ELSE 1 END,"} created_at DESC LIMIT ?`,
-  ).all(limit));
+      )
+      .all(limit),
+  );
 }
 
 export function listSchedules(db: Db, config: Config): SchedulesResponse {
-  const timers = db.query<TimerRow, []>(
-    `SELECT t.id, t.kind, t.due_at AS dueAt, t.every_s AS everySeconds, t.cron, t.status,
+  const timers = db
+    .query<TimerRow, []>(
+      `SELECT t.id, t.kind, t.due_at AS dueAt, t.every_s AS everySeconds, t.cron, t.status,
             t.session_key AS sessionKey, substr(t.payload, 1, 600) AS payload, t.updated_at AS updatedAt
      FROM timers t LEFT JOIN routines r ON r.timer_id = t.id
      WHERE r.name IS NULL AND t.status = 'active'
      ORDER BY t.due_at ASC LIMIT 100`,
-  ).all();
+    )
+    .all();
   const routines = listRoutines(db).map((routine) => withLastRun(db, routine));
   // Steps from one source to the next in the events index; DISTINCT would read every event.
-  const seen = db.query<{ source: string }, []>(
-    `WITH RECURSIVE seen(source) AS (
+  const seen = db
+    .query<{ source: string }, []>(
+      `WITH RECURSIVE seen(source) AS (
        SELECT MIN(source) FROM events WHERE inbox_id = 'default'
        UNION ALL
        SELECT (SELECT MIN(source) FROM events WHERE inbox_id = 'default' AND source > seen.source) FROM seen WHERE seen.source IS NOT NULL
      ) SELECT source FROM seen WHERE source IS NOT NULL LIMIT 200`,
-  ).all().map((row) => row.source);
+    )
+    .all()
+    .map((row) => row.source);
   const webhooks = loadWebhooks(config.webhooksConfigPath).webhooks.keys();
-  return { managed: managedRoutines(config), routines, timers, eventSources: [...new Set(["email", "plugin", ...webhooks, ...seen])].filter(canTrigger) };
+  return {
+    managed: managedRoutines(config),
+    routines,
+    timers,
+    eventSources: [...new Set(["email", "plugin", ...webhooks, ...seen])].filter(canTrigger),
+  };
 }
 
 export function getRoutineHistory(db: Db, name: string): RoutineRunRow[] {
   return listRoutineHistory(db, name).map((row) => ({
-    eventId: row.event_id, sessionKey: row.session_key, status: row.status, attempts: row.attempts, error: row.last_error,
-    outcome: row.outcome, createdAt: row.created_at,
+    eventId: row.event_id,
+    sessionKey: row.session_key,
+    status: row.status,
+    attempts: row.attempts,
+    error: row.last_error,
+    outcome: row.outcome,
+    createdAt: row.created_at,
   }));
 }
 
 /** A routine as the UI reads it. */
 export function routineView(routine: Routine): RoutineRow {
   return {
-    name: routine.name, instruction: routine.instruction, timerId: routine.timer_id, dueAt: routine.due_at,
+    name: routine.name,
+    instruction: routine.instruction,
+    timerId: routine.timer_id,
+    dueAt: routine.due_at,
     trigger: readTrigger(routine.trigger_json),
-    everySeconds: routine.every_s, cron: routine.cron, agent: routine.agent, skill: routine.skill, status: routine.status,
+    everySeconds: routine.every_s,
+    cron: routine.cron,
+    agent: routine.agent,
+    skill: routine.skill,
+    status: routine.status,
   };
 }
 
 function withLastRun(db: Db, routine: Routine): RoutineWithLastRun {
   if (routine.trigger_json !== null) {
     const last = listRoutineHistory(db, routine.name).find((run) => run.outcome !== null);
-    return { ...routineView(routine), lastRun: last?.outcome ? { outcome: last.outcome, createdAt: last.created_at } : null };
+    return {
+      ...routineView(routine),
+      lastRun: last?.outcome ? { outcome: last.outcome, createdAt: last.created_at } : null,
+    };
   }
   return {
     ...routineView(routine),
-    lastRun: db.query<{ outcome: string; createdAt: string }, [string]>(
-      `SELECT outcome, created_at AS createdAt FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 1`,
-    ).get(`routine:${routine.name}`) ?? null,
+    lastRun:
+      db
+        .query<{ outcome: string; createdAt: string }, [string]>(
+          `SELECT outcome, created_at AS createdAt FROM run_log WHERE session_key = ? ORDER BY id DESC LIMIT 1`,
+        )
+        .get(`routine:${routine.name}`) ?? null,
   };
 }
 
@@ -281,7 +386,9 @@ export function pendingSkillVersion(config: Config, name: string): string {
 export function listCatalog(config: Config): CatalogResponse {
   const problems: string[] = [];
   // One unreadable file must not hide every other agent.
-  const onError = (file: string, error: unknown) => { problems.push(`${file}: ${errorMessage(error)}`); };
+  const onError = (file: string, error: unknown) => {
+    problems.push(`${file}: ${errorMessage(error)}`);
+  };
   const agents = [...loadAgents(config.agentsDir, onError).values()].map((agent) => ({
     name: agent.name,
     description: agent.description,
@@ -298,11 +405,16 @@ export function listCatalog(config: Config): CatalogResponse {
     }
   };
   const skills = listSkills(config.skillsDir).map((skill) => ({
-    name: skill.name, description: skill.description, content: readSkillFile(skill.dir),
+    name: skill.name,
+    description: skill.description,
+    content: readSkillFile(skill.dir),
   }));
   const pendingSkills = listSkills(config.skillsPendingDir).map((skill) => ({
-    name: skill.name, description: skill.description, content: readSkillFile(skill.dir),
-    untrusted: skillFromUntrusted(skill.dir), replaces: skillExists(config.skillsDir, skill.name),
+    name: skill.name,
+    description: skill.description,
+    content: readSkillFile(skill.dir),
+    untrusted: skillFromUntrusted(skill.dir),
+    replaces: skillExists(config.skillsDir, skill.name),
     version: pendingSkillVersion(config, skill.name),
   }));
   return { agents, skills, pendingSkills, problems };
@@ -335,7 +447,8 @@ export function readMemory(memoryDir: string, relPath: string): MemoryFileRespon
   try {
     return { path: relPath, content: clip(readMemoryFile(memoryDir, relPath), 200_000) };
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EISDIR") throw new InputError(`not a memory file: ${relPath}`);
+    if (error instanceof Error && "code" in error && error.code === "EISDIR")
+      throw new InputError(`not a memory file: ${relPath}`);
     throw error;
   }
 }
@@ -370,9 +483,19 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker): S
     const loaded = loadSecretCatalog(config.secretsPath);
     if (loaded.problems.length > 0) error = loaded.problems.join("\n");
     catalog = [...loaded.catalog.values()].map((spec) => ({
-      name: spec.name, ref: spec.ref, description: spec.description, approval: spec.approval,
+      name: spec.name,
+      ref: spec.ref,
+      description: spec.description,
+      approval: spec.approval,
       trustOutput: spec.trustOutput,
-      http: spec.http ? { urls: spec.http.urls, methods: spec.http.methods, header: spec.http.header, returnBody: spec.http.returnBody } : null,
+      http: spec.http
+        ? {
+            urls: spec.http.urls,
+            methods: spec.http.methods,
+            header: spec.http.header,
+            returnBody: spec.http.returnBody,
+          }
+        : null,
       command: spec.command ?? null,
       browser: spec.browser ?? null,
     }));
@@ -386,8 +509,13 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker): S
     error,
     audit: listSecretAccess(db, 100),
     vault: listVault(db).map((entry) => ({
-      name: entry.name, kind: entry.kind, label: entry.label, version: entry.version,
-      status: entry.status, expiresAt: entry.expiresAt, keyId: entry.keyId,
+      name: entry.name,
+      kind: entry.kind,
+      label: entry.label,
+      version: entry.version,
+      status: entry.status,
+      expiresAt: entry.expiresAt,
+      keyId: entry.keyId,
     })),
   };
 }
@@ -401,23 +529,27 @@ export function listEvents(db: Db, status: string | undefined, limit = 100, curs
   const filter = status && statuses.includes(status) ? status : undefined;
   const before = idCursor(cursor);
   const where = [...(filter ? ["status = ?"] : []), ...(before !== undefined ? ["id < ?"] : [])];
-  const rows = db.query<EventRow, (string | number)[]>(
-    `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts,
+  const rows = db
+    .query<EventRow, (string | number)[]>(
+      `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts,
             max_attempts AS maxAttempts, last_error AS lastError, created_at AS createdAt,
             updated_at AS updatedAt, substr(payload, 1, 1200) AS payload
      FROM events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,
-  ).all(...(filter ? [filter] : []), ...(before !== undefined ? [before] : []), limit + 1);
+    )
+    .all(...(filter ? [filter] : []), ...(before !== undefined ? [before] : []), limit + 1);
   return page(rows, limit, (row) => String(row.id));
 }
 
 export function listOutbox(db: Db, limit = 100, cursor?: string): Page<OutboxRow> {
   const before = idCursor(cursor);
-  const rows = db.query<OutboxRow, number[]>(
-    `SELECT id, channel, CASE WHEN json_extract(meta, '$.uncertain') THEN 'uncertain' ELSE status END AS status,
+  const rows = db
+    .query<OutboxRow, number[]>(
+      `SELECT id, channel, CASE WHEN json_extract(meta, '$.uncertain') THEN 'uncertain' ELSE status END AS status,
             attempts, substr(body, 1, 2000) AS body,
             CASE WHEN status = 'sent' THEN NULL ELSE substr(json_extract(meta, '$.error'), 1, 500) END AS error, created_at AS createdAt, sent_at AS sentAt
      FROM outbox ${before !== undefined ? "WHERE id < ?" : ""} ORDER BY id DESC LIMIT ?`,
-  ).all(...(before !== undefined ? [before] : []), limit + 1);
+    )
+    .all(...(before !== undefined ? [before] : []), limit + 1);
   return page(rows, limit, (row) => String(row.id));
 }
 
@@ -434,9 +566,10 @@ export function getGoalsView(db: Db, config: Config): GoalsResponse {
 /** The outreach budget as offer_help sees it, and the offers made so far. */
 export function getOutreachView(db: Db, config: Config, now: Date = new Date(), inboxId = "default"): OutreachResponse {
   const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
-  const sentLast24h = db.query<{ c: number }, [string, string]>(
-    "SELECT COUNT(*) AS c FROM offers WHERE inbox_id = ? AND created_at > ?",
-  ).get(inboxId, dayAgo)?.c ?? 0;
+  const sentLast24h =
+    db
+      .query<{ c: number }, [string, string]>("SELECT COUNT(*) AS c FROM offers WHERE inbox_id = ? AND created_at > ?")
+      .get(inboxId, dayAgo)?.c ?? 0;
   return {
     state: outreachState(db, config, now, { inboxId }),
     config: {
@@ -446,8 +579,12 @@ export function getOutreachView(db: Db, config: Config, now: Date = new Date(), 
     },
     sentLast24h,
     offers: listOffers(db, 50, inboxId).map((offer) => ({
-      id: offer.id, topic: offer.topic, message: offer.message, status: offer.status,
-      createdAt: offer.created_at, resolvedAt: offer.resolved_at,
+      id: offer.id,
+      topic: offer.topic,
+      message: offer.message,
+      status: offer.status,
+      createdAt: offer.created_at,
+      resolvedAt: offer.resolved_at,
     })),
   };
 }

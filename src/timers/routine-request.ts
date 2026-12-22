@@ -5,7 +5,12 @@ import { skillExists } from "../memory/skills.js";
 import { errorMessage, InputError } from "../util/errors.js";
 import { numberField, stringField } from "../util/json.js";
 import {
-  checkRoutine, findRoutine, parseRoutineSchedule, saveRoutine, type Routine, type RoutineInput,
+  checkRoutine,
+  findRoutine,
+  parseRoutineSchedule,
+  saveRoutine,
+  type Routine,
+  type RoutineInput,
 } from "./routines.js";
 import { describeTrigger, parseTrigger } from "./triggers.js";
 
@@ -19,7 +24,9 @@ const MANAGED: ReadonlySet<string> = new Set(["heartbeat", "dream"]);
 
 export function assertNotManaged(name: string): void {
   if (MANAGED.has(name)) {
-    throw new InputError(`${name} is set up by the runtime; pause it, or use \`always-on ${name} enable\` to change its schedule`);
+    throw new InputError(
+      `${name} is set up by the runtime; pause it, or use \`always-on ${name} enable\` to change its schedule`,
+    );
   }
 }
 
@@ -45,7 +52,8 @@ export function checkRequestedRoutine(config: Config, input: RoutineInput): void
   const { name, agent, skill } = checkRoutine(input);
   assertNotManaged(name);
   if (skill && !skillExists(config.skillsDir, skill)) throw new InputError(`no approved skill named ${skill}`);
-  if (agent && !loadAgents(config.agentsDir, () => undefined).has(agent)) throw new InputError(`no agent named ${agent}`);
+  if (agent && !loadAgents(config.agentsDir, () => undefined).has(agent))
+    throw new InputError(`no agent named ${agent}`);
 }
 
 export function saveRequestedRoutine(db: Db, config: Config, input: RoutineInput): Routine {

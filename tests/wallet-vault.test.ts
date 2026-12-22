@@ -38,10 +38,18 @@ let runtime: Runtime;
 
 function config(extra: Partial<Config> = {}): Partial<Config> {
   return {
-    dataDir, workspaceDir: workspace, brain: "mock", minFollowupSeconds: 0,
-    maxRunsPerDay: 1000, maxTokensPerDay: 10_000_000, sandbox: "none",
-    compactWithModel: false, browser: false, vaultKey: KEY_A,
-    approvalSecret: "test-operator-secret-0123456789", ...extra,
+    dataDir,
+    workspaceDir: workspace,
+    brain: "mock",
+    minFollowupSeconds: 0,
+    maxRunsPerDay: 1000,
+    maxTokensPerDay: 10_000_000,
+    sandbox: "none",
+    compactWithModel: false,
+    browser: false,
+    vaultKey: KEY_A,
+    approvalSecret: "test-operator-secret-0123456789",
+    ...extra,
   };
 }
 
@@ -64,38 +72,73 @@ describe("spend wallet", () => {
 
   it("funds once per idempotency key and refuses a different amount", () => {
     const first = fundAccount(runtime.db, {
-      accountId: account, amount: parseUsd("1.50"), idempotencyKey: "grant-1", reason: "monthly", actor: "operator",
+      accountId: account,
+      amount: parseUsd("1.50"),
+      idempotencyKey: "grant-1",
+      reason: "monthly",
+      actor: "operator",
     });
     const again = fundAccount(runtime.db, {
-      accountId: account, amount: parseUsd("1.50"), idempotencyKey: "grant-1", reason: "monthly", actor: "operator",
+      accountId: account,
+      amount: parseUsd("1.50"),
+      idempotencyKey: "grant-1",
+      reason: "monthly",
+      actor: "operator",
     });
     expect(again.id).toBe(first.id);
     expect(walletTotals(runtime.db, account).availableMicros).toBe(1_500_000);
-    expect(() => fundAccount(runtime.db, {
-      accountId: account, amount: parseUsd("2"), idempotencyKey: "grant-1", reason: "monthly", actor: "operator",
-    })).toThrow(LedgerError);
+    expect(() =>
+      fundAccount(runtime.db, {
+        accountId: account,
+        amount: parseUsd("2"),
+        idempotencyKey: "grant-1",
+        reason: "monthly",
+        actor: "operator",
+      }),
+    ).toThrow(LedgerError);
     expect(walletTotals(runtime.db, account).availableMicros).toBe(1_500_000);
   });
 
   it("rejects a debit that the balance cannot cover, and rolls back a failed fund", () => {
-    expect(() => debitAccount(runtime.db, {
-      accountId: account, amount: 1, idempotencyKey: "spend-1", reason: "no funds", actor: "runtime",
-    })).toThrow(LedgerError);
-    expect(() => withTransaction(runtime.db, () => {
-      fundAccount(runtime.db, {
-        accountId: account, amount: parseUsd("1"), idempotencyKey: "rolled-back", reason: "nope", actor: "operator",
-      });
-      throw new Error("boom");
-    })).toThrow("boom");
+    expect(() =>
+      debitAccount(runtime.db, {
+        accountId: account,
+        amount: 1,
+        idempotencyKey: "spend-1",
+        reason: "no funds",
+        actor: "runtime",
+      }),
+    ).toThrow(LedgerError);
+    expect(() =>
+      withTransaction(runtime.db, () => {
+        fundAccount(runtime.db, {
+          accountId: account,
+          amount: parseUsd("1"),
+          idempotencyKey: "rolled-back",
+          reason: "nope",
+          actor: "operator",
+        });
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
     expect(walletTotals(runtime.db, account).open).toBe(false);
   });
 
   it("holds, commits part of the hold, and releases the rest", () => {
     fundAccount(runtime.db, {
-      accountId: account, amount: 100, idempotencyKey: "seed", reason: "seed", actor: "operator",
+      accountId: account,
+      amount: 100,
+      idempotencyKey: "seed",
+      reason: "seed",
+      actor: "operator",
     });
     const hold = placeHold(runtime.db, {
-      accountId: account, amount: 40, idempotencyKey: "hold-1", reason: "run", actor: "runtime", ttlMs: 60_000,
+      accountId: account,
+      amount: 40,
+      idempotencyKey: "hold-1",
+      reason: "run",
+      actor: "runtime",
+      ttlMs: 60_000,
     });
     expect(walletTotals(runtime.db, account).availableMicros).toBe(60);
     expect(walletTotals(runtime.db, account).heldMicros).toBe(40);
@@ -109,10 +152,19 @@ describe("spend wallet", () => {
 
   it("returns an expired hold to the available balance and records the release once", async () => {
     fundAccount(runtime.db, {
-      accountId: account, amount: 50, idempotencyKey: "seed", reason: "seed", actor: "operator",
+      accountId: account,
+      amount: 50,
+      idempotencyKey: "seed",
+      reason: "seed",
+      actor: "operator",
     });
     placeHold(runtime.db, {
-      accountId: account, amount: 20, idempotencyKey: "soon", reason: "run", actor: "runtime", ttlMs: 1,
+      accountId: account,
+      amount: 20,
+      idempotencyKey: "soon",
+      reason: "run",
+      actor: "runtime",
+      ttlMs: 1,
     });
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(walletTotals(runtime.db, account).availableMicros).toBe(50);
@@ -124,17 +176,33 @@ describe("spend wallet", () => {
 
   it("moves credits without leaving either account short on failure", () => {
     fundAccount(runtime.db, {
-      accountId: account, amount: parseUsd("2"), idempotencyKey: "seed", reason: "seed", actor: "operator",
+      accountId: account,
+      amount: parseUsd("2"),
+      idempotencyKey: "seed",
+      reason: "seed",
+      actor: "operator",
     });
     const session = "session:default:thread-1";
     transfer(runtime.db, {
-      from: account, to: session, amount: parseUsd("0.25"), idempotencyKey: "move-1", reason: "purse", actor: "operator",
+      from: account,
+      to: session,
+      amount: parseUsd("0.25"),
+      idempotencyKey: "move-1",
+      reason: "purse",
+      actor: "operator",
     });
     expect(walletTotals(runtime.db, account).availableMicros).toBe(1_750_000);
     expect(walletTotals(runtime.db, session).availableMicros).toBe(250_000);
-    expect(() => transfer(runtime.db, {
-      from: account, to: session, amount: parseUsd("9"), idempotencyKey: "move-2", reason: "too much", actor: "operator",
-    })).toThrow(LedgerError);
+    expect(() =>
+      transfer(runtime.db, {
+        from: account,
+        to: session,
+        amount: parseUsd("9"),
+        idempotencyKey: "move-2",
+        reason: "too much",
+        actor: "operator",
+      }),
+    ).toThrow(LedgerError);
     expect(walletTotals(runtime.db, account).availableMicros).toBe(1_750_000);
     expect(walletTotals(runtime.db, session).availableMicros).toBe(250_000);
   });
@@ -149,13 +217,17 @@ describe("spend wallet", () => {
     await runtime.close();
     runtime = createRuntime({ config: config({ maxBudgetUsdPerRun: 2 }) });
     fundAccount(runtime.db, {
-      accountId: account, amount: parseUsd("0.50"), idempotencyKey: "small", reason: "small", actor: "operator",
+      accountId: account,
+      amount: parseUsd("0.50"),
+      idempotencyKey: "small",
+      reason: "small",
+      actor: "operator",
     });
     insertEvent(runtime.db, { source: "user", sourceId: "blocked", payload: { text: "Hello" } });
     await runtime.runOnce();
-    const blocked = runtime.db.prepare<{ status: string }, [string]>(
-      "SELECT status FROM events WHERE source_id = ?",
-    ).get("blocked");
+    const blocked = runtime.db
+      .prepare<{ status: string }, [string]>("SELECT status FROM events WHERE source_id = ?")
+      .get("blocked");
     expect(blocked?.status).toBe("pending");
     expect(walletTotals(runtime.db, account).availableMicros).toBe(500_000);
   });
@@ -164,9 +236,16 @@ describe("spend wallet", () => {
     await runtime.close();
     runtime = createRuntime({ config: config({ maxBudgetUsdPerRun: 0.01 }) });
     // The mock brain is free unless pricing.json gives it a price.
-    writeFileSync(path.join(dataDir, "pricing.json"), JSON.stringify({ models: { mock: { input: 1_000, output: 1_000 } } }));
+    writeFileSync(
+      path.join(dataDir, "pricing.json"),
+      JSON.stringify({ models: { mock: { input: 1_000, output: 1_000 } } }),
+    );
     fundAccount(runtime.db, {
-      accountId: account, amount: parseUsd("1"), idempotencyKey: "seed", reason: "seed", actor: "operator",
+      accountId: account,
+      amount: parseUsd("1"),
+      idempotencyKey: "seed",
+      reason: "seed",
+      actor: "operator",
     });
     insertEvent(runtime.db, { source: "user", sourceId: "paid", sessionKey: "paid", payload: { text: "Hello" } });
     await runtime.runOnce();
@@ -180,11 +259,21 @@ describe("spend wallet", () => {
 
   it("lets the agent read the balance and not the means to mint credits", () => {
     fundAccount(runtime.db, {
-      accountId: account, amount: parseUsd("3"), idempotencyKey: "seed", reason: "seed", actor: "operator",
+      accountId: account,
+      amount: parseUsd("3"),
+      idempotencyKey: "seed",
+      reason: "seed",
+      actor: "operator",
     });
-    const result = executeTool({
-      db: runtime.db, config: runtime.config, inboxId: "default", sessionKey: "s",
-    }, { id: "bal", name: "wallet_balance", arguments: {} });
+    const result = executeTool(
+      {
+        db: runtime.db,
+        config: runtime.config,
+        inboxId: "default",
+        sessionKey: "s",
+      },
+      { id: "bal", name: "wallet_balance", arguments: {} },
+    );
     expect(result.ok).toBe(true);
     expect(result.content).toContain('"availableUsd":3');
     expect(result.content).not.toContain("fund");
@@ -194,7 +283,10 @@ describe("spend wallet", () => {
 describe("local vault", () => {
   it("seals a value the list and the secrets view never return", () => {
     const info = putVault(runtime.db, runtime.config, {
-      name: "github", kind: "secret", label: "GitHub token", secret: SECRET,
+      name: "github",
+      kind: "secret",
+      label: "GitHub token",
+      secret: SECRET,
     });
     expect(info.version).toBe(1);
     expect(info.keyId).toHaveLength(12);
@@ -205,7 +297,10 @@ describe("local vault", () => {
     expect(view).not.toContain(SECRET);
     expect(revealVault(runtime.db, runtime.config, "github", { kind: "secret" })).toBe(SECRET);
     const replaced = putVault(runtime.db, runtime.config, {
-      name: "github", kind: "secret", label: "GitHub token", secret: `${SECRET}-2`,
+      name: "github",
+      kind: "secret",
+      label: "GitHub token",
+      secret: `${SECRET}-2`,
     });
     expect(replaced.version).toBe(2);
     expect(revealVault(runtime.db, runtime.config, "github")).toBe(`${SECRET}-2`);
@@ -213,18 +308,24 @@ describe("local vault", () => {
 
   it("refuses a tampered ciphertext, a retired entry, a note used as a credential, and the wrong key", () => {
     putVault(runtime.db, runtime.config, {
-      name: "note", kind: "note", label: "private note", secret: SECRET,
+      name: "note",
+      kind: "note",
+      label: "private note",
+      secret: SECRET,
     });
     expect(() => revealVault(runtime.db, runtime.config, "note", { kind: "secret" })).toThrow(VaultError);
     retireVault(runtime.db, "note");
     expect(() => revealVault(runtime.db, runtime.config, "note")).toThrow(VaultError);
 
     putVault(runtime.db, runtime.config, {
-      name: "api", kind: "secret", label: "api", secret: SECRET,
+      name: "api",
+      kind: "secret",
+      label: "api",
+      secret: SECRET,
     });
-    runtime.db.prepare(
-      `UPDATE vault_entries SET ciphertext = ciphertext || 'aa' WHERE name = 'api' AND status = 'active'`,
-    ).run();
+    runtime.db
+      .prepare(`UPDATE vault_entries SET ciphertext = ciphertext || 'aa' WHERE name = 'api' AND status = 'active'`)
+      .run();
     expect(() => revealVault(runtime.db, runtime.config, "api")).toThrow(VaultError);
 
     const other = { ...runtime.config, vaultKey: KEY_B };
@@ -235,18 +336,24 @@ describe("local vault", () => {
     expect(isVaultRef("vault:github")).toBe(true);
     expect(isVaultRef("vault:GitHub")).toBe(false);
     putVault(runtime.db, runtime.config, {
-      name: "github", kind: "secret", label: "GitHub token", secret: SECRET,
+      name: "github",
+      kind: "secret",
+      label: "GitHub token",
+      secret: SECRET,
     });
     const file = path.join(dataDir, "secrets.json");
-    writeFileSync(file, JSON.stringify({
-      secrets: {
-        github: {
-          ref: "vault:github",
-          description: "GitHub",
-          http: { urls: ["https://api.github.com/user"], methods: ["GET"] },
+    writeFileSync(
+      file,
+      JSON.stringify({
+        secrets: {
+          github: {
+            ref: "vault:github",
+            description: "GitHub",
+            http: { urls: ["https://api.github.com/user"], methods: ["GET"] },
+          },
         },
-      },
-    }));
+      }),
+    );
     const { catalog } = loadSecretCatalog(file);
     expect(catalog.get("github")?.ref).toBe("vault:github");
     const broker = new SecretBroker({
@@ -261,7 +368,10 @@ describe("local vault", () => {
 
   it("funds the wallet from the control API without returning a vault value", async () => {
     putVault(runtime.db, runtime.config, {
-      name: "github", kind: "secret", label: "GitHub token", secret: SECRET,
+      name: "github",
+      kind: "secret",
+      label: "GitHub token",
+      secret: SECRET,
     });
     const server = createIngressServer({ db: runtime.db, config: runtime.config });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));

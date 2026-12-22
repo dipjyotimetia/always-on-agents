@@ -12,13 +12,7 @@ export type DeferredCall = {
   session_key: string;
   tool_name: string;
   arguments_json: string;
-  status:
-    | "pending"
-    | "approved"
-    | "denied"
-    | "expired"
-    | "executed"
-    | "failed";
+  status: "pending" | "approved" | "denied" | "expired" | "executed" | "failed";
   created_at: string;
   expires_at: string;
   resolved_at: string | null;
@@ -74,26 +68,26 @@ export function resolveDeferredCall(
 ): DeferredCall {
   const row = getDeferredCall(db, opts.id);
   if (!row) throw new ApprovalConflict("unknown deferred call");
-  if (row.status === opts.decision ||
-      (opts.decision === "approved" && (row.status === "executed" || row.status === "failed"))) {
+  if (
+    row.status === opts.decision ||
+    (opts.decision === "approved" && (row.status === "executed" || row.status === "failed"))
+  ) {
     return row;
   }
   const now = nowIso();
-  const result = db.prepare(
-    `UPDATE deferred_calls SET status = ?, resolved_at = ?, resolved_by = ?
+  const result = db
+    .prepare(
+      `UPDATE deferred_calls SET status = ?, resolved_at = ?, resolved_by = ?
      WHERE id = ? AND status = 'pending' AND expires_at > ?`,
-  ).run(opts.decision, now, opts.actor?.slice(0, 200) ?? null, opts.id, now);
+    )
+    .run(opts.decision, now, opts.actor?.slice(0, 200) ?? null, opts.id, now);
   if (result.changes !== 1) throw new ApprovalConflict("deferred call is no longer pending");
   const resolved = getDeferredCall(db, opts.id);
   if (!resolved) throw new ApprovalConflict("unknown deferred call");
   return resolved;
 }
 
-export function markDeferredExecuted(
-  db: Db,
-  id: string,
-  result: unknown,
-): void {
+export function markDeferredExecuted(db: Db, id: string, result: unknown): void {
   db.prepare(
     `UPDATE deferred_calls
      SET status = 'executed', executed_at = ?, result_json = ?
@@ -117,9 +111,9 @@ export function markDeferredFailed(db: Db, id: string, error: string, untrusted 
 export function expireDeferredCalls(db: Db): number {
   return withTransaction(db, () => {
     const now = nowIso();
-    const expired = db.query<DeferredCall, [string]>(
-      "SELECT * FROM deferred_calls WHERE status = 'pending' AND expires_at <= ?",
-    ).all(now);
+    const expired = db
+      .query<DeferredCall, [string]>("SELECT * FROM deferred_calls WHERE status = 'pending' AND expires_at <= ?")
+      .all(now);
     for (const call of expired) {
       db.prepare("UPDATE deferred_calls SET status = 'expired', resolved_at = ? WHERE id = ?").run(now, call.id);
       queueDecision(db, call, "expired");
@@ -130,7 +124,9 @@ export function expireDeferredCalls(db: Db): number {
 
 /** Queue the event that resumes the session which asked. */
 function queueDecision(
-  db: Db, deferred: DeferredCall, decision: "approved" | "denied" | "expired",
+  db: Db,
+  deferred: DeferredCall,
+  decision: "approved" | "denied" | "expired",
 ): ReturnType<typeof insertEvent> {
   return insertEvent(db, {
     inboxId: deferred.inbox_id,
@@ -160,7 +156,9 @@ export function submitApproval(
     if (result.inserted) {
       const command = stringField(recordOrEmpty(tryParseJson(deferred.arguments_json)), "command");
       recordAudit(db, {
-        actor: actor ?? "unknown", action: decision === "approved" ? "approval.approve" : "approval.deny", target: deferred.id,
+        actor: actor ?? "unknown",
+        action: decision === "approved" ? "approval.approve" : "approval.deny",
+        target: deferred.id,
         detail: `${deferred.tool_name} in ${deferred.session_key}${command === undefined ? "" : `: ${command}`}`,
       });
     }
@@ -176,5 +174,7 @@ export function pendingHandovers(db: Db): DeferredCall[] {
 }
 
 export function hasPendingHandover(db: Db, sessionKey: string): boolean {
-  return db.query(`SELECT 1 FROM deferred_calls WHERE ${HANDOVER} AND session_key = ? LIMIT 1`).get(sessionKey) !== null;
+  return (
+    db.query(`SELECT 1 FROM deferred_calls WHERE ${HANDOVER} AND session_key = ? LIMIT 1`).get(sessionKey) !== null
+  );
 }

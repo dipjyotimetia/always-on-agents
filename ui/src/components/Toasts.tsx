@@ -17,11 +17,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToasts((list) => list.filter((toast) => toast.id !== id));
   }, []);
 
-  const push = useCallback<ToastFn>((text, bad = false) => {
-    const id = next.current++;
-    setToasts((list) => [...list.slice(-2), { id, text, bad }]);
-    setTimeout(() => dismiss(id), TOAST_MS);
-  }, [dismiss]);
+  const push = useCallback<ToastFn>(
+    (text, bad = false) => {
+      const id = next.current++;
+      setToasts((list) => [...list.slice(-2), { id, text, bad }]);
+      setTimeout(() => dismiss(id), TOAST_MS);
+    },
+    [dismiss],
+  );
 
   const value = useMemo(() => push, [push]);
   return (

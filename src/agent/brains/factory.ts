@@ -38,12 +38,16 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
     case "anthropic":
       requireKey(config.anthropicApiKey, "ANTHROPIC_API_KEY", "anthropic");
       return createAnthropicBrain({
-        apiKey: config.anthropicApiKey, model: model ?? config.anthropicModel, baseUrl: config.anthropicBaseUrl,
+        apiKey: config.anthropicApiKey,
+        model: model ?? config.anthropicModel,
+        baseUrl: config.anthropicBaseUrl,
       });
     case "openai":
       requireKey(config.openaiApiKey, "OPENAI_API_KEY", "openai");
       return createOpenAiBrain({
-        apiKey: config.openaiApiKey, model: model ?? config.openaiModel, baseUrl: config.openaiBaseUrl,
+        apiKey: config.openaiApiKey,
+        model: model ?? config.openaiModel,
+        baseUrl: config.openaiBaseUrl,
       });
     case "gemini":
       requireKey(config.geminiApiKey, "GEMINI_API_KEY", "gemini");
@@ -84,7 +88,9 @@ export function withFallback(brains: Brain[]): Brain {
           log.error("brain.fallback", { error: errorMessage(error), provider, model: brain.label?.model });
           // Recorded on the active chat span, so the trace shows which provider failed before the one that answered.
           spanEvent("gen_ai.provider.fallback", {
-            "gen_ai.provider.name": provider, "gen_ai.request.model": brain.label?.model, "error.type": errorType(error),
+            "gen_ai.provider.name": provider,
+            "gen_ai.request.model": brain.label?.model,
+            "error.type": errorType(error),
           });
           countIncident("aoa.brain.fallbacks", { provider });
         }
@@ -103,14 +109,23 @@ export function withFallback(brains: Brain[]): Brain {
 export function sendingWholeCharacters(brain: Brain): Brain {
   return {
     ...(brain.label ? { label: brain.label } : {}),
-    complete: (input) => brain.complete({
-      ...input,
-      messages: input.messages.map((message) => message.role === "assistant" && message.toolCalls
-        ? { ...message, content: message.content.toWellFormed(), toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: wholeCharacters(call.arguments) })) }
-        : { ...message, content: message.content.toWellFormed() }),
-      tools: input.tools.map((tool) => ({ ...tool, description: tool.description.toWellFormed() })),
-      ...(input.cacheableSystemPrefix === undefined ? {} : { cacheableSystemPrefix: input.cacheableSystemPrefix.toWellFormed() }),
-    }),
+    complete: (input) =>
+      brain.complete({
+        ...input,
+        messages: input.messages.map((message) =>
+          message.role === "assistant" && message.toolCalls
+            ? {
+                ...message,
+                content: message.content.toWellFormed(),
+                toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: wholeCharacters(call.arguments) })),
+              }
+            : { ...message, content: message.content.toWellFormed() },
+        ),
+        tools: input.tools.map((tool) => ({ ...tool, description: tool.description.toWellFormed() })),
+        ...(input.cacheableSystemPrefix === undefined
+          ? {}
+          : { cacheableSystemPrefix: input.cacheableSystemPrefix.toWellFormed() }),
+      }),
   };
 }
 
@@ -137,17 +152,15 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
     let brain = cache.get(key);
     if (!brain) {
       const primary = resolveBrainKind(config);
-      let kind = model ? providerForModel(model) ?? primary : primary;
-      let chosenModel = model;
+      let kind = model ? (providerForModel(model) ?? primary) : primary;
       let first: Brain;
       try {
-        first = createBrainOfKind(config, kind, chosenModel);
+        first = createBrainOfKind(config, kind, model);
       } catch (error) {
         // An agent asks for a provider with no API key: use the primary brain and its model.
         if (kind === primary) throw error;
         log.error("brain.model_unavailable", { model, error: errorMessage(error) });
         kind = primary;
-        chosenModel = undefined;
         first = createBrainOfKind(config, kind);
       }
       const chain = [first];

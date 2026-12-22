@@ -25,7 +25,9 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
   return (
     <section className="panel split-detail" aria-label={path ?? "Memory"}>
       <header className="panel-head">
-        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>Back</Button>
+        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
+          Back
+        </Button>
         <h2 className="mono wrap">{path ?? "Memory"}</h2>
         <span className="hint hide-mobile">Read-only here; the agent edits memory with its tools.</span>
       </header>
@@ -57,10 +59,18 @@ export function Memory({ route, navigate }: ViewProps) {
                 <label className="search">
                   <IconSearch />
                   <span className="sr-only">Filter files</span>
-                  <input type="search" placeholder="Filter files" value={search} data-search onChange={(event) => setSearch(event.target.value)} />
+                  <input
+                    type="search"
+                    placeholder="Filter files"
+                    value={search}
+                    data-search
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
                 </label>
               </header>
-              {shown.length === 0 ? <EmptyState>{data.files.length ? "No file matches." : "No memory files yet."}</EmptyState> : null}
+              {shown.length === 0 ? (
+                <EmptyState>{data.files.length ? "No file matches." : "No memory files yet."}</EmptyState>
+              ) : null}
               {groupByFolder(shown).map(([folder, items]) => (
                 <div key={folder} className="list-group">
                   <p className="list-group-label mono">{folder ? `${folder}/` : "/"}</p>
@@ -72,8 +82,15 @@ export function Memory({ route, navigate }: ViewProps) {
                           href={formatRoute({ view: "memory", param: file.path })}
                           aria-current={file.path === selected ? "true" : undefined}
                         >
-                          <span className="list-title mono">{folder ? file.path.slice(folder.length + 1) : file.path}</span>
-                          <span className="list-meta"><span>{bytes(file.bytes)}</span><span><Ago at={file.updatedAt} /></span></span>
+                          <span className="list-title mono">
+                            {folder ? file.path.slice(folder.length + 1) : file.path}
+                          </span>
+                          <span className="list-meta">
+                            <span>{bytes(file.bytes)}</span>
+                            <span>
+                              <Ago at={file.updatedAt} />
+                            </span>
+                          </span>
                         </a>
                       </li>
                     ))}

@@ -38,8 +38,20 @@ function config(extra: Partial<Config> = {}): Partial<Config> {
 }
 
 const PEERS: Record<string, TailnetIdentity> = {
-  "100.101.2.3": { login: "me@example.com", displayName: "Me", node: "laptop.tail1234.ts.net", nodeId: "nLaptop", tagged: false },
-  "100.101.2.6": { login: "me@example.com", displayName: "Me", node: "tablet.tail1234.ts.net", nodeId: "nTablet", tagged: false },
+  "100.101.2.3": {
+    login: "me@example.com",
+    displayName: "Me",
+    node: "laptop.tail1234.ts.net",
+    nodeId: "nLaptop",
+    tagged: false,
+  },
+  "100.101.2.6": {
+    login: "me@example.com",
+    displayName: "Me",
+    node: "tablet.tail1234.ts.net",
+    nodeId: "nTablet",
+    tagged: false,
+  },
 };
 const fakeTailscale: TailscaleClient = {
   async whois(address) {
@@ -49,13 +61,20 @@ const fakeTailscale: TailscaleClient = {
     return { nodeId: "self", dnsName: "atlas.tail1234.ts.net", ips: ["100.100.1.1"] };
   },
   async serve() {
-    return { funnel: ["atlas.tail1234.ts.net:443"], web: ["atlas.tail1234.ts.net:443"], targets: ["http://127.0.0.1:8787"] };
+    return {
+      funnel: ["atlas.tail1234.ts.net:443"],
+      web: ["atlas.tail1234.ts.net:443"],
+      targets: ["http://127.0.0.1:8787"],
+    };
   },
 };
 
 async function serve(overrides: Partial<Config> = {}, serveListener = false, tailscale?: TailscaleClient) {
   const server = createIngressServer({
-    db: runtime.db, config: { ...runtime.config, ...overrides }, serveListener, health: runtime.health,
+    db: runtime.db,
+    config: { ...runtime.config, ...overrides },
+    serveListener,
+    health: runtime.health,
     ...(tailscale ? { tailscale } : {}),
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -117,12 +136,18 @@ describe("Tailscale device allow-list", () => {
 
   it("admits only listed devices over the serve socket", async () => {
     const tailnet = {
-      tailscaleUsers: ["me@example.com"], tailscaleNodes: ["laptop"], tailscaleHostname: "atlas.tail1234.ts.net",
+      tailscaleUsers: ["me@example.com"],
+      tailscaleNodes: ["laptop"],
+      tailscaleHostname: "atlas.tail1234.ts.net",
       tailscaleServeSocket: "/run/aoa/ui.sock",
     };
     const { base, close } = await serve(tailnet, true, fakeTailscale);
     try {
-      const from = (ip: string) => ({ host: "atlas.tail1234.ts.net", "tailscale-user-login": "me@example.com", "x-forwarded-for": ip });
+      const from = (ip: string) => ({
+        host: "atlas.tail1234.ts.net",
+        "tailscale-user-login": "me@example.com",
+        "x-forwarded-for": ip,
+      });
       expect((await fetch(`${base}/api/dashboard`, { headers: from("100.101.2.3") })).status).toBe(200);
       expect((await fetch(`${base}/api/dashboard`, { headers: from("100.101.2.6") })).status).toBe(401);
     } finally {
@@ -142,7 +167,11 @@ describe("Tailscale Funnel", () => {
         expect((await fetch(`${base}${route}`, { headers: funnel })).status).toBe(403);
       }
       const body = JSON.stringify({ sourceId: "f-1", payload: { text: "hi" } });
-      const res = await fetch(`${base}/events`, { method: "POST", headers: { ...funnel, ...signed(body, now()) }, body });
+      const res = await fetch(`${base}/events`, {
+        method: "POST",
+        headers: { ...funnel, ...signed(body, now()) },
+        body,
+      });
       expect(res.status).toBe(403);
     } finally {
       await close();
@@ -153,15 +182,23 @@ describe("Tailscale Funnel", () => {
     const { base, close } = await serve({ ...tailnet, allowFunnelEvents: true }, true);
     try {
       const body = JSON.stringify({ sourceId: "f-2", payload: { text: "hi" } });
-      const ok = await fetch(`${base}/events`, { method: "POST", headers: { ...funnel, ...signed(body, now()) }, body });
+      const ok = await fetch(`${base}/events`, {
+        method: "POST",
+        headers: { ...funnel, ...signed(body, now()) },
+        body,
+      });
       expect(ok.status).toBe(200);
       const untimed = await fetch(`${base}/events`, { method: "POST", headers: { ...funnel, ...signed(body) }, body });
       expect(untimed.status).toBe(401);
       const secretOnly = await fetch(`${base}/events`, {
-        method: "POST", headers: { ...funnel, "content-type": "application/json", "x-approval-secret": SECRET }, body,
+        method: "POST",
+        headers: { ...funnel, "content-type": "application/json", "x-approval-secret": SECRET },
+        body,
       });
       expect(secretOnly.status).toBe(401);
-      expect((await fetch(`${base}/api/dashboard`, { headers: { ...funnel, "x-approval-secret": SECRET } })).status).toBe(403);
+      expect(
+        (await fetch(`${base}/api/dashboard`, { headers: { ...funnel, "x-approval-secret": SECRET } })).status,
+      ).toBe(403);
     } finally {
       await close();
     }
@@ -187,7 +224,9 @@ describe("webhook replay window", () => {
     try {
       const body = JSON.stringify({ sourceId: "w-2", payload: { text: "hi" } });
       expect((await fetch(`${strict.base}/events`, { method: "POST", headers: signed(body), body })).status).toBe(401);
-      expect((await fetch(`${strict.base}/events`, { method: "POST", headers: signed(body, now()), body })).status).toBe(200);
+      expect(
+        (await fetch(`${strict.base}/events`, { method: "POST", headers: signed(body, now()), body })).status,
+      ).toBe(200);
     } finally {
       await strict.close();
     }
@@ -206,7 +245,9 @@ describe("readiness detail", () => {
   it("shows loop detail on loopback and only ok to tailnet callers", async () => {
     const local = await serve();
     try {
-      const body = z.object({ ok: z.boolean(), checks: z.record(z.string(), z.unknown()) }).parse(await (await fetch(`${local.base}/ready`)).json());
+      const body = z
+        .object({ ok: z.boolean(), checks: z.record(z.string(), z.unknown()) })
+        .parse(await (await fetch(`${local.base}/ready`)).json());
       expect(body.checks["database"]).toBeDefined();
     } finally {
       await local.close();
@@ -226,8 +267,12 @@ describe("webhook inbox", () => {
     const { base, close } = await serve({ webhookSecret: HOOK });
     try {
       const post = (body: string) => fetch(`${base}/events`, { method: "POST", headers: signed(body), body });
-      expect((await post(JSON.stringify({ source: "hook", sourceId: "a", inboxId: "other", payload: {} }))).status).toBe(400);
-      expect((await post(JSON.stringify({ source: "hook", sourceId: "b", inboxId: "default", payload: {} }))).ok).toBe(true);
+      expect(
+        (await post(JSON.stringify({ source: "hook", sourceId: "a", inboxId: "other", payload: {} }))).status,
+      ).toBe(400);
+      expect((await post(JSON.stringify({ source: "hook", sourceId: "b", inboxId: "default", payload: {} }))).ok).toBe(
+        true,
+      );
       expect(runtime.db.query("SELECT source_id FROM events").all()).toEqual([{ source_id: "b" }]);
     } finally {
       await close();
@@ -237,21 +282,32 @@ describe("webhook inbox", () => {
 
 describe("behind a reverse proxy", () => {
   const PASSWORD = "a long enough test password";
-  const signIn = (base: string, extra: Record<string, string> = {}) => new Promise<{ status: number; cookie: string }>((resolve, reject) => {
-    const body = JSON.stringify({ password: PASSWORD });
-    const req = httpRequest(`${base}/api/auth/login`, {
-      method: "POST",
-      headers: {
-        host: "agent.example.com", origin: "https://agent.example.com", "content-type": "application/json", "x-aoa-csrf": "1",
-        "content-length": String(body.length), "x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.9", ...extra,
-      },
-    }, (res) => {
-      res.resume();
-      resolve({ status: res.statusCode ?? 0, cookie: String(res.headers["set-cookie"] ?? "") });
+  const signIn = (base: string, extra: Record<string, string> = {}) =>
+    new Promise<{ status: number; cookie: string }>((resolve, reject) => {
+      const body = JSON.stringify({ password: PASSWORD });
+      const req = httpRequest(
+        `${base}/api/auth/login`,
+        {
+          method: "POST",
+          headers: {
+            host: "agent.example.com",
+            origin: "https://agent.example.com",
+            "content-type": "application/json",
+            "x-aoa-csrf": "1",
+            "content-length": String(body.length),
+            "x-forwarded-proto": "https",
+            "x-forwarded-for": "203.0.113.9",
+            ...extra,
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve({ status: res.statusCode ?? 0, cookie: String(res.headers["set-cookie"] ?? "") });
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
     });
-    req.on("error", reject);
-    req.end(body);
-  });
 
   it("signs in with a secure cookie, only through a trusted proxy over HTTPS", async () => {
     await setPassword(runtime.db, runtime.config, "setup", PASSWORD);
@@ -274,16 +330,25 @@ describe("behind a reverse proxy", () => {
 });
 
 describe("rate-limit keys", () => {
-  const req = (headers: Record<string, string>, remoteAddress?: string) =>
-    ({ headers, socket: { remoteAddress } });
+  const req = (headers: Record<string, string>, remoteAddress?: string) => ({ headers, socket: { remoteAddress } });
 
   it("names the tailnet device behind the serve socket", () => {
     const settings = loadConfig(config());
-    expect(clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "1.2.3.4, 100.101.2.3" }))).toBe("tailnet:100.101.2.3");
-    expect(clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "203.0.113.9", "tailscale-funnel-request": "?1" })))
-      .toBe("funnel:203.0.113.9");
-    expect(clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "203.0.113.9" }))).toBe("serve");
-    expect(clientKey({ config: settings, serveListener: false }, req({ "x-forwarded-for": "100.101.2.3" }, "127.0.0.1"))).toBe("127.0.0.1");
+    expect(
+      clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "1.2.3.4, 100.101.2.3" })),
+    ).toBe("tailnet:100.101.2.3");
+    expect(
+      clientKey(
+        { config: settings, serveListener: true },
+        req({ "x-forwarded-for": "203.0.113.9", "tailscale-funnel-request": "?1" }),
+      ),
+    ).toBe("funnel:203.0.113.9");
+    expect(clientKey({ config: settings, serveListener: true }, req({ "x-forwarded-for": "203.0.113.9" }))).toBe(
+      "serve",
+    );
+    expect(
+      clientKey({ config: settings, serveListener: false }, req({ "x-forwarded-for": "100.101.2.3" }, "127.0.0.1")),
+    ).toBe("127.0.0.1");
   });
 });
 
@@ -302,17 +367,31 @@ describe("exposure check", () => {
     expect(ids({ host: "0.0.0.0", dockerLoopback: true })).toContain("info:bind.docker");
     expect(ids({ host: "192.168.1.20" })).toContain("warn:bind.lan");
     expect(ids({ host: "100.100.1.1" })).toContain("info:bind.tailnet");
-    expect(ids({}, { tailscale: { reachable: true, serve: { funnel: ["a:443"], web: [], targets: [] } } })).toContain("high:tailscale.funnel");
-    expect(ids({ allowFunnelEvents: true }, { tailscale: { reachable: true, serve: { funnel: ["a:443"], web: [], targets: [] } } }))
-      .toContain("warn:tailscale.funnel");
+    expect(ids({}, { tailscale: { reachable: true, serve: { funnel: ["a:443"], web: [], targets: [] } } })).toContain(
+      "high:tailscale.funnel",
+    );
+    expect(
+      ids(
+        { allowFunnelEvents: true },
+        { tailscale: { reachable: true, serve: { funnel: ["a:443"], web: [], targets: [] } } },
+      ),
+    ).toContain("warn:tailscale.funnel");
     expect(ids({ agentmailApiKey: "k", agentmailInboxId: "a@agentmail.to" })).toContain("warn:email.senders");
     expect(ids({ discordBotToken: "t", discordAllowedUserIds: ["1"] })).toContain("warn:discord.approvals");
-    expect(ids({ discordBotToken: "t", discordAllowedUserIds: ["1"], discordApprovals: "deny-only" })).not.toContain("warn:discord.approvals");
+    expect(ids({ discordBotToken: "t", discordAllowedUserIds: ["1"], discordApprovals: "deny-only" })).not.toContain(
+      "warn:discord.approvals",
+    );
     expect(ids({}, { runningAsRoot: true })).toContain("high:process.root");
-    expect(ids({ tailscaleUsers: ["me@example.com"] })).toEqual(expect.arrayContaining(["warn:tailscale.serve_socket", "info:tailscale.devices"]));
+    expect(ids({ tailscaleUsers: ["me@example.com"] })).toEqual(
+      expect.arrayContaining(["warn:tailscale.serve_socket", "info:tailscale.devices"]),
+    );
     const socket = { tailscaleUsers: ["me@example.com"], tailscaleServeSocket: "/run/aoa/ui.sock" };
-    const served = (target: string) => ({ tailscale: { reachable: true, serve: { funnel: [], web: [], targets: [target] } } });
-    expect(ids(socket, served("http://127.0.0.1:8787"))).toEqual(expect.arrayContaining(["warn:tailscale.serve_target", "warn:tailscale.hostname"]));
+    const served = (target: string) => ({
+      tailscale: { reachable: true, serve: { funnel: [], web: [], targets: [target] } },
+    });
+    expect(ids(socket, served("http://127.0.0.1:8787"))).toEqual(
+      expect.arrayContaining(["warn:tailscale.serve_target", "warn:tailscale.hostname"]),
+    );
     const right = ids({ ...socket, tailscaleHostname: "auto" }, served("unix:/run/aoa/ui.sock"));
     expect(right.filter((id) => id.startsWith("warn:tailscale"))).toEqual([]);
     const report = assessExposure(loadConfig({ ...config(), host: "0.0.0.0", allowPublicBind: true }));
@@ -326,14 +405,28 @@ describe("exposure check", () => {
       Web: { "atlas.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8787" } } } },
       AllowFunnel: { "atlas.ts.net:443": true, "atlas.ts.net:8443": false },
     });
-    expect(parsed).toEqual({ funnel: ["atlas.ts.net:443"], web: ["atlas.ts.net:443"], targets: ["http://127.0.0.1:8787"] });
+    expect(parsed).toEqual({
+      funnel: ["atlas.ts.net:443"],
+      web: ["atlas.ts.net:443"],
+      targets: ["http://127.0.0.1:8787"],
+    });
     // `tailscale funnel` without --bg, a Tailscale Service, and a TCP forward.
-    expect(parseServeConfig({
-      Foreground: { session1: { AllowFunnel: { "atlas.ts.net:8443": true }, Web: { "atlas.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } } },
-      Services: { "svc:agent": { Web: { "agent.ts.net:443": { Handlers: { "/": { Proxy: "unix:/run/a.sock" } } } } } },
-      TCP: { "2222": { TCPForward: "127.0.0.1:22" } },
-    })).toEqual({
-      funnel: ["atlas.ts.net:8443"], web: ["agent.ts.net:443", "atlas.ts.net:8443"],
+    expect(
+      parseServeConfig({
+        Foreground: {
+          session1: {
+            AllowFunnel: { "atlas.ts.net:8443": true },
+            Web: { "atlas.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } },
+          },
+        },
+        Services: {
+          "svc:agent": { Web: { "agent.ts.net:443": { Handlers: { "/": { Proxy: "unix:/run/a.sock" } } } } },
+        },
+        TCP: { "2222": { TCPForward: "127.0.0.1:22" } },
+      }),
+    ).toEqual({
+      funnel: ["atlas.ts.net:8443"],
+      web: ["agent.ts.net:443", "atlas.ts.net:8443"],
       targets: ["127.0.0.1:22", "http://127.0.0.1:3000", "unix:/run/a.sock"],
     });
     expect(parseServeConfig(null)).toEqual({ funnel: [], web: [], targets: [] });
@@ -347,15 +440,21 @@ describe("system status", () => {
       expect((await fetch(`${base}/api/system`)).status).toBe(401);
       const res = await fetch(`${base}/api/system`, { headers: { "x-approval-secret": SECRET } });
       expect(res.status).toBe(200);
-      const body = z.object({
-        host: z.object({ cpuCount: z.number().positive(), memory: z.object({ totalBytes: z.number().positive() }), loadAverage: z.array(z.number()).length(3) }),
-        process: z.object({ pid: z.number(), rssBytes: z.number().positive(), appVersion: z.string() }),
-        storage: z.array(z.object({ label: z.string(), totalBytes: z.number() })),
-        database: z.object({ bytes: z.number() }),
-        loops: z.array(z.object({ name: z.string(), ok: z.boolean() })),
-        queue: z.object({ stopped: z.boolean(), activeRuns: z.number() }),
-        exposure: z.object({ posture: z.string(), tailscale: z.object({ funnel: z.array(z.string()).nullable() }) }),
-      }).parse(await res.json());
+      const body = z
+        .object({
+          host: z.object({
+            cpuCount: z.number().positive(),
+            memory: z.object({ totalBytes: z.number().positive() }),
+            loadAverage: z.array(z.number()).length(3),
+          }),
+          process: z.object({ pid: z.number(), rssBytes: z.number().positive(), appVersion: z.string() }),
+          storage: z.array(z.object({ label: z.string(), totalBytes: z.number() })),
+          database: z.object({ bytes: z.number() }),
+          loops: z.array(z.object({ name: z.string(), ok: z.boolean() })),
+          queue: z.object({ stopped: z.boolean(), activeRuns: z.number() }),
+          exposure: z.object({ posture: z.string(), tailscale: z.object({ funnel: z.array(z.string()).nullable() }) }),
+        })
+        .parse(await res.json());
       expect(body.process.pid).toBe(process.pid);
       expect(body.storage[0]?.label).toBe("data");
       expect(body.loops.map((loop) => loop.name)).toContain("database");
@@ -382,8 +481,11 @@ describe("system status", () => {
   });
 
   it("parses /proc/meminfo", () => {
-    expect(parseMeminfo("MemTotal: 100 kB\nMemAvailable:  40 kB\nSwapTotal: 8 kB\nSwapFree: 2 kB\n"))
-      .toEqual({ available: 40 * 1024, swapTotal: 8 * 1024, swapFree: 2 * 1024 });
+    expect(parseMeminfo("MemTotal: 100 kB\nMemAvailable:  40 kB\nSwapTotal: 8 kB\nSwapFree: 2 kB\n")).toEqual({
+      available: 40 * 1024,
+      swapTotal: 8 * 1024,
+      swapFree: 2 * 1024,
+    });
     expect(parseMeminfo("")).toEqual({});
   });
 });
@@ -400,14 +502,23 @@ describe("Discord limits", () => {
       return Response.json({ id: "m" });
     };
     const discord = createDiscordAdapter({
-      db: runtime.db, config: runtime.config, token: "t", allowedUserIds: ["111"],
-      fetchImpl: Object.assign(impl, { preconnect: fetch.preconnect }), ...extra,
+      db: runtime.db,
+      config: runtime.config,
+      token: "t",
+      allowedUserIds: ["111"],
+      fetchImpl: Object.assign(impl, { preconnect: fetch.preconnect }),
+      ...extra,
     });
     return { discord, sent };
   }
-  const events = () => runtime.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM events WHERE source = 'chat'").get()?.n ?? 0;
+  const events = () =>
+    runtime.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM events WHERE source = 'chat'").get()?.n ?? 0;
   const message = (id: string, channel: string, guild?: string) => ({
-    id, channel_id: channel, content: "hello", author: { id: "111", username: "me" }, ...(guild ? { guild_id: guild } : {}),
+    id,
+    channel_id: channel,
+    content: "hello",
+    author: { id: "111", username: "me" },
+    ...(guild ? { guild_id: guild } : {}),
   });
 
   it("listens in DMs and listed guild channels only", async () => {
@@ -428,20 +539,38 @@ describe("Discord limits", () => {
   it("offers only Deny in deny-only mode and refuses stale Approve buttons", async () => {
     const { discord, sent } = adapter({ approvals: "deny-only" });
     const deferred = createDeferredCall(runtime.db, {
-      sessionKey: "s", toolName: "run_command", args: { command: "ls" },
+      sessionKey: "s",
+      toolName: "run_command",
+      args: { command: "ls" },
     });
-    await discord.deliver({
-      id: 1, inboxId: "default", channel: "approval", body: "Approve run_command?", meta: { deferredId: deferred.id }, idempotencyKey: "k",
-    }, new AbortController().signal);
+    await discord.deliver(
+      {
+        id: 1,
+        inboxId: "default",
+        channel: "approval",
+        body: "Approve run_command?",
+        meta: { deferredId: deferred.id },
+        idempotencyKey: "k",
+      },
+      new AbortController().signal,
+    );
     const posted = sent.find((item) => item.route.endsWith("/messages"));
     expect(JSON.stringify(posted?.body["components"])).not.toContain("Approve");
     expect(JSON.stringify(posted?.body["components"])).toContain("Deny");
     await discord.handleDispatch("INTERACTION_CREATE", {
-      id: "i1", token: "tok", type: 3, data: { custom_id: `a:${deferred.id}` }, user: { id: "111" },
+      id: "i1",
+      token: "tok",
+      type: 3,
+      data: { custom_id: `a:${deferred.id}` },
+      user: { id: "111" },
     });
     expect(getDeferredCall(runtime.db, deferred.id)?.status).toBe("pending");
     await discord.handleDispatch("INTERACTION_CREATE", {
-      id: "i2", token: "tok", type: 3, data: { custom_id: `d:${deferred.id}` }, user: { id: "111" },
+      id: "i2",
+      token: "tok",
+      type: 3,
+      data: { custom_id: `d:${deferred.id}` },
+      user: { id: "111" },
     });
     expect(getDeferredCall(runtime.db, deferred.id)?.status).toBe("denied");
   });

@@ -59,9 +59,11 @@ const queues = new Map<string, Promise<unknown>>();
 
 function exclusive<T>(config: Config, run: () => Promise<T>): Promise<T> {
   const next = (queues.get(config.checkpointsDir) ?? Promise.resolve()).then(run, run);
-  const settled = next.catch(() => undefined).then(() => {
-    if (queues.get(config.checkpointsDir) === settled) queues.delete(config.checkpointsDir);
-  });
+  const settled = next
+    .catch(() => undefined)
+    .then(() => {
+      if (queues.get(config.checkpointsDir) === settled) queues.delete(config.checkpointsDir);
+    });
   queues.set(config.checkpointsDir, settled);
   return next;
 }
@@ -84,7 +86,11 @@ function* updateIndex(): Generator<[args: string[], input?: string], boolean, Gi
     const listed = yield [LIST];
     if (!listed.ok) return false;
     const nested = listed.out.split("\0").flatMap((line) => /^160000 \S+ \d\t([\s\S]+)$/.exec(line)?.[1] ?? []);
-    if (nested.length > 0 && !(yield [["update-index", "-z", "--force-remove", "--stdin"], `${nested.join("\0")}\0`]).ok) return false;
+    if (
+      nested.length > 0 &&
+      !(yield [["update-index", "-z", "--force-remove", "--stdin"], `${nested.join("\0")}\0`]).ok
+    )
+      return false;
     if (step === "before" && !(yield [["add", "--all", "--", "."]]).ok) return false;
   }
   return true;
@@ -175,7 +181,8 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
     const savedAs = config.checkpoints ? await snapshot(config, `before rollback to ${id}`) : null;
-    if (savedAs === undefined) throw new InputError("the workspace as it is now could not be saved first, so nothing was restored", 409);
+    if (savedAs === undefined)
+      throw new InputError("the workspace as it is now could not be saved first, so nothing was restored", 409);
     const result = await git(config, ["--literal-pathspecs", "checkout", id, "--", file ?? "."]);
     if (!result.ok) throw new InputError(result.out || "the checkpoint could not be restored", 409);
     return { savedAs };
@@ -186,7 +193,7 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
 export function diffCheckpoint(config: Config, id: string): Promise<string> {
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
-    return await stage(config) ? (await git(config, ["diff", ...PLAIN_DIFF, "--stat", id])).out : "";
+    return (await stage(config)) ? (await git(config, ["diff", ...PLAIN_DIFF, "--stat", id])).out : "";
   });
 }
 
@@ -206,7 +213,9 @@ export function describeCheckpoint(config: Config, id: string): Promise<Checkpoi
     const files = readChanges(counts.stdout, kinds.stdout);
     const patch = await git(config, ["diff", ...PLAIN_DIFF, id]);
     return {
-      ...row, files: files.slice(0, MAX_FILES), moreFiles: Math.max(0, files.length - MAX_FILES),
+      ...row,
+      files: files.slice(0, MAX_FILES),
+      moreFiles: Math.max(0, files.length - MAX_FILES),
       patch: patch.ok && patch.stdout.length <= MAX_PATCH ? patch.stdout : null,
     };
   });
@@ -214,13 +223,15 @@ export function describeCheckpoint(config: Config, id: string): Promise<Checkpoi
 
 /** `git diff -z`: "3\t1\tpath" per file, and the letter and the path as fields of their own. */
 function readChanges(numstat: string, nameStatus: string): CheckpointFile[] {
-  const lines = new Map(numstat.split("\0").flatMap((entry) => {
-    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry);
-    if (!match) return [];
-    const [, added = "-", removed = "-", file = ""] = match;
-    const count = (text: string) => (text === "-" ? null : Number(text));
-    return [[file, { added: count(added), removed: count(removed) }] as const];
-  }));
+  const lines = new Map(
+    numstat.split("\0").flatMap((entry) => {
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry);
+      if (!match) return [];
+      const [, added = "-", removed = "-", file = ""] = match;
+      const count = (text: string) => (text === "-" ? null : Number(text));
+      return [[file, { added: count(added), removed: count(removed) }] as const];
+    }),
+  );
   const fields = nameStatus.split("\0");
   const files: CheckpointFile[] = [];
   for (let at = 0; at + 1 < fields.length; at += 2) {
@@ -241,7 +252,16 @@ export async function diffPatch(config: Config, id: string, folder?: string): Pr
   return exclusive(config, async () => {
     if (!(await ensureStore(config)) || !(await stage(config))) return undefined;
     const pathspec = folder ? path.relative(config.workspaceDir, folder) || "." : ".";
-    const result = await git(config, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "-U0", id, "--", pathspec]);
+    const result = await git(config, [
+      "--literal-pathspecs",
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "-U0",
+      id,
+      "--",
+      pathspec,
+    ]);
     return result.ok ? result.out : undefined;
   });
 }

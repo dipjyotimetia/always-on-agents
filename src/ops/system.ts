@@ -55,8 +55,10 @@ export class SystemMonitor {
         availableBytes,
         usedPercent: totalBytes > 0 ? round((1 - availableBytes / totalBytes) * 100) : 0,
       },
-      swap: meminfo?.swapTotal !== undefined && meminfo.swapFree !== undefined
-        ? { totalBytes: meminfo.swapTotal, freeBytes: meminfo.swapFree } : null,
+      swap:
+        meminfo?.swapTotal !== undefined && meminfo.swapFree !== undefined
+          ? { totalBytes: meminfo.swapTotal, freeBytes: meminfo.swapFree }
+          : null,
       uptimeSeconds: Math.round(os.uptime()),
       processCount: countProcesses(),
       container: runningInContainer(),
@@ -71,11 +73,14 @@ export class SystemMonitor {
     this.proc = now;
     const memory = process.memoryUsage();
     const loop = this.loop;
-    const eventLoopDelayMs = loop && loop.count > 0 ? {
-      mean: round(loop.mean / 1e6),
-      p99: round(loop.percentile(99) / 1e6),
-      max: round(loop.max / 1e6),
-    } : null;
+    const eventLoopDelayMs =
+      loop && loop.count > 0
+        ? {
+            mean: round(loop.mean / 1e6),
+            p99: round(loop.percentile(99) / 1e6),
+            max: round(loop.max / 1e6),
+          }
+        : null;
     loop?.reset();
     const { versions } = process;
     return {
@@ -101,7 +106,10 @@ export class SystemMonitor {
 
 /** Space left where the database and the workspace live. */
 export function diskUsage(config: Config): DiskUsage[] {
-  const places = [{ label: "data", path: config.dataDir }, { label: "workspace", path: config.workspaceDir }];
+  const places = [
+    { label: "data", path: config.dataDir },
+    { label: "workspace", path: config.workspaceDir },
+  ];
   const seen = new Set<string>();
   const out: DiskUsage[] = [];
   for (const place of places) {
@@ -259,7 +267,8 @@ function readCgroup(): HostStatus["cgroup"] {
   const cpuMax = read("cpu.max");
   const [quota, period] = cpuMax?.split(/\s+/) ?? [];
   const memoryLimitBytes = max && /^\d+$/.test(max) ? Number(max) : null;
-  const cpuLimit = quota && period && /^\d+$/.test(quota) && /^\d+$/.test(period) ? round(Number(quota) / Number(period)) : null;
+  const cpuLimit =
+    quota && period && /^\d+$/.test(quota) && /^\d+$/.test(period) ? round(Number(quota) / Number(period)) : null;
   if (memoryLimitBytes === null && cpuLimit === null) return null;
   return {
     memoryLimitBytes,
@@ -270,11 +279,16 @@ function readCgroup(): HostStatus["cgroup"] {
 
 function cgroupDir(): string | undefined {
   try {
-    const line = readFileSync("/proc/self/cgroup", "utf8").split("\n").find((item) => item.startsWith("0::"));
+    const line = readFileSync("/proc/self/cgroup", "utf8")
+      .split("\n")
+      .find((item) => item.startsWith("0::"));
     if (line === undefined) return undefined;
     const dir = `/sys/fs/cgroup${line.slice(3).trim()}`.replace(/\/$/, "");
-    return existsSync(`${dir}/memory.max`) || existsSync(`${dir}/cpu.max`) ? dir
-      : existsSync("/sys/fs/cgroup/memory.max") ? "/sys/fs/cgroup" : undefined;
+    return existsSync(`${dir}/memory.max`) || existsSync(`${dir}/cpu.max`)
+      ? dir
+      : existsSync("/sys/fs/cgroup/memory.max")
+        ? "/sys/fs/cgroup"
+        : undefined;
   } catch {
     return undefined;
   }

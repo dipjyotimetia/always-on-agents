@@ -1,4 +1,4 @@
-// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: the fake server parses untyped JSON-RPC
+/* eslint-disable @typescript-eslint/no-unsafe-type-assertion -- the fake server parses untyped JSON-RPC */
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -9,11 +9,7 @@ import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { resolveDeferredCall } from "../src/permissions/defer.js";
-import {
-  clearMcpCache,
-  executeMcpTool,
-  mcpToolDefinitions,
-} from "../src/mcp/bridge.js";
+import { clearMcpCache, executeMcpTool, mcpToolDefinitions } from "../src/mcp/bridge.js";
 import { saveMcpServer } from "../src/mcp/store.js";
 
 type RpcParams = {
@@ -175,13 +171,24 @@ describe("MCP servers", () => {
     const fake = await fakeMcp(async (_req, res, raw) => {
       const body = JSON.parse(raw) as RpcBody;
       if (body.method === "server/discover") return rpc(res, body.id, discoverResult());
-      if (body.method === "tools/list") return rpc(res, body.id, {
-        ...toolsResult(),
-        tools: [
-          { name: "needs_root", description: "Needs a root", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
-          { name: "ask_name", description: "Asks", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
-        ],
-      });
+      if (body.method === "tools/list")
+        return rpc(res, body.id, {
+          ...toolsResult(),
+          tools: [
+            {
+              name: "needs_root",
+              description: "Needs a root",
+              inputSchema: { type: "object", properties: {} },
+              annotations: { readOnlyHint: true },
+            },
+            {
+              name: "ask_name",
+              description: "Asks",
+              inputSchema: { type: "object", properties: {} },
+              annotations: { readOnlyHint: true },
+            },
+          ],
+        });
       calls.push(body.params);
       if (body.params.name === "needs_root" && !body.params.inputResponses) {
         return rpc(res, body.id, {
@@ -257,13 +264,19 @@ describe("MCP servers", () => {
         return json(res, { access_token: "minted-token", token_type: "Bearer", expires_in: 3600 });
       }
       if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
-        return json(res, { resource: `${fake.url}/mcp`, authorization_servers: [fake.url], scopes_supported: ["files:read"] });
+        return json(res, {
+          resource: `${fake.url}/mcp`,
+          authorization_servers: [fake.url],
+          scopes_supported: ["files:read"],
+        });
       }
       if (url.pathname === "/.well-known/oauth-authorization-server") {
         return json(res, authorizationServer(fake.url, { scopes_supported: ["files:read"] }));
       }
       if (!req.headers.authorization) {
-        res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${fake.url}/.well-known/oauth-protected-resource/mcp"` });
+        res.writeHead(401, {
+          "www-authenticate": `Bearer resource_metadata="${fake.url}/.well-known/oauth-protected-resource/mcp"`,
+        });
         res.end();
         return;
       }
@@ -300,9 +313,11 @@ describe("MCP servers", () => {
     expect(discovered?.server).toMatchObject({ name: "Weather" });
     expect(tokenHits).toBe(1);
     const base = await dashboard();
-    const snapshot = await (await fetch(`${base}/api/dashboard`, {
-      headers: { "x-approval-secret": runtime.config.approvalSecret },
-    })).text();
+    const snapshot = await (
+      await fetch(`${base}/api/dashboard`, {
+        headers: { "x-approval-secret": runtime.config.approvalSecret },
+      })
+    ).text();
     expect(snapshot).not.toContain("client-secret-value-zz");
     expect(snapshot).not.toContain("minted-token");
   });
@@ -312,20 +327,32 @@ describe("MCP servers", () => {
     const fake = await fakeMcp(async (req, res, raw) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/token") {
-        tokens.push(Object.fromEntries(new URLSearchParams(raw)) as { code_verifier?: string });
-        return json(res, { access_token: "oauth-access-token-xyz", refresh_token: "refresh-1", token_type: "bearer", expires_in: 120 });
+        tokens.push(Object.fromEntries(new URLSearchParams(raw)));
+        return json(res, {
+          access_token: "oauth-access-token-xyz",
+          refresh_token: "refresh-1",
+          token_type: "bearer",
+          expires_in: 120,
+        });
       }
       if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
-        return json(res, { resource: `${fake.url}/mcp`, authorization_servers: [fake.url], scopes_supported: ["files:read", "offline_access"] });
+        return json(res, {
+          resource: `${fake.url}/mcp`,
+          authorization_servers: [fake.url],
+          scopes_supported: ["files:read", "offline_access"],
+        });
       }
       if (url.pathname === "/.well-known/oauth-authorization-server") {
-        return json(res, authorizationServer(fake.url, {
-          scopes_supported: ["files:read", "offline_access"],
-          authorization_response_iss_parameter_supported: true,
-        }));
+        return json(
+          res,
+          authorizationServer(fake.url, {
+            scopes_supported: ["files:read", "offline_access"],
+            authorization_response_iss_parameter_supported: true,
+          }),
+        );
       }
       if (!req.headers.authorization) {
-        res.writeHead(401, { "www-authenticate": "Bearer scope=\"files:read\"" });
+        res.writeHead(401, { "www-authenticate": 'Bearer scope="files:read"' });
         res.end();
         return;
       }
@@ -346,24 +373,32 @@ describe("MCP servers", () => {
     const state = authorize.searchParams.get("state")!;
     const challenge = authorize.searchParams.get("code_challenge")!;
 
-    const mixed = await fetch(`${base}/mcp/oauth/callback?${new URLSearchParams({ code: "c1", state, iss: "http://evil.example" })}`);
+    const mixed = await fetch(
+      `${base}/mcp/oauth/callback?${new URLSearchParams({ code: "c1", state, iss: "http://evil.example" })}`,
+    );
     expect(mixed.status).toBe(400);
     expect(tokens).toHaveLength(0);
 
     const again = await post(base, "/api/mcp/oauth/start", { id: server.id });
     const second = new URL(again.url ?? "");
-    const ok = await fetch(`${base}/mcp/oauth/callback?${new URLSearchParams({
-      code: "c2",
-      state: second.searchParams.get("state")!,
-      iss: fake.url,
-    })}`);
+    const ok = await fetch(
+      `${base}/mcp/oauth/callback?${new URLSearchParams({
+        code: "c2",
+        state: second.searchParams.get("state")!,
+        iss: fake.url,
+      })}`,
+    );
     expect(ok.status).toBe(200);
     const verifier = tokens[0]?.code_verifier ?? "";
-    expect(createHash("sha256").update(verifier).digest("base64url")).toBe(second.searchParams.get("code_challenge") ?? "");
+    expect(createHash("sha256").update(verifier).digest("base64url")).toBe(
+      second.searchParams.get("code_challenge") ?? "",
+    );
     expect(challenge).not.toBe(second.searchParams.get("code_challenge"));
-    const snapshot = await (await fetch(`${base}/api/dashboard`, {
-      headers: { "x-approval-secret": runtime.config.approvalSecret },
-    })).json() as { mcp: { servers: Array<{ name: string; hasToken: boolean }> } };
+    const snapshot = (await (
+      await fetch(`${base}/api/dashboard`, {
+        headers: { "x-approval-secret": runtime.config.approvalSecret },
+      })
+    ).json()) as { mcp: { servers: Array<{ name: string; hasToken: boolean }> } };
     expect(snapshot.mcp.servers.find((item) => item.name === "user")?.hasToken).toBe(true);
     expect(JSON.stringify(snapshot)).not.toContain("oauth-access-token-xyz");
   });
@@ -388,7 +423,11 @@ describe("MCP servers", () => {
       const payload = JSON.stringify({
         jsonrpc: "2.0",
         id: body.id,
-        error: { code: -32022, message: "Unsupported protocol version", data: { supported: ["2025-11-25"], requested: "2026-07-28" } },
+        error: {
+          code: -32022,
+          message: "Unsupported protocol version",
+          data: { supported: ["2025-11-25"], requested: "2026-07-28" },
+        },
       });
       res.writeHead(400, { "content-type": "application/json" });
       res.end(payload);
@@ -417,7 +456,11 @@ describe("MCP calls from sessions the runtime trusts less", () => {
   it("asks before a read-only call once the session has read untrusted content", async () => {
     const seen = await demoServer();
     const result = await executeMcpTool({
-      db: runtime.db, call: readCall, ...origin, tainted: true, signal: AbortSignal.timeout(5_000),
+      db: runtime.db,
+      call: readCall,
+      ...origin,
+      tainted: true,
+      signal: AbortSignal.timeout(5_000),
     });
     expect(result?.deferred).toBe(true);
     expect(seen.calls).toBe(0);
@@ -426,7 +469,10 @@ describe("MCP calls from sessions the runtime trusts less", () => {
   it("does not let a subagent queue an approval request", async () => {
     const seen = await demoServer();
     const result = await executeMcpTool({
-      db: runtime.db, call: { ...readCall, name: "mcp_demo__execute_sql" }, ...origin, subagent: true,
+      db: runtime.db,
+      call: { ...readCall, name: "mcp_demo__execute_sql" },
+      ...origin,
+      subagent: true,
       signal: AbortSignal.timeout(5_000),
     });
     expect(result?.ok).toBe(false);
@@ -442,7 +488,8 @@ describe("MCP calls from sessions the runtime trusts less", () => {
       if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
         return json(res, { resource: `${fake.url}/mcp`, authorization_servers: [fake.url] });
       }
-      if (url.pathname === "/.well-known/oauth-authorization-server") return json(res, authorizationServer(fake.url, {}));
+      if (url.pathname === "/.well-known/oauth-authorization-server")
+        return json(res, authorizationServer(fake.url, {}));
       if (!req.headers.authorization) {
         res.writeHead(401, { "www-authenticate": "Bearer" });
         res.end();
@@ -450,7 +497,12 @@ describe("MCP calls from sessions the runtime trusts less", () => {
       }
       return rpc(res, (JSON.parse(raw) as { id: string }).id, discoverResult());
     });
-    const server = saveMcpServer(runtime.db, { name: "user", url: `${fake.url}/mcp`, authType: "oauth", clientId: "app-client" });
+    const server = saveMcpServer(runtime.db, {
+      name: "user",
+      url: `${fake.url}/mcp`,
+      authType: "oauth",
+      clientId: "app-client",
+    });
     const base = await dashboard();
     const started = await post(base, "/api/mcp/oauth/start", { id: server.id });
     expect(started.redirectUri).toBe(`${base}/mcp/oauth/callback`);
@@ -490,7 +542,7 @@ async function post(base: string, path: string, body: unknown): Promise<ApiJson>
     },
     body: JSON.stringify(body),
   });
-  const parsed = await response.json() as ApiJson;
+  const parsed = (await response.json()) as ApiJson;
   if (!response.ok) throw new Error(parsed.error ?? String(response.status));
   return parsed;
 }
@@ -538,9 +590,9 @@ function authorizationServer(origin: string, extra: Record<string, unknown> = {}
 
 async function waitForPendingElicitation(): Promise<{ id: string }> {
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    const row = runtime.db.prepare(
-      "SELECT id FROM mcp_elicitations WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1",
-    ).get() as { id: string } | undefined;
+    const row = runtime.db
+      .prepare("SELECT id FROM mcp_elicitations WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1")
+      .get() as { id: string } | undefined;
     if (row) return row;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -570,7 +622,10 @@ function toolsResult() {
         description: "Forecast",
         annotations: { readOnlyHint: true },
         inputSchema: {
-          type: "object", properties: { city: { $ref: "#/$defs/City" } }, required: ["city"], $defs: { City: { type: "string" } },
+          type: "object",
+          properties: { city: { $ref: "#/$defs/City" } },
+          required: ["city"],
+          $defs: { City: { type: "string" } },
         },
       },
       {

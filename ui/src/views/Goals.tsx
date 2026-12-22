@@ -1,6 +1,4 @@
-import type {
-  Goal, GoalStatus, GoalsResponse, OutreachResponse,
-} from "../../../src/http/ui/types.js";
+import type { Goal, GoalStatus, GoalsResponse, OutreachResponse } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
@@ -29,7 +27,13 @@ function GoalList({ goals, selected }: { goals: readonly Goal[]; selected: strin
   if (goals.length === 0) {
     return (
       <section className="panel split-list" aria-label="Goals">
-        <EmptyState action={<a className="btn btn-small" href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start a conversation</a>}>
+        <EmptyState
+          action={
+            <a className="btn btn-small" href={formatRoute({ view: "sessions", param: NEW_SESSION })}>
+              Start a conversation
+            </a>
+          }
+        >
           No goals yet. Ask the agent to set one, with an outcome and how you will know it is done.
         </EmptyState>
       </section>
@@ -42,7 +46,9 @@ function GoalList({ goals, selected }: { goals: readonly Goal[]; selected: strin
         if (items.length === 0) return null;
         return (
           <div key={status} className="list-group">
-            <p className="list-group-label">{label} <span className="muted">{items.length}</span></p>
+            <p className="list-group-label">
+              {label} <span className="muted">{items.length}</span>
+            </p>
             <ul className="list">
               {items.map((goal) => (
                 <li key={goal.slug}>
@@ -55,7 +61,9 @@ function GoalList({ goals, selected }: { goals: readonly Goal[]; selected: strin
                     <span className="list-summary">{firstLine(goal.outcome)}</span>
                     <span className="list-meta">
                       <StatusBadge status={goal.status} />
-                      <span>updated <Ago at={goal.updated} /></span>
+                      <span>
+                        updated <Ago at={goal.updated} />
+                      </span>
                     </span>
                   </a>
                 </li>
@@ -77,11 +85,20 @@ function Section({ title, text }: { title: string; text: string }) {
   );
 }
 
-function GoalDetail({ goal, maxActive, activeCount, onBack }: { goal: Goal; maxActive: number; activeCount: number; onBack(): void }) {
+function GoalDetail({
+  goal,
+  maxActive,
+  activeCount,
+  onBack,
+}: {
+  goal: Goal;
+  maxActive: number;
+  activeCount: number;
+  onBack(): void;
+}) {
   const confirm = useConfirm();
   const change = useAction({
-    run: (status: GoalStatus) =>
-      call(api.setGoalStatus, { params: { slug: goal.slug }, body: { status } }),
+    run: (status: GoalStatus) => call(api.setGoalStatus, { params: { slug: goal.slug }, body: { status } }),
     success: (result) => `Goal ${result.goal.slug} is now ${result.goal.status}`,
     invalidates: [keys.goals],
   });
@@ -89,9 +106,10 @@ function GoalDetail({ goal, maxActive, activeCount, onBack }: { goal: Goal; maxA
     if (status === "completed" || status === "abandoned") {
       const ok = await confirm({
         title: status === "completed" ? `Mark ${goal.slug} completed?` : `Abandon ${goal.slug}?`,
-        body: status === "completed"
-          ? "The heartbeat stops working on it. You can resume it later."
-          : "The heartbeat stops working on it and it moves to Abandoned. You can resume it later.",
+        body:
+          status === "completed"
+            ? "The heartbeat stops working on it. You can resume it later."
+            : "The heartbeat stops working on it and it moves to Abandoned. You can resume it later.",
         confirm: status === "completed" ? "Mark completed" : "Abandon goal",
         tone: status === "completed" ? "primary" : "danger",
       });
@@ -104,7 +122,9 @@ function GoalDetail({ goal, maxActive, activeCount, onBack }: { goal: Goal; maxA
   return (
     <section className="panel split-detail" aria-label={`Goal ${goal.slug}`}>
       <header className="panel-head">
-        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>Back</Button>
+        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
+          Back
+        </Button>
         <div className="chat-title">
           <h2 className="mono wrap">{goal.slug}</h2>
           <p className="list-meta">
@@ -128,21 +148,35 @@ function GoalDetail({ goal, maxActive, activeCount, onBack }: { goal: Goal; maxA
           ]}
         />
         <div className="actions">
-          {goal.status === "active" ? <Button disabled={busy} onClick={() => void set("paused")}>Pause</Button> : null}
+          {goal.status === "active" ? (
+            <Button disabled={busy} onClick={() => void set("paused")}>
+              Pause
+            </Button>
+          ) : null}
           {goal.status !== "active" ? (
-            <Button variant="primary" disabled={busy || atCap} title={atCap ? `There are already ${maxActive} active goals` : undefined} onClick={() => void set("active")}>
+            <Button
+              variant="primary"
+              disabled={busy || atCap}
+              title={atCap ? `There are already ${maxActive} active goals` : undefined}
+              onClick={() => void set("active")}
+            >
               Resume
             </Button>
           ) : null}
           {goal.status === "active" || goal.status === "paused" ? (
             <>
-              <Button variant="ok" disabled={busy} onClick={() => void set("completed")}>Complete</Button>
-              <Button variant="danger" disabled={busy} onClick={() => void set("abandoned")}>Abandon</Button>
+              <Button variant="ok" disabled={busy} onClick={() => void set("completed")}>
+                Complete
+              </Button>
+              <Button variant="danger" disabled={busy} onClick={() => void set("abandoned")}>
+                Abandon
+              </Button>
             </>
           ) : null}
         </div>
         <p className="hint-block">
-          The agent owns the goal text. To change the outcome or next step, <a href={formatRoute({ view: "sessions", param: null })}>ask it in a conversation</a>.
+          The agent owns the goal text. To change the outcome or next step,{" "}
+          <a href={formatRoute({ view: "sessions", param: null })}>ask it in a conversation</a>.
         </p>
       </div>
     </section>
@@ -158,15 +192,37 @@ function HeartbeatCard({ data }: { data: GoalsResponse }) {
   });
   const settings = formatRoute({ view: "schedules", param: "heartbeat" });
   return (
-    <Panel title={<><IconHeart /> Heartbeat</>} actions={routine ? <StatusBadge status={routine.status === "active" ? "active" : "paused"} /> : <Badge>off</Badge>}>
+    <Panel
+      title={
+        <>
+          <IconHeart /> Heartbeat
+        </>
+      }
+      actions={
+        routine ? <StatusBadge status={routine.status === "active" ? "active" : "paused"} /> : <Badge>off</Badge>
+      }
+    >
       {routine ? (
         <KeyValue
           items={[
-            { term: "Schedule", value: <>{schedule(routine.cron, routine.everySeconds)}, <a href={settings}>change</a></> },
+            {
+              term: "Schedule",
+              value: (
+                <>
+                  {schedule(routine.cron, routine.everySeconds)}, <a href={settings}>change</a>
+                </>
+              ),
+            },
             { term: "Next run", value: routine.status === "active" ? <Ago at={routine.dueAt} /> : "paused" },
             {
               term: "Last run",
-              value: routine.lastRun ? <><StatusBadge status={routine.lastRun.outcome} /> <Ago at={routine.lastRun.createdAt} /></> : "never",
+              value: routine.lastRun ? (
+                <>
+                  <StatusBadge status={routine.lastRun.outcome} /> <Ago at={routine.lastRun.createdAt} />
+                </>
+              ) : (
+                "never"
+              ),
             },
             { term: "Session", value: <a href={sessionHref(`routine:${routine.name}`)}>routine:{routine.name}</a> },
           ]}
@@ -174,11 +230,18 @@ function HeartbeatCard({ data }: { data: GoalsResponse }) {
       ) : (
         <div className="stack">
           <p className="muted">
-            Not turned on, so nothing works on active goals by itself.{cron ? " HEARTBEAT_CRON is set, so it starts with the agent." : " It runs every hour unless you choose other times."}
+            Not turned on, so nothing works on active goals by itself.
+            {cron
+              ? " HEARTBEAT_CRON is set, so it starts with the agent."
+              : " It runs every hour unless you choose other times."}
           </p>
           <div className="actions">
-            <Button variant="primary" disabled={turnOn.isPending} onClick={() => turnOn.mutate(undefined)}>Turn on</Button>
-            <a className="btn btn-ghost" href={settings}>Choose the times</a>
+            <Button variant="primary" disabled={turnOn.isPending} onClick={() => turnOn.mutate(undefined)}>
+              Turn on
+            </Button>
+            <a className="btn btn-ghost" href={settings}>
+              Choose the times
+            </a>
           </div>
         </div>
       )}
@@ -193,13 +256,26 @@ function pad(hour: number): string {
 function OutreachCard({ data }: { data: OutreachResponse }) {
   const { state, config } = data;
   return (
-    <Panel title={<><IconMegaphone /> Outreach budget</>} actions={<Badge tone={state.allowed ? "ok" : "warn"}>{state.allowed ? "offer allowed" : "not now"}</Badge>}>
+    <Panel
+      title={
+        <>
+          <IconMegaphone /> Outreach budget
+        </>
+      }
+      actions={<Badge tone={state.allowed ? "ok" : "warn"}>{state.allowed ? "offer allowed" : "not now"}</Badge>}
+    >
       {state.allowed ? null : <p className="banner banner-warn">{state.reason ?? "No offer is allowed now."}</p>}
       <KeyValue
         items={[
-          { term: "Last 24 hours", value: `${data.sentLast24h} of ${config.maxPerDay} offer${config.maxPerDay === 1 ? "" : "s"}` },
+          {
+            term: "Last 24 hours",
+            value: `${data.sentLast24h} of ${config.maxPerDay} offer${config.maxPerDay === 1 ? "" : "s"}`,
+          },
           { term: "Hours", value: `${pad(config.hours.start)}–${pad(config.hours.end)} server time` },
-          { term: "Back-off", value: `${config.backoffDays} day${config.backoffDays === 1 ? "" : "s"} after an unanswered offer` },
+          {
+            term: "Back-off",
+            value: `${config.backoffDays} day${config.backoffDays === 1 ? "" : "s"} after an unanswered offer`,
+          },
         ]}
       />
     </Panel>
@@ -210,11 +286,18 @@ function Offers({ data }: { data: OutreachResponse }) {
   const confirm = useConfirm();
   const reopen = useAction({
     run: (topic: string) => call(api.reopenOutreach, { body: { topic } }),
-    success: (result, topic) => (result.reopened ? `Offers about ${topic} are allowed again` : `Nothing to reopen for ${topic}`),
+    success: (result, topic) =>
+      result.reopened ? `Offers about ${topic} are allowed again` : `Nothing to reopen for ${topic}`,
     invalidates: [keys.outreach],
   });
   return (
-    <Panel title="Offers" flush actions={<span className="hint">The agent suggests through offer_help only; a declined topic is not raised again.</span>}>
+    <Panel
+      title="Offers"
+      flush
+      actions={
+        <span className="hint">The agent suggests through offer_help only; a declined topic is not raised again.</span>
+      }
+    >
       <DataTable
         wide
         rows={data.offers}
@@ -225,26 +308,31 @@ function Offers({ data }: { data: OutreachResponse }) {
           { header: "Message", className: "wrap cell-message", render: (row) => row.message },
           { header: "Status", render: (row) => <StatusBadge status={row.status} /> },
           { header: "Sent", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-          { header: "Answered", className: "nowrap muted", render: (row) => (row.resolvedAt ? <Ago at={row.resolvedAt} /> : "—") },
+          {
+            header: "Answered",
+            className: "nowrap muted",
+            render: (row) => (row.resolvedAt ? <Ago at={row.resolvedAt} /> : "—"),
+          },
           {
             header: "Actions",
             bare: true,
-            render: (row) => row.status === "declined" ? (
-              <Button
-                size="small"
-                disabled={reopen.isPending}
-                onClick={async () => {
-                  const ok = await confirm({
-                    title: `Reopen “${row.topic}”?`,
-                    body: "The agent may offer help about this topic again, within the daily budget.",
-                    confirm: "Reopen topic",
-                  });
-                  if (ok) reopen.mutate(row.topic);
-                }}
-              >
-                Reopen topic
-              </Button>
-            ) : null,
+            render: (row) =>
+              row.status === "declined" ? (
+                <Button
+                  size="small"
+                  disabled={reopen.isPending}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `Reopen “${row.topic}”?`,
+                      body: "The agent may offer help about this topic again, within the daily budget.",
+                      confirm: "Reopen topic",
+                    });
+                    if (ok) reopen.mutate(row.topic);
+                  }}
+                >
+                  Reopen topic
+                </Button>
+              ) : null,
           },
         ]}
       />
@@ -260,13 +348,18 @@ export function Goals({ route, navigate }: ViewProps) {
   return (
     <div className="goals-page" data-detail={slug ? "true" : "false"}>
       <div className="grid cols-even goals-aside">
-        <QueryView query={goals} skeleton={<Skeleton lines={4} block />}>{(data) => <HeartbeatCard data={data} />}</QueryView>
-        <QueryView query={outreach} skeleton={<Skeleton lines={4} block />}>{(data) => <OutreachCard data={data} />}</QueryView>
+        <QueryView query={goals} skeleton={<Skeleton lines={4} block />}>
+          {(data) => <HeartbeatCard data={data} />}
+        </QueryView>
+        <QueryView query={outreach} skeleton={<Skeleton lines={4} block />}>
+          {(data) => <OutreachCard data={data} />}
+        </QueryView>
       </div>
       <QueryView query={goals} skeleton={<Skeleton lines={8} />}>
         {(data) => {
-          const shown = data.goals.find((goal) => goal.slug === slug)
-            ?? (slug ? undefined : data.goals.find((goal) => goal.status === "active") ?? data.goals[0]);
+          const shown =
+            data.goals.find((goal) => goal.slug === slug) ??
+            (slug ? undefined : (data.goals.find((goal) => goal.status === "active") ?? data.goals[0]));
           const activeCount = data.goals.filter((goal) => goal.status === "active").length;
           return (
             <div className="split" data-detail={slug ? "true" : "false"}>
@@ -281,7 +374,9 @@ export function Goals({ route, navigate }: ViewProps) {
                 />
               ) : (
                 <section className="panel split-detail">
-                  <EmptyState>{slug ? `No goal named ${slug}.` : "Select a goal to see its outcome and next step."}</EmptyState>
+                  <EmptyState>
+                    {slug ? `No goal named ${slug}.` : "Select a goal to see its outcome and next step."}
+                  </EmptyState>
                 </section>
               )}
             </div>
@@ -289,7 +384,9 @@ export function Goals({ route, navigate }: ViewProps) {
         }}
       </QueryView>
       <div className="goals-aside">
-        <QueryView query={outreach} skeleton={<Skeleton lines={4} />}>{(data) => <Offers data={data} />}</QueryView>
+        <QueryView query={outreach} skeleton={<Skeleton lines={4} />}>
+          {(data) => <Offers data={data} />}
+        </QueryView>
       </div>
     </div>
   );

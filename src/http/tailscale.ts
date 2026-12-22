@@ -143,7 +143,13 @@ export function parseServeConfig(body: unknown): TailnetServe {
   const web = new Set<string>();
   const targets = new Set<string>();
   const read = (value: unknown): void => {
-    const { AllowFunnel: rawFunnel, Web: rawWeb, TCP: rawTcp, Foreground: foreground, Services: services } = recordOrEmpty(value);
+    const {
+      AllowFunnel: rawFunnel,
+      Web: rawWeb,
+      TCP: rawTcp,
+      Foreground: foreground,
+      Services: services,
+    } = recordOrEmpty(value);
     for (const [hostPort, on] of Object.entries(recordOrEmpty(rawFunnel))) if (on === true) funnel.add(hostPort);
     for (const [hostPort, site] of Object.entries(recordOrEmpty(rawWeb))) {
       web.add(hostPort);
@@ -166,22 +172,25 @@ export function parseServeConfig(body: unknown): TailnetServe {
 function localApi(socketPath: string, pathname: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     // The LocalAPI refuses requests with any other Host, and any Origin or Referer.
-    const req = request({ socketPath, path: pathname, method: "GET", headers: { host: "local-tailscaled.sock" }, timeout: 3_000 }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer) => chunks.push(chunk));
-      // tailscaled restarted halfway through its answer: there is no "end" then.
-      res.on("error", reject);
-      res.on("close", () => reject(new Error("tailscaled closed the connection")));
-      res.on("end", () => {
-        if (res.statusCode === 404) return resolve(undefined);
-        if (res.statusCode !== 200) return reject(new Error(`tailscaled answered ${res.statusCode}`));
-        try {
-          resolve(parseJson(Buffer.concat(chunks).toString("utf8")));
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
+    const req = request(
+      { socketPath, path: pathname, method: "GET", headers: { host: "local-tailscaled.sock" }, timeout: 3_000 },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        // tailscaled restarted halfway through its answer: there is no "end" then.
+        res.on("error", reject);
+        res.on("close", () => reject(new Error("tailscaled closed the connection")));
+        res.on("end", () => {
+          if (res.statusCode === 404) return resolve(undefined);
+          if (res.statusCode !== 200) return reject(new Error(`tailscaled answered ${res.statusCode}`));
+          try {
+            resolve(parseJson(Buffer.concat(chunks).toString("utf8")));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
     req.on("timeout", () => req.destroy(new Error("tailscaled timed out")));
     req.on("error", reject);
     req.end();

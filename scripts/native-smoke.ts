@@ -58,7 +58,11 @@ const env: Record<string, string> = {
 
 async function run(cmd: string[], cwd: string, input?: string) {
   const proc = Bun.spawn([exe, ...cmd], {
-    cwd, env, stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe",
+    cwd,
+    env,
+    stdin: input === undefined ? "ignore" : new Blob([input]),
+    stdout: "pipe",
+    stderr: "pipe",
   });
   const [code, stdout, stderr] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
   return { code, stdout, stderr };
@@ -96,7 +100,8 @@ try {
 
   const version = await run(["--version"], workA);
   check("--version", version.code === 0 && /^\d+\.\d+\.\d+/.test(version.stdout.trim()), version.stdout.trim());
-  if (expectVersion) check("version matches the release", version.stdout.trim() === expectVersion, `expected ${expectVersion}`);
+  if (expectVersion)
+    check("version matches the release", version.stdout.trim() === expectVersion, `expected ${expectVersion}`);
   const info = await run(["version"], workA);
   const parsed = recordOrEmpty(tryParseJson(info.stdout));
   const field = (key: string) => stringField(parsed, key) ?? "";
@@ -104,7 +109,10 @@ try {
   if (expectCommit) check("commit matches the release", field("commit") === expectCommit, field("commit"));
 
   const unconfigured = await run([], workA);
-  check("bare start without settings fails clearly", unconfigured.code !== 0 && unconfigured.stderr.includes("always-on init"));
+  check(
+    "bare start without settings fails clearly",
+    unconfigured.code !== 0 && unconfigured.stderr.includes("always-on init"),
+  );
 
   const init = await run(["init", "--non-interactive", "--provider", "mock", "--port", String(port), "--json"], workA);
   check("init", init.code === 0, init.stderr.trim());
@@ -118,10 +126,17 @@ try {
   const auth = await run(["auth", "setup", "--password-stdin"], workB, `${PASSWORD}\n`);
   check("auth setup", auth.code === 0, auth.stderr.trim());
   const doctor = await run(["doctor", "--json"], workB);
-  check("doctor", doctor.code === 0 && doctor.stdout.includes('"source": "embedded"'), doctor.stderr.trim().slice(0, 200));
+  check(
+    "doctor",
+    doctor.code === 0 && doctor.stdout.includes('"source": "embedded"'),
+    doctor.stderr.trim().slice(0, 200),
+  );
 
   const approval = /^APPROVAL_SECRET=(.+)$/m.exec(first)?.[1] ?? "";
-  for (const [label, cwd, first] of [["first start", workA, true], ["restart from another directory", workB, false]] as const) {
+  for (const [label, cwd, first] of [
+    ["first start", workA, true],
+    ["restart from another directory", workB, false],
+  ] as const) {
     const { proc, logs } = await serve(cwd);
     const ready = await waitFor(`${base}/ready`, 30);
     check(`${label}: /ready`, Boolean(ready));
@@ -138,7 +153,8 @@ try {
     check(`${label}: unknown asset is 404`, (await fetch(`${base}/ui/assets/missing-0000.js`)).status === 404);
 
     const login = await fetch(`${base}/api/auth/login`, {
-      method: "POST", headers: { "content-type": "application/json", "x-aoa-csrf": "1" },
+      method: "POST",
+      headers: { "content-type": "application/json", "x-aoa-csrf": "1" },
       body: JSON.stringify({ password: PASSWORD, client: "cli" }),
     });
     const token = login.ok ? String(Reflect.get(Object(await login.json()), "token")) : "";
@@ -147,8 +163,13 @@ try {
 
     if (first) {
       const event = await fetch(`${base}/events`, {
-        method: "POST", headers: { "content-type": "application/json", "x-approval-secret": approval },
-        body: JSON.stringify({ sourceId: "native-smoke", sessionKey: "native-smoke", payload: { text: "Hello from the release check" } }),
+        method: "POST",
+        headers: { "content-type": "application/json", "x-approval-secret": approval },
+        body: JSON.stringify({
+          sourceId: "native-smoke",
+          sessionKey: "native-smoke",
+          payload: { text: "Hello from the release check" },
+        }),
       });
       check("mock event accepted", event.ok, String(event.status));
     }
@@ -158,7 +179,9 @@ try {
       const res = await fetch(`${base}/api/events`, { headers: auth });
       const body: unknown = res.ok ? await res.json() : {};
       const events: unknown = Reflect.get(Object(body), "events");
-      const found = Array.isArray(events) ? events.find((item: unknown) => Reflect.get(Object(item), "source") === "webhook") : undefined;
+      const found = Array.isArray(events)
+        ? events.find((item: unknown) => Reflect.get(Object(item), "source") === "webhook")
+        : undefined;
       status = found ? String(Reflect.get(Object(found), "status")) : "";
       if (status === "done" || status === "dead") break;
       await Bun.sleep(500);

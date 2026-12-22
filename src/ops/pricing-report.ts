@@ -12,20 +12,27 @@ export function configuredModels(config: Config): ConfiguredModel[] {
     { use: "primary", provider: primary, model: defaultModel(config, primary) },
     ...config.brainFallback.map((kind) => ({ use: "fallback", provider: kind, model: defaultModel(config, kind) })),
   ];
-  if (config.engine === "claude-agent-sdk") wanted.push({ use: "claude-agent-sdk", provider: "anthropic", model: config.anthropicModel });
+  if (config.engine === "claude-agent-sdk")
+    wanted.push({ use: "claude-agent-sdk", provider: "anthropic", model: config.anthropicModel });
   // doctor reports agent file problems on its own.
   for (const agent of loadAgents(config.agentsDir, () => undefined).values()) {
     if (agent.model) {
-      wanted.push({ use: `agent ${agent.name}`, provider: providerForModel(agent.model) ?? primary, model: agent.model });
+      wanted.push({
+        use: `agent ${agent.name}`,
+        provider: providerForModel(agent.model) ?? primary,
+        model: agent.model,
+      });
     }
   }
   const seen = new Set<string>();
-  return wanted.filter((item) => {
-    const key = `${item.use}|${item.provider}|${item.model}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).map((item) => ({ ...item, source: priceFor(config, item.provider, item.model).source }));
+  return wanted
+    .filter((item) => {
+      const key = `${item.use}|${item.provider}|${item.model}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((item) => ({ ...item, source: priceFor(config, item.provider, item.model).source }));
 }
 
 /** The pricing part of doctor: the override file and models costed at the fallback rate. */
@@ -36,9 +43,13 @@ export function pricingDoctor(config: Config): {
 } {
   const models = configuredModels(config);
   const file = pricingFileStatus(config);
-  const warnings = models.filter((item) => item.source === "fallback").map((item) =>
-    `${item.use} model ${item.provider}/${item.model} has no listed price; it is costed at the fallback rate ` +
-    `($${config.costPerMTokIn}/$${config.costPerMTokOut} per million tokens). Add it to ${config.pricingPath}.`);
+  const warnings = models
+    .filter((item) => item.source === "fallback")
+    .map(
+      (item) =>
+        `${item.use} model ${item.provider}/${item.model} has no listed price; it is costed at the fallback rate ` +
+        `($${config.costPerMTokIn}/$${config.costPerMTokOut} per million tokens). Add it to ${config.pricingPath}.`,
+    );
   if (file.error) warnings.push(`${file.path}: ${file.error} (the previous copy, or the built-in table, is in use)`);
   return { file, models, warnings };
 }

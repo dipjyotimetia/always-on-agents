@@ -101,9 +101,9 @@ export class ChangeWatcher {
 
   private read(): Map<ChangeTopic, number> {
     const versions = new Map<ChangeTopic, number>();
-    for (const { topic, version } of this.db.query<{ topic: string; version: number }, []>(
-      "SELECT topic, version FROM change_versions",
-    ).all()) {
+    for (const { topic, version } of this.db
+      .query<{ topic: string; version: number }, []>("SELECT topic, version FROM change_versions")
+      .all()) {
       if (isTopic(topic)) versions.set(topic, version);
     }
     const { config } = this;

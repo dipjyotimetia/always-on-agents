@@ -15,7 +15,12 @@ const STATUSES = ["", "pending", "running", "failed", "dead", "done"] as const;
 type StatusFilter = (typeof STATUSES)[number];
 
 const STATUS_LABELS: Record<StatusFilter, string> = {
-  "": "All", pending: "Waiting", running: "Running", failed: "Trying again", dead: "Gave up", done: "Done",
+  "": "All",
+  pending: "Waiting",
+  running: "Running",
+  failed: "Trying again",
+  dead: "Gave up",
+  done: "Done",
 };
 
 function RetryButton({ event }: { event: EventRow }) {
@@ -24,7 +29,11 @@ function RetryButton({ event }: { event: EventRow }) {
     success: `Event ${event.id} requeued`,
     invalidates: [["events"]],
   });
-  return <Button size="small" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Retry</Button>;
+  return (
+    <Button size="small" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>
+      Retry
+    </Button>
+  );
 }
 
 function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: StatusFilter): void }) {
@@ -33,7 +42,14 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
     <Panel
       title="Inbox events"
       flush
-      actions={<Tabs<StatusFilter> label="Status" value={status} onChange={setStatus} options={STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] }))} />}
+      actions={
+        <Tabs<StatusFilter>
+          label="Status"
+          value={status}
+          onChange={setStatus}
+          options={STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] }))}
+        />
+      }
     >
       <QueryView query={events} skeleton={<Skeleton lines={8} />}>
         {(data) => (
@@ -41,7 +57,11 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
             rows={data.events}
             wide
             rowKey={(row) => row.id}
-            empty={status ? `No events are in “${STATUS_LABELS[status]}”.` : "No events yet. Webhooks, messages, timers and approvals all arrive here."}
+            empty={
+              status
+                ? `No events are in “${STATUS_LABELS[status]}”.`
+                : "No events yet. Webhooks, messages, timers and approvals all arrive here."
+            }
             columns={[
               { header: "#", num: true, render: (row) => row.id },
               {
@@ -54,7 +74,11 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
                 ),
               },
               { header: "Source", render: (row) => <Badge>{row.source}</Badge> },
-              { header: "Session", className: "wrap", render: (row) => (row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—") },
+              {
+                header: "Session",
+                className: "wrap",
+                render: (row) => (row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—"),
+              },
               {
                 header: "Status",
                 className: "cell-status",
@@ -67,7 +91,11 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
               },
               { header: "Tries", num: true, render: (row) => `${row.attempts}/${row.maxAttempts}` },
               { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-              { header: "Actions", bare: true, render: (row) => (row.status === "dead" ? <RetryButton event={row} /> : null) },
+              {
+                header: "Actions",
+                bare: true,
+                render: (row) => (row.status === "dead" ? <RetryButton event={row} /> : null),
+              },
             ]}
           />
         )}
@@ -78,13 +106,16 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
 }
 
 const RESOLVED: Record<DeliveryDecision, string> = {
-  retry: "Sending again", sent: "Marked as delivered", missing: "Sending again",
+  retry: "Sending again",
+  sent: "Marked as delivered",
+  missing: "Sending again",
 };
 
 function DeliveryActions({ row }: { row: OutboxRow }) {
   const confirm = useConfirm();
   const resolve = useAction({
-    run: (decision: DeliveryDecision) => call(api.resolveDelivery, { params: { id: String(row.id) }, body: { decision } }),
+    run: (decision: DeliveryDecision) =>
+      call(api.resolveDelivery, { params: { id: String(row.id) }, body: { decision } }),
     success: (_result, decision) => RESOLVED[decision],
     invalidates: [keys.outbox],
   });
@@ -92,22 +123,30 @@ function DeliveryActions({ row }: { row: OutboxRow }) {
     if (await confirm(options)) resolve.mutate(decision);
   };
   if (row.status === "failed") {
-    return <Button size="small" disabled={resolve.isPending} onClick={() => resolve.mutate("retry")}>Send again</Button>;
+    return (
+      <Button size="small" disabled={resolve.isPending} onClick={() => resolve.mutate("retry")}>
+        Send again
+      </Button>
+    );
   }
   if (row.status !== "uncertain") return null;
   return (
     <div className="actions actions-tight">
-      <Button size="small" disabled={resolve.isPending} onClick={() => resolve.mutate("sent")}>It arrived</Button>
+      <Button size="small" disabled={resolve.isPending} onClick={() => resolve.mutate("sent")}>
+        It arrived
+      </Button>
       <Button
         size="small"
         variant="warn"
         disabled={resolve.isPending}
-        onClick={() => void ask("missing", {
-          title: "Send this message again?",
-          body: "The connection broke while it was being sent. If it did arrive, the receiver gets it twice, so check first.",
-          confirm: "Send again",
-          tone: "warn",
-        })}
+        onClick={() =>
+          void ask("missing", {
+            title: "Send this message again?",
+            body: "The connection broke while it was being sent. If it did arrive, the receiver gets it twice, so check first.",
+            confirm: "Send again",
+            tone: "warn",
+          })
+        }
       >
         It did not arrive
       </Button>
@@ -119,7 +158,11 @@ const LONG_MESSAGE = 180;
 
 function Message({ text }: { text: string }) {
   if (text.length <= LONG_MESSAGE) return <p className="prose">{text}</p>;
-  return <Disclosure summary={`${text.slice(0, LONG_MESSAGE)}…`}><p className="prose">{text}</p></Disclosure>;
+  return (
+    <Disclosure summary={`${text.slice(0, LONG_MESSAGE)}…`}>
+      <p className="prose">{text}</p>
+    </Disclosure>
+  );
 }
 
 function Outbox() {
@@ -129,36 +172,41 @@ function Outbox() {
       <QueryView query={outbox} skeleton={<Skeleton lines={6} />}>
         {(data) => (
           <>
-          {data.receiver ? null : (
-            <p className="banner banner-warn">
-              Nothing delivers these messages: no chat, email or delivery webhook is set up. They wait here, and go out once you add one and restart the agent.
-            </p>
-          )}
-          <DataTable
-            rows={data.outbox}
-            wide
-            rowKey={(row) => row.id}
-            empty="Nothing sent yet. Notifications and approved messages are queued here."
-            columns={[
-              { header: "#", num: true, render: (row) => row.id },
-              { header: "Message", className: "cell-message", render: (row) => <Message text={row.body} /> },
-              { header: "Channel", render: (row) => <Badge>{row.channel}</Badge> },
-              {
-                header: "Status",
-                className: "cell-status",
-                render: (row) => (
-                  <>
-                    <StatusBadge status={row.status} />
-                    {row.error ? <p className="cell-error">{row.error}</p> : null}
-                  </>
-                ),
-              },
-              { header: "Tries", num: true, render: (row) => row.attempts },
-              { header: "Queued", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-              { header: "Delivered", className: "nowrap muted", render: (row) => (row.sentAt ? <Ago at={row.sentAt} /> : "—") },
-              { header: "Actions", bare: true, render: (row) => <DeliveryActions row={row} /> },
-            ]}
-          />
+            {data.receiver ? null : (
+              <p className="banner banner-warn">
+                Nothing delivers these messages: no chat, email or delivery webhook is set up. They wait here, and go
+                out once you add one and restart the agent.
+              </p>
+            )}
+            <DataTable
+              rows={data.outbox}
+              wide
+              rowKey={(row) => row.id}
+              empty="Nothing sent yet. Notifications and approved messages are queued here."
+              columns={[
+                { header: "#", num: true, render: (row) => row.id },
+                { header: "Message", className: "cell-message", render: (row) => <Message text={row.body} /> },
+                { header: "Channel", render: (row) => <Badge>{row.channel}</Badge> },
+                {
+                  header: "Status",
+                  className: "cell-status",
+                  render: (row) => (
+                    <>
+                      <StatusBadge status={row.status} />
+                      {row.error ? <p className="cell-error">{row.error}</p> : null}
+                    </>
+                  ),
+                },
+                { header: "Tries", num: true, render: (row) => row.attempts },
+                { header: "Queued", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
+                {
+                  header: "Delivered",
+                  className: "nowrap muted",
+                  render: (row) => (row.sentAt ? <Ago at={row.sentAt} /> : "—"),
+                },
+                { header: "Actions", bare: true, render: (row) => <DeliveryActions row={row} /> },
+              ]}
+            />
           </>
         )}
       </QueryView>
@@ -178,10 +226,17 @@ export function Logs({ route, navigate }: ViewProps) {
           label="Direction"
           value={box}
           onChange={(next) => navigate({ view: "logs", param: next === "outbox" ? "outbox" : null })}
-          options={[{ value: "inbox", label: "Inbox" }, { value: "outbox", label: "Outbox" }]}
+          options={[
+            { value: "inbox", label: "Inbox" },
+            { value: "outbox", label: "Outbox" },
+          ]}
         />
       </div>
-      {box === "outbox" ? <Outbox /> : <Inbox status={status} setStatus={(next) => navigate({ view: "logs", param: next || null })} />}
+      {box === "outbox" ? (
+        <Outbox />
+      ) : (
+        <Inbox status={status} setStatus={(next) => navigate({ view: "logs", param: next || null })} />
+      )}
     </div>
   );
 }

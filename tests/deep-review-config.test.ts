@@ -18,7 +18,12 @@ let before: NodeJS.ProcessEnv;
 beforeEach(() => {
   before = { ...process.env };
   root = mkdtempSync(path.join(tmpdir(), "aoa-config-"));
-  Object.assign(process.env, { DATA_DIR: path.join(root, "data"), WORKSPACE_DIR: path.join(root, "workspace"), BRAIN: "mock", AOA_ENV_FILE: "none" });
+  Object.assign(process.env, {
+    DATA_DIR: path.join(root, "data"),
+    WORKSPACE_DIR: path.join(root, "workspace"),
+    BRAIN: "mock",
+    AOA_ENV_FILE: "none",
+  });
 });
 
 afterEach(() => {
@@ -58,7 +63,9 @@ describe("settings that would start and then not work, or not protect", () => {
     [{ ENGINE: "claude-agent-sdk", BRAIN: "auto", ANTHROPIC_API_KEY: "" }, "needs ANTHROPIC_API_KEY"],
   ];
   for (const [values, message] of refused) {
-    it(`refuses ${Object.entries(values).map(([name, value]) => `${name}=${value}`).join(" ")}`, () => {
+    it(`refuses ${Object.entries(values)
+      .map(([name, value]) => `${name}=${value}`)
+      .join(" ")}`, () => {
       Object.assign(process.env, values);
       expect(() => loadConfig()).toThrow(message);
     });
@@ -66,17 +73,27 @@ describe("settings that would start and then not work, or not protect", () => {
 
   it("still takes the forms that work", () => {
     Object.assign(process.env, {
-      DISCORD_ALLOWED_USER_IDS: "123456789012345678", AGENTMAIL_ALLOWED_SENDERS: "You@example.com,@example.org",
-      ALLOWED_HOSTS: "agent.example.com:8443,[::1]:80", TAILSCALE_USERS: "alice@github", OPENAI_BASE_URL: "http://localhost:11434/v1",
-      ENGINE: "claude-agent-sdk", BRAIN: "auto", ANTHROPIC_API_KEY: "k", RETENTION_DAYS: "0", BACKUP_KEEP: "0",
+      DISCORD_ALLOWED_USER_IDS: "123456789012345678",
+      AGENTMAIL_ALLOWED_SENDERS: "You@example.com,@example.org",
+      ALLOWED_HOSTS: "agent.example.com:8443,[::1]:80",
+      TAILSCALE_USERS: "alice@github",
+      OPENAI_BASE_URL: "http://localhost:11434/v1",
+      ENGINE: "claude-agent-sdk",
+      BRAIN: "auto",
+      ANTHROPIC_API_KEY: "k",
+      RETENTION_DAYS: "0",
+      BACKUP_KEEP: "0",
     });
     expect(loadConfig().agentmailAllowedSenders).toEqual(["you@example.com", "@example.org"]);
   });
 
   it("refuses a time zone that does not exist", () => {
     // In a new process: a running one keeps the zone it started with.
-    const load = (TZ: string) => Bun.spawnSync([process.execPath, "-e", 'import { loadConfig } from "./src/core/config.ts"; loadConfig()'],
-      { cwd: path.join(import.meta.dir, ".."), env: { ...process.env, TZ } });
+    const load = (TZ: string) =>
+      Bun.spawnSync([process.execPath, "-e", 'import { loadConfig } from "./src/core/config.ts"; loadConfig()'], {
+        cwd: path.join(import.meta.dir, ".."),
+        env: { ...process.env, TZ },
+      });
     expect(load("Australia/Sidney").stderr.toString()).toContain("not a known time zone");
     expect(load("Australia/Sydney").exitCode).toBe(0);
   });
@@ -100,7 +117,11 @@ describe("secrets in the environment", () => {
   it("keeps the files that hold them from the agent, inside a read root too", () => {
     const secret = file("keys/operator", SECRET);
     const settings = file("keys/agent.env", "OPENAI_API_KEY=x");
-    Object.assign(process.env, { FS_READ_ROOTS: path.join(root, "keys"), APPROVAL_SECRET_FILE: secret, AOA_ENV_FILE: settings });
+    Object.assign(process.env, {
+      FS_READ_ROOTS: path.join(root, "keys"),
+      APPROVAL_SECRET_FILE: secret,
+      AOA_ENV_FILE: settings,
+    });
     const config = loadConfig();
     for (const item of [secret, settings]) {
       expect(() => readFileTool(config, item)).toThrow("protected");
@@ -113,7 +134,10 @@ describe("secrets in the environment", () => {
     process.env["APPROVAL_SECRET_FILE"] = file("workspace/secret", SECRET);
     expect(() => loadConfig()).toThrow("APPROVAL_SECRET_FILE is in WORKSPACE_DIR");
     delete process.env["APPROVAL_SECRET_FILE"];
-    Object.assign(process.env, { APPROVAL_SECRET: SECRET, TAILSCALE_SERVE_SOCKET: path.join(root, "workspace", "ui.sock") });
+    Object.assign(process.env, {
+      APPROVAL_SECRET: SECRET,
+      TAILSCALE_SERVE_SOCKET: path.join(root, "workspace", "ui.sock"),
+    });
     expect(() => loadConfig()).toThrow("TAILSCALE_SERVE_SOCKET is in WORKSPACE_DIR");
   });
 });
@@ -139,7 +163,11 @@ describe("folders that overlap", () => {
     file("home/.ssh/id", "PRIVATE-KEY");
     file("home/notes", "plain");
     symlinkSync(path.join(root, "home"), path.join(root, "home-link"));
-    const config = loadConfig({ sandbox: "bwrap", readRoots: [path.join(root, "home-link")], sandboxHidePaths: [path.join(root, "home", ".ssh")] });
+    const config = loadConfig({
+      sandbox: "bwrap",
+      readRoots: [path.join(root, "home-link")],
+      sandboxHidePaths: [path.join(root, "home", ".ssh")],
+    });
     const { stdout } = await runCommand(config, { command: `cat ${root}/home-link/notes ${root}/home-link/.ssh/id` });
     expect(stdout).toBe("plain");
   });
@@ -162,9 +190,15 @@ describe("policy.json", () => {
 
   it("loads the example, and paths and hosts that can match", () => {
     expect(loadPolicy(path.join(import.meta.dir, "../examples/policy.json")).rules.length).toBeGreaterThan(3);
-    expect(policy({ rules: [
-      { tool: "write_file", path: "**/.env", decision: "deny" }, { tool: "mcp__files__*", path: "notes/*", decision: "deny" }, { ...deny, host: "[::1]" },
-    ] })().rules).toHaveLength(3);
+    expect(
+      policy({
+        rules: [
+          { tool: "write_file", path: "**/.env", decision: "deny" },
+          { tool: "mcp__files__*", path: "notes/*", decision: "deny" },
+          { ...deny, host: "[::1]" },
+        ],
+      })().rules,
+    ).toHaveLength(3);
   });
 });
 
@@ -173,12 +207,16 @@ describe("agent files", () => {
     const problems: string[] = [];
     rmSync(path.join(root, "agents"), { recursive: true, force: true });
     file("agents/reader.md", text);
-    const agents = loadAgents(path.join(root, "agents"), (name, error) => { problems.push(`${name}: ${String(error)}`); });
+    const agents = loadAgents(path.join(root, "agents"), (name, error) => {
+      problems.push(`${name}: ${String(error)}`);
+    });
     return { agent: agents.get("reader"), problem: problems.join() };
   };
 
   it("reads tools written as a YAML list", () => {
-    expect(load('---\ntools:\n  - read_file\n  - "list_dir"  # look around\nmodel: m\n---\nRead.').agent).toMatchObject({ tools: ["read_file", "list_dir"], model: "m" });
+    expect(load('---\ntools:\n  - read_file\n  - "list_dir"  # look around\nmodel: m\n---\nRead.').agent).toMatchObject(
+      { tools: ["read_file", "list_dir"], model: "m" },
+    );
     expect(load("---\ntools:\n- read_file\n---\nRead.").agent?.tools).toEqual(["read_file"]);
     expect(load("---\ntools: [read_file, list_dir]\n---\nRead.").agent?.tools).toEqual(["read_file", "list_dir"]);
   });
@@ -203,7 +241,9 @@ describe("agent files", () => {
     file("data/agents/bad.md", "---\ntools:\n---\nRead.");
     file("data/agents/twice.md", "---\nname: good\n---\nEverything.");
     const runtime = createRuntime();
-    expect([...(runtime.services().agents ?? [])].map(([name, agent]) => [name, agent.tools])).toEqual([["good", ["read_file"]]]);
+    expect([...(runtime.services().agents ?? [])].map(([name, agent]) => [name, agent.tools])).toEqual([
+      ["good", ["read_file"]],
+    ]);
     await runtime.close();
   });
 });
@@ -221,9 +261,17 @@ describe("mcp.json and secrets.json", () => {
   it("says which variable an MCP server lacks", () => {
     const lines: string[] = [];
     const { log, warn, error } = console;
-    console.log = console.warn = console.error = (line: string) => { lines.push(line); };
+    console.log =
+      console.warn =
+      console.error =
+        (line: string) => {
+          lines.push(line);
+        };
     const write = process.stderr.write.bind(process.stderr);
-    process.stderr.write = (line: string | Uint8Array) => { lines.push(String(line)); return true; };
+    process.stderr.write = (line: string | Uint8Array) => {
+      lines.push(String(line));
+      return true;
+    };
     try {
       expect(expandEnv({ TOKEN: "$".concat("{NOT_SET_ANYWHERE}") })["TOKEN"]).toBe("");
     } finally {
@@ -235,14 +283,23 @@ describe("mcp.json and secrets.json", () => {
 
   it("leaves out a secret with a limit it cannot read", () => {
     const command = { env: "GH_TOKEN", pattern: "^gh$" };
-    const { catalog, problems } = loadSecretCatalog(file("secrets.json", JSON.stringify({ secrets: {
-      good: { ref: "env:A", command },
-      network: { ref: "env:A", command: { ...command, network: "false" } },
-      typo: { ref: "env:A", command, aproval: "ask" },
-      methods: { ref: "env:A", http: { urls: ["https://x.example/"], methods: "POST" } },
-    } })));
+    const { catalog, problems } = loadSecretCatalog(
+      file(
+        "secrets.json",
+        JSON.stringify({
+          secrets: {
+            good: { ref: "env:A", command },
+            network: { ref: "env:A", command: { ...command, network: "false" } },
+            typo: { ref: "env:A", command, aproval: "ask" },
+            methods: { ref: "env:A", http: { urls: ["https://x.example/"], methods: "POST" } },
+          },
+        }),
+      ),
+    );
     expect([...catalog.keys()]).toEqual(["good"]);
-    expect(problems.join("\n")).toMatch(/command\.network must be true or false[\s\S]*unknown aproval[\s\S]*http\.methods must be a list/);
+    expect(problems.join("\n")).toMatch(
+      /command\.network must be true or false[\s\S]*unknown aproval[\s\S]*http\.methods must be a list/,
+    );
     expect(loadSecretCatalog(path.join(import.meta.dir, "../examples/secrets.json")).problems).toEqual([]);
   });
 });

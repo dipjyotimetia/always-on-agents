@@ -26,7 +26,8 @@ export function parseEnvFile(text: string): Map<string, string> {
     const key = line.slice(0, eq).trim();
     if (!KEY.test(key)) continue;
     let value = line.slice(eq + 1).trim();
-    if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0])) value = value.slice(1, -1);
+    if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0]))
+      value = value.slice(1, -1);
     values.set(key, value);
   }
   return values;

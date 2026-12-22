@@ -18,7 +18,9 @@ type Range = (typeof RANGES)[number];
 type AgentTotals = { agent: string; runs: number; tokensIn: number; tokensOut: number; costUsd: number };
 
 function lastDays(days: number, now = Date.now()): string[] {
-  return Array.from({ length: days }, (_, index) => new Date(now - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10));
+  return Array.from({ length: days }, (_, index) =>
+    new Date(now - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10),
+  );
 }
 
 function spendBars(rows: readonly UsageRow[], days: number): Bar[] {
@@ -48,33 +50,42 @@ function byAgent(rows: readonly UsageRow[]): AgentTotals[] {
 function FundForm() {
   const { amount, note } = useSyncExternalStore(subscribeDrafts, readDeposit);
   const fund = useAction({
-    run: () => call(api.fundWallet, {
-      body: { amount: amount.trim(), note: note.trim(), idempotencyKey: depositKey(), account: "inbox:default" },
-    }),
+    run: () =>
+      call(api.fundWallet, {
+        body: { amount: amount.trim(), note: note.trim(), idempotencyKey: depositKey(), account: "inbox:default" },
+      }),
     success: (result) => `Wallet funded: ${usdExact(result.wallet.availableUsd)} available`,
     invalidates: [keys.wallet],
     onSuccess: clearDeposit,
   });
   return (
     <>
-    <form
-      className="fund"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (amount.trim()) fund.mutate(undefined);
-      }}
-    >
-      <label className="field">
-        <span>Amount (USD)</span>
-        <input inputMode="decimal" placeholder="5.00" required value={amount} onChange={(event) => writeDeposit({ amount: event.target.value })} />
-      </label>
-      <label className="field field-grow">
-        <span>Note</span>
-        <input placeholder="optional" value={note} onChange={(event) => writeDeposit({ note: event.target.value })} />
-      </label>
-      <Button type="submit" variant="primary" disabled={fund.isPending}>Add funds</Button>
-    </form>
-    <FormProblem action={fund} />
+      <form
+        className="fund"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (amount.trim()) fund.mutate(undefined);
+        }}
+      >
+        <label className="field">
+          <span>Amount (USD)</span>
+          <input
+            inputMode="decimal"
+            placeholder="5.00"
+            required
+            value={amount}
+            onChange={(event) => writeDeposit({ amount: event.target.value })}
+          />
+        </label>
+        <label className="field field-grow">
+          <span>Note</span>
+          <input placeholder="optional" value={note} onChange={(event) => writeDeposit({ note: event.target.value })} />
+        </label>
+        <Button type="submit" variant="primary" disabled={fund.isPending}>
+          Add funds
+        </Button>
+      </form>
+      <FormProblem action={fund} />
     </>
   );
 }
@@ -83,7 +94,13 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
   return (
     <Panel
       title="Spend wallet"
-      actions={<span className="hint">{wallet.open ? "A run reserves MAX_BUDGET_USD_PER_RUN, then charges the estimate" : "Not funded. Daily run and token caps still apply"}</span>}
+      actions={
+        <span className="hint">
+          {wallet.open
+            ? "A run reserves MAX_BUDGET_USD_PER_RUN, then charges the estimate"
+            : "Not funded. Daily run and token caps still apply"}
+        </span>
+      }
     >
       <FundForm />
       <DataTable
@@ -92,7 +109,10 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
         empty="No ledger entries yet."
         columns={[
           { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-          { header: "Kind", render: (row) => <StatusBadge status={row.kind} tone={row.kind === "fund" ? "ok" : "neutral"} /> },
+          {
+            header: "Kind",
+            render: (row) => <StatusBadge status={row.kind} tone={row.kind === "fund" ? "ok" : "neutral"} />,
+          },
           { header: "USD", num: true, render: (row) => usdExact(row.amountUsd) },
           { header: "Reason", className: "wrap", render: (row) => row.reason || "—" },
         ]}
@@ -101,7 +121,15 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
   );
 }
 
-function UsageBody({ usage, wallet, days }: { usage: UsageResponse; wallet: ReturnType<typeof useWallet>; days: Range }) {
+function UsageBody({
+  usage,
+  wallet,
+  days,
+}: {
+  usage: UsageResponse;
+  wallet: ReturnType<typeof useWallet>;
+  days: Range;
+}) {
   const view = wallet.data;
   return (
     <>
@@ -110,12 +138,18 @@ function UsageBody({ usage, wallet, days }: { usage: UsageResponse; wallet: Retu
         <Stat label="Runs" value={count(usage.totals.runs)} />
         <Stat label="Input tokens" value={tokens(usage.totals.tokensIn)} />
         <Stat label="Output tokens" value={tokens(usage.totals.tokensOut)} />
-        <Stat label="Wallet available" value={view ? (view.open ? usdExact(view.availableUsd) : "Off") : wallet.isError ? "Unknown" : "…"} />
+        <Stat
+          label="Wallet available"
+          value={view ? (view.open ? usdExact(view.availableUsd) : "Off") : wallet.isError ? "Unknown" : "…"}
+        />
         <Stat label="Wallet held" value={view?.open ? usdExact(view.heldUsd) : "—"} />
       </Stats>
       <Panel title="Spend per day">
         <BarChart bars={spendBars(usage.rows, days)} label={`Estimated spend per day, last ${days} days`} />
-        <p className="hint-block">Days start at midnight UTC. Estimates use each model’s list price, which DATA_DIR/pricing.json can override, or the cost the Agent SDK reports.</p>
+        <p className="hint-block">
+          Days start at midnight UTC. Estimates use each model’s list price, which DATA_DIR/pricing.json can override,
+          or the cost the Agent SDK reports.
+        </p>
       </Panel>
       <div className="grid cols-even">
         <Panel title="By agent" flush>
@@ -159,13 +193,28 @@ export function Usage() {
     <div className="grid">
       {/* Outside the query: a new range loads anew, and its button would lose the keyboard's focus. */}
       <div className="view-tabs">
-        <Tabs<Range> label="Range" value={days} onChange={setDays} options={RANGES.map((value) => ({ value, label: `${value} days` }))} />
+        <Tabs<Range>
+          label="Range"
+          value={days}
+          onChange={setDays}
+          options={RANGES.map((value) => ({ value, label: `${value} days` }))}
+        />
       </div>
-      <QueryView query={usage} skeleton={<><Skeleton lines={2} block /><Skeleton lines={6} /></>}>
+      <QueryView
+        query={usage}
+        skeleton={
+          <>
+            <Skeleton lines={2} block />
+            <Skeleton lines={6} />
+          </>
+        }
+      >
         {(data) => <UsageBody usage={data} wallet={wallet} days={days} />}
       </QueryView>
       {/* Outside the range's query, so that it stays while another range loads. */}
-      <QueryView query={wallet} skeleton={<Skeleton lines={4} block />}>{(data) => <WalletPanel wallet={data} />}</QueryView>
+      <QueryView query={wallet} skeleton={<Skeleton lines={4} block />}>
+        {(data) => <WalletPanel wallet={data} />}
+      </QueryView>
     </div>
   );
 }

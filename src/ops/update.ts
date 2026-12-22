@@ -1,6 +1,20 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  closeSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { errorMessage } from "../util/errors.js";
@@ -56,13 +70,16 @@ export function assetName(version: string, platform: string = process.platform, 
 /** The latest stable version, or undefined when nothing has been released. */
 export async function latestVersion(fetcher: Fetch = fetch): Promise<string | undefined> {
   const response = await fetcher(`https://api.github.com/repos/${REPO}/releases/latest`, {
-    headers: { accept: "application/vnd.github+json", "user-agent": "always-on" }, signal: AbortSignal.timeout(20_000),
+    headers: { accept: "application/vnd.github+json", "user-agent": "always-on" },
+    signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 404) return undefined;
-  if (response.status === 403 || response.status === 429) throw new UpdateError("GitHub is limiting requests from this address; try again in an hour");
+  if (response.status === 403 || response.status === 429)
+    throw new UpdateError("GitHub is limiting requests from this address; try again in an hour");
   if (!response.ok) throw new UpdateError(`GitHub answered HTTP ${response.status}`);
   const tag = stringField(recordOrEmpty(tryParseJson(await response.text())), "tag_name") ?? "";
-  if (!parseVersion(tag)) throw new UpdateError(`the latest release has an unexpected tag: ${tag.slice(0, 40) || "none"}`);
+  if (!parseVersion(tag))
+    throw new UpdateError(`the latest release has an unexpected tag: ${tag.slice(0, 40) || "none"}`);
   return tag.replace(/^v/, "");
 }
 
@@ -99,7 +116,8 @@ export async function downloadRelease(version: string, target: string, fetcher: 
   } finally {
     await file.close();
   }
-  if (hash.digest("hex") !== expected) throw new UpdateError(`${asset} does not match its checksum; nothing was changed`);
+  if (hash.digest("hex") !== expected)
+    throw new UpdateError(`${asset} does not match its checksum; nothing was changed`);
   chmodSync(target, 0o755);
 }
 
@@ -112,15 +130,21 @@ export function checkCandidate(file: string, version: string): void {
   const run = (args: string[]) => spawnSync(file, args, { encoding: "utf8", timeout: 120_000 });
   const reported = run(["--version"]);
   if (reported.status !== 0 || reported.stdout.trim() !== version) {
-    throw new UpdateError(`the downloaded build does not run here: ${(reported.error?.message ?? reported.stderr).trim().slice(0, 300) || `it reports version ${reported.stdout.trim()}`}`);
+    throw new UpdateError(
+      `the downloaded build does not run here: ${(reported.error?.message ?? reported.stderr).trim().slice(0, 300) || `it reports version ${reported.stdout.trim()}`}`,
+    );
   }
   const status = run(["db", "status"]);
   const state = stringField(recordOrEmpty(tryParseJson(status.stdout)), "state");
   if (state === "does not match this build") {
-    throw new UpdateError(`${version} uses another database format and cannot open your data, so it was not installed. See its release notes`);
+    throw new UpdateError(
+      `${version} uses another database format and cannot open your data, so it was not installed. See its release notes`,
+    );
   }
   if (status.status !== 0) {
-    throw new UpdateError(`${version} does not accept the current setup, so it was not installed: ${status.stderr.trim().slice(0, 300) || state || "unknown error"}`);
+    throw new UpdateError(
+      `${version} does not accept the current setup, so it was not installed: ${status.stderr.trim().slice(0, 300) || state || "unknown error"}`,
+    );
   }
 }
 

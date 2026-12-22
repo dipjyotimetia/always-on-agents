@@ -91,7 +91,10 @@ async function handle(
 
     // Funnel puts this listener on the public internet. Only signed webhooks may
     // come that way, and only when the operator asked for it.
-    if (viaFunnel(req) && !(deps.config.allowFunnelEvents && req.method === "POST" && (url.pathname === "/events" || hook !== undefined))) {
+    if (
+      viaFunnel(req) &&
+      !(deps.config.allowFunnelEvents && req.method === "POST" && (url.pathname === "/events" || hook !== undefined))
+    ) {
       countIncident("aoa.http.funnel_refused");
       return json(res, 403, { error: "not available through Tailscale Funnel" });
     }
@@ -125,8 +128,11 @@ async function handle(
       }
       const operator = await requestOperator(deps, req);
       if (req.method === "GET" && url.pathname === "/api/whoami") {
-        if (!operator && (req.headers.authorization || req.headers["x-approval-secret"]) &&
-            !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed) {
+        if (
+          !operator &&
+          (req.headers.authorization || req.headers["x-approval-secret"]) &&
+          !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed
+        ) {
           return json(res, 429, { error: "too many failed sign-ins" });
         }
         const whoami: WhoamiResponse = {
@@ -134,28 +140,47 @@ async function handle(
           passwordConfigured: Boolean(verifier(deps.config)),
           loginAllowed: safeTransport(deps, req),
           agentName: deps.config.agentName,
-          tailscale: { enabled: deps.config.tailscaleUsers.length > 0, hostname: deps.config.tailscaleHostname ?? null },
+          tailscale: {
+            enabled: deps.config.tailscaleUsers.length > 0,
+            hostname: deps.config.tailscaleHostname ?? null,
+          },
         };
         return json(res, 200, whoami);
       }
       if (!operator) {
         const limited = !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed;
         if (limited) countIncident("aoa.http.rate_limited", { route: "/api" });
-        return json(res, limited ? 429 : 401, { error: limited ? "too many failed sign-ins" : "operator authentication required" });
+        return json(res, limited ? 429 : 401, {
+          error: limited ? "too many failed sign-ins" : "operator authentication required",
+        });
       }
       // Tailscale identity is ambient like a cookie, so writes also need a header
       // that a cross-site form or a simple request cannot carry.
-      if (req.method === "POST" && (operator.via === "tailscale" || operator.expiresAt !== undefined) && req.headers["x-aoa-csrf"] !== "1") {
+      if (
+        req.method === "POST" &&
+        (operator.via === "tailscale" || operator.expiresAt !== undefined) &&
+        req.headers["x-aoa-csrf"] !== "1"
+      ) {
         return json(res, 403, { error: "missing x-aoa-csrf header" });
       }
-      if (await handleControl(
-        deps, req, res, url, operator, body, (status, payload) => json(res, status, payload), () => requestOrigin(deps, req),
-      )) return;
+      if (
+        await handleControl(
+          deps,
+          req,
+          res,
+          url,
+          operator,
+          body,
+          (status, payload) => json(res, status, payload),
+          () => requestOrigin(deps, req),
+        )
+      )
+        return;
       return json(res, 404, { error: "not found" });
     }
 
     if (req.method === "GET" && url.pathname === "/metrics") {
-      if (!await requestOperator(deps, req)) {
+      if (!(await requestOperator(deps, req))) {
         const limited = !checkRateLimit(deps.db, `auth:${client}`, deps.config.rateLimitPerMinute).allowed;
         return json(res, limited ? 429 : 401, { error: "operator authentication required" });
       }
@@ -168,23 +193,26 @@ async function handle(
       // stores this span's context, so the run that handles it links back here.
       const { traceparent } = req.headers;
       const route = hook === undefined ? "/events" : "/hooks/<name>";
-      return await span(`POST ${route}`, {
-        kind: "server",
-        parent: parseTraceParent(traceparent),
-        attributes: { "http.request.method": "POST", "http.route": route, "url.path": url.pathname },
-      }, async (traced) => {
-        const status = hook === undefined ? await ingestEvent(deps, req, res, client) : await ingestWebhook(deps, req, res, client, hook);
-        traced.set({ "http.response.status_code": status });
-        if (status >= 500) traced.fail(`HTTP ${status}`, String(status));
-      });
+      return await span(
+        `POST ${route}`,
+        {
+          kind: "server",
+          parent: parseTraceParent(traceparent),
+          attributes: { "http.request.method": "POST", "http.route": route, "url.path": url.pathname },
+        },
+        async (traced) => {
+          const status =
+            hook === undefined
+              ? await ingestEvent(deps, req, res, client)
+              : await ingestWebhook(deps, req, res, client, hook);
+          traced.set({ "http.response.status_code": status });
+          if (status >= 500) traced.fail(`HTTP ${status}`, String(status));
+        },
+      );
     }
 
     if (req.method === "POST" && url.pathname === "/events/approval") {
-      const rl = checkRateLimit(
-        deps.db,
-        `approval:${client}`,
-        deps.config.rateLimitPerMinute,
-      );
+      const rl = checkRateLimit(deps.db, `approval:${client}`, deps.config.rateLimitPerMinute);
       if (!rl.allowed) {
         countIncident("aoa.http.rate_limited", { route: "/events/approval" });
         return json(res, 429, { error: "rate limit exceeded" });
@@ -217,8 +245,14 @@ async function handle(
     json(res, 404, { error: "not found" });
   } catch (err) {
     const message = errorMessage(err);
-    const status = err instanceof HttpError ? err.status : err instanceof SyntaxError ? 400
-      : err instanceof ApprovalConflict ? 409 : 500;
+    const status =
+      err instanceof HttpError
+        ? err.status
+        : err instanceof SyntaxError
+          ? 400
+          : err instanceof ApprovalConflict
+            ? 409
+            : 500;
     json(res, status, {
       error: status === 500 ? "internal server error" : message,
       ...(err instanceof HttpError && err.code ? { code: err.code } : {}),
@@ -237,7 +271,12 @@ function requestUrl(req: IncomingMessage): URL {
 }
 
 /** POST /events: verify, validate and insert one event. Returns the HTTP status sent. */
-async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerResponse, client: string): Promise<number> {
+async function ingestEvent(
+  deps: HandlerDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  client: string,
+): Promise<number> {
   const reply = (status: number, body: unknown): number => {
     json(res, status, body);
     return status;
@@ -250,8 +289,8 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
 
   const raw = await readRawBody(req, deps.config.maxBodyBytes);
   // Through Funnel only a webhook signature counts: never the operator secret.
-  const operator = !viaFunnel(req) &&
-    secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
+  const operator =
+    !viaFunnel(req) && secretsEqual(String(req.headers["x-approval-secret"] ?? ""), deps.config.approvalSecret);
   if (viaFunnel(req) && !deps.config.webhookSecret) return reply(401, { error: "invalid signature" });
   if (deps.config.requireWebhookSecret && !deps.config.webhookSecret && !operator) {
     return reply(401, { error: "set WEBHOOK_SECRET and sign events, or send x-approval-secret" });
@@ -283,7 +322,8 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   // The worker serves one inbox; an event for another would be accepted and never run.
   if (inboxId !== undefined && inboxId !== "default") return reply(400, { error: "unknown inboxId; leave it out" });
 
-  const sessionKey = rawSessionKey === undefined || rawSessionKey === null || rawSessionKey === "" ? null : rawSessionKey;
+  const sessionKey =
+    rawSessionKey === undefined || rawSessionKey === null || rawSessionKey === "" ? null : rawSessionKey;
   // The control API takes no other keys, so such a session could not be answered or cleared there.
   if (sessionKey !== null && (typeof sessionKey !== "string" || !SESSION_KEY.test(sessionKey))) {
     return reply(400, { error: "invalid session key" });
@@ -316,7 +356,11 @@ const MAX_WEBHOOK_BYTES = 1_000_000;
  * every webhook it is untrusted. Returns the HTTP status sent.
  */
 async function ingestWebhook(
-  deps: HandlerDeps, req: IncomingMessage, res: ServerResponse, client: string, name: string,
+  deps: HandlerDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  client: string,
+  name: string,
 ): Promise<number> {
   const reply = (status: number, body: unknown): number => {
     json(res, status, body);
@@ -350,7 +394,10 @@ async function ingestWebhook(
   // Answered as accepted, or the service would send it again.
   if (!wantsEvent(hook, event)) return reply(200, { ok: true, ignored: event });
   const result = insertEvent(deps.db, {
-    source: name, sourceId: id, payload: { type: "webhook", webhook: name, event, data }, maxAttempts: deps.config.eventMaxAttempts,
+    source: name,
+    sourceId: id,
+    payload: { type: "webhook", webhook: name, event, data },
+    maxAttempts: deps.config.eventMaxAttempts,
   });
   deps.onEvent?.();
   return reply(200, { ok: true, inserted: result.inserted, eventId: result.event?.id ?? null });
@@ -377,8 +424,16 @@ function parseBody(raw: Buffer): Record<string, unknown> {
 }
 
 const ERROR_CODES: Record<number, ErrorCode> = {
-  400: "invalid_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
-  413: "payload_too_large", 415: "unsupported_media_type", 429: "rate_limited", 500: "internal", 502: "bad_gateway",
+  400: "invalid_request",
+  401: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+  409: "conflict",
+  413: "payload_too_large",
+  415: "unsupported_media_type",
+  429: "rate_limited",
+  500: "internal",
+  502: "bad_gateway",
 };
 
 /** Every error body is { error, code }: the message for people, the code for clients. */
@@ -393,11 +448,16 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     return;
   }
   const payload = JSON.stringify(status >= 400 ? withErrorCode(status, body) : body);
-  endCompressed(res, status, {
-    ...BASE_HEADERS,
-    "content-type": "application/json",
-    "cache-control": "no-store",
-  }, Buffer.from(payload));
+  endCompressed(
+    res,
+    status,
+    {
+      ...BASE_HEADERS,
+      "content-type": "application/json",
+      "cache-control": "no-store",
+    },
+    Buffer.from(payload),
+  );
 }
 
 export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {
@@ -434,7 +494,9 @@ export function requestOrigin(deps: Pick<HandlerDeps, "config" | "serveListener"
  */
 function requestHost(deps: Pick<HandlerDeps, "serveListener">, req: IncomingMessage): string {
   const { "x-forwarded-host": forwarded } = req.headers;
-  return (deps.serveListener && typeof forwarded === "string" ? forwarded : String(req.headers.host ?? "")).toLowerCase();
+  return (
+    deps.serveListener && typeof forwarded === "string" ? forwarded : String(req.headers.host ?? "")
+  ).toLowerCase();
 }
 
 function hostAllowed(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage, host: string): boolean {
@@ -444,8 +506,11 @@ function hostAllowed(deps: Pick<HandlerDeps, "config" | "serveListener">, req: I
   // guards against DNS rebinding; the port adds nothing, and Origin must still equal Host.
   if (!deps.serveListener && /^(localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(host)) return true;
   // Serve and Funnel can publish on another port, such as 8443.
-  return deps.serveListener === true && Boolean(config.tailscaleHostname) &&
-    host.replace(/:\d{1,5}$/, "") === config.tailscaleHostname?.toLowerCase();
+  return (
+    deps.serveListener === true &&
+    Boolean(config.tailscaleHostname) &&
+    host.replace(/:\d{1,5}$/, "") === config.tailscaleHostname?.toLowerCase()
+  );
 }
 
 /**
@@ -454,7 +519,9 @@ function hostAllowed(deps: Pick<HandlerDeps, "config" | "serveListener">, req: I
  * from its own site, so there a cross-site page load is expected; the one-time `state` guards it.
  */
 function checkRequestOrigin(
-  deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage, oauthCallback: boolean,
+  deps: Pick<HandlerDeps, "config" | "serveListener">,
+  req: IncomingMessage,
+  oauthCallback: boolean,
 ): string | undefined {
   const host = requestHost(deps, req);
   if ((deps.serveListener || !deps.config.socketPath) && !hostAllowed(deps, req, host)) return "unexpected Host header";

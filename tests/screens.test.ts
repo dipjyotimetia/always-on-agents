@@ -5,8 +5,16 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type {
-  AuditResponse, CheckpointDetail, CheckpointRestoredResponse, CheckpointsResponse, DashboardSnapshot, OutboxResponse, SchedulesResponse,
-  SessionsResponse, WebhookSavedResponse, WebhooksResponse,
+  AuditResponse,
+  CheckpointDetail,
+  CheckpointRestoredResponse,
+  CheckpointsResponse,
+  DashboardSnapshot,
+  OutboxResponse,
+  SchedulesResponse,
+  SessionsResponse,
+  WebhookSavedResponse,
+  WebhooksResponse,
 } from "../src/http/ui/types.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { Health } from "../src/ops/health.js";
@@ -26,10 +34,24 @@ const health = new Health();
 
 async function start(extra: { heartbeatCron?: string } = {}): Promise<void> {
   root = mkdtempSync(path.join(tmpdir(), "aoa-screens-"));
-  runtime = createRuntime({ config: {
-    dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none", browser: false, approvalSecret: SECRET, ...extra,
-  } });
-  const server = createIngressServer({ db: runtime.db, config: runtime.config, secrets: runtime.secrets, plugins: runtime.plugins, health });
+  runtime = createRuntime({
+    config: {
+      dataDir: path.join(root, "data"),
+      workspaceDir: path.join(root, "workspace"),
+      brain: "mock",
+      sandbox: "none",
+      browser: false,
+      approvalSecret: SECRET,
+      ...extra,
+    },
+  });
+  const server = createIngressServer({
+    db: runtime.db,
+    config: runtime.config,
+    secrets: runtime.secrets,
+    plugins: runtime.plugins,
+    health,
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no address");
@@ -58,15 +80,28 @@ async function post<T>(route: string, body: unknown = {}): Promise<{ status: num
 }
 const put = (file: string, text: string) => writeFileSync(path.join(runtime.config.workspaceDir, file), text);
 const read = (file: string) => readFileSync(path.join(runtime.config.workspaceDir, file), "utf8");
-const actions = async () => (await get<AuditResponse>("/api/audit")).entries.map((entry) => `${entry.action} ${entry.target} ${entry.detail}`.trim());
+const actions = async () =>
+  (await get<AuditResponse>("/api/audit")).entries.map((entry) =>
+    `${entry.action} ${entry.target} ${entry.detail}`.trim(),
+  );
 
 describe("webhooks", () => {
   it("are added, changed and removed, and the secret is shown once", async () => {
     const watcher = new ChangeWatcher(runtime.db, runtime.config);
     watcher.subscribe(() => undefined);
-    const added = await post<WebhookSavedResponse>("/api/webhooks", { name: "github", type: "github", events: ["issues"], create: true });
+    const added = await post<WebhookSavedResponse>("/api/webhooks", {
+      name: "github",
+      type: "github",
+      events: ["issues"],
+      create: true,
+    });
     expect(added.status).toBe(200);
-    expect(added.body.webhook).toMatchObject({ name: "github", events: ["issues"], enabled: true, secretProblem: null });
+    expect(added.body.webhook).toMatchObject({
+      name: "github",
+      events: ["issues"],
+      enabled: true,
+      secretProblem: null,
+    });
     const secret = added.body.secret ?? "";
     expect(secret).toHaveLength(64);
     expect(watcher.check()).toContain("webhooks");
@@ -74,23 +109,39 @@ describe("webhooks", () => {
 
     expect((await post("/api/webhooks", { name: "github", type: "github", create: true })).status).toBe(409);
     expect((await post("/api/webhooks", { name: "Not A Name", type: "github" })).status).toBe(400);
-    const edited = await post<WebhookSavedResponse>("/api/webhooks", { name: "github", type: "github", events: [], enabled: false });
+    const edited = await post<WebhookSavedResponse>("/api/webhooks", {
+      name: "github",
+      type: "github",
+      events: [],
+      enabled: false,
+    });
     expect(edited.body).toMatchObject({ secret: null, webhook: { enabled: false, events: [] } });
 
-    insertEvent(runtime.db, { source: "github", sourceId: "1", payload: { type: "webhook", webhook: "github", event: "push", data: {} } });
+    insertEvent(runtime.db, {
+      source: "github",
+      sourceId: "1",
+      payload: { type: "webhook", webhook: "github", event: "push", data: {} },
+    });
     const list = await get<WebhooksResponse>("/api/webhooks");
     expect(list.webhooks[0]?.lastEventAt).toBeTruthy();
     expect(list.funnel).toBe(false);
     expect((await get<SchedulesResponse>("/api/schedules")).eventSources).toContain("github");
     expect((await post("/api/webhooks/github/remove")).status).toBe(200);
     expect((await post("/api/webhooks/github/remove")).status).toBe(404);
-    expect(await actions()).toEqual(["webhook.remove github", "webhook.save github github, off", "webhook.save github github"]);
+    expect(await actions()).toEqual([
+      "webhook.remove github",
+      "webhook.save github github, off",
+      "webhook.save github github",
+    ]);
     // Neither the audit log nor the list may hold it.
     expect(JSON.stringify([list, await actions()])).not.toContain(secret);
   });
 
   it("shows up on the overview when an entry has a mistake", async () => {
-    writeFileSync(runtime.config.webhooksConfigPath, JSON.stringify({ webhooks: { shop: { type: "hmac", secret: "plain" } } }));
+    writeFileSync(
+      runtime.config.webhooksConfigPath,
+      JSON.stringify({ webhooks: { shop: { type: "hmac", secret: "plain" } } }),
+    );
     const pending = path.join(runtime.config.skillsPendingDir, "tidy");
     mkdirSync(pending, { recursive: true });
     writeFileSync(path.join(pending, "SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\n");
@@ -116,11 +167,17 @@ describe("checkpoints", () => {
     rmSync(path.join(runtime.config.workspaceDir, "gone.md"));
 
     const list = await get<CheckpointsResponse>("/api/checkpoints");
-    expect(list).toMatchObject({ enabled: true, problem: null, checkpoints: [{ id, label: "before write_file notes" }] });
+    expect(list).toMatchObject({
+      enabled: true,
+      problem: null,
+      checkpoints: [{ id, label: "before write_file notes" }],
+    });
     const detail = await get<CheckpointDetail>(`/api/checkpoints/${id}`);
     expect(detail.files).toEqual([
-      { path: "*.md", change: "changed", added: 1, removed: 1 }, { path: "gone.md", change: "deleted", added: 0, removed: 1 },
-      { path: "new.md", change: "added", added: 1, removed: 0 }, { path: "notes é.md", change: "changed", added: 1, removed: 1 },
+      { path: "*.md", change: "changed", added: 1, removed: 1 },
+      { path: "gone.md", change: "deleted", added: 0, removed: 1 },
+      { path: "new.md", change: "added", added: 1, removed: 0 },
+      { path: "notes é.md", change: "changed", added: 1, removed: 1 },
     ]);
     expect(detail.patch).toContain("diff --git a/notes é.md b/notes é.md");
 
@@ -146,31 +203,54 @@ describe("checkpoints", () => {
     const first = await checkpoint(runtime.config, "first");
     put("a.md", "2");
     const results = await Promise.all([
-      get<CheckpointDetail>(`/api/checkpoints/${first}`), checkpoint(runtime.config, "second"),
-      diffPatch(runtime.config, first ?? ""), checkpoint(runtime.config, "third"), get<CheckpointDetail>(`/api/checkpoints/${first}`),
+      get<CheckpointDetail>(`/api/checkpoints/${first}`),
+      checkpoint(runtime.config, "second"),
+      diffPatch(runtime.config, first ?? ""),
+      checkpoint(runtime.config, "third"),
+      get<CheckpointDetail>(`/api/checkpoints/${first}`),
     ]);
     expect(results.every((result) => result !== undefined)).toBe(true);
-    expect((await get<CheckpointsResponse>("/api/checkpoints")).checkpoints.map((row) => row.label)).toEqual(["third", "second", "first"]);
+    expect((await get<CheckpointsResponse>("/api/checkpoints")).checkpoints.map((row) => row.label)).toEqual([
+      "third",
+      "second",
+      "first",
+    ]);
   });
 });
 
 describe("schedules", () => {
-  const followup = (sessionKey?: string) => createFollowup(runtime.db, {
-    dueAt: new Date(Date.now() + 3_600_000), note: "look again", minFollowupSeconds: 1, maxActiveFollowups: 9, ...(sessionKey ? { sessionKey } : {}),
-  }).id;
+  const followup = (sessionKey?: string) =>
+    createFollowup(runtime.db, {
+      dueAt: new Date(Date.now() + 3_600_000),
+      note: "look again",
+      minFollowupSeconds: 1,
+      maxActiveFollowups: 9,
+      ...(sessionKey ? { sessionKey } : {}),
+    }).id;
 
   it("cancel a timer, but not one that belongs to a routine or a task", async () => {
     const id = followup();
     const routine = saveRoutine(runtime.db, { name: "brief", instruction: "x", everySeconds: 60 });
     expect((await post(`/api/timers/${id}/cancel`)).status).toBe(200);
     expect((await get<SchedulesResponse>("/api/schedules")).timers).toEqual([]);
-    const refused = await Promise.all([id, routine.timer_id, followup("task:1")].map(async (timer) => (await post(`/api/timers/${timer}/cancel`)).body.error));
-    expect(refused).toEqual([expect.stringMatching(/already/), expect.stringMatching(/routine/), expect.stringMatching(/stop the task/)]);
+    const refused = await Promise.all(
+      [id, routine.timer_id, followup("task:1")].map(
+        async (timer) => (await post(`/api/timers/${timer}/cancel`)).body.error,
+      ),
+    );
+    expect(refused).toEqual([
+      expect.stringMatching(/already/),
+      expect.stringMatching(/routine/),
+      expect.stringMatching(/stop the task/),
+    ]);
     expect((await post("/api/timers/999/cancel")).status).toBe(404);
   });
 
   it("turn on the routines the agent brings", async () => {
-    expect((await get<SchedulesResponse>("/api/schedules")).managed.map((item) => [item.name, item.setBy])).toEqual([["heartbeat", null], ["dream", null]]);
+    expect((await get<SchedulesResponse>("/api/schedules")).managed.map((item) => [item.name, item.setBy])).toEqual([
+      ["heartbeat", null],
+      ["dream", null],
+    ]);
     expect((await post("/api/routines/heartbeat/enable")).status).toBe(200);
     expect(findRoutine(runtime.db, "heartbeat")).toMatchObject({ cron: "0 * * * *", status: "active" });
     await post("/api/routines/heartbeat/pause");
@@ -193,14 +273,36 @@ describe("schedules", () => {
 describe("lists", () => {
   it("title a conversation with what started it", async () => {
     const session = (key: string) => runtime.db.run("INSERT INTO sessions (session_key) VALUES (?)", [key]);
-    const event = insertEvent(runtime.db, { source: "github", sourceId: "1", payload: { type: "webhook", webhook: "github", event: "push", data: {} } }).event;
-    insertEvent(runtime.db, { source: "operator", sourceId: "2", sessionKey: "ui:a", payload: { type: "operator_message", text: "  What is\nnew? " } });
-    insertEvent(runtime.db, { source: "operator", sourceId: "3", sessionKey: "ui:a", payload: { type: "operator_message", text: "And now?" } });
-    insertEvent(runtime.db, { source: "routine", sourceId: "4", sessionKey: "routine:brief", payload: { name: "brief", instruction: "x" } });
+    const event = insertEvent(runtime.db, {
+      source: "github",
+      sourceId: "1",
+      payload: { type: "webhook", webhook: "github", event: "push", data: {} },
+    }).event;
+    insertEvent(runtime.db, {
+      source: "operator",
+      sourceId: "2",
+      sessionKey: "ui:a",
+      payload: { type: "operator_message", text: "  What is\nnew? " },
+    });
+    insertEvent(runtime.db, {
+      source: "operator",
+      sourceId: "3",
+      sessionKey: "ui:a",
+      payload: { type: "operator_message", text: "And now?" },
+    });
+    insertEvent(runtime.db, {
+      source: "routine",
+      sourceId: "4",
+      sessionKey: "routine:brief",
+      payload: { name: "brief", instruction: "x" },
+    });
     for (const key of ["ui:a", "routine:brief", "ui:empty", `ephemeral:${event?.id}`]) session(key);
     const { sessions } = await get<SessionsResponse>("/api/sessions");
     expect(Object.fromEntries(sessions.map((row) => [row.sessionKey, row.title]))).toEqual({
-      "ui:a": "What is new?", "routine:brief": null, "ui:empty": null, [`ephemeral:${event?.id}`]: "github push",
+      "ui:a": "What is new?",
+      "routine:brief": null,
+      "ui:empty": null,
+      [`ephemeral:${event?.id}`]: "github push",
     });
   });
 

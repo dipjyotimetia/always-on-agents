@@ -1,5 +1,16 @@
 import {
-  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -9,17 +20,27 @@ import { realResolve } from "./fs.js";
 // Only relative, ordinary files and directories cross the executor boundary.
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRIES = 8192;
-export const treeSchema = z.array(z.object({
-  name: z.string().min(1).max(1024),
-  mode: z.number().int().min(0).max(0o777),
-  data: z.string().nullable(),
-}).strict()).max(MAX_ENTRIES);
+export const treeSchema = z
+  .array(
+    z
+      .object({
+        name: z.string().min(1).max(1024),
+        mode: z.number().int().min(0).max(0o777),
+        data: z.string().nullable(),
+      })
+      .strict(),
+  )
+  .max(MAX_ENTRIES);
 export type Tree = z.infer<typeof treeSchema>;
 
 export function validateName(name: string) {
   const parts = name.split("/");
-  if (name.length > 1024 || parts.length > 64 || /[\\\r\n\0]/.test(name) ||
-      parts.some((p) => !p || p === "." || p === ".." || p.toLowerCase() === ".git")) {
+  if (
+    name.length > 1024 ||
+    parts.length > 64 ||
+    /[\\\r\n\0]/.test(name) ||
+    parts.some((p) => !p || p === "." || p === ".." || p.toLowerCase() === ".git")
+  ) {
     throw new Error("Unsupported snapshot path");
   }
 }
@@ -50,7 +71,11 @@ export function snapshot(root: string, skipped?: string[]): Tree {
       if (!ordinary) throw new Error("Snapshots reject links and special files");
       if (stat.isFile()) bytes += stat.size;
       if (bytes > MAX_BYTES || entries.length >= MAX_ENTRIES) throw new Error("Workspace snapshot exceeds limits");
-      entries.push({ name, mode: stat.mode & 0o777, data: stat.isDirectory() ? null : readFileSync(file).toString("base64") });
+      entries.push({
+        name,
+        mode: stat.mode & 0o777,
+        data: stat.isDirectory() ? null : readFileSync(file).toString("base64"),
+      });
       if (stat.isDirectory()) visit(name);
     }
   }
@@ -104,10 +129,13 @@ export function sweepAbandonedJobs(config: Config, now = Date.now()): string[] {
   const age = (name: string) => now - (statSync(path.join(parent, name), { throwIfNoEntry: false })?.mtimeMs ?? now);
   const names = readdirSync(parent).filter((name) => name.startsWith(JOB_PREFIX) || name.startsWith(PROMOTE_PREFIX));
   for (const name of names) {
-    if (name.startsWith(JOB_PREFIX) && age(name) > ABANDONED_MS) rmSync(path.join(parent, name), { recursive: true, force: true });
+    if (name.startsWith(JOB_PREFIX) && age(name) > ABANDONED_MS)
+      rmSync(path.join(parent, name), { recursive: true, force: true });
   }
   // Publishing never yields to anything else, so one older than a minute has ended.
-  return names.filter((name) => name.startsWith(PROMOTE_PREFIX) && age(name) > 60_000).map((name) => path.join(parent, name));
+  return names
+    .filter((name) => name.startsWith(PROMOTE_PREFIX) && age(name) > 60_000)
+    .map((name) => path.join(parent, name));
 }
 
 type Entry = Tree[number];
@@ -131,7 +159,9 @@ const depth = (name: string) => name.split("/").length;
 export function promote(config: Config, before: Tree, after: Tree) {
   const old = byName(before);
   const next = byName(after);
-  const changed = [...new Set([...old.keys(), ...next.keys()])].filter((name) => !sameEntry(old.get(name), next.get(name)));
+  const changed = [...new Set([...old.keys(), ...next.keys()])].filter(
+    (name) => !sameEntry(old.get(name), next.get(name)),
+  );
   if (changed.length === 0) return;
   const root = config.workspaceDir;
   const work = mkdtempSync(path.join(path.dirname(root), PROMOTE_PREFIX));
@@ -156,10 +186,12 @@ export function promote(config: Config, before: Tree, after: Tree) {
 
     const inBase = (name: string) => path.join(root, name);
     // Children before parents: files move aside, then folders that are left empty go.
-    const removed = apply.filter((name) => {
-      const was = old.get(name);
-      return was && (!next.has(name) || was.data !== null || next.get(name)?.data !== null);
-    }).sort((a, b) => depth(b) - depth(a));
+    const removed = apply
+      .filter((name) => {
+        const was = old.get(name);
+        return was && (!next.has(name) || was.data !== null || next.get(name)?.data !== null);
+      })
+      .sort((a, b) => depth(b) - depth(a));
     for (const [index, name] of removed.entries()) {
       if (old.get(name)?.data !== null) {
         // In a folder of its own, under its own name, for whoever has to put it back.
@@ -197,7 +229,7 @@ export function promote(config: Config, before: Tree, after: Tree) {
           mkdirSync(inBase(name), { mode: 0o700 });
           undo.push(() => rmdirSync(inBase(name)));
         }
-        modes.push({ name, from: existed ? old.get(name)?.mode ?? 0o700 : 0o700, to: entry.mode });
+        modes.push({ name, from: existed ? (old.get(name)?.mode ?? 0o700) : 0o700, to: entry.mode });
       }
     }
     // Last and deepest first, so a folder made read-only does not block its own contents.
@@ -228,11 +260,18 @@ export function stageWorkspace(config: Config) {
     mkdirSync(workspaceDir);
     unpack(workspaceDir, before);
     const child: Config = {
-      ...config, workspaceDir, checkpointsDir: path.join(work, "checkpoints"),
-      readRoots: [workspaceDir, ...config.readRoots.filter(root => root !== config.workspaceDir)],
+      ...config,
+      workspaceDir,
+      checkpointsDir: path.join(work, "checkpoints"),
+      readRoots: [workspaceDir, ...config.readRoots.filter((root) => root !== config.workspaceDir)],
       sandboxHidePaths: [...config.sandboxHidePaths, config.workspaceDir],
     };
-    return { config: child, skipped: skipped.filter((name) => name !== ".git"), close, promote: () => promote(config, before, snapshot(workspaceDir)) };
+    return {
+      config: child,
+      skipped: skipped.filter((name) => name !== ".git"),
+      close,
+      promote: () => promote(config, before, snapshot(workspaceDir)),
+    };
   } catch (error) {
     close();
     throw error;

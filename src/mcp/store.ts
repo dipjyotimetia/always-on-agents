@@ -2,12 +2,22 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../core/db.js";
 import type {
-  DiscoveredServer, ElicitationField, ElicitationRequestView, PublicElicitation, PublicMcpServer,
+  DiscoveredServer,
+  ElicitationField,
+  ElicitationRequestView,
+  PublicElicitation,
+  PublicMcpServer,
 } from "../http/ui/types.js";
 import { nowIso } from "../core/db.js";
 import { openText, sealText } from "../vault/seal.js";
 import {
-  asRecord, isRecord, parseJsonObject, recordOrEmpty, stringField, tryParseJson, type JsonObject,
+  asRecord,
+  isRecord,
+  parseJsonObject,
+  recordOrEmpty,
+  stringField,
+  tryParseJson,
+  type JsonObject,
 } from "../util/json.js";
 import {
   APPROVAL_MODES,
@@ -108,19 +118,27 @@ const PUBLIC_COLUMNS = `id, name, url, enabled, auth_type, client_id, scopes, is
 type SecretFlags = { has_bearer: number; has_secret: number; has_key: number; has_token: number };
 
 export function listMcpServers(db: Db): PublicMcpServer[] {
-  const rows = db.query<ServerRow & SecretFlags, []>(
-    `SELECT ${PUBLIC_COLUMNS},
+  const rows = db
+    .query<ServerRow & SecretFlags, []>(
+      `SELECT ${PUBLIC_COLUMNS},
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.token') != '') AS has_bearer,
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.clientSecret') != '') AS has_secret,
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.privateKeyPem') != '') AS has_key,
        EXISTS(SELECT 1 FROM mcp_tokens WHERE server_id = mcp_servers.id) AS has_token
      FROM mcp_servers ORDER BY name`,
-  ).all();
-  return rows.map((row) => toPublic(row, {
-    bearer: row.has_bearer === 1,
-    clientSecret: row.has_secret === 1,
-    privateKey: row.has_key === 1,
-  }, row.has_token === 1));
+    )
+    .all();
+  return rows.map((row) =>
+    toPublic(
+      row,
+      {
+        bearer: row.has_bearer === 1,
+        clientSecret: row.has_secret === 1,
+        privateKey: row.has_key === 1,
+      },
+      row.has_token === 1,
+    ),
+  );
 }
 
 export function loadMcpRuntime(db: Db, id: string): RuntimeMcpServer | null {
@@ -136,7 +154,9 @@ export function loadMcpRuntimeByName(db: Db, name: string): RuntimeMcpServer | n
 }
 
 export function listEnabledRuntime(db: Db): RuntimeMcpServer[] {
-  const rows = db.query<ServerRow, []>(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE enabled = 1 ORDER BY name`).all();
+  const rows = db
+    .query<ServerRow, []>(`SELECT ${PUBLIC_COLUMNS} FROM mcp_servers WHERE enabled = 1 ORDER BY name`)
+    .all();
   return rows.map((row) => hydrate(db, row));
 }
 
@@ -148,9 +168,7 @@ export function sameSignIn(a: SignInSettings, b: SignInSettings): boolean {
 type SignInSettings = Pick<PublicMcpServer, "url" | "authType" | "issuer" | "clientId">;
 
 export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServer {
-  const existing = typeof input.id === "string" && input.id
-    ? loadMcpRuntime(db, input.id)
-    : null;
+  const existing = typeof input.id === "string" && input.id ? loadMcpRuntime(db, input.id) : null;
   if (input.id !== undefined && input.id !== "" && !existing) throw new McpConfigError("MCP server was not found");
   if (!existing) {
     const count = db.query<{ n: number }, []>("SELECT count(*) AS n FROM mcp_servers").get();
@@ -161,9 +179,9 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   if (!/^[A-Za-z][A-Za-z0-9-]{0,31}$/.test(name)) {
     throw new McpConfigError("name must start with a letter and use letters, numbers, or hyphens");
   }
-  const duplicate = db.query<{ id: string }, [string, string]>(
-    "SELECT id FROM mcp_servers WHERE name = ? AND id != ?",
-  ).get(name, existing?.id ?? "");
+  const duplicate = db
+    .query<{ id: string }, [string, string]>("SELECT id FROM mcp_servers WHERE name = ? AND id != ?")
+    .get(name, existing?.id ?? "");
   if (duplicate) throw new McpConfigError("an MCP server with that name already exists");
 
   const url = assertFetchableUrl(requiredString(input.url, "url", 2000));
@@ -231,12 +249,26 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
        roots_json = excluded.roots_json, discovered_json = excluded.discovered_json, last_error = excluded.last_error,
        last_checked_at = excluded.last_checked_at, updated_at = excluded.updated_at`,
   ).run(
-    id, name, url.href, input.enabled === false ? 0 : 1, authType, clientId, scopes, issuer, algorithm,
-    approval, logLevel, JSON.stringify(features), JSON.stringify(capabilities), JSON.stringify(roots),
+    id,
+    name,
+    url.href,
+    input.enabled === false ? 0 : 1,
+    authType,
+    clientId,
+    scopes,
+    issuer,
+    algorithm,
+    approval,
+    logLevel,
+    JSON.stringify(features),
+    JSON.stringify(capabilities),
+    JSON.stringify(roots),
     // What the last check found holds only for the settings it was made with.
     existing?.discovered && !identityChanged ? JSON.stringify(existing.discovered) : null,
-    identityChanged ? null : existing.lastError, identityChanged ? null : existing.lastCheckedAt,
-    now, now,
+    identityChanged ? null : existing.lastError,
+    identityChanged ? null : existing.lastCheckedAt,
+    now,
+    now,
   );
   db.prepare(
     `INSERT INTO mcp_secrets (server_id, secrets_json) VALUES (?, ?)
@@ -266,8 +298,14 @@ export function saveMcpToken(db: Db, serverId: string, token: StoredToken): void
        expires_at = excluded.expires_at,
        scope = excluded.scope,
        issuer = excluded.issuer`,
-  ).run(serverId, sealText(db, sealContext(serverId, "accessToken"), token.accessToken),
-    token.refreshToken ? sealText(db, sealContext(serverId, "refreshToken"), token.refreshToken) : null, token.expiresAt ?? null, token.scope, token.issuer);
+  ).run(
+    serverId,
+    sealText(db, sealContext(serverId, "accessToken"), token.accessToken),
+    token.refreshToken ? sealText(db, sealContext(serverId, "refreshToken"), token.refreshToken) : null,
+    token.expiresAt ?? null,
+    token.scope,
+    token.issuer,
+  );
 }
 
 export type PersistedAuth = {
@@ -279,15 +317,18 @@ export type PersistedAuth = {
 };
 
 export function readPersistedAuth(db: Db, serverId: string): PersistedAuth {
-  const row = db.query<{
-    tokens_json: string | null;
-    discovery_json: string | null;
-    verifier: string | null;
-    oauth_state: string | null;
-    redirect_uri: string | null;
-  }, [string]>(
-    "SELECT tokens_json, discovery_json, verifier, oauth_state, redirect_uri FROM mcp_auth_state WHERE server_id = ?",
-  ).get(serverId);
+  const row = db
+    .query<
+      {
+        tokens_json: string | null;
+        discovery_json: string | null;
+        verifier: string | null;
+        oauth_state: string | null;
+        redirect_uri: string | null;
+      },
+      [string]
+    >("SELECT tokens_json, discovery_json, verifier, oauth_state, redirect_uri FROM mcp_auth_state WHERE server_id = ?")
+    .get(serverId);
   if (!row) return {};
   // A corrupt column reads as absent, which sends the operator back through sign-in.
   const tokensText = row.tokens_json ? openText(db, sealContext(serverId, "tokens"), row.tokens_json) : "";
@@ -334,24 +375,33 @@ export function recordMcpStatus(db: Db, id: string, error: string | null, discov
 
 export type { ElicitationField, ElicitationRequestView, PublicElicitation };
 
-export function createElicitation(db: Db, input: {
-  serverId: string;
-  inboxId: string;
-  sessionKey: string;
-  method: string;
-  params: JsonObject;
-  manual: JsonObject;
-  auto: JsonObject;
-  requestState?: string;
-}): string {
+export function createElicitation(
+  db: Db,
+  input: {
+    serverId: string;
+    inboxId: string;
+    sessionKey: string;
+    method: string;
+    params: JsonObject;
+    manual: JsonObject;
+    auto: JsonObject;
+    requestState?: string;
+  },
+): string {
   const id = randomUUID();
   db.prepare(
     `INSERT INTO mcp_elicitations
       (id, server_id, inbox_id, session_key, method, params_json, manual_json, auto_json, request_state)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    id, input.serverId, input.inboxId, input.sessionKey, input.method,
-    JSON.stringify(input.params), JSON.stringify(input.manual), JSON.stringify(input.auto),
+    id,
+    input.serverId,
+    input.inboxId,
+    input.sessionKey,
+    input.method,
+    JSON.stringify(input.params),
+    JSON.stringify(input.manual),
+    JSON.stringify(input.auto),
     input.requestState ?? null,
   );
   return id;
@@ -359,19 +409,24 @@ export function createElicitation(db: Db, input: {
 
 export function listPendingElicitations(db: Db): PublicElicitation[] {
   releaseStuckElicitations(db);
-  const rows = db.query<{
-    id: string;
-    server_id: string;
-    server_name: string;
-    session_key: string;
-    created_at: string;
-    error: string | null;
-    manual_json: string;
-  }, []>(
-    `SELECT e.id, e.server_id, s.name AS server_name, e.session_key, e.created_at, e.error, e.manual_json
+  const rows = db
+    .query<
+      {
+        id: string;
+        server_id: string;
+        server_name: string;
+        session_key: string;
+        created_at: string;
+        error: string | null;
+        manual_json: string;
+      },
+      []
+    >(
+      `SELECT e.id, e.server_id, s.name AS server_name, e.session_key, e.created_at, e.error, e.manual_json
      FROM mcp_elicitations e JOIN mcp_servers s ON s.id = e.server_id
      WHERE e.status = 'pending' ORDER BY e.created_at ASC LIMIT 20`,
-  ).all();
+    )
+    .all();
   return rows.map((row) => ({
     id: row.id,
     serverId: row.server_id,
@@ -383,7 +438,10 @@ export function listPendingElicitations(db: Db): PublicElicitation[] {
   }));
 }
 
-export function claimElicitation(db: Db, id: string): {
+export function claimElicitation(
+  db: Db,
+  id: string,
+): {
   id: string;
   serverId: string;
   inboxId: string;
@@ -396,21 +454,26 @@ export function claimElicitation(db: Db, id: string): {
 } | null {
   releaseStuckElicitations(db);
   const now = nowIso();
-  const row = db.query<{
-    id: string;
-    server_id: string;
-    inbox_id: string;
-    session_key: string;
-    method: string;
-    params_json: string;
-    manual_json: string;
-    auto_json: string;
-    request_state: string | null;
-  }, [string, string]>(
-    `UPDATE mcp_elicitations SET status = 'submitting', updated_at = ?
+  const row = db
+    .query<
+      {
+        id: string;
+        server_id: string;
+        inbox_id: string;
+        session_key: string;
+        method: string;
+        params_json: string;
+        manual_json: string;
+        auto_json: string;
+        request_state: string | null;
+      },
+      [string, string]
+    >(
+      `UPDATE mcp_elicitations SET status = 'submitting', updated_at = ?
      WHERE id = ? AND status = 'pending'
      RETURNING *`,
-  ).get(now, id);
+    )
+    .get(now, id);
   if (!row) return null;
   return {
     id: row.id,
@@ -491,11 +554,13 @@ function coerceField(field: ElicitationField, value: unknown): unknown {
   if (field.type === "number" || field.type === "integer") {
     const number = typeof value === "number" ? value : Number(value);
     if (!Number.isFinite(number)) throw new McpConfigError(`${field.name} must be a number`);
-    if (field.type === "integer" && !Number.isInteger(number)) throw new McpConfigError(`${field.name} must be an integer`);
+    if (field.type === "integer" && !Number.isInteger(number))
+      throw new McpConfigError(`${field.name} must be an integer`);
     return number;
   }
   if (typeof value !== "string") throw new McpConfigError(`${field.name} must be a string`);
-  if (field.enumValues && !field.enumValues.includes(value)) throw new McpConfigError(`${field.name} is not an allowed value`);
+  if (field.enumValues && !field.enumValues.includes(value))
+    throw new McpConfigError(`${field.name} is not an allowed value`);
   return value.slice(0, 4000);
 }
 
@@ -516,11 +581,15 @@ function hydrate(db: Db, row: ServerRow): RuntimeMcpServer {
   const secrets = readSecrets(db, row.id);
   const token = readToken(db, row.id);
   return {
-    ...toPublic(row, {
-      bearer: Boolean(secrets.token),
-      clientSecret: Boolean(secrets.clientSecret),
-      privateKey: Boolean(secrets.privateKeyPem),
-    }, Boolean(token)),
+    ...toPublic(
+      row,
+      {
+        bearer: Boolean(secrets.token),
+        clientSecret: Boolean(secrets.clientSecret),
+        privateKey: Boolean(secrets.privateKeyPem),
+      },
+      Boolean(token),
+    ),
     secretsMaterial: secrets,
     token,
   };
@@ -531,11 +600,7 @@ function toPublicFromRuntime(server: RuntimeMcpServer): PublicMcpServer {
   return publicServer;
 }
 
-function toPublic(
-  row: ServerRow,
-  secrets: PublicMcpServer["secrets"],
-  hasToken: boolean,
-): PublicMcpServer {
+function toPublic(row: ServerRow, secrets: PublicMcpServer["secrets"], hasToken: boolean): PublicMcpServer {
   return {
     id: row.id,
     name: row.name,
@@ -561,9 +626,9 @@ function toPublic(
 }
 
 function readSecrets(db: Db, id: string): McpSecrets {
-  const row = db.query<{ secrets_json: string }, [string]>(
-    "SELECT secrets_json FROM mcp_secrets WHERE server_id = ?",
-  ).get(id);
+  const row = db
+    .query<{ secrets_json: string }, [string]>("SELECT secrets_json FROM mcp_secrets WHERE server_id = ?")
+    .get(id);
   const parsed = row ? parseJsonObject(row.secrets_json) : {};
   return {
     token: openText(db, sealContext(id, "token"), stringField(parsed, "token") ?? ""),
@@ -586,15 +651,18 @@ function sealSecrets(db: Db, id: string, secrets: McpSecrets): McpSecrets {
 }
 
 function readToken(db: Db, id: string): StoredToken | null {
-  const row = db.query<{
-    access_token: string;
-    refresh_token: string | null;
-    expires_at: string | null;
-    scope: string;
-    issuer: string;
-  }, [string]>(
-    "SELECT access_token, refresh_token, expires_at, scope, issuer FROM mcp_tokens WHERE server_id = ?",
-  ).get(id);
+  const row = db
+    .query<
+      {
+        access_token: string;
+        refresh_token: string | null;
+        expires_at: string | null;
+        scope: string;
+        issuer: string;
+      },
+      [string]
+    >("SELECT access_token, refresh_token, expires_at, scope, issuer FROM mcp_tokens WHERE server_id = ?")
+    .get(id);
   if (!row) return null;
   const accessToken = openText(db, sealContext(id, "accessToken"), row.access_token);
   if (!accessToken) return null;
@@ -633,9 +701,9 @@ function viewsFor(manual: JsonObject): ElicitationRequestView[] {
 function fieldsFor(schema: unknown): ElicitationField[] {
   const { properties, required: requiredNames } = recordOrEmpty(schema);
   if (!isRecord(properties)) return [];
-  const required = new Set(Array.isArray(requiredNames)
-    ? requiredNames.filter((item): item is string => typeof item === "string")
-    : []);
+  const required = new Set(
+    Array.isArray(requiredNames) ? requiredNames.filter((item): item is string => typeof item === "string") : [],
+  );
   const fields: ElicitationField[] = [];
   for (const [name, property] of Object.entries(properties)) {
     if (!isRecord(property)) continue;
@@ -705,12 +773,19 @@ function parseRoots(value: unknown): McpRoot[] {
 
 const FEATURE_KEYS = ["tools", "resources", "prompts"] as const satisfies ReadonlyArray<keyof McpFeatures>;
 const CAPABILITY_KEYS = [
-  "elicitationForm", "elicitationUrl", "roots", "sampling", "samplingTools",
+  "elicitationForm",
+  "elicitationUrl",
+  "roots",
+  "sampling",
+  "samplingTools",
 ] as const satisfies ReadonlyArray<keyof McpCapabilityConfig>;
 
 /** Overlay the flags that are present on the defaults; only a literal `true` switches one on. */
 function mergeFlags<T extends Record<K, boolean>, K extends string>(
-  defaults: T, keys: readonly K[], value: unknown, label: string,
+  defaults: T,
+  keys: readonly K[],
+  value: unknown,
+  label: string,
 ): T {
   if (value === undefined) return defaults;
   if (!isRecord(value)) throw new McpConfigError(`${label} are invalid`);

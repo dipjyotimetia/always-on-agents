@@ -7,10 +7,13 @@ export async function abortable<T>(signal: AbortSignal, work: () => Promise<T>):
     signal.addEventListener("abort", cancel, { once: true });
   });
   try {
-    return await Promise.race([aborted, Promise.resolve().then(() => {
-      signal.throwIfAborted();
-      return work();
-    })]);
+    return await Promise.race([
+      aborted,
+      Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return work();
+      }),
+    ]);
   } finally {
     signal.removeEventListener("abort", cancel);
   }

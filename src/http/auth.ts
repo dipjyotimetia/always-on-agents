@@ -35,7 +35,10 @@ export function trustsServeHeaders(config: Config): boolean {
  * approve its own actions by calling the API from here.
  */
 export async function tailnetOperator(
-  config: Config, req: IncomingMessage, tailscale: TailscaleClient | undefined, viaServe = false,
+  config: Config,
+  req: IncomingMessage,
+  tailscale: TailscaleClient | undefined,
+  viaServe = false,
 ): Promise<Operator | undefined> {
   if (!tailscale || config.tailscaleUsers.length === 0) return undefined;
 
@@ -48,7 +51,10 @@ export async function tailnetOperator(
     if (req.headers["tailscale-funnel-request"] !== undefined) return undefined;
     const claimed = header(req, "tailscale-user-login")?.toLowerCase();
     if (!claimed || claimed.startsWith("=?")) return undefined;
-    const forwarded = header(req, "x-forwarded-for")?.split(",").map((item) => item.trim()).at(-1);
+    const forwarded = header(req, "x-forwarded-for")
+      ?.split(",")
+      .map((item) => item.trim())
+      .at(-1);
     if (!forwarded || !isTailnetAddress(forwarded)) return undefined;
     const identity = await tailscale.whois(forwarded);
     if (!identity || identity.login !== claimed) return undefined;
@@ -59,7 +65,10 @@ export async function tailnetOperator(
 }
 
 async function accept(
-  config: Config, address: string, identity: TailnetIdentity | undefined, tailscale: TailscaleClient,
+  config: Config,
+  address: string,
+  identity: TailnetIdentity | undefined,
+  tailscale: TailscaleClient,
 ): Promise<Operator | undefined> {
   if (!identity || identity.tagged || !config.tailscaleUsers.includes(identity.login)) return undefined;
   if (!nodeAllowed(config, identity)) return undefined;
@@ -80,11 +89,17 @@ function header(req: IncomingMessage, name: string): string | undefined {
  * TAILSCALE_NODES, when set, narrows operator access to named devices: a full
  * MagicDNS name, its first label, or a stable node id.
  */
-export function nodeAllowed(config: Pick<Config, "tailscaleNodes">, identity: Pick<TailnetIdentity, "node" | "nodeId">): boolean {
+export function nodeAllowed(
+  config: Pick<Config, "tailscaleNodes">,
+  identity: Pick<TailnetIdentity, "node" | "nodeId">,
+): boolean {
   if (config.tailscaleNodes.length === 0) return true;
   const full = identity.node.toLowerCase();
   const short = full.split(".")[0] ?? "";
   const id = identity.nodeId.toLowerCase();
-  return config.tailscaleNodes.some((entry) =>
-    entry !== "" && ((full !== "" && entry === full) || (short !== "" && entry === short) || (id !== "" && entry === id)));
+  return config.tailscaleNodes.some(
+    (entry) =>
+      entry !== "" &&
+      ((full !== "" && entry === full) || (short !== "" && entry === short) || (id !== "" && entry === id)),
+  );
 }

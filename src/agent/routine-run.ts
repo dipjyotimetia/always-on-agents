@@ -37,7 +37,11 @@ export type RoutinePreflight =
  * is paused with one notice instead of failing and retrying.
  */
 export function prepareRoutine(
-  db: Db, config: Config, inboxId: string, events: InboxEvent[], now: Date = new Date(),
+  db: Db,
+  config: Config,
+  inboxId: string,
+  events: InboxEvent[],
+  now: Date = new Date(),
 ): RoutinePreflight {
   const event = events.find((item) => item.source === "routine" || item.routine !== null);
   if (!event) return resumedRoutine(db, config, inboxId, events);
@@ -55,7 +59,8 @@ export function prepareRoutine(
   let skill: RoutineContext["skill"];
   if (skillName) {
     if (!skillExists(config.skillsDir, skillName)) {
-      const body = `Routine ${name} was paused: its skill ${skillName} is not installed. ` +
+      const body =
+        `Routine ${name} was paused: its skill ${skillName} is not installed. ` +
         `Install the skill, or change the routine, then run: always-on routine resume ${name}`;
       return {
         kind: "skip",
@@ -100,8 +105,10 @@ function eventRoutine(db: Db, event: InboxEvent): JsonObject | undefined {
 
 function routineFields(routine: Routine): JsonObject {
   return {
-    name: routine.name, instruction: routine.instruction,
-    ...(routine.agent ? { agent: routine.agent } : {}), ...(routine.skill ? { skill: routine.skill } : {}),
+    name: routine.name,
+    instruction: routine.instruction,
+    ...(routine.agent ? { agent: routine.agent } : {}),
+    ...(routine.skill ? { skill: routine.skill } : {}),
   };
 }
 
@@ -115,10 +122,12 @@ function resumedRoutine(db: Db, config: Config, inboxId: string, events: InboxEv
   const deferredId = approval && stringField(recordOrEmpty(tryParseJson(approval.payload)), "deferredId");
   const asked = deferredId === undefined ? null : getDeferredCall(db, deferredId);
   if (!asked) return { kind: "none" };
-  const event = db.query<InboxEvent, [string, string, string]>(
-    `SELECT * FROM events WHERE inbox_id = ? AND COALESCE(session_key, 'ephemeral:' || id) = ? AND created_at <= ?
+  const event = db
+    .query<InboxEvent, [string, string, string]>(
+      `SELECT * FROM events WHERE inbox_id = ? AND COALESCE(session_key, 'ephemeral:' || id) = ? AND created_at <= ?
        AND source <> 'approval' AND attempts > 0 ORDER BY id DESC LIMIT 1`,
-  ).get(inboxId, asked.session_key, asked.created_at);
+    )
+    .get(inboxId, asked.session_key, asked.created_at);
   const saved = event?.routine ? findRoutine(db, event.routine) : undefined;
   const payload = event?.source === "routine" ? asRecord(tryParseJson(event.payload)) : saved && routineFields(saved);
   const name = payload && stringField(payload, "name");
@@ -128,9 +137,14 @@ function resumedRoutine(db: Db, config: Config, inboxId: string, events: InboxEv
   return {
     kind: "run",
     routine: {
-      name, instruction: stringField(payload, "instruction"), heartbeat: false,
-      ...(agent ? { agent } : {}), ...(event.source === "routine" ? {} : { onEvent: true as const }),
-      ...(skill && skillExists(config.skillsDir, skill) ? { skill: { name: skill, content: readSkill(config.skillsDir, skill) } } : {}),
+      name,
+      instruction: stringField(payload, "instruction"),
+      heartbeat: false,
+      ...(agent ? { agent } : {}),
+      ...(event.source === "routine" ? {} : { onEvent: true as const }),
+      ...(skill && skillExists(config.skillsDir, skill)
+        ? { skill: { name: skill, content: readSkill(config.skillsDir, skill) } }
+        : {}),
     },
   };
 }

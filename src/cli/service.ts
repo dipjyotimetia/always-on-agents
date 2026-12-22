@@ -46,21 +46,53 @@ export function renderUnits(command: readonly string[], env: NodeJS.ProcessEnv =
   return {
     [SERVICE]: [
       "# Written by `always-on service install`; rerun it to refresh this file.",
-      "[Unit]", "Description=always-on personal agent", "After=network-online.target", "StartLimitIntervalSec=0", "",
-      "[Service]", "Type=simple", `ExecStart=${exec(["serve"])}`, ...environment,
-      "Restart=always", "RestartSec=5", "TimeoutStopSec=45", "KillMode=mixed",
-      "UMask=0077", "NoNewPrivileges=yes", "MemoryMax=4G", "TasksMax=512", "",
-      "[Install]", "WantedBy=default.target", "",
+      "[Unit]",
+      "Description=always-on personal agent",
+      "After=network-online.target",
+      "StartLimitIntervalSec=0",
+      "",
+      "[Service]",
+      "Type=simple",
+      `ExecStart=${exec(["serve"])}`,
+      ...environment,
+      "Restart=always",
+      "RestartSec=5",
+      "TimeoutStopSec=45",
+      "KillMode=mixed",
+      "UMask=0077",
+      "NoNewPrivileges=yes",
+      "MemoryMax=4G",
+      "TasksMax=512",
+      "",
+      "[Install]",
+      "WantedBy=default.target",
+      "",
     ].join("\n"),
     [UPDATE_SERVICE]: [
       "# Written by `always-on service install --auto-update`.",
-      "[Unit]", "Description=Update always-on", "",
-      "[Service]", "Type=oneshot", `ExecStart=${exec(["update", "--scheduled"])}`, ...environment, "TimeoutStartSec=1h", "UMask=0077", "",
+      "[Unit]",
+      "Description=Update always-on",
+      "",
+      "[Service]",
+      "Type=oneshot",
+      `ExecStart=${exec(["update", "--scheduled"])}`,
+      ...environment,
+      "TimeoutStartSec=1h",
+      "UMask=0077",
+      "",
     ].join("\n"),
     [UPDATE_TIMER]: [
-      "[Unit]", "Description=Check for always-on updates every day", "",
-      "[Timer]", "OnCalendar=*-*-* 04:00:00", "RandomizedDelaySec=1h", "Persistent=true", "",
-      "[Install]", "WantedBy=timers.target", "",
+      "[Unit]",
+      "Description=Check for always-on updates every day",
+      "",
+      "[Timer]",
+      "OnCalendar=*-*-* 04:00:00",
+      "RandomizedDelaySec=1h",
+      "Persistent=true",
+      "",
+      "[Install]",
+      "WantedBy=timers.target",
+      "",
     ].join("\n"),
   };
 }
@@ -80,9 +112,12 @@ function must(result: Run, what: string): void {
 
 /** Why a background service cannot be set up here, or undefined when it can. */
 export function serviceUnavailable(): string | undefined {
-  if (process.platform !== "linux") return "the background service needs Linux with systemd; run `always-on serve` under your own supervisor";
-  if (process.getuid?.() === 0) return "do not run the agent as root; run this as your own user, or follow docs/setup/linux-systemd.md for a dedicated one";
-  if (!systemctl("show-environment").ok) return "systemd user services are not available in this session (log in normally rather than with su or sudo)";
+  if (process.platform !== "linux")
+    return "the background service needs Linux with systemd; run `always-on serve` under your own supervisor";
+  if (process.getuid?.() === 0)
+    return "do not run the agent as root; run this as your own user, or follow docs/setup/linux-systemd.md for a dedicated one";
+  if (!systemctl("show-environment").ok)
+    return "systemd user services are not available in this session (log in normally rather than with su or sudo)";
   return undefined;
 }
 
@@ -112,7 +147,10 @@ function leaseOwner(config: Config): string | undefined {
  * up. The lease is taken after the HTTP listener is open, and checking it works
  * whatever address the agent listens on.
  */
-export async function restartAndWait(config: Config, opts: { seconds?: number; settleSeconds?: number } = {}): Promise<boolean> {
+export async function restartAndWait(
+  config: Config,
+  opts: { seconds?: number; settleSeconds?: number } = {},
+): Promise<boolean> {
   const before = leaseOwner(config);
   if (!systemctl("restart", SERVICE).ok) return false;
   const deadline = Date.now() + (opts.seconds ?? 90) * 1000;
@@ -141,21 +179,28 @@ function enableLinger(): string | undefined {
   const lingers = () => run("loginctl", ["show-user", username, "-p", "Linger", "--value"]).stdout.trim() === "yes";
   if (lingers()) return undefined;
   run("loginctl", ["enable-linger", username]);
-  return lingers() ? undefined
+  return lingers()
+    ? undefined
     : `The agent stops when you log out. To keep it running and start it at boot, run: sudo loginctl enable-linger ${username}`;
 }
 
-export async function installService(opts: { autoUpdate?: boolean } = {}): Promise<{ healthy: boolean; notes: string[] }> {
+export async function installService(
+  opts: { autoUpdate?: boolean } = {},
+): Promise<{ healthy: boolean; notes: string[] }> {
   const problem = serviceUnavailable();
   if (problem) throw new Error(problem);
   const config = loadConfig();
   if (!serviceActive() && liveLeases(config.dbPath).length > 0) {
-    throw new Error("the agent is already running outside the service (a terminal, or another supervisor). Stop it, wait 30 seconds, then run this again");
+    throw new Error(
+      "the agent is already running outside the service (a terminal, or another supervisor). Stop it, wait 30 seconds, then run this again",
+    );
   }
   const notes: string[] = [];
   const shellOnly = shellOnlySettings();
   if (shellOnly.length > 0) {
-    notes.push(`Set in this shell only, so the service does not see them: ${shellOnly.join(", ")}. Save them with: always-on config set NAME`);
+    notes.push(
+      `Set in this shell only, so the service does not see them: ${shellOnly.join(", ")}. Save them with: always-on config set NAME`,
+    );
   }
   const units = renderUnits(selfCommand());
   writeUnit(SERVICE, units[SERVICE]);
@@ -185,7 +230,8 @@ function removeAutoUpdate(): void {
 
 export async function serviceInstallCommand(options: { autoUpdate?: boolean }): Promise<void> {
   const { healthy, notes } = await installService(options);
-  if (healthy) console.log(`The agent runs in the background${autoUpdateInstalled() ? " and updates itself every night" : ""}.`);
+  if (healthy)
+    console.log(`The agent runs in the background${autoUpdateInstalled() ? " and updates itself every night" : ""}.`);
   for (const note of notes) console.error(note);
   if (!healthy) process.exitCode = 1;
 }
@@ -196,7 +242,8 @@ export function serviceUninstallCommand(): void {
     return;
   }
   const file = path.join(unitDir(), SERVICE);
-  if (!readFileSync(file, "utf8").includes("always-on service install")) throw new Error(`${file} was not written by this command; remove it yourself`);
+  if (!readFileSync(file, "utf8").includes("always-on service install"))
+    throw new Error(`${file} was not written by this command; remove it yourself`);
   removeAutoUpdate();
   must(systemctl("disable", "--now", SERVICE), "stopping the service");
   rmSync(file, { force: true });
@@ -215,20 +262,38 @@ export async function serviceControlCommand(action: "start" | "stop" | "restart"
     console.log("Already running.");
     return;
   }
-  if (!await restartAndWait(loadConfig(), { settleSeconds: 3 })) throw new Error("the service did not become ready; see `always-on service logs`");
+  if (!(await restartAndWait(loadConfig(), { settleSeconds: 3 })))
+    throw new Error("the service did not become ready; see `always-on service logs`");
   console.log("Running.");
 }
 
 export function serviceStatusCommand(): void {
   const installed = serviceInstalled();
   const active = serviceActive();
-  console.log(!installed ? "Not installed. Run: always-on service install" : active ? "Running" : "Stopped. See: always-on service logs");
+  console.log(
+    !installed
+      ? "Not installed. Run: always-on service install"
+      : active
+        ? "Running"
+        : "Stopped. See: always-on service logs",
+  );
   if (installed) console.log(`Automatic updates: ${autoUpdateInstalled() ? "on" : "off"}`);
   if (!active) process.exitCode = 3;
 }
 
 export function serviceLogsCommand(options: { follow?: boolean; lines: number }): void {
-  const args = ["--user", "-u", SERVICE, "-u", UPDATE_SERVICE, "-n", String(options.lines), "-o", "cat", ...(options.follow ? ["-f"] : ["--no-pager"])];
+  const args = [
+    "--user",
+    "-u",
+    SERVICE,
+    "-u",
+    UPDATE_SERVICE,
+    "-n",
+    String(options.lines),
+    "-o",
+    "cat",
+    ...(options.follow ? ["-f"] : ["--no-pager"]),
+  ];
   const result = spawnSync("journalctl", args, { stdio: "inherit" });
   if (result.error) throw new Error(`journalctl: ${result.error.message}`);
   process.exitCode = result.status ?? 0;

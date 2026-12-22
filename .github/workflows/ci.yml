@@ -37,6 +37,8 @@ jobs:
         run: bun run typecheck
       - name: Lint
         run: bun run lint
+      - name: Check formatting
+        run: bun run fmt:check
       - name: Build
         run: bun run build
       - name: Exercise isolated Docker commands

@@ -30,7 +30,9 @@ export function setStopCommand(stop: boolean): void {
   console.log(JSON.stringify(setStopped(config, stop, "local operator"), null, 2));
   if (!existsSync(config.dbPath)) {
     // Another user, folder or settings file than the agent's: it would go on while this says stopped.
-    console.error(`No agent has run with its data in ${config.dataDir}. If yours keeps it elsewhere, this did not reach it: run this as the agent's user, with the same DATA_DIR or AOA_ENV_FILE.`);
+    console.error(
+      `No agent has run with its data in ${config.dataDir}. If yours keeps it elsewhere, this did not reach it: run this as the agent's user, with the same DATA_DIR or AOA_ENV_FILE.`,
+    );
     process.exitCode = 1;
     return;
   }
@@ -63,15 +65,26 @@ export function untaintCommand(sessionKey: string): void {
 type WaitingRow = { id: string; session_key: string; tool_name: string; created_at: string; expires_at: string };
 
 export function approvalListCommand(options: OutputOptions): void {
-  withDb((db) => db.query<WaitingRow, []>(
-    "SELECT id, session_key, tool_name, created_at, expires_at FROM deferred_calls WHERE status = 'pending' ORDER BY created_at",
-  ).all(), (rows) => printRows(rows, [
-    { header: "ID", value: (row) => row.id },
-    { header: "TOOL", value: (row) => row.tool_name },
-    { header: "ASKED", value: (row) => when(row.created_at) },
-    { header: "EXPIRES", value: (row) => when(row.expires_at) },
-    { header: "SESSION", value: (row) => row.session_key, fill: true },
-  ], { ...options, empty: "nothing waits for approval" }));
+  withDb(
+    (db) =>
+      db
+        .query<WaitingRow, []>(
+          "SELECT id, session_key, tool_name, created_at, expires_at FROM deferred_calls WHERE status = 'pending' ORDER BY created_at",
+        )
+        .all(),
+    (rows) =>
+      printRows(
+        rows,
+        [
+          { header: "ID", value: (row) => row.id },
+          { header: "TOOL", value: (row) => row.tool_name },
+          { header: "ASKED", value: (row) => when(row.created_at) },
+          { header: "EXPIRES", value: (row) => when(row.expires_at) },
+          { header: "SESSION", value: (row) => row.session_key, fill: true },
+        ],
+        { ...options, empty: "nothing waits for approval" },
+      ),
+  );
 }
 
 export function approvalShowCommand(id: string): void {
@@ -87,28 +100,49 @@ export function approvalDecideCommand(id: string, decision: "approved" | "denied
 }
 
 type DeliveryRow = {
-  id: number; channel: string; status: string; attempts: number; created_at: string; updated_at: string;
-  error: string | null; uncertain: number | null; delivery_key: string;
+  id: number;
+  channel: string;
+  status: string;
+  attempts: number;
+  created_at: string;
+  updated_at: string;
+  error: string | null;
+  uncertain: number | null;
+  delivery_key: string;
 };
 
 export function outboxListCommand(uncertain: boolean, options: OutputOptions): void {
-  withDb((db) => db.query<DeliveryRow, [number]>(`SELECT id, channel, status, attempts, created_at, updated_at, json_extract(meta, '$.error') AS error,
+  withDb(
+    (db) =>
+      db
+        .query<DeliveryRow, [number]>(
+          `SELECT id, channel, status, attempts, created_at, updated_at, json_extract(meta, '$.error') AS error,
       json_extract(meta, '$.uncertain') AS uncertain,
       'aoa:' || (SELECT value FROM schema_meta WHERE key='instance_id') || ':' || id AS delivery_key
       FROM outbox ${uncertain ? "WHERE status='failed' AND json_extract(meta, '$.uncertain')=1" : ""}
-      ORDER BY id DESC LIMIT ?`).all(uncertain ? -1 : 50), (rows) => printRows(rows, [
-    { header: "ID", value: (row) => row.id, right: true },
-    { header: "WHEN", value: (row) => when(row.created_at) },
-    { header: "CHANNEL", value: (row) => row.channel },
-    { header: "STATUS", value: (row) => (row.uncertain ? `${row.status}, may have arrived` : row.status) },
-    { header: "TRIES", value: (row) => row.attempts, right: true },
-    { header: "ERROR", value: (row) => row.error, fill: true },
-  ], { ...options, empty: uncertain ? "no uncertain deliveries" : "nothing sent yet" }));
+      ORDER BY id DESC LIMIT ?`,
+        )
+        .all(uncertain ? -1 : 50),
+    (rows) =>
+      printRows(
+        rows,
+        [
+          { header: "ID", value: (row) => row.id, right: true },
+          { header: "WHEN", value: (row) => when(row.created_at) },
+          { header: "CHANNEL", value: (row) => row.channel },
+          { header: "STATUS", value: (row) => (row.uncertain ? `${row.status}, may have arrived` : row.status) },
+          { header: "TRIES", value: (row) => row.attempts, right: true },
+          { header: "ERROR", value: (row) => row.error, fill: true },
+        ],
+        { ...options, empty: uncertain ? "no uncertain deliveries" : "nothing sent yet" },
+      ),
+  );
 }
 
 export function outboxResolveCommand(id: number, decision: "retry" | "sent" | "missing"): void {
   withDb((db) => {
-    if (!resolveDelivery(db, id, decision)) throw new Error("Row missing or wrong state. Check outbox uncertain before retrying.");
+    if (!resolveDelivery(db, id, decision))
+      throw new Error("Row missing or wrong state. Check outbox uncertain before retrying.");
     recordAudit(db, { actor: "cli", action: `delivery.${decision}`, target: `message ${id}` });
     return { id, queued: decision !== "sent", decision };
   });

@@ -13,8 +13,12 @@ import { addPoint, isDrag, pagePoint, pageSize, pickTab } from "../lib/screen.js
 /** The operator's own tab (OPERATOR_TAB on the server). */
 const OWN_TAB = "ui:browser";
 const KEYS: readonly { key: BrowserKey; label: string }[] = [
-  { key: "Enter", label: "Enter" }, { key: "Tab", label: "Tab" }, { key: "Backspace", label: "⌫" }, { key: "Escape", label: "Esc" },
-  { key: "ArrowUp", label: "↑" }, { key: "ArrowDown", label: "↓" },
+  { key: "Enter", label: "Enter" },
+  { key: "Tab", label: "Tab" },
+  { key: "Backspace", label: "⌫" },
+  { key: "Escape", label: "Esc" },
+  { key: "ArrowUp", label: "↑" },
+  { key: "ArrowDown", label: "↓" },
 ];
 
 const tabName = (tab: BrowserTab) => (tab.key === OWN_TAB ? "Your tab" : tab.key);
@@ -24,26 +28,42 @@ export function Browser({ route, navigate }: ViewProps) {
   // Without a page in the address, the one on screen stays: a tab that asks for the operator must not take it away mid-use.
   const [stay, setStay] = useState<string | null>(null);
   const selected = pickTab(tabs.data?.tabs ?? [], route.param, stay);
-  const next = route.param === null ? selected?.key ?? null : null;
+  const next = route.param === null ? (selected?.key ?? null) : null;
   if (next !== stay) setStay(next);
   return (
     <QueryView query={tabs} skeleton={<Skeleton lines={8} />}>
       {(view) => {
-        if (!view.enabled) return <Panel title="Browser"><EmptyState>Browser control is turned off. Set BROWSER=true to use it.</EmptyState></Panel>;
+        if (!view.enabled)
+          return (
+            <Panel title="Browser">
+              <EmptyState>Browser control is turned off. Set BROWSER=true to use it.</EmptyState>
+            </Panel>
+          );
         return (
           <div className="grid">
             <OpenPage onOpened={() => navigate({ view: "browser", param: OWN_TAB })} />
             {view.tabs.length > 1 ? (
               <nav className="chips" aria-label="Open pages">
                 {view.tabs.map((tab) => (
-                  <a key={tab.key} className="btn" href={browserHref(tab.key)} aria-current={tab === selected ? "page" : undefined}>
+                  <a
+                    key={tab.key}
+                    className="btn"
+                    href={browserHref(tab.key)}
+                    aria-current={tab === selected ? "page" : undefined}
+                  >
                     <span className="browser-tab-name">{tabName(tab)}</span>
-                    {tab.handover ? <Badge tone="warn">your turn</Badge> : tab.held ? <Badge tone="info">yours</Badge> : null}
+                    {tab.handover ? (
+                      <Badge tone="warn">your turn</Badge>
+                    ) : tab.held ? (
+                      <Badge tone="info">yours</Badge>
+                    ) : null}
                   </a>
                 ))}
               </nav>
             ) : null}
-            {selected ? <Screen key={selected.key} tab={selected} /> : (
+            {selected ? (
+              <Screen key={selected.key} tab={selected} />
+            ) : (
               <Panel title="Pages">
                 <EmptyState>
                   {route.param === null
@@ -80,10 +100,18 @@ function OpenPage({ onOpened }: { onOpened(): void }) {
   return (
     <form ref={box} className="browser-open" onSubmit={submit}>
       <input
-        value={url} onChange={(event) => setUrl(event.target.value)} aria-label="Address to open"
-        placeholder="Open a page yourself, such as x.com" inputMode="url" autoCapitalize="none" autoComplete="off" spellCheck={false}
+        value={url}
+        onChange={(event) => setUrl(event.target.value)}
+        aria-label="Address to open"
+        placeholder="Open a page yourself, such as x.com"
+        inputMode="url"
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
       />
-      <Button type="submit" disabled={open.isPending || !url.trim()}>{open.isPending ? "Opening…" : "Open"}</Button>
+      <Button type="submit" disabled={open.isPending || !url.trim()}>
+        {open.isPending ? "Opening…" : "Open"}
+      </Button>
     </form>
   );
 }
@@ -107,7 +135,8 @@ function Screen({ tab }: { tab: BrowserTab }) {
     invalidate(client, [["browser"]]);
   };
   const control = useMutation({
-    mutationFn: (take: boolean) => call(api.browserControl, { body: { key: tab.key, take, ...screenSize(box.current) } }),
+    mutationFn: (take: boolean) =>
+      call(api.browserControl, { body: { key: tab.key, take, ...screenSize(box.current) } }),
     onSuccess: show,
     onError: failed,
   });
@@ -120,14 +149,17 @@ function Screen({ tab }: { tab: BrowserTab }) {
     onError: failed,
   });
   const close = useAction({
-    run: () => call(api.browserClose, { body: { key: tab.key } }), success: "Closed the page", invalidates: [["browser"]],
+    run: () => call(api.browserClose, { body: { key: tab.key } }),
+    success: "Closed the page",
+    invalidates: [["browser"]],
   });
   const answer = useAction({
     run: async (decision: "approved" | "denied") => {
       if (decision === "denied") await call(api.browserControl, { body: { key: tab.key, take: false } });
       return await call(api.decideApproval, { params: { id: tab.handover?.approvalId ?? "" }, body: { decision } });
     },
-    success: (_result, decision) => (decision === "approved" ? "Handed back; the agent carries on" : "The agent carries on without it"),
+    success: (_result, decision) =>
+      decision === "approved" ? "Handed back; the agent carries on" : "The agent carries on without it",
     invalidates: [["browser"], keys.approvals],
   });
   const held = shown?.held ?? tab.held;
@@ -146,11 +178,18 @@ function Screen({ tab }: { tab: BrowserTab }) {
   };
   const move = (event: PointerEvent<HTMLButtonElement>) => {
     if (!shown || !press.current) return;
-    press.current.points = addPoint(press.current.points, { ...point(event, shown), at: event.timeStamp - press.current.start });
+    press.current.points = addPoint(press.current.points, {
+      ...point(event, shown),
+      at: event.timeStamp - press.current.start,
+    });
   };
   const up = (event: PointerEvent<HTMLButtonElement>) => {
     if (!shown || !press.current) return;
-    const points = addPoint(press.current.points, { ...point(event, shown), at: event.timeStamp - press.current.start }, true);
+    const points = addPoint(
+      press.current.points,
+      { ...point(event, shown), at: event.timeStamp - press.current.start },
+      true,
+    );
     press.current = null;
     if (!isDrag(points)) return;
     dragged.current = true;
@@ -163,23 +202,49 @@ function Screen({ tab }: { tab: BrowserTab }) {
   };
   return (
     <Panel
-      title={tab.key === OWN_TAB ? "Your tab" : <a className="wrap" href={sessionHref(tab.key)}>{tab.key}</a>}
-      actions={(
+      title={
+        tab.key === OWN_TAB ? (
+          "Your tab"
+        ) : (
+          <a className="wrap" href={sessionHref(tab.key)}>
+            {tab.key}
+          </a>
+        )
+      }
+      actions={
         <>
-          {held
-            ? <Button disabled={control.isPending} onClick={() => control.mutate(false)}>{tab.key === OWN_TAB ? "Stop" : "Hand back"}</Button>
-            : <Button variant="primary" disabled={control.isPending} onClick={() => control.mutate(true)}>Take over</Button>}
-          <Button variant="ghost" disabled={close.isPending} onClick={() => close.mutate(undefined)}>Close page</Button>
+          {held ? (
+            <Button disabled={control.isPending} onClick={() => control.mutate(false)}>
+              {tab.key === OWN_TAB ? "Stop" : "Hand back"}
+            </Button>
+          ) : (
+            <Button variant="primary" disabled={control.isPending} onClick={() => control.mutate(true)}>
+              Take over
+            </Button>
+          )}
+          <Button variant="ghost" disabled={close.isPending} onClick={() => close.mutate(undefined)}>
+            Close page
+          </Button>
         </>
-      )}
+      }
     >
       <div className="stack" ref={box}>
         {tab.handover ? (
           <div className="banner banner-warn browser-ask">
-            <p className="wrap"><b>The agent needs you:</b> {tab.handover.reason || "do a step on this page"}</p>
+            <p className="wrap">
+              <b>The agent needs you:</b> {tab.handover.reason || "do a step on this page"}
+            </p>
             <div className="actions">
-              <Button variant={held ? "primary" : "default"} disabled={answer.isPending} onClick={() => answer.mutate("approved")}>I did it</Button>
-              <Button disabled={answer.isPending} onClick={() => answer.mutate("denied")}>Skip it</Button>
+              <Button
+                variant={held ? "primary" : "default"}
+                disabled={answer.isPending}
+                onClick={() => answer.mutate("approved")}
+              >
+                I did it
+              </Button>
+              <Button disabled={answer.isPending} onClick={() => answer.mutate("denied")}>
+                Skip it
+              </Button>
             </div>
           </div>
         ) : null}
@@ -190,31 +255,73 @@ function Screen({ tab }: { tab: BrowserTab }) {
             {shown.pages.length > 1 ? (
               <div className="chips">
                 {shown.pages.map((page) => (
-                  <Button key={page.index} disabled={!held || page.active} onClick={() => input.mutate({ type: "page", index: page.index })}>
+                  <Button
+                    key={page.index}
+                    disabled={!held || page.active}
+                    onClick={() => input.mutate({ type: "page", index: page.index })}
+                  >
                     {page.title.slice(0, 40) || `Page ${page.index + 1}`}
                   </Button>
                 ))}
               </div>
             ) : null}
             <button
-              type="button" className={`screen${held ? " screen-held" : ""}${dragging ? " screen-drag" : ""}`} disabled={!held}
-              onClick={click} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
-              onContextMenu={(event) => event.preventDefault()} aria-label={held ? "The page. Tap where you want to click" : "The page"}
+              type="button"
+              className={`screen${held ? " screen-held" : ""}${dragging ? " screen-drag" : ""}`}
+              disabled={!held}
+              onClick={click}
+              onPointerDown={down}
+              onPointerMove={move}
+              onPointerUp={up}
+              onPointerCancel={() => {
+                press.current = null;
+              }}
+              onContextMenu={(event) => event.preventDefault()}
+              aria-label={held ? "The page. Tap where you want to click" : "The page"}
             >
-              <img src={`data:image/jpeg;base64,${shown.image}`} width={shown.width} height={shown.height} alt={shown.title || "The page as it looks now"} draggable={false} />
+              <img
+                src={`data:image/jpeg;base64,${shown.image}`}
+                width={shown.width}
+                height={shown.height}
+                alt={shown.title || "The page as it looks now"}
+                draggable={false}
+              />
             </button>
             {shown.note ? <p className="hint">{shown.note}</p> : null}
-            {held ? <Controls act={input.mutate} type={(text) => input.mutateAsync({ type: "text", text })} busy={input.isPending} dragging={dragging} onDragging={setDragging} />
-              : <p className="hint">You are watching. Take over to click and type; the agent leaves the page alone until you hand it back.</p>}
+            {held ? (
+              <Controls
+                act={input.mutate}
+                type={(text) => input.mutateAsync({ type: "text", text })}
+                busy={input.isPending}
+                dragging={dragging}
+                onDragging={setDragging}
+              />
+            ) : (
+              <p className="hint">
+                You are watching. Take over to click and type; the agent leaves the page alone until you hand it back.
+              </p>
+            )}
           </>
-        ) : query.isError ? null : <Skeleton lines={6} />}
+        ) : query.isError ? null : (
+          <Skeleton lines={6} />
+        )}
       </div>
     </Panel>
   );
 }
 
-function Controls({ act, type, busy, dragging, onDragging }: {
-  act(action: BrowserAction): void; type(text: string): Promise<unknown>; busy: boolean; dragging: boolean; onDragging(on: boolean): void;
+function Controls({
+  act,
+  type,
+  busy,
+  dragging,
+  onDragging,
+}: {
+  act(action: BrowserAction): void;
+  type(text: string): Promise<unknown>;
+  busy: boolean;
+  dragging: boolean;
+  onDragging(on: boolean): void;
 }) {
   const [text, setText] = useState("");
   const [hidden, setHidden] = useState(false);
@@ -229,22 +336,53 @@ function Controls({ act, type, busy, dragging, onDragging }: {
     <div className="stack">
       <form className="browser-open" onSubmit={submit}>
         <input
-          type={hidden ? "password" : "text"} value={text} onChange={(event) => setText(event.target.value)} aria-label="Text to type into the page"
-          placeholder="Tap a field on the page, then type here" autoCapitalize="none" autoComplete="off" autoCorrect="off" spellCheck={false}
+          type={hidden ? "password" : "text"}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          aria-label="Text to type into the page"
+          placeholder="Tap a field on the page, then type here"
+          autoCapitalize="none"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
         />
-        <Button type="submit" disabled={busy || !text}>Type</Button>
-        <Button variant="ghost" aria-label={hidden ? "Show what you type" : "Hide what you type"} onClick={() => setHidden(!hidden)}>{hidden ? "Show" : "Hide"}</Button>
+        <Button type="submit" disabled={busy || !text}>
+          Type
+        </Button>
+        <Button
+          variant="ghost"
+          aria-label={hidden ? "Show what you type" : "Hide what you type"}
+          onClick={() => setHidden(!hidden)}
+        >
+          {hidden ? "Show" : "Hide"}
+        </Button>
       </form>
       <div className="chips">
-        <Button variant={dragging ? "primary" : "default"} aria-pressed={dragging} onClick={() => onDragging(!dragging)}>Drag or hold</Button>
-        {KEYS.map(({ key, label }) => <Button key={key} aria-label={key} onClick={() => act({ type: "key", key })}>{label}</Button>)}
+        <Button
+          variant={dragging ? "primary" : "default"}
+          aria-pressed={dragging}
+          onClick={() => onDragging(!dragging)}
+        >
+          Drag or hold
+        </Button>
+        {KEYS.map(({ key, label }) => (
+          <Button key={key} aria-label={key} onClick={() => act({ type: "key", key })}>
+            {label}
+          </Button>
+        ))}
         <Button onClick={() => act({ type: "scroll", by: 500 })}>Scroll down</Button>
         <Button onClick={() => act({ type: "scroll", by: -500 })}>Scroll up</Button>
         <Button onClick={() => act({ type: "back" })}>Back</Button>
         <Button onClick={() => act({ type: "reload" })}>Reload</Button>
       </div>
-      {dragging ? <p className="hint">Drag or press on the picture. The page gets the same movement once you let go, so hold as long as it asks.</p> : null}
-      <p className="hint">What you type is not stored. The page goes back to the agent after 10 minutes without a tap.</p>
+      {dragging ? (
+        <p className="hint">
+          Drag or press on the picture. The page gets the same movement once you let go, so hold as long as it asks.
+        </p>
+      ) : null}
+      <p className="hint">
+        What you type is not stored. The page goes back to the agent after 10 minutes without a tap.
+      </p>
     </div>
   );
 }

@@ -5,10 +5,9 @@ import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
 
 const NAME = /^[a-z][a-z0-9_-]{0,63}$/;
-const KINDS = ["secret", "note"] as const;
 const MAX_SECRET_BYTES = 8_192;
 
-export type VaultKind = (typeof KINDS)[number];
+export type VaultKind = "secret" | "note";
 export type VaultStatus = "active" | "retired" | "replaced";
 
 export type VaultInfo = {
@@ -55,8 +54,9 @@ export function vaultKeyPath(config: Pick<Config, "dataDir">): string {
 
 /** Latest version of each name. Ciphertext is never included. */
 export function listVault(db: Db, inboxId = "default"): VaultInfo[] {
-  const rows = db.prepare<Row, [string]>(
-    `SELECT id, inbox_id, name, kind, label, version, status, '' AS ciphertext, '' AS nonce, '' AS tag,
+  const rows = db
+    .prepare<Row, [string]>(
+      `SELECT id, inbox_id, name, kind, label, version, status, '' AS ciphertext, '' AS nonce, '' AS tag,
             key_id, expires_at, created_at
      FROM vault_entries v
      WHERE inbox_id = ?
@@ -65,18 +65,23 @@ export function listVault(db: Db, inboxId = "default"): VaultInfo[] {
          WHERE inbox_id = v.inbox_id AND name = v.name
        )
      ORDER BY name`,
-  ).all(inboxId);
+    )
+    .all(inboxId);
   return rows.map(toInfo);
 }
 
-export function putVault(db: Db, config: Config, input: {
-  name: string;
-  kind: string;
-  label: string;
-  secret: string;
-  inboxId?: string;
-  expiresAt?: string;
-}): VaultInfo {
+export function putVault(
+  db: Db,
+  config: Config,
+  input: {
+    name: string;
+    kind: string;
+    label: string;
+    secret: string;
+    inboxId?: string;
+    expiresAt?: string;
+  },
+): VaultInfo {
   const inboxId = input.inboxId ?? "default";
   const name = vaultName(input.name);
   const kind = vaultKind(input.kind);
@@ -103,8 +108,16 @@ export function putVault(db: Db, config: Config, input: {
         (inbox_id, name, kind, label, version, status, ciphertext, nonce, tag, key_id, expires_at)
        VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
     ).run(
-      inboxId, name, kind, label, version,
-      sealed.ciphertext, sealed.nonce, sealed.tag, key.keyId, expiresAt ?? null,
+      inboxId,
+      name,
+      kind,
+      label,
+      version,
+      sealed.ciphertext,
+      sealed.nonce,
+      sealed.tag,
+      key.keyId,
+      expiresAt ?? null,
     );
     const stored = latestRow(db, inboxId, name);
     if (!stored) throw new VaultError("invalid", "vault entry was not stored");
@@ -131,10 +144,15 @@ export function retireVault(db: Db, name: string, inboxId = "default"): VaultInf
  * broker asks only for credentials. The plaintext is the return value and is
  * not logged.
  */
-export function revealVault(db: Db, config: Config, name: string, opts: {
-  inboxId?: string;
-  kind?: VaultKind;
-} = {}): string {
+export function revealVault(
+  db: Db,
+  config: Config,
+  name: string,
+  opts: {
+    inboxId?: string;
+    kind?: VaultKind;
+  } = {},
+): string {
   const inboxId = opts.inboxId ?? "default";
   const valid = vaultName(name);
   const row = latestRow(db, inboxId, valid);
@@ -157,9 +175,13 @@ export function revealVault(db: Db, config: Config, name: string, opts: {
 }
 
 function latestRow(db: Db, inboxId: string, name: string): Row | undefined {
-  return db.prepare<Row, [string, string]>(
-    `SELECT * FROM vault_entries WHERE inbox_id = ? AND name = ? ORDER BY version DESC LIMIT 1`,
-  ).get(inboxId, name) ?? undefined;
+  return (
+    db
+      .prepare<Row, [string, string]>(
+        `SELECT * FROM vault_entries WHERE inbox_id = ? AND name = ? ORDER BY version DESC LIMIT 1`,
+      )
+      .get(inboxId, name) ?? undefined
+  );
 }
 
 function toInfo(row: Row): VaultInfo {
@@ -189,7 +211,11 @@ function aad(inboxId: string, name: string, version: number, kind: string): Buff
   return Buffer.from(`${inboxId}\0${name}\0${version}\0${kind}`, "utf8");
 }
 
-export function seal(key: Buffer, aadBytes: Buffer, plaintext: string): { ciphertext: string; nonce: string; tag: string } {
+export function seal(
+  key: Buffer,
+  aadBytes: Buffer,
+  plaintext: string,
+): { ciphertext: string; nonce: string; tag: string } {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(aadBytes);
@@ -205,10 +231,7 @@ export function open(key: Buffer, aadBytes: Buffer, row: Pick<Row, "nonce" | "ta
   const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(row.nonce, "base64"));
   decipher.setAAD(aadBytes);
   decipher.setAuthTag(Buffer.from(row.tag, "base64"));
-  const plain = Buffer.concat([
-    decipher.update(Buffer.from(row.ciphertext, "base64")),
-    decipher.final(),
-  ]);
+  const plain = Buffer.concat([decipher.update(Buffer.from(row.ciphertext, "base64")), decipher.final()]);
   return plain.toString("utf8");
 }
 
@@ -241,9 +264,11 @@ export type VaultKeyCheck = {
 /** Can the available key open the active vault entries? Compares key ids; decrypts nothing. */
 export function checkVaultKey(db: Db, config: Config): VaultKeyCheck {
   const source = config.vaultKey ? "VAULT_KEY" : existsSync(vaultKeyPath(config)) ? "DATA_DIR/vault.key" : "none";
-  const rows = db.query<{ key_id: string; n: number }, []>(
-    "SELECT key_id, count(*) AS n FROM vault_entries WHERE status = 'active' GROUP BY key_id",
-  ).all();
+  const rows = db
+    .query<{ key_id: string; n: number }, []>(
+      "SELECT key_id, count(*) AS n FROM vault_entries WHERE status = 'active' GROUP BY key_id",
+    )
+    .all();
   const active = rows.reduce((sum, row) => sum + row.n, 0);
   if (source === "none") return { source, keyId: null, active, openable: 0 };
   try {

@@ -28,29 +28,50 @@ function parse(value: unknown): Record<string, unknown> {
 const words = (name: string) => name.replaceAll("_", " ").trim();
 /** Empty when an item is not text, so that the caller shows the argument as it is. */
 const list = (value: unknown): string =>
-  Array.isArray(value) ? (value.every((item) => typeof item === "string") ? value.join(", ") : "") : typeof value === "string" ? value : "";
-const shown = (value: unknown): string => (typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value));
+  Array.isArray(value)
+    ? value.every((item) => typeof item === "string")
+      ? value.join(", ")
+      : ""
+    : typeof value === "string"
+      ? value
+      : "";
+const shown = (value: unknown): string =>
+  typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value);
 
 /**
  * The arguments not in `used`: short ones as facts, the longest text as the
  * body unless the caller has one. Every argument shows up, if only cut short,
  * so a card cannot hide what it is asking for.
  */
-function rest(args: Record<string, unknown>, used: readonly string[] = [], body?: CallSummary["body"]): Pick<CallSummary, "facts" | "body"> {
+function rest(
+  args: Record<string, unknown>,
+  used: readonly string[] = [],
+  body?: CallSummary["body"],
+): Pick<CallSummary, "facts" | "body"> {
   const entries = Object.entries(args)
     .filter(([key, value]) => !used.includes(key) && value !== undefined && value !== null)
     .map(([key, value]) => ({ key, text: shown(value) || "(empty)", code: typeof value !== "string" }));
-  const long = entries.filter(({ text }) => text.length > MAX_FACT || text.includes("\n")).sort((a, b) => b.text.length - a.text.length);
+  const long = entries
+    .filter(({ text }) => text.length > MAX_FACT || text.includes("\n"))
+    .sort((a, b) => b.text.length - a.text.length);
   const main = body ? undefined : long[0];
-  const facts = entries.filter((entry) => entry !== main).map(({ key, text }) => ({
-    term: words(key), value: text.length > MAX_FACT ? `${text.slice(0, MAX_FACT)}…` : text,
-  }));
+  const facts = entries
+    .filter((entry) => entry !== main)
+    .map(({ key, text }) => ({
+      term: words(key),
+      value: text.length > MAX_FACT ? `${text.slice(0, MAX_FACT)}…` : text,
+    }));
   const read = body ?? (main ? { text: main.text, code: main.code } : undefined);
   return { facts, ...(read ? { body: read } : {}) };
 }
 
 /** The argument `key` as the body. An empty one is a fact instead, since it may be the point: it clears a file. */
-function read(args: Record<string, unknown>, key: string, code: boolean, used: readonly string[] = []): Pick<CallSummary, "facts" | "body"> {
+function read(
+  args: Record<string, unknown>,
+  key: string,
+  code: boolean,
+  used: readonly string[] = [],
+): Pick<CallSummary, "facts" | "body"> {
   const text = shown(args[key]);
   return text ? rest(args, [...used, key], { text, code }) : rest(args, used);
 }
@@ -69,8 +90,13 @@ function edits(items: readonly unknown[]): NonNullable<CallSummary["parts"]> {
     const label = `Edit ${index + 1} of ${items.length}`;
     if (!isRecord(item)) return [{ label, text: shown(item) || "(empty)" }];
     const { old_string: old, new_string: text, ...others } = item;
-    const notes = rest(others).facts.map((fact) => `, ${fact.term}: ${fact.value}`).join("");
-    return [{ label: `${label}${notes}`, text: shown(text) || "(empty)" }, { label: `${label} replaces`, text: shown(old) || "(empty)" }];
+    const notes = rest(others)
+      .facts.map((fact) => `, ${fact.term}: ${fact.value}`)
+      .join("");
+    return [
+      { label: `${label}${notes}`, text: shown(text) || "(empty)" },
+      { label: `${label} replaces`, text: shown(old) || "(empty)" },
+    ];
   });
 }
 
@@ -81,7 +107,11 @@ const OPENS = new Set(["web_fetch", "WebFetch", "browser_navigate"]);
  * What a call does, with nothing in it hidden or reordered by the characters it is written in.
  * `servers` names MCP servers by id; a call through one stores only the id.
  */
-export function describeCall(toolName: string, rawArgs: unknown, servers: ReadonlyMap<string, string> = new Map()): CallSummary {
+export function describeCall(
+  toolName: string,
+  rawArgs: unknown,
+  servers: ReadonlyMap<string, string> = new Map(),
+): CallSummary {
   const { title, facts, body, parts } = summarize(toolName, rawArgs, servers);
   return {
     title: showHidden(title),
@@ -107,7 +137,11 @@ function summarize(toolName: string, rawArgs: unknown, servers: ReadonlyMap<stri
     const to = list(args["to"]);
     const cc = list(args["cc"]);
     const others = read(args, "body", false, [...(to ? ["to"] : []), ...(cc ? ["cc"] : [])]);
-    return { title: `Send a message to ${to || "someone outside"}`, ...others, facts: [...(cc ? [{ term: "cc", value: cc }] : []), ...others.facts] };
+    return {
+      title: `Send a message to ${to || "someone outside"}`,
+      ...others,
+      facts: [...(cc ? [{ term: "cc", value: cc }] : []), ...others.facts],
+    };
   }
   if (name === "mcp_tool") {
     const prepared = parse(args["prepared"]);
@@ -127,7 +161,9 @@ function summarize(toolName: string, rawArgs: unknown, servers: ReadonlyMap<stri
   }
   const page = str(args, "page");
   if (name === "browser_fill_secrets" && page) {
-    const fields = Array.isArray(args["fields"]) ? args["fields"].map((field) => str(parse(field), "secret") ?? "?") : [];
+    const fields = Array.isArray(args["fields"])
+      ? args["fields"].map((field) => str(parse(field), "secret") ?? "?")
+      : [];
     const elements = Array.isArray(args["elements"]) ? args["elements"].map(String) : [];
     return {
       title: `Sign in with ${fields.join(", ")}`,
@@ -147,19 +183,30 @@ function summarize(toolName: string, rawArgs: unknown, servers: ReadonlyMap<stri
     const element = str(args, "element");
     // The page comes first, in full: the element's name is the page's own claim.
     const others = rest(args, ["page", ...(element ? ["element", "ref"] : [])]);
-    return { title: `${action.charAt(0).toUpperCase()}${action.slice(1)}${element ? ` ${element}` : " in the browser"}`, ...others, facts: [{ term: "page", value: page }, ...others.facts] };
+    return {
+      title: `${action.charAt(0).toUpperCase()}${action.slice(1)}${element ? ` ${element}` : " in the browser"}`,
+      ...others,
+      facts: [{ term: "page", value: page }, ...others.facts],
+    };
   }
   if (name === "save_routine") {
     const event = parse(args["on_event"]);
     const source = str(event, "source");
     const where = Array.isArray(event["where"]) ? event["where"].map(parse) : [];
-    const starts = source === undefined ? [] : [
-      { term: "starts on", value: `each ${source} event` },
-      ...where.map((condition) => ({
-        term: "only when", value: `${str(condition, "field") ?? "?"} ${str(condition, "op") ?? "contains"} “${str(condition, "value") ?? ""}”`,
-      })),
-      { term: "at most", value: `${typeof event["maxPerHour"] === "number" ? event["maxPerHour"] : 6} runs an hour` },
-    ];
+    const starts =
+      source === undefined
+        ? []
+        : [
+            { term: "starts on", value: `each ${source} event` },
+            ...where.map((condition) => ({
+              term: "only when",
+              value: `${str(condition, "field") ?? "?"} ${str(condition, "op") ?? "contains"} “${str(condition, "value") ?? ""}”`,
+            })),
+            {
+              term: "at most",
+              value: `${typeof event["maxPerHour"] === "number" ? event["maxPerHour"] : 6} runs an hour`,
+            },
+          ];
     const others = read(args, "instruction", false, ["name", ...(source === undefined ? [] : ["on_event"])]);
     return { title: `Save the routine ${str(args, "name") ?? "?"}`, ...others, facts: [...starts, ...others.facts] };
   }
@@ -169,7 +216,7 @@ function summarize(toolName: string, rawArgs: unknown, servers: ReadonlyMap<stri
     const method = request ? str(args, "method") : undefined;
     const cut = url.length > 90;
     return {
-      title: `${request ? method ?? "POST" : "Open"} ${cut ? `${url.slice(0, 90)}…` : url}`,
+      title: `${request ? (method ?? "POST") : "Open"} ${cut ? `${url.slice(0, 90)}…` : url}`,
       ...rest(args, [...(cut ? [] : ["url"]), ...(method ? ["method"] : [])]),
     };
   }
@@ -206,8 +253,16 @@ function readCut(payload: string): Record<string, unknown> {
 
 /** What a service sent, from the object it is about: an issue, a pull request, a message. */
 function subjectOf(data: Record<string, unknown>): string | undefined {
-  for (const value of [data, ...Object.values(data).filter(isRecord), ...Object.values(data).filter(isRecord).flatMap((item) => Object.values(item).filter(isRecord))]) {
-    const found = ["title", "subject", "name", "text", "message", "description"].map((key) => str(value, key)).find(Boolean);
+  for (const value of [
+    data,
+    ...Object.values(data).filter(isRecord),
+    ...Object.values(data)
+      .filter(isRecord)
+      .flatMap((item) => Object.values(item).filter(isRecord)),
+  ]) {
+    const found = ["title", "subject", "name", "text", "message", "description"]
+      .map((key) => str(value, key))
+      .find(Boolean);
     if (found) return found;
   }
   return undefined;
@@ -218,19 +273,32 @@ export function eventSummary(payload: string): string {
   const whole = parse(payload);
   const data = Object.keys(whole).length > 0 ? whole : readCut(payload);
   const type = str(data, "type");
-  const line = type === "approval" || type === "approval_result"
-    ? `Approval request ${str(data, "decision") ?? "decided"}`
-    : type === "webhook" ? [[str(data, "webhook"), str(data, "event")].filter(Boolean).join(" "), subjectOf(isRecord(data["data"]) ? data["data"] : { title: data["title"] })].filter(Boolean).join(": ")
-      : type === "task_result" ? `Task ${str(data, "outcome") === "error" ? "failed" : str(data, "outcome") === "stopped" ? "stopped" : "finished"}: ${str(data, "goal") ?? ""}`
-        : TEXT_KEYS.map((key) => str(data, key)).find(Boolean) ?? str(parse(data["body"]), "note") ?? str(parse(data["issue"]), "title") ?? payload;
+  const line =
+    type === "approval" || type === "approval_result"
+      ? `Approval request ${str(data, "decision") ?? "decided"}`
+      : type === "webhook"
+        ? [
+            [str(data, "webhook"), str(data, "event")].filter(Boolean).join(" "),
+            subjectOf(isRecord(data["data"]) ? data["data"] : { title: data["title"] }),
+          ]
+            .filter(Boolean)
+            .join(": ")
+        : type === "task_result"
+          ? `Task ${str(data, "outcome") === "error" ? "failed" : str(data, "outcome") === "stopped" ? "stopped" : "finished"}: ${str(data, "goal") ?? ""}`
+          : (TEXT_KEYS.map((key) => str(data, key)).find(Boolean) ??
+            str(parse(data["body"]), "note") ??
+            str(parse(data["issue"]), "title") ??
+            payload);
   const flat = line.replace(/\s+/g, " ").trim();
   return flat.length > 90 ? `${flat.slice(0, 90)}…` : flat;
 }
 
 /** A stored session summary without its markers: what the agent said, not the results its tools gave. */
 export function summaryText(summary: string): string {
-  return summary.split(/(?:^|\n)(?=(?:assistant|tool): )/)
+  return summary
+    .split(/(?:^|\n)(?=(?:assistant|tool): )/)
     .filter((part) => !part.startsWith("tool: "))
     .map((part) => part.replace(/^assistant: /, "").trim())
-    .filter(Boolean).join(" ");
+    .filter(Boolean)
+    .join(" ");
 }

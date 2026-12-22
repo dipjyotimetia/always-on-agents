@@ -1,4 +1,14 @@
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
@@ -6,26 +16,61 @@ import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
 import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
-import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
+import {
+  Badge,
+  Button,
+  Disclosure,
+  EmptyState,
+  JsonBlock,
+  Skeleton,
+  StatusBadge,
+  Tabs,
+} from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary, summaryText } from "../lib/describe-call.js";
 import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
-import { moveNewDraft, readDraft, readQueued, subscribeDrafts, takeDraft, updateQueued, writeDraft } from "../lib/drafts.js";
+import {
+  moveNewDraft,
+  readDraft,
+  readQueued,
+  subscribeDrafts,
+  takeDraft,
+  updateQueued,
+  writeDraft,
+} from "../lib/drafts.js";
 import { useWorking } from "../lib/live.js";
 import { keys, useAction, useApprovals, useSessionDetail, useSessions } from "../lib/queries.js";
 import { formatRoute, NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
-import { addQueued, buildTranscript, failedEvent, sameItem, stillQueued, type Queued, type TranscriptItem } from "../lib/transcript.js";
+import {
+  addQueued,
+  buildTranscript,
+  failedEvent,
+  sameItem,
+  stillQueued,
+  type Queued,
+  type TranscriptItem,
+} from "../lib/transcript.js";
 
 type DetailTab = "transcript" | "runs" | "events";
 
-function SessionList({ sessions, current, onNew, more }: {
-  sessions: readonly SessionListRow[]; current: string | null; onNew(): void; more: ReactNode;
+function SessionList({
+  sessions,
+  current,
+  onNew,
+  more,
+}: {
+  sessions: readonly SessionListRow[];
+  current: string | null;
+  onNew(): void;
+  more: ReactNode;
 }) {
   const [search, setSearch] = useState("");
   const needle = useDeferredValue(search).trim().toLowerCase();
   const shown = needle
-    ? sessions.filter((row) => [row.sessionKey, row.title ?? "", row.summary].some((text) => text.toLowerCase().includes(needle)))
+    ? sessions.filter((row) =>
+        [row.sessionKey, row.title ?? "", row.summary].some((text) => text.toLowerCase().includes(needle)),
+      )
     : sessions;
   return (
     <section className="panel split-list" aria-label="Conversations">
@@ -33,27 +78,47 @@ function SessionList({ sessions, current, onNew, more }: {
         <label className="search">
           <IconSearch />
           <span className="sr-only">Search conversations</span>
-          <input type="search" placeholder="Search" value={search} data-search onChange={(event) => setSearch(event.target.value)} />
+          <input
+            type="search"
+            placeholder="Search"
+            value={search}
+            data-search
+            onChange={(event) => setSearch(event.target.value)}
+          />
         </label>
-        <Button size="small" icon={<IconPlus />} onClick={onNew}>New</Button>
+        <Button size="small" icon={<IconPlus />} onClick={onNew}>
+          New
+        </Button>
       </header>
       {shown.length === 0 ? (
-        <EmptyState>{sessions.length ? "No loaded conversation matches. Load more below to search older ones." : "No conversations yet. Start one with New."}</EmptyState>
+        <EmptyState>
+          {sessions.length
+            ? "No loaded conversation matches. Load more below to search older ones."
+            : "No conversations yet. Start one with New."}
+        </EmptyState>
       ) : (
         <ul className="list">
           {shown.map((row) => (
             <li key={row.sessionKey}>
-              <a href={sessionHref(row.sessionKey)} className="list-item" aria-current={row.sessionKey === current ? "true" : undefined}>
+              <a
+                href={sessionHref(row.sessionKey)}
+                className="list-item"
+                aria-current={row.sessionKey === current ? "true" : undefined}
+              >
                 <span className="list-title wrap">{row.title ?? row.sessionKey}</span>
                 {summaryText(row.summary) ? <span className="list-summary">{summaryText(row.summary)}</span> : null}
                 <span className="list-meta">
                   {row.title ? <span className="mono wrap">{row.sessionKey}</span> : null}
                   {row.lastOutcome ? <StatusBadge status={row.lastOutcome} /> : null}
                   {row.pendingApprovals ? (
-                    <Badge tone="warn">{row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}</Badge>
+                    <Badge tone="warn">
+                      {row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}
+                    </Badge>
                   ) : null}
                   {row.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-                  <span><Ago at={row.updatedAt} /></span>
+                  <span>
+                    <Ago at={row.updatedAt} />
+                  </span>
                   {row.costUsd ? <span>{usd(row.costUsd)}</span> : null}
                 </span>
               </a>
@@ -66,30 +131,56 @@ function SessionList({ sessions, current, onNew, more }: {
   );
 }
 
-const Bubble = memo(function Bubble({ item }: { item: TranscriptItem }) {
-  switch (item.kind) {
-    case "user":
-      return <div className={item.who === "event" ? "msg msg-event" : "msg msg-user"}><span className="msg-who">{item.who}</span>{item.text}</div>;
-    case "assistant":
-      return <div className="msg msg-agent"><span className="msg-who">{item.who}</span>{item.text}</div>;
-    case "compacted":
-      return (
-        <div className="msg msg-tool">
-          <Disclosure summary={item.title}><pre className="code">{item.text}</pre></Disclosure>
-        </div>
-      );
-    case "tool":
-      return (
-        <div className="msg msg-tool">
-          <Disclosure summary={<><IconTool /> <span className="mono">{item.name}</span></>}>
-            <p className="meta">Arguments</p>
-            <JsonBlock value={item.arguments} />
-            {item.result === undefined ? null : <><p className="meta">Result</p><JsonBlock value={item.result} /></>}
-          </Disclosure>
-        </div>
-      );
-  }
-}, (before, after) => sameItem(before.item, after.item));
+const Bubble = memo(
+  function Bubble({ item }: { item: TranscriptItem }) {
+    switch (item.kind) {
+      case "user":
+        return (
+          <div className={item.who === "event" ? "msg msg-event" : "msg msg-user"}>
+            <span className="msg-who">{item.who}</span>
+            {item.text}
+          </div>
+        );
+      case "assistant":
+        return (
+          <div className="msg msg-agent">
+            <span className="msg-who">{item.who}</span>
+            {item.text}
+          </div>
+        );
+      case "compacted":
+        return (
+          <div className="msg msg-tool">
+            <Disclosure summary={item.title}>
+              <pre className="code">{item.text}</pre>
+            </Disclosure>
+          </div>
+        );
+      case "tool":
+        return (
+          <div className="msg msg-tool">
+            <Disclosure
+              summary={
+                <>
+                  <IconTool /> <span className="mono">{item.name}</span>
+                </>
+              }
+            >
+              <p className="meta">Arguments</p>
+              <JsonBlock value={item.arguments} />
+              {item.result === undefined ? null : (
+                <>
+                  <p className="meta">Result</p>
+                  <JsonBlock value={item.result} />
+                </>
+              )}
+            </Disclosure>
+          </div>
+        );
+    }
+  },
+  (before, after) => sameItem(before.item, after.item),
+);
 
 /** How many messages a long conversation opens with, and adds with each "Show earlier". */
 const MESSAGE_PAGE = 150;
@@ -98,8 +189,16 @@ type TranscriptSource = Pick<SessionDetail, "sessionKey" | "transcript">;
 
 const NONE_QUEUED: readonly Queued[] = [];
 
-function Transcript({ detail, queued, failed, working }: {
-  detail: TranscriptSource | null; queued: readonly Queued[]; failed: ReadonlySet<number>; working: boolean;
+function Transcript({
+  detail,
+  queued,
+  failed,
+  working,
+}: {
+  detail: TranscriptSource | null;
+  queued: readonly Queued[];
+  failed: ReadonlySet<number>;
+  working: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -113,19 +212,19 @@ function Transcript({ detail, queued, failed, working }: {
   const sessionKey = detail?.sessionKey ?? "";
 
   // A conversation opens at its newest message, and follows new ones while scrolled to the end.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the session or message count changes.
+  // Re-run when the session or message count changes.
   useLayoutEffect(() => {
     pinned.current = true;
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [sessionKey]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the message count changes.
+  // Re-run when the message count changes.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [size]);
   // Earlier messages go in above what is on screen: keep the distance to the end.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when earlier messages are added.
+  // Re-run when earlier messages are added.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && fromEnd.current !== null) el.scrollTop = el.scrollHeight - fromEnd.current;
@@ -143,7 +242,9 @@ function Transcript({ detail, queued, failed, working }: {
     >
       {items.length === 0 && queued.length === 0 ? (
         <EmptyState>
-          {detail ? "No messages stored yet." : "Start a new conversation. The agent answers with tools and memory, the same as on Discord."}
+          {detail
+            ? "No messages stored yet."
+            : "Start a new conversation. The agent answers with tools and memory, the same as on Discord."}
         </EmptyState>
       ) : null}
       {first > 0 ? (
@@ -160,16 +261,26 @@ function Transcript({ detail, queued, failed, working }: {
           Show earlier messages ({first})
         </Button>
       ) : null}
-      {items.slice(first).map((item) => <Bubble key={item.key} item={item} />)}
+      {items.slice(first).map((item) => (
+        <Bubble key={item.key} item={item} />
+      ))}
       {queued.map((item, index) => (
         <div key={item.eventId ?? `q${index}`} className="msg msg-user msg-queued">
-          <span className="msg-who">{item.eventId !== null && failed.has(item.eventId) ? "you · could not be handled" : "you · queued"}</span>{item.text}
+          <span className="msg-who">
+            {item.eventId !== null && failed.has(item.eventId) ? "you · could not be handled" : "you · queued"}
+          </span>
+          {item.text}
         </div>
       ))}
       {working ? (
         <div className="msg msg-agent msg-working">
           <span className="msg-who">agent</span>
-          <span className="typing" aria-hidden="true"><i /><i /><i /></span> Working… see the <a href="#/live">live view</a> for each step.
+          <span className="typing" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>{" "}
+          Working… see the <a href="#/live">live view</a> for each step.
         </div>
       ) : null}
     </div>
@@ -179,8 +290,16 @@ function Transcript({ detail, queued, failed, working }: {
 /** Touch keyboards have no Ctrl key, so the hint would only crowd the box. */
 const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+Enter to send)";
 
-function Composer({ sessionKey, focus, onSent, onShow }: {
-  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void; onShow(sessionKey: string, typing: boolean): void;
+function Composer({
+  sessionKey,
+  focus,
+  onSent,
+  onShow,
+}: {
+  sessionKey: string | null;
+  focus: boolean;
+  onSent(result: SendMessageResponse, text: string): void;
+  onShow(sessionKey: string, typing: boolean): void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const text = useSyncExternalStore(subscribeDrafts, () => readDraft(sessionKey));
@@ -188,7 +307,8 @@ function Composer({ sessionKey, focus, onSent, onShow }: {
     if (focus) box.current?.focus();
   }, [focus]);
   const send = useAction({
-    run: (message: { text: string; id: string }) => call(api.sendMessage, { body: { ...message, ...(sessionKey ? { sessionKey } : {}) } }),
+    run: (message: { text: string; id: string }) =>
+      call(api.sendMessage, { body: { ...message, ...(sessionKey ? { sessionKey } : {}) } }),
     success: "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
     onSuccess: (result, { text: sent }) => onSent(result, sent),
@@ -212,7 +332,9 @@ function Composer({ sessionKey, focus, onSent, onShow }: {
         submit();
       }}
     >
-      <label className="sr-only" htmlFor="composer">Message</label>
+      <label className="sr-only" htmlFor="composer">
+        Message
+      </label>
       <textarea
         id="composer"
         ref={box}
@@ -227,7 +349,13 @@ function Composer({ sessionKey, focus, onSent, onShow }: {
           }
         }}
       />
-      <Button type="submit" variant="primary" icon={<IconSend />} disabled={send.isPending || !text.trim()} aria-label="Send">
+      <Button
+        type="submit"
+        variant="primary"
+        icon={<IconSend />}
+        disabled={send.isPending || !text.trim()}
+        aria-label="Send"
+      >
         <span className="hide-narrow">Send</span>
       </Button>
     </form>
@@ -243,21 +371,36 @@ function Standing({ detail }: { detail: SessionDetail }) {
     <>
       {waiting ? (
         <p className="banner banner-warn">
-          {plural(waiting, "action waits", "actions wait")} for your decision. <a href={formatRoute({ view: "approvals", param: null })}>Review</a>
+          {plural(waiting, "action waits", "actions wait")} for your decision.{" "}
+          <a href={formatRoute({ view: "approvals", param: null })}>Review</a>
         </p>
       ) : null}
       {failed ? (
         <p className="banner banner-bad wrap">
-          “{eventSummary(failed.payload)}” {failed.status === "dead" ? "could not be handled" : "failed, and is tried again"}{failed.lastError ? ` (${failed.lastError.slice(0, 200)}).` : "."}
-          {failed.status === "dead" ? <> <a href={formatRoute({ view: "logs", param: "dead" })}>Retry it in Logs</a></> : null}
+          “{eventSummary(failed.payload)}”{" "}
+          {failed.status === "dead" ? "could not be handled" : "failed, and is tried again"}
+          {failed.lastError ? ` (${failed.lastError.slice(0, 200)}).` : "."}
+          {failed.status === "dead" ? (
+            <>
+              {" "}
+              <a href={formatRoute({ view: "logs", param: "dead" })}>Retry it in Logs</a>
+            </>
+          ) : null}
         </p>
       ) : null}
     </>
   );
 }
 
-function Detail({ sessionKey, focus, onBack, onStart }: {
-  sessionKey: string | null; focus: boolean; onBack(): void;
+function Detail({
+  sessionKey,
+  focus,
+  onBack,
+  onStart,
+}: {
+  sessionKey: string | null;
+  focus: boolean;
+  onBack(): void;
   /** The first message made a conversation. `typing`: the operator is still in the message box. */
   onStart(sessionKey: string, typing: boolean): void;
 }) {
@@ -286,7 +429,9 @@ function Detail({ sessionKey, focus, onBack, onStart }: {
   return (
     <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>
       <header className="panel-head chat-head">
-        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>Back</Button>
+        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
+          Back
+        </Button>
         <div className="chat-title">
           <h2 className="wrap">{data?.title ?? sessionKey ?? "New conversation"}</h2>
           {data ? (
@@ -294,7 +439,15 @@ function Detail({ sessionKey, focus, onBack, onStart }: {
               {data.title ? <span className="mono wrap">{sessionKey}</span> : null}
               <Badge tone="info">{data.engine}</Badge>
               {data.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-              <span>{plural(data.runs.length, "run")}{data.updatedAt ? <> · updated <Ago at={data.updatedAt} /></> : null}</span>
+              <span>
+                {plural(data.runs.length, "run")}
+                {data.updatedAt ? (
+                  <>
+                    {" "}
+                    · updated <Ago at={data.updatedAt} />
+                  </>
+                ) : null}
+              </span>
             </p>
           ) : null}
         </div>
@@ -319,7 +472,8 @@ function Detail({ sessionKey, focus, onBack, onStart }: {
       </header>
       {data?.tainted ? (
         <p className="banner banner-warn" role="note">
-          This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for your approval here.
+          This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for
+          your approval here.
         </p>
       ) : null}
       {data ? <Standing detail={data} /> : null}
@@ -337,10 +491,23 @@ function Detail({ sessionKey, focus, onBack, onStart }: {
           />
         </div>
       ) : null}
-      {sessionKey && detail.isPending ? <div className="msgs"><Skeleton lines={5} /></div> : null}
-      {sessionKey && detail.isError && !missing && !data ? <div className="msgs"><ErrorState error={detail.error} onRetry={() => void detail.refetch()} /></div> : null}
+      {sessionKey && detail.isPending ? (
+        <div className="msgs">
+          <Skeleton lines={5} />
+        </div>
+      ) : null}
+      {sessionKey && detail.isError && !missing && !data ? (
+        <div className="msgs">
+          <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
+        </div>
+      ) : null}
       {(!sessionKey || data || missing) && (tab === "transcript" || !data) ? (
-        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={mine} failed={failed} working={working} />
+        <Transcript
+          detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)}
+          queued={mine}
+          failed={failed}
+          working={working}
+        />
       ) : null}
       {data && tab === "runs" ? (
         <div className="chat-table">
@@ -353,7 +520,12 @@ function Detail({ sessionKey, focus, onBack, onStart }: {
               {
                 header: "Outcome",
                 className: "cell-status",
-                render: (row) => <><StatusBadge status={row.outcome} />{row.silenceReason ? <p className="muted small wrap">{row.silenceReason}</p> : null}</>,
+                render: (row) => (
+                  <>
+                    <StatusBadge status={row.outcome} />
+                    {row.silenceReason ? <p className="muted small wrap">{row.silenceReason}</p> : null}
+                  </>
+                ),
               },
               { header: "Agent", render: (row) => row.agent ?? "main" },
               { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
@@ -363,10 +535,18 @@ function Detail({ sessionKey, focus, onBack, onStart }: {
                 className: "nowrap",
                 render: (row) => {
                   if (!row.traceId) return <span className="muted">—</span>;
-                  const short = <span className="mono small" title={row.traceId}>{row.traceId.slice(0, 8)}</span>;
-                  return row.traceUrl && /^https?:\/\//.test(row.traceUrl)
-                    ? <a href={row.traceUrl} target="_blank" rel="noreferrer">{short}</a>
-                    : short;
+                  const short = (
+                    <span className="mono small" title={row.traceId}>
+                      {row.traceId.slice(0, 8)}
+                    </span>
+                  );
+                  return row.traceUrl && /^https?:\/\//.test(row.traceUrl) ? (
+                    <a href={row.traceUrl} target="_blank" rel="noreferrer">
+                      {short}
+                    </a>
+                  ) : (
+                    short
+                  );
                 },
               },
               { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
@@ -402,7 +582,9 @@ function Detail({ sessionKey, focus, onBack, onStart }: {
         sessionKey={sessionKey}
         focus={focus}
         onSent={(result, text) => {
-          updateQueued((current) => addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []));
+          updateQueued((current) =>
+            addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []),
+          );
         }}
         onShow={(key, typing) => {
           setTab("transcript");
@@ -423,7 +605,14 @@ export function Conversations({ route, navigate }: ViewProps) {
   useListScroll(showDetail);
   return (
     <div className="split" data-detail={showDetail ? "true" : "false"}>
-      <QueryView query={sessions} skeleton={<section className="panel split-list"><Skeleton lines={6} /></section>}>
+      <QueryView
+        query={sessions}
+        skeleton={
+          <section className="panel split-list">
+            <Skeleton lines={6} />
+          </section>
+        }
+      >
         {(data) => (
           <SessionList
             sessions={data.sessions}

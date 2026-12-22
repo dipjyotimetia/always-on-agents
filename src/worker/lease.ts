@@ -23,11 +23,7 @@ const RELEASED = new Date(0).toISOString();
  * Acquire lease with compare-and-swap on expiry and a monotonically increasing fence.
  * All subsequent heartbeats must present the same fence.
  */
-export function acquireLease(
-  db: Db,
-  inboxId: string,
-  opts: { owner?: string; ttlMs?: number } = {},
-): Lease | null {
+export function acquireLease(db: Db, inboxId: string, opts: { owner?: string; ttlMs?: number } = {}): Lease | null {
   const owner = opts.owner ?? randomUUID();
   const ttlMs = opts.ttlMs ?? 30_000;
 
@@ -36,9 +32,7 @@ export function acquireLease(
     const expires = new Date(now + ttlMs).toISOString();
     const nowIsoStr = new Date(now).toISOString();
 
-    const existing = db
-      .prepare<LeaseRow, [string]>(`SELECT * FROM leases WHERE inbox_id = ?`)
-      .get(inboxId);
+    const existing = db.prepare<LeaseRow, [string]>(`SELECT * FROM leases WHERE inbox_id = ?`).get(inboxId);
 
     if (!existing) {
       db.prepare(
@@ -63,15 +57,7 @@ export function acquireLease(
            SET owner = ?, fence = ?, heartbeat_at = ?, expires_at = ?
            WHERE inbox_id = ? AND fence = ? AND expires_at <= ?`,
         )
-        .run(
-          owner,
-          nextFence,
-          nowIsoStr,
-          expires,
-          inboxId,
-          existing.fence,
-          nowIsoStr,
-        );
+        .run(owner, nextFence, nowIsoStr, expires, inboxId, existing.fence, nowIsoStr);
       if (Number(result.changes) !== 1) return null;
       return { inboxId, owner, fence: nextFence };
     }
@@ -84,11 +70,7 @@ export function acquireLease(
  * Renew the lease, also one that ran out: after the machine slept it is still this
  * worker's own until another takes it, and taking it raises the fence.
  */
-export function heartbeatLease(
-  db: Db,
-  lease: Lease,
-  ttlMs = 30_000,
-): boolean {
+export function heartbeatLease(db: Db, lease: Lease, ttlMs = 30_000): boolean {
   const expires = new Date(Date.now() + ttlMs).toISOString();
   const result = db
     .prepare(
@@ -101,17 +83,18 @@ export function heartbeatLease(
 }
 
 export function releaseLease(db: Db, lease: Lease): void {
-  db.prepare(
-    `UPDATE leases SET expires_at = ? WHERE inbox_id = ? AND owner = ? AND fence = ?`,
-  ).run(RELEASED, lease.inboxId, lease.owner, lease.fence);
+  db.prepare(`UPDATE leases SET expires_at = ? WHERE inbox_id = ? AND owner = ? AND fence = ?`).run(
+    RELEASED,
+    lease.inboxId,
+    lease.owner,
+    lease.fence,
+  );
 }
 
 /** Owner and fence decide, not the clock: nobody else can have taken the lease without raising the fence. */
 export function assertFence(db: Db, lease: Lease): void {
   const row = db
-    .prepare<Pick<LeaseRow, "owner" | "fence">, [string]>(
-      `SELECT owner, fence FROM leases WHERE inbox_id = ?`,
-    )
+    .prepare<Pick<LeaseRow, "owner" | "fence">, [string]>(`SELECT owner, fence FROM leases WHERE inbox_id = ?`)
     .get(lease.inboxId);
   if (!row || row.owner !== lease.owner || row.fence !== lease.fence) {
     throw new Error(`stale lease fence for inbox ${lease.inboxId}`);

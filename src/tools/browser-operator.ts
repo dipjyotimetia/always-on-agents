@@ -18,9 +18,14 @@ const SHOT_TIMEOUT_MS = 10_000;
 const EFFECT_MS = 350;
 
 export async function listTabs(browser: BrowserManager): Promise<Omit<BrowserTab, "handover">[]> {
-  return await Promise.all(browser.openSessions().map(async ([key, tabs]) => ({
-    key, url: tabs.active.url(), title: await title(tabs.active), held: browser.isHeld(key),
-  })));
+  return await Promise.all(
+    browser.openSessions().map(async ([key, tabs]) => ({
+      key,
+      url: tabs.active.url(),
+      title: await title(tabs.active),
+      held: browser.isHeld(key),
+    })),
+  );
 }
 
 /** A picture of a session's active tab. */
@@ -37,15 +42,31 @@ export async function frame(browser: BrowserManager, key: string): Promise<Brows
   }
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
   return {
-    key, url: page.url(), title: await title(page), held, width, height, image: shot.toString("base64"),
+    key,
+    url: page.url(),
+    title: await title(page),
+    held,
+    width,
+    height,
+    image: shot.toString("base64"),
     note: tabs.notes.at(-1) ?? null,
-    pages: await Promise.all(tabs.pages.map(async (item, index) => ({ index, title: await title(item) || item.url(), active: item === page }))),
+    pages: await Promise.all(
+      tabs.pages.map(async (item, index) => ({
+        index,
+        title: (await title(item)) || item.url(),
+        active: item === page,
+      })),
+    ),
   };
 }
 
 /** Open an address in the operator's own tab, or in one they have taken over. */
 export async function openPage(
-  config: Config, browser: BrowserManager, url: string, viewport: Viewport, key = OPERATOR_TAB,
+  config: Config,
+  browser: BrowserManager,
+  url: string,
+  viewport: Viewport,
+  key = OPERATOR_TAB,
 ): Promise<BrowserFrame> {
   let target: URL;
   try {

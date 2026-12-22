@@ -16,11 +16,26 @@ export function loadTone(percent: number): Tone {
 }
 
 /** How much of a daily limit is used. */
-export function LimitMeter({ label, used, limit, format }: { label: string; used: number; limit: number; format(value: number): string }) {
+export function LimitMeter({
+  label,
+  used,
+  limit,
+  format,
+}: {
+  label: string;
+  used: number;
+  limit: number;
+  format(value: number): string;
+}) {
   const percent = limit > 0 ? (used / limit) * 100 : 100;
   return (
     <div className="limit">
-      <p className="limit-head"><span>{label}</span><span className="limit-value"><b>{format(used)}</b> of {format(limit)}</span></p>
+      <p className="limit-head">
+        <span>{label}</span>
+        <span className="limit-value">
+          <b>{format(used)}</b> of {format(limit)}
+        </span>
+      </p>
       <Meter wide percent={percent} tone={loadTone(percent)} />
     </div>
   );

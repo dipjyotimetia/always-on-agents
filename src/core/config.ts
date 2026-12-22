@@ -35,7 +35,10 @@ function envString(name: string): string | undefined {
 
 /** An absolute path. Only a shell expands ~, so a settings file would create a folder with that name. */
 function fullPath(name: string, raw: string): string {
-  if (/^~(\/|$)/.test(raw)) throw new Error(`${name}: ~ is not expanded in settings; write the full path, such as ${path.join(homedir(), raw.slice(1))}`);
+  if (/^~(\/|$)/.test(raw))
+    throw new Error(
+      `${name}: ~ is not expanded in settings; write the full path, such as ${path.join(homedir(), raw.slice(1))}`,
+    );
   return path.resolve(raw);
 }
 
@@ -82,7 +85,9 @@ export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): s
   try {
     value = readFileSync(file, "utf8").trim();
   } catch (error) {
-    throw new Error(`${name}_FILE: cannot read ${file} (${error instanceof Error ? error.message : String(error)})`, { cause: error });
+    throw new Error(`${name}_FILE: cannot read ${file} (${error instanceof Error ? error.message : String(error)})`, {
+      cause: error,
+    });
   }
   // Going on without it would mean the demo model, or a new operator secret at each start.
   if (!value) throw new Error(`${name}_FILE: ${file} is empty; put the value in it, or remove the setting`);
@@ -106,7 +111,10 @@ function envEnum<const T extends string>(name: string, values: readonly T[], fal
 function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:]/): string[] {
   const raw = envString(name);
   if (raw === undefined) return fallback;
-  return raw.split(separator).map((item) => item.trim()).filter(Boolean);
+  return raw
+    .split(separator)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 /** A list whose entries must have a form that can match; a wrong one would be ignored without a word. */
@@ -124,7 +132,9 @@ const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisf
 export const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
 /** The variable holding each hosted provider's API key (NAME_FILE also works, see envSecret). */
 export const PROVIDER_KEY_ENV = {
-  anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", gemini: "GEMINI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  gemini: "GEMINI_API_KEY",
 } as const satisfies Record<Exclude<ResolvedBrain, "mock">, string>;
 const ENGINES = ["native", "claude-agent-sdk"] as const;
 const SANDBOX_MODES = ["auto", "bwrap", "docker", "none"] as const;
@@ -161,8 +171,12 @@ export function isLoopbackHost(host: string): boolean {
  */
 export function runningInContainer(env: NodeJS.ProcessEnv = process.env): boolean {
   const { container, KUBERNETES_SERVICE_HOST, IS_SANDBOX, SANDBOX_ID, AOA_VERSION } = env;
-  return existsSync("/.dockerenv") || existsSync("/run/.containerenv") ||
-    Boolean(container || KUBERNETES_SERVICE_HOST || AOA_VERSION) || (IS_SANDBOX === "1" && Boolean(SANDBOX_ID));
+  return (
+    existsSync("/.dockerenv") ||
+    existsSync("/run/.containerenv") ||
+    Boolean(container || KUBERNETES_SERVICE_HOST || AOA_VERSION) ||
+    (IS_SANDBOX === "1" && Boolean(SANDBOX_ID))
+  );
 }
 
 /** An amount of money above 0. */
@@ -187,8 +201,22 @@ export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
 
 function defaultHiddenPaths(): string[] {
   const home = homedir();
-  return [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".config/gcloud", ".config/gh", ".config/op", ".op", ".password-store"]
-    .map((item) => path.join(home, item)).concat(operatorConfigDir());
+  return [
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".netrc",
+    ".config/gcloud",
+    ".config/gh",
+    ".config/op",
+    ".op",
+    ".password-store",
+  ]
+    .map((item) => path.join(home, item))
+    .concat(operatorConfigDir());
 }
 
 const TRUE_WORDS: readonly string[] = ["1", "true", "yes", "on"];
@@ -497,7 +525,17 @@ export interface TelemetryConfig {
   traceUrlTemplate: string | undefined;
 }
 
-export interface Config extends PathsConfig, ModelConfig, LimitsConfig, HttpConfig, WorkerConfig, SandboxConfig, GatewayConfig, ProactiveConfig, TelemetryConfig {}
+export interface Config
+  extends
+    PathsConfig,
+    ModelConfig,
+    LimitsConfig,
+    HttpConfig,
+    WorkerConfig,
+    SandboxConfig,
+    GatewayConfig,
+    ProactiveConfig,
+    TelemetryConfig {}
 
 /** DATA_DIR holds conversations and the database: other accounts on this machine must not read it. */
 function closeToOthers(dataDir: string): void {
@@ -522,7 +560,7 @@ function makeDir(dir: string, setting: "DATA_DIR" | "WORKSPACE_DIR"): void {
     const user = process.getuid?.();
     throw new Error(
       `cannot write to ${dir}${user === undefined ? "" : ` as user ${user}`}${code === "EROFS" ? " (read-only file system)" : ""}. ` +
-      `Mount a volume there that this user owns, or point ${setting} at a folder it can write`,
+        `Mount a volume there that this user owns, or point ${setting} at a folder it can write`,
       { cause: error },
     );
   }
@@ -632,12 +670,19 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     enableUi: overrides.enableUi ?? envBool("ENABLE_UI", true),
     uiDir: "uiDir" in overrides ? overrides.uiDir : envPath("UI_DIR"),
     // Host values may carry a port, so this list splits on commas only.
-    allowedHosts: overrides.allowedHosts ?? envMatching("ALLOWED_HOSTS", /^[^/*\s]+$/, "a host name, with :port if clients send it, and no https://", /,/),
+    allowedHosts:
+      overrides.allowedHosts ??
+      envMatching("ALLOWED_HOSTS", /^[^/*\s]+$/, "a host name, with :port if clients send it, and no https://", /,/),
     trustedProxies: overrides.trustedProxies ?? envList("TRUSTED_PROXIES", [], /,/),
     publicOrigin: overrides.publicOrigin ?? (envString("PUBLIC_ORIGIN") || undefined),
     socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
-    tailscaleUsers: (overrides.tailscaleUsers ?? envMatching("TAILSCALE_USERS", /^[^@\s]+@[^@\s]+$/, "a full login such as you@example.com or you@github", /,/)).map((login) => login.toLowerCase()),
-    tailscaleNodes: (overrides.tailscaleNodes ?? envList("TAILSCALE_NODES", [], /,/)).map((node) => node.toLowerCase().replace(/\.$/, "")),
+    tailscaleUsers: (
+      overrides.tailscaleUsers ??
+      envMatching("TAILSCALE_USERS", /^[^@\s]+@[^@\s]+$/, "a full login such as you@example.com or you@github", /,/)
+    ).map((login) => login.toLowerCase()),
+    tailscaleNodes: (overrides.tailscaleNodes ?? envList("TAILSCALE_NODES", [], /,/)).map((node) =>
+      node.toLowerCase().replace(/\.$/, ""),
+    ),
     tailscaleHostname: overrides.tailscaleHostname ?? (envString("TAILSCALE_HOSTNAME") || undefined),
     tailscaleSocket: overrides.tailscaleSocket ?? envString("TAILSCALE_SOCKET") ?? "/var/run/tailscale/tailscaled.sock",
     tailscaleServeSocket: overrides.tailscaleServeSocket ?? (envString("TAILSCALE_SERVE_SOCKET") || undefined),
@@ -679,20 +724,33 @@ function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
 function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
   return {
     discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
-    discordAllowedUserIds: overrides.discordAllowedUserIds ?? envMatching("DISCORD_ALLOWED_USER_IDS", DISCORD_ID, DISCORD_ID_HELP),
+    discordAllowedUserIds:
+      overrides.discordAllowedUserIds ?? envMatching("DISCORD_ALLOWED_USER_IDS", DISCORD_ID, DISCORD_ID_HELP),
     discordChannelId: overrides.discordChannelId ?? envString("DISCORD_CHANNEL_ID"),
-    discordAllowedChannelIds: overrides.discordAllowedChannelIds ?? envMatching("DISCORD_ALLOWED_CHANNEL_IDS", DISCORD_ID, DISCORD_ID_HELP, /,/),
+    discordAllowedChannelIds:
+      overrides.discordAllowedChannelIds ??
+      envMatching("DISCORD_ALLOWED_CHANNEL_IDS", DISCORD_ID, DISCORD_ID_HELP, /,/),
     discordApprovals: overrides.discordApprovals ?? envEnum("DISCORD_APPROVALS", DISCORD_APPROVAL_MODES, "on"),
     discordRateLimitPerMinute: overrides.discordRateLimitPerMinute ?? 20,
     agentmailApiKey: overrides.agentmailApiKey ?? envSecret("AGENTMAIL_API_KEY"),
     agentmailInboxId: overrides.agentmailInboxId ?? (envString("AGENTMAIL_INBOX_ID") || undefined),
     agentmailBaseUrl: overrides.agentmailBaseUrl ?? envString("AGENTMAIL_BASE_URL") ?? "https://api.agentmail.to",
-    agentmailWebsocketUrl: "agentmailWebsocketUrl" in overrides ? overrides.agentmailWebsocketUrl
-      // Set but empty means polling only, so blank is not the same as unset here.
-      : envString("AGENTMAIL_WEBSOCKET_URL") ?? (process.env["AGENTMAIL_WEBSOCKET_URL"] === undefined ? "wss://ws.agentmail.to" : undefined),
+    agentmailWebsocketUrl:
+      "agentmailWebsocketUrl" in overrides
+        ? overrides.agentmailWebsocketUrl
+        : // Set but empty means polling only, so blank is not the same as unset here.
+          (envString("AGENTMAIL_WEBSOCKET_URL") ??
+          (process.env["AGENTMAIL_WEBSOCKET_URL"] === undefined ? "wss://ws.agentmail.to" : undefined)),
     agentmailPollSeconds: overrides.agentmailPollSeconds ?? 60,
-    agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envMatching("AGENTMAIL_ALLOWED_SENDERS", /^[^@\s]*@[^@\s]+$/, "you@example.com, or @example.com for a whole domain", /,/))
-      .map((sender) => sender.toLowerCase()),
+    agentmailAllowedSenders: (
+      overrides.agentmailAllowedSenders ??
+      envMatching(
+        "AGENTMAIL_ALLOWED_SENDERS",
+        /^[^@\s]*@[^@\s]+$/,
+        "you@example.com, or @example.com for a whole domain",
+        /,/,
+      )
+    ).map((sender) => sender.toLowerCase()),
   };
 }
 
@@ -756,37 +814,60 @@ function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
   return {
     otelSdkDisabled: overrides.otelSdkDisabled ?? envBool("OTEL_SDK_DISABLED", false),
     otelServiceName: overrides.otelServiceName ?? (envString("OTEL_SERVICE_NAME")?.trim() || "always-on-agents"),
-    otelResourceAttributes: overrides.otelResourceAttributes ?? parseKeyValueList(envString("OTEL_RESOURCE_ATTRIBUTES")),
+    otelResourceAttributes:
+      overrides.otelResourceAttributes ?? parseKeyValueList(envString("OTEL_RESOURCE_ATTRIBUTES")),
     otelTracesEndpoint: "otelTracesEndpoint" in overrides ? overrides.otelTracesEndpoint : otlpSignalUrl("TRACES"),
     otelMetricsEndpoint: "otelMetricsEndpoint" in overrides ? overrides.otelMetricsEndpoint : otlpSignalUrl("METRICS"),
     otelHeaders: overrides.otelHeaders ?? parseKeyValueList(envSecret("OTEL_EXPORTER_OTLP_HEADERS")),
     otelCaptureContent: overrides.otelCaptureContent ?? envBool("OTEL_CAPTURE_CONTENT", false),
-    otelTracesSampler: overrides.otelTracesSampler ?? (envString("OTEL_TRACES_SAMPLER")?.trim().toLowerCase() || "parentbased_always_on"),
-    otelTracesSamplerArg: "otelTracesSamplerArg" in overrides ? overrides.otelTracesSamplerArg
-      : samplerArg !== undefined && samplerArg.trim() !== "" ? Number(samplerArg) : undefined,
+    otelTracesSampler:
+      overrides.otelTracesSampler ??
+      (envString("OTEL_TRACES_SAMPLER")?.trim().toLowerCase() || "parentbased_always_on"),
+    otelTracesSamplerArg:
+      "otelTracesSamplerArg" in overrides
+        ? overrides.otelTracesSamplerArg
+        : samplerArg !== undefined && samplerArg.trim() !== ""
+          ? Number(samplerArg)
+          : undefined,
     otelMetricExportIntervalMs: overrides.otelMetricExportIntervalMs ?? 60_000,
     // Keep inline keys available for redaction even when key file loading is disabled.
     langfuseEnabled,
-    langfusePublicKey: "langfusePublicKey" in overrides ? overrides.langfusePublicKey
-      : langfuseEnabled ? envSecret("LANGFUSE_PUBLIC_KEY") : envString("LANGFUSE_PUBLIC_KEY"),
-    langfuseSecretKey: "langfuseSecretKey" in overrides ? overrides.langfuseSecretKey
-      : langfuseEnabled ? envSecret("LANGFUSE_SECRET_KEY") : envString("LANGFUSE_SECRET_KEY"),
-    langfuseProjectId: "langfuseProjectId" in overrides ? overrides.langfuseProjectId
-      : envString("LANGFUSE_PROJECT_ID")?.trim() || undefined,
-    langfuseBaseUrl: overrides.langfuseBaseUrl ??
-      (envString("LANGFUSE_BASE_URL")?.trim() || "https://cloud.langfuse.com"),
+    langfusePublicKey:
+      "langfusePublicKey" in overrides
+        ? overrides.langfusePublicKey
+        : langfuseEnabled
+          ? envSecret("LANGFUSE_PUBLIC_KEY")
+          : envString("LANGFUSE_PUBLIC_KEY"),
+    langfuseSecretKey:
+      "langfuseSecretKey" in overrides
+        ? overrides.langfuseSecretKey
+        : langfuseEnabled
+          ? envSecret("LANGFUSE_SECRET_KEY")
+          : envString("LANGFUSE_SECRET_KEY"),
+    langfuseProjectId:
+      "langfuseProjectId" in overrides
+        ? overrides.langfuseProjectId
+        : envString("LANGFUSE_PROJECT_ID")?.trim() || undefined,
+    langfuseBaseUrl:
+      overrides.langfuseBaseUrl ?? (envString("LANGFUSE_BASE_URL")?.trim() || "https://cloud.langfuse.com"),
     langfuseCaptureContent: overrides.langfuseCaptureContent ?? envBool("LANGFUSE_CAPTURE_CONTENT", false),
-    langfuseEnvironment: "langfuseEnvironment" in overrides ? overrides.langfuseEnvironment
-      : envString("LANGFUSE_ENVIRONMENT")?.trim() || undefined,
+    langfuseEnvironment:
+      "langfuseEnvironment" in overrides
+        ? overrides.langfuseEnvironment
+        : envString("LANGFUSE_ENVIRONMENT")?.trim() || undefined,
     langfuseRelease: overrides.langfuseRelease,
     langfuseIngestionVersion: "langfuseIngestionVersion" in overrides ? overrides.langfuseIngestionVersion : "4",
     telemetryMaxContentChars: overrides.telemetryMaxContentChars ?? 8_000,
     telemetryCaptureUntrusted: overrides.telemetryCaptureUntrusted ?? envBool("TELEMETRY_CAPTURE_UNTRUSTED", false),
     telemetryRedactPii: overrides.telemetryRedactPii ?? envBool("TELEMETRY_REDACT_PII", true),
-    telemetryRedactPatternsFile: "telemetryRedactPatternsFile" in overrides ? overrides.telemetryRedactPatternsFile
-      : envString("TELEMETRY_REDACT_PATTERNS_FILE")?.trim() || undefined,
-    traceUrlTemplate: "traceUrlTemplate" in overrides ? overrides.traceUrlTemplate
-      : envString("TRACE_URL_TEMPLATE")?.trim() || undefined,
+    telemetryRedactPatternsFile:
+      "telemetryRedactPatternsFile" in overrides
+        ? overrides.telemetryRedactPatternsFile
+        : envString("TELEMETRY_REDACT_PATTERNS_FILE")?.trim() || undefined,
+    traceUrlTemplate:
+      "traceUrlTemplate" in overrides
+        ? overrides.traceUrlTemplate
+        : envString("TRACE_URL_TEMPLATE")?.trim() || undefined,
   };
 }
 
@@ -798,7 +879,8 @@ function assertHttpUrl(name: string, value: string | undefined): void {
   } catch {
     throw new Error(`${name} must be an http(s) URL`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`${name} must be an http(s) URL, starting with http:// or https://`);
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new Error(`${name} must be an http(s) URL, starting with http:// or https://`);
   if (url.username || url.password) throw new Error(`${name} must not carry credentials; use headers or keys`);
 }
 
@@ -818,8 +900,11 @@ function assertTelemetry(config: Config): void {
       throw new Error("Set LANGFUSE_PUBLIC_KEY (or LANGFUSE_PROJECT_ID) with LANGFUSE_SECRET_KEY");
     }
   }
-  if (!Number.isSafeInteger(config.telemetryMaxContentChars) || config.telemetryMaxContentChars < 100 ||
-      config.telemetryMaxContentChars > 1_000_000) {
+  if (
+    !Number.isSafeInteger(config.telemetryMaxContentChars) ||
+    config.telemetryMaxContentChars < 100 ||
+    config.telemetryMaxContentChars > 1_000_000
+  ) {
     throw new Error("telemetryMaxContentChars must be from 100 to 1000000");
   }
   if (!Number.isSafeInteger(config.otelMetricExportIntervalMs) || config.otelMetricExportIntervalMs < 1000) {
@@ -827,8 +912,16 @@ function assertTelemetry(config: Config): void {
   }
   const arg = config.otelTracesSamplerArg;
   if (arg !== undefined && !(arg >= 0 && arg <= 1)) throw new Error("OTEL_TRACES_SAMPLER_ARG must be from 0 to 1");
-  const samplers = ["always_on", "always_off", "traceidratio", "parentbased_always_on", "parentbased_always_off", "parentbased_traceidratio"];
-  if (!samplers.includes(config.otelTracesSampler)) throw new Error(`Unknown OTEL_TRACES_SAMPLER value: ${config.otelTracesSampler}`);
+  const samplers = [
+    "always_on",
+    "always_off",
+    "traceidratio",
+    "parentbased_always_on",
+    "parentbased_always_off",
+    "parentbased_traceidratio",
+  ];
+  if (!samplers.includes(config.otelTracesSampler))
+    throw new Error(`Unknown OTEL_TRACES_SAMPLER value: ${config.otelTracesSampler}`);
 }
 
 /** Unknown zones count as UTC without a word, so every routine would run at the wrong hour. */
@@ -846,9 +939,12 @@ function assertTimeZone(): void {
 function assertEngine(config: Config, overrides: Partial<Config>): void {
   if (config.engine !== "claude-agent-sdk" || overrides.brain === "mock") return;
   if (config.brain !== "auto" && config.brain !== "anthropic") {
-    throw new Error(`ENGINE=claude-agent-sdk runs Claude only, so BRAIN=${config.brain} has no effect. Set BRAIN=anthropic, or ENGINE=native`);
+    throw new Error(
+      `ENGINE=claude-agent-sdk runs Claude only, so BRAIN=${config.brain} has no effect. Set BRAIN=anthropic, or ENGINE=native`,
+    );
   }
-  if (!config.anthropicApiKey) throw new Error("ENGINE=claude-agent-sdk needs ANTHROPIC_API_KEY. Set it, or use ENGINE=native");
+  if (!config.anthropicApiKey)
+    throw new Error("ENGINE=claude-agent-sdk needs ANTHROPIC_API_KEY. Set it, or use ENGINE=native");
 }
 
 function inside(child: string, parent: string): boolean {
@@ -885,15 +981,28 @@ function assertPaths(config: Config): void {
   }
   for (const hidden of config.sandboxHidePaths) {
     if (inside(workspace, realPath(hidden))) {
-      throw new Error(`WORKSPACE_DIR ${config.workspaceDir} is inside ${hidden}, which is hidden from the agent, so it could use no file. Move the workspace, or take the path out of SANDBOX_HIDE_PATHS`);
+      throw new Error(
+        `WORKSPACE_DIR ${config.workspaceDir} is inside ${hidden}, which is hidden from the agent, so it could use no file. Move the workspace, or take the path out of SANDBOX_HIDE_PATHS`,
+      );
     }
   }
   // The agent could replace these, or open them as the service user.
-  for (const [name, file] of [...secretFiles(), ["SOCKET_PATH", config.socketPath], ["TAILSCALE_SERVE_SOCKET", config.tailscaleServeSocket]] as const) {
-    if (file && inside(realPath(path.resolve(file)), workspace)) throw new Error(`${name} is in WORKSPACE_DIR, where the agent can change it; move it elsewhere`);
+  for (const [name, file] of [
+    ...secretFiles(),
+    ["SOCKET_PATH", config.socketPath],
+    ["TAILSCALE_SERVE_SOCKET", config.tailscaleServeSocket],
+  ] as const) {
+    if (file && inside(realPath(path.resolve(file)), workspace))
+      throw new Error(`${name} is in WORKSPACE_DIR, where the agent can change it; move it elsewhere`);
   }
-  if (config.socketPath && config.tailscaleServeSocket && path.resolve(config.socketPath) === path.resolve(config.tailscaleServeSocket)) {
-    throw new Error("SOCKET_PATH and TAILSCALE_SERVE_SOCKET must be different files; most installations need only TAILSCALE_SERVE_SOCKET");
+  if (
+    config.socketPath &&
+    config.tailscaleServeSocket &&
+    path.resolve(config.socketPath) === path.resolve(config.tailscaleServeSocket)
+  ) {
+    throw new Error(
+      "SOCKET_PATH and TAILSCALE_SERVE_SOCKET must be different files; most installations need only TAILSCALE_SERVE_SOCKET",
+    );
   }
   const copies = config.backupCopyDir === undefined ? undefined : realPath(config.backupCopyDir);
   if (copies !== undefined && [workspace, data].some((dir) => inside(copies, dir) || inside(dir, copies))) {
@@ -921,10 +1030,13 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/.test(config.dockerImage)) throw new Error("Invalid SANDBOX_DOCKER_IMAGE");
   }
   for (const limit of [config.commandTimeoutMs, config.maxToolOutputBytes]) {
-    if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 2147483647) throw new Error("Invalid command timeout or output limit");
+    if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 2147483647)
+      throw new Error("Invalid command timeout or output limit");
   }
-  if (!Number.isSafeInteger(config.port) || config.port < 0 || config.port > 65535) throw new Error("PORT must be from 0 to 65535");
-  if (config.searxngUrl !== undefined && !/^https?:\/\//.test(config.searxngUrl)) throw new Error("SEARXNG_URL must be an http or https URL");
+  if (!Number.isSafeInteger(config.port) || config.port < 0 || config.port > 65535)
+    throw new Error("PORT must be from 0 to 65535");
+  if (config.searxngUrl !== undefined && !/^https?:\/\//.test(config.searxngUrl))
+    throw new Error("SEARXNG_URL must be an http or https URL");
   if (Boolean(config.agentmailApiKey) !== Boolean(config.agentmailInboxId)) {
     throw new Error("Set both AGENTMAIL_API_KEY and AGENTMAIL_INBOX_ID to use email, or neither");
   }
@@ -939,13 +1051,20 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
       throw new Error("Concurrency settings must be from 1 to 64");
     }
   }
-  if (!Number.isSafeInteger(config.verifyRepairRounds) || config.verifyRepairRounds < 0 || config.verifyRepairRounds > 10) {
+  if (
+    !Number.isSafeInteger(config.verifyRepairRounds) ||
+    config.verifyRepairRounds < 0 ||
+    config.verifyRepairRounds > 10
+  ) {
     throw new Error("verifyRepairRounds must be from 0 to 10");
   }
   if (!Number.isSafeInteger(config.stallRepeatLimit) || config.stallRepeatLimit < 0) {
     throw new Error("stallRepeatLimit must be 0 or more");
   }
-  for (const [name, cron] of [["HEARTBEAT_CRON", config.heartbeatCron], ["DREAM_CRON", config.dreamCron]] as const) {
+  for (const [name, cron] of [
+    ["HEARTBEAT_CRON", config.heartbeatCron],
+    ["DREAM_CRON", config.dreamCron],
+  ] as const) {
     if (!cron) continue;
     try {
       nextCronTime(cron, new Date());
@@ -953,7 +1072,11 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
       throw new Error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  if (!Number.isSafeInteger(config.outreachMaxPerDay) || config.outreachMaxPerDay < 0 || config.outreachMaxPerDay > 24) {
+  if (
+    !Number.isSafeInteger(config.outreachMaxPerDay) ||
+    config.outreachMaxPerDay < 0 ||
+    config.outreachMaxPerDay > 24
+  ) {
     throw new Error("OUTREACH_MAX_PER_DAY must be from 0 to 24");
   }
   if (!(config.outreachBackoffDays >= 0) || config.outreachBackoffDays > 365) {
@@ -962,37 +1085,57 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
   parseHourRange(`${config.outreachHours.start}-${config.outreachHours.end}`);
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (config.approvalSecret === config.webhookSecret) {
-    throw new Error("APPROVAL_SECRET and WEBHOOK_SECRET must differ: whoever signs events could approve tool calls. Make a new one with: openssl rand -hex 32");
+    throw new Error(
+      "APPROVAL_SECRET and WEBHOOK_SECRET must differ: whoever signs events could approve tool calls. Make a new one with: openssl rand -hex 32",
+    );
   }
   if (!Number.isSafeInteger(config.discordRateLimitPerMinute) || config.discordRateLimitPerMinute < 1) {
     throw new Error("discordRateLimitPerMinute must be 1 or more");
   }
   proxyList(config.trustedProxies);
   if (config.publicOrigin !== undefined) {
-    if (!URL.canParse(config.publicOrigin) || new URL(config.publicOrigin).origin !== config.publicOrigin ||
-        !config.publicOrigin.startsWith("https://")) {
+    if (
+      !URL.canParse(config.publicOrigin) ||
+      new URL(config.publicOrigin).origin !== config.publicOrigin ||
+      !config.publicOrigin.startsWith("https://")
+    ) {
       throw new Error("PUBLIC_ORIGIN must be an https origin with no path, such as https://agent.example.com");
     }
     if (config.trustedProxies.length === 0) {
-      throw new Error("PUBLIC_ORIGIN needs TRUSTED_PROXIES: the address your reverse proxy connects from, such as 127.0.0.1");
+      throw new Error(
+        "PUBLIC_ORIGIN needs TRUSTED_PROXIES: the address your reverse proxy connects from, such as 127.0.0.1",
+      );
     }
   }
   if (isWildcardHost(config.host) && !config.allowPublicBind && !config.dockerLoopback && !runningInContainer()) {
     throw new Error(
       `HOST=${config.host} listens on every interface. Use HOST=127.0.0.1 with Tailscale Serve, HOST=tailscale, ` +
-      "or set ALLOW_PUBLIC_BIND=true if a firewall guards this port (see docs/setup/remote-access.md)",
+        "or set ALLOW_PUBLIC_BIND=true if a firewall guards this port (see docs/setup/remote-access.md)",
     );
   }
-  if (!isLoopbackHost(config.host) &&
-      ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
-       config.approvalSecret.length < 24 || !config.webhookSecret)) {
-    throw new Error("Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET, the first with 24 characters or more. Make each with: openssl rand -hex 32");
+  if (
+    !isLoopbackHost(config.host) &&
+    ((!overrides.approvalSecret && !envSecret("APPROVAL_SECRET")) ||
+      config.approvalSecret.length < 24 ||
+      !config.webhookSecret)
+  ) {
+    throw new Error(
+      "Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET, the first with 24 characters or more. Make each with: openssl rand -hex 32",
+    );
   }
   if ((config.publicOrigin || config.tailscaleServeSocket) && config.approvalSecret.length < 24) {
-    throw new Error("APPROVAL_SECRET needs at least 24 characters when the control UI is reachable from other machines");
+    throw new Error(
+      "APPROVAL_SECRET needs at least 24 characters when the control UI is reachable from other machines",
+    );
   }
-  for (const value of [config.maxWallMsPerRun, config.leaseTtlMs, config.deliveryTimeoutMs,
-    config.workerIdleMs, config.schedulerIntervalMs, config.dispatcherIntervalMs]) {
+  for (const value of [
+    config.maxWallMsPerRun,
+    config.leaseTtlMs,
+    config.deliveryTimeoutMs,
+    config.workerIdleMs,
+    config.schedulerIntervalMs,
+    config.dispatcherIntervalMs,
+  ]) {
     if (!Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) {
       throw new Error("Runtime timeouts and intervals must be positive 32-bit integers");
     }
@@ -1014,7 +1157,11 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
   // Archives hold memory and transcripts, and secret files the runtime's own keys: keep them from the agent wherever they are.
-  config.sandboxHidePaths = [...config.sandboxHidePaths, ...(config.backupCopyDir ? [config.backupCopyDir] : []), ...secretFiles().values()];
+  config.sandboxHidePaths = [
+    ...config.sandboxHidePaths,
+    ...(config.backupCopyDir ? [config.backupCopyDir] : []),
+    ...secretFiles().values(),
+  ];
   assertConfig(config, overrides);
   return config;
 }

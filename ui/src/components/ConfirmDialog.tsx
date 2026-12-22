@@ -22,9 +22,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
 
-  const ask = useCallback<ConfirmFn>((options) => new Promise<boolean>((resolve) => {
-    setPending({ ...options, resolve });
-  }), []);
+  const ask = useCallback<ConfirmFn>(
+    (options) =>
+      new Promise<boolean>((resolve) => {
+        setPending({ ...options, resolve });
+      }),
+    [],
+  );
 
   useEffect(() => {
     const el = dialog.current;
@@ -64,7 +68,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <h2 id="confirm-title">{pending.title}</h2>
             {pending.body ? <p className="muted">{pending.body}</p> : null}
             <div className="dialog-actions">
-              <button type="button" className="btn" onClick={() => finish(false)}>Cancel</button>
+              <button type="button" className="btn" onClick={() => finish(false)}>
+                Cancel
+              </button>
               <button type="submit" ref={confirmButton} className={`btn btn-${pending.tone ?? "primary"}`}>
                 {pending.confirm}
               </button>

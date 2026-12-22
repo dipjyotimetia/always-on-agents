@@ -24,7 +24,9 @@ const deliverySchema = z.object({
 let dataDir: string;
 let runtime: Runtime | undefined;
 
-beforeEach(() => { dataDir = mkdtempSync(path.join(tmpdir(), "aoa-reliability-")); });
+beforeEach(() => {
+  dataDir = mkdtempSync(path.join(tmpdir(), "aoa-reliability-"));
+});
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -38,18 +40,23 @@ function config() {
 describe("runtime reliability", () => {
   it("keeps an active lease through a long model call and cancels before a tool call on STOP", async () => {
     let started!: () => void;
-    const inFlight = new Promise<void>((resolve) => { started = resolve; });
+    const inFlight = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     let runSignal: AbortSignal | undefined;
     let release!: () => void;
-    const provider = new Promise<void>((resolve) => { release = resolve; });
+    const provider = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const brain: Brain = {
       async complete({ signal }) {
         runSignal = signal;
         started();
         await provider;
-        return { type: "tool_calls", toolCalls: [
-          { id: "notify", name: "notify_user", arguments: { text: "should not enqueue" } },
-        ] };
+        return {
+          type: "tool_calls",
+          toolCalls: [{ id: "notify", name: "notify_user", arguments: { text: "should not enqueue" } }],
+        };
       },
     };
     // The worker renews every ttl/3. A shared CI runner can stall the event
@@ -76,26 +83,33 @@ describe("runtime reliability", () => {
   it("rejects a stale worker after another owner takes over", async () => {
     let started!: () => void;
     let complete!: (value: Awaited<ReturnType<Brain["complete"]>>) => void;
-    const inFlight = new Promise<void>((resolve) => { started = resolve; });
+    const inFlight = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const result = new Promise<Awaited<ReturnType<Brain["complete"]>>>((resolve) => {
       complete = resolve;
     });
-    runtime = createRuntime({ config: config(), brain: {
-      complete() { started(); return result; },
-    } });
+    runtime = createRuntime({
+      config: config(),
+      brain: {
+        complete() {
+          started();
+          return result;
+        },
+      },
+    });
     insertEvent(runtime.db, { source: "user", sourceId: "takeover", payload: {} });
     const running = runtime.runOnce();
     await inFlight;
-    runtime.db.prepare("UPDATE leases SET expires_at = ? WHERE inbox_id = 'default'")
-      .run("2000-01-01T00:00:00.000Z");
+    runtime.db.prepare("UPDATE leases SET expires_at = ? WHERE inbox_id = 'default'").run("2000-01-01T00:00:00.000Z");
     expect(acquireLease(runtime.db, "default", { owner: "replacement" })).not.toBeNull();
-    complete({ type: "tool_calls", toolCalls: [
-      { id: "notify", name: "notify_user", arguments: { text: "stale work" } },
-    ] });
+    complete({
+      type: "tool_calls",
+      toolCalls: [{ id: "notify", name: "notify_user", arguments: { text: "stale work" } }],
+    });
     await expect(running).rejects.toThrow("stale lease fence");
     expect(runtime.db.query("SELECT id FROM outbox").all()).toEqual([]);
-    expect(runtime.db.query<{ status: string }, []>("SELECT status FROM events").get()?.status)
-      .toBe("running");
+    expect(runtime.db.query<{ status: string }, []>("SELECT status FROM events").get()?.status).toBe("running");
   });
 
   it("times out a provider that ignores cancellation and leaves the event retryable", async () => {
@@ -103,9 +117,9 @@ describe("runtime reliability", () => {
     runtime = createRuntime({ config: { ...config(), maxWallMsPerRun: 40 }, brain });
     insertEvent(runtime.db, { source: "user", sourceId: "timeout", payload: {} });
     await runtime.runOnce();
-    const event = runtime.db.query<{ status: string; next_attempt_at: string | null }, []>(
-      "SELECT status, next_attempt_at FROM events",
-    ).get();
+    const event = runtime.db
+      .query<{ status: string; next_attempt_at: string | null }, []>("SELECT status, next_attempt_at FROM events")
+      .get();
     expect(event?.status).toBe("pending");
     expect(event?.next_attempt_at).toBeTruthy();
   });
@@ -138,7 +152,8 @@ describe("runtime reliability", () => {
     const deliveries: Array<{ key: string | null; message: Delivery }> = [];
     let failFirstExternal = true;
     const connector = Bun.serve({
-      hostname: "127.0.0.1", port: 0,
+      hostname: "127.0.0.1",
+      port: 0,
       async fetch(request) {
         const message: Delivery = deliverySchema.parse(await request.json());
         deliveries.push({ key: request.headers.get("idempotency-key"), message });
@@ -159,32 +174,36 @@ describe("runtime reliability", () => {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("HTTP server unavailable");
       const url = `http://127.0.0.1:${address.port}/events/approval`;
-      insertEvent(runtime.db, { source: "user", sourceId: "ask", sessionKey: "email",
-        payload: { text: "please email anyone" } });
+      insertEvent(runtime.db, {
+        source: "user",
+        sourceId: "ask",
+        sessionKey: "email",
+        payload: { text: "please email anyone" },
+      });
       await runtime.runOnce();
       const deferredId = runtime.db.query<{ id: string }, []>("SELECT id FROM deferred_calls").get()?.id;
       expect(deferredId).toBeTruthy();
-      const decision = (value: string) => fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-approval-secret": "test-operator-secret" },
-        body: JSON.stringify({ deferredId, decision: value }),
-      });
+      const decision = (value: string) =>
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-approval-secret": "test-operator-secret" },
+          body: JSON.stringify({ deferredId, decision: value }),
+        });
       expect((await decision("typo")).status).toBe(400);
       runtime.db.run(`CREATE TEMP TRIGGER reject_approval_insert BEFORE INSERT ON events
         WHEN NEW.source = 'approval' BEGIN SELECT RAISE(ABORT, 'test write failure'); END;`);
       expect((await decision("approved")).status).toBe(500);
-      expect(runtime.db.query<{ status: string }, []>("SELECT status FROM deferred_calls").get()?.status)
-        .toBe("pending");
+      expect(runtime.db.query<{ status: string }, []>("SELECT status FROM deferred_calls").get()?.status).toBe(
+        "pending",
+      );
       runtime.db.run("DROP TRIGGER reject_approval_insert");
       expect((await decision("approved")).status).toBe(200);
       expect((await decision("approved")).status).toBe(200);
       await runtime.runOnce();
-      const state = () => runtime?.db.query<{ status: string }, []>(
-        "SELECT status FROM outbox WHERE channel = 'external'",
-      ).get()?.status;
+      const state = () =>
+        runtime?.db.query<{ status: string }, []>("SELECT status FROM outbox WHERE channel = 'external'").get()?.status;
       expect(state()).toBe("pending");
-      runtime.db.prepare("UPDATE outbox SET updated_at = ? WHERE channel = 'external'")
-        .run("2000-01-01T00:00:00.000Z");
+      runtime.db.prepare("UPDATE outbox SET updated_at = ? WHERE channel = 'external'").run("2000-01-01T00:00:00.000Z");
       await runtime.runOnce();
       expect(state()).toBe("sent");
       const external = deliveries.filter(({ message }) => message.channel === "external");

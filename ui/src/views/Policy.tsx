@@ -14,7 +14,12 @@ export function Policy() {
             <KeyValue
               items={[
                 { term: "File", value: view.path, mono: true },
-                { term: "Using", value: view.custom ? "your policy.json, merged over the defaults" : "built-in defaults (no policy.json yet)" },
+                {
+                  term: "Using",
+                  value: view.custom
+                    ? "your policy.json, merged over the defaults"
+                    : "built-in defaults (no policy.json yet)",
+                },
               ]}
             />
           </Panel>
@@ -25,7 +30,9 @@ export function Policy() {
               {source}
               <RulesPanel />
               <Panel title="Could not load policy.json">
-                <p className="banner banner-bad">The runtime keeps using the last good copy until the file parses again.</p>
+                <p className="banner banner-bad">
+                  The runtime keeps using the last good copy until the file parses again.
+                </p>
                 <pre className="code">{view.error}</pre>
               </Panel>
             </div>
@@ -41,7 +48,9 @@ export function Policy() {
               <DataTable
                 wide
                 rows={rules}
-                rowKey={(rule) => `${rule.tool}|${rule.command ?? ""}|${rule.path ?? ""}|${rule.host ?? ""}|${rule.decision}`}
+                rowKey={(rule) =>
+                  `${rule.tool}|${rule.command ?? ""}|${rule.path ?? ""}|${rule.host ?? ""}|${rule.decision}`
+                }
                 empty="No rules. Every tool uses its default below."
                 columns={[
                   { header: "Tool", className: "mono", render: (rule) => rule.tool },
@@ -67,11 +76,19 @@ export function Policy() {
               </Panel>
               <Panel title="Ask again in tainted sessions">
                 {escalateWhenTainted.length ? (
-                  <p className="chips">{escalateWhenTainted.map((tool) => <Badge key={tool} tone="warn">{tool}</Badge>)}</p>
+                  <p className="chips">
+                    {escalateWhenTainted.map((tool) => (
+                      <Badge key={tool} tone="warn">
+                        {tool}
+                      </Badge>
+                    ))}
+                  </p>
                 ) : (
                   <EmptyState>No tools are raised to ask in tainted sessions.</EmptyState>
                 )}
-                <p className="hint-block">After a run reads untrusted content, these tools ask for approval even when a rule allows them.</p>
+                <p className="hint-block">
+                  After a run reads untrusted content, these tools ask for approval even when a rule allows them.
+                </p>
               </Panel>
             </div>
           </div>

@@ -33,8 +33,6 @@ export function checkRateLimit(
     return { allowed: false, remaining: 0 };
   }
 
-  db.prepare(
-    `UPDATE rate_limits SET count = count + 1 WHERE bucket = ? AND window_start = ?`,
-  ).run(bucket, window);
+  db.prepare(`UPDATE rate_limits SET count = count + 1 WHERE bucket = ? AND window_start = ?`).run(bucket, window);
   return { allowed: true, remaining: limitPerMinute - row.count - 1 };
 }

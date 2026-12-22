@@ -53,7 +53,19 @@ const NAME = /^[a-z][a-z0-9_]{0,47}$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const HEADER = /^[A-Za-z0-9-]{1,64}$/;
 /** Variables the sandbox sets itself; a secret must not replace them. */
-const RESERVED_ENV = new Set(["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TERM", "USER", "LOGNAME", "SHELL", "LD_PRELOAD", "LD_LIBRARY_PATH"]);
+const RESERVED_ENV = new Set([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "TZ",
+  "TERM",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+]);
 
 /**
  * Read the catalog. A bad entry is left out and reported in `problems`, so one
@@ -88,10 +100,15 @@ function parseSpec(name: string, value: unknown): SecretSpec {
   /** A key that is ignored, or a "false" read as true, could lift a limit the operator wrote. */
   const only = (part: string, item: unknown, keys: readonly string[]): void => {
     const unknown = isRecord(item) ? Object.keys(item).filter((key) => !keys.includes(key)) : [];
-    if (unknown.length > 0) fail(`unknown ${unknown.map((key) => part + key).join(", ")}; the keys are ${keys.join(", ")}`);
+    if (unknown.length > 0)
+      fail(`unknown ${unknown.map((key) => part + key).join(", ")}; the keys are ${keys.join(", ")}`);
   };
   const flag = (key: string, item: unknown, fallback: boolean): boolean =>
-    item === undefined ? fallback : typeof item === "boolean" ? item : fail(`${key} must be true or false, without quotes`);
+    item === undefined
+      ? fallback
+      : typeof item === "boolean"
+        ? item
+        : fail(`${key} must be true or false, without quotes`);
   only("", value, ["ref", "description", "approval", "trustOutput", "http", "command", "browser"]);
   only("http.", value["http"], ["urls", "methods", "header", "scheme", "returnBody"]);
   only("command.", value["command"], ["env", "pattern", "network"]);
@@ -141,7 +158,8 @@ function parseSpec(name: string, value: unknown): SecretSpec {
     if (!command || typeof command !== "object") fail("command must be an object");
     const { env: rawEnv, pattern: rawPattern, network } = isRecord(command) ? command : {};
     const env = typeof rawEnv === "string" ? rawEnv : "";
-    if (!ENV_NAME.test(env) || RESERVED_ENV.has(env)) fail("command.env must be an uppercase variable name the sandbox does not set");
+    if (!ENV_NAME.test(env) || RESERVED_ENV.has(env))
+      fail("command.env must be an uppercase variable name the sandbox does not set");
     const pattern = typeof rawPattern === "string" ? rawPattern : "";
     if (!pattern.startsWith("^") || !pattern.endsWith("$")) fail("command.pattern must be anchored with ^ and $");
     new RegExp(pattern);
@@ -149,8 +167,11 @@ function parseSpec(name: string, value: unknown): SecretSpec {
   }
   if (browser !== undefined) {
     const { origins: rawOrigins } = isRecord(browser) ? browser : {};
-    const origins = (Array.isArray(rawOrigins) ? rawOrigins : []).map((item) => pageOrigin(item) ??
-      fail(`browser.origins entry ${JSON.stringify(item)} must be an origin such as https://example.com`));
+    const origins = (Array.isArray(rawOrigins) ? rawOrigins : []).map(
+      (item) =>
+        pageOrigin(item) ??
+        fail(`browser.origins entry ${JSON.stringify(item)} must be an origin such as https://example.com`),
+    );
     if (origins.length === 0) fail("browser.origins needs at least one origin");
     spec.browser = { origins };
   }
@@ -163,7 +184,15 @@ function pageOrigin(value: unknown): string | undefined {
   if (typeof value !== "string" || !URL.canParse(value)) return undefined;
   const url = new URL(value);
   const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if ((url.protocol !== "https:" && !local) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return undefined;
+  if (
+    (url.protocol !== "https:" && !local) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    return undefined;
   return url.origin;
 }
 
@@ -198,7 +227,8 @@ export function urlAllowed(spec: SecretSpec, url: URL): boolean {
   return spec.http.urls.some((entry) => {
     const allowed = new URL(entry);
     if (allowed.origin !== url.origin) return false;
-    if (allowed.pathname.endsWith("/")) return url.pathname.startsWith(allowed.pathname) && !hasDotSegment(url.pathname);
+    if (allowed.pathname.endsWith("/"))
+      return url.pathname.startsWith(allowed.pathname) && !hasDotSegment(url.pathname);
     return allowed.pathname === url.pathname && url.search === "";
   });
 }

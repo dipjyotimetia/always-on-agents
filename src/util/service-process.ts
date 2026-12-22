@@ -12,16 +12,21 @@ const EXIT_GRACE_MS = 1_000;
  * keep it alive. An uncaught exception still exits, and the service manager restarts it.
  */
 export async function guardProcess(
-  serve: () => Promise<void>, { stopLimitMs = STOP_LIMIT_MS }: { stopLimitMs?: number } = {},
+  serve: () => Promise<void>,
+  { stopLimitMs = STOP_LIMIT_MS }: { stopLimitMs?: number } = {},
 ): Promise<void> {
   process.on("unhandledRejection", (error) => {
     log.error("process.unhandled_rejection", {
-      error: errorMessage(error), ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),
+      error: errorMessage(error),
+      ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),
     });
   });
   // Bun keeps running after one of these once unhandledRejection has a listener.
   process.on("uncaughtException", (error) => {
-    log.error("process.uncaught_exception", { error: errorMessage(error), ...(error.stack ? { stack: error.stack } : {}) });
+    log.error("process.uncaught_exception", {
+      error: errorMessage(error),
+      ...(error.stack ? { stack: error.stack } : {}),
+    });
     process.exit(1);
   });
   // Unreferenced timers only fire while something else keeps the process alive.

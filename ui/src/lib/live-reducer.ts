@@ -34,19 +34,37 @@ export const initialLiveState: LiveState = {
   active: new Map(),
 };
 
-const EVENT_TYPES: readonly LiveEventType[] = ["run.start", "run.agent", "turn", "text", "tool.start", "tool.end", "run.end"];
+const EVENT_TYPES: readonly LiveEventType[] = [
+  "run.start",
+  "run.agent",
+  "turn",
+  "text",
+  "tool.start",
+  "tool.end",
+  "run.end",
+];
 
 export function isLiveEvent(value: unknown): value is LiveEvent {
   if (!isRecord(value)) return false;
   const type = str(value, "type");
-  return num(value, "seq") !== undefined && typeof value["at"] === "string" && typeof value["runId"] === "string" &&
-    typeof value["sessionKey"] === "string" && num(value, "depth") !== undefined && isRecord(value["data"]) &&
-    EVENT_TYPES.some((known) => known === type);
+  return (
+    num(value, "seq") !== undefined &&
+    typeof value["at"] === "string" &&
+    typeof value["runId"] === "string" &&
+    typeof value["sessionKey"] === "string" &&
+    num(value, "depth") !== undefined &&
+    isRecord(value["data"]) &&
+    EVENT_TYPES.some((known) => known === type)
+  );
 }
 
 function isActiveRun(value: unknown): value is ActiveRun {
-  return isRecord(value) && typeof value["id"] === "string" && typeof value["sessionKey"] === "string" &&
-    typeof value["startedAt"] === "string";
+  return (
+    isRecord(value) &&
+    typeof value["id"] === "string" &&
+    typeof value["sessionKey"] === "string" &&
+    typeof value["startedAt"] === "string"
+  );
 }
 
 export function parseHello(value: unknown): StreamHello | undefined {
@@ -99,7 +117,8 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
     case "status":
       // Trying again is not being back: "offline" stays until the server answers.
       return action.status === state.status || (action.status === "connecting" && state.status === "offline")
-        ? state : { ...state, status: action.status };
+        ? state
+        : { ...state, status: action.status };
     case "hello": {
       const { hello } = action;
       // A new epoch means the runtime restarted and its sequence numbers began again.
@@ -158,7 +177,10 @@ export function isErrorEvent(event: LiveEvent): boolean {
  * The feed as shown: turn events hidden, a tool.start folded into its tool.end,
  * then filtered by session and kind. Input and output are newest first.
  */
-export function visibleFeed(feed: readonly LiveEvent[], opts: { session?: string; filter?: FeedFilter; limit?: number } = {}): LiveEvent[] {
+export function visibleFeed(
+  feed: readonly LiveEvent[],
+  opts: { session?: string; filter?: FeedFilter; limit?: number } = {},
+): LiveEvent[] {
   const finished = new Set(feed.filter((event) => event.type === "tool.end").map(toolKey));
   const filter = opts.filter ?? "all";
   const out: LiveEvent[] = [];

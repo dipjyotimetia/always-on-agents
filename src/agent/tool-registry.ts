@@ -5,12 +5,7 @@ import { describeTrigger, readTrigger } from "../timers/triggers.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
-import {
-  readMemoryFile,
-  readProvenance,
-  writeMemoryFile,
-  type MemoryProvenance,
-} from "../memory/store.js";
+import { readMemoryFile, readProvenance, writeMemoryFile, type MemoryProvenance } from "../memory/store.js";
 import { verifyProgressFile } from "../memory/verify.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
@@ -22,9 +17,25 @@ import { proposeSkill, readSkill } from "../memory/skills.js";
 import { searchTranscripts } from "../memory/search.js";
 import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
 import { wrapUntrusted } from "./injection.js";
-import { goalLine, GOAL_LIMITS, GOAL_STATUSES, isGoalStatus, listGoals, MAX_ACTIVE_GOALS, readGoalText, saveGoal } from "../memory/goals.js";
 import {
-  appendBufferNote, appendUntrustedNote, BUFFER_KINDS, BUFFER_SOURCES, dropBufferNotes, isBufferKind, isBufferSource, MAX_BUFFER_TEXT,
+  goalLine,
+  GOAL_LIMITS,
+  GOAL_STATUSES,
+  isGoalStatus,
+  listGoals,
+  MAX_ACTIVE_GOALS,
+  readGoalText,
+  saveGoal,
+} from "../memory/goals.js";
+import {
+  appendBufferNote,
+  appendUntrustedNote,
+  BUFFER_KINDS,
+  BUFFER_SOURCES,
+  dropBufferNotes,
+  isBufferKind,
+  isBufferSource,
+  MAX_BUFFER_TEXT,
 } from "../memory/buffer.js";
 import { MAX_OFFER_MESSAGE, normalizeTopic, outreachState, recordOffer, resolveOffer } from "../outbox/offers.js";
 import { errorMessage } from "../util/errors.js";
@@ -62,10 +73,7 @@ const idempotencyKey = {
   description: "Optional key so a retried call returns the stored result.",
 };
 
-function objectSchema(
-  properties: Record<string, unknown>,
-  required?: readonly string[],
-): ToolInputSchema {
+function objectSchema(properties: Record<string, unknown>, required?: readonly string[]): ToolInputSchema {
   return {
     type: "object",
     properties: { ...properties, idempotencyKey },
@@ -131,7 +139,8 @@ function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
     inboxId: ctx.inboxId,
     channel: "approval",
     // Who it goes to comes from the stored call; the reason is only the agent's word.
-    body: `Approval required for ${action} (${deferred.id}): ${oneLine(`to ${[...message.to, ...message.cc].join(", ")}, subject "${message.subject}"`)}. ` +
+    body:
+      `Approval required for ${action} (${deferred.id}): ${oneLine(`to ${[...message.to, ...message.cc].join(", ")}, subject "${message.subject}"`)}. ` +
       `${ctx.taint?.value ? "Careful: this conversation has read untrusted content. " : ""}The agent's reason: ${oneLine(argText(call.arguments, "reason"))}`,
     meta: { deferredId: deferred.id, toolName: action, arguments: args, sessionKey: ctx.sessionKey },
     idempotencyKey: `approval:${deferred.id}`,
@@ -182,7 +191,7 @@ const CATALOG: readonly CatalogEntry[] = [
       const content = argText(call.arguments, "content");
       // After untrusted content, whatever the model writes may be attacker-shaped.
       const { provenance: claimed } = call.arguments;
-      const requested = ctx.taint?.value ? "inferred_untrusted" : claimed ?? "agent";
+      const requested = ctx.taint?.value ? "inferred_untrusted" : (claimed ?? "agent");
       if (requested !== "agent" && requested !== "inferred_untrusted") {
         return fail(call.id, "tool may only write agent or inferred_untrusted provenance");
       }
@@ -196,7 +205,10 @@ const CATALOG: readonly CatalogEntry[] = [
     `Create or update a long-horizon goal (memory/goals/<slug>.md). The heartbeat routine advances active goals on its own schedule; do not add timers for them (set_followup is fine for one specific timed check). Recurring work such as a daily brief is a routine, not a goal. Creating needs outcome and done_when; an update changes only the fields you pass. At most ${MAX_ACTIVE_GOALS} goals can be active. Mark a goal completed only when its done-when criteria are verifiably met.`,
     {
       slug: { type: "string", description: "Goal id: lowercase letters, digits and hyphens, such as move-to-new-isp." },
-      outcome: { type: "string", description: `What the operator wants to be true at the end (max ${GOAL_LIMITS.outcome} chars).` },
+      outcome: {
+        type: "string",
+        description: `What the operator wants to be true at the end (max ${GOAL_LIMITS.outcome} chars).`,
+      },
       done_when: { type: "string", description: `Checkable completion criteria (max ${GOAL_LIMITS.doneWhen} chars).` },
       state: { type: "string", description: `Where things stand now, with evidence (max ${GOAL_LIMITS.state} chars).` },
       next_step: { type: "string", description: `The next concrete action (max ${GOAL_LIMITS.nextStep} chars).` },
@@ -209,15 +221,22 @@ const CATALOG: readonly CatalogEntry[] = [
       if (status !== undefined && !isGoalStatus(status)) {
         return fail(call.id, `status must be one of ${GOAL_STATUSES.join(", ")}`);
       }
-      const { goal, created } = saveGoal(ctx.config.memoryDir, {
-        slug: argText(args, "slug").trim(),
-        outcome: stringField(args, "outcome"),
-        doneWhen: stringField(args, "done_when"),
-        state: stringField(args, "state"),
-        nextStep: stringField(args, "next_step"),
-        status,
-      }, { provenance: provenanceOf(ctx) });
-      return ok(call.id, `${created ? "created" : "updated"} goal ${goal.slug} [${goal.status}] (provenance=${goal.provenance})`);
+      const { goal, created } = saveGoal(
+        ctx.config.memoryDir,
+        {
+          slug: argText(args, "slug").trim(),
+          outcome: stringField(args, "outcome"),
+          doneWhen: stringField(args, "done_when"),
+          state: stringField(args, "state"),
+          nextStep: stringField(args, "next_step"),
+          status,
+        },
+        { provenance: provenanceOf(ctx) },
+      );
+      return ok(
+        call.id,
+        `${created ? "created" : "updated"} goal ${goal.slug} [${goal.status}] (provenance=${goal.provenance})`,
+      );
     },
   ),
   defineTool(
@@ -226,15 +245,22 @@ const CATALOG: readonly CatalogEntry[] = [
     {
       name: { type: "string", description: "Short id: letters, digits, hyphens, such as invoice-triage." },
       instruction: { type: "string", description: "What each run does, and when it should stay silent." },
-      schedule: { type: "string", description: 'Seconds between runs, "cron:0 9 * * 1-5" or "@daily". Leave out with on_event.' },
+      schedule: {
+        type: "string",
+        description: 'Seconds between runs, "cron:0 9 * * 1-5" or "@daily". Leave out with on_event.',
+      },
       on_event: {
         type: "object",
         description: "Start on inbox events instead of a schedule.",
         properties: {
-          source: { type: "string", description: 'Event source: "email", "plugin", or the source a webhook sends, such as "github".' },
+          source: {
+            type: "string",
+            description: 'Event source: "email", "plugin", or the source a webhook sends, such as "github".',
+          },
           where: {
             type: "array",
-            description: "Conditions on the event's payload; all must hold. An email has from, to, subject and text; a plugin event has plugin, type and title.",
+            description:
+              "Conditions on the event's payload; all must hold. An email has from, to, subject and text; a plugin event has plugin, type and title.",
             items: {
               type: "object",
               properties: {
@@ -257,7 +283,9 @@ const CATALOG: readonly CatalogEntry[] = [
       const routine = saveRoutineTool(ctx.db, ctx.config, call.arguments);
       const trigger = readTrigger(routine.trigger_json);
       recordAudit(ctx.db, {
-        actor: "agent", action: "routine.save", target: routine.name,
+        actor: "agent",
+        action: "routine.save",
+        target: routine.name,
         detail: `approved in ${ctx.sessionKey}${trigger ? `; ${describeTrigger(trigger)}` : ""}`,
       });
       return ok(call.id, `saved routine ${routine.name}`);
@@ -268,11 +296,21 @@ const CATALOG: readonly CatalogEntry[] = [
     "List the operator's routines: name, when each runs, whether it is paused, and its instruction.",
     {},
     undefined,
-    (ctx, call) => ok(call.id, listRoutines(ctx.db).map((routine) => {
-      const trigger = readTrigger(routine.trigger_json);
-      const when = trigger ? describeTrigger(trigger) : routine.cron ? `cron ${routine.cron}` : `every ${routine.every_s ?? 0} s`;
-      return `${routine.name} (${when}${routine.status === "active" ? "" : ", paused"}): ${routine.instruction.slice(0, 300)}`;
-    }).join("\n") || "no routines"),
+    (ctx, call) =>
+      ok(
+        call.id,
+        listRoutines(ctx.db)
+          .map((routine) => {
+            const trigger = readTrigger(routine.trigger_json);
+            const when = trigger
+              ? describeTrigger(trigger)
+              : routine.cron
+                ? `cron ${routine.cron}`
+                : `every ${routine.every_s ?? 0} s`;
+            return `${routine.name} (${when}${routine.status === "active" ? "" : ", paused"}): ${routine.instruction.slice(0, 300)}`;
+          })
+          .join("\n") || "no routines",
+      ),
   ),
   defineTool(
     "list_goals",
@@ -286,7 +324,8 @@ const CATALOG: readonly CatalogEntry[] = [
       }
       const goals = listGoals(ctx.config.memoryDir, status);
       if (goals.length === 0) return ok(call.id, "no goals");
-      const active = goals.filter((goal) => goal.status === "active")
+      const active = goals
+        .filter((goal) => goal.status === "active")
         .map((goal) => readGoalText(ctx.config.memoryDir, goal.slug).trim());
       const others = goals.filter((goal) => goal.status !== "active").map(goalLine);
       return ok(call.id, [...active, ...(others.length ? [others.join("\n")] : [])].join("\n\n---\n\n"));
@@ -296,22 +335,32 @@ const CATALOG: readonly CatalogEntry[] = [
     "offer_help",
     "The only way to send the operator an unsolicited suggestion. The runtime enforces an outreach budget (a daily cap, local hours, no repeat of a declined topic, a backoff after an unanswered offer). When it refuses, stay quiet: do not send the suggestion another way.",
     {
-      topic: { type: "string", description: "Short topic label, such as tidy-downloads. Declined topics stay blocked." },
+      topic: {
+        type: "string",
+        description: "Short topic label, such as tidy-downloads. Declined topics stay blocked.",
+      },
       message: { type: "string", description: `The suggestion, brief and specific (max ${MAX_OFFER_MESSAGE} chars).` },
     },
     ["topic", "message"],
     (ctx, call) => {
       if (ctx.taint?.value) {
-        return fail(call.id, "offer_help is off in sessions that read untrusted content. Do not send the suggestion another way; finish with record_silence.");
+        return fail(
+          call.id,
+          "offer_help is off in sessions that read untrusted content. Do not send the suggestion another way; finish with record_silence.",
+        );
       }
       const topic = normalizeTopic(argText(call.arguments, "topic"));
       const message = argText(call.arguments, "message").trim();
       if (!message) return fail(call.id, "message is required");
-      if (message.length > MAX_OFFER_MESSAGE) return fail(call.id, `message is longer than ${MAX_OFFER_MESSAGE} characters`);
+      if (message.length > MAX_OFFER_MESSAGE)
+        return fail(call.id, `message is longer than ${MAX_OFFER_MESSAGE} characters`);
       return withTransaction(ctx.db, () => {
         const state = outreachState(ctx.db, ctx.config, new Date(), { inboxId: ctx.inboxId, topic });
         if (!state.allowed) {
-          return fail(call.id, `offer not sent: ${state.reason ?? "not allowed"}. Stay quiet about it: do not use notify_user for this suggestion; finish with record_silence.`);
+          return fail(
+            call.id,
+            `offer not sent: ${state.reason ?? "not allowed"}. Stay quiet about it: do not use notify_user for this suggestion; finish with record_silence.`,
+          );
         }
         const { offer } = recordOffer(ctx.db, { inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, topic, message });
         return ok(call.id, `offer ${offer.id} sent about ${topic}`);
@@ -328,11 +377,16 @@ const CATALOG: readonly CatalogEntry[] = [
     ["topic", "outcome"],
     (ctx, call) => {
       const { outcome } = call.arguments;
-      if (outcome !== "accepted" && outcome !== "declined") return fail(call.id, "outcome must be accepted or declined");
+      if (outcome !== "accepted" && outcome !== "declined")
+        return fail(call.id, "outcome must be accepted or declined");
       if (outcome === "accepted" && ctx.taint?.value) {
         return fail(call.id, "an acceptance cannot be recorded in a session that read untrusted content");
       }
-      const offer = resolveOffer(ctx.db, { inboxId: ctx.inboxId, topic: normalizeTopic(argText(call.arguments, "topic")), outcome });
+      const offer = resolveOffer(ctx.db, {
+        inboxId: ctx.inboxId,
+        topic: normalizeTopic(argText(call.arguments, "topic")),
+        outcome,
+      });
       return ok(call.id, `offer ${offer.id} about ${offer.topic} marked ${outcome}`);
     },
   ),
@@ -342,7 +396,11 @@ const CATALOG: readonly CatalogEntry[] = [
     {
       text: { type: "string", description: `One fact, plainly stated (max ${MAX_BUFFER_TEXT} chars).` },
       kind: { type: "string", enum: [...BUFFER_KINDS], description: "What sort of fact it is." },
-      source: { type: "string", enum: [...BUFFER_SOURCES], description: "said: the operator said it; inferred: you concluded it." },
+      source: {
+        type: "string",
+        enum: [...BUFFER_SOURCES],
+        description: "said: the operator said it; inferred: you concluded it.",
+      },
     },
     ["text", "kind", "source"],
     (ctx, call) => {
@@ -350,7 +408,11 @@ const CATALOG: readonly CatalogEntry[] = [
       if (!isBufferKind(kind)) return fail(call.id, `kind must be one of ${BUFFER_KINDS.join(", ")}`);
       if (!isBufferSource(source)) return fail(call.id, "source must be said or inferred");
       const note = { text: argText(call.arguments, "text"), kind, source };
-      if (ctx.taint?.value) return ok(call.id, `saved to ${appendUntrustedNote(ctx.config.memoryDir, note)}, because this session read untrusted content`);
+      if (ctx.taint?.value)
+        return ok(
+          call.id,
+          `saved to ${appendUntrustedNote(ctx.config.memoryDir, note)}, because this session read untrusted content`,
+        );
       const id = appendBufferNote(ctx.config.memoryDir, note);
       return ok(call.id, `buffered note ${id}`);
     },
@@ -361,11 +423,15 @@ const CATALOG: readonly CatalogEntry[] = [
     { ids: { type: "array", items: { type: "string" }, description: "Note ids, such as a1b2c3." } },
     ["ids"],
     (ctx, call) => {
-      if (ctx.taint?.value) return fail(call.id, "buffer notes cannot be dropped from a session that read untrusted content");
+      if (ctx.taint?.value)
+        return fail(call.id, "buffer notes cannot be dropped from a session that read untrusted content");
       const { ids } = call.arguments;
       if (!isStringArray(ids) || ids.length === 0) return fail(call.id, "ids must be a non-empty array of strings");
       const { dropped, missing } = dropBufferNotes(ctx.config.memoryDir, ids);
-      return ok(call.id, `dropped ${dropped.length} note(s)${missing.length ? `; not found: ${missing.join(", ")}` : ""}`);
+      return ok(
+        call.id,
+        `dropped ${dropped.length} note(s)${missing.length ? `; not found: ${missing.join(", ")}` : ""}`,
+      );
     },
   ),
   defineTool(
@@ -407,9 +473,11 @@ const CATALOG: readonly CatalogEntry[] = [
       // approved call has no events, and its id is that of the approval.
       const runScope = ctx.eventIds?.length ? [...ctx.eventIds].sort((a, b) => a - b).join(",") : call.id;
       const key = `notify:${ctx.sessionKey}:${runScope}:${hash}`;
-      const existing = ctx.db.prepare<{ status: string }, [string, string]>(
-        "SELECT status FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
-      ).get(ctx.inboxId, key);
+      const existing = ctx.db
+        .prepare<{ status: string }, [string, string]>(
+          "SELECT status FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
+        )
+        .get(ctx.inboxId, key);
       if (existing) return ok(call.id, "suppressed: already in outbox");
       enqueueOutbox(ctx.db, {
         inboxId: ctx.inboxId,
@@ -489,12 +557,19 @@ const CATALOG: readonly CatalogEntry[] = [
     (ctx, call) => {
       const secrets = ctx.secrets?.describe() ?? [];
       if (secrets.length === 0) return ok(call.id, "No secrets are configured.");
-      return ok(call.id, JSON.stringify({
-        secrets,
-        note: ctx.taint?.value
-          ? "This session has read untrusted content, so only browser_fill_secrets works in it, with approval."
-          : "Use them with proxied_request (http), run_with_secret (command) or browser_fill_secrets (browser).",
-      }, null, 1));
+      return ok(
+        call.id,
+        JSON.stringify(
+          {
+            secrets,
+            note: ctx.taint?.value
+              ? "This session has read untrusted content, so only browser_fill_secrets works in it, with approval."
+              : "Use them with proxied_request (http), run_with_secret (command) or browser_fill_secrets (browser).",
+          },
+          null,
+          1,
+        ),
+      );
     },
   ),
   defineTool(
@@ -504,13 +579,16 @@ const CATALOG: readonly CatalogEntry[] = [
     undefined,
     (ctx, call) => {
       const view = walletView(ctx.db, inboxAccount(ctx.inboxId));
-      return ok(call.id, JSON.stringify({
-        open: view.open,
-        availableUsd: view.availableUsd,
-        heldUsd: view.heldUsd,
-        spentUsd: view.spentUsd,
-        creditedUsd: view.creditedUsd,
-      }));
+      return ok(
+        call.id,
+        JSON.stringify({
+          open: view.open,
+          availableUsd: view.availableUsd,
+          heldUsd: view.heldUsd,
+          spentUsd: view.spentUsd,
+          creditedUsd: view.creditedUsd,
+        }),
+      );
     },
   ),
   defineSchema(
@@ -562,10 +640,13 @@ const CATALOG: readonly CatalogEntry[] = [
       content: { type: "string", description: "Full SKILL.md contents, starting with --- frontmatter." },
     },
     ["name", "content"],
-    (ctx, call) => ok(call.id, proposeSkill(
-      ctx.config.skillsPendingDir, argText(call.arguments, "name"), argText(call.arguments, "content"),
-      { untrusted: ctx.taint?.value === true },
-    )),
+    (ctx, call) =>
+      ok(
+        call.id,
+        proposeSkill(ctx.config.skillsPendingDir, argText(call.arguments, "name"), argText(call.arguments, "content"), {
+          untrusted: ctx.taint?.value === true,
+        }),
+      ),
   ),
   defineSchema(
     "read_file",
@@ -583,11 +664,9 @@ const CATALOG: readonly CatalogEntry[] = [
     { path: { type: "string", description: "Absolute path, or relative to the workspace." } },
     ["path"],
   ),
-  defineSchema(
-    "list_dir",
-    "List a directory in the workspace or another readable root.",
-    { path: { type: "string", description: "Directory path; defaults to the workspace." } },
-  ),
+  defineSchema("list_dir", "List a directory in the workspace or another readable root.", {
+    path: { type: "string", description: "Directory path; defaults to the workspace." },
+  }),
   defineSchema(
     "search_files",
     "Search file contents with a regular expression (ripgrep).",
@@ -670,7 +749,8 @@ const CATALOG: readonly CatalogEntry[] = [
             context: { type: "string", description: "File paths, facts and constraints it needs." },
             workdir: {
               type: "string",
-              description: "Workspace folder the task works in, such as a cloned repository. An agent's verify check runs there.",
+              description:
+                "Workspace folder the task works in, such as a cloned repository. An agent's verify check runs there.",
             },
           },
           required: ["goal"],
@@ -687,7 +767,10 @@ const CATALOG: readonly CatalogEntry[] = [
       agent: { type: "string", description: "Custom agent name; omit for the general worker." },
       goal: { type: "string", description: "What the task must accomplish." },
       context: { type: "string", description: "Everything the task needs to know." },
-      fork: { type: "boolean", description: "Copy this session's conversation into the task's session (native engine only)." },
+      fork: {
+        type: "boolean",
+        description: "Copy this session's conversation into the task's session (native engine only).",
+      },
     },
     ["goal"],
     (ctx, call) => {
@@ -698,22 +781,34 @@ const CATALOG: readonly CatalogEntry[] = [
       let snapshot: AgentMessage[] | undefined;
       if (fork) {
         if (!ctx.forkSnapshot) {
-          return fail(call.id, "fork is supported only by the native engine; pass what the task needs in context instead");
+          return fail(
+            call.id,
+            "fork is supported only by the native engine; pass what the task needs in context instead",
+          );
         }
         snapshot = ctx.forkSnapshot();
         if (JSON.stringify(snapshot).length > MAX_FORK_CHARS) {
-          return fail(call.id, `this conversation is too large to fork (over ${MAX_FORK_CHARS} characters); call spawn_task without fork and pass a summary in context`);
+          return fail(
+            call.id,
+            `this conversation is too large to fork (over ${MAX_FORK_CHARS} characters); call spawn_task without fork and pass a summary in context`,
+          );
         }
       }
-      const active = ctx.db.query<{ c: number }, [string]>(
-        `SELECT COUNT(*) AS c FROM events WHERE inbox_id = ? AND source = 'task' AND status IN ('pending','running')`,
-      ).get(ctx.inboxId)?.c ?? 0;
+      const active =
+        ctx.db
+          .query<{ c: number }, [string]>(
+            `SELECT COUNT(*) AS c FROM events WHERE inbox_id = ? AND source = 'task' AND status IN ('pending','running')`,
+          )
+          .get(ctx.inboxId)?.c ?? 0;
       if (active >= 20) return fail(call.id, "too many background tasks are already running (20)");
       const agent = stringField(call.arguments, "agent");
       const agentName = agent ?? "";
       // Same run, same request: the same id, so a retried run does not queue the task twice.
       const taskId = ctx.eventIds?.length
-        ? createHash("sha256").update(JSON.stringify([ctx.sessionKey, ctx.eventIds, agentName, goal, ...(fork ? ["fork"] : [])])).digest("hex").slice(0, 32)
+        ? createHash("sha256")
+            .update(JSON.stringify([ctx.sessionKey, ctx.eventIds, agentName, goal, ...(fork ? ["fork"] : [])]))
+            .digest("hex")
+            .slice(0, 32)
         : randomUUID();
       const tainted = ctx.taint?.value ?? false;
       // The snapshot and the task event commit together, so a fork never starts without its context.
@@ -736,13 +831,18 @@ const CATALOG: readonly CatalogEntry[] = [
           maxAttempts: ctx.config.eventMaxAttempts,
         });
         if (snapshot) {
-          ctx.db.prepare(
-            `INSERT INTO sessions (session_key, inbox_id, transcript_json, tainted, updated_at)
+          ctx.db
+            .prepare(
+              `INSERT INTO sessions (session_key, inbox_id, transcript_json, tainted, updated_at)
              VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_key) DO NOTHING`,
-          ).run(`task:${taskId}`, ctx.inboxId, JSON.stringify(snapshot), tainted ? 1 : 0, new Date().toISOString());
+            )
+            .run(`task:${taskId}`, ctx.inboxId, JSON.stringify(snapshot), tainted ? 1 : 0, new Date().toISOString());
         }
       });
-      return ok(call.id, `task ${taskId} queued${fork ? " as a fork of this conversation" : ""}; its report will arrive as a task_result event`);
+      return ok(
+        call.id,
+        `task ${taskId} queued${fork ? " as a fork of this conversation" : ""}; its report will arrive as a task_result event`,
+      );
     },
   ),
   defineTool(
@@ -750,7 +850,8 @@ const CATALOG: readonly CatalogEntry[] = [
     "List the background tasks this session started: id, state, agent, when each started and was last active, and its goal. Open tasks come first.",
     {},
     undefined,
-    (ctx, call) => ok(call.id, listTasks(ctx.db, ctx.inboxId, ctx.sessionKey).map(taskLine).join("\n") || "no background tasks"),
+    (ctx, call) =>
+      ok(call.id, listTasks(ctx.db, ctx.inboxId, ctx.sessionKey).map(taskLine).join("\n") || "no background tasks"),
   ),
   defineTool(
     "cancel_task",
@@ -780,7 +881,10 @@ const CATALOG: readonly CatalogEntry[] = [
     "Click an element by its ref from the latest snapshot. A new tab that opens becomes the active one. Returns a fresh snapshot.",
     {
       ref: REF_PROPERTY,
-      accept_dialog: { type: "boolean", description: "Answer a confirmation dialog this click opens with OK. Dialogs are dismissed otherwise." },
+      accept_dialog: {
+        type: "boolean",
+        description: "Answer a confirmation dialog this click opens with OK. Dialogs are dismissed otherwise.",
+      },
     },
     ["ref"],
   ),
@@ -809,15 +913,16 @@ const CATALOG: readonly CatalogEntry[] = [
     { key: { type: "string", description: "Key name." } },
     ["key"],
   ),
-  defineSchema("browser_hover", "Move the pointer over an element, for menus that open on hover. Returns a fresh snapshot.", { ref: REF_PROPERTY }, ["ref"]),
   defineSchema(
-    "browser_scroll",
-    "Scroll the page, for content that loads as you scroll. Returns a fresh snapshot.",
-    {
-      direction: { type: "string", enum: ["down", "up"], description: "Defaults to down." },
-      ref: { type: "string", description: "Scroll this element into view instead." },
-    },
+    "browser_hover",
+    "Move the pointer over an element, for menus that open on hover. Returns a fresh snapshot.",
+    { ref: REF_PROPERTY },
+    ["ref"],
   ),
+  defineSchema("browser_scroll", "Scroll the page, for content that loads as you scroll. Returns a fresh snapshot.", {
+    direction: { type: "string", enum: ["down", "up"], description: "Defaults to down." },
+    ref: { type: "string", description: "Scroll this element into view instead." },
+  }),
   defineSchema(
     "browser_wait",
     "Wait until some text appears on the page, or for a number of seconds. Returns a fresh snapshot.",
@@ -826,14 +931,10 @@ const CATALOG: readonly CatalogEntry[] = [
       seconds: { type: "number", description: "Longest wait, up to 30. Defaults to 10." },
     },
   ),
-  defineSchema(
-    "browser_tabs",
-    "List this session's tabs, switch to one, or close one.",
-    {
-      action: { type: "string", enum: ["list", "switch", "close"], description: "Defaults to list." },
-      index: { type: "number", description: "Tab number from the list, for switch and close." },
-    },
-  ),
+  defineSchema("browser_tabs", "List this session's tabs, switch to one, or close one.", {
+    action: { type: "string", enum: ["list", "switch", "close"], description: "Defaults to list." },
+    index: { type: "number", description: "Tab number from the list, for switch and close." },
+  }),
   defineSchema("browser_back", "Go back one page in the tab's history.", {}),
   defineSchema(
     "browser_screenshot",
@@ -879,13 +980,16 @@ const INPUT_SCHEMAS = new Map(TOOL_DEFS.map((def) => [def.name, def.inputSchema]
 export function argumentProblem(call: ToolCall): string | undefined {
   const schema = INPUT_SCHEMAS.get(call.name);
   if (!schema) return undefined;
-  const missing = (schema.required ?? []).filter((key) => call.arguments[key] === undefined || call.arguments[key] === null);
+  const missing = (schema.required ?? []).filter(
+    (key) => call.arguments[key] === undefined || call.arguments[key] === null,
+  );
   if (missing.length > 0) return `missing required argument: ${missing.join(", ")}`;
   for (const [key, property] of Object.entries(schema.properties)) {
     const value = call.arguments[key];
     const type = stringField(recordOrEmpty(property), "type");
     // Some models send null for an argument they leave out.
-    if (value === undefined || value === null || (type !== "string" && type !== "number" && type !== "boolean")) continue;
+    if (value === undefined || value === null || (type !== "string" && type !== "number" && type !== "boolean"))
+      continue;
     if (typeof value !== type) return `argument ${key} must be a ${type}`;
   }
   return undefined;
@@ -897,7 +1001,9 @@ for (const entry of CATALOG) {
 }
 
 /** Runtime tools whose deferred calls can run after approval: all that run here, since policy.json can make any of them ask. */
-export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set([...HANDLERS.keys()].filter((name) => name !== "request_approval"));
+export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set(
+  [...HANDLERS.keys()].filter((name) => name !== "request_approval"),
+);
 
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
   try {
@@ -922,9 +1028,7 @@ export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
     // A deferred result names an approval that may since have been decided: never replay it.
     if (scopedKey && result.ok && !result.deferred) {
       ctx.db
-        .prepare(
-          `INSERT OR IGNORE INTO tool_idempotency (key, tool_name, result_json) VALUES (?, ?, ?)`,
-        )
+        .prepare(`INSERT OR IGNORE INTO tool_idempotency (key, tool_name, result_json) VALUES (?, ?, ?)`)
         .run(scopedKey, call.name, JSON.stringify(result));
     }
     return result;

@@ -65,9 +65,9 @@ export class Health {
     const worker = checks.get("worker");
     if (worker) {
       try {
-        const lease = db.query<{ expires_at: string }, [string]>(
-          "SELECT expires_at FROM leases WHERE inbox_id = ?",
-        ).get(inboxId);
+        const lease = db
+          .query<{ expires_at: string }, [string]>("SELECT expires_at FROM leases WHERE inbox_id = ?")
+          .get(inboxId);
         const held = lease !== null && new Date(lease.expires_at).getTime() > now;
         checks.set("worker", { ...worker, ok: worker.ok && held, lease: held ? "held" : "expired" });
       } catch {

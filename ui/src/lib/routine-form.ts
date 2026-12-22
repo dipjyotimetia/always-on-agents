@@ -8,7 +8,9 @@ export const STARTS = ["cron", "every", "event"] as const;
 export type RoutineStart = (typeof STARTS)[number];
 
 export const START_LABELS: Record<RoutineStart, string> = {
-  cron: "At set times", every: "Every so often", event: "When an event arrives",
+  cron: "At set times",
+  every: "Every so often",
+  event: "When an event arrives",
 };
 
 export const CONDITION_OPS = ["contains", "equals"] as const;
@@ -47,22 +49,41 @@ export function routineDraft(routine?: RoutineRow, source?: string): RoutineDraf
 export function addCondition(where: readonly Condition[], source: string): Condition[] {
   const id = Math.max(-1, ...where.map((item) => item.id)) + 1;
   const webhook = source !== "email" && source !== "plugin" && where.length === 0;
-  return [...where, { id, field: source === "email" ? "from" : webhook ? "event" : "", op: source === "email" || webhook ? "equals" : "contains", value: "" }];
+  return [
+    ...where,
+    {
+      id,
+      field: source === "email" ? "from" : webhook ? "event" : "",
+      op: source === "email" || webhook ? "equals" : "contains",
+      value: "",
+    },
+  ];
 }
 
 type RoutineBody = CallArgs<ControlRoutes["saveRoutine"]>["body"];
 
 export function routineBody(draft: RoutineDraft, create: boolean): RoutineBody {
-  const start = draft.start === "event"
-    ? {
-      trigger: {
-        source: draft.source.trim(),
-        where: draft.where.map(({ field, op, value }) => ({ field: field.trim(), op, value })),
-        maxPerHour: Number(draft.maxPerHour),
-      },
-    }
-    : { schedule: draft.start === "cron" ? `cron:${draft.cron.trim()}` : String(Math.round(Number(draft.minutes) * 60)) };
-  return { name: draft.name.trim(), instruction: draft.instruction, ...start, agent: draft.agent, skill: draft.skill, create };
+  const start =
+    draft.start === "event"
+      ? {
+          trigger: {
+            source: draft.source.trim(),
+            where: draft.where.map(({ field, op, value }) => ({ field: field.trim(), op, value })),
+            maxPerHour: Number(draft.maxPerHour),
+          },
+        }
+      : {
+          schedule:
+            draft.start === "cron" ? `cron:${draft.cron.trim()}` : String(Math.round(Number(draft.minutes) * 60)),
+        };
+  return {
+    name: draft.name.trim(),
+    instruction: draft.instruction,
+    ...start,
+    agent: draft.agent,
+    skill: draft.skill,
+    create,
+  };
 }
 
 /** When a routine runs, in a few words. */

@@ -10,9 +10,13 @@ import { QueryView } from "./ErrorState.js";
 import { Badge, Button, EmptyState, Panel } from "./primitives.js";
 
 const STATES: Record<TaskState, { label: string; tone: Tone }> = {
-  running: { label: "running", tone: "info" }, approval: { label: "needs your approval", tone: "warn" },
-  queued: { label: "queued", tone: "neutral" }, waiting: { label: "waiting", tone: "neutral" },
-  done: { label: "done", tone: "ok" }, failed: { label: "failed", tone: "bad" }, stopped: { label: "stopped", tone: "neutral" },
+  running: { label: "running", tone: "info" },
+  approval: { label: "needs your approval", tone: "warn" },
+  queued: { label: "queued", tone: "neutral" },
+  waiting: { label: "waiting", tone: "neutral" },
+  done: { label: "done", tone: "ok" },
+  failed: { label: "failed", tone: "bad" },
+  stopped: { label: "stopped", tone: "neutral" },
 };
 
 function TaskCard({ task }: { task: TaskRow }) {
@@ -35,17 +39,46 @@ function TaskCard({ task }: { task: TaskRow }) {
   return (
     <article className="run">
       <div className="run-head">
-        <a className="run-key wrap" href={sessionHref(task.sessionKey)}>{task.goal || task.id}</a>
+        <a className="run-key wrap" href={sessionHref(task.sessionKey)}>
+          {task.goal || task.id}
+        </a>
         <Badge tone={tone}>{label}</Badge>
       </div>
       <p className="run-facts">
         <span>{task.agent}</span>
-        <span>started <Ago at={task.createdAt} /></span>
-        {task.dueAt ? <span>continues <Ago at={task.dueAt} /></span> : <span>last active <Ago at={task.updatedAt} /></span>}
-        {task.parentSessionKey ? <span>from <a className="wrap" href={sessionHref(task.parentSessionKey)}>{task.parentSessionKey}</a></span> : null}
+        <span>
+          started <Ago at={task.createdAt} />
+        </span>
+        {task.dueAt ? (
+          <span>
+            continues <Ago at={task.dueAt} />
+          </span>
+        ) : (
+          <span>
+            last active <Ago at={task.updatedAt} />
+          </span>
+        )}
+        {task.parentSessionKey ? (
+          <span>
+            from{" "}
+            <a className="wrap" href={sessionHref(task.parentSessionKey)}>
+              {task.parentSessionKey}
+            </a>
+          </span>
+        ) : null}
       </p>
       {task.open ? (
-        <div><Button size="small" variant="danger" disabled={stop.isPending} aria-label={`Stop task: ${task.goal}`} onClick={() => void ask()}>Stop</Button></div>
+        <div>
+          <Button
+            size="small"
+            variant="danger"
+            disabled={stop.isPending}
+            aria-label={`Stop task: ${task.goal}`}
+            onClick={() => void ask()}
+          >
+            Stop
+          </Button>
+        </div>
       ) : null}
     </article>
   );
@@ -53,9 +86,16 @@ function TaskCard({ task }: { task: TaskRow }) {
 
 /** Open background tasks with a stop button, then the last few that ended. */
 function Tasks({ tasks }: { tasks: readonly TaskRow[] }) {
-  if (tasks.length === 0) return <EmptyState>No background tasks. The agent starts one for work that should go on by itself.</EmptyState>;
+  if (tasks.length === 0)
+    return <EmptyState>No background tasks. The agent starts one for work that should go on by itself.</EmptyState>;
   const shown = [...tasks.filter((task) => task.open), ...tasks.filter((task) => !task.open).slice(0, 5)];
-  return <div className="runs">{shown.map((task) => <TaskCard key={task.id} task={task} />)}</div>;
+  return (
+    <div className="runs">
+      {shown.map((task) => (
+        <TaskCard key={task.id} task={task} />
+      ))}
+    </div>
+  );
 }
 
 export function TaskList() {

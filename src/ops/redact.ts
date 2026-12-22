@@ -70,12 +70,14 @@ function keepUntilValue(match: string): string {
 export const BUILTIN_RULES: readonly MaskRule[] = [
   {
     name: "private_key",
-    pattern: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,20000}?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)/g,
+    pattern:
+      /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,20000}?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)/g,
   },
   {
     name: "credential",
     // Authorization / Proxy-Authorization headers, in HTTP, JSON or code form.
-    pattern: /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:bearer\s+|basic\s+|token\s+|digest\s+)?[^\s"',;]{4,4096}/gi,
+    pattern:
+      /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:bearer\s+|basic\s+|token\s+|digest\s+)?[^\s"',;]{4,4096}/gi,
     keep: keepUntilValue,
   },
   {
@@ -93,30 +95,35 @@ export const BUILTIN_RULES: readonly MaskRule[] = [
   {
     name: "credential",
     // Credentials in a URL query string.
-    pattern: /[?&](?:access_token|refresh_token|id_token|token|api_key|apikey|api-key|key|sig|signature|password|passwd|secret|client_secret|auth|code)=[^&#\s"'<>]{1,4096}/gi,
+    pattern:
+      /[?&](?:access_token|refresh_token|id_token|token|api_key|apikey|api-key|key|sig|signature|password|passwd|secret|client_secret|auth|code)=[^&#\s"'<>]{1,4096}/gi,
     keep: (match) => match.slice(0, match.indexOf("=") + 1),
   },
   {
     name: "api_key",
-    pattern: new RegExp([
-      String.raw`\bsk-(?:proj-|ant-|lf-|svcacct-|admin-)?[A-Za-z0-9_-]{20,512}`,
-      String.raw`\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,256}`,
-      String.raw`\bgh[pousr]_[A-Za-z0-9]{30,255}`,
-      String.raw`\bgithub_pat_[A-Za-z0-9_]{40,255}`,
-      String.raw`\bglpat-[A-Za-z0-9_-]{20,255}`,
-      String.raw`\bxox[abposr]-[A-Za-z0-9-]{10,255}`,
-      String.raw`\bxapp-[A-Za-z0-9-]{10,255}`,
-      String.raw`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`,
-      String.raw`\bAIza[0-9A-Za-z_-]{35}`,
-      String.raw`\bnpm_[A-Za-z0-9]{36}`,
-      String.raw`\bops_[A-Za-z0-9_-]{20,4096}`,
-      String.raw`\bpk-lf-[A-Za-z0-9-]{16,255}`,
-    ].join("|"), "g"),
+    pattern: new RegExp(
+      [
+        String.raw`\bsk-(?:proj-|ant-|lf-|svcacct-|admin-)?[A-Za-z0-9_-]{20,512}`,
+        String.raw`\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,256}`,
+        String.raw`\bgh[pousr]_[A-Za-z0-9]{30,255}`,
+        String.raw`\bgithub_pat_[A-Za-z0-9_]{40,255}`,
+        String.raw`\bglpat-[A-Za-z0-9_-]{20,255}`,
+        String.raw`\bxox[abposr]-[A-Za-z0-9-]{10,255}`,
+        String.raw`\bxapp-[A-Za-z0-9-]{10,255}`,
+        String.raw`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`,
+        String.raw`\bAIza[0-9A-Za-z_-]{35}`,
+        String.raw`\bnpm_[A-Za-z0-9]{36}`,
+        String.raw`\bops_[A-Za-z0-9_-]{20,4096}`,
+        String.raw`\bpk-lf-[A-Za-z0-9-]{16,255}`,
+      ].join("|"),
+      "g",
+    ),
   },
   {
     name: "credential",
     // password=..., "api_key": "...", token: ... (the key name stays readable).
-    pattern: /\b(?:password|passwd|pwd|passphrase|secret|client_secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token)["']?\s{0,3}[:=]\s{0,3}["']?(?!\[)[^\s"'&,;}\]]{3,4096}/gi,
+    pattern:
+      /\b(?:password|passwd|pwd|passphrase|secret|client_secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token)["']?\s{0,3}[:=]\s{0,3}["']?(?!\[)[^\s"'&,;}\]]{3,4096}/gi,
     keep: keepUntilValue,
   },
   {
@@ -140,10 +147,14 @@ export const BUILTIN_RULES: readonly MaskRule[] = [
   },
   {
     name: "ip",
-    pattern: /(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{1,4}:){1,7}:?[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{1,4}){0,6}(?![0-9A-Fa-f:])/g,
+    pattern:
+      /(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{1,4}:){1,7}:?[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{1,4}){0,6}(?![0-9A-Fa-f:])/g,
     // Needs at least three groups (or ::), and must be a valid address: keeps 12:30:45 and a::b readable.
-    accept: (match) => isIPv6(match) && (match.split(":").filter(Boolean).length >= 3 || match.includes("::")) &&
-      /[0-9]/.test(match) && match.length >= 6,
+    accept: (match) =>
+      isIPv6(match) &&
+      (match.split(":").filter(Boolean).length >= 3 || match.includes("::")) &&
+      /[0-9]/.test(match) &&
+      match.length >= 6,
   },
   {
     name: "phone",
@@ -158,7 +169,8 @@ export const BUILTIN_RULES: readonly MaskRule[] = [
     name: "phone",
     // North American (555) 123-4567, 555-123-4567, 555.123.4567, and national 0xx xxxx xxxx forms.
     // Plain digit runs are left alone, so ids and timestamps are not touched.
-    pattern: /(?<![\w.-])(?:\(\d{3}\) ?\d{3}[ .-]\d{4}|\d{3}[ .-]\d{3}[ .-]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]\d{3,4})(?![\w]|[.-]\d)/g,
+    pattern:
+      /(?<![\w.-])(?:\(\d{3}\) ?\d{3}[ .-]\d{4}|\d{3}[ .-]\d{3}[ .-]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]\d{3,4})(?![\w]|[.-]\d)/g,
   },
 ];
 

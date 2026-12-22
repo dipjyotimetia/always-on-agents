@@ -13,7 +13,13 @@ import { tailnetOperator } from "../src/http/auth.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { saveRoutine } from "../src/timers/routines.js";
-import { isTailnetAddress, parseSelf, parseWhois, type TailnetIdentity, type TailscaleClient } from "../src/http/tailscale.js";
+import {
+  isTailnetAddress,
+  parseSelf,
+  parseWhois,
+  type TailnetIdentity,
+  type TailscaleClient,
+} from "../src/http/tailscale.js";
 import type { LiveEvent } from "../src/ops/live.js";
 import type { Brain, BrainOutput } from "../src/agent/types.js";
 import { UI_CSP } from "../src/http/ui/static.js";
@@ -39,10 +45,34 @@ function config(extra: Partial<Config> = {}): Partial<Config> {
 
 const SELF = { nodeId: "self-node", dnsName: "atlas.tail1234.ts.net", ips: ["100.100.1.1", "fd7a:115c:a1e0::1"] };
 const PEERS: Record<string, TailnetIdentity> = {
-  "100.101.2.3": { login: "me@example.com", displayName: "Me", node: "laptop.tail1234.ts.net", nodeId: "laptop", tagged: false },
-  "100.101.2.4": { login: "friend@example.com", displayName: "Friend", node: "phone.tail1234.ts.net", nodeId: "phone", tagged: false },
-  "100.101.2.5": { login: "me@example.com", displayName: "Me", node: "server.tail1234.ts.net", nodeId: "tagged", tagged: true },
-  "100.100.1.1": { login: "me@example.com", displayName: "Me", node: "atlas.tail1234.ts.net", nodeId: "self-node", tagged: false },
+  "100.101.2.3": {
+    login: "me@example.com",
+    displayName: "Me",
+    node: "laptop.tail1234.ts.net",
+    nodeId: "laptop",
+    tagged: false,
+  },
+  "100.101.2.4": {
+    login: "friend@example.com",
+    displayName: "Friend",
+    node: "phone.tail1234.ts.net",
+    nodeId: "phone",
+    tagged: false,
+  },
+  "100.101.2.5": {
+    login: "me@example.com",
+    displayName: "Me",
+    node: "server.tail1234.ts.net",
+    nodeId: "tagged",
+    tagged: true,
+  },
+  "100.100.1.1": {
+    login: "me@example.com",
+    displayName: "Me",
+    node: "atlas.tail1234.ts.net",
+    nodeId: "self-node",
+    tagged: false,
+  },
 };
 const fakeTailscale: TailscaleClient = {
   serve: async () => undefined,
@@ -80,9 +110,11 @@ const operator = { "x-approval-secret": SECRET };
 function writeUiFixture(): string {
   const dir = path.join(root, "ui-fixture");
   mkdirSync(path.join(dir, "assets", "nested"), { recursive: true });
-  writeFileSync(path.join(dir, "index.html"),
+  writeFileSync(
+    path.join(dir, "index.html"),
     '<!doctype html><html><head><script type="module" crossorigin src="/ui/assets/index-a1b2c3.js"></script>' +
-    '<link rel="stylesheet" href="/ui/assets/style-d4e5f6.css"></head><body><div id="root"></div></body></html>');
+      '<link rel="stylesheet" href="/ui/assets/style-d4e5f6.css"></head><body><div id="root"></div></body></html>',
+  );
   writeFileSync(path.join(dir, "assets", "index-a1b2c3.js"), "console.log('ui');");
   writeFileSync(path.join(dir, "assets", "style-d4e5f6.css"), "body{margin:0}");
   writeFileSync(path.join(dir, "assets", "notes.txt"), "not a served type");
@@ -133,13 +165,21 @@ describe("control API", () => {
       expect(css.headers.get("content-type")).toMatch(/^text\/css/);
 
       for (const bad of [
-        "/ui/assets/missing.js", "/ui/assets/..%2Findex.html", "/ui/assets/%2e%2e%2f%2e%2e%2fpackage.json",
-        "/ui/assets/notes.txt", "/ui/assets/", "/ui/assets/sub%2Fx.js", "/ui/index.html",
+        "/ui/assets/missing.js",
+        "/ui/assets/..%2Findex.html",
+        "/ui/assets/%2e%2e%2f%2e%2e%2fpackage.json",
+        "/ui/assets/notes.txt",
+        "/ui/assets/",
+        "/ui/assets/sub%2Fx.js",
+        "/ui/index.html",
       ]) {
         expect((await fetch(`${base}${bad}`)).status).toBe(404);
       }
       // Only GET serves the page.
-      expect((await fetch(`${base}/ui`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
+      expect(
+        (await fetch(`${base}/ui`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }))
+          .status,
+      ).toBe(404);
     } finally {
       await close();
     }
@@ -188,11 +228,26 @@ describe("control API", () => {
       const who = await fetch(`${base}/api/whoami`);
       expect(who.status).toBe(200);
       expect(z.object({ operator: z.null() }).parse(await who.json()).operator).toBeNull();
-      for (const route of ["sessions", "approvals", "schedules", "catalog", "memory", "usage", "policy", "secrets", "events", "outbox", "live", "goals", "outreach"]) {
+      for (const route of [
+        "sessions",
+        "approvals",
+        "schedules",
+        "catalog",
+        "memory",
+        "usage",
+        "policy",
+        "secrets",
+        "events",
+        "outbox",
+        "live",
+        "goals",
+        "outreach",
+      ]) {
         expect((await fetch(`${base}/api/${route}`)).status).toBe(401);
         expect((await fetch(`${base}/api/${route}`, { headers: operator })).status).toBe(200);
       }
-      const me = z.object({ operator: z.object({ via: z.string() }) })
+      const me = z
+        .object({ operator: z.object({ via: z.string() }) })
         .parse(await (await fetch(`${base}/api/whoami`, { headers: operator })).json());
       expect(me.operator.via).toBe("secret");
     } finally {
@@ -201,29 +256,46 @@ describe("control API", () => {
   });
 
   it("approves and denies deferred calls", async () => {
-    const pending = createDeferredCall(runtime.db, { sessionKey: "ui:test", toolName: "send_external", args: { text: "hi" } });
-    const other = createDeferredCall(runtime.db, { sessionKey: "ui:test", toolName: "send_external", args: { text: "no" } });
+    const pending = createDeferredCall(runtime.db, {
+      sessionKey: "ui:test",
+      toolName: "send_external",
+      args: { text: "hi" },
+    });
+    const other = createDeferredCall(runtime.db, {
+      sessionKey: "ui:test",
+      toolName: "send_external",
+      args: { text: "no" },
+    });
     const { base, close } = await serve(runtime);
     try {
-      const list = z.object({ approvals: z.array(z.object({ id: z.string(), status: z.string() })) })
+      const list = z
+        .object({ approvals: z.array(z.object({ id: z.string(), status: z.string() })) })
         .parse(await (await fetch(`${base}/api/approvals`, { headers: operator })).json());
       expect(list.approvals.filter((item) => item.status === "pending").length).toBe(2);
       const approve = await fetch(`${base}/api/approvals/${pending.id}`, {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "approved" }),
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ decision: "approved" }),
       });
       expect(approve.status).toBe(200);
       expect(getDeferredCall(runtime.db, pending.id)?.status).toBe("approved");
       const again = await fetch(`${base}/api/approvals/${pending.id}`, {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "denied" }),
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ decision: "denied" }),
       });
       expect(again.status).toBe(409);
       const deny = await fetch(`${base}/api/approvals/${other.id}`, {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "denied" }),
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ decision: "denied" }),
       });
       expect(deny.status).toBe(200);
       expect(getDeferredCall(runtime.db, other.id)?.status).toBe("denied");
       const bad = await fetch(`${base}/api/approvals/${other.id}`, {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "maybe" }),
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ decision: "maybe" }),
       });
       expect(bad.status).toBe(400);
     } finally {
@@ -235,24 +307,30 @@ describe("control API", () => {
     const { base, close } = await serve(runtime);
     try {
       const sent = await fetch(`${base}/api/messages`, {
-        method: "POST", headers: jsonHeaders, body: JSON.stringify({ text: "check the disk" }),
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ text: "check the disk" }),
       });
       expect(sent.status).toBe(200);
       const body = z.object({ sessionKey: z.string(), eventId: z.number() }).parse(await sent.json());
       expect(body.sessionKey).toMatch(/^ui:/);
-      const row = runtime.db.query<{ source: string; payload: string }, [number]>(
-        "SELECT source, payload FROM events WHERE id = ?",
-      ).get(body.eventId);
+      const row = runtime.db
+        .query<{ source: string; payload: string }, [number]>("SELECT source, payload FROM events WHERE id = ?")
+        .get(body.eventId);
       expect(row?.source).toBe("operator");
       expect(JSON.parse(row!.payload).text).toBe("check the disk");
       for (const sessionKey of ["task:abc", "ephemeral:1", "../x", ""]) {
         const res = await fetch(`${base}/api/messages`, {
-          method: "POST", headers: jsonHeaders, body: JSON.stringify({ text: "x", sessionKey: sessionKey || " " }),
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ text: "x", sessionKey: sessionKey || " " }),
         });
         expect(res.status).toBe(400);
       }
       const form = await fetch(`${base}/api/messages`, {
-        method: "POST", headers: { ...operator, "content-type": "text/plain" }, body: "text=hi",
+        method: "POST",
+        headers: { ...operator, "content-type": "text/plain" },
+        body: "text=hi",
       });
       expect(form.status).toBe(415);
     } finally {
@@ -266,9 +344,17 @@ describe("control API", () => {
       async complete(): Promise<BrainOutput> {
         turn += 1;
         if (turn === 1) {
-          return { type: "tool_calls", content: "Checking memory.", toolCalls: [{ id: "c1", name: "read_memory", arguments: { path: "index.md" } }] };
+          return {
+            type: "tool_calls",
+            content: "Checking memory.",
+            toolCalls: [{ id: "c1", name: "read_memory", arguments: { path: "index.md" } }],
+          };
         }
-        return { type: "tool_calls", content: "", toolCalls: [{ id: "c2", name: "notify_user", arguments: { text: "All good." } }] };
+        return {
+          type: "tool_calls",
+          content: "",
+          toolCalls: [{ id: "c2", name: "notify_user", arguments: { text: "All good." } }],
+        };
       },
     };
     await runtime.close();
@@ -276,12 +362,22 @@ describe("control API", () => {
     const seen: LiveEvent[] = [];
     runtime.live.subscribe((event) => seen.push(event));
     insertEvent(runtime.db, {
-      source: "operator", sourceId: "m1", sessionKey: "ui:ops",
+      source: "operator",
+      sourceId: "m1",
+      sessionKey: "ui:ops",
       payload: { type: "operator_message", text: "how are things?" },
     });
     await runtime.runOnce();
     expect(seen.map((event) => event.type)).toEqual([
-      "run.start", "turn", "text", "tool.start", "tool.end", "turn", "tool.start", "tool.end", "run.end",
+      "run.start",
+      "turn",
+      "text",
+      "tool.start",
+      "tool.end",
+      "turn",
+      "tool.start",
+      "tool.end",
+      "run.end",
     ]);
     const { outcome } = seen.at(-1)?.data ?? {};
     expect(outcome).toBe("notified");
@@ -291,13 +387,17 @@ describe("control API", () => {
 
     const { base, close } = await serve(runtime);
     try {
-      const detail = z.object({
-        transcript: z.array(z.object({ role: z.string() })), runs: z.array(z.object({ outcome: z.string() })),
-      }).parse(await (await fetch(`${base}/api/session?key=ui%3Aops`, { headers: operator })).json());
+      const detail = z
+        .object({
+          transcript: z.array(z.object({ role: z.string() })),
+          runs: z.array(z.object({ outcome: z.string() })),
+        })
+        .parse(await (await fetch(`${base}/api/session?key=ui%3Aops`, { headers: operator })).json());
       expect(detail.transcript.some((message) => message.role === "system")).toBe(false);
       expect(detail.transcript.map((message) => message.role)).toContain("tool");
       expect(detail.runs[0]?.outcome).toBe("notified");
-      const sessions = z.object({ sessions: z.array(z.object({ sessionKey: z.string() })) })
+      const sessions = z
+        .object({ sessions: z.array(z.object({ sessionKey: z.string() })) })
         .parse(await (await fetch(`${base}/api/sessions`, { headers: operator })).json());
       expect(sessions.sessions.map((item) => item.sessionKey)).toContain("ui:ops");
 
@@ -309,7 +409,7 @@ describe("control API", () => {
       let text = "";
       while (!text.includes("run.end")) text += new TextDecoder().decode((await reader.read()).value);
       expect(text).toContain("event: hello");
-      expect(text).toContain("\"tool.start\"");
+      expect(text).toContain('"tool.start"');
       controller.abort();
     } finally {
       await close();
@@ -323,26 +423,53 @@ describe("control API", () => {
     markEventsFailed(runtime.db, [dead.id], "boom");
     const { base, close } = await serve(runtime);
     try {
-      const pause = await fetch(`${base}/api/routines/brief/pause`, { method: "POST", headers: jsonHeaders, body: "{}" });
-      expect(z.object({ routine: z.object({ status: z.string() }) }).parse(await pause.json()).routine.status).toBe("cancelled");
+      const pause = await fetch(`${base}/api/routines/brief/pause`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: "{}",
+      });
+      expect(z.object({ routine: z.object({ status: z.string() }) }).parse(await pause.json()).routine.status).toBe(
+        "cancelled",
+      );
       const run = await fetch(`${base}/api/routines/brief/run`, { method: "POST", headers: jsonHeaders, body: "{}" });
       expect(run.status).toBe(200);
-      const unknown = await fetch(`${base}/api/routines/nope/run`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      const unknown = await fetch(`${base}/api/routines/nope/run`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: "{}",
+      });
       expect(unknown.status).toBe(400);
 
-      expect(runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status).toBe("dead");
+      expect(
+        runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status,
+      ).toBe("dead");
       await fetch(`${base}/api/events/${dead.id}/retry`, { method: "POST", headers: jsonHeaders, body: "{}" });
-      const twice = await fetch(`${base}/api/events/${dead.id}/retry`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      const twice = await fetch(`${base}/api/events/${dead.id}/retry`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: "{}",
+      });
       expect(twice.status).toBe(409);
       expect((await fetch(`${base}/api/%zz`, { headers: operator })).status).toBe(400);
-      const ghost = await fetch(`${base}/api/approvals/nope`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ decision: "approved" }) });
+      const ghost = await fetch(`${base}/api/approvals/nope`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ decision: "approved" }),
+      });
       expect(ghost.status).toBe(404);
-      expect(runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status).toBe("pending");
+      expect(
+        runtime.db.query<{ status: string }, [number]>("SELECT status FROM events WHERE id = ?").get(dead.id)?.status,
+      ).toBe("pending");
 
-      const skill = await fetch(`${base}/api/skills/missing/approve`, { method: "POST", headers: jsonHeaders, body: "{}" });
+      const skill = await fetch(`${base}/api/skills/missing/approve`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: "{}",
+      });
       expect(skill.status).toBe(400);
 
-      const files = z.object({ files: z.array(z.object({ path: z.string() })) })
+      const files = z
+        .object({ files: z.array(z.object({ path: z.string() })) })
         .parse(await (await fetch(`${base}/api/memory`, { headers: operator })).json());
       expect(files.files.map((file) => file.path)).toContain("index.md");
       const ok = await fetch(`${base}/api/memory/file?path=index.md`, { headers: operator });
@@ -357,7 +484,11 @@ describe("control API", () => {
 
 describe("goals and outreach API", () => {
   const goal = (slug: string, status: "active" | "paused" = "active") =>
-    saveGoal(runtime.config.memoryDir, { slug, outcome: `Outcome for ${slug}`, doneWhen: "it is done", status }, { provenance: "agent" });
+    saveGoal(
+      runtime.config.memoryDir,
+      { slug, outcome: `Outcome for ${slug}`, doneWhen: "it is done", status },
+      { provenance: "agent" },
+    );
   const post = (base: string, route: string, body: unknown) =>
     fetch(`${base}${route}`, { method: "POST", headers: jsonHeaders, body: JSON.stringify(body) });
 
@@ -367,18 +498,22 @@ describe("goals and outreach API", () => {
     const { base, close } = await serve(runtime);
     try {
       expect((await fetch(`${base}/api/goals`)).status).toBe(401);
-      const list = z.object({
-        goals: z.array(z.object({ slug: z.string(), status: z.string(), outcome: z.string(), doneWhen: z.string() })),
-        maxActive: z.number(),
-        heartbeat: z.object({ cron: z.string().nullable(), routine: z.unknown() }),
-      }).parse(await (await fetch(`${base}/api/goals`, { headers: operator })).json());
+      const list = z
+        .object({
+          goals: z.array(z.object({ slug: z.string(), status: z.string(), outcome: z.string(), doneWhen: z.string() })),
+          maxActive: z.number(),
+          heartbeat: z.object({ cron: z.string().nullable(), routine: z.unknown() }),
+        })
+        .parse(await (await fetch(`${base}/api/goals`, { headers: operator })).json());
       expect(list.goals.map((item) => item.slug)).toEqual(["learn-rust", "tidy-downloads"]);
       expect(list.maxActive).toBe(MAX_ACTIVE_GOALS);
       expect(list.heartbeat.routine).toBeNull();
 
       const paused = await post(base, "/api/goals/tidy-downloads/status", { status: "paused" });
       expect(paused.status).toBe(200);
-      expect(z.object({ goal: z.object({ status: z.string() }) }).parse(await paused.json()).goal.status).toBe("paused");
+      expect(z.object({ goal: z.object({ status: z.string() }) }).parse(await paused.json()).goal.status).toBe(
+        "paused",
+      );
       expect(readGoal(runtime.config.memoryDir, "tidy-downloads")?.status).toBe("paused");
       expect((await post(base, "/api/goals/tidy-downloads/status", { status: "completed" })).status).toBe(200);
       expect(readGoal(runtime.config.memoryDir, "tidy-downloads")?.status).toBe("completed");
@@ -390,7 +525,9 @@ describe("goals and outreach API", () => {
       expect((await post(base, "/api/goals/..%2Fsecrets/status", { status: "active" })).status).toBe(400);
       expect((await post(base, "/api/goals/learn-rust/rename", { status: "active" })).status).toBe(404);
       const unauthenticated = await fetch(`${base}/api/goals/learn-rust/status`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "active" }),
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: "active" }),
       });
       expect(unauthenticated.status).toBe(401);
       expect(readGoal(runtime.config.memoryDir, "learn-rust")?.status).toBe("paused");
@@ -420,29 +557,51 @@ describe("goals and outreach API", () => {
     try {
       const dash = await fetch(`${base}/api/dashboard`, { headers: operator });
       expect(dash.status).toBe(200);
-      expect(z.object({ goals: z.object({ active: z.number(), total: z.number() }) }).parse(await dash.json()).goals)
-        .toEqual({ active: 1, total: 1 });
+      expect(
+        z.object({ goals: z.object({ active: z.number(), total: z.number() }) }).parse(await dash.json()).goals,
+      ).toEqual({ active: 1, total: 1 });
       const list = await fetch(`${base}/api/goals`, { headers: operator });
       expect(list.status).toBe(200);
-      expect(z.object({ goals: z.array(z.object({ slug: z.string() })) }).parse(await list.json()).goals.map((item) => item.slug))
-        .toEqual(["tidy-downloads"]);
+      expect(
+        z
+          .object({ goals: z.array(z.object({ slug: z.string() })) })
+          .parse(await list.json())
+          .goals.map((item) => item.slug),
+      ).toEqual(["tidy-downloads"]);
     } finally {
       await close();
     }
   });
 
   it("reports the outreach budget and offers, and reopens a declined topic", async () => {
-    recordOffer(runtime.db, { sessionKey: "routine:heartbeat", topic: "tidy-downloads", message: "Shall I tidy Downloads?" });
+    recordOffer(runtime.db, {
+      sessionKey: "routine:heartbeat",
+      topic: "tidy-downloads",
+      message: "Shall I tidy Downloads?",
+    });
     resolveOffer(runtime.db, { topic: "tidy-downloads", outcome: "declined" });
     const { base, close } = await serve(runtime, { outreachMaxPerDay: 2, outreachHours: { start: 0, end: 24 } });
     try {
       expect((await fetch(`${base}/api/outreach`)).status).toBe(401);
-      const view = z.object({
-        state: z.object({ allowed: z.boolean(), reason: z.string().optional() }),
-        config: z.object({ maxPerDay: z.number(), hours: z.object({ start: z.number(), end: z.number() }), backoffDays: z.number() }),
-        sentLast24h: z.number(),
-        offers: z.array(z.object({ topic: z.string(), status: z.string(), createdAt: z.string(), resolvedAt: z.string().nullable() })),
-      }).parse(await (await fetch(`${base}/api/outreach`, { headers: operator })).json());
+      const view = z
+        .object({
+          state: z.object({ allowed: z.boolean(), reason: z.string().optional() }),
+          config: z.object({
+            maxPerDay: z.number(),
+            hours: z.object({ start: z.number(), end: z.number() }),
+            backoffDays: z.number(),
+          }),
+          sentLast24h: z.number(),
+          offers: z.array(
+            z.object({
+              topic: z.string(),
+              status: z.string(),
+              createdAt: z.string(),
+              resolvedAt: z.string().nullable(),
+            }),
+          ),
+        })
+        .parse(await (await fetch(`${base}/api/outreach`, { headers: operator })).json());
       expect(view.config.maxPerDay).toBe(2);
       expect(view.sentLast24h).toBe(1);
       expect(view.offers[0]).toMatchObject({ topic: "tidy-downloads", status: "declined" });
@@ -450,12 +609,15 @@ describe("goals and outreach API", () => {
       const reopened = await post(base, "/api/outreach/reopen", { topic: "Tidy Downloads" });
       expect(reopened.status).toBe(200);
       expect(z.object({ ok: z.boolean(), reopened: z.number() }).parse(await reopened.json()).reopened).toBe(1);
-      const again = z.object({ reopened: z.number() }).parse(await (await post(base, "/api/outreach/reopen", { topic: "tidy-downloads" })).json());
+      const again = z
+        .object({ reopened: z.number() })
+        .parse(await (await post(base, "/api/outreach/reopen", { topic: "tidy-downloads" })).json());
       expect(again.reopened).toBe(0);
       expect((await post(base, "/api/outreach/reopen", { topic: "!!!" })).status).toBe(400);
       expect((await post(base, "/api/outreach/reopen", {})).status).toBe(400);
 
-      const dash = z.object({ goals: z.object({ active: z.number(), total: z.number() }), offers: z.object({ open: z.number() }) })
+      const dash = z
+        .object({ goals: z.object({ active: z.number(), total: z.number() }), offers: z.object({ open: z.number() }) })
         .parse(await (await fetch(`${base}/api/dashboard`, { headers: operator })).json());
       expect(dash.offers.open).toBe(0);
       expect(dash.goals).toEqual({ active: 0, total: 0 });
@@ -467,7 +629,9 @@ describe("goals and outreach API", () => {
 
 describe("Tailscale access", () => {
   const tailnet = {
-    tailscaleUsers: ["me@example.com"], tailscaleHostname: "atlas.tail1234.ts.net", tailscaleServeSocket: "/run/aoa/ui.sock",
+    tailscaleUsers: ["me@example.com"],
+    tailscaleHostname: "atlas.tail1234.ts.net",
+    tailscaleServeSocket: "/run/aoa/ui.sock",
   };
   // Stands in for the private socket that `tailscale serve unix:` connects to.
   const serveSocket = (rt: Runtime, overrides: Partial<Config> = tailnet) => serve(rt, overrides, fakeTailscale, true);
@@ -483,11 +647,19 @@ describe("Tailscale access", () => {
     try {
       const res = await fetch(`${base}/api/whoami`, { headers: served("me@example.com", "100.101.2.3") });
       expect(res.status).toBe(200);
-      const body = z.object({ operator: z.object({ via: z.string(), login: z.string(), node: z.string() }) }).parse(await res.json());
-      expect(body.operator).toMatchObject({ via: "tailscale", login: "me@example.com", node: "laptop.tail1234.ts.net" });
+      const body = z
+        .object({ operator: z.object({ via: z.string(), login: z.string(), node: z.string() }) })
+        .parse(await res.json());
+      expect(body.operator).toMatchObject({
+        via: "tailscale",
+        login: "me@example.com",
+        node: "laptop.tail1234.ts.net",
+      });
       const dash = await fetch(`${base}/api/dashboard`, { headers: served("me@example.com", "100.101.2.3") });
       expect(dash.status).toBe(200);
-      const evil = await fetch(`${base}/api/dashboard`, { headers: { ...served("me@example.com", "100.101.2.3"), host: "evil.example" } });
+      const evil = await fetch(`${base}/api/dashboard`, {
+        headers: { ...served("me@example.com", "100.101.2.3"), host: "evil.example" },
+      });
       expect(evil.status).toBe(403);
     } finally {
       await close();
@@ -517,7 +689,10 @@ describe("Tailscale access", () => {
   });
 
   it("ignores serve headers on TCP loopback, where any local process could send them", async () => {
-    for (const [overrides, viaServe] of [[tailnet, false], [{ ...tailnet, tailscaleServeSocket: undefined }, true]] as const) {
+    for (const [overrides, viaServe] of [
+      [tailnet, false],
+      [{ ...tailnet, tailscaleServeSocket: undefined }, true],
+    ] as const) {
       const { base, close } = await serve(runtime, overrides, fakeTailscale, viaServe);
       try {
         const res = await fetch(`${base}/api/dashboard`, { headers: served("me@example.com", "100.101.2.3") });
@@ -532,7 +707,8 @@ describe("Tailscale access", () => {
     const { base, close } = await serve(runtime, { rateLimitPerMinute: 3 });
     try {
       const codes = [];
-      for (let i = 0; i < 5; i++) codes.push((await fetch(`${base}/api/dashboard`, { headers: { "x-approval-secret": "wrong" } })).status);
+      for (let i = 0; i < 5; i++)
+        codes.push((await fetch(`${base}/api/dashboard`, { headers: { "x-approval-secret": "wrong" } })).status);
       expect(codes).toEqual([401, 401, 401, 429, 429]);
       // A right guess must not stand out once the guesses are used up.
       expect((await fetch(`${base}/api/dashboard`, { headers: operator })).status).toBe(429);
@@ -548,14 +724,22 @@ describe("Tailscale access", () => {
       const body = JSON.stringify({ text: "hello" });
       const bare = await fetch(`${base}/api/messages`, { method: "POST", headers, body });
       expect(bare.status).toBe(403);
-      const ok = await fetch(`${base}/api/messages`, { method: "POST", headers: { ...headers, "x-aoa-csrf": "1" }, body });
+      const ok = await fetch(`${base}/api/messages`, {
+        method: "POST",
+        headers: { ...headers, "x-aoa-csrf": "1" },
+        body,
+      });
       expect(ok.status).toBe(200);
       const crossSite = await fetch(`${base}/api/messages`, {
-        method: "POST", headers: { ...headers, "x-aoa-csrf": "1", origin: "https://evil.example" }, body,
+        method: "POST",
+        headers: { ...headers, "x-aoa-csrf": "1", origin: "https://evil.example" },
+        body,
       });
       expect(crossSite.status).toBe(403);
       const sameOrigin = await fetch(`${base}/api/messages`, {
-        method: "POST", headers: { ...headers, "x-aoa-csrf": "1", origin: "https://atlas.tail1234.ts.net" }, body,
+        method: "POST",
+        headers: { ...headers, "x-aoa-csrf": "1", origin: "https://atlas.tail1234.ts.net" },
+        body,
       });
       expect(sameOrigin.status).toBe(200);
     } finally {
@@ -572,23 +756,50 @@ describe("Tailscale access", () => {
       message.headers = headers;
       return message;
     };
-    expect(await tailnetOperator(cfg, req("100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale", login: "me@example.com" });
+    expect(await tailnetOperator(cfg, req("100.101.2.3"), fakeTailscale)).toMatchObject({
+      via: "tailscale",
+      login: "me@example.com",
+    });
     expect(await tailnetOperator(cfg, req("::ffff:100.101.2.3"), fakeTailscale)).toMatchObject({ via: "tailscale" });
-    expect(await tailnetOperator(cfg, req("100.101.2.4", { "tailscale-user-login": "me@example.com" }), fakeTailscale)).toBeUndefined();
+    expect(
+      await tailnetOperator(cfg, req("100.101.2.4", { "tailscale-user-login": "me@example.com" }), fakeTailscale),
+    ).toBeUndefined();
     expect(await tailnetOperator(cfg, req("100.100.1.1"), fakeTailscale)).toBeUndefined();
     // Headers on a direct connection are never read, even with the serve flag off.
-    expect(await tailnetOperator(cfg, req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
+    expect(
+      await tailnetOperator(
+        cfg,
+        req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }),
+        fakeTailscale,
+      ),
+    ).toBeUndefined();
     // This machine is refused by address even when tailscaled's ids would not match.
     const oddIds: TailscaleClient = {
       ...fakeTailscale,
-      whois: async () => ({ login: "me@example.com", displayName: "Me", node: "atlas", nodeId: "other-id", tagged: false }),
+      whois: async () => ({
+        login: "me@example.com",
+        displayName: "Me",
+        node: "atlas",
+        nodeId: "other-id",
+        tagged: false,
+      }),
       self: async () => SELF,
     };
     expect(await tailnetOperator(cfg, req("100.100.1.1"), oddIds)).toBeUndefined();
     expect(await tailnetOperator(cfg, req("fd7a:115c:a1e0::1"), oddIds)).toBeUndefined();
-    expect(await tailnetOperator(cfg, req("192.168.1.9", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }), fakeTailscale)).toBeUndefined();
+    expect(
+      await tailnetOperator(
+        cfg,
+        req("192.168.1.9", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.101.2.3" }),
+        fakeTailscale,
+      ),
+    ).toBeUndefined();
     expect(await tailnetOperator({ ...cfg, tailscaleUsers: [] }, req("100.101.2.3"), fakeTailscale)).toBeUndefined();
-    const broken: TailscaleClient = { ...fakeTailscale, whois: () => Promise.reject(new Error("down")), self: async () => SELF };
+    const broken: TailscaleClient = {
+      ...fakeTailscale,
+      whois: () => Promise.reject(new Error("down")),
+      self: async () => SELF,
+    };
     expect(await tailnetOperator(cfg, req("100.101.2.3"), broken)).toBeUndefined();
   });
 
@@ -598,7 +809,11 @@ describe("Tailscale access", () => {
     expect(cfg.host).toBe("100.100.1.1");
     expect(cfg.tailscaleHostname).toBe("atlas.tail1234.ts.net");
     expect(cfg.allowedHosts).toContain("100.100.1.1:8787");
-    const offline: TailscaleClient = { ...fakeTailscale, whois: async () => undefined, self: () => Promise.reject(new Error("ENOENT")) };
+    const offline: TailscaleClient = {
+      ...fakeTailscale,
+      whois: async () => undefined,
+      self: () => Promise.reject(new Error("ENOENT")),
+    };
     const cfg2 = loadConfig({ ...config(), host: "tailscale", webhookSecret: "hook-secret" });
     await expect(resolveTailnet(cfg2, offline)).rejects.toThrow(/tailscaled/);
   });
@@ -611,16 +826,26 @@ describe("Tailscale access", () => {
     expect(isTailnetAddress("fd7a:115c:a1e0::5")).toBe(true);
     expect(isTailnetAddress("10.0.0.1")).toBe(false);
     // Real shapes: Node.ID is numeric, Node.StableID and Status.Self.ID are the stable string.
-    const realWhois = parseWhois({ Node: { ID: 123, StableID: "nABC", Name: "atlas.tail.ts.net." }, UserProfile: { LoginName: "me@example.com" } });
+    const realWhois = parseWhois({
+      Node: { ID: 123, StableID: "nABC", Name: "atlas.tail.ts.net." },
+      UserProfile: { LoginName: "me@example.com" },
+    });
     expect(realWhois?.nodeId).toBe(parseSelf({ Self: { ID: "nABC", TailscaleIPs: [] } })?.nodeId);
     expect(parseWhois({ Node: { ID: 123 }, UserProfile: { LoginName: "me@example.com" } })?.nodeId).toBe("");
-    expect(parseWhois({
-      Node: { StableID: "n1", Name: "phone.tail.ts.net.", Tags: [] },
-      UserProfile: { LoginName: "Me@Example.com", DisplayName: "Me" },
-    })).toEqual({ login: "me@example.com", displayName: "Me", node: "phone.tail.ts.net", nodeId: "n1", tagged: false });
-    expect(parseWhois({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: "tagged-devices" } })?.tagged).toBe(true);
-    expect(parseSelf({ Self: { ID: "x", DNSName: "Atlas.tail.ts.net.", TailscaleIPs: ["100.1.2.3"] } }))
-      .toEqual({ nodeId: "x", dnsName: "atlas.tail.ts.net", ips: ["100.1.2.3"] });
+    expect(
+      parseWhois({
+        Node: { StableID: "n1", Name: "phone.tail.ts.net.", Tags: [] },
+        UserProfile: { LoginName: "Me@Example.com", DisplayName: "Me" },
+      }),
+    ).toEqual({ login: "me@example.com", displayName: "Me", node: "phone.tail.ts.net", nodeId: "n1", tagged: false });
+    expect(parseWhois({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: "tagged-devices" } })?.tagged).toBe(
+      true,
+    );
+    expect(parseSelf({ Self: { ID: "x", DNSName: "Atlas.tail.ts.net.", TailscaleIPs: ["100.1.2.3"] } })).toEqual({
+      nodeId: "x",
+      dnsName: "atlas.tail.ts.net",
+      ips: ["100.1.2.3"],
+    });
   });
 
   it("keeps ports in ALLOWED_HOSTS and lowercases TAILSCALE_USERS", () => {

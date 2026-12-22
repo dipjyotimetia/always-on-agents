@@ -35,26 +35,13 @@ function count(db: Db, sql: string): number {
   return db.prepare<{ c: number }, []>(sql).get()?.c ?? 0;
 }
 
-export function getBacklogMetrics(
-  db: Db,
-  config: Config,
-  inboxId = "default",
-): BacklogMetrics {
+export function getBacklogMetrics(db: Db, config: Config, inboxId = "default"): BacklogMetrics {
   const events = countByStatus(db, inboxId);
   const outboxPending = count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'`);
   const outboxSending = count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'sending'`);
-  const deferredPending = count(
-    db,
-    `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'pending'`,
-  );
-  const deferredExpired = count(
-    db,
-    `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'expired'`,
-  );
-  const activeFollowups = count(
-    db,
-    `SELECT COUNT(*) AS c FROM timers WHERE kind = 'followup' AND status = 'active'`,
-  );
+  const deferredPending = count(db, `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'pending'`);
+  const deferredExpired = count(db, `SELECT COUNT(*) AS c FROM deferred_calls WHERE status = 'expired'`);
+  const activeFollowups = count(db, `SELECT COUNT(*) AS c FROM timers WHERE kind = 'followup' AND status = 'active'`);
   const day = new Date().toISOString().slice(0, 10);
   const budget = db
     .prepare<{ runs: number; tokens: number }, [string, string]>(
@@ -85,8 +72,12 @@ export function getBacklogMetrics(
     walletHeldUsd: microsToUsd(wallet.heldMicros),
     // Planted text on its own is common in mail and pages, so it does not count here.
     // Spelled as flags <> '' so SQLite can use the partial index tool_calls_flagged.
-    suspiciousCalls: db.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM tool_calls WHERE flags <> '' AND flags <> 'planted_text' AND at > ?")
-      .get(new Date(Date.now() - 86_400_000).toISOString())?.c ?? 0,
+    suspiciousCalls:
+      db
+        .query<{ c: number }, [string]>(
+          "SELECT COUNT(*) AS c FROM tool_calls WHERE flags <> '' AND flags <> 'planted_text' AND at > ?",
+        )
+        .get(new Date(Date.now() - 86_400_000).toISOString())?.c ?? 0,
   };
 }
 
@@ -106,8 +97,9 @@ function firstDay(days: number): string {
 
 /** Tokens and estimated cost per day and agent (routines count under routine:<name>). */
 export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[] {
-  return db.query<UsageRow, [string, string]>(
-    `SELECT substr(created_at, 1, 10) AS day,
+  return db
+    .query<UsageRow, [string, string]>(
+      `SELECT substr(created_at, 1, 10) AS day,
             COALESCE(agent, CASE WHEN session_key LIKE 'routine:%' THEN session_key
                                  WHEN session_key LIKE 'task:%' THEN 'task'
                                  WHEN session_key LIKE 'chat:%' THEN 'chat' ELSE 'default' END) AS agent,
@@ -117,24 +109,31 @@ export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[
             ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
      FROM run_log WHERE inbox_id = ? AND created_at >= ?
      GROUP BY day, agent ORDER BY day DESC, costUsd DESC`,
-  ).all(inboxId, firstDay(days));
+    )
+    .all(inboxId, firstDay(days));
 }
 
 /** The same sums over every agent and day. Reads only an index (read_run_log_day), so a dashboard can ask often. */
 export function getUsageTotals(db: Db, days = 7, inboxId = "default"): Omit<UsageRow, "day" | "agent"> {
-  return db.query<Omit<UsageRow, "day" | "agent">, [string, string]>(
-    `SELECT COUNT(*) AS runs, COALESCE(SUM(tokens_in), 0) AS tokensIn, COALESCE(SUM(tokens_out), 0) AS tokensOut,
+  return (
+    db
+      .query<Omit<UsageRow, "day" | "agent">, [string, string]>(
+        `SELECT COUNT(*) AS runs, COALESCE(SUM(tokens_in), 0) AS tokensIn, COALESCE(SUM(tokens_out), 0) AS tokensOut,
             ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
      FROM run_log WHERE inbox_id = ? AND created_at >= ?`,
-  ).get(inboxId, firstDay(days)) ?? { runs: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
+      )
+      .get(inboxId, firstDay(days)) ?? { runs: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 }
+  );
 }
 
 /** Values for the OpenTelemetry observable gauges; see observeRuntime in ops/telemetry.ts. */
 export function readRuntimeGauges(db: Db, config: Config, inboxId = "default"): RuntimeGauges {
   const backlog = getBacklogMetrics(db, config, inboxId);
-  const oldest = db.prepare<{ created_at: string | null }, [string]>(
-    `SELECT MIN(created_at) AS created_at FROM events WHERE inbox_id = ? AND status = 'pending'`,
-  ).get(inboxId)?.created_at;
+  const oldest = db
+    .prepare<{ created_at: string | null }, [string]>(
+      `SELECT MIN(created_at) AS created_at FROM events WHERE inbox_id = ? AND status = 'pending'`,
+    )
+    .get(inboxId)?.created_at;
   const oldestMs = oldest ? Date.parse(oldest) : Number.NaN;
   return {
     eventsByStatus: backlog.events,

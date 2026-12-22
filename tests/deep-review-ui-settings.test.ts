@@ -18,9 +18,16 @@ let server: ReturnType<typeof createIngressServer>;
 
 beforeEach(async () => {
   root = mkdtempSync(path.join(tmpdir(), "aoa-settings-"));
-  runtime = createRuntime({ config: {
-    dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none", browser: false, approvalSecret: SECRET,
-  } });
+  runtime = createRuntime({
+    config: {
+      dataDir: path.join(root, "data"),
+      workspaceDir: path.join(root, "workspace"),
+      brain: "mock",
+      sandbox: "none",
+      browser: false,
+      approvalSecret: SECRET,
+    },
+  });
   server = createIngressServer({ db: runtime.db, config: runtime.config });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const address = server.address();
@@ -34,7 +41,8 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const remove = (id: string) => fetch(`${base}/api/mcp/servers/delete`, { method: "POST", headers, body: JSON.stringify({ id }) });
+const remove = (id: string) =>
+  fetch(`${base}/api/mcp/servers/delete`, { method: "POST", headers, body: JSON.stringify({ id }) });
 
 describe("settings screens", () => {
   it("name the time zone routines run in", async () => {
@@ -43,7 +51,11 @@ describe("settings screens", () => {
   });
 
   it("name a removed MCP server in the audit log, not only its id", async () => {
-    const { id } = saveMcpServer(runtime.db, { name: "tracker", url: "https://mcp.tracker.example/mcp", authType: "none" });
+    const { id } = saveMcpServer(runtime.db, {
+      name: "tracker",
+      url: "https://mcp.tracker.example/mcp",
+      authType: "none",
+    });
     expect((await remove(id)).status).toBe(200);
     expect(listMcpServers(runtime.db)).toEqual([]);
     // Removing it again fails, and is not recorded as done.

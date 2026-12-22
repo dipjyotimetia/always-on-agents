@@ -38,10 +38,11 @@ One line per module is in the [module map](architecture.md#module-map).
 
 ```bash
 bun install --frozen-lockfile
-bun run typecheck    # tsc over src and tests (tsconfig.test.json), then over the UI (ui/tsconfig.json)
-bun run lint         # Biome, lint rules only (formatting is off)
-bun run test         # bun test
-bun run check        # typecheck, lint and test, in that order
+bun run typecheck    # bun check over src and tests (tsconfig.test.json), then over the UI (ui/tsconfig.json)
+bun run lint         # bun lint; the rules are in bunfig.toml
+bun run fmt          # format the code with bun fmt; fmt:check only reports
+bun run test         # bun test --parallel: files run at once, each in its own global object
+bun run check        # typecheck, lint, fmt:check and test, in that order
 bun run build        # build:server (tsc to dist/) and build:ui (Vite to dist/ui)
 bun run dev <cmd>    # run src/cli.ts directly, without building
 bun run dev:ui       # Vite dev server for the UI on :5173, proxying /api to the agent
@@ -53,7 +54,9 @@ bun run smoke:native dist/native/always-on-linux-arm64   # release checks for an
 scripts/image-smoke.sh <image> full|nobrowser [version]  # release checks for an image
 ```
 
-`scripts/build-native.ts` takes `--target bun-linux-x64-baseline|bun-linux-x64|bun-linux-arm64|bun-darwin-x64|bun-darwin-arm64` (default: this machine), `--version`, `--commit` and `--outfile`. It embeds every file in `dist/ui/assets` (source maps excepted) and fails when `index.html`, a stylesheet or a script chunk refers to an asset that is not there. It turns off `.env` and `bunfig.toml` autoloading in the executable, so a service never picks up files from its working directory.
+`scripts/build-native.ts` takes `--target bun-linux-x64-baseline|bun-linux-x64|bun-linux-arm64|bun-darwin-x64|bun-darwin-arm64` (default: this machine), `--version`, `--commit` and `--outfile`. It embeds every file in `dist/ui/assets` (source maps excepted) and fails when `index.html`, a stylesheet or a script chunk refers to an asset that is not there. It turns off `.env` and `bunfig.toml` autoloading in the executable, so a service never picks up files from its working directory. It embeds bytecode, which makes the file about 27 MB larger and lets commands start several times faster.
+
+Use `bun run check`, not `bun check`: Bun runs a script of that name when there is one, so both run everything. For types alone, use `bun run typecheck`. `tsc` is still used by `build:server`, which writes `dist/`.
 
 Run `bun run check` and `bun run build` before opening a pull request. `bun run check` does not need a build: the serving tests write their own stand-in for `dist/ui`.
 
@@ -74,7 +77,7 @@ The UI in [`ui/`](../ui) is React 19 with `@tanstack/react-query`, built by Vite
 - **Errors.** Every error body is `{ error, code }`. `code` is one of `ErrorCode` in `types.ts` (`invalid_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited` and so on); the message is for people and may change.
 - **Pure logic is tested.** `ui/src/lib/sse.ts`, `live-reducer.ts`, `route.ts`, `format.ts`, `transcript.ts`, `backoff.ts` and `batch.ts` have no React or DOM types; [`tests/ui-lib.test.ts`](../tests/ui-lib.test.ts) covers them with `bun test`.
 - **No inline code.** The page is served with `script-src 'self'; style-src 'self'`. Do not add inline `<script>` or `<style>`, `dangerouslySetInnerHTML`, `eval`, third-party origins or CSS-in-JS that injects `<style>` tags. Dynamic sizes use React's `style` prop, which writes through the CSSOM and is allowed.
-- **Same rules as `src`.** `ui/tsconfig.json` uses the same strict flags as the root config, and Biome lints `ui/`.
+- **Same rules as `src`.** `ui/tsconfig.json` uses the same strict flags as the root config, and `bun lint` covers `ui/`.
 
 To work on the UI with hot reload, run the agent and the Vite dev server side by side:
 
@@ -106,13 +109,18 @@ Imports use `.js` extensions (`NodeNext` resolution).
 
 ## Lint rules
 
-[Biome](../biome.json) runs its recommended rules over `src`, `tests`, `scripts` and `ui`, with these as errors:
+`bun lint` runs Bun's default rules (ESLint, typescript-eslint and React hooks recommended) over `src`, `tests`, `scripts` and `ui`, plus the ones in [`bunfig.toml`](../bunfig.toml). Warnings fail the run too. The ones you will meet most:
 
-- `noExplicitAny`: use `unknown` and narrow it;
-- `noNonNullAssertion` (allowed in tests): no `value!`;
-- `noUnsafeTypeAssertion` and `noUselessTypeAssertion`: no `as` casts that widen or lie about a type. Parse unknown data with zod schemas or the guards in [`src/util/json.ts`](../src/util/json.ts) (`isRecord`, `asRecord`, `recordOrEmpty`, `stringField`, `parseJson`);
-- `noFloatingPromises` and `noMisusedPromises`: await every promise, or mark a deliberate fire-and-forget with `void`;
-- `useImportType`, `useExportType`, `useNodejsImportProtocol` (`node:fs`, not `fs`), `noParameterAssign`, `noUnusedImports` and `noUnusedVariables`.
+- `no-explicit-any`: use `unknown` and narrow it;
+- `no-non-null-assertion` (allowed in tests): no `value!`;
+- `no-unsafe-type-assertion` and `no-unnecessary-type-assertion`: no `as` casts that widen or lie about a type. Parse unknown data with zod schemas or the guards in [`src/util/json.ts`](../src/util/json.ts) (`isRecord`, `asRecord`, `recordOrEmpty`, `stringField`, `parseJson`);
+- `no-floating-promises` and `no-misused-promises`: await every promise, or mark a deliberate fire-and-forget with `void`;
+- `consistent-type-imports`, `consistent-type-exports`, `prefer-node-protocol` (`node:fs`, not `fs`), `no-param-reassign` and `no-unused-vars`;
+- the `jsx-a11y` rules, for accessibility in the control UI.
+
+Silence a rule for one line with `// eslint-disable-next-line <rule> -- <reason>`. A comment that silences nothing fails the run.
+
+`bun fmt` formats TypeScript, CSS, HTML and JSON at 120 columns. Documents, examples and deployment files are left alone. The commit that formatted everything is in `.git-blame-ignore-revs`; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` to skip it in `git blame`.
 
 ## Tests
 

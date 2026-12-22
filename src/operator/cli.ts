@@ -15,7 +15,11 @@ import { api, issueText, routeUrl, type CallArgs, type Route } from "../http/ui/
 
 export async function prompt(label: string): Promise<string> {
   if (!process.stdin.isTTY) throw new Error("Use --password-stdin for non-interactive input.");
-  const output = new Writable({ write(_data, _encoding, done) { done(); } });
+  const output = new Writable({
+    write(_data, _encoding, done) {
+      done();
+    },
+  });
   const rl = createInterface({ input: process.stdin, output, terminal: true, historySize: 0 });
   const abort = new AbortController();
   rl.once("SIGINT", () => abort.abort());
@@ -39,7 +43,8 @@ export async function passwords(stdin: boolean, action: string) {
   }
   const current = change ? await prompt("Current password: ") : undefined;
   const password = await prompt(action === "login" ? "Password: " : "New password: ");
-  if (action !== "login" && password !== await prompt("Confirm password: ")) throw new Error("Passwords do not match.");
+  if (action !== "login" && password !== (await prompt("Confirm password: ")))
+    throw new Error("Passwords do not match.");
   return { current, password };
 }
 
@@ -73,8 +78,14 @@ export function serverOrigin(raw: string): string {
   const url = URL.parse(raw);
   if (!url) throw new Error("Invalid server origin.");
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (url.username || url.password || url.search || url.hash || url.pathname !== "/" ||
-      !(url.protocol === "https:" || (local && url.protocol === "http:"))) {
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== "/" ||
+    !(url.protocol === "https:" || (local && url.protocol === "http:"))
+  ) {
     throw new Error("Expected an HTTPS origin or loopback HTTP URL.");
   }
   return url.origin;
@@ -94,8 +105,12 @@ function credentials(origin: string) {
   const stored = existsSync(file) ? parseJsonObject(readFileSync(file, "utf8")) : {};
   return {
     async put(token: string) {
-      const keyring = process.env["AOA_CREDENTIAL_STORE"] !== "file" &&
-        await Bun.secrets.set({ ...key, value: token }).then(() => true, () => false);
+      const keyring =
+        process.env["AOA_CREDENTIAL_STORE"] !== "file" &&
+        (await Bun.secrets.set({ ...key, value: token }).then(
+          () => true,
+          () => false,
+        ));
       if (!keyring) console.error("Using owner-only session file.");
       save(file, JSON.stringify(keyring ? { origin, keyring } : { origin, token }));
     },
@@ -117,8 +132,11 @@ async function reach(origin: string, send: () => Promise<Response>): Promise<Res
   try {
     return await send();
   } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError") throw new Error(`${origin} did not answer within 15 seconds.`);
-    throw new Error(`Cannot reach ${origin} (${errorMessage(error)}). Start the agent there with \`always-on serve\`, or name another server with --server.`);
+    if (error instanceof Error && error.name === "TimeoutError")
+      throw new Error(`${origin} did not answer within 15 seconds.`);
+    throw new Error(
+      `Cannot reach ${origin} (${errorMessage(error)}). Start the agent there with \`always-on serve\`, or name another server with --server.`,
+    );
   }
 }
 
@@ -131,17 +149,27 @@ function remoteClient(server: string | undefined) {
     const checked = z.safeParse(route.body, parts.body ?? {});
     if (!checked.success) throw new Error(issueText(checked.error));
     const post = route.method === "POST";
-    const response = await reach(origin, () => fetch(origin + routeUrl(route, parts), {
-      method: route.method, redirect: "error", signal: AbortSignal.timeout(15000),
-      headers: { "x-aoa-csrf": "1", "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
-      ...(post ? { body: JSON.stringify(parts.body ?? {}) } : {}),
-    }));
+    const response = await reach(origin, () =>
+      fetch(origin + routeUrl(route, parts), {
+        method: route.method,
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          "x-aoa-csrf": "1",
+          "content-type": "application/json",
+          ...(token ? { authorization: "Bearer " + token } : {}),
+        },
+        ...(post ? { body: JSON.stringify(parts.body ?? {}) } : {}),
+      }),
+    );
     if (response.status === 401) throw new Error("Authentication failed. Check your password or log in again.");
     if (response.status === 429) throw new Error("Too many attempts. Retry in a minute.");
     const result: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const reason = isRecord(result) ? stringField(result, "error") : undefined;
-      throw new Error(reason ? `${cell(reason)} (HTTP ${response.status})` : `Control API returned HTTP ${response.status}.`);
+      throw new Error(
+        reason ? `${cell(reason)} (HTTP ${response.status})` : `Control API returned HTTP ${response.status}.`,
+      );
     }
     if (!isRecord(result)) throw new Error("Unexpected control API response.");
     return result;
@@ -183,7 +211,11 @@ export async function whoamiCommand(options: ServerOptions): Promise<void> {
   print(result, true);
 }
 
-export type RemoteAction = { kind: "status" } | { kind: "system" } | { kind: "approvals" } | { kind: "decide"; id: string; decision: "approved" | "denied" };
+export type RemoteAction =
+  | { kind: "status" }
+  | { kind: "system" }
+  | { kind: "approvals" }
+  | { kind: "decide"; id: string; decision: "approved" | "denied" };
 
 export async function remoteCommand(action: RemoteAction, options: ServerOptions & OutputOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
@@ -193,18 +225,25 @@ export async function remoteCommand(action: RemoteAction, options: ServerOptions
   else if (action.kind === "system") result = await request(api.system, {}, token);
   else if (action.kind === "approvals") {
     result = await request(api.approvals, { query: { pending: true } }, token);
-    printRows(Array.isArray(result["approvals"]) ? result["approvals"].filter(isRecord) : [], [
-      { header: "ID", value: (row) => stringField(row, "id") },
-      { header: "TOOL", value: (row) => stringField(row, "toolName") },
-      { header: "ASKED", value: (row) => when(stringField(row, "createdAt")) },
-      { header: "EXPIRES", value: (row) => when(stringField(row, "expiresAt")) },
-      { header: "SESSION", value: (row) => stringField(row, "sessionKey"), fill: true },
-    ], { ...options, empty: "nothing waits for approval", full: result });
+    printRows(
+      Array.isArray(result["approvals"]) ? result["approvals"].filter(isRecord) : [],
+      [
+        { header: "ID", value: (row) => stringField(row, "id") },
+        { header: "TOOL", value: (row) => stringField(row, "toolName") },
+        { header: "ASKED", value: (row) => when(stringField(row, "createdAt")) },
+        { header: "EXPIRES", value: (row) => when(stringField(row, "expiresAt")) },
+        { header: "SESSION", value: (row) => stringField(row, "sessionKey"), fill: true },
+      ],
+      { ...options, empty: "nothing waits for approval", full: result },
+    );
     return;
-  }
-  else {
+  } else {
     if (!/^[\w-]+$/.test(action.id)) throw new Error("Invalid approval id.");
-    result = await request(api.decideApproval, { params: { id: action.id }, body: { decision: action.decision } }, token);
+    result = await request(
+      api.decideApproval,
+      { params: { id: action.id }, body: { decision: action.decision } },
+      token,
+    );
   }
   print(result, true);
 }

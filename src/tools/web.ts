@@ -10,13 +10,18 @@ export function isPrivateAddress(address: string): boolean {
   const version = isIP(address);
   if (version === 4) {
     const [a = 0, b = 0] = address.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 ||
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
       address.startsWith("192.0.0.") ||
-      (a === 198 && (b === 18 || b === 19));
+      (a === 198 && (b === 18 || b === 19))
+    );
   }
   if (version === 6) {
     const lower = address.toLowerCase();
@@ -24,10 +29,21 @@ export function isPrivateAddress(address: string): boolean {
     // IPv4-compatible (::/96), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) can all reach IPv4 space.
     if (/^::[0-9a-f]{0,4}(:|\.|$)/.test(lower) && lower !== "::") return true;
     if (lower.startsWith("64:ff9b:") || lower.startsWith("2002:")) return true;
-    return lower === "::" || lower === "::1" || lower.startsWith("fc") || lower.startsWith("fd") ||
-      lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") ||
-      lower.startsWith("feb") || lower.startsWith("fec") || lower.startsWith("fed") ||
-      lower.startsWith("fee") || lower.startsWith("fef") || lower.startsWith("ff");
+    return (
+      lower === "::" ||
+      lower === "::1" ||
+      lower.startsWith("fc") ||
+      lower.startsWith("fd") ||
+      lower.startsWith("fe8") ||
+      lower.startsWith("fe9") ||
+      lower.startsWith("fea") ||
+      lower.startsWith("feb") ||
+      lower.startsWith("fec") ||
+      lower.startsWith("fed") ||
+      lower.startsWith("fee") ||
+      lower.startsWith("fef") ||
+      lower.startsWith("ff")
+    );
   }
   return true;
 }
@@ -47,7 +63,8 @@ function isMetadataAddress(address: string): boolean {
   if (lower.startsWith("::ffff:")) return isMetadataAddress(mappedIpv4(lower.slice(7)));
   if (isIP(lower) === 4) return lower.startsWith("169.254.") || lower === "100.100.100.200" || lower === "192.0.0.192";
   // The same IPv4 addresses, written for NAT64 (64:ff9b::a9fe:a9fe) or 6to4 (2002:a9fe:a9fe::).
-  const embedded = /^64:ff9b::([0-9a-f:.]+)$/.exec(lower)?.[1] ?? /^2002:([0-9a-f]{1,4}:[0-9a-f]{1,4})/.exec(lower)?.[1];
+  const embedded =
+    /^64:ff9b::([0-9a-f:.]+)$/.exec(lower)?.[1] ?? /^2002:([0-9a-f]{1,4}:[0-9a-f]{1,4})/.exec(lower)?.[1];
   if (embedded !== undefined && isIP(mappedIpv4(embedded)) === 4) return isMetadataAddress(mappedIpv4(embedded));
   return /^fe[89ab]/.test(lower) || lower.startsWith("fd00:ec2:");
 }
@@ -108,7 +125,11 @@ export async function fetchChecked(url: URL, addresses: readonly string[], init:
     const headers = new Headers(init.headers);
     headers.set("host", url.host);
     try {
-      return await fetch(pinned, { ...init, headers, ...(url.protocol === "https:" ? { tls: { serverName: name } } : {}) });
+      return await fetch(pinned, {
+        ...init,
+        headers,
+        ...(url.protocol === "https:" ? { tls: { serverName: name } } : {}),
+      });
     } catch (error) {
       // Try the next address only when this one never answered.
       if (!neverConnected(error)) throw error;
@@ -123,8 +144,10 @@ function decodeEntities(text: string): string {
     .replace(/&nbsp;/g, " ")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&#(\d{1,7});/g, (whole, code: string) => Number(code) > 0 && Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : whole)
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d{1,7});/g, (whole, code: string) =>
+      Number(code) > 0 && Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : whole,
+    )
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&");
 }
@@ -141,7 +164,9 @@ function linkTarget(raw: string, base?: string): string | undefined {
 
 /** Where the part of a page that is not text and starts at `at` ends; undefined for an ordinary tag. */
 function hiddenEnd(html: string, at: number, ends: Map<string, number>): number | undefined {
-  const name = html.startsWith("<!--", at) ? "!--" : /^<(script|style|noscript|svg)\b/i.exec(html.slice(at, at + 12))?.[1]?.toLowerCase();
+  const name = html.startsWith("<!--", at)
+    ? "!--"
+    : /^<(script|style|noscript|svg)\b/i.exec(html.slice(at, at + 12))?.[1]?.toLowerCase();
   if (name === undefined) return undefined;
   let end = ends.get(name) ?? 0;
   if (end <= at) {
@@ -206,12 +231,18 @@ export function textWindow(text: string, offset: number, limit: number): string 
   const start = Math.min(Math.max(0, Math.floor(offset)), text.length);
   const part = text.slice(start, start + limit);
   const end = start + part.length;
-  return end < text.length ? `${part}\n[cut at character ${end} of ${text.length}; call again with offset ${end} to read on]` : part;
+  return end < text.length
+    ? `${part}\n[cut at character ${end} of ${text.length}; call again with offset ${end} to read on]`
+    : part;
 }
 
 /** GET a public URL, following up to 5 redirects with each hop re-checked. `refused` says why the policy keeps a hop from the agent. */
 export async function webFetch(
-  config: Config, rawUrl: string, signal?: AbortSignal, offset = 0, refused: (url: string) => string | undefined = () => undefined,
+  config: Config,
+  rawUrl: string,
+  signal?: AbortSignal,
+  offset = 0,
+  refused: (url: string) => string | undefined = () => undefined,
 ): Promise<{ url: string; status: number; contentType: string; text: string }> {
   let url = new URL(rawUrl);
   for (let hop = 0; hop < 6; hop++) {
@@ -219,7 +250,10 @@ export async function webFetch(
     const response = await fetchChecked(url, addresses, {
       redirect: "manual",
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
-      headers: { "user-agent": "always-on-agents/0.2 (+web_fetch)", accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.5" },
+      headers: {
+        "user-agent": "always-on-agents/0.2 (+web_fetch)",
+        accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.5",
+      },
     });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
@@ -228,7 +262,8 @@ export async function webFetch(
       if (!next) throw new Error("the page redirects to an address that is not valid");
       url = next;
       const why = refused(url.href);
-      if (why !== undefined) throw new UntrustedError(`the page redirects to ${url.hostname}, which is refused by policy: ${why}`);
+      if (why !== undefined)
+        throw new UntrustedError(`the page redirects to ${url.hostname}, which is refused by policy: ${why}`);
       continue;
     }
     const contentType = response.headers.get("content-type") ?? "";
@@ -247,7 +282,12 @@ export async function webFetch(
     }
     const raw = Buffer.concat(chunks).toString("utf8");
     const text = /html/i.test(contentType) ? htmlToText(raw, url.href) : raw;
-    return { url: url.href, status: response.status, contentType, text: textWindow(text, offset, config.maxToolOutputBytes) };
+    return {
+      url: url.href,
+      status: response.status,
+      contentType,
+      text: textWindow(text, offset, config.maxToolOutputBytes),
+    };
   }
   throw new Error("too many redirects");
 }

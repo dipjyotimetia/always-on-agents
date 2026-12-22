@@ -64,21 +64,35 @@ export async function startEgressProxy(allowPrivate: boolean): Promise<EgressPro
     }
     const headers = { ...request.headers, host: url.host };
     for (const name of HOP_HEADERS) Reflect.deleteProperty(headers, name);
-    void assertPublicUrl(url, allowPrivate).then((addresses) => {
-      const upstream = proxyFor(url);
-      const outgoing = http.request(upstream ? {
-        host: bare(upstream.hostname), port: portOf(upstream), method: request.method, path: url.href,
-        headers: { ...headers, ...upstreamAuth(upstream) },
-      } : {
-        host: addresses[0], port: url.port || 80, method: request.method, path: `${url.pathname}${url.search}`, headers,
-      }, (incoming) => {
-        response.writeHead(incoming.statusCode ?? 502, incoming.headers);
-        incoming.pipe(response);
-      });
-      outgoing.on("error", (error) => refuse(502, errorMessage(error)));
-      response.on("close", () => outgoing.destroy());
-      request.pipe(outgoing);
-    }).catch((error: unknown) => refuse(403, errorMessage(error)));
+    void assertPublicUrl(url, allowPrivate)
+      .then((addresses) => {
+        const upstream = proxyFor(url);
+        const outgoing = http.request(
+          upstream
+            ? {
+                host: bare(upstream.hostname),
+                port: portOf(upstream),
+                method: request.method,
+                path: url.href,
+                headers: { ...headers, ...upstreamAuth(upstream) },
+              }
+            : {
+                host: addresses[0],
+                port: url.port || 80,
+                method: request.method,
+                path: `${url.pathname}${url.search}`,
+                headers,
+              },
+          (incoming) => {
+            response.writeHead(incoming.statusCode ?? 502, incoming.headers);
+            incoming.pipe(response);
+          },
+        );
+        outgoing.on("error", (error) => refuse(502, errorMessage(error)));
+        response.on("close", () => outgoing.destroy());
+        request.pipe(outgoing);
+      })
+      .catch((error: unknown) => refuse(403, errorMessage(error)));
   });
 
   server.on("connect", (request: http.IncomingMessage, client: Duplex, head: Buffer): void => {
@@ -172,11 +186,14 @@ function connected<T extends net.Socket>(socket: T, event: "connect" | "secureCo
 async function tunnel(proxy: URL, target: URL): Promise<net.Socket> {
   const host = bare(proxy.hostname);
   const port = portOf(proxy);
-  const socket = proxy.protocol === "https:"
-    ? await connected(tls.connect({ host, port, servername: host }), "secureConnect")
-    : await connected(net.connect({ host, port }), "connect");
+  const socket =
+    proxy.protocol === "https:"
+      ? await connected(tls.connect({ host, port, servername: host }), "secureConnect")
+      : await connected(net.connect({ host, port }), "connect");
   const authority = `${target.hostname}:${portOf(target)}`;
-  const auth = Object.entries(upstreamAuth(proxy)).map(([name, value]) => `${name}: ${value}\r\n`).join("");
+  const auth = Object.entries(upstreamAuth(proxy))
+    .map(([name, value]) => `${name}: ${value}\r\n`)
+    .join("");
   return await new Promise((resolve, reject) => {
     let reply = Buffer.alloc(0);
     const timer = setTimeout(() => socket.destroy(new Error("the upstream proxy did not answer")), CONNECT_TIMEOUT_MS);
@@ -194,7 +211,8 @@ async function tunnel(proxy: URL, target: URL): Promise<net.Socket> {
       reply = Buffer.concat([reply, chunk]);
       const end = reply.indexOf("\r\n\r\n");
       if (end < 0) return reply.length > 16_384 ? done(new Error("bad answer from the upstream proxy")) : undefined;
-      if (!/^HTTP\/1\.[01] 200\b/.test(reply.toString("latin1", 0, end))) return done(new Error("the upstream proxy refused the connection"));
+      if (!/^HTTP\/1\.[01] 200\b/.test(reply.toString("latin1", 0, end)))
+        return done(new Error("the upstream proxy refused the connection"));
       socket.pause();
       const rest = reply.subarray(end + 4);
       if (rest.length) socket.unshift(rest);

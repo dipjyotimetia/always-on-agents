@@ -5,15 +5,23 @@ import { createHash } from "node:crypto";
 export const MCP_PROTOCOL_VERSION = "2026-07-28";
 export const CLIENT_NAME = "always-on-agents";
 export const CLIENT_VERSION = "0.1.0";
-export const OAUTH_CLIENT_CREDENTIALS =
-  "io.modelcontextprotocol/oauth-client-credentials";
+export const OAUTH_CLIENT_CREDENTIALS = "io.modelcontextprotocol/oauth-client-credentials";
 
 import type { McpCapabilityConfig, McpFeatures } from "../http/ui/types.js";
 
 /** The settings unions are wire types too; they live with the control UI's types. */
 export {
-  APPROVAL_MODES, AUTH_TYPES, JWT_ALGS, LOG_LEVELS,
-  type ApprovalMode, type AuthType, type JwtAlg, type LogLevel, type McpCapabilityConfig, type McpFeatures, type McpRoot,
+  APPROVAL_MODES,
+  AUTH_TYPES,
+  JWT_ALGS,
+  LOG_LEVELS,
+  type ApprovalMode,
+  type AuthType,
+  type JwtAlg,
+  type LogLevel,
+  type McpCapabilityConfig,
+  type McpFeatures,
+  type McpRoot,
 } from "../http/ui/types.js";
 
 export class McpConfigError extends Error {}

@@ -68,7 +68,17 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-async function setup(args: string[], fake: { pullable?: string[]; cached?: string[]; buildFails?: boolean; running?: boolean; backupFails?: boolean; brokenStarts?: number } = {}) {
+async function setup(
+  args: string[],
+  fake: {
+    pullable?: string[];
+    cached?: string[];
+    buildFails?: boolean;
+    running?: boolean;
+    backupFails?: boolean;
+    brokenStarts?: number;
+  } = {},
+) {
   writeFileSync(log, "");
   const port = 20000 + Math.floor(Math.random() * 20000);
   const proc = Bun.spawn(["bash", SCRIPT, ...args, "--yes", "--dir", dir, "--port", String(port)], {
@@ -85,7 +95,9 @@ async function setup(args: string[], fake: { pullable?: string[]; cached?: strin
       FAKE_BROKEN: fake.brokenStarts ? String(fake.brokenStarts) : "",
       FAKE_BUILD_FAIL: fake.buildFails ? "1" : "",
     },
-    stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
   });
   const [code, out, err] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
   const calls = readFileSync(log, "utf8");
@@ -95,7 +107,9 @@ async function setup(args: string[], fake: { pullable?: string[]; cached?: strin
 function saved(key: string): string | undefined {
   const file = path.join(dir, ".env");
   if (!existsSync(file)) return undefined;
-  const line = readFileSync(file, "utf8").split("\n").findLast((item) => item.startsWith(`${key}=`));
+  const line = readFileSync(file, "utf8")
+    .split("\n")
+    .findLast((item) => item.startsWith(`${key}=`));
   return line?.slice(key.length + 1);
 }
 
@@ -135,7 +149,9 @@ describe("setup.sh image selection", () => {
   });
 
   it("pins an explicit release only after it is pulled", async () => {
-    const result = await setup(["--provider", "mock", "--image", `${REPO}:0.1.0-nobrowser`], { pullable: [`${REPO}:0.1.0-nobrowser`] });
+    const result = await setup(["--provider", "mock", "--image", `${REPO}:0.1.0-nobrowser`], {
+      pullable: [`${REPO}:0.1.0-nobrowser`],
+    });
     expect(result.code).toBe(0);
     expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0-nobrowser`);
   });
@@ -224,7 +240,11 @@ describe("setup.sh update", () => {
 
   it("goes back to the previous pin, and says so when that does not start either", async () => {
     await existing(`${REPO}:0.1.0`);
-    const result = await setup(["update", "--image", `${REPO}:0.2.0`], { pullable: [`${REPO}:0.2.0`], running: true, brokenStarts: 9 });
+    const result = await setup(["update", "--image", `${REPO}:0.2.0`], {
+      pullable: [`${REPO}:0.2.0`],
+      running: true,
+      brokenStarts: 9,
+    });
     expect(result.code).not.toBe(0);
     expect(result.output).toContain("did not come back either");
     expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0`);

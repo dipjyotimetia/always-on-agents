@@ -10,7 +10,8 @@ import { resolveForRead, truncate } from "./fs.js";
  */
 type Language = { name: string; patterns: RegExp[] };
 
-const CONTROL = /^\s*(if|else|for|while|switch|catch|return|do|try|with|elif|match|case|await|yield|throw|new|delete|typeof)\b/;
+const CONTROL =
+  /^\s*(if|else|for|while|switch|catch|return|do|try|with|elif|match|case|await|yield|throw|new|delete|typeof)\b/;
 
 const TS: Language = {
   name: "TypeScript/JavaScript",
@@ -23,12 +24,21 @@ const TS: Language = {
 };
 
 const LANGUAGES: Record<string, Language> = {
-  ".ts": TS, ".tsx": TS, ".mts": TS, ".cts": TS, ".js": TS, ".jsx": TS, ".mjs": TS, ".cjs": TS,
+  ".ts": TS,
+  ".tsx": TS,
+  ".mts": TS,
+  ".cts": TS,
+  ".js": TS,
+  ".jsx": TS,
+  ".mjs": TS,
+  ".cjs": TS,
   ".py": { name: "Python", patterns: [/^\s*(async\s+)?def\s+\w+/, /^\s*class\s+\w+/] },
   ".go": { name: "Go", patterns: [/^func\s/, /^type\s+\w+/, /^(var|const)\s+\w+/] },
   ".rs": {
     name: "Rust",
-    patterns: [/^\s*(pub(\([\w:]+\))?\s+)?(async\s+)?(unsafe\s+)?(const\s+)?(fn|struct|enum|trait|impl|mod|type|union|macro_rules!)\b/],
+    patterns: [
+      /^\s*(pub(\([\w:]+\))?\s+)?(async\s+)?(unsafe\s+)?(const\s+)?(fn|struct|enum|trait|impl|mod|type|union|macro_rules!)\b/,
+    ],
   },
   ".sh": { name: "Shell", patterns: [/^\s*(function\s+)?[\w-]+\s*\(\)\s*\{?/, /^\s*function\s+[\w-]+/] },
   ".bash": { name: "Shell", patterns: [/^\s*(function\s+)?[\w-]+\s*\(\)\s*\{?/, /^\s*function\s+[\w-]+/] },
@@ -54,7 +64,9 @@ export function outlineText(fileName: string, text: string): string {
   const language = LANGUAGES[path.extname(fileName).toLowerCase()];
   const lines = text.split("\n");
   if (!language) {
-    throw new Error(`no outline for ${path.extname(fileName) || "this file type"} (${lines.length} lines); use read_file with offset and limit`);
+    throw new Error(
+      `no outline for ${path.extname(fileName) || "this file type"} (${lines.length} lines); use read_file with offset and limit`,
+    );
   }
   const entries: string[] = [];
   let inBlockComment = false;
@@ -70,13 +82,22 @@ export function outlineText(fileName: string, text: string): string {
         inBlockComment = true;
         continue;
       }
-      if (trimmed.startsWith("//") || trimmed.startsWith("*") || (trimmed.startsWith("#") && language.name !== "Rust")) {
+      if (
+        trimmed.startsWith("//") ||
+        trimmed.startsWith("*") ||
+        (trimmed.startsWith("#") && language.name !== "Rust")
+      ) {
         continue;
       }
       if (CONTROL.test(line)) continue;
     }
     if (!language.patterns.some((pattern) => pattern.test(line))) continue;
-    entries.push(`${index + 1}\t${line.replace(/\s*\{\s*$/, "").trimEnd().slice(0, 200)}`);
+    entries.push(
+      `${index + 1}\t${line
+        .replace(/\s*\{\s*$/, "")
+        .trimEnd()
+        .slice(0, 200)}`,
+    );
     if (entries.length >= MAX_ENTRIES) {
       entries.push(`[outline stopped at ${MAX_ENTRIES} entries]`);
       break;

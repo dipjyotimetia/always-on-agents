@@ -418,10 +418,22 @@ CREATE INDEX IF NOT EXISTS read_outbox_reported ON outbox(json_extract(meta, '$.
  * not input: they are interpolated into the trigger DDL below.
  */
 const CHANGE_TRIGGERS: readonly (readonly [table: string, topic: string])[] = [
-  ["events", "events"], ["outbox", "outbox"], ["deferred_calls", "approvals"], ["sessions", "sessions"],
-  ["run_log", "runs"], ["timers", "schedules"], ["routines", "schedules"], ["wallet_entries", "wallet"],
-  ["offers", "outreach"], ["mcp_servers", "mcp"], ["mcp_elicitations", "mcp"], ["secret_access", "secrets"],
-  ["vault_entries", "secrets"], ["standing_rules", "rules"], ["audit_log", "audit"], ["tool_calls", "tool_calls"],
+  ["events", "events"],
+  ["outbox", "outbox"],
+  ["deferred_calls", "approvals"],
+  ["sessions", "sessions"],
+  ["run_log", "runs"],
+  ["timers", "schedules"],
+  ["routines", "schedules"],
+  ["wallet_entries", "wallet"],
+  ["offers", "outreach"],
+  ["mcp_servers", "mcp"],
+  ["mcp_elicitations", "mcp"],
+  ["secret_access", "secrets"],
+  ["vault_entries", "secrets"],
+  ["standing_rules", "rules"],
+  ["audit_log", "audit"],
+  ["tool_calls", "tool_calls"],
 ];
 
 function createSchema(db: Db): void {
@@ -439,9 +451,13 @@ function createSchema(db: Db): void {
 
 /** True once a session has read untrusted content; it stays set for the life of the session. */
 export function isSessionTainted(db: Db, inboxId: string, sessionKey: string): boolean {
-  return db.query<{ tainted: number }, [string, string]>(
-    "SELECT tainted FROM sessions WHERE session_key = ? AND inbox_id = ?",
-  ).get(sessionKey, inboxId)?.tainted === 1;
+  return (
+    db
+      .query<{ tainted: number }, [string, string]>(
+        "SELECT tainted FROM sessions WHERE session_key = ? AND inbox_id = ?",
+      )
+      .get(sessionKey, inboxId)?.tainted === 1
+  );
 }
 
 export function markSessionTainted(db: Db, inboxId: string, sessionKey: string): void {
@@ -490,12 +506,14 @@ const txDepth = new WeakMap<Db, number>();
  */
 export function withTransaction<T>(db: Db, fn: () => T): T {
   if ((txDepth.get(db) ?? 0) > 0) return fn();
-  return db.transaction(() => {
-    txDepth.set(db, 1);
-    try {
-      return fn();
-    } finally {
-      txDepth.set(db, 0);
-    }
-  }).immediate();
+  return db
+    .transaction(() => {
+      txDepth.set(db, 1);
+      try {
+        return fn();
+      } finally {
+        txDepth.set(db, 0);
+      }
+    })
+    .immediate();
 }

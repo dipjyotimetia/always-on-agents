@@ -117,7 +117,11 @@ export function costMicros(costUsd: number): number {
 }
 
 export function walletIsOpen(db: Db, account: string): boolean {
-  return db.query("SELECT 1 FROM wallet_entries WHERE account_id = ? AND kind IN ('fund','transfer_in') LIMIT 1").get(account) !== null;
+  return (
+    db
+      .query("SELECT 1 FROM wallet_entries WHERE account_id = ? AND kind IN ('fund','transfer_in') LIMIT 1")
+      .get(account) !== null
+  );
 }
 
 export function walletCanCoverRun(db: Db, account: string, reservation: number): boolean {
@@ -127,19 +131,23 @@ export function walletCanCoverRun(db: Db, account: string, reservation: number):
 
 export function walletTotals(db: Db, account: string, now = nowIso()): WalletTotals {
   // Each run adds entries and asks for these sums several times, so they read only an index (read_wallet_sums).
-  const sums = db.prepare<{ credited: number; spent: number }, [string]>(
-    `SELECT
+  const sums = db
+    .prepare<{ credited: number; spent: number }, [string]>(
+      `SELECT
        (SELECT COALESCE(SUM(amount), 0) FROM wallet_entries WHERE account_id = ?1 AND kind IN ('fund','transfer_in')) AS credited,
        (SELECT COALESCE(SUM(amount), 0) FROM wallet_entries WHERE account_id = ?1 AND kind IN ('debit','commit','transfer_out')) AS spent`,
-  ).get(account);
-  const holds = db.prepare<{ remaining: number }, [string, string]>(
-    `SELECT h.amount - COALESCE((
+    )
+    .get(account);
+  const holds = db
+    .prepare<{ remaining: number }, [string, string]>(
+      `SELECT h.amount - COALESCE((
        SELECT SUM(c.amount) FROM wallet_entries c
        WHERE c.hold_id = h.id AND c.kind IN ('commit','release')
      ), 0) AS remaining
      FROM wallet_entries h
      WHERE +h.account_id = ? AND h.kind = 'hold' AND h.expires_at > ?`, // "+": pick the few open ones by date, not every hold of the account
-  ).all(account, now);
+    )
+    .all(account, now);
   const held = holds.reduce((sum, row) => sum + Math.max(0, row.remaining), 0);
   const credited = sums?.credited ?? 0;
   const spent = sums?.spent ?? 0;
@@ -155,9 +163,9 @@ export function walletTotals(db: Db, account: string, now = nowIso()): WalletTot
 export function walletView(db: Db, account: string, limit = 20): WalletView {
   const id = accountId(account);
   const totals = walletTotals(db, id);
-  const rows = db.prepare<Entry, [string, number]>(
-    `SELECT * FROM wallet_entries WHERE account_id = ? ORDER BY id DESC LIMIT ?`,
-  ).all(id, limit);
+  const rows = db
+    .prepare<Entry, [string, number]>(`SELECT * FROM wallet_entries WHERE account_id = ? ORDER BY id DESC LIMIT ?`)
+    .all(id, limit);
   return {
     accountId: id,
     ...totals,
@@ -191,10 +199,7 @@ export function debitAccount(db: Db, post: Post): Entry {
   });
 }
 
-export function placeHold(
-  db: Db,
-  post: Post & { ttlMs: number },
-): Entry {
+export function placeHold(db: Db, post: Post & { ttlMs: number }): Entry {
   const input = normalize(post);
   if (!Number.isSafeInteger(post.ttlMs) || post.ttlMs < 1) {
     throw new LedgerError("invalid", "hold ttl must be a positive integer");
@@ -288,14 +293,16 @@ export function releaseExpiredHolds(db: Db, now = nowIso()): number {
   // After the clock was set back, a hold can expire before `last` again.
   const since = last <= now ? last : "";
   const released = withTransaction(db, () => {
-    const holds = db.prepare<Entry & { remaining: number }, [string, string]>(
-      `SELECT * FROM (
+    const holds = db
+      .prepare<Entry & { remaining: number }, [string, string]>(
+        `SELECT * FROM (
          SELECT h.*, h.amount - COALESCE((
            SELECT SUM(c.amount) FROM wallet_entries c WHERE c.hold_id = h.id AND c.kind IN ('commit','release')
          ), 0) AS remaining
          FROM wallet_entries h WHERE h.kind = 'hold' AND h.expires_at >= ? AND h.expires_at <= ?
        ) WHERE remaining > 0`,
-    ).all(since, now);
+      )
+      .all(since, now);
     for (const hold of holds) {
       insertEntry(db, {
         accountId: hold.account_id,
@@ -314,14 +321,17 @@ export function releaseExpiredHolds(db: Db, now = nowIso()): number {
   return released;
 }
 
-export function transfer(db: Db, opts: {
-  from: string;
-  to: string;
-  amount: number;
-  idempotencyKey: string;
-  reason: string;
-  actor: LedgerActor;
-}): { out: Entry; in: Entry } {
+export function transfer(
+  db: Db,
+  opts: {
+    from: string;
+    to: string;
+    amount: number;
+    idempotencyKey: string;
+    reason: string;
+    actor: LedgerActor;
+  },
+): { out: Entry; in: Entry } {
   const from = accountId(opts.from);
   const to = accountId(opts.to);
   if (from === to) throw new LedgerError("invalid", "cannot transfer to the same account");
@@ -332,8 +342,12 @@ export function transfer(db: Db, opts: {
     const existingOut = findKey(db, from, key);
     const existingIn = findKey(db, to, key);
     if (existingOut && existingIn) {
-      if (existingOut.kind !== "transfer_out" || existingIn.kind !== "transfer_in"
-        || existingOut.amount !== amount || existingIn.amount !== amount) {
+      if (
+        existingOut.kind !== "transfer_out" ||
+        existingIn.kind !== "transfer_in" ||
+        existingOut.amount !== amount ||
+        existingIn.amount !== amount
+      ) {
         throw new LedgerError("conflict", "idempotency key reused for a different transfer");
       }
       return { out: existingOut, in: existingIn };
@@ -341,10 +355,20 @@ export function transfer(db: Db, opts: {
     if (existingOut || existingIn) throw new LedgerError("conflict", "incomplete transfer");
     assertAvailable(db, from, amount);
     const out = insertEntry(db, {
-      accountId: from, kind: "transfer_out", amount, idempotencyKey: key, reason, actor: opts.actor,
+      accountId: from,
+      kind: "transfer_out",
+      amount,
+      idempotencyKey: key,
+      reason,
+      actor: opts.actor,
     });
     const incoming = insertEntry(db, {
-      accountId: to, kind: "transfer_in", amount, idempotencyKey: key, reason, actor: opts.actor,
+      accountId: to,
+      kind: "transfer_in",
+      amount,
+      idempotencyKey: key,
+      reason,
+      actor: opts.actor,
     });
     return { out, in: incoming };
   });
@@ -407,35 +431,42 @@ function samePost(existing: Entry, kind: LedgerKind, amount: number): Entry {
 }
 
 function findKey(db: Db, account: string, key: string): Entry | undefined {
-  return db.prepare<Entry, [string, string]>(
-    `SELECT * FROM wallet_entries WHERE account_id = ? AND idempotency_key = ?`,
-  ).get(account, key) ?? undefined;
+  return (
+    db
+      .prepare<Entry, [string, string]>(`SELECT * FROM wallet_entries WHERE account_id = ? AND idempotency_key = ?`)
+      .get(account, key) ?? undefined
+  );
 }
 
-function insertEntry(db: Db, input: {
-  accountId: string;
-  kind: LedgerKind;
-  amount: number;
-  idempotencyKey: string;
-  reason: string;
-  actor: LedgerActor;
-  holdId?: number;
-  expiresAt?: string;
-}): Entry {
-  const result = db.prepare(
-    `INSERT INTO wallet_entries
+function insertEntry(
+  db: Db,
+  input: {
+    accountId: string;
+    kind: LedgerKind;
+    amount: number;
+    idempotencyKey: string;
+    reason: string;
+    actor: LedgerActor;
+    holdId?: number;
+    expiresAt?: string;
+  },
+): Entry {
+  const result = db
+    .prepare(
+      `INSERT INTO wallet_entries
       (account_id, kind, amount, idempotency_key, hold_id, reason, actor, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    input.accountId,
-    input.kind,
-    input.amount,
-    input.idempotencyKey,
-    input.holdId ?? null,
-    input.reason,
-    input.actor,
-    input.expiresAt ?? null,
-  );
+    )
+    .run(
+      input.accountId,
+      input.kind,
+      input.amount,
+      input.idempotencyKey,
+      input.holdId ?? null,
+      input.reason,
+      input.actor,
+      input.expiresAt ?? null,
+    );
   const id = Number(result.lastInsertRowid);
   const row = db.prepare<Entry, [number]>(`SELECT * FROM wallet_entries WHERE id = ?`).get(id);
   if (!row) throw new LedgerError("invalid", "wallet entry was not stored");

@@ -1,7 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
-import { WEBHOOK_ENCODINGS, WEBHOOK_TYPES, type WebhookRow, type WebhookSavedResponse, type WebhooksResponse } from "../../../src/http/ui/types.js";
+import {
+  WEBHOOK_ENCODINGS,
+  WEBHOOK_TYPES,
+  type WebhookRow,
+  type WebhookSavedResponse,
+  type WebhooksResponse,
+} from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { Copy } from "../components/Copy.js";
@@ -17,11 +23,22 @@ import { formatRoute, newRoutineHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 import { useRecordDraft } from "../lib/record-draft.js";
 import {
-  EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, withWebhook, type WebhookDraft,
+  EVENT_EXAMPLES,
+  SECRET_LABELS,
+  secretWays,
+  SETUP_HINTS,
+  TYPE_LABELS,
+  usesHeader,
+  webhookBody,
+  webhookDraft,
+  withType,
+  withWebhook,
+  type WebhookDraft,
 } from "../lib/webhook-form.js";
 
 const NEW = "new webhook";
-const GUIDE = "https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/webhooks.md#let-services-on-the-internet-reach-it";
+const GUIDE =
+  "https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/webhooks.md#let-services-on-the-internet-reach-it";
 
 function state(hook: WebhookRow): { tone: Tone; text: string } {
   if (!hook.enabled) return { tone: "neutral", text: "off" };
@@ -29,27 +46,49 @@ function state(hook: WebhookRow): { tone: Tone; text: string } {
   return hook.lastEventAt ? { tone: "ok", text: "receiving" } : { tone: "neutral", text: "no events yet" };
 }
 
-function WebhookList({ webhooks, selected, onNew }: { webhooks: readonly WebhookRow[]; selected: string | null; onNew(): void }) {
+function WebhookList({
+  webhooks,
+  selected,
+  onNew,
+}: {
+  webhooks: readonly WebhookRow[];
+  selected: string | null;
+  onNew(): void;
+}) {
   return (
     <section className="panel split-list" aria-label="Webhooks">
       <header className="panel-head">
         <h2>Services</h2>
-        <Button size="small" icon={<IconPlus />} onClick={onNew}>Add</Button>
+        <Button size="small" icon={<IconPlus />} onClick={onNew}>
+          Add
+        </Button>
       </header>
       {webhooks.length === 0 ? (
-        <EmptyState>No webhooks yet. Add one to let GitHub, Stripe or another service start work when something happens there.</EmptyState>
+        <EmptyState>
+          No webhooks yet. Add one to let GitHub, Stripe or another service start work when something happens there.
+        </EmptyState>
       ) : (
         <ul className="list">
           {webhooks.map((hook) => {
             const { tone, text } = state(hook);
             return (
               <li key={hook.name}>
-                <a className="list-item" href={formatRoute({ view: "webhooks", param: hook.name })} aria-current={hook.name === selected ? "true" : undefined}>
+                <a
+                  className="list-item"
+                  href={formatRoute({ view: "webhooks", param: hook.name })}
+                  aria-current={hook.name === selected ? "true" : undefined}
+                >
                   <span className="list-title">{hook.name}</span>
-                  <span className="list-summary wrap">{hook.events.length ? hook.events.join(", ") : "every event"}</span>
+                  <span className="list-summary wrap">
+                    {hook.events.length ? hook.events.join(", ") : "every event"}
+                  </span>
                   <span className="list-meta">
                     <Badge tone={tone}>{text}</Badge>
-                    {hook.lastEventAt ? <span>last <Ago at={hook.lastEventAt} /></span> : null}
+                    {hook.lastEventAt ? (
+                      <span>
+                        last <Ago at={hook.lastEventAt} />
+                      </span>
+                    ) : null}
                   </span>
                 </a>
               </li>
@@ -61,7 +100,15 @@ function WebhookList({ webhooks, selected, onNew }: { webhooks: readonly Webhook
   );
 }
 
-function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; onSaved(result: WebhookSavedResponse): void; onOpen?(name: string): void }) {
+function WebhookForm({
+  hook,
+  onSaved,
+  onOpen,
+}: {
+  hook: WebhookRow | undefined;
+  onSaved(result: WebhookSavedResponse): void;
+  onOpen?(name: string): void;
+}) {
   const client = useQueryClient();
   const [draft, setDraft] = useRecordDraft<WebhookDraft>(webhookDraft(hook));
   const change = (patch: Partial<WebhookDraft>) => setDraft((current) => ({ ...current, ...patch }));
@@ -70,7 +117,10 @@ function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; 
     success: (result) => `Saved ${result.webhook.name}`,
     invalidates: [keys.webhooks, keys.schedules, keys.secrets],
     onSuccess: (result) => {
-      client.setQueryData<WebhooksResponse>(keys.webhooks, (data) => data && { ...data, webhooks: withWebhook(data.webhooks, result.webhook) });
+      client.setQueryData<WebhooksResponse>(
+        keys.webhooks,
+        (data) => data && { ...data, webhooks: withWebhook(data.webhooks, result.webhook) },
+      );
       setDraft(webhookDraft(result.webhook));
       onSaved(result);
     },
@@ -86,48 +136,130 @@ function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; 
     >
       {hook ? null : (
         <div className="form-row">
-          <Field label="Service"><Select value={draft.type} options={WEBHOOK_TYPES} labels={TYPE_LABELS} onChange={(type) => setDraft((current) => withType(current, type))} /></Field>
+          <Field label="Service">
+            <Select
+              value={draft.type}
+              options={WEBHOOK_TYPES}
+              labels={TYPE_LABELS}
+              onChange={(type) => setDraft((current) => withType(current, type))}
+            />
+          </Field>
           <Field label="Name" hint="Lowercase letters, digits and hyphens. Routines start on this name.">
-            <input required maxLength={30} pattern="[a-z][a-z0-9\-]*" title="Lowercase letters, digits and hyphens, starting with a letter." autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
+            <input
+              required
+              maxLength={30}
+              pattern="[a-z][a-z0-9\-]*"
+              title="Lowercase letters, digits and hyphens, starting with a letter."
+              autoComplete="off"
+              spellCheck={false}
+              value={draft.name}
+              onChange={(event) => change({ name: event.target.value })}
+            />
           </Field>
         </div>
       )}
-      <Field label="Events" hint={`Separate them with commas, such as ${EVENT_EXAMPLES[draft.type]}. Each event the agent takes starts a model run; empty takes all of them.`}>
-        <textarea rows={2} className="mono" spellCheck={false} value={draft.events} onChange={(event) => change({ events: event.target.value })} />
+      <Field
+        label="Events"
+        hint={`Separate them with commas, such as ${EVENT_EXAMPLES[draft.type]}. Each event the agent takes starts a model run; empty takes all of them.`}
+      >
+        <textarea
+          rows={2}
+          className="mono"
+          spellCheck={false}
+          value={draft.events}
+          onChange={(event) => change({ events: event.target.value })}
+        />
       </Field>
       {usesHeader(draft.type) ? (
         <div className="form-row">
-          <Field label="Header" hint={draft.type === "hmac" ? "The one that holds the signature." : "The one that holds the token."}>
-            <input required maxLength={64} pattern="[A-Za-z0-9\-]+" title="A header name: letters, digits and hyphens." placeholder={draft.type === "hmac" ? "X-Signature" : "Authorization"} autoComplete="off" spellCheck={false} value={draft.header} onChange={(event) => change({ header: event.target.value })} />
+          <Field
+            label="Header"
+            hint={draft.type === "hmac" ? "The one that holds the signature." : "The one that holds the token."}
+          >
+            <input
+              required
+              maxLength={64}
+              pattern="[A-Za-z0-9\-]+"
+              title="A header name: letters, digits and hyphens."
+              placeholder={draft.type === "hmac" ? "X-Signature" : "Authorization"}
+              autoComplete="off"
+              spellCheck={false}
+              value={draft.header}
+              onChange={(event) => change({ header: event.target.value })}
+            />
           </Field>
           {draft.type === "hmac" ? (
             <>
               <Field label="Text before the signature" hint="Such as sha256=. Often none.">
-                <input maxLength={20} autoComplete="off" spellCheck={false} value={draft.prefix} onChange={(event) => change({ prefix: event.target.value })} />
+                <input
+                  maxLength={20}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={draft.prefix}
+                  onChange={(event) => change({ prefix: event.target.value })}
+                />
               </Field>
-              <Field label="Written as"><Select value={draft.encoding} options={WEBHOOK_ENCODINGS} onChange={(encoding) => change({ encoding })} /></Field>
+              <Field label="Written as">
+                <Select
+                  value={draft.encoding}
+                  options={WEBHOOK_ENCODINGS}
+                  onChange={(encoding) => change({ encoding })}
+                />
+              </Field>
             </>
           ) : null}
         </div>
       ) : null}
       <div className="form-row">
-        <Field label="Signing secret" hint={draft.way === "make" ? "You see it once after saving, to give to the service." : undefined}>
-          <Select value={draft.way} options={secretWays(draft.type, hook !== undefined)} labels={SECRET_LABELS} onChange={(way) => change({ way })} />
+        <Field
+          label="Signing secret"
+          hint={draft.way === "make" ? "You see it once after saving, to give to the service." : undefined}
+        >
+          <Select
+            value={draft.way}
+            options={secretWays(draft.type, hook !== undefined)}
+            labels={SECRET_LABELS}
+            onChange={(way) => change({ way })}
+          />
         </Field>
         {draft.way === "paste" ? (
           <Field label="Secret" hint="Copy it from the service. It is sealed in the vault and not shown again.">
-            <input required type="password" autoComplete="off" maxLength={8000} value={draft.secret} onChange={(event) => change({ secret: event.target.value })} />
+            <input
+              required
+              type="password"
+              autoComplete="off"
+              maxLength={8000}
+              value={draft.secret}
+              onChange={(event) => change({ secret: event.target.value })}
+            />
           </Field>
         ) : null}
         {draft.way === "reference" ? (
           <Field label="Where it is" hint="op://vault/item/field, vault:name or env:NAME.">
-            <input required className="mono" maxLength={500} autoComplete="off" spellCheck={false} value={draft.secretRef} onChange={(event) => change({ secretRef: event.target.value })} />
+            <input
+              required
+              className="mono"
+              maxLength={500}
+              autoComplete="off"
+              spellCheck={false}
+              value={draft.secretRef}
+              onChange={(event) => change({ secretRef: event.target.value })}
+            />
           </Field>
         ) : null}
       </div>
-      <Check label="Accept events" hint="Off keeps these settings and refuses requests." checked={draft.enabled} onChange={(enabled) => change({ enabled })} />
+      <Check
+        label="Accept events"
+        hint="Off keeps these settings and refuses requests."
+        checked={draft.enabled}
+        onChange={(enabled) => change({ enabled })}
+      />
       <FormProblem action={save} />
-      <div className="actions"><Button type="submit" variant="primary" disabled={save.isPending}>{hook ? "Save changes" : "Add webhook"}</Button></div>
+      <div className="actions">
+        <Button type="submit" variant="primary" disabled={save.isPending}>
+          {hook ? "Save changes" : "Add webhook"}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -142,18 +274,40 @@ function Routines({ hook }: { hook: WebhookRow }) {
     <div className="stack">
       {routines.length ? (
         <p>
-          Starts {routines.map((routine, index) => (
-            <span key={routine.name}>{index ? ", " : ""}<a href={formatRoute({ view: "schedules", param: routine.name })}>{routine.name}</a>{routine.status === "active" ? "" : " (paused)"}</span>
-          ))}.
+          Starts{" "}
+          {routines.map((routine, index) => (
+            <span key={routine.name}>
+              {index ? ", " : ""}
+              <a href={formatRoute({ view: "schedules", param: routine.name })}>{routine.name}</a>
+              {routine.status === "active" ? "" : " (paused)"}
+            </span>
+          ))}
+          .
         </p>
-      ) : <p>No routine starts on these events yet, so the agent decides by itself what to do with each one.</p>}
-      <div className="actions"><a className="btn btn-small" href={newRoutineHref(hook.name)}>New routine for these events</a></div>
+      ) : (
+        <p>No routine starts on these events yet, so the agent decides by itself what to do with each one.</p>
+      )}
+      <div className="actions">
+        <a className="btn btn-small" href={newRoutineHref(hook.name)}>
+          New routine for these events
+        </a>
+      </div>
     </div>
   );
 }
 
-function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
-  hook: WebhookRow; funnel: boolean; secret: string | null; onSaved(result: WebhookSavedResponse): void; onBack(): void;
+function WebhookDetail({
+  hook,
+  funnel,
+  secret,
+  onSaved,
+  onBack,
+}: {
+  hook: WebhookRow;
+  funnel: boolean;
+  secret: string | null;
+  onSaved(result: WebhookSavedResponse): void;
+  onBack(): void;
 }) {
   const confirm = useConfirm();
   const remove = useAction({
@@ -168,10 +322,15 @@ function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
   return (
     <section className="panel split-detail" aria-label={`Webhook ${hook.name}`}>
       <header className="panel-head">
-        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>Back</Button>
+        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
+          Back
+        </Button>
         <div className="chat-title">
           <h2 className="wrap">{hook.name}</h2>
-          <p className="list-meta"><Badge tone={tone}>{text}</Badge><span>{TYPE_LABELS[hook.type]}</span></p>
+          <p className="list-meta">
+            <Badge tone={tone}>{text}</Badge>
+            <span>{TYPE_LABELS[hook.type]}</span>
+          </p>
         </div>
         <Button
           size="small"
@@ -191,31 +350,55 @@ function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
         </Button>
       </header>
       <div className="panel-body stack-large">
-        {hook.secretProblem ? <p className="banner banner-bad wrap" role="alert">{hook.secretProblem}. Every request is refused until this is fixed.</p> : null}
+        {hook.secretProblem ? (
+          <p className="banner banner-bad wrap" role="alert">
+            {hook.secretProblem}. Every request is refused until this is fixed.
+          </p>
+        ) : null}
         {secret ? (
           <div className="secret-once" role="status">
-            <p><b>Give the service this secret now.</b> It is sealed in the vault and not shown again.</p>
+            <p>
+              <b>Give the service this secret now.</b> It is sealed in the vault and not shown again.
+            </p>
             <Copy label="the secret" value={secret} />
           </div>
         ) : null}
         <div className="stack">
-          <p>{setup ?? "Give the service this address."} {setup ? "The address is:" : ""}</p>
+          <p>
+            {setup ?? "Give the service this address."} {setup ? "The address is:" : ""}
+          </p>
           <Copy label="the address" value={hook.url} />
           {funnel ? null : (
             <p className="hint">
-              This address works from this machine and your private network. For a service on the internet, <a href={GUIDE} target="_blank" rel="noreferrer">publish it with Tailscale Funnel</a> or your own proxy.
+              This address works from this machine and your private network. For a service on the internet,{" "}
+              <a href={GUIDE} target="_blank" rel="noreferrer">
+                publish it with Tailscale Funnel
+              </a>{" "}
+              or your own proxy.
             </p>
           )}
         </div>
         <KeyValue
           items={[
-            { term: "Last event", value: hook.lastEventAt ? <><Ago at={hook.lastEventAt} />, <a href={formatRoute({ view: "logs", param: null })}>see the logs</a></> : "none yet" },
+            {
+              term: "Last event",
+              value: hook.lastEventAt ? (
+                <>
+                  <Ago at={hook.lastEventAt} />, <a href={formatRoute({ view: "logs", param: null })}>see the logs</a>
+                </>
+              ) : (
+                "none yet"
+              ),
+            },
             { term: "Secret", value: hook.secretRef, mono: true },
           ]}
         />
         <Routines hook={hook} />
         <WebhookForm hook={hook} onSaved={onSaved} />
-        <p className="hint-block">Events from a webhook stay untrusted, whatever their signature: it proves which service sent them, not that the author means well. Risky steps in those runs still ask you.</p>
+        <p className="hint-block">
+          Events from a webhook stay untrusted, whatever their signature: it proves which service sent them, not that
+          the author means well. Risky steps in those runs still ask you.
+        </p>
       </div>
     </section>
   );
@@ -242,7 +425,15 @@ function Problems({ data }: { data: WebhooksResponse }) {
                   size="small"
                   disabled={remove.isPending}
                   onClick={async () => {
-                    if (await confirm({ title: `Remove ${name}?`, body: "Its entry is taken out of the file. You can add it again here.", confirm: "Remove", tone: "danger" })) remove.mutate(name);
+                    if (
+                      await confirm({
+                        title: `Remove ${name}?`,
+                        body: "Its entry is taken out of the file. You can add it again here.",
+                        confirm: "Remove",
+                        tone: "danger",
+                      })
+                    )
+                      remove.mutate(name);
                   }}
                 >
                   Remove
@@ -252,7 +443,10 @@ function Problems({ data }: { data: WebhooksResponse }) {
           );
         })}
       </ul>
-      <p className="hint wrap">These are in <span className="mono">{data.configPath}</span>. Correct them there, or remove them and add them again.</p>
+      <p className="hint wrap">
+        These are in <span className="mono">{data.configPath}</span>. Correct them there, or remove them and add them
+        again.
+      </p>
     </Panel>
   );
 }
@@ -269,7 +463,9 @@ export function Webhooks({ route, navigate }: ViewProps) {
     <QueryView query={webhooks} skeleton={<Skeleton lines={8} block />}>
       {(data) => {
         const adding = route.param === NEW;
-        const shown = adding ? undefined : data.webhooks.find((hook) => hook.name === route.param) ?? (route.param ? undefined : data.webhooks[0]);
+        const shown = adding
+          ? undefined
+          : (data.webhooks.find((hook) => hook.name === route.param) ?? (route.param ? undefined : data.webhooks[0]));
         const missing = route.param !== null && !adding;
         return (
           <div className="grid">
@@ -287,11 +483,19 @@ export function Webhooks({ route, navigate }: ViewProps) {
               ) : (
                 <section className="panel split-detail" aria-label="New webhook">
                   <header className="panel-head">
-                    <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={() => go(null)}>Back</Button>
-                    <div className="chat-title"><h2>{missing ? "Webhook not found" : "Add a webhook"}</h2></div>
+                    <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={() => go(null)}>
+                      Back
+                    </Button>
+                    <div className="chat-title">
+                      <h2>{missing ? "Webhook not found" : "Add a webhook"}</h2>
+                    </div>
                   </header>
                   <div className="panel-body">
-                    {missing ? <EmptyState>There is no webhook named {route.param}.</EmptyState> : <WebhookForm hook={undefined} onSaved={saved} onOpen={go} />}
+                    {missing ? (
+                      <EmptyState>There is no webhook named {route.param}.</EmptyState>
+                    ) : (
+                      <WebhookForm hook={undefined} onSaved={saved} onOpen={go} />
+                    )}
                   </div>
                 </section>
               )}

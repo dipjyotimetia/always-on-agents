@@ -59,7 +59,9 @@ export type ToolCallInput = {
 
 const COMMAND_TOOLS: ReadonlySet<string> = new Set(["run_command", "run_with_secret", "Bash"]);
 const SECRET_USES: ReadonlySet<string> = new Set(["run_with_secret", "proxied_request"]);
-const CREDENTIAL_RULES = BUILTIN_RULES.filter((rule) => ["private_key", "credential", "jwt", "api_key"].includes(rule.name));
+const CREDENTIAL_RULES = BUILTIN_RULES.filter((rule) =>
+  ["private_key", "credential", "jwt", "api_key"].includes(rule.name),
+);
 
 const MAX_TARGET = 300;
 const DENIALS = 5;
@@ -87,20 +89,45 @@ const NOTIFY: Readonly<Record<SuspicionFlag, string | null>> = {
 /** Record one call. Never throws: a full disk must not decide what the agent may do. */
 export function recordToolCall(db: Db, config: Config, input: ToolCallInput): void {
   try {
-    const mask = (text: string) => applyRules(input.redact?.(text) ?? text, CREDENTIAL_RULES).replace(/\s+/g, " ").trim();
+    const mask = (text: string) =>
+      applyRules(input.redact?.(text) ?? text, CREDENTIAL_RULES)
+        .replace(/\s+/g, " ")
+        .trim();
     const flags = suspicion(db, config, input);
     withTransaction(db, () => {
       const last = toolLogHead(db);
       const entry = {
-        id: last.id + 1, at: nowIso(), session_key: input.sessionKey.slice(0, 300), agent: input.agent.slice(0, 100), tool: input.tool.slice(0, 200),
-        target: mask(targetOf(input.tool, input.args)).slice(0, MAX_TARGET), outcome: input.outcome, reason: mask(input.reason ?? "").slice(0, MAX_TARGET),
-        tainted: input.tainted ? 1 : 0, flags: flags.join(" "), duration_ms: Math.max(0, Math.round(input.durationMs)), prev_hash: last.hash,
+        id: last.id + 1,
+        at: nowIso(),
+        session_key: input.sessionKey.slice(0, 300),
+        agent: input.agent.slice(0, 100),
+        tool: input.tool.slice(0, 200),
+        target: mask(targetOf(input.tool, input.args)).slice(0, MAX_TARGET),
+        outcome: input.outcome,
+        reason: mask(input.reason ?? "").slice(0, MAX_TARGET),
+        tainted: input.tainted ? 1 : 0,
+        flags: flags.join(" "),
+        duration_ms: Math.max(0, Math.round(input.durationMs)),
+        prev_hash: last.hash,
       };
       db.prepare(
         `INSERT INTO tool_calls (id, at, session_key, agent, tool, target, outcome, reason, tainted, flags, duration_ms, prev_hash, hash)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(entry.id, entry.at, entry.session_key, entry.agent, entry.tool, entry.target, entry.outcome, entry.reason,
-        entry.tainted, entry.flags, entry.duration_ms, entry.prev_hash, hashOf(entry));
+      ).run(
+        entry.id,
+        entry.at,
+        entry.session_key,
+        entry.agent,
+        entry.tool,
+        entry.target,
+        entry.outcome,
+        entry.reason,
+        entry.tainted,
+        entry.flags,
+        entry.duration_ms,
+        entry.prev_hash,
+        hashOf(entry),
+      );
       for (const flag of flags) notify(db, input, flag);
     });
   } catch (error) {
@@ -112,11 +139,17 @@ export function recordToolCall(db: Db, config: Config, input: ToolCallInput): vo
 function notify(db: Db, input: ToolCallInput, flag: SuspicionFlag): void {
   const what = NOTIFY[flag];
   if (what === null) return;
-  const outcome = input.outcome === "ok" ? "It ran." : input.outcome === "waiting" ? "It waits for your approval." : "It did not go through.";
+  const outcome =
+    input.outcome === "ok"
+      ? "It ran."
+      : input.outcome === "waiting"
+        ? "It waits for your approval."
+        : "It did not go through.";
   enqueueOutbox(db, {
     inboxId: input.inboxId,
     channel: "notification",
-    body: `Suspicious activity: ${what} (${input.tool}, conversation ${input.sessionKey.replace(/\s+/g, " ").slice(0, 80)}). ${outcome} ` +
+    body:
+      `Suspicious activity: ${what} (${input.tool}, conversation ${input.sessionKey.replace(/\s+/g, " ").slice(0, 80)}). ${outcome} ` +
       "See Audit log, Tool calls, in the control UI. Pause the agent there if this is not what you asked for.",
     idempotencyKey: `suspicious:${flag}:${nowIso().slice(0, 13)}`,
   });
@@ -131,15 +164,19 @@ function suspicion(db: Db, config: Config, input: ToolCallInput): SuspicionFlag[
     if (hardlineViolation(command)) flags.push("blocked_command");
     if (HOSTILE_COMMANDS.test(command)) flags.push("hostile_command");
   }
-  if (reachesProtected(config, command, stringField(args, "path") ?? stringField(args, "file_path"))) flags.push("credentials");
+  if (reachesProtected(config, command, stringField(args, "path") ?? stringField(args, "file_path")))
+    flags.push("credentials");
   if (input.outcome !== "ok" && isPrivateUrl(stringField(args, "url"))) flags.push("private_address");
   if (SECRET_USES.has(tool) && input.tainted) flags.push("secret_untrusted");
   if (input.output !== undefined && screenForInjection(input.output).length > 0) flags.push("planted_text");
   if (input.outcome === "denied") {
     const since = new Date(Date.now() - DENIAL_WINDOW_MS).toISOString();
-    const earlier = db.query<{ n: number }, [string, string]>(
-      "SELECT COUNT(*) AS n FROM tool_calls WHERE session_key = ? AND outcome = 'denied' AND at > ?",
-    ).get(input.sessionKey, since)?.n ?? 0;
+    const earlier =
+      db
+        .query<{ n: number }, [string, string]>(
+          "SELECT COUNT(*) AS n FROM tool_calls WHERE session_key = ? AND outcome = 'denied' AND at > ?",
+        )
+        .get(input.sessionKey, since)?.n ?? 0;
     if (earlier + 1 >= DENIALS) flags.push("repeated_denials");
   }
   return flags;
@@ -154,7 +191,11 @@ function reachesProtected(config: Config, command: string | undefined, file: str
   if (file === undefined) return false;
   const wanted = path.resolve(config.workspaceDir, file.replace(/^~(?=\/)/, homedir()));
   return [wanted, resolved(wanted)].some((target) =>
-    places.some((place) => target === place || target.startsWith(place + path.sep) || target.startsWith(realResolve(place) + path.sep)));
+    places.some(
+      (place) =>
+        target === place || target.startsWith(place + path.sep) || target.startsWith(realResolve(place) + path.sep),
+    ),
+  );
 }
 
 /** A loop of links resolves to nothing. The call was refused for it, and still belongs in the log. */
@@ -167,7 +208,12 @@ function resolved(file: string): string {
 }
 
 function isPrivateUrl(value: string | undefined): boolean {
-  const host = value === undefined ? undefined : URL.parse(value)?.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host =
+    value === undefined
+      ? undefined
+      : URL.parse(value)
+          ?.hostname.toLowerCase()
+          .replace(/^\[|\]$/g, "");
   if (!host) return false;
   if (host === "localhost" || host.endsWith(".localhost") || host === "metadata.google.internal") return true;
   return (/^[\d.]+$/.test(host) || host.includes(":")) && isPrivateAddress(host);
@@ -196,22 +242,41 @@ function targetOf(tool: string, args: Record<string, unknown>): string {
 type Unhashed = Omit<ToolCallEntry, "hash">;
 
 function hashOf(entry: Unhashed): string {
-  return createHash("sha256").update(JSON.stringify([
-    entry.prev_hash, entry.id, entry.at, entry.session_key, entry.agent, entry.tool, entry.target, entry.outcome, entry.reason,
-    entry.tainted, entry.flags, entry.duration_ms,
-  ])).digest("hex");
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        entry.prev_hash,
+        entry.id,
+        entry.at,
+        entry.session_key,
+        entry.agent,
+        entry.tool,
+        entry.target,
+        entry.outcome,
+        entry.reason,
+        entry.tainted,
+        entry.flags,
+        entry.duration_ms,
+      ]),
+    )
+    .digest("hex");
 }
 
 /** Where the log starts: after what retention dropped, which the audit log records. */
 function start(db: Db): { id: number; hash: string } {
-  const pruned = db.query<{ target: string; detail: string }, []>(
-    "SELECT target, detail FROM audit_log WHERE action = 'tool_log.prune' ORDER BY id DESC LIMIT 1",
-  ).get();
+  const pruned = db
+    .query<{ target: string; detail: string }, []>(
+      "SELECT target, detail FROM audit_log WHERE action = 'tool_log.prune' ORDER BY id DESC LIMIT 1",
+    )
+    .get();
   return pruned ? { id: Number(pruned.target), hash: pruned.detail } : { id: 0, hash: GENESIS };
 }
 
 export function toolLogHead(db: Db): { id: number; hash: string } {
-  return db.query<{ id: number; hash: string }, []>("SELECT id, hash FROM tool_calls ORDER BY id DESC LIMIT 1").get() ?? start(db);
+  return (
+    db.query<{ id: number; hash: string }, []>("SELECT id, hash FROM tool_calls ORDER BY id DESC LIMIT 1").get() ??
+    start(db)
+  );
 }
 
 export type ToolCallFilter = { show?: "flagged" | "denied" | undefined; sessionKey?: string | undefined };
@@ -221,9 +286,11 @@ export function listToolCalls(db: Db, limit: number, cursor?: number, filter: To
   // One statement per filter: a condition behind a parameter cannot use an index.
   const show = filter.show === "flagged" ? "AND flags <> ''" : filter.show === "denied" ? "AND outcome = 'denied'" : "";
   const session = filter.sessionKey ? "AND session_key = ?3" : "AND ?3 IS NULL";
-  return db.query<ToolCallEntry, [number, number, string | null]>(
-    `SELECT * FROM tool_calls WHERE id < ?1 ${show} ${session} ORDER BY id DESC LIMIT ?2`,
-  ).all(cursor ?? Number.MAX_SAFE_INTEGER, limit, filter.sessionKey ?? null);
+  return db
+    .query<ToolCallEntry, [number, number, string | null]>(
+      `SELECT * FROM tool_calls WHERE id < ?1 ${show} ${session} ORDER BY id DESC LIMIT ?2`,
+    )
+    .all(cursor ?? Number.MAX_SAFE_INTEGER, limit, filter.sessionKey ?? null);
 }
 
 export function verifyToolLog(db: Db, head?: string): AuditCheck {
@@ -242,11 +309,13 @@ export function verifyLogs(db: Db, head?: string): AuditCheck & { toolCalls: Aud
  * now starts: the database refuses to delete any call that such a note does not cover.
  */
 export function pruneToolLog(db: Db, before: string): number {
-  const last = db.query<{ id: number; hash: string }, [string]>(
-    // Up to the first one to keep, so a clock that jumped cannot leave a gap.
-    `SELECT id, hash FROM tool_calls WHERE id < COALESCE((SELECT MIN(id) FROM tool_calls WHERE at >= ?), ${Number.MAX_SAFE_INTEGER})
+  const last = db
+    .query<{ id: number; hash: string }, [string]>(
+      // Up to the first one to keep, so a clock that jumped cannot leave a gap.
+      `SELECT id, hash FROM tool_calls WHERE id < COALESCE((SELECT MIN(id) FROM tool_calls WHERE at >= ?), ${Number.MAX_SAFE_INTEGER})
      ORDER BY id DESC LIMIT 1`,
-  ).get(before);
+    )
+    .get(before);
   if (!last) return 0;
   return withTransaction(db, () => {
     recordAudit(db, { actor: "runtime", action: "tool_log.prune", target: String(last.id), detail: last.hash });

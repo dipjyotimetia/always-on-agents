@@ -82,9 +82,55 @@ export function prettyJson(value: unknown): string {
 /** Status words to badge tones. Status is never shown by colour alone: badges carry the word. */
 export function tone(status: string | null | undefined): Tone {
   const s = String(status ?? "");
-  if (["done", "sent", "executed", "executed_approval", "active", "notified", "approved", "completed", "allow", "accepted", "used", "verified", "user"].includes(s)) return "ok";
-  if (["pending", "running", "sending", "deferred", "ask", "uncertain", "paused", "requested", "reopened", "inferred_untrusted"].includes(s)) return "warn";
-  if (["failed", "failed_approval", "dead", "denied", "expired", "error", "cancelled", "deny", "aborted", "declined", "abandoned"].includes(s)) return "bad";
+  if (
+    [
+      "done",
+      "sent",
+      "executed",
+      "executed_approval",
+      "active",
+      "notified",
+      "approved",
+      "completed",
+      "allow",
+      "accepted",
+      "used",
+      "verified",
+      "user",
+    ].includes(s)
+  )
+    return "ok";
+  if (
+    [
+      "pending",
+      "running",
+      "sending",
+      "deferred",
+      "ask",
+      "uncertain",
+      "paused",
+      "requested",
+      "reopened",
+      "inferred_untrusted",
+    ].includes(s)
+  )
+    return "warn";
+  if (
+    [
+      "failed",
+      "failed_approval",
+      "dead",
+      "denied",
+      "expired",
+      "error",
+      "cancelled",
+      "deny",
+      "aborted",
+      "declined",
+      "abandoned",
+    ].includes(s)
+  )
+    return "bad";
   return "neutral";
 }
 
@@ -112,15 +158,26 @@ export function schedule(cron: string | null, everySeconds: number | null): stri
 
 /** "every 90m": exact, in the largest unit that divides it, where dur() would round to 2h. */
 export function every(seconds: number): string {
-  const [size, unit] = ([[86_400, "d"], [3600, "h"], [60, "m"]] as const).find(([value]) => seconds % value === 0) ?? [1, "s"];
+  const [size, unit] = (
+    [
+      [86_400, "d"],
+      [3600, "h"],
+      [60, "m"],
+    ] as const
+  ).find(([value]) => seconds % value === 0) ?? [1, "s"];
   return `every ${seconds / size}${unit}`;
 }
 
 const CRON_ALIASES: Readonly<Record<string, string>> = {
-  "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *",
+  "@hourly": "0 * * * *",
+  "@daily": "0 0 * * *",
+  "@midnight": "0 0 * * *",
+  "@weekly": "0 0 * * 0",
+  "@monthly": "0 0 1 * *",
 };
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const and = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`);
+const and = (items: readonly string[]) =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`;
 
 /** "3" or "1,15" as numbers in range, or undefined for anything else. */
 function numbers(field: string, max: number): number[] | undefined {
@@ -144,7 +201,10 @@ export function cronWords(expression: string): string | undefined {
   if (everyDay && hour === "*") {
     const every = step(minute, 60);
     if (every !== undefined) return every === 1 ? "every minute" : `every ${every} minutes`;
-    if (minutes) return minutes.length === 1 && minutes[0] === 0 ? "every hour" : `every hour at ${and(minutes.map((value) => `:${String(value).padStart(2, "0")}`))}`;
+    if (minutes)
+      return minutes.length === 1 && minutes[0] === 0
+        ? "every hour"
+        : `every hour at ${and(minutes.map((value) => `:${String(value).padStart(2, "0")}`))}`;
     return undefined;
   }
   if (minutes?.length !== 1) return undefined;
@@ -161,7 +221,8 @@ export function cronWords(expression: string): string | undefined {
     const days = numbers(weekday, 7);
     if (!days) return undefined;
     return [0, 6].every((value) => days.some((item) => item % 7 === value)) && days.length === 2
-      ? `weekends at ${times}` : `every ${and(days.map((value) => WEEKDAYS[value] ?? ""))} at ${times}`;
+      ? `weekends at ${times}`
+      : `every ${and(days.map((value) => WEEKDAYS[value] ?? ""))} at ${times}`;
   }
   const days = weekday === "*" ? numbers(day, 31) : undefined;
   return days ? `on day ${and(days.map(String))} of every month at ${times}` : undefined;

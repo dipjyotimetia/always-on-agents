@@ -233,7 +233,7 @@ Shortcuts are ignored while typing in an input.
 - `package.json` scripts: `build:server` (`tsc -p tsconfig.json`), `build:ui`
   (`vite build --config ui/vite.config.ts`), `build` runs both, `dev:ui`
   (`vite --config ui/vite.config.ts`), `typecheck` also runs
-  `tsc -p ui/tsconfig.json`. Biome's `files.includes` gains `ui/src/**/*.ts(x)`.
+  `bun check -p ui/tsconfig.json`. `bun lint` and `bun fmt` cover `ui/` too.
 - CI runs the build before tests, because the serving test reads `dist/ui`.
 - Dockerfile build stage copies `ui/` and runs `bun run build`; the runtime
   stage already copies `dist`, which now includes `dist/ui`.

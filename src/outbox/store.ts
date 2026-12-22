@@ -33,20 +33,15 @@ export function enqueueOutbox(
       `INSERT INTO outbox (inbox_id, channel, body, meta, idempotency_key)
        VALUES (?, ?, ?, ?, ?) ON CONFLICT(inbox_id, idempotency_key) DO NOTHING`,
     )
-    .run(
-      inboxId,
-      opts.channel ?? "log",
-      opts.body,
-      JSON.stringify(opts.meta ?? {}),
-      key,
-    );
-  const row = result.changes === 0
-    ? db.query<OutboxMessage, [string, string | null]>(
-      "SELECT * FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
-    ).get(inboxId, key)
-    : db
-      .prepare<OutboxMessage, [number]>(`SELECT * FROM outbox WHERE id = ?`)
-      .get(Number(result.lastInsertRowid));
+    .run(inboxId, opts.channel ?? "log", opts.body, JSON.stringify(opts.meta ?? {}), key);
+  const row =
+    result.changes === 0
+      ? db
+          .query<OutboxMessage, [string, string | null]>(
+            "SELECT * FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
+          )
+          .get(inboxId, key)
+      : db.prepare<OutboxMessage, [number]>(`SELECT * FROM outbox WHERE id = ?`).get(Number(result.lastInsertRowid));
   if (!row) throw new Error("outbox message missing after insert");
   return row;
 }
@@ -72,9 +67,7 @@ export function claimPendingOutbox(db: Db, limit = 20): OutboxMessage[] {
        WHERE id IN (${placeholders})`,
     ).run(now, ...ids);
 
-    return db
-      .prepare<OutboxMessage, number[]>(`SELECT * FROM outbox WHERE id IN (${placeholders})`)
-      .all(...ids);
+    return db.prepare<OutboxMessage, number[]>(`SELECT * FROM outbox WHERE id IN (${placeholders})`).all(...ids);
   });
 }
 
@@ -87,30 +80,47 @@ export function reclaimStaleSending(db: Db, olderThanMs = 60_000): number {
 export function finishOutboxAttempt(
   db: Db,
   row: OutboxMessage,
-  result: { type: "uncertain"; reason: string } | { type: "sent" } | { type: "suppressed"; reason: string } | { type: "failed"; reason: string; retry: boolean; refusals: number },
+  result:
+    | { type: "uncertain"; reason: string }
+    | { type: "sent" }
+    | { type: "suppressed"; reason: string }
+    | { type: "failed"; reason: string; retry: boolean; refusals: number },
 ): boolean {
   const now = nowIso();
-  const status = result.type === "uncertain" ? "failed" : result.type === "failed" && result.retry ? "pending" : result.type;
+  const status =
+    result.type === "uncertain" ? "failed" : result.type === "failed" && result.retry ? "pending" : result.type;
   const meta = recordOrEmpty(tryParseJson(row.meta));
   if (result.type === "uncertain") Object.assign(meta, { uncertain: true, uncertainAt: now });
   if (result.type === "failed" && result.refusals > 0) Object.assign(meta, { refusals: result.refusals });
-  const updated = db.prepare(
-    `UPDATE outbox SET status = ?, updated_at = ?, sent_at = ?, meta = ?
+  const updated = db
+    .prepare(
+      `UPDATE outbox SET status = ?, updated_at = ?, sent_at = ?, meta = ?
      WHERE id = ? AND status = 'sending' AND attempts = ? AND updated_at = ?`,
-  ).run(status, now, result.type === "sent" ? now : null,
-    result.type === "sent" ? row.meta : JSON.stringify({ ...meta, error: result.reason }),
-    row.id, row.attempts, row.updated_at);
+    )
+    .run(
+      status,
+      now,
+      result.type === "sent" ? now : null,
+      result.type === "sent" ? row.meta : JSON.stringify({ ...meta, error: result.reason }),
+      row.id,
+      row.attempts,
+      row.updated_at,
+    );
   return updated.changes === 1;
 }
 
 /** A lost acknowledgement needs reconciliation, both after a crash and on restore. */
 export function markSendingUncertain(db: Db, reason: string, cutoff?: string): number {
   return withTransaction(db, () => {
-    const rows = db.query<Pick<OutboxMessage, "id" | "meta">, [string | null, string | null]>(
-      "SELECT id, meta FROM outbox WHERE status = 'sending' AND (? IS NULL OR updated_at < ?)",
-    ).all(cutoff ?? null, cutoff ?? null);
+    const rows = db
+      .query<Pick<OutboxMessage, "id" | "meta">, [string | null, string | null]>(
+        "SELECT id, meta FROM outbox WHERE status = 'sending' AND (? IS NULL OR updated_at < ?)",
+      )
+      .all(cutoff ?? null, cutoff ?? null);
     const now = nowIso();
-    const update = db.prepare("UPDATE outbox SET status = 'failed', updated_at = ?, meta = ? WHERE id = ? AND status = 'sending'");
+    const update = db.prepare(
+      "UPDATE outbox SET status = 'failed', updated_at = ?, meta = ? WHERE id = ? AND status = 'sending'",
+    );
     for (const row of rows) {
       const meta = recordOrEmpty(tryParseJson(row.meta));
       update.run(now, JSON.stringify({ ...meta, uncertain: true, error: reason, uncertainAt: now }), row.id);
@@ -126,18 +136,33 @@ export function retryOutbox(db: Db, id: number): boolean {
 
 export function resolveDelivery(db: Db, id: number, decision: "retry" | "sent" | "missing"): boolean {
   return withTransaction(db, () => {
-    const row = db.query<Pick<OutboxMessage, "meta">, [number]>("SELECT meta FROM outbox WHERE id = ? AND status = 'failed'").get(id);
+    const row = db
+      .query<Pick<OutboxMessage, "meta">, [number]>("SELECT meta FROM outbox WHERE id = ? AND status = 'failed'")
+      .get(id);
     if (!row) return false;
-    const { uncertain, uncertainAt: _at, error: _error, refusals: _refusals, ...meta } = recordOrEmpty(tryParseJson(row.meta));
+    const {
+      uncertain,
+      uncertainAt: _at,
+      error: _error,
+      refusals: _refusals,
+      ...meta
+    } = recordOrEmpty(tryParseJson(row.meta));
     if (Boolean(uncertain) !== (decision !== "retry")) return false;
     const now = nowIso();
     if (uncertain) Object.assign(meta, { reconciledAt: now, outcome: decision });
     if (decision === "sent") {
-      db.run("UPDATE outbox SET status = 'sent', updated_at = ?, sent_at = ?, meta = ? WHERE id = ?",
-        [now, now, JSON.stringify(meta), id]);
+      db.run("UPDATE outbox SET status = 'sent', updated_at = ?, sent_at = ?, meta = ? WHERE id = ?", [
+        now,
+        now,
+        JSON.stringify(meta),
+        id,
+      ]);
     } else {
-      db.run("UPDATE outbox SET status = 'pending', attempts = 0, updated_at = ?, meta = ? WHERE id = ?",
-        [now, JSON.stringify({ ...meta, retriedAt: now }), id]);
+      db.run("UPDATE outbox SET status = 'pending', attempts = 0, updated_at = ?, meta = ? WHERE id = ?", [
+        now,
+        JSON.stringify({ ...meta, retriedAt: now }),
+        id,
+      ]);
     }
     return true;
   });

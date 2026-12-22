@@ -5,7 +5,14 @@ import path from "node:path";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb, type Db } from "../src/core/db.js";
 import { runDispatcher } from "../src/outbox/dispatcher.js";
-import { claimPendingOutbox, enqueueOutbox, finishOutboxAttempt, reclaimStaleSending, resolveDelivery, retryOutbox } from "../src/outbox/store.js";
+import {
+  claimPendingOutbox,
+  enqueueOutbox,
+  finishOutboxAttempt,
+  reclaimStaleSending,
+  resolveDelivery,
+  retryOutbox,
+} from "../src/outbox/store.js";
 import { captureWorkspace, stageWorkspace } from "../src/tools/workspace.js";
 
 let root: string;
@@ -39,10 +46,16 @@ it("holds stale sends for reconciliation without reclaiming a healthy job or acc
 it("does not repeat an ambiguous send before a confirmed missing decision and preserves the delivery key", async () => {
   const row = enqueueOutbox(db, { body: "outgoing" });
   const keys: string[] = [];
-  const dispatch = () => runDispatcher({ db, config, once: true, deliver(message) {
-    keys.push(message.idempotencyKey);
-    if (keys.length === 1) throw new Error("Connection lost before response");
-  } });
+  const dispatch = () =>
+    runDispatcher({
+      db,
+      config,
+      once: true,
+      deliver(message) {
+        keys.push(message.idempotencyKey);
+        if (keys.length === 1) throw new Error("Connection lost before response");
+      },
+    });
   expect(await dispatch()).toBe(0);
   expect(await dispatch()).toBe(0);
   expect(keys).toHaveLength(1);

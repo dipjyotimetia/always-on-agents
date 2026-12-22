@@ -2,7 +2,7 @@
 
 <p align="center">
 <a href="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml"><img src="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-<img src="https://img.shields.io/badge/Bun-1.4.5%2B-3a3e43?logo=bun&logoColor=white&labelColor=17191c" alt="Bun 1.4.5 or later">
+<img src="https://img.shields.io/badge/Bun-1.5%2B-3a3e43?logo=bun&logoColor=white&labelColor=17191c" alt="Bun 1.5 or later">
 <img src="https://img.shields.io/badge/TypeScript-strict-3a3e43?logo=typescript&logoColor=white&labelColor=17191c" alt="Strict TypeScript">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a3e43?labelColor=17191c" alt="MIT license"></a>
 </p>
@@ -212,7 +212,7 @@ Events land in a durable inbox. A leased worker claims them per session and star
 
 ## Run it from source
 
-Requires Bun 1.4.5 or later. Try a single run with the deterministic mock model and a fresh local data directory.
+Requires Bun 1.5 or later. Try a single run with the deterministic mock model and a fresh local data directory.
 
 ```bash
 bun install --frozen-lockfile
@@ -267,7 +267,7 @@ Add-ons for either setup:
 
 ## Contributing
 
-Run `bun run check` (typecheck, lint and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks, ShellChecks the install scripts and validates every Compose combination it can generate, and builds and smoke-tests the Docker image, including the bubblewrap sandbox and a one-command install with the observability profile. [`release.yml`](.github/workflows/release.yml) publishes the images and executables. See [Development](docs/development.md).
+Run `bun run check` (typecheck, lint, format check and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks, ShellChecks the install scripts and validates every Compose combination it can generate, and builds and smoke-tests the Docker image, including the bubblewrap sandbox and a one-command install with the observability profile. [`release.yml`](.github/workflows/release.yml) publishes the images and executables. See [Development](docs/development.md).
 
 ## License
 

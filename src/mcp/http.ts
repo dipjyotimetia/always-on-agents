@@ -39,8 +39,11 @@ function callbackPage(message: string): string {
 
 function escapeHtml(value: string): string {
   return value
-    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replaceAll("\"", "&quot;").replaceAll("'", "&#39;");
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function html(res: ServerResponse, status: number, body: string): void {
@@ -48,7 +51,8 @@ function html(res: ServerResponse, status: number, body: string): void {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
     // The page has one inline style and nothing else; nothing may load or run.
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "content-security-policy":
+      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",

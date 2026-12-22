@@ -27,7 +27,9 @@ const GAP = "  ";
  * marks could make a command read as another.
  */
 export function cell(value: string | number | null | undefined): string {
-  return String(value ?? "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
+  return String(value ?? "")
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ")
+    .trim();
 }
 
 function fit(text: string, width: number): string {
@@ -44,19 +46,24 @@ function fit(text: string, width: number): string {
 export function table<T>(rows: readonly T[], columns: readonly Column<T>[], width: number): string {
   const cells = rows.map((row) => columns.map((column) => cell(column.value(row))));
   const widths = columns.map((column, index) =>
-    Math.max(Bun.stringWidth(column.header), ...cells.map((line) => Bun.stringWidth(line[index] ?? ""))));
+    Math.max(Bun.stringWidth(column.header), ...cells.map((line) => Bun.stringWidth(line[index] ?? ""))),
+  );
   const filling = columns.findIndex((column) => column.fill);
   const natural = widths[filling];
   if (natural !== undefined) {
     const others = widths.reduce((sum, value) => sum + value, 0) - natural + GAP.length * (columns.length - 1);
     widths[filling] = Math.min(natural, Math.max(MIN_FILL, width - others));
   }
-  const line = (values: readonly string[]) => columns.map((column, index) => {
-    const room = widths[index] ?? 0;
-    const text = fit(values[index] ?? "", room);
-    const padding = " ".repeat(Math.max(0, room - Bun.stringWidth(text)));
-    return column.right ? padding + text : text + padding;
-  }).join(GAP).trimEnd();
+  const line = (values: readonly string[]) =>
+    columns
+      .map((column, index) => {
+        const room = widths[index] ?? 0;
+        const text = fit(values[index] ?? "", room);
+        const padding = " ".repeat(Math.max(0, room - Bun.stringWidth(text)));
+        return column.right ? padding + text : text + padding;
+      })
+      .join(GAP)
+      .trimEnd();
   return [line(columns.map((column) => column.header)), ...cells.map(line)].join("\n");
 }
 
@@ -73,7 +80,11 @@ export function when(value: string | null | undefined): string {
  * A list: a table on a terminal, and the same JSON as ever when the output is
  * piped or --json is given, so scripts do not change.
  */
-export function printRows<T>(rows: readonly T[], columns: readonly Column<T>[], options: OutputOptions & { empty: string; full?: unknown }): void {
+export function printRows<T>(
+  rows: readonly T[],
+  columns: readonly Column<T>[],
+  options: OutputOptions & { empty: string; full?: unknown },
+): void {
   if (options.json || !process.stdout.isTTY) {
     print(options.full ?? rows, true);
     return;

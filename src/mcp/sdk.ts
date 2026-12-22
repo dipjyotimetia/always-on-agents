@@ -76,8 +76,12 @@ const anyShape = <T>(_value: unknown): _value is T => true;
  * such pair can hold up the whole process for good.
  */
 const uncheckedOutput: jsonSchemaValidator = {
-  getValidator: <T>() => (input: unknown) => anyShape<T>(input)
-    ? { valid: true, data: input, errorMessage: undefined } : { valid: false, data: undefined, errorMessage: "" },
+  getValidator:
+    <T>() =>
+    (input: unknown) =>
+      anyShape<T>(input)
+        ? { valid: true, data: input, errorMessage: undefined }
+        : { valid: false, data: undefined, errorMessage: "" },
 };
 
 export function createMcpClient(server: RuntimeMcpServer): Client {
@@ -114,15 +118,22 @@ const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
  * origin the operator did not enter must be public, unless the server itself is on this
  * machine or a private address.
  */
-export function mcpFetch(server: Pick<RuntimeMcpServer, "url" | "issuer">): (url: string | URL, init?: RequestInit) => Promise<Response> {
+export function mcpFetch(
+  server: Pick<RuntimeMcpServer, "url" | "issuer">,
+): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const own = new URL(server.url);
   const entered = new Set([own.origin, ...(server.issuer ? [new URL(server.issuer).origin] : [])]);
   const host = own.hostname.replace(/^\[|\]$/g, "");
   const allowPrivate = host === "localhost" || (isIP(host) !== 0 && isPrivateAddress(host));
   return async (url, init) => {
     const target = new URL(url);
-    return await refreshOnce(target, init, async () => capped(entered.has(target.origin) ? await fetch(target, init)
-      : await fetchChecked(target, await assertPublicUrl(target, allowPrivate), init ?? {})));
+    return await refreshOnce(target, init, async () =>
+      capped(
+        entered.has(target.origin)
+          ? await fetch(target, init)
+          : await fetchChecked(target, await assertPublicUrl(target, allowPrivate), init ?? {}),
+      ),
+    );
   };
 }
 
@@ -135,17 +146,26 @@ const REFRESH_KEPT_MS = 5_000;
  * Runs that find the same token expired share one refresh. A refresh token often works
  * once, so the second run would lose the server, and some services then end the sign-in.
  */
-async function refreshOnce(target: URL, init: RequestInit | undefined, send: () => Promise<Response>): Promise<Response> {
+async function refreshOnce(
+  target: URL,
+  init: RequestInit | undefined,
+  send: () => Promise<Response>,
+): Promise<Response> {
   const body = init?.body;
   if (!(body instanceof URLSearchParams) || body.get("grant_type") !== "refresh_token") return await send();
   const key = `${target.href} ${body.toString()}`;
   let shared = refreshes.get(key);
   if (!shared) {
     shared = send().then(async (response) => ({
-      ok: response.ok, status: response.status, headers: response.headers, text: await response.text(),
+      ok: response.ok,
+      status: response.status,
+      headers: response.headers,
+      text: await response.text(),
     }));
     refreshes.set(key, shared);
-    const forget = () => { refreshes.delete(key); };
+    const forget = () => {
+      refreshes.delete(key);
+    };
     shared.then((answer) => {
       if (answer.ok) setTimeout(forget, REFRESH_KEPT_MS).unref();
       else forget();
@@ -158,13 +178,15 @@ async function refreshOnce(target: URL, init: RequestInit | undefined, send: () 
 function capped(response: Response): Response {
   if (!response.body) return response;
   let size = 0;
-  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      size += chunk.byteLength;
-      if (size > MAX_RESPONSE_BYTES) controller.error(new Error("the MCP server sent more than 16 MB"));
-      else controller.enqueue(chunk);
-    },
-  }));
+  const body = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > MAX_RESPONSE_BYTES) controller.error(new Error("the MCP server sent more than 16 MB"));
+        else controller.enqueue(chunk);
+      },
+    }),
+  );
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
@@ -189,7 +211,8 @@ export async function finishInteractiveAuth(
   }
   if (!current(db, server)) throw new McpConfigError("the server's settings changed during the sign-in; sign in again");
   // Used up: opening the callback again must not replace this sign-in with another account's.
-  if (readPersistedAuth(db, server.id).oauthState === saved.oauthState) writePersistedAuth(db, server.id, { oauthState: "" });
+  if (readPersistedAuth(db, server.id).oauthState === saved.oauthState)
+    writePersistedAuth(db, server.id, { oauthState: "" });
 }
 
 export function safeMcpMessage(error: unknown): string {
@@ -313,8 +336,8 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: this.#server.secretsMaterial.clientSecret
-        ? "client_secret_basic" as const
-        : "none" as const,
+        ? ("client_secret_basic" as const)
+        : ("none" as const),
       ...(this.#server.scopes ? { scope: this.#server.scopes } : {}),
     };
   }

@@ -7,7 +7,9 @@
   height: 32px;
   border-radius: 10px;
   background: var(--panel-2);
-  box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 var(--shine);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
   flex: none;
 }
 
@@ -58,8 +60,13 @@
   white-space: nowrap;
   text-decoration: none;
   color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--button-edge), inset 0 1px 0 var(--button-edge);
-  transition: background-color var(--fade), color var(--fade), scale var(--fade);
+  box-shadow:
+    inset 0 0 0 1px var(--button-edge),
+    inset 0 1px 0 var(--button-edge);
+  transition:
+    background-color var(--fade),
+    color var(--fade),
+    scale var(--fade);
 }
 
 .btn:hover:not(:disabled) {
@@ -132,7 +139,9 @@
   color: var(--soft);
   cursor: pointer;
   flex: none;
-  transition: background-color var(--fade), color var(--fade);
+  transition:
+    background-color var(--fade),
+    color var(--fade);
 }
 
 .icon-btn:hover {
@@ -393,7 +402,9 @@
   color: inherit;
   text-decoration: none;
   /* Hairlines on the left and above; the strip clips those at its edge, however it wraps. */
-  box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line);
+  box-shadow:
+    -1px 0 0 var(--line),
+    0 -1px 0 var(--line);
 }
 
 .stat-link {
@@ -452,7 +463,9 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fade), color var(--fade);
+  transition:
+    background-color var(--fade),
+    color var(--fade);
 }
 
 .tabs button:hover {
@@ -462,7 +475,9 @@
 .tabs button[aria-pressed="true"] {
   background: var(--panel-2);
   color: var(--ink);
-  box-shadow: inset 0 1px 0 var(--shine), 0 1px 3px light-dark(rgb(18 24 30 / 0.12), rgb(0 0 0 / 0.3));
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 1px 3px light-dark(rgb(18 24 30 / 0.12), rgb(0 0 0 / 0.3));
 }
 
 /* ---------- tables ---------- */
@@ -1619,8 +1634,14 @@ fieldset.tabs {
 }
 
 /* Tool calls: short names stay on one line, and flags stack with a gap. */
-.tool-name { min-width: 8.5rem; }
-.flags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.tool-name {
+  min-width: 8.5rem;
+}
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
 
 /* A value to take elsewhere, with its button. */
 .copy {

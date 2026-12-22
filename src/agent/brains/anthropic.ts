@@ -1,12 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import type {
-  Brain,
-  BrainInput,
-  BrainOutput,
-  TokenUsage,
-  ToolCall,
-} from "../types.js";
+import type { Brain, BrainInput, BrainOutput, TokenUsage, ToolCall } from "../types.js";
 import { recordOrEmpty } from "../../util/json.js";
 import { calledToolName } from "./tool-name.js";
 
@@ -38,19 +32,24 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
   return {
     async complete(input: BrainInput): Promise<BrainOutput> {
       const system = anthropicSystem(input);
-      const response = await client.messages.create({
-        model: opts.model,
-        max_tokens: opts.maxTokens ?? 16_000,
-        ...(system.length > 0 ? { system } : {}),
-        messages: toAnthropicMessages(input.messages),
-        ...(input.tools.length > 0 ? {
-          tools: input.tools.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            input_schema: tool.inputSchema,
-          })),
-        } : {}),
-      }, input.signal ? { signal: input.signal } : undefined);
+      const response = await client.messages.create(
+        {
+          model: opts.model,
+          max_tokens: opts.maxTokens ?? 16_000,
+          ...(system.length > 0 ? { system } : {}),
+          messages: toAnthropicMessages(input.messages),
+          ...(input.tools.length > 0
+            ? {
+                tools: input.tools.map((tool) => ({
+                  name: tool.name,
+                  description: tool.description,
+                  input_schema: tool.inputSchema,
+                })),
+              }
+            : {}),
+        },
+        input.signal ? { signal: input.signal } : undefined,
+      );
 
       const usage = anthropicUsage(response.usage);
       const toolCalls: ToolCall[] = [];
@@ -73,7 +72,9 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
           ...(content ? { content } : {}),
           toolCalls,
           usage,
-          ...(response.stop_reason === "max_tokens" || response.stop_reason === "model_context_window_exceeded" ? { truncated: true } : {}),
+          ...(response.stop_reason === "max_tokens" || response.stop_reason === "model_context_window_exceeded"
+            ? { truncated: true }
+            : {}),
         };
       }
       return { type: "message", content, usage };
@@ -100,9 +101,7 @@ function createOfficialClient(opts: AnthropicBrainOptions): AnthropicMessagesCli
 export function anthropicUsage(usage: Anthropic.Usage): TokenUsage {
   return {
     inputTokens:
-      (usage.input_tokens ?? 0) +
-      (usage.cache_creation_input_tokens ?? 0) +
-      (usage.cache_read_input_tokens ?? 0),
+      (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0),
     outputTokens: usage.output_tokens ?? 0,
     ...(usage.cache_read_input_tokens ? { cacheReadTokens: usage.cache_read_input_tokens } : {}),
     ...(usage.cache_creation_input_tokens ? { cacheWriteTokens: usage.cache_creation_input_tokens } : {}),
@@ -130,9 +129,7 @@ function anthropicSystem(input: BrainInput): Anthropic.TextBlockParam[] {
 
 type AnthropicMessage = Anthropic.MessageParam;
 
-function toAnthropicMessages(
-  messages: BrainInput["messages"],
-): AnthropicMessage[] {
+function toAnthropicMessages(messages: BrainInput["messages"]): AnthropicMessage[] {
   const out: AnthropicMessage[] = [];
 
   for (const message of messages) {

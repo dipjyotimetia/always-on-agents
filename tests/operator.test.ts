@@ -23,8 +23,13 @@ const headers = { "content-type": "application/json", "x-aoa-csrf": "1" };
 
 beforeEach(async () => {
   root = mkdtempSync(path.join(tmpdir(), "aoa-operator-"));
-  config = loadConfig({ dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"),
-    brain: "mock", approvalSecret: "mock-operator-integration-secret", rateLimitPerMinute: 10 });
+  config = loadConfig({
+    dataDir: path.join(root, "data"),
+    workspaceDir: path.join(root, "workspace"),
+    brain: "mock",
+    approvalSecret: "mock-operator-integration-secret",
+    rateLimitPerMinute: 10,
+  });
   db = openDb(config.dbPath);
   live = new LiveBus();
   server = createIngressServer({ db, config, live });
@@ -48,7 +53,9 @@ function post(route: string, data: object, extra: Record<string, string> = {}) {
 it("exchanges the approval secret for a browser session until setup, then requires the password", async () => {
   expect(config.sandboxHidePaths).toContain(operatorConfigDir());
   expect((await fetch(base + "/metrics")).status).toBe(401);
-  expect((await fetch(base + "/metrics", { headers: { "x-approval-secret": config.approvalSecret } })).status).toBe(200);
+  expect((await fetch(base + "/metrics", { headers: { "x-approval-secret": config.approvalSecret } })).status).toBe(
+    200,
+  );
   const first = await post("/api/auth/login", { password: config.approvalSecret });
   expect(first.status).toBe(200);
   const old = first.headers.get("set-cookie")?.split(";")[0] ?? "";
@@ -95,7 +102,8 @@ it("issues Secure cookies through the private Serve listener and refuses Funnel"
 
 it("limits attempts before password verification and rejects insecure remote URLs", async () => {
   config.rateLimitPerMinute = 2;
-  for (const status of [401, 401, 429]) expect((await post("/api/auth/login", { password: "wrong" })).status).toBe(status);
+  for (const status of [401, 401, 429])
+    expect((await post("/api/auth/login", { password: "wrong" })).status).toBe(status);
   expect(() => serverOrigin("http://agent.example")).toThrow();
   expect(() => serverOrigin("https://user@example.org")).toThrow();
   expect(serverOrigin("https://agent.example/")).toBe("https://agent.example");
@@ -135,12 +143,28 @@ it("runs CLI setup and remote approvals without a local runtime, then revokes se
   const localData = path.join(root, "client-data");
   async function cli(args: string[], input?: string, success = true) {
     const local = args[0] === "auth";
-    const proc = Bun.spawn([process.execPath, path.resolve("src/cli.ts"), ...args, ...(local ? [] : ["--server", base]),
-      ...(input ? ["--password-stdin"] : [])], {
-      cwd: root, env: { DATA_DIR: local ? config.dataDir : localData, WORKSPACE_DIR: config.workspaceDir,
-        BRAIN: "mock", XDG_CONFIG_HOME: root, AOA_CREDENTIAL_STORE: "file" },
-      stdin: input ? new Blob([input + "\n"]) : "ignore", stdout: "pipe", stderr: "pipe",
-    });
+    const proc = Bun.spawn(
+      [
+        process.execPath,
+        path.resolve("src/cli.ts"),
+        ...args,
+        ...(local ? [] : ["--server", base]),
+        ...(input ? ["--password-stdin"] : []),
+      ],
+      {
+        cwd: root,
+        env: {
+          DATA_DIR: local ? config.dataDir : localData,
+          WORKSPACE_DIR: config.workspaceDir,
+          BRAIN: "mock",
+          XDG_CONFIG_HOME: root,
+          AOA_CREDENTIAL_STORE: "file",
+        },
+        stdin: input ? new Blob([input + "\n"]) : "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     const [code, out, err] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
     expect(out + err).not.toContain(password);
     if (success && code !== 0) throw new Error(err);

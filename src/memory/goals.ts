@@ -55,7 +55,8 @@ export function goalPath(slug: string): string {
 }
 
 function assertSlug(slug: string): void {
-  if (!GOAL_SLUG.test(slug)) throw new Error("goal slug must be 1-64 lowercase letters, digits and hyphens, starting with a letter or digit");
+  if (!GOAL_SLUG.test(slug))
+    throw new Error("goal slug must be 1-64 lowercase letters, digits and hyphens, starting with a letter or digit");
 }
 
 export function renderGoal(goal: Goal): string {
@@ -78,7 +79,9 @@ export function parseGoal(slug: string, text: string): Goal {
   const { meta, body } = parseFrontmatter(text);
   const { status, created, updated, provenance } = meta;
   const fields: Record<(typeof SECTIONS)[number][0], string> = { outcome: "", doneWhen: "", state: "", nextStep: "" };
-  const titles = new Map<string, (typeof SECTIONS)[number][0]>(SECTIONS.map(([key, title]) => [title.toLowerCase(), key]));
+  const titles = new Map<string, (typeof SECTIONS)[number][0]>(
+    SECTIONS.map(([key, title]) => [title.toLowerCase(), key]),
+  );
   let current: (typeof SECTIONS)[number][0] | undefined;
   const lines: string[] = [];
   const flush = () => {
@@ -126,7 +129,9 @@ export function listGoals(memoryDir: string, status?: GoalStatus): Goal[] {
   const dir = path.join(memoryDir, GOALS_DIR);
   if (!existsSync(dir)) return [];
   const goals: Goal[] = [];
-  for (const file of readdirSync(dir).filter((name) => name.endsWith(".md") && GOAL_SLUG.test(name.slice(0, -3))).sort()) {
+  for (const file of readdirSync(dir)
+    .filter((name) => name.endsWith(".md") && GOAL_SLUG.test(name.slice(0, -3)))
+    .sort()) {
     // parseGoal never throws; an entry that is not a readable regular file (a
     // directory named x.md, a dangling link, a permission error) is skipped so
     // one bad entry cannot take down the heartbeat, the dashboard or the API.
@@ -171,11 +176,18 @@ export function saveGoal(
     throw new Error("a new goal needs outcome and done_when");
   }
   const status = update.status ?? existing?.status ?? "active";
-  if (status === "active" && existing?.status !== "active" &&
-      listGoals(memoryDir, "active").length >= MAX_ACTIVE_GOALS) {
-    throw new InputError(`there are already ${MAX_ACTIVE_GOALS} active goals; complete, pause or abandon one first`, 409);
+  if (
+    status === "active" &&
+    existing?.status !== "active" &&
+    listGoals(memoryDir, "active").length >= MAX_ACTIVE_GOALS
+  ) {
+    throw new InputError(
+      `there are already ${MAX_ACTIVE_GOALS} active goals; complete, pause or abandon one first`,
+      409,
+    );
   }
-  const provenance: MemoryProvenance = existing?.provenance === "inferred_untrusted" ? "inferred_untrusted" : opts.provenance;
+  const provenance: MemoryProvenance =
+    existing?.provenance === "inferred_untrusted" ? "inferred_untrusted" : opts.provenance;
   const pick = (key: (typeof SECTIONS)[number][0]) => (update[key] ?? existing?.[key] ?? "").trim();
   const goal: Goal = {
     slug: update.slug,

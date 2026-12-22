@@ -169,7 +169,9 @@ function scriptedBrain(): Brain {
       if (turn === 1) {
         return {
           type: "tool_calls",
-          toolCalls: [{ id: "call-1", name: "notify_user", arguments: { text: `hello ${OPERATOR_SECRET} ${LONG_TEXT}` } }],
+          toolCalls: [
+            { id: "call-1", name: "notify_user", arguments: { text: `hello ${OPERATOR_SECRET} ${LONG_TEXT}` } },
+          ],
           usage: { inputTokens: 120, outputTokens: 30 },
         };
       }
@@ -211,7 +213,10 @@ async function runEvent(
   const current = createRuntime({ config, brain: opts.brain ?? scriptedBrain(), deliver: async () => {} });
   runtime = current;
   insertEvent(current.db, {
-    source: opts.source ?? "user", sourceId: `e-${Date.now()}`, sessionKey: opts.sessionKey ?? "chat:telemetry", payload,
+    source: opts.source ?? "user",
+    sourceId: `e-${Date.now()}`,
+    sessionKey: opts.sessionKey ?? "chat:telemetry",
+    payload,
   });
   await current.runOnce();
   await flushTelemetry(5_000);
@@ -219,7 +224,10 @@ async function runEvent(
 }
 
 function runLogTraceId(current: Runtime): string | null {
-  return current.db.query<{ trace_id: string | null }, []>("SELECT trace_id FROM run_log ORDER BY id DESC LIMIT 1").get()?.trace_id ?? null;
+  return (
+    current.db.query<{ trace_id: string | null }, []>("SELECT trace_id FROM run_log ORDER BY id DESC LIMIT 1").get()
+      ?.trace_id ?? null
+  );
 }
 
 /* ---------- tests ---------- */
@@ -228,7 +236,9 @@ describe("telemetry", () => {
   it("exports a run -> chat / execute_tool span tree to OTLP and Langfuse", async () => {
     const current = await runEvent(telemetryConfig());
     const spans = spansAt("/otlp");
-    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    const root = spans.find(
+      (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
+    );
     expect(root).toBeDefined();
     if (!root) return;
     expect(root.name.startsWith("invoke_agent")).toBe(true);
@@ -264,7 +274,9 @@ describe("telemetry", () => {
 
     const lfRequest = received.find((item) => item.path === "/lf/api/public/otel/v1/traces");
     expect(lfRequest).toBeDefined();
-    expect(lfRequest?.headers.authorization).toBe(`Basic ${Buffer.from("pk-lf-test:sk-lf-test-secret-value").toString("base64")}`);
+    expect(lfRequest?.headers.authorization).toBe(
+      `Basic ${Buffer.from("pk-lf-test:sk-lf-test-secret-value").toString("base64")}`,
+    );
     expect(lfRequest?.headers["x-langfuse-ingestion-version"]).toBe("4");
     expect(lfRequest?.headers["x-otlp-token"]).toBeUndefined();
     const lfRoot = spansAt("/lf").find((item) => item.spanId === root.spanId);
@@ -281,7 +293,12 @@ describe("telemetry", () => {
   it("keeps content off destinations without capture, and redacts and cuts it where captured", async () => {
     // A trusted (chat) event: an untrusted one would be withheld, see the privacy tests below.
     await runEvent(telemetryConfig(), undefined, { source: "chat" });
-    const contentKeys = ["gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.tool.call.arguments", "langfuse.observation.input"];
+    const contentKeys = [
+      "gen_ai.input.messages",
+      "gen_ai.output.messages",
+      "gen_ai.tool.call.arguments",
+      "langfuse.observation.input",
+    ];
 
     // OTEL_CAPTURE_CONTENT=false: no content attributes at all.
     for (const item of spansAt("/otlp")) {
@@ -295,7 +312,9 @@ describe("telemetry", () => {
     expect(args).toContain("[redacted]");
     expect(args).toContain("[truncated");
     expect(args).not.toContain(OPERATOR_SECRET);
-    const root = lfSpans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    const root = lfSpans.find(
+      (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
+    );
     const input = String(root?.attributes["langfuse.observation.input"] ?? "");
     expect(input.length).toBeGreaterThan(0);
     expect(input).not.toContain(OPERATOR_SECRET);
@@ -314,7 +333,14 @@ describe("telemetry", () => {
   });
 
   it("uses Bearer auth and the project header when LANGFUSE_PROJECT_ID is set", async () => {
-    await runEvent(telemetryConfig({ langfuseProjectId: "proj-1", langfuseIngestionVersion: undefined, otelTracesEndpoint: undefined, otelMetricsEndpoint: undefined }));
+    await runEvent(
+      telemetryConfig({
+        langfuseProjectId: "proj-1",
+        langfuseIngestionVersion: undefined,
+        otelTracesEndpoint: undefined,
+        otelMetricsEndpoint: undefined,
+      }),
+    );
     const lfRequest = received.find((item) => item.path === "/lf/api/public/otel/v1/traces");
     expect(lfRequest?.headers.authorization).toBe("Bearer sk-lf-test-secret-value");
     expect(lfRequest?.headers["langfuse-project-id"]).toBe("proj-1");
@@ -330,9 +356,13 @@ describe("telemetry", () => {
   });
 
   it("ignores incomplete Langfuse settings when explicitly disabled", () => {
-    const config = loadConfig(telemetryConfig({
-      langfuseEnabled: false, langfuseBaseUrl: "invalid", langfuseSecretKey: undefined,
-    }));
+    const config = loadConfig(
+      telemetryConfig({
+        langfuseEnabled: false,
+        langfuseBaseUrl: "invalid",
+        langfuseSecretKey: undefined,
+      }),
+    );
     expect(telemetryStatus(config).langfuse.host).toBeNull();
   });
 
@@ -346,12 +376,14 @@ describe("telemetry", () => {
   });
 
   it("finishes the run when the exporter is unreachable", async () => {
-    const current = await runEvent(telemetryConfig({
-      otelTracesEndpoint: "http://127.0.0.1:1/v1/traces",
-      otelMetricsEndpoint: "http://127.0.0.1:1/v1/metrics",
-      langfusePublicKey: undefined,
-      langfuseSecretKey: undefined,
-    }));
+    const current = await runEvent(
+      telemetryConfig({
+        otelTracesEndpoint: "http://127.0.0.1:1/v1/traces",
+        otelMetricsEndpoint: "http://127.0.0.1:1/v1/metrics",
+        langfusePublicKey: undefined,
+        langfuseSecretKey: undefined,
+      }),
+    );
     const events = current.db.query<{ status: string }, []>("SELECT status FROM events").all();
     expect(events.map((event) => event.status)).toEqual(["done"]);
     expect(current.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM outbox").get()?.c).toBe(1);
@@ -382,14 +414,18 @@ describe("telemetry", () => {
         body: raw,
       });
       expect(res.status).toBe(200);
-      const stored = current.db.query<{ trace_parent: string | null }, []>("SELECT trace_parent FROM events").get()?.trace_parent;
+      const stored = current.db
+        .query<{ trace_parent: string | null }, []>("SELECT trace_parent FROM events")
+        .get()?.trace_parent;
       expect(stored).toContain(callerTrace);
       await current.runOnce();
       await flushTelemetry(5_000);
       const spans = spansAt("/otlp");
       const ingest = spans.find((item) => item.name === "POST /events");
       expect(ingest?.traceId).toBe(callerTrace);
-      const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+      const root = spans.find(
+        (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
+      );
       expect(root?.links).toContain(callerTrace);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -463,7 +499,9 @@ describe("telemetry secrets stay out of child processes", () => {
   });
 
   it("keeps them out of sandboxed commands, the Agent SDK env and MCP servers", async () => {
-    const current = createRuntime({ config: { dataDir, brain: "mock", approvalSecret: OPERATOR_SECRET, sandbox: "none" } });
+    const current = createRuntime({
+      config: { dataDir, brain: "mock", approvalSecret: OPERATOR_SECRET, sandbox: "none" },
+    });
     runtime = current;
     plantSecrets();
     const leaks = (env: Record<string, string>) => Object.values(env).filter((value) => value.startsWith("leak-"));
@@ -478,8 +516,13 @@ describe("telemetry secrets stay out of child processes", () => {
 /* ---------- content privacy ---------- */
 
 const CONTENT_ATTRS = [
-  "gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.system_instructions",
-  "gen_ai.tool.call.arguments", "gen_ai.tool.call.result", "langfuse.observation.input", "langfuse.observation.output",
+  "gen_ai.input.messages",
+  "gen_ai.output.messages",
+  "gen_ai.system_instructions",
+  "gen_ai.tool.call.arguments",
+  "gen_ai.tool.call.result",
+  "langfuse.observation.input",
+  "langfuse.observation.output",
 ];
 const PERSONAL = {
   email: "jane.doe@example.com",
@@ -501,14 +544,22 @@ function personalBrain(): Brain {
       if (turn === 1) {
         return {
           type: "tool_calls",
-          toolCalls: [{
-            id: "call-p",
-            name: "notify_user",
-            arguments: {
-              text: `${ORDINARY} Mail ${PERSONAL.email}, call ${PERSONAL.phone}, card ${PERSONAL.card}, ${PERSONAL.employee} ${OPERATOR_SECRET}`,
-              meta: { contact: { email: PERSONAL.email, headers: [`Authorization: ${PERSONAL.bearer}`], token: PERSONAL.jwt } },
+          toolCalls: [
+            {
+              id: "call-p",
+              name: "notify_user",
+              arguments: {
+                text: `${ORDINARY} Mail ${PERSONAL.email}, call ${PERSONAL.phone}, card ${PERSONAL.card}, ${PERSONAL.employee} ${OPERATOR_SECRET}`,
+                meta: {
+                  contact: {
+                    email: PERSONAL.email,
+                    headers: [`Authorization: ${PERSONAL.bearer}`],
+                    token: PERSONAL.jwt,
+                  },
+                },
+              },
             },
-          }],
+          ],
           usage: { inputTokens: 10, outputTokens: 5 },
         };
       }
@@ -523,8 +574,12 @@ function allAttributeText(spans: FlatSpan[]): string {
 
 function privacyConfig(overrides: Partial<Config> = {}): Partial<Config> {
   return telemetryConfig({
-    otelTracesEndpoint: undefined, otelMetricsEndpoint: undefined, telemetryMaxContentChars: 4_000,
-    webFetchAllowPrivate: true, sandbox: "none", ...overrides,
+    otelTracesEndpoint: undefined,
+    otelMetricsEndpoint: undefined,
+    telemetryMaxContentChars: 4_000,
+    webFetchAllowPrivate: true,
+    sandbox: "none",
+    ...overrides,
   });
 }
 
@@ -542,10 +597,14 @@ describe("telemetry content privacy", () => {
   it("masks personal data and credentials in a trusted run, including nested arguments, and keeps ordinary text", async () => {
     const patterns = path.join(dataDir, "patterns.txt");
     writeFileSync(patterns, "# operator patterns\nemployee=EMP-\\d{6}\n(a+)+\n");
-    await runEvent(privacyConfig({ telemetryRedactPatternsFile: patterns }), undefined, { source: "chat", brain: personalBrain() });
+    await runEvent(privacyConfig({ telemetryRedactPatternsFile: patterns }), undefined, {
+      source: "chat",
+      brain: personalBrain(),
+    });
     const spans = spansAt("/lf");
     const text = allAttributeText(spans);
-    for (const value of [...Object.values(PERSONAL), OPERATOR_SECRET, "abcDEF123456ghiJKL789"]) expect(text).not.toContain(value);
+    for (const value of [...Object.values(PERSONAL), OPERATOR_SECRET, "abcDEF123456ghiJKL789"])
+      expect(text).not.toContain(value);
     const tool = spans.find((item) => item.attributes["gen_ai.tool.name"] === "notify_user");
     const args = String(tool?.attributes["gen_ai.tool.call.arguments"] ?? "");
     for (const tag of ["[email]", "[phone]", "[card]", "[employee]", "[redacted]", "Bearer [credential]", "[jwt]"]) {
@@ -565,7 +624,9 @@ describe("telemetry content privacy", () => {
     expect(text).not.toContain(UNTRUSTED_WORD);
     expect(text).not.toContain(ORDINARY);
     expect(text).toContain("[withheld: untrusted content,");
-    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    const root = spans.find(
+      (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
+    );
     expect(root?.attributes["aoa.content.withheld"]).toBe("untrusted_session");
     const chat = spans.find((item) => item.attributes["gen_ai.operation.name"] === "chat");
     const output = String(chat?.attributes["gen_ai.output.messages"] ?? "");
@@ -574,12 +635,17 @@ describe("telemetry content privacy", () => {
     expect(output).toContain('"name":"notify_user"');
     expect(output).toContain('"id":"call-p"');
     const tool = spans.find((item) => item.attributes["gen_ai.tool.name"] === "notify_user");
-    expect(String(tool?.attributes["gen_ai.tool.call.arguments"])).toMatch(/^\[withheld: untrusted content, \d+ chars\]$/);
+    expect(String(tool?.attributes["gen_ai.tool.call.arguments"])).toMatch(
+      /^\[withheld: untrusted content, \d+ chars\]$/,
+    );
 
     await runtime?.close();
     runtime = undefined;
     received.length = 0;
-    await runEvent(privacyConfig({ telemetryCaptureUntrusted: true }), payload, { source: "webhook", brain: personalBrain() });
+    await runEvent(privacyConfig({ telemetryCaptureUntrusted: true }), payload, {
+      source: "webhook",
+      brain: personalBrain(),
+    });
     spans = spansAt("/lf");
     text = allAttributeText(spans);
     expect(text).toContain(UNTRUSTED_WORD);
@@ -593,19 +659,27 @@ describe("telemetry content privacy", () => {
       async complete(): Promise<BrainOutput> {
         turn += 1;
         if (turn === 1) {
-          return { type: "tool_calls", toolCalls: [{ id: "w1", name: "web_fetch", arguments: { url: `${base}/page` } }], usage: { inputTokens: 1, outputTokens: 1 } };
+          return {
+            type: "tool_calls",
+            toolCalls: [{ id: "w1", name: "web_fetch", arguments: { url: `${base}/page` } }],
+            usage: { inputTokens: 1, outputTokens: 1 },
+          };
         }
         return { type: "message", content: `The page says ${PAGE_WORD}`, usage: { inputTokens: 1, outputTokens: 1 } };
       },
     };
     const current = await runEvent(privacyConfig(), { text: "read the page" }, { source: "cli", brain });
-    const tainted = current.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions WHERE tainted = 1").get()?.c;
+    const tainted = current.db
+      .query<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions WHERE tainted = 1")
+      .get()?.c;
     expect(tainted).toBe(1);
     const spans = spansAt("/lf");
     expect(allAttributeText(spans)).not.toContain(PAGE_WORD);
     const fetch = spans.find((item) => item.attributes["gen_ai.tool.name"] === "web_fetch");
     expect(fetch?.attributes["aoa.content.withheld"]).toBe("untrusted_session");
-    expect(String(fetch?.attributes["gen_ai.tool.call.result"])).toMatch(/^\[withheld: untrusted content, \d+ chars\]$/);
+    expect(String(fetch?.attributes["gen_ai.tool.call.result"])).toMatch(
+      /^\[withheld: untrusted content, \d+ chars\]$/,
+    );
     // The arguments were recorded while the run was still trusted.
     expect(String(fetch?.attributes["gen_ai.tool.call.arguments"])).toContain("/page");
     const chats = spans.filter((item) => item.attributes["gen_ai.operation.name"] === "chat");
@@ -626,11 +700,18 @@ describe("telemetry content privacy", () => {
     expect(text).not.toContain("dave@example.com");
     expect(text).not.toContain("carol@example.net");
     expect(text).not.toContain(OPERATOR_SECRET);
-    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    const root = spans.find(
+      (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
+    );
     const session = String(root?.attributes["langfuse.session.id"]);
     expect(session).toMatch(/^email:\[email:[0-9a-f]{8}\]$/);
     // Stable, so Langfuse still groups the session's runs.
-    expect(spans.every((item) => item.attributes["langfuse.session.id"] === undefined || item.attributes["langfuse.session.id"] === session)).toBe(true);
+    expect(
+      spans.every(
+        (item) =>
+          item.attributes["langfuse.session.id"] === undefined || item.attributes["langfuse.session.id"] === session,
+      ),
+    ).toBe(true);
     expect(root?.statusCode).toBe(2);
 
     // A model-invented tool name is model output too.
@@ -642,7 +723,11 @@ describe("telemetry content privacy", () => {
       async complete(): Promise<BrainOutput> {
         turn += 1;
         if (turn === 1) {
-          return { type: "tool_calls", toolCalls: [{ id: "x1", name: "send_to_erin@example.com", arguments: {} }], usage: { inputTokens: 1, outputTokens: 1 } };
+          return {
+            type: "tool_calls",
+            toolCalls: [{ id: "x1", name: "send_to_erin@example.com", arguments: {} }],
+            usage: { inputTokens: 1, outputTokens: 1 },
+          };
         }
         return { type: "message", content: "", usage: { inputTokens: 1, outputTokens: 1 } };
       },
@@ -663,7 +748,9 @@ describe("telemetry content privacy", () => {
     await runEvent(privacyConfig(), { text: "hi" }, { source: "webhook", brain });
     const spans = spansAt("/lf");
     expect(allAttributeText(spans)).not.toContain(UNTRUSTED_WORD);
-    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    const root = spans.find(
+      (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
+    );
     expect(String(root?.attributes["langfuse.observation.status_message"])).toMatch(/^\[withheld: untrusted content/);
     expect(root?.attributes["error.type"]).toBe("run_error");
   });
@@ -706,14 +793,18 @@ describe("telemetry content gate", () => {
       root.content("langfuse.observation.input", `use ${secret} and reply to zoe@example.com`);
     });
     await flushTelemetry(5_000);
-    const input = String(spansAt("/lf").find((item) => item.name === "invoke_agent unit")?.attributes["langfuse.observation.input"]);
+    const input = String(
+      spansAt("/lf").find((item) => item.name === "invoke_agent unit")?.attributes["langfuse.observation.input"],
+    );
     expect(input).toBe("use [redacted] and reply to [email]");
   });
 
   it("reports invalid redaction patterns without failing", () => {
     const patterns = path.join(dataDir, "bad-patterns.txt");
     writeFileSync(patterns, "ok=foo\n[unclosed\n(a+)+\n.*\n");
-    const status = telemetryStatus(loadConfig({ dataDir, approvalSecret: OPERATOR_SECRET, telemetryRedactPatternsFile: patterns }));
+    const status = telemetryStatus(
+      loadConfig({ dataDir, approvalSecret: OPERATOR_SECRET, telemetryRedactPatternsFile: patterns }),
+    );
     expect(status.redactPatterns.count).toBe(1);
     expect(status.redactPatterns.errors.length).toBe(3);
   });
@@ -721,11 +812,22 @@ describe("telemetry content gate", () => {
 
 describe("telemetry cost attributes", () => {
   it("puts the answering model and its price on the span after a fallback", async () => {
-    const failing: Brain = { label: { provider: "anthropic", model: "claude-sonnet-5-5" }, async complete() { throw new Error("down"); } };
+    const failing: Brain = {
+      label: { provider: "anthropic", model: "claude-sonnet-5-5" },
+      async complete() {
+        throw new Error("down");
+      },
+    };
     const answering: Brain = {
       label: { provider: "openai", model: "gpt-5.5" },
       async complete(): Promise<BrainOutput> {
-        return { type: "message", content: "", usage: { inputTokens: 1000, outputTokens: 100 }, provider: "openai", model: "gpt-5.5" };
+        return {
+          type: "message",
+          content: "",
+          usage: { inputTokens: 1000, outputTokens: 100 },
+          provider: "openai",
+          model: "gpt-5.5",
+        };
       },
     };
     await runEvent(privacyConfig(), { text: "hi" }, { source: "chat", brain: withFallback([failing, answering]) });
@@ -736,7 +838,9 @@ describe("telemetry cost attributes", () => {
     expect(chat?.attributes["aoa.fallback"]).toBe(true);
     expect(chat?.attributes["aoa.price.source"]).toBe("builtin");
     expect(String(chat?.attributes["langfuse.observation.cost_details"])).toBe(JSON.stringify({ total: 0.008 }));
-    const root = spans.find((item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId);
+    const root = spans.find(
+      (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
+    );
     expect(root?.attributes["aoa.cost.estimated_usd"]).toBeCloseTo(0.008, 6);
   });
 });

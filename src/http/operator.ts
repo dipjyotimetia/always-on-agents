@@ -35,7 +35,13 @@ export function clientKey(
 ): string {
   if (deps.serveListener) {
     const forwarded = req.headers["x-forwarded-for"];
-    const last = typeof forwarded === "string" ? forwarded.split(",").map((item) => item.trim()).at(-1) : undefined;
+    const last =
+      typeof forwarded === "string"
+        ? forwarded
+            .split(",")
+            .map((item) => item.trim())
+            .at(-1)
+        : undefined;
     if (last && isTailnetAddress(last)) return `tailnet:${last}`;
     // Funnel callers are public addresses, still forwarded by tailscaled itself.
     return last && viaFunnel(req) && isIP(last) ? `funnel:${last}` : "serve";
@@ -98,12 +104,19 @@ export async function requestOperator(deps: HandlerDeps, req: IncomingMessage): 
 
 let verifying = 0;
 export async function authRoute(
-  deps: HandlerDeps, req: IncomingMessage, res: ServerResponse, path: string,
-  body: () => Promise<Record<string, unknown>>, reply: (status: number, payload: unknown) => void,
+  deps: HandlerDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  body: () => Promise<Record<string, unknown>>,
+  reply: (status: number, payload: unknown) => void,
 ): Promise<void> {
   const { db, config } = deps;
   if (req.method === "GET" && path === "/api/auth/status") {
-    const status: AuthStatusResponse = { passwordConfigured: Boolean(verifier(config)), tailscale: config.tailscaleUsers.length > 0 };
+    const status: AuthStatusResponse = {
+      passwordConfigured: Boolean(verifier(config)),
+      tailscale: config.tailscaleUsers.length > 0,
+    };
     return reply(200, status);
   }
   if (req.method !== "POST" || !["/api/auth/login", "/api/auth/logout"].includes(path)) {
@@ -111,8 +124,11 @@ export async function authRoute(
   }
   if (!safeTransport(deps, req)) return reply(403, { error: "Use localhost, Tailscale Serve or PUBLIC_ORIGIN." });
   if (req.headers["x-aoa-csrf"] !== "1") return reply(403, { error: "missing x-aoa-csrf header" });
-  const cookie = (value: string, age: number) => res.setHeader("Set-Cookie",
-    `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${deps.serveListener || viaPublicOrigin(config, req) ? "; Secure" : ""}`);
+  const cookie = (value: string, age: number) =>
+    res.setHeader(
+      "Set-Cookie",
+      `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${deps.serveListener || viaPublicOrigin(config, req) ? "; Secure" : ""}`,
+    );
   if (path === "/api/auth/logout") {
     const { token, cli } = credential(req);
     if (token) revoke(db, token);
@@ -120,8 +136,11 @@ export async function authRoute(
     return reply(200, { ok: true });
   }
   const client = clientKey(deps, req);
-  if (!checkRateLimit(db, `login:${client}`, Math.min(10, config.rateLimitPerMinute)).allowed ||
-      !checkRateLimit(db, "login-global", 60).allowed || verifying >= 2) {
+  if (
+    !checkRateLimit(db, `login:${client}`, Math.min(10, config.rateLimitPerMinute)).allowed ||
+    !checkRateLimit(db, "login-global", 60).allowed ||
+    verifying >= 2
+  ) {
     return reply(429, { error: "Too many sign-in attempts. Try again in a minute." });
   }
   let input: Record<string, unknown>;
@@ -141,7 +160,11 @@ export async function authRoute(
     const result = await login(db, config, password, cli);
     log.info("operator_login", { cli, success: Boolean(result) });
     if (!result) return reply(401, { error: "Sign-in failed." });
-    recordAudit(db, { actor: "operator-password", action: "operator.sign_in", detail: cli ? "command line" : "browser" });
+    recordAudit(db, {
+      actor: "operator-password",
+      action: "operator.sign_in",
+      detail: cli ? "command line" : "browser",
+    });
     if (!cli) cookie(result.token, SESSION_SECONDS);
     const response: LoginResponse = cli ? result : { expiresAt: result.expiresAt };
     return reply(200, response);

@@ -8,8 +8,11 @@ describe("deployment files", () => {
   it("keep the other containers' secrets from the agent", () => {
     const compose = read("compose.yaml");
     const own = new Set(["APPROVAL_SECRET", "WEBHOOK_SECRET", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"]);
-    const names = [...(compose + read("compose.langfuse.yaml")).matchAll(/\$\{([A-Z_]+(?:KEY|SECRET|PASSWORD|SALT))\b/g)]
-      .map((match) => match[1]!).filter((name) => !own.has(name));
+    const names = [
+      ...(compose + read("compose.langfuse.yaml")).matchAll(/\$\{([A-Z_]+(?:KEY|SECRET|PASSWORD|SALT))\b/g),
+    ]
+      .map((match) => match[1]!)
+      .filter((name) => !own.has(name));
     expect(names).toContain("TS_AUTHKEY");
     const agent = compose.slice(0, compose.indexOf("\n  tailscale:\n"));
     expect([...new Set(names)].filter((name) => !agent.includes(`\n      ${name}: ""\n`))).toEqual([]);
@@ -22,7 +25,9 @@ describe("deployment files", () => {
   });
 
   it("give the runtime longer to stop than it gives itself", () => {
-    const limit = Number(/STOP_LIMIT_MS = ([\d_]+)/.exec(read("src/util/service-process.ts"))?.[1]?.replaceAll("_", ""));
+    const limit = Number(
+      /STOP_LIMIT_MS = ([\d_]+)/.exec(read("src/util/service-process.ts"))?.[1]?.replaceAll("_", ""),
+    );
     const grace = Number(/stop_grace_period: (\d+)s/.exec(read("compose.yaml"))?.[1]) * 1000;
     expect(grace).toBeGreaterThan(limit);
   });

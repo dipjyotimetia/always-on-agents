@@ -52,10 +52,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ phase: "gate", whoami, error: whoami ? null : "Cannot reach the server. Trying again…" });
   }, []);
 
-  const lock = useCallback((error: string | null) => {
-    queryClient.clear();
-    setState((current) => ({ phase: "gate", whoami: current.phase === "loading" ? null : current.whoami, error }));
-  }, [queryClient]);
+  const lock = useCallback(
+    (error: string | null) => {
+      queryClient.clear();
+      setState((current) => ({ phase: "gate", whoami: current.phase === "loading" ? null : current.whoami, error }));
+    },
+    [queryClient],
+  );
 
   const signOut = useCallback(async () => {
     clearDrafts();
@@ -68,20 +71,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     lock("Sign-out could not be confirmed. Reconnect and retry or revoke sessions from the CLI.");
   }, [lock]);
 
-  const signIn = useCallback(async (password: string) => {
-    if (state.phase !== "gate") return;
-    setState({ phase: "loading" });
-    try {
-      await call(api.login, { body: { password } });
-      return await boot();
-    } catch (failure) {
-      const error = !(failure instanceof ApiError) ? "Cannot reach the server. Try again."
-        : failure.is("rate_limited") ? "Too many attempts. Try again in a minute."
-        : failure.is("forbidden") ? "Open this page through localhost or Tailscale Serve."
-        : "Sign-in failed. Check your credentials and try again.";
-      setState({ ...state, error });
-    }
-  }, [boot, state]);
+  const signIn = useCallback(
+    async (password: string) => {
+      if (state.phase !== "gate") return;
+      setState({ phase: "loading" });
+      try {
+        await call(api.login, { body: { password } });
+        return await boot();
+      } catch (failure) {
+        const error = !(failure instanceof ApiError)
+          ? "Cannot reach the server. Try again."
+          : failure.is("rate_limited")
+            ? "Too many attempts. Try again in a minute."
+            : failure.is("forbidden")
+              ? "Open this page through localhost or Tailscale Serve."
+              : "Sign-in failed. Check your credentials and try again.";
+        setState({ ...state, error });
+      }
+    },
+    [boot, state],
+  );
 
   const expire = useCallback(() => lock("Session ended. Sign in again."), [lock]);
 

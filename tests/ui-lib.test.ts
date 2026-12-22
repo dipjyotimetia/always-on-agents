@@ -10,9 +10,28 @@ import { createBackoff } from "../ui/src/lib/backoff.js";
 import { createBatcher, type BatchSchedulers } from "../ui/src/lib/batch.js";
 import { splitPatch } from "../ui/src/lib/patch.js";
 import { secretWays, webhookBody, webhookDraft, withType } from "../ui/src/lib/webhook-form.js";
-import { ago, bytes, cronWords, dur, eventStatus, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
 import {
-  FEED_CAP, initialLiveState, isLiveEvent, liveReducer, parseHello, toolStarts, visibleFeed, type LiveState,
+  ago,
+  bytes,
+  cronWords,
+  dur,
+  eventStatus,
+  prettyJson,
+  schedule,
+  tokens,
+  tone,
+  usd,
+  usdExact,
+} from "../ui/src/lib/format.js";
+import {
+  FEED_CAP,
+  initialLiveState,
+  isLiveEvent,
+  liveReducer,
+  parseHello,
+  toolStarts,
+  visibleFeed,
+  type LiveState,
 } from "../ui/src/lib/live-reducer.js";
 import { formatRoute, parseHash, sessionHref, VIEWS, type Route } from "../ui/src/lib/route.js";
 import { createSseParser, parseSseFrame } from "../ui/src/lib/sse.js";
@@ -20,8 +39,23 @@ import { clearDrafts, readDraft, writeDraft } from "../ui/src/lib/drafts.js";
 import { createLiveStore } from "../ui/src/lib/live-store.js";
 import { buildTranscript, countMessage, messageText, sameItem } from "../ui/src/lib/transcript.js";
 
-function event(seq: number, type: LiveEventType, data: Record<string, unknown> = {}, extra: Partial<LiveEvent> = {}): LiveEvent {
-  return { seq, at: `2026-12-20T10:00:${String(seq % 60).padStart(2, "0")}.000Z`, runId: "r1", sessionKey: "ui:a", type, depth: 0, agent: "main", data, ...extra };
+function event(
+  seq: number,
+  type: LiveEventType,
+  data: Record<string, unknown> = {},
+  extra: Partial<LiveEvent> = {},
+): LiveEvent {
+  return {
+    seq,
+    at: `2026-12-20T10:00:${String(seq % 60).padStart(2, "0")}.000Z`,
+    runId: "r1",
+    sessionKey: "ui:a",
+    type,
+    depth: 0,
+    agent: "main",
+    data,
+    ...extra,
+  };
 }
 
 describe("SSE parser", () => {
@@ -30,8 +64,8 @@ describe("SSE parser", () => {
     expect(parser.push("event: hel")).toEqual([]);
     expect(parser.push("lo\r")).toEqual([]);
     // The CR at the end of the last chunk and the LF here are one line break, not two.
-    expect(parser.push("\ndata: {\"epoch\":\"e1\"}\r\n\r\n: ping\n\nid: 7\nevent: live\ndata: a\ndata: b\n")).toEqual([
-      { event: "hello", data: "{\"epoch\":\"e1\"}" },
+    expect(parser.push('\ndata: {"epoch":"e1"}\r\n\r\n: ping\n\nid: 7\nevent: live\ndata: a\ndata: b\n')).toEqual([
+      { event: "hello", data: '{"epoch":"e1"}' },
     ]);
     expect(parser.push("\n")).toEqual([{ event: "live", data: "a\nb", id: "7" }]);
   });
@@ -41,12 +75,18 @@ describe("SSE parser", () => {
     expect(parseSseFrame("event: x")).toBeUndefined();
     expect(parseSseFrame("data:no-space")).toEqual({ event: "message", data: "no-space" });
     const parser = createSseParser();
-    expect(parser.push("data: one\r\rdata: two\n\n")).toEqual([{ event: "message", data: "one" }, { event: "message", data: "two" }]);
+    expect(parser.push("data: one\r\rdata: two\n\n")).toEqual([
+      { event: "message", data: "one" },
+      { event: "message", data: "two" },
+    ]);
   });
 });
 
 describe("live reducer", () => {
-  const hello = (epoch: string, active: ActiveRun[] = []) => ({ type: "hello" as const, hello: { epoch, seq: 0, active } });
+  const hello = (epoch: string, active: ActiveRun[] = []) => ({
+    type: "hello" as const,
+    hello: { epoch, seq: 0, active },
+  });
 
   it("tracks active runs from events and drops them on run.end", () => {
     let state: LiveState = liveReducer(initialLiveState, hello("e1"));
@@ -61,8 +101,18 @@ describe("live reducer", () => {
       ],
     });
     const run = state.active.get("r1");
-    expect(run).toMatchObject({ turns: 1, tokens: 120, toolCalls: 1, current: "read_memory", agent: "researcher", sources: ["operator"] });
-    state = liveReducer(state, { type: "events", events: [event(5, "tool.end", { id: "c1", name: "read_memory", ok: true })] });
+    expect(run).toMatchObject({
+      turns: 1,
+      tokens: 120,
+      toolCalls: 1,
+      current: "read_memory",
+      agent: "researcher",
+      sources: ["operator"],
+    });
+    state = liveReducer(state, {
+      type: "events",
+      events: [event(5, "tool.end", { id: "c1", name: "read_memory", ok: true })],
+    });
     expect(state.active.get("r1")?.current).toBeUndefined();
     state = liveReducer(state, { type: "events", events: [event(6, "run.end", { outcome: "notified" })] });
     expect(state.active.size).toBe(0);
@@ -71,9 +121,23 @@ describe("live reducer", () => {
   });
 
   it("does not count replayed events again on top of the server's totals", () => {
-    const active: ActiveRun = { id: "r1", sessionKey: "ui:a", agent: "main", sources: [], startedAt: "x", turns: 1, tokens: 50, toolCalls: 2, lastActivityAt: "x" };
+    const active: ActiveRun = {
+      id: "r1",
+      sessionKey: "ui:a",
+      agent: "main",
+      sources: [],
+      startedAt: "x",
+      turns: 1,
+      tokens: 50,
+      toolCalls: 2,
+      lastActivityAt: "x",
+    };
     let state = liveReducer(initialLiveState, { type: "hello", hello: { epoch: "e1", seq: 3, active: [active] } });
-    const replay = [event(1, "tool.start", { id: "c1", name: "a" }), event(2, "tool.start", { id: "c2", name: "b" }), event(3, "turn", { turn: 1, tokens: 50 })];
+    const replay = [
+      event(1, "tool.start", { id: "c1", name: "a" }),
+      event(2, "tool.start", { id: "c2", name: "b" }),
+      event(3, "turn", { turn: 1, tokens: 50 }),
+    ];
     state = liveReducer(state, { type: "events", events: replay });
     expect(state.active.get("r1")).toMatchObject({ toolCalls: 2, turns: 1, tokens: 50 });
     state = liveReducer(state, { type: "events", events: [event(4, "tool.start", { id: "c3", name: "c" })] });
@@ -81,10 +145,28 @@ describe("live reducer", () => {
   });
 
   it("ignores replays, resets on a new epoch and caps the feed", () => {
-    let state = liveReducer(liveReducer(initialLiveState, hello("e1")), { type: "events", events: [event(1, "text", { text: "hi" })] });
+    let state = liveReducer(liveReducer(initialLiveState, hello("e1")), {
+      type: "events",
+      events: [event(1, "text", { text: "hi" })],
+    });
     const same = liveReducer(state, { type: "events", events: [event(1, "text", { text: "hi" })] });
     expect(same).toBe(state);
-    state = liveReducer(state, hello("e1", [{ id: "r9", sessionKey: "ui:b", agent: "main", sources: [], startedAt: "x", turns: 0, tokens: 0, toolCalls: 0, lastActivityAt: "x" }]));
+    state = liveReducer(
+      state,
+      hello("e1", [
+        {
+          id: "r9",
+          sessionKey: "ui:b",
+          agent: "main",
+          sources: [],
+          startedAt: "x",
+          turns: 0,
+          tokens: 0,
+          toolCalls: 0,
+          lastActivityAt: "x",
+        },
+      ]),
+    );
     expect(state.feed.length).toBe(1);
     expect([...state.active.keys()]).toEqual(["r9"]);
     state = liveReducer(state, hello("e2"));
@@ -102,7 +184,7 @@ describe("live reducer", () => {
       event(6, "run.end", { outcome: "error" }),
       event(5, "tool.end", { id: "c1", name: "web_fetch", ok: false }),
       event(4, "text", { text: "thinking" }, { sessionKey: "ui:b" }),
-      event(3, "tool.start", { id: "c1", name: "web_fetch", arguments: "{\"url\":\"x\"}" }),
+      event(3, "tool.start", { id: "c1", name: "web_fetch", arguments: '{"url":"x"}' }),
       event(2, "turn", { turn: 1, tokens: 3 }),
       event(1, "run.start"),
     ];
@@ -121,7 +203,10 @@ describe("live reducer", () => {
     expect(isLiveEvent(event(1, "text"))).toBe(true);
     expect(isLiveEvent({ ...event(1, "text"), type: "bogus" })).toBe(false);
     expect(isLiveEvent({ seq: "1" })).toBe(false);
-    expect(parseHello({ epoch: "e", seq: 3, active: [{ id: "r", sessionKey: "k", startedAt: "t" }, { nope: 1 }] })?.active.length).toBe(1);
+    expect(
+      parseHello({ epoch: "e", seq: 3, active: [{ id: "r", sessionKey: "k", startedAt: "t" }, { nope: 1 }] })?.active
+        .length,
+    ).toBe(1);
     expect(parseHello("x")).toBeUndefined();
   });
 });
@@ -179,9 +264,9 @@ describe("formatters", () => {
   });
 
   it("pretty-prints JSON and maps statuses to tones", () => {
-    expect(prettyJson("{\"a\":1}")).toBe("{\n  \"a\": 1\n}");
+    expect(prettyJson('{"a":1}')).toBe('{\n  "a": 1\n}');
     expect(prettyJson("plain text")).toBe("plain text");
-    expect(prettyJson({ b: [1] })).toBe("{\n  \"b\": [\n    1\n  ]\n}");
+    expect(prettyJson({ b: [1] })).toBe('{\n  "b": [\n    1\n  ]\n}');
     expect(tone("approved")).toBe("ok");
     expect(tone("pending")).toBe("warn");
     expect(tone("declined")).toBe("bad");
@@ -194,10 +279,17 @@ describe("transcript", () => {
     `<<<UNTRUSTED_EVENT_DATA>>>\nsource: operator\n${JSON.stringify(inner)}\n<<<END_UNTRUSTED_EVENT_DATA>>>`;
 
   it("unwraps operator messages and approval results", () => {
-    expect(messageText(wrapped({ events: [{ payload: { type: "operator_message", text: "check the disk" } }] }))).toBe("check the disk");
-    const request = eventsPrompt([{ id: 1, source: "operator", sourceId: "a", payload: { type: "operator_message", text: "check the disk" } }], ["Earlier report"]);
+    expect(messageText(wrapped({ events: [{ payload: { type: "operator_message", text: "check the disk" } }] }))).toBe(
+      "check the disk",
+    );
+    const request = eventsPrompt(
+      [{ id: 1, source: "operator", sourceId: "a", payload: { type: "operator_message", text: "check the disk" } }],
+      ["Earlier report"],
+    );
     expect(messageText(request)).toBe("check the disk");
-    expect(messageText(JSON.stringify({ type: "approval_result", decision: "approved" }))).toBe("You approved the pending action.");
+    expect(messageText(JSON.stringify({ type: "approval_result", decision: "approved" }))).toBe(
+      "You approved the pending action.",
+    );
     expect(messageText("hello")).toBe("hello");
     expect(messageText(wrapped({ events: [{ payload: { type: "webhook" } }] }))).toContain("UNTRUSTED");
   });
@@ -206,19 +298,26 @@ describe("transcript", () => {
     const items = buildTranscript([
       { role: "user", content: "[compacted 12 messages]\nsummary" },
       { role: "user", content: wrapped({ events: [{ payload: { type: "operator_message", text: "hi" } }] }) },
-      { role: "assistant", content: "Looking.", toolCalls: [
-        { id: "c1", name: "read_memory", arguments: { path: "index.md" } },
-        { id: "c2", name: "notify_user", arguments: { text: "All good." } },
-      ] },
+      {
+        role: "assistant",
+        content: "Looking.",
+        toolCalls: [
+          { id: "c1", name: "read_memory", arguments: { path: "index.md" } },
+          { id: "c2", name: "notify_user", arguments: { text: "All good." } },
+        ],
+      },
       { role: "tool", toolCallId: "c1", content: "# index" },
-      { role: "user", content: "{\"source\":\"webhook\"}" },
+      { role: "user", content: '{"source":"webhook"}' },
     ]);
     expect(items.map((item) => item.kind)).toEqual(["compacted", "user", "assistant", "tool", "assistant", "user"]);
     expect(items[1]).toMatchObject({ who: "you", text: "hi" });
     expect(items[3]).toMatchObject({ name: "read_memory", result: "# index" });
     expect(items[4]).toMatchObject({ who: "agent · notified", text: "All good." });
     expect(items[5]).toMatchObject({ who: "event" });
-    const sent = { role: "user", content: wrapped({ events: [{ payload: { type: "operator_message", text: "yes" } }] }) };
+    const sent = {
+      role: "user",
+      content: wrapped({ events: [{ payload: { type: "operator_message", text: "yes" } }] }),
+    };
     expect(countMessage([sent], "yes")).toBe(1);
     expect(countMessage([sent, { role: "assistant", content: "yes" }, sent], "yes")).toBe(2);
     expect(messageText(wrapped({ type: "approval_result", decision: "expired" }))).toContain("expired");
@@ -228,8 +327,9 @@ describe("transcript", () => {
 describe("reconnect backoff", () => {
   it("doubles to the cap and starts again from the minimum after a reset", () => {
     const backoff = createBackoff(1_000, 15_000);
-    expect([backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next()])
-      .toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+    expect([backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next()]).toEqual([
+      1_000, 2_000, 4_000, 8_000, 15_000, 15_000,
+    ]);
     backoff.reset();
     expect(backoff.next()).toBe(1_000);
   });
@@ -258,7 +358,10 @@ describe("event batcher", () => {
   it("flushes on the first frame and cancels the timer", () => {
     const fake = fakeSchedulers();
     const flushed: number[][] = [];
-    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 100 });
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, {
+      fallbackMs: 250,
+      maxQueued: 100,
+    });
     batch.push(1);
     batch.push(2);
     expect(fake.frames.size).toBe(1);
@@ -271,7 +374,10 @@ describe("event batcher", () => {
   it("flushes on the timer when frames do not fire, as in a hidden tab", () => {
     const fake = fakeSchedulers();
     const flushed: number[][] = [];
-    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 100 });
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, {
+      fallbackMs: 250,
+      maxQueued: 100,
+    });
     batch.push(1);
     fake.fire(fake.timers);
     expect(flushed).toEqual([[1]]);
@@ -284,9 +390,15 @@ describe("event batcher", () => {
   it("stays bounded when nothing fires, and drops the queue on cancel", () => {
     const fake = fakeSchedulers();
     const flushed: number[][] = [];
-    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, { fallbackMs: 250, maxQueued: 3 });
+    const batch = createBatcher<number>((items) => flushed.push(items), fake.schedulers, {
+      fallbackMs: 250,
+      maxQueued: 3,
+    });
     for (let i = 0; i < 7; i++) batch.push(i);
-    expect(flushed).toEqual([[0, 1, 2], [3, 4, 5]]);
+    expect(flushed).toEqual([
+      [0, 1, 2],
+      [3, 4, 5],
+    ]);
     expect(batch.size()).toBe(1);
     batch.cancel();
     expect(batch.size()).toBe(0);
@@ -296,14 +408,30 @@ describe("event batcher", () => {
 
 describe("approval summaries", () => {
   it("says what a call does and keeps the part to read", () => {
-    expect(describeCall("run_command", JSON.stringify({ command: "git push", cwd: "app" })))
-      .toEqual({ title: "Run a command", facts: [{ term: "cwd", value: "app" }], body: { text: "git push", code: true } });
+    expect(describeCall("run_command", JSON.stringify({ command: "git push", cwd: "app" }))).toEqual({
+      title: "Run a command",
+      facts: [{ term: "cwd", value: "app" }],
+      body: { text: "git push", code: true },
+    });
     expect(describeCall("sdk:Bash", { command: "ls" }).title).toBe("Run a command");
-    expect(describeCall("send_external", { to: ["a@example.com", "b@example.com"], subject: "Hi", body: "Hello" }))
-      .toEqual({ title: "Send a message to a@example.com, b@example.com", facts: [{ term: "subject", value: "Hi" }], body: { text: "Hello", code: false } });
-    const mcp = { serverId: "s1", prepared: { label: "create_issue", params: { name: "create_issue", arguments: { title: "Bug" } } } };
-    expect(describeCall("mcp_tool", mcp, new Map([["s1", "tracker"]]))).toEqual({ title: "Use create_issue on tracker", facts: [{ term: "title", value: "Bug" }] });
-    expect(describeCall("proxied_request", { method: "POST", url: "https://example.com/x" }).title).toBe("POST https://example.com/x");
+    expect(
+      describeCall("send_external", { to: ["a@example.com", "b@example.com"], subject: "Hi", body: "Hello" }),
+    ).toEqual({
+      title: "Send a message to a@example.com, b@example.com",
+      facts: [{ term: "subject", value: "Hi" }],
+      body: { text: "Hello", code: false },
+    });
+    const mcp = {
+      serverId: "s1",
+      prepared: { label: "create_issue", params: { name: "create_issue", arguments: { title: "Bug" } } },
+    };
+    expect(describeCall("mcp_tool", mcp, new Map([["s1", "tracker"]]))).toEqual({
+      title: "Use create_issue on tracker",
+      facts: [{ term: "title", value: "Bug" }],
+    });
+    expect(describeCall("proxied_request", { method: "POST", url: "https://example.com/x" }).title).toBe(
+      "POST https://example.com/x",
+    );
     expect(describeCall("some_tool", "not json")).toEqual({ title: "Some tool", facts: [] });
   });
 
@@ -316,72 +444,155 @@ describe("approval summaries", () => {
   });
 
   it("names who decided and what an event says", () => {
-    expect([decidedBy("discord:42"), decidedBy("tailscale:me@example.com"), decidedBy(null)]).toEqual(["Discord user 42", "me@example.com", ""]);
+    expect([decidedBy("discord:42"), decidedBy("tailscale:me@example.com"), decidedBy(null)]).toEqual([
+      "Discord user 42",
+      "me@example.com",
+      "",
+    ]);
     expect(eventSummary(JSON.stringify({ type: "operator_message", text: "Hello\n there" }))).toBe("Hello there");
     expect(eventSummary(JSON.stringify({ issue: { title: "Build fails" } }))).toBe("Build fails");
-    expect(eventSummary("{\"kind\":\"x\"}")).toBe("{\"kind\":\"x\"}");
-    expect(eventSummary(JSON.stringify({ type: "task", taskId: "t1", goal: "Index the photos" }))).toBe("Index the photos");
-    expect(eventSummary(JSON.stringify({ type: "task_result", goal: "Index the photos", outcome: "error" }))).toBe("Task failed: Index the photos");
-    expect(eventSummary(JSON.stringify({ timerId: 3, kind: "followup", body: { note: "Check the prices" } }))).toBe("Check the prices");
-    expect(eventSummary(JSON.stringify({ type: "webhook", webhook: "github", event: "issues.opened", data: { action: "opened", issue: { title: "Build fails" } } })))
-      .toBe("github issues.opened: Build fails");
+    expect(eventSummary('{"kind":"x"}')).toBe('{"kind":"x"}');
+    expect(eventSummary(JSON.stringify({ type: "task", taskId: "t1", goal: "Index the photos" }))).toBe(
+      "Index the photos",
+    );
+    expect(eventSummary(JSON.stringify({ type: "task_result", goal: "Index the photos", outcome: "error" }))).toBe(
+      "Task failed: Index the photos",
+    );
+    expect(eventSummary(JSON.stringify({ timerId: 3, kind: "followup", body: { note: "Check the prices" } }))).toBe(
+      "Check the prices",
+    );
+    expect(
+      eventSummary(
+        JSON.stringify({
+          type: "webhook",
+          webhook: "github",
+          event: "issues.opened",
+          data: { action: "opened", issue: { title: "Build fails" } },
+        }),
+      ),
+    ).toBe("github issues.opened: Build fails");
   });
 
   it("reads an event whose payload was cut off", () => {
-    const long = JSON.stringify({ type: "webhook", webhook: "github", event: "issues.opened", data: { issue: { title: "Say \"hi\"", body: "x".repeat(3_000) } } });
+    const long = JSON.stringify({
+      type: "webhook",
+      webhook: "github",
+      event: "issues.opened",
+      data: { issue: { title: 'Say "hi"', body: "x".repeat(3_000) } },
+    });
     expect(eventSummary(long.slice(0, 1_200))).toBe('github issues.opened: Say "hi"');
-    expect(eventSummary(JSON.stringify({ type: "email", subject: "Invoice", text: "y".repeat(3_000) }).slice(0, 1_200))).toMatch(/^y+…$/);
+    expect(
+      eventSummary(JSON.stringify({ type: "email", subject: "Invoice", text: "y".repeat(3_000) }).slice(0, 1_200)),
+    ).toMatch(/^y+…$/);
   });
 
   it("drops the markers from a session summary", () => {
-    expect(summaryText("assistant: Two items\nare left.\ntool: enqueued\nassistant: Done.")).toBe("Two items\nare left. Done.");
+    expect(summaryText("assistant: Two items\nare left.\ntool: enqueued\nassistant: Done.")).toBe(
+      "Two items\nare left. Done.",
+    );
     expect(summaryText("tool: enqueued")).toBe("");
     expect(summaryText("Written by the model.")).toBe("Written by the model.");
   });
 });
 
 describe("notices", () => {
-  const metrics = { stopped: false, budgetReached: false, walletOpen: false, walletAvailableUsd: 0, events: { dead: 2 }, outboxFailed: 1, suspiciousCalls: 0 };
-  const snapshot = (over: Partial<AttentionSource["metrics"]> = {}, servers: AttentionSource["mcp"]["servers"] = []): AttentionSource =>
-    ({ metrics: { ...metrics, ...over }, mcp: { servers, elicitations: [] }, pendingSkills: 0, plugins: [], webhookProblems: [] });
+  const metrics = {
+    stopped: false,
+    budgetReached: false,
+    walletOpen: false,
+    walletAvailableUsd: 0,
+    events: { dead: 2 },
+    outboxFailed: 1,
+    suspiciousCalls: 0,
+  };
+  const snapshot = (
+    over: Partial<AttentionSource["metrics"]> = {},
+    servers: AttentionSource["mcp"]["servers"] = [],
+  ): AttentionSource => ({
+    metrics: { ...metrics, ...over },
+    mcp: { servers, elicitations: [] },
+    pendingSkills: 0,
+    plugins: [],
+    webhookProblems: [],
+  });
 
   it("lists what waits and links to where it is handled", () => {
-    const items = attention(snapshot({}, [{ id: "s1", name: "tracker", enabled: true, lastError: "401" }, { id: "s2", name: "off", enabled: false, lastError: "x" }]));
-    expect(items.map((item) => [item.id, item.href])).toEqual([["dead", "#/logs/dead"], ["outbox", "#/logs/outbox"], ["mcp-s1", "#/mcp/s1"]]);
+    const items = attention(
+      snapshot({}, [
+        { id: "s1", name: "tracker", enabled: true, lastError: "401" },
+        { id: "s2", name: "off", enabled: false, lastError: "x" },
+      ]),
+    );
+    expect(items.map((item) => [item.id, item.href])).toEqual([
+      ["dead", "#/logs/dead"],
+      ["outbox", "#/logs/outbox"],
+      ["mcp-s1", "#/mcp/s1"],
+    ]);
     expect(attention(snapshot({ suspiciousCalls: 2 }))[0]).toMatchObject({ id: "suspicious", href: "#/audit/flagged" });
   });
 
   it("names skills, plugins and webhooks that need a look", () => {
     const items = attention({
-      ...snapshot({ events: {}, outboxFailed: 0 }), pendingSkills: 1, webhookProblems: ["shop: secret: must be a reference"],
-      plugins: [{ name: "x", state: "failing", error: "HTTP 503" }, { name: "mine", state: "broken", error: "no such file" }],
+      ...snapshot({ events: {}, outboxFailed: 0 }),
+      pendingSkills: 1,
+      webhookProblems: ["shop: secret: must be a reference"],
+      plugins: [
+        { name: "x", state: "failing", error: "HTTP 503" },
+        { name: "mine", state: "broken", error: "no such file" },
+      ],
     });
     expect(items.map((item) => [item.id, item.tone, item.href])).toEqual([
-      ["skills", "warn", "#/agents"], ["plugin-x", "warn", "#/plugins"], ["plugin-mine", "bad", "#/plugins"], ["webhooks", "warn", "#/webhooks"],
+      ["skills", "warn", "#/agents"],
+      ["plugin-x", "warn", "#/plugins"],
+      ["plugin-mine", "bad", "#/plugins"],
+      ["webhooks", "warn", "#/webhooks"],
     ]);
     expect(items[0]?.title).toBe("1 skill waits for your review");
   });
 
   it("says why nothing runs", () => {
     expect(blockers(snapshot())).toEqual([]);
-    expect(blockers(snapshot({ stopped: true, budgetReached: true })).map((item) => item.id)).toEqual(["stopped", "budget"]);
+    expect(blockers(snapshot({ stopped: true, budgetReached: true })).map((item) => item.id)).toEqual([
+      "stopped",
+      "budget",
+    ]);
     expect(blockers(snapshot({ walletOpen: true })).map((item) => item.id)).toEqual(["wallet"]);
   });
 });
 
 describe("cron in words", () => {
   const cases: [string, string | undefined][] = [
-    ["0 * * * *", "every hour"], ["@hourly", "every hour"], ["15,45 * * * *", "every hour at :15 and :45"], ["* * * * *", "every minute"],
-    ["*/15 * * * *", "every 15 minutes"], ["0 */6 * * *", "every 6 hours"], ["30 3 * * *", "every day at 03:30"], ["0 9,17 * * *", "every day at 09:00 and 17:00"],
-    ["0 9 * * 1-5", "weekdays at 09:00"], ["0 10 * * 0,6", "weekends at 10:00"], ["0 9 * * 1", "every Monday at 09:00"], ["@weekly", "every Sunday at 00:00"],
+    ["0 * * * *", "every hour"],
+    ["@hourly", "every hour"],
+    ["15,45 * * * *", "every hour at :15 and :45"],
+    ["* * * * *", "every minute"],
+    ["*/15 * * * *", "every 15 minutes"],
+    ["0 */6 * * *", "every 6 hours"],
+    ["30 3 * * *", "every day at 03:30"],
+    ["0 9,17 * * *", "every day at 09:00 and 17:00"],
+    ["0 9 * * 1-5", "weekdays at 09:00"],
+    ["0 10 * * 0,6", "weekends at 10:00"],
+    ["0 9 * * 1", "every Monday at 09:00"],
+    ["@weekly", "every Sunday at 00:00"],
     ["0 8 1 * *", "on day 1 of every month at 08:00"],
     // These restart at each full hour, or say more than a few words can.
-    ["*/7 * * * *", undefined], ["0 */5 * * *", undefined], ["0 9 1 * 1", undefined], ["0 9 * 6 *", undefined], ["61 9 * * *", undefined], ["nonsense", undefined], ["", undefined],
+    ["*/7 * * * *", undefined],
+    ["0 */5 * * *", undefined],
+    ["0 9 1 * 1", undefined],
+    ["0 9 * 6 *", undefined],
+    ["61 9 * * *", undefined],
+    ["nonsense", undefined],
+    ["", undefined],
   ];
   it.each(cases)("%s", (cron, words) => expect(cronWords(cron)).toBe(words));
 
   it("words an event's status as the Logs filter does", () => {
-    expect(["pending", "failed", "dead", "done"].map(eventStatus)).toEqual(["waiting", "trying again", "gave up", "done"]);
+    expect(["pending", "failed", "dead", "done"].map(eventStatus)).toEqual([
+      "waiting",
+      "trying again",
+      "gave up",
+      "done",
+    ]);
   });
 });
 
@@ -395,34 +606,93 @@ describe("webhook form", () => {
   });
 
   it("sends only what the type and the choice need", () => {
-    const draft = { ...webhookDraft(), name: " github ", events: "issues.opened,\n push ,", header: "x-left-over", secret: "typed then changed" };
-    expect(webhookBody(draft, true)).toEqual({ name: "github", type: "github", enabled: true, create: true, events: ["issues.opened", "push"], newSecret: true });
-    const saved = webhookDraft({
-      name: "shop", type: "hmac", enabled: false, events: [], header: "x-sig", prefix: null, encoding: "base64", secretRef: "vault:webhook-shop",
-      secretProblem: null, url: "", lastEventAt: null,
+    const draft = {
+      ...webhookDraft(),
+      name: " github ",
+      events: "issues.opened,\n push ,",
+      header: "x-left-over",
+      secret: "typed then changed",
+    };
+    expect(webhookBody(draft, true)).toEqual({
+      name: "github",
+      type: "github",
+      enabled: true,
+      create: true,
+      events: ["issues.opened", "push"],
+      newSecret: true,
     });
-    expect(webhookBody(saved, false)).toEqual({ name: "shop", type: "hmac", enabled: false, create: false, events: [], header: "x-sig", prefix: "", encoding: "base64" });
+    const saved = webhookDraft({
+      name: "shop",
+      type: "hmac",
+      enabled: false,
+      events: [],
+      header: "x-sig",
+      prefix: null,
+      encoding: "base64",
+      secretRef: "vault:webhook-shop",
+      secretProblem: null,
+      url: "",
+      lastEventAt: null,
+    });
+    expect(webhookBody(saved, false)).toEqual({
+      name: "shop",
+      type: "hmac",
+      enabled: false,
+      create: false,
+      events: [],
+      header: "x-sig",
+      prefix: "",
+      encoding: "base64",
+    });
   });
 });
 
 describe("checkpoint patches", () => {
   it("splits the lines by file, without the headers", () => {
-    const files = splitPatch([
-      "diff --git a/notes/a b.md b/notes/a b.md", "index 1..2 100644", "--- a/notes/a b.md", "+++ b/notes/a b.md", "@@ -1 +1 @@", "-one", "+two",
-      "diff --git a/logo.png b/logo.png", "Binary files a/logo.png and b/logo.png differ", "",
-    ].join("\n"));
-    expect(files.get("notes/a b.md")?.map((line) => [line.kind, line.text])).toEqual([["hunk", "@@ -1 +1 @@"], ["remove", "-one"], ["add", "+two"]]);
+    const files = splitPatch(
+      [
+        "diff --git a/notes/a b.md b/notes/a b.md",
+        "index 1..2 100644",
+        "--- a/notes/a b.md",
+        "+++ b/notes/a b.md",
+        "@@ -1 +1 @@",
+        "-one",
+        "+two",
+        "diff --git a/logo.png b/logo.png",
+        "Binary files a/logo.png and b/logo.png differ",
+        "",
+      ].join("\n"),
+    );
+    expect(files.get("notes/a b.md")?.map((line) => [line.kind, line.text])).toEqual([
+      ["hunk", "@@ -1 +1 @@"],
+      ["remove", "-one"],
+      ["add", "+two"],
+    ]);
     expect(files.get("logo.png")).toEqual([]);
   });
 });
 
 describe("MCP server form", () => {
   const server: PublicMcpServer = {
-    id: "s1", name: "tracker", url: "https://a.example/mcp", enabled: true, authType: "bearer", clientId: "", scopes: "", issuer: "", algorithm: "RS256",
-    approval: "writes", logLevel: "", features: { tools: true, resources: false, prompts: false },
+    id: "s1",
+    name: "tracker",
+    url: "https://a.example/mcp",
+    enabled: true,
+    authType: "bearer",
+    clientId: "",
+    scopes: "",
+    issuer: "",
+    algorithm: "RS256",
+    approval: "writes",
+    logLevel: "",
+    features: { tools: true, resources: false, prompts: false },
     capabilities: { elicitationForm: true, elicitationUrl: false, roots: true, sampling: false, samplingTools: false },
-    roots: [{ uri: "file:///srv", name: "My files" }], secrets: { bearer: true, clientSecret: false, privateKey: false }, hasToken: false,
-    discovered: null, lastError: null, lastCheckedAt: null,
+    roots: [{ uri: "file:///srv", name: "My files" }],
+    secrets: { bearer: true, clientSecret: false, privateKey: false },
+    hasToken: false,
+    discovered: null,
+    lastError: null,
+    lastCheckedAt: null,
   };
 
   it("round-trips settings and sends a secret only when one was typed", () => {
@@ -435,23 +705,51 @@ describe("MCP server form", () => {
   });
 
   it("answers or declines every request, and only links to web addresses", () => {
-    const requests = [{ key: "a", method: "elicitation/create" }, { key: "b", method: "elicitation/create", mode: "url" }];
-    expect(elicitationAnswers(requests, { a: { project: "x" } }, "accept")).toEqual({ a: { project: "x" }, b: { action: "accept" } });
+    const requests = [
+      { key: "a", method: "elicitation/create" },
+      { key: "b", method: "elicitation/create", mode: "url" },
+    ];
+    expect(elicitationAnswers(requests, { a: { project: "x" } }, "accept")).toEqual({
+      a: { project: "x" },
+      b: { action: "accept" },
+    });
     expect(elicitationAnswers(requests, {}, "decline")).toEqual({ a: { action: "decline" }, b: { action: "decline" } });
-    expect([webUrl("https://a.example"), webUrl("javascript:alert(1)"), webUrl(undefined)]).toEqual(["https://a.example", undefined, undefined]);
+    // eslint-disable-next-line no-script-url -- webUrl must refuse it
+    expect([webUrl("https://a.example"), webUrl("javascript:alert(1)"), webUrl(undefined)]).toEqual([
+      "https://a.example",
+      undefined,
+      undefined,
+    ]);
   });
 });
 
 describe("routine form and audit words", () => {
   it("sends a schedule or an event, never both", () => {
     const draft = { ...routineDraft(), name: " brief ", instruction: "Summarise." };
-    expect(routineBody({ ...draft, start: "every", minutes: "30" }, true)).toMatchObject({ name: "brief", schedule: "1800", create: true });
-    const onEmail = { ...draft, start: "event" as const, where: addCondition([], "email").map((item) => ({ ...item, value: "@acme.example" })) };
+    expect(routineBody({ ...draft, start: "every", minutes: "30" }, true)).toMatchObject({
+      name: "brief",
+      schedule: "1800",
+      create: true,
+    });
+    const onEmail = {
+      ...draft,
+      start: "event" as const,
+      where: addCondition([], "email").map((item) => ({ ...item, value: "@acme.example" })),
+    };
     const body = routineBody(onEmail, false);
     expect(body).not.toHaveProperty("schedule");
-    expect(body.trigger).toEqual({ source: "email", where: [{ field: "from", op: "equals", value: "@acme.example" }], maxPerHour: 6 });
-    expect(startsWhen({ trigger: { source: "email", where: [{ field: "from", op: "equals", value: "@acme.example" }], maxPerHour: 6 }, cron: null, everySeconds: null }))
-      .toBe("on email where from equals “@acme.example”");
+    expect(body.trigger).toEqual({
+      source: "email",
+      where: [{ field: "from", op: "equals", value: "@acme.example" }],
+      maxPerHour: 6,
+    });
+    expect(
+      startsWhen({
+        trigger: { source: "email", where: [{ field: "from", op: "equals", value: "@acme.example" }], maxPerHour: 6 },
+        cron: null,
+        everySeconds: null,
+      }),
+    ).toBe("on email where from equals “@acme.example”");
   });
 
   it("spells out an audit entry, also one without words of its own", () => {
@@ -465,7 +763,9 @@ describe("live store", () => {
   it("tells subscribers about real changes only", () => {
     const store = createLiveStore();
     let calls = 0;
-    const stop = store.subscribe(() => { calls += 1; });
+    const stop = store.subscribe(() => {
+      calls += 1;
+    });
     store.dispatch({ type: "events", events: [event(1, "run.start")] });
     expect(store.get().active.size).toBe(1);
     // The same event again, as after a reconnect.
@@ -492,10 +792,11 @@ describe("drafts", () => {
 describe("transcript items", () => {
   it("compares what is shown, so a message renders again only when it changed", () => {
     const args = { command: "ls" };
-    const call = (content: string | undefined) => buildTranscript([
-      { role: "assistant", content: "", toolCalls: [{ id: "t1", name: "run_command", arguments: args }] },
-      ...(content === undefined ? [] : [{ role: "tool", toolCallId: "t1", content }]),
-    ])[0]!;
+    const call = (content: string | undefined) =>
+      buildTranscript([
+        { role: "assistant", content: "", toolCalls: [{ id: "t1", name: "run_command", arguments: args }] },
+        ...(content === undefined ? [] : [{ role: "tool", toolCallId: "t1", content }]),
+      ])[0]!;
     expect(sameItem(call("ok"), call("ok"))).toBe(true);
     expect(sameItem(call(undefined), call("ok"))).toBe(false);
     const said = (text: string) => buildTranscript([{ role: "assistant", content: text }])[0]!;

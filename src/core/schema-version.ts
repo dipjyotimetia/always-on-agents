@@ -17,7 +17,7 @@ export class SchemaMismatchError extends Error {
   constructor(stored: number) {
     super(
       `database schema ${stored} does not match this build (${SCHEMA_VERSION}); ` +
-      "run the build that wrote it, or start with an empty DATA_DIR",
+        "run the build that wrote it, or start with an empty DATA_DIR",
     );
     this.name = "SchemaMismatchError";
     this.stored = stored;
@@ -57,7 +57,10 @@ export function inspectSchema(dbPath: string, opts: { integrity?: boolean } = {}
     db.run("PRAGMA busy_timeout = 5000");
     const stored = storedSchemaVersion(db);
     const integrity = opts.integrity
-      ? db.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all().map((row) => row.integrity_check)
+      ? db
+          .query<{ integrity_check: string }, []>("PRAGMA integrity_check")
+          .all()
+          .map((row) => row.integrity_check)
       : undefined;
     return {
       ...base,

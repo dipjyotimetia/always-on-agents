@@ -48,18 +48,33 @@ function fakeAgentMail(messages: Array<Record<string, unknown>>) {
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     };
     calls.push(call);
-    const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
     const one = url.pathname.match(/\/messages\/([^/]+)$/);
     if (call.method === "GET" && url.pathname.endsWith("/messages")) {
       const after = url.searchParams.get("after") ?? "";
-      return json({ count: 0, messages: messages.filter((m) => String(stringField(m, "timestamp")) > after).map(({ text: _text, ...item }) => item) });
+      return json({
+        count: 0,
+        messages: messages
+          .filter((m) => String(stringField(m, "timestamp")) > after)
+          .map(({ text: _text, ...item }) => item),
+      });
     }
     const file = url.pathname.match(/\/attachments\/([^/]+)$/)?.[1];
-    if (file) return json({ attachment_id: file, size: 9, filename: "../../.bashrc", content_type: "application/pdf", download_url: "https://cdn.test/file", text_url: "https://cdn.test/text" });
+    if (file)
+      return json({
+        attachment_id: file,
+        size: 9,
+        filename: "../../.bashrc",
+        content_type: "application/pdf",
+        download_url: "https://cdn.test/file",
+        text_url: "https://cdn.test/text",
+      });
     if (url.host === "cdn.test") return new Response(url.pathname === "/text" ? "Total: 42 EUR" : "%PDF-1.7\n");
     const failure = one ? broken.get(decodeURIComponent(one[1]!)) : undefined;
     if (failure) return new Response("no", { status: failure });
-    if (call.method === "GET" && one) return json(messages.find((m) => stringField(m, "message_id") === decodeURIComponent(one[1]!)));
+    if (call.method === "GET" && one)
+      return json(messages.find((m) => stringField(m, "message_id") === decodeURIComponent(one[1]!)));
     if (call.method === "POST") return json({ message_id: "sent-1", thread_id: "t-1" });
     return new Response("not found", { status: 404 });
   };
@@ -94,8 +109,20 @@ afterEach(async () => {
 
 describe("send_external arguments", () => {
   it("accepts lists of recipients, a cc and a reply id, and rejects bad input", () => {
-    const parsed = parseExternalArgs({ to: "a@example.com, b@example.com", cc: ["c@example.com"], subject: "Hi", body: "Hello", inReplyTo: "m1" });
-    expect(parsed).toEqual({ to: ["a@example.com", "b@example.com"], cc: ["c@example.com"], subject: "Hi", body: "Hello", inReplyTo: "m1" });
+    const parsed = parseExternalArgs({
+      to: "a@example.com, b@example.com",
+      cc: ["c@example.com"],
+      subject: "Hi",
+      body: "Hello",
+      inReplyTo: "m1",
+    });
+    expect(parsed).toEqual({
+      to: ["a@example.com", "b@example.com"],
+      cc: ["c@example.com"],
+      subject: "Hi",
+      body: "Hello",
+      inReplyTo: "m1",
+    });
     if (typeof parsed === "string") throw new Error(parsed);
     expect(formatExternal(parsed)).toContain("In-Reply-To: m1");
     expect(parseExternalArgs({ to: "", body: "x" })).toBeString();
@@ -107,23 +134,33 @@ describe("send_external arguments", () => {
     expect(emailAddress("Ann Example <Ann@Example.com>")).toBe("ann@example.com");
     expect(emailAddress("bob@example.com")).toBe("bob@example.com");
     // The sender picks the display name, so only the last bracketed address counts.
-    expect(emailAddress("\"<ann@example.com>\" <eve@evil.example>")).toBe("eve@evil.example");
-    expect(fromMatches("\"<ann@example.com>\" <eve@evil.example>", "ann@example.com")).toBe(false);
+    expect(emailAddress('"<ann@example.com>" <eve@evil.example>')).toBe("eve@evil.example");
+    expect(fromMatches('"<ann@example.com>" <eve@evil.example>', "ann@example.com")).toBe(false);
     expect(fromMatches("Ann <ann@example.com>", "@Example.com")).toBe(true);
   });
 });
 
 describe("agentmail connector", () => {
   it("skips a message that cannot be fetched instead of holding back later mail", async () => {
-    const mail = [inbound("gone", "ann@example.com", "2999-01-01T00:00:01.000Z"), inbound("next", "ann@example.com", "2999-01-01T00:00:02.000Z")];
+    const mail = [
+      inbound("gone", "ann@example.com", "2999-01-01T00:00:01.000Z"),
+      inbound("next", "ann@example.com", "2999-01-01T00:00:02.000Z"),
+    ];
     const api = fakeAgentMail(mail);
     const connector = createAgentMailConnector({
-      db: runtime.db, config: runtime.config, apiKey: "am_test", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "am_test",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: api.fetchImpl,
     });
     await connector.poll();
     api.broken.set("<gone@mail.example.com>", 404);
     expect(await connector.poll()).toBe(1);
-    mail.push(inbound("flaky", "ann@example.com", "2999-01-01T00:00:03.000Z"), inbound("last", "ann@example.com", "2999-01-01T00:00:04.000Z"));
+    mail.push(
+      inbound("flaky", "ann@example.com", "2999-01-01T00:00:03.000Z"),
+      inbound("last", "ann@example.com", "2999-01-01T00:00:04.000Z"),
+    );
     api.broken.set("<flaky@mail.example.com>", 500);
     for (let i = 0; i < 4; i++) await expect(connector.poll()).rejects.toThrow("500");
     expect(await connector.poll()).toBe(1);
@@ -136,7 +173,11 @@ describe("agentmail connector", () => {
     ];
     const api = fakeAgentMail(mail);
     const connector = createAgentMailConnector({
-      db: runtime.db, config: runtime.config, apiKey: "am_test", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "am_test",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: api.fetchImpl,
     });
     expect(await connector.poll()).toBe(0); // first start sets the cursor
     expect(api.calls).toHaveLength(0);
@@ -150,7 +191,12 @@ describe("agentmail connector", () => {
     expect(event.session_key).toBe("email:thread-m1");
     expect(eventsTainted(events)).toBe(true);
     const payload = parseJsonObject(event.payload);
-    expect(payload).toMatchObject({ type: "email", messageId: "<m1@mail.example.com>", from: "Ann <ann@example.com>", subject: "Subject m1" });
+    expect(payload).toMatchObject({
+      type: "email",
+      messageId: "<m1@mail.example.com>",
+      from: "Ann <ann@example.com>",
+      subject: "Subject m1",
+    });
     expect(stringField(payload, "text")).toContain("Body of m1");
 
     // Already seen: nothing new, and no second fetch of the full message.
@@ -159,18 +205,32 @@ describe("agentmail connector", () => {
     expect(api.calls.slice(before).some((call) => /messages\/[^/]+$/.test(call.url.pathname))).toBe(false);
   });
 
-  const connect = (api: ReturnType<typeof fakeAgentMail>) => createAgentMailConnector({
-    db: runtime.db, config: runtime.config, apiKey: "am_test", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
-  });
-  const ingested = () => runtime.db.query<{ source_id: string }, []>("SELECT source_id FROM events WHERE source = 'email' ORDER BY id").all()
-    .map((row) => row.source_id.replace(/^agentmail:<(.*)@mail\.example\.com>$/, "$1"));
-  const notices = () => runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").all().map((row) => row.body);
+  const connect = (api: ReturnType<typeof fakeAgentMail>) =>
+    createAgentMailConnector({
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "am_test",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: api.fetchImpl,
+    });
+  const ingested = () =>
+    runtime.db
+      .query<{ source_id: string }, []>("SELECT source_id FROM events WHERE source = 'email' ORDER BY id")
+      .all()
+      .map((row) => row.source_id.replace(/^agentmail:<(.*)@mail\.example\.com>$/, "$1"));
+  const notices = () =>
+    runtime.db
+      .query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'")
+      .all()
+      .map((row) => row.body);
 
   it("keeps receiving after a message dated in the future, and takes one dated slightly in the past", async () => {
     const mail = [inbound("future", "ann@example.com", "2999-01-01T00:00:01.000Z")];
     const connector = connect(fakeAgentMail(mail));
     await connector.poll();
-    runtime.db.prepare("UPDATE schema_meta SET value = ? WHERE key LIKE 'agentmail_start:%'").run(new Date(Date.now() - 86_400_000).toISOString());
+    runtime.db
+      .prepare("UPDATE schema_meta SET value = ? WHERE key LIKE 'agentmail_start:%'")
+      .run(new Date(Date.now() - 86_400_000).toISOString());
     expect(await connector.poll()).toBe(1);
     mail.push(inbound("now", "ann@example.com", new Date(Date.now() + 1000).toISOString()));
     mail.push(inbound("late", "ann@example.com", new Date(Date.now() - 10 * 60_000).toISOString()));
@@ -185,13 +245,21 @@ describe("agentmail connector", () => {
       inbound("unsigned", "ann@example.com", "2999-01-01T00:00:02.000Z", { labels: ["received", "unauthenticated"] }),
     ]);
     // Like the real API, leave this mail out unless it is asked for.
-    const hidden: typeof fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = new URL(String(input));
-      if (url.pathname.endsWith("/messages") && url.searchParams.get("include_spam") !== "true") return Response.json({ count: 0, messages: [] });
-      return await api.fetchImpl(input, init);
-    }, { preconnect: fetch.preconnect });
+    const hidden: typeof fetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/messages") && url.searchParams.get("include_spam") !== "true")
+          return Response.json({ count: 0, messages: [] });
+        return await api.fetchImpl(input, init);
+      },
+      { preconnect: fetch.preconnect },
+    );
     const connector = createAgentMailConnector({
-      db: runtime.db, config: runtime.config, apiKey: "k", inboxId: "agent@agentmail.to", fetchImpl: hidden,
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "k",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: hidden,
     });
     await connector.poll();
     expect(await connector.poll()).toBe(0);
@@ -204,7 +272,9 @@ describe("agentmail connector", () => {
   });
 
   it("leaves mail held by Agent Armor alone until it is released", async () => {
-    const message = inbound("held", "ann@example.com", "2999-01-01T00:00:01.000Z", { labels: ["received", "agent-armor-held"] });
+    const message = inbound("held", "ann@example.com", "2999-01-01T00:00:01.000Z", {
+      labels: ["received", "agent-armor-held"],
+    });
     const mail: Array<Record<string, unknown>> = [message];
     const api = fakeAgentMail(mail);
     const connector = connect(api);
@@ -218,21 +288,31 @@ describe("agentmail connector", () => {
   });
 
   it("keeps the links of HTML-only mail and reads attachments of mail it received", async () => {
-    const api = fakeAgentMail([inbound("m1", "ann@example.com", "2999-01-01T00:00:01.000Z", {
-      text: undefined, extracted_text: undefined,
-      html: '<p>Please <a href="https://shop.example/confirm?a=1&amp;b=2">confirm</a></p>',
-      attachments: [{ attachment_id: "att1", filename: "invoice.pdf", size: 9, content_type: "application/pdf" }],
-    })]);
+    const api = fakeAgentMail([
+      inbound("m1", "ann@example.com", "2999-01-01T00:00:01.000Z", {
+        text: undefined,
+        extracted_text: undefined,
+        html: '<p>Please <a href="https://shop.example/confirm?a=1&amp;b=2">confirm</a></p>',
+        attachments: [{ attachment_id: "att1", filename: "invoice.pdf", size: 9, content_type: "application/pdf" }],
+      }),
+    ]);
     const connector = connect(api);
     await connector.poll();
     await connector.poll();
-    const payload = parseJsonObject(runtime.db.query<{ payload: string }, []>("SELECT payload FROM events").get()!.payload);
+    const payload = parseJsonObject(
+      runtime.db.query<{ payload: string }, []>("SELECT payload FROM events").get()!.payload,
+    );
     expect(stringField(payload, "text")).toContain("confirm (https://shop.example/confirm?a=1&b=2)");
     expect(payload).toMatchObject({ attachments: [{ id: "att1", filename: "invoice.pdf" }] });
 
     const signal = new AbortController().signal;
     const read = connector.readAttachment!;
-    const text = await saveAttachment(runtime.config, read, { message_id: "<m1@mail.example.com>", attachment_id: "att1" }, signal);
+    const text = await saveAttachment(
+      runtime.config,
+      read,
+      { message_id: "<m1@mail.example.com>", attachment_id: "att1" },
+      signal,
+    );
     expect(text).toContain("Total: 42 EUR");
     const files = readdirSync(path.join(root, "workspace", "attachments"));
     expect(files).toHaveLength(1);
@@ -246,7 +326,9 @@ describe("agentmail connector", () => {
 
   it("checks the inbox as soon as the websocket reports new mail", async () => {
     await runtime.close();
-    runtime = createRuntime({ config: config({ agentmailWebsocketUrl: "wss://ws.agentmail.test", agentmailPollSeconds: 3600 }) });
+    runtime = createRuntime({
+      config: config({ agentmailWebsocketUrl: "wss://ws.agentmail.test", agentmailPollSeconds: 3600 }),
+    });
     const mail: Array<Record<string, unknown>> = [];
     const api = fakeAgentMail(mail);
     const sockets: FakeSocket[] = [];
@@ -261,24 +343,40 @@ describe("agentmail connector", () => {
         sockets.push(this);
         queueMicrotask(() => this.dispatchEvent(new Event("open")));
       }
-      send(data: string) { this.sent.push(data); }
-      close() { this.dispatchEvent(new Event("close")); }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.dispatchEvent(new Event("close"));
+      }
     }
     const connector = createAgentMailConnector({
-      db: runtime.db, config: runtime.config, apiKey: "k", inboxId: "agent@agentmail.to",
-      fetchImpl: api.fetchImpl, webSocketImpl: FakeSocket,
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "k",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: api.fetchImpl,
+      webSocketImpl: FakeSocket,
     });
     const stop = new AbortController();
     const running = connector.start(stop.signal);
     await Bun.sleep(50);
     expect(sockets[0]!.url).toBe("wss://ws.agentmail.test/v0");
     expect(sockets[0]!.init).toMatchObject({ headers: { authorization: "Bearer k" } });
-    expect(JSON.parse(sockets[0]!.sent[0]!)).toEqual({ type: "subscribe", inbox_ids: ["agent@agentmail.to"], event_types: ["message.received"] });
+    expect(JSON.parse(sockets[0]!.sent[0]!)).toEqual({
+      type: "subscribe",
+      inbox_ids: ["agent@agentmail.to"],
+      event_types: ["message.received"],
+    });
 
     mail.push(inbound("live", "ann@example.com", "2999-01-01T00:00:01.000Z"));
-    sockets[0]!.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "event", event_type: "message.received" }) }));
+    sockets[0]!.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify({ type: "event", event_type: "message.received" }) }),
+    );
     await Bun.sleep(50);
-    expect(runtime.db.query<{ n: number }, []>("SELECT count(*) AS n FROM events WHERE source = 'email'").get()!.n).toBe(1);
+    expect(
+      runtime.db.query<{ n: number }, []>("SELECT count(*) AS n FROM events WHERE source = 'email'").get()!.n,
+    ).toBe(1);
     stop.abort();
     await running;
   });
@@ -291,11 +389,17 @@ describe("agentmail connector", () => {
       inbound("b", "Eve <eve@evil.example>", "2999-01-01T00:00:02.000Z"),
     ]);
     const connector = createAgentMailConnector({
-      db: runtime.db, config: runtime.config, apiKey: "k", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "k",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: api.fetchImpl,
     });
     await connector.poll();
     expect(await connector.poll()).toBe(1);
-    const senders = runtime.db.query<{ payload: string }, []>("SELECT payload FROM events").all()
+    const senders = runtime.db
+      .query<{ payload: string }, []>("SELECT payload FROM events")
+      .all()
       .map((row) => stringField(parseJsonObject(row.payload), "from"));
     expect(senders).toEqual(["x@trusted.example"]);
   });
@@ -303,18 +407,35 @@ describe("agentmail connector", () => {
   it("accepts only email recipients and sends or replies with an idempotency key", async () => {
     const api = fakeAgentMail([]);
     const connector = createAgentMailConnector({
-      db: runtime.db, config: runtime.config, apiKey: "k", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "k",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: api.fetchImpl,
     });
     const delivery = (external: Record<string, unknown>, channel = "external"): Delivery => ({
-      id: 7, inboxId: "default", channel, body: "", meta: { external }, idempotencyKey: "aoa:instance-1:7",
+      id: 7,
+      inboxId: "default",
+      channel,
+      body: "",
+      meta: { external },
+      idempotencyKey: "aoa:instance-1:7",
     });
     expect(connector.accepts(delivery({ to: ["a@example.com"], cc: [], subject: "s", body: "b" }))).toBe(true);
     expect(connector.accepts(delivery({ to: ["#ops-channel"], cc: [], subject: "s", body: "b" }))).toBe(false);
-    expect(connector.accepts(delivery({ to: ["a@example.com"], cc: [], subject: "s", body: "b" }, "notification"))).toBe(false);
+    expect(
+      connector.accepts(delivery({ to: ["a@example.com"], cc: [], subject: "s", body: "b" }, "notification")),
+    ).toBe(false);
 
     const signal = new AbortController().signal;
-    await connector.deliver(delivery({ to: ["a@example.com"], cc: ["c@example.com"], subject: "Hello", body: "Hi there" }), signal);
-    await connector.deliver(delivery({ to: ["a@example.com"], cc: [], subject: "Re", body: "Thanks", inReplyTo: "<m1@x>" }), signal);
+    await connector.deliver(
+      delivery({ to: ["a@example.com"], cc: ["c@example.com"], subject: "Hello", body: "Hi there" }),
+      signal,
+    );
+    await connector.deliver(
+      delivery({ to: ["a@example.com"], cc: [], subject: "Re", body: "Thanks", inReplyTo: "<m1@x>" }),
+      signal,
+    );
     const [send, reply] = api.calls;
     expect(send!.url.pathname).toBe("/v0/inboxes/agent%40agentmail.to/messages/send");
     expect(send!.body).toEqual({ to: ["a@example.com"], cc: ["c@example.com"], text: "Hi there", subject: "Hello" });
@@ -326,8 +447,23 @@ describe("agentmail connector", () => {
   it("routes approved email to the connector and everything else elsewhere", async () => {
     const seen: string[] = [];
     const route = routeDelivery({
-      chat: { name: "chat", start: async () => {}, deliver: () => { seen.push("chat"); } },
-      connectors: [{ name: "email", start: async () => {}, accepts: (m) => stringField(m.meta, "to") === "a@example.com", deliver: () => { seen.push("email"); } }],
+      chat: {
+        name: "chat",
+        start: async () => {},
+        deliver: () => {
+          seen.push("chat");
+        },
+      },
+      connectors: [
+        {
+          name: "email",
+          start: async () => {},
+          accepts: (m) => stringField(m.meta, "to") === "a@example.com",
+          deliver: () => {
+            seen.push("email");
+          },
+        },
+      ],
     })!;
     const signal = new AbortController().signal;
     const base = { id: 1, inboxId: "default", body: "x", idempotencyKey: "k" };
@@ -345,20 +481,30 @@ describe("agentmail connector", () => {
         steps.push(input);
         const last = input.messages.at(-1);
         if (last?.role === "user" && last.content.includes("approval_result")) {
-          return { type: "tool_calls", toolCalls: [{ id: "c2", name: "record_silence", arguments: { reason: "sent" } }] };
+          return {
+            type: "tool_calls",
+            toolCalls: [{ id: "c2", name: "record_silence", arguments: { reason: "sent" } }],
+          };
         }
         if (input.messages.some((m) => m.role === "tool")) return { type: "message", content: "" };
         return {
           type: "tool_calls",
-          toolCalls: [{
-            id: "c1",
-            name: "request_approval",
-            arguments: {
-              action: "send_external",
-              reason: "reply to Ann",
-              args: { to: "ann@example.com", subject: "Re: Subject m1", body: "Got it.", inReplyTo: "<m1@mail.example.com>" },
+          toolCalls: [
+            {
+              id: "c1",
+              name: "request_approval",
+              arguments: {
+                action: "send_external",
+                reason: "reply to Ann",
+                args: {
+                  to: "ann@example.com",
+                  subject: "Re: Subject m1",
+                  body: "Got it.",
+                  inReplyTo: "<m1@mail.example.com>",
+                },
+              },
             },
-          }],
+          ],
         };
       },
     };
@@ -366,10 +512,17 @@ describe("agentmail connector", () => {
     // The connector needs the runtime's database, so it joins the list after creation.
     const connectors: ReturnType<typeof createAgentMailConnector>[] = [];
     runtime = createRuntime({
-      config: config(), brain, connectors, deliver: (message, signal) => routeDelivery({ connectors })!(message, signal),
+      config: config(),
+      brain,
+      connectors,
+      deliver: (message, signal) => routeDelivery({ connectors })!(message, signal),
     });
     const connector = createAgentMailConnector({
-      db: runtime.db, config: runtime.config, apiKey: "k", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
+      db: runtime.db,
+      config: runtime.config,
+      apiKey: "k",
+      inboxId: "agent@agentmail.to",
+      fetchImpl: api.fetchImpl,
     });
     connectors.push(connector);
 
@@ -378,7 +531,9 @@ describe("agentmail connector", () => {
     await runtime.runOnce();
     const system = steps[0]!.messages[0]!.content;
     expect(system).toContain("inReplyTo");
-    const deferred = runtime.db.query<{ id: string; tool_name: string }, []>("SELECT id, tool_name FROM deferred_calls").get()!;
+    const deferred = runtime.db
+      .query<{ id: string; tool_name: string }, []>("SELECT id, tool_name FROM deferred_calls")
+      .get()!;
     expect(deferred.tool_name).toBe("send_external");
     expect(api.calls.some((call) => call.method === "POST")).toBe(false);
 

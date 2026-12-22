@@ -6,8 +6,14 @@ import { z } from "zod";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import {
-  api, controlRoutes, isControlRouteName, routeUrl, streamRoute,
-  type CallArgs, type ControlRouteName, type ControlRoutes,
+  api,
+  controlRoutes,
+  isControlRouteName,
+  routeUrl,
+  streamRoute,
+  type CallArgs,
+  type ControlRouteName,
+  type ControlRoutes,
 } from "../src/http/ui/contract.js";
 import { saveRoutine } from "../src/timers/routines.js";
 import { saveGoal } from "../src/memory/goals.js";
@@ -29,8 +35,13 @@ beforeEach(() => {
   mkdirSync(path.join(root, "data"), { recursive: true });
   runtime = createRuntime({
     config: {
-      dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none",
-      compactWithModel: false, browser: false, approvalSecret: SECRET,
+      dataDir: path.join(root, "data"),
+      workspaceDir: path.join(root, "workspace"),
+      brain: "mock",
+      sandbox: "none",
+      compactWithModel: false,
+      browser: false,
+      approvalSecret: SECRET,
     },
   });
 });
@@ -56,31 +67,59 @@ async function serve() {
 
 /** A valid request for every route. Typed per route, so a new route without an example fails to compile. */
 const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
-  dashboard: {}, sessions: {}, session: { query: { key: "ui:none" } }, approvals: { query: { pending: true } },
-  schedules: {}, catalog: {}, memory: {}, memoryFile: { query: { path: "index.md" } }, usage: { query: { days: 7 } },
-  wallet: {}, policy: {}, secrets: {}, system: {}, security: {}, events: { query: { status: "dead" } }, outbox: {},
-  goals: {}, outreach: {}, live: { query: { since: 0 } },
-  plugins: {}, checkPlugin: { params: { name: "missing" } },
-  browserTabs: {}, browserFrame: { query: { key: "ui:none" } }, browserOpen: { body: { url: "https://example.com" } },
-  browserControl: { body: { key: "ui:none", take: true } }, browserClose: { body: { key: "ui:none" } },
+  dashboard: {},
+  sessions: {},
+  session: { query: { key: "ui:none" } },
+  approvals: { query: { pending: true } },
+  schedules: {},
+  catalog: {},
+  memory: {},
+  memoryFile: { query: { path: "index.md" } },
+  usage: { query: { days: 7 } },
+  wallet: {},
+  policy: {},
+  secrets: {},
+  system: {},
+  security: {},
+  events: { query: { status: "dead" } },
+  outbox: {},
+  goals: {},
+  outreach: {},
+  live: { query: { since: 0 } },
+  plugins: {},
+  checkPlugin: { params: { name: "missing" } },
+  browserTabs: {},
+  browserFrame: { query: { key: "ui:none" } },
+  browserOpen: { body: { url: "https://example.com" } },
+  browserControl: { body: { key: "ui:none", take: true } },
+  browserClose: { body: { key: "ui:none" } },
   browserInput: { body: { key: "ui:none", action: { type: "back" } } },
   stop: { body: { stop: false } },
   sendMessage: { body: { text: "hello" } },
   decideApproval: { params: { id: "missing" }, body: { decision: "denied" } },
-  rules: {}, addRule: { body: { tool: "run_command", decision: "deny", command: "git push" } }, removeRule: { params: { id: "999999" } },
-  audit: { query: { limit: 5 } }, verifyAudit: {},
+  rules: {},
+  addRule: { body: { tool: "run_command", decision: "deny", command: "git push" } },
+  removeRule: { params: { id: "999999" } },
+  audit: { query: { limit: 5 } },
+  verifyAudit: {},
   saveRoutine: { body: { name: "weekly", instruction: "Sum up the week.", schedule: "@weekly" } },
   deleteRoutine: { params: { name: "missing" } },
   routineHistory: { params: { name: "brief" } },
   pauseRoutine: { params: { name: "brief" } },
   resumeRoutine: { params: { name: "brief" } },
   runRoutine: { params: { name: "brief" } },
-  enableRoutine: { params: { name: "dream" }, body: {} }, cancelTimer: { params: { id: "999999" } },
-  webhooks: {}, saveWebhook: { body: { name: "github", type: "github", events: ["issues"], create: true } }, removeWebhook: { params: { name: "missing" } },
-  checkpoints: {}, checkpoint: { params: { id: "abcd1234" } }, restoreCheckpoint: { params: { id: "abcd1234" }, body: {} },
+  enableRoutine: { params: { name: "dream" }, body: {} },
+  cancelTimer: { params: { id: "999999" } },
+  webhooks: {},
+  saveWebhook: { body: { name: "github", type: "github", events: ["issues"], create: true } },
+  removeWebhook: { params: { name: "missing" } },
+  checkpoints: {},
+  checkpoint: { params: { id: "abcd1234" } },
+  restoreCheckpoint: { params: { id: "abcd1234" }, body: {} },
   approveSkill: { params: { name: "missing" } },
   rejectSkill: { params: { name: "missing" } },
-  tasks: {}, stopTask: { params: { id: "missing" } },
+  tasks: {},
+  stopTask: { params: { id: "missing" } },
   retryEvent: { params: { id: "999999" } },
   resolveDelivery: { params: { id: "999999" }, body: { decision: "retry" } },
   fundWallet: { body: { amount: "1.00", account: "inbox:default" } },
@@ -100,14 +139,20 @@ function request(name: ControlRouteName, base: string): Promise<Response> {
   const args = EXAMPLES[name];
   const body = "body" in args ? args.body : {};
   return fetch(base + routeUrl(route, args), {
-    method: route.method, headers, ...(route.method === "POST" ? { body: JSON.stringify(body) } : {}),
+    method: route.method,
+    headers,
+    ...(route.method === "POST" ? { body: JSON.stringify(body) } : {}),
   });
 }
 
 describe("API contract", () => {
   it("serves every contract route, and only through the table", async () => {
     saveRoutine(runtime.db, { name: "brief", instruction: "summarise", everySeconds: 3600 });
-    saveGoal(runtime.config.memoryDir, { slug: "tidy", outcome: "Tidy", doneWhen: "done", status: "active" }, { provenance: "agent" });
+    saveGoal(
+      runtime.config.memoryDir,
+      { slug: "tidy", outcome: "Tidy", doneWhen: "done", status: "active" },
+      { provenance: "agent" },
+    );
     const { base, close } = await serve();
     try {
       for (const name of Object.keys(controlRoutes).filter(isControlRouteName)) {
@@ -119,9 +164,12 @@ describe("API contract", () => {
         }
       }
       // Write responses carry what the contract promises.
-      const ran = z.object({ ok: z.literal(true), eventId: z.number() }).parse(await (await request("runRoutine", base)).json());
+      const ran = z
+        .object({ ok: z.literal(true), eventId: z.number() })
+        .parse(await (await request("runRoutine", base)).json());
       expect(ran.eventId).toBeGreaterThan(0);
-      const paused = z.object({ routine: z.object({ name: z.string(), status: z.string() }) })
+      const paused = z
+        .object({ routine: z.object({ name: z.string(), status: z.string() }) })
         .parse(await (await request("pauseRoutine", base)).json());
       expect(paused.routine.status).toBe("cancelled");
     } finally {
@@ -134,21 +182,37 @@ describe("API contract", () => {
     try {
       const add = (key: string, meta: Record<string, unknown>) => {
         enqueueOutbox(runtime.db, { channel: "notification", body: key, idempotencyKey: key });
-        runtime.db.run("UPDATE outbox SET status = 'failed', attempts = 5, meta = ? WHERE body = ?", [JSON.stringify(meta), key]);
+        runtime.db.run("UPDATE outbox SET status = 'failed', attempts = 5, meta = ? WHERE body = ?", [
+          JSON.stringify(meta),
+          key,
+        ]);
         return z.object({ id: z.number() }).parse(runtime.db.query("SELECT id FROM outbox WHERE body = ?").get(key)).id;
       };
       const failed = add("failed", { error: "HTTP 500" });
       const unknown = add("unknown", { error: "socket closed", uncertain: true });
-      const rows = z.object({ outbox: z.array(z.object({ status: z.string(), error: z.string().nullable() })) })
+      const rows = z
+        .object({ outbox: z.array(z.object({ status: z.string(), error: z.string().nullable() })) })
         .parse(await (await fetch(`${base}/api/outbox`, { headers })).json()).outbox;
-      expect(rows).toEqual([{ status: "uncertain", error: "socket closed" }, { status: "failed", error: "HTTP 500" }]);
+      expect(rows).toEqual([
+        { status: "uncertain", error: "socket closed" },
+        { status: "failed", error: "HTTP 500" },
+      ]);
       const resolve = async (id: number, decision: string) =>
-        (await fetch(`${base}/api/outbox/${id}/resolve`, { method: "POST", headers, body: JSON.stringify({ decision }) })).status;
+        (
+          await fetch(`${base}/api/outbox/${id}/resolve`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ decision }),
+          })
+        ).status;
       expect(await resolve(unknown, "retry")).toBe(409); // an unknown outcome needs an answer, not a retry
       expect(await resolve(unknown, "sent")).toBe(200);
       expect(await resolve(failed, "retry")).toBe(200);
       expect(await resolve(failed, "later")).toBe(400);
-      expect(runtime.db.query("SELECT status FROM outbox ORDER BY id").all()).toEqual([{ status: "pending" }, { status: "sent" }]);
+      expect(runtime.db.query("SELECT status FROM outbox ORDER BY id").all()).toEqual([
+        { status: "pending" },
+        { status: "sent" },
+      ]);
     } finally {
       await close();
     }
@@ -181,12 +245,16 @@ describe("API contract", () => {
 
   it("lists the catalog when one agent file is broken", async () => {
     mkdirSync(runtime.config.agentsDir, { recursive: true });
-    writeFileSync(path.join(runtime.config.agentsDir, "good.md"), "---\nname: good\ndescription: Works.\n---\nPrompt\n");
+    writeFileSync(
+      path.join(runtime.config.agentsDir, "good.md"),
+      "---\nname: good\ndescription: Works.\n---\nPrompt\n",
+    );
     writeFileSync(path.join(runtime.config.agentsDir, "misnamed.md"), "---\nname: not a name\n---\nPrompt\n");
     mkdirSync(path.join(runtime.config.agentsDir, "bad.md")); // cannot be read as a file
     const { base, close } = await serve();
     try {
-      const data = z.object({ agents: z.array(z.object({ name: z.string() })), problems: z.array(z.string()) })
+      const data = z
+        .object({ agents: z.array(z.object({ name: z.string() })), problems: z.array(z.string()) })
         .parse(await (await fetch(`${base}/api/catalog`, { headers })).json());
       expect(data.agents).toEqual([{ name: "good" }]);
       expect(data.problems.join()).toMatch(/bad\.md.*misnamed\.md/);
@@ -198,7 +266,8 @@ describe("API contract", () => {
   it("rejects bad input with a 400, the first problem, and a code", async () => {
     const { base, close } = await serve();
     try {
-      const post = (url: string, body: unknown) => fetch(base + url, { method: "POST", headers, body: JSON.stringify(body) });
+      const post = (url: string, body: unknown) =>
+        fetch(base + url, { method: "POST", headers, body: JSON.stringify(body) });
       const cases: [string, unknown, string][] = [
         ["/api/messages", { text: "   " }, "text required"],
         ["/api/messages", { text: "x".repeat(20_001) }, "text too long"],
@@ -215,7 +284,10 @@ describe("API contract", () => {
       }
       // Store errors keep their message and gain a code.
       const unknown = await post("/api/routines/nope/run", {});
-      expect(errorBody.parse(await unknown.json())).toEqual({ error: "Unknown routine: nope", code: "invalid_request" });
+      expect(errorBody.parse(await unknown.json())).toEqual({
+        error: "Unknown routine: nope",
+        code: "invalid_request",
+      });
       const missing = await fetch(`${base}/api/nope`, { headers });
       expect(errorBody.parse(await missing.json())).toEqual({ error: "not found", code: "not_found" });
       const anonymous = await fetch(`${base}/api/dashboard`);
@@ -245,7 +317,13 @@ describe("API contract", () => {
 
   it("pages lists newest first with a cursor", async () => {
     for (let index = 0; index < 5; index++) {
-      insertEvent(runtime.db, { source: "hook", sourceId: `p${index}`, sessionKey: `ui:page${index}`, payload: { index }, maxAttempts: 1 });
+      insertEvent(runtime.db, {
+        source: "hook",
+        sourceId: `p${index}`,
+        sessionKey: `ui:page${index}`,
+        payload: { index },
+        maxAttempts: 1,
+      });
     }
     const { base, close } = await serve();
     try {
@@ -260,13 +338,20 @@ describe("API contract", () => {
       const last = await get({ limit: 2, cursor: second.nextCursor ?? "" });
       expect(last).toEqual({ events: [{ ...last.events[0]!, id: 1 }], nextCursor: null });
 
-      const sessions = z.object({ sessions: z.array(z.object({ sessionKey: z.string() })), nextCursor: z.string().nullable() });
+      const sessions = z.object({
+        sessions: z.array(z.object({ sessionKey: z.string() })),
+        nextCursor: z.string().nullable(),
+      });
       const seen: string[] = [];
       let cursor: string | null = "";
       while (cursor !== null) {
-        const res = sessions.parse(await (await fetch(
-          base + routeUrl(api.sessions, { query: { limit: 2, ...(cursor ? { cursor } : {}) } }), { headers },
-        )).json());
+        const res = sessions.parse(
+          await (
+            await fetch(base + routeUrl(api.sessions, { query: { limit: 2, ...(cursor ? { cursor } : {}) } }), {
+              headers,
+            })
+          ).json(),
+        );
         seen.push(...res.sessions.map((row) => row.sessionKey));
         cursor = res.nextCursor;
       }
@@ -275,7 +360,8 @@ describe("API contract", () => {
 
       enqueueOutbox(runtime.db, { channel: "notify", body: "one", idempotencyKey: "o1" });
       enqueueOutbox(runtime.db, { channel: "notify", body: "two", idempotencyKey: "o2" });
-      const outbox = z.object({ outbox: z.array(z.object({ body: z.string() })), nextCursor: z.string().nullable() })
+      const outbox = z
+        .object({ outbox: z.array(z.object({ body: z.string() })), nextCursor: z.string().nullable() })
         .parse(await (await fetch(base + routeUrl(api.outbox, { query: { limit: 1 } }), { headers })).json());
       expect(outbox.outbox.map((row) => row.body)).toEqual(["two"]);
       expect(outbox.nextCursor).not.toBeNull();
@@ -290,7 +376,10 @@ describe("API contract", () => {
     try {
       const body: unknown = await (await fetch(`${base}/api/dashboard`, { headers })).json();
       expect(JSON.stringify(body)).not.toMatch(/"(session_key|source_id|created_at|last_error|tool_name|due_at)"/);
-      const dashboard = z.object({ approvals: z.array(z.object({ sessionKey: z.string(), toolName: z.string(), createdAt: z.string() })) })
+      const dashboard = z
+        .object({
+          approvals: z.array(z.object({ sessionKey: z.string(), toolName: z.string(), createdAt: z.string() })),
+        })
         .parse(body);
       expect(dashboard.approvals[0]?.toolName).toBe("run_command");
     } finally {
@@ -312,16 +401,22 @@ describe("change feed", () => {
       expect(watcher.check()).toEqual(["schedules"]);
       setStopped(runtime.config, true, "test");
       expect(watcher.check()).toEqual(["control"]);
-      saveGoal(runtime.config.memoryDir, { slug: "tidy", outcome: "Tidy", doneWhen: "done", status: "active" }, { provenance: "agent" });
+      saveGoal(
+        runtime.config.memoryDir,
+        { slug: "tidy", outcome: "Tidy", doneWhen: "done", status: "active" },
+        { provenance: "agent" },
+      );
       expect(watcher.check()).toEqual(["goals"]);
       expect(watcher.check()).toEqual([]);
       expect(seen).toEqual([["events"], ["schedules"], ["control"], ["goals"]]);
     } finally {
       stop();
     }
-    const triggers = runtime.db.query<{ n: number }, []>(
-      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'",
-    ).get()?.n;
+    const triggers = runtime.db
+      .query<{ n: number }, []>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'",
+      )
+      .get()?.n;
     expect(triggers).toBe(16 * 3);
   });
 

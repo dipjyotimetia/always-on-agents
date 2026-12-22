@@ -19,7 +19,9 @@ export function listSkills(dir: string): Skill[] {
     .flatMap((entry) => {
       const file = path.join(dir, entry.name, "SKILL.md");
       if (!existsSync(file)) return [];
-      const { meta: { description } } = parseFrontmatter(readFileSync(file, "utf8"));
+      const {
+        meta: { description },
+      } = parseFrontmatter(readFileSync(file, "utf8"));
       return [{ name: entry.name, description: description ?? "", dir: path.join(dir, entry.name) }];
     });
 }
@@ -38,7 +40,9 @@ export function skillExists(dir: string, name: string): boolean {
 
 /** The optional `schedule:` cron in a skill's frontmatter, used by `always-on skill schedule`. */
 export function skillSchedule(dir: string, name: string): string | undefined {
-  const { meta: { schedule } } = parseFrontmatter(readSkill(dir, name));
+  const {
+    meta: { schedule },
+  } = parseFrontmatter(readSkill(dir, name));
   return schedule?.trim() || undefined;
 }
 
@@ -54,15 +58,24 @@ export function skillFromUntrusted(dir: string): boolean {
  * Store a skill for review. A different proposal already waiting under this name is
  * never replaced: approval goes by name, so the operator could install text they did not read.
  */
-export function proposeSkill(pendingDir: string, name: string, content: string, opts: { untrusted?: boolean } = {}): string {
+export function proposeSkill(
+  pendingDir: string,
+  name: string,
+  content: string,
+  opts: { untrusted?: boolean } = {},
+): string {
   if (!NAME.test(name)) throw new Error("skill name must be lowercase letters, digits and hyphens");
   if (content.length > 40_000) throw new Error("skill is larger than 40,000 characters");
-  const { meta: { description } } = parseFrontmatter(content);
+  const {
+    meta: { description },
+  } = parseFrontmatter(content);
   if (!description) throw new Error("SKILL.md needs frontmatter with a description");
   const dir = path.join(pendingDir, name);
   const file = path.join(dir, "SKILL.md");
   if (existsSync(file) && readFileSync(file, "utf8") !== content) {
-    throw new Error(`another version of ${name} is waiting for review; propose this under a new name, or wait until the operator decides`);
+    throw new Error(
+      `another version of ${name} is waiting for review; propose this under a new name, or wait until the operator decides`,
+    );
   }
   mkdirSync(dir, { recursive: true });
   if (opts.untrusted) writeFileSync(path.join(dir, UNTRUSTED_MARK), "");

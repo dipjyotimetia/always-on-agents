@@ -1,12 +1,21 @@
 import type { Config } from "../core/config.js";
 import { callCost, roundUsd } from "../ops/pricing.js";
 import {
-  genAiMessages, genAiOutput, genAiProvider, recordModelMetric, recordToolMetric, span, type SpanHandle,
+  genAiMessages,
+  genAiOutput,
+  genAiProvider,
+  recordModelMetric,
+  recordToolMetric,
+  span,
+  type SpanHandle,
 } from "../ops/telemetry.js";
 import type { Brain, BrainInput, BrainOutput, ModelUsage, TokenUsage, ToolCall, ToolResult } from "./types.js";
 
 /** Usage a provider reported, or the runtime's estimate when it reported none. */
-export function usageOrEstimate(output: BrainOutput, messages: BrainInput["messages"]): { usage: TokenUsage; estimated: boolean } {
+export function usageOrEstimate(
+  output: BrainOutput,
+  messages: BrainInput["messages"],
+): { usage: TokenUsage; estimated: boolean } {
   if (output.usage) return { usage: output.usage, estimated: false };
   return { usage: { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: 200 }, estimated: true };
 }
@@ -29,105 +38,129 @@ export type ModelCallMeta = {
  * costed at the answering model's price; callers sum `usage.costUsd` per run.
  */
 export async function tracedComplete(
-  brain: Brain, input: BrainInput, meta: ModelCallMeta,
+  brain: Brain,
+  input: BrainInput,
+  meta: ModelCallMeta,
 ): Promise<{ output: BrainOutput; usage: ModelUsage; estimated: boolean }> {
   const requestModel = brain.label?.model ?? "unknown";
   const requestProvider = genAiProvider(brain.label?.provider);
   const started = Date.now();
-  return span(`chat ${requestModel}`, {
-    kind: "client",
-    attributes: {
-      "gen_ai.operation.name": "chat",
-      "gen_ai.provider.name": requestProvider,
-      "gen_ai.request.model": requestModel,
-      "gen_ai.agent.name": meta.agent,
-      "aoa.model_call.purpose": meta.purpose,
-      ...(meta.turn !== undefined ? { "aoa.turn": meta.turn } : {}),
-      ...(meta.depth !== undefined ? { "aoa.depth": meta.depth } : {}),
-      "aoa.tools.offered": input.tools.length,
-      "langfuse.observation.type": "generation",
+  return span(
+    `chat ${requestModel}`,
+    {
+      kind: "client",
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": requestProvider,
+        "gen_ai.request.model": requestModel,
+        "gen_ai.agent.name": meta.agent,
+        "aoa.model_call.purpose": meta.purpose,
+        ...(meta.turn !== undefined ? { "aoa.turn": meta.turn } : {}),
+        ...(meta.depth !== undefined ? { "aoa.depth": meta.depth } : {}),
+        "aoa.tools.offered": input.tools.length,
+        "langfuse.observation.type": "generation",
+      },
     },
-  }, async (current) => {
-    if (current.recording) {
-      const { system, messages } = genAiMessages(input.messages);
-      current.content("gen_ai.system_instructions", [
-        ...(input.cacheableSystemPrefix ? [{ type: "text", content: input.cacheableSystemPrefix }] : []),
-        ...system,
-      ]);
-      current.content("gen_ai.input.messages", messages);
-    }
-    let output: BrainOutput;
-    try {
-      output = await brain.complete(input);
-    } catch (error) {
-      const errorType = error instanceof Error ? error.name : "error";
-      recordModelMetric({ operation: "chat", provider: requestProvider, model: requestModel, errorType }, Date.now() - started, undefined);
-      throw error;
-    }
-    const { usage, estimated } = usageOrEstimate(output, input.messages);
-    const provider = output.provider ? genAiProvider(output.provider) : requestProvider;
-    const model = output.model ?? requestModel;
-    const servedProvider = output.provider ?? brain.label?.provider;
-    const { usd, price } = callCost(meta.config, servedProvider, model, usage);
-    current.set({
-      "gen_ai.provider.name": provider,
-      "gen_ai.response.model": model,
-      "gen_ai.usage.input_tokens": usage.inputTokens,
-      "gen_ai.usage.output_tokens": usage.outputTokens,
-      "gen_ai.response.finish_reasons": [output.type === "tool_calls" ? "tool_call" : "stop"],
-      "aoa.usage.estimated": estimated,
-      "aoa.fallback": provider !== requestProvider || model !== requestModel,
-      "aoa.tool_calls": output.type === "tool_calls" ? output.toolCalls.length : 0,
-      "langfuse.observation.model.name": model,
-      "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
-      "aoa.cost.usd": roundUsd(usd),
-      "aoa.price.source": price.source,
-      ...(usage.cacheReadTokens ? { "gen_ai.usage.cache_read.input_tokens": usage.cacheReadTokens } : {}),
-      ...(usage.cacheWriteTokens ? { "gen_ai.usage.cache_creation.input_tokens": usage.cacheWriteTokens } : {}),
-    });
-    current.content("gen_ai.output.messages", genAiOutput(output.content, output.type === "tool_calls" ? output.toolCalls : undefined));
-    recordModelMetric({ operation: "chat", provider, model }, Date.now() - started, usage);
-    return {
-      output,
-      usage: { ...usage, costUsd: usd, model, ...(servedProvider ? { provider: servedProvider } : {}), ...(estimated ? { estimated } : {}) },
-      estimated,
-    };
-  });
+    async (current) => {
+      if (current.recording) {
+        const { system, messages } = genAiMessages(input.messages);
+        current.content("gen_ai.system_instructions", [
+          ...(input.cacheableSystemPrefix ? [{ type: "text", content: input.cacheableSystemPrefix }] : []),
+          ...system,
+        ]);
+        current.content("gen_ai.input.messages", messages);
+      }
+      let output: BrainOutput;
+      try {
+        output = await brain.complete(input);
+      } catch (error) {
+        const errorType = error instanceof Error ? error.name : "error";
+        recordModelMetric(
+          { operation: "chat", provider: requestProvider, model: requestModel, errorType },
+          Date.now() - started,
+          undefined,
+        );
+        throw error;
+      }
+      const { usage, estimated } = usageOrEstimate(output, input.messages);
+      const provider = output.provider ? genAiProvider(output.provider) : requestProvider;
+      const model = output.model ?? requestModel;
+      const servedProvider = output.provider ?? brain.label?.provider;
+      const { usd, price } = callCost(meta.config, servedProvider, model, usage);
+      current.set({
+        "gen_ai.provider.name": provider,
+        "gen_ai.response.model": model,
+        "gen_ai.usage.input_tokens": usage.inputTokens,
+        "gen_ai.usage.output_tokens": usage.outputTokens,
+        "gen_ai.response.finish_reasons": [output.type === "tool_calls" ? "tool_call" : "stop"],
+        "aoa.usage.estimated": estimated,
+        "aoa.fallback": provider !== requestProvider || model !== requestModel,
+        "aoa.tool_calls": output.type === "tool_calls" ? output.toolCalls.length : 0,
+        "langfuse.observation.model.name": model,
+        "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
+        "aoa.cost.usd": roundUsd(usd),
+        "aoa.price.source": price.source,
+        ...(usage.cacheReadTokens ? { "gen_ai.usage.cache_read.input_tokens": usage.cacheReadTokens } : {}),
+        ...(usage.cacheWriteTokens ? { "gen_ai.usage.cache_creation.input_tokens": usage.cacheWriteTokens } : {}),
+      });
+      current.content(
+        "gen_ai.output.messages",
+        genAiOutput(output.content, output.type === "tool_calls" ? output.toolCalls : undefined),
+      );
+      recordModelMetric({ operation: "chat", provider, model }, Date.now() - started, usage);
+      return {
+        output,
+        usage: {
+          ...usage,
+          costUsd: usd,
+          model,
+          ...(servedProvider ? { provider: servedProvider } : {}),
+          ...(estimated ? { estimated } : {}),
+        },
+        estimated,
+      };
+    },
+  );
 }
 
 /** One tool call as an `execute_tool {tool}` span. The work sets policy details on the handle. */
 export async function tracedTool(
-  call: ToolCall, meta: { agent: string; depth: number },
+  call: ToolCall,
+  meta: { agent: string; depth: number },
   work: (span: SpanHandle) => Promise<ToolResult>,
 ): Promise<ToolResult> {
   const started = Date.now();
   let outcome = "error";
   try {
-    return await span(`execute_tool ${call.name}`, {
-      attributes: {
-        "gen_ai.operation.name": "execute_tool",
-        "gen_ai.tool.name": call.name,
-        "gen_ai.tool.call.id": call.id,
-        "gen_ai.tool.type": call.name.startsWith("mcp") ? "extension" : "function",
-        "gen_ai.agent.name": meta.agent,
-        "aoa.depth": meta.depth,
-        "langfuse.observation.type": "tool",
+    return await span(
+      `execute_tool ${call.name}`,
+      {
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": call.name,
+          "gen_ai.tool.call.id": call.id,
+          "gen_ai.tool.type": call.name.startsWith("mcp") ? "extension" : "function",
+          "gen_ai.agent.name": meta.agent,
+          "aoa.depth": meta.depth,
+          "langfuse.observation.type": "tool",
+        },
       },
-    }, async (current) => {
-      current.content("gen_ai.tool.call.arguments", call.arguments);
-      const result = await work(current);
-      outcome = result.deferred ? "deferred" : result.ok ? "ok" : "failed";
-      current.set({
-        "aoa.tool.ok": result.ok,
-        "aoa.tool.deferred": Boolean(result.deferred),
-        ...(result.deferredId ? { "aoa.deferred_id": result.deferredId } : {}),
-        "aoa.tool.outcome": outcome,
-      });
-      // The message stays generic: tool output is content and only goes on the span when capture is on.
-      if (!result.ok) current.fail("the tool returned an error", "tool_error");
-      current.content("gen_ai.tool.call.result", result.content);
-      return result;
-    });
+      async (current) => {
+        current.content("gen_ai.tool.call.arguments", call.arguments);
+        const result = await work(current);
+        outcome = result.deferred ? "deferred" : result.ok ? "ok" : "failed";
+        current.set({
+          "aoa.tool.ok": result.ok,
+          "aoa.tool.deferred": Boolean(result.deferred),
+          ...(result.deferredId ? { "aoa.deferred_id": result.deferredId } : {}),
+          "aoa.tool.outcome": outcome,
+        });
+        // The message stays generic: tool output is content and only goes on the span when capture is on.
+        if (!result.ok) current.fail("the tool returned an error", "tool_error");
+        current.content("gen_ai.tool.call.result", result.content);
+        return result;
+      },
+    );
   } finally {
     recordToolMetric({ tool: call.name, outcome }, Date.now() - started);
   }

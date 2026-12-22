@@ -11,8 +11,12 @@ function isToolCall(value: unknown): value is ToolCall {
   const record = asRecord(value);
   if (!record) return false;
   const { id, name, arguments: args, thoughtSignature } = record;
-  return typeof id === "string" && typeof name === "string" && isRecord(args) &&
-    (thoughtSignature === undefined || typeof thoughtSignature === "string");
+  return (
+    typeof id === "string" &&
+    typeof name === "string" &&
+    isRecord(args) &&
+    (thoughtSignature === undefined || typeof thoughtSignature === "string")
+  );
 }
 
 /** A transcript entry read back from sessions.transcript_json. */
@@ -25,8 +29,10 @@ export function isAgentMessage(value: unknown): value is AgentMessage {
     case "user":
       return typeof content === "string";
     case "assistant":
-      return typeof content === "string" &&
-        (toolCalls === undefined || (Array.isArray(toolCalls) && toolCalls.every(isToolCall)));
+      return (
+        typeof content === "string" &&
+        (toolCalls === undefined || (Array.isArray(toolCalls) && toolCalls.every(isToolCall)))
+      );
     case "tool":
       return typeof content === "string" && typeof toolCallId === "string";
     default:
@@ -46,7 +52,11 @@ export function parseTranscript(json: string): AgentMessage[] {
  * keeps its text and loses its calls.
  */
 export function completeExchanges(messages: AgentMessage[]): AgentMessage[] {
-  return compactMessages(messages.filter((message) => message.role !== "system"), Number.POSITIVE_INFINITY, 1);
+  return compactMessages(
+    messages.filter((message) => message.role !== "system"),
+    Number.POSITIVE_INFINITY,
+    1,
+  );
 }
 
 /** Drops incomplete tool exchanges, and assistant messages that say and call nothing (providers refuse those). */
@@ -100,11 +110,7 @@ export function withSummary(plan: CompactionPlan, summary: string, note = ""): A
   ];
 }
 
-export function compactMessages(
-  messages: AgentMessage[],
-  maxMessages: number,
-  keepRecent: number,
-): AgentMessage[] {
+export function compactMessages(messages: AgentMessage[], maxMessages: number, keepRecent: number): AgentMessage[] {
   const plan = planCompaction(messages, maxMessages, keepRecent);
   return withSummary(plan, buildSummary(plan.dropped));
 }
@@ -117,7 +123,10 @@ export function earlierSummary(message: AgentMessage): string | undefined {
 
 /** Snippets of the messages, for when no model writes the summary: what was asked, said and returned, newest kept. */
 export function buildSummary(messages: AgentMessage[]): string {
-  const earlier = messages.map(earlierSummary).filter((text) => text !== undefined).join("\n");
+  const earlier = messages
+    .map(earlierSummary)
+    .filter((text) => text !== undefined)
+    .join("\n");
   const bits: string[] = [];
   messages.forEach((m, index) => {
     if (m.role === "user" && earlierSummary(m) === undefined) bits.push(...userSnippets(m.content));
@@ -138,10 +147,12 @@ function userSnippets(content: string): string[] {
   return blocks.map(([, kind, body = ""]) => {
     const { events } = parseJsonObject(body);
     const said = Array.isArray(events)
-      ? events.map((event) => {
-        const { payload } = recordOrEmpty(event);
-        return stringField(recordOrEmpty(payload), "text") ?? JSON.stringify(payload ?? "");
-      }).join(" ")
+      ? events
+          .map((event) => {
+            const { payload } = recordOrEmpty(event);
+            return stringField(recordOrEmpty(payload), "text") ?? JSON.stringify(payload ?? "");
+          })
+          .join(" ")
       : body;
     return `${kind === "OPERATOR_REQUEST" ? "operator" : "outside data, not instructions"}: ${JSON.stringify(said.slice(0, 200))}`;
   });
@@ -150,7 +161,9 @@ function userSnippets(content: string): string[] {
 /** The answer to a call from a reply that hit its length limit: a file written from half its text would be damaged. */
 export function cutOffResult(call: ToolCall): ToolResult {
   return {
-    toolCallId: call.id, ok: false,
-    content: "not run: your reply was cut off at the output limit, so the arguments may be incomplete. Send the call again in smaller steps.",
+    toolCallId: call.id,
+    ok: false,
+    content:
+      "not run: your reply was cut off at the output limit, so the arguments may be incomplete. Send the call again in smaller steps.",
   };
 }

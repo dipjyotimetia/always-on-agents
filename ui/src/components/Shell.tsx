@@ -11,7 +11,15 @@ import { formatRoute, VIEW_GROUPS, VIEWS, viewMeta, type Route, type ViewId } fr
 import { nextTheme, readTheme, storeTheme, type ThemeChoice } from "../lib/theme.js";
 import { useConfirm } from "./ConfirmDialog.js";
 import {
-  IconHelp, IconMoon, IconMore, IconPause, IconPlay, IconSignOut, IconSun, IconSystem, VIEW_ICONS,
+  IconHelp,
+  IconMoon,
+  IconMore,
+  IconPause,
+  IconPlay,
+  IconSignOut,
+  IconSun,
+  IconSystem,
+  VIEW_ICONS,
 } from "./icons.js";
 import { NoticeList } from "./Notices.js";
 import { Button } from "./primitives.js";
@@ -36,21 +44,39 @@ function Identity() {
     <div className="identity">
       {operator.via === "tailscale" ? (
         <p>
-          Signed in with Tailscale<br />
+          Signed in with Tailscale
+          <br />
           <b className="wrap">{operator.login}</b>
-          {operator.node ? <><br /><span className="muted">on {operator.node}</span></> : null}
+          {operator.node ? (
+            <>
+              <br />
+              <span className="muted">on {operator.node}</span>
+            </>
+          ) : null}
         </p>
       ) : (
         <p>Signed in with {operator.via === "password" ? "a password" : "the operator secret"}</p>
       )}
       {operator.via !== "tailscale" ? (
-        <Button variant="ghost" size="small" className="sign-out" icon={<IconSignOut />} onClick={signOut}>Sign out</Button>
+        <Button variant="ghost" size="small" className="sign-out" icon={<IconSignOut />} onClick={signOut}>
+          Sign out
+        </Button>
       ) : null}
     </div>
   );
 }
 
-function NavLink({ id, current, badge, onNavigate }: { id: ViewId; current: ViewId; badge: number; onNavigate?: () => void }) {
+function NavLink({
+  id,
+  current,
+  badge,
+  onNavigate,
+}: {
+  id: ViewId;
+  current: ViewId;
+  badge: number;
+  onNavigate?: () => void;
+}) {
   const meta = viewMeta(id);
   const Icon = VIEW_ICONS[id];
   const index = VIEWS.findIndex((view) => view.id === id);
@@ -66,7 +92,12 @@ function NavLink({ id, current, badge, onNavigate }: { id: ViewId; current: View
       <Icon />
       <span className="nav-label">{meta.label}</span>
       <span className="nav-short">{meta.short}</span>
-      {badge > 0 ? <span className="nav-badge">{badge}<span className="sr-only"> waiting</span></span> : null}
+      {badge > 0 ? (
+        <span className="nav-badge">
+          {badge}
+          <span className="sr-only"> waiting</span>
+        </span>
+      ) : null}
     </a>
   );
 }
@@ -77,7 +108,7 @@ type Waiting = Partial<Record<ViewId, number>>;
 function Sidebar({ view, waiting, name }: { view: ViewId; waiting: Waiting; name: string }) {
   const nav = useRef<HTMLElement>(null);
   // The list scrolls on short screens: keep the current view in sight.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the view changes.
+  // Re-run when the view changes.
   useEffect(() => {
     nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
   }, [view]);
@@ -136,14 +167,21 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
   return (
     <header className="topbar">
       <div className="topbar-title">
-        <h1><span className="title-full">{meta.label}</span><span className="title-short">{meta.short}</span></h1>
+        <h1>
+          <span className="title-full">{meta.label}</span>
+          <span className="title-short">{meta.short}</span>
+        </h1>
         <p className="muted">{meta.description}</p>
       </div>
       <div className="topbar-actions">
-        <span className={`pill pill-${streamTone} pill-stream`} title="Live feed connection"><span className="pill-text">{streamLabel}</span></span>
+        <span className={`pill pill-${streamTone} pill-stream`} title="Live feed connection">
+          <span className="pill-text">{streamLabel}</span>
+        </span>
         {/* Says nothing while the page cannot know. */}
         {stopped || (status !== "offline" && dashboard.data) ? (
-          <span className={`pill pill-state ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}>
+          <span
+            className={`pill pill-state ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}
+          >
             {stopped ? "Paused" : running ? `${running} running` : "Idle"}
           </span>
         ) : null}
@@ -169,7 +207,13 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
           <span className="show-narrow">{stopped ? "Resume" : "Pause"}</span>
         </Button>
         <ThemeButton />
-        <button type="button" className="icon-btn hide-mobile" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={onHelp}>
+        <button
+          type="button"
+          className="icon-btn hide-mobile"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts (?)"
+          onClick={onHelp}
+        >
           <IconHelp />
         </button>
       </div>
@@ -180,7 +224,7 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
 function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
   const sheet = useRef<HTMLDialogElement>(null);
   const moreActive = !MOBILE_TABS.includes(view);
-  const elsewhere = VIEWS.reduce((sum, meta) => sum + (MOBILE_TABS.includes(meta.id) ? 0 : waiting[meta.id] ?? 0), 0);
+  const elsewhere = VIEWS.reduce((sum, meta) => sum + (MOBILE_TABS.includes(meta.id) ? 0 : (waiting[meta.id] ?? 0)), 0);
   const close = () => sheet.current?.close();
   return (
     <>
@@ -189,8 +233,21 @@ function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
           const Icon = VIEW_ICONS[id];
           const badge = waiting[id] ?? 0;
           return (
-            <a key={id} href={formatRoute({ view: id, param: null })} className="tab" aria-current={id === view ? "page" : undefined}>
-              <span className="tab-icon"><Icon />{badge > 0 ? <span className="tab-badge">{badge}<span className="sr-only"> waiting</span></span> : null}</span>
+            <a
+              key={id}
+              href={formatRoute({ view: id, param: null })}
+              className="tab"
+              aria-current={id === view ? "page" : undefined}
+            >
+              <span className="tab-icon">
+                <Icon />
+                {badge > 0 ? (
+                  <span className="tab-badge">
+                    {badge}
+                    <span className="sr-only"> waiting</span>
+                  </span>
+                ) : null}
+              </span>
               <span>{viewMeta(id).short}</span>
             </a>
           );
@@ -202,7 +259,15 @@ function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
           aria-haspopup="dialog"
           onClick={() => sheet.current?.showModal()}
         >
-          <span className="tab-icon"><IconMore />{elsewhere > 0 ? <span className="tab-badge">{elsewhere}<span className="sr-only"> waiting</span></span> : null}</span>
+          <span className="tab-icon">
+            <IconMore />
+            {elsewhere > 0 ? (
+              <span className="tab-badge">
+                {elsewhere}
+                <span className="sr-only"> waiting</span>
+              </span>
+            ) : null}
+          </span>
           <span>More</span>
         </button>
       </nav>
@@ -215,12 +280,16 @@ function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
             return (
               <div key={group} className="nav-group">
                 <p className="nav-group-label">{group}</p>
-                {items.map((meta) => <NavLink key={meta.id} id={meta.id} current={view} badge={waiting[meta.id] ?? 0} onNavigate={close} />)}
+                {items.map((meta) => (
+                  <NavLink key={meta.id} id={meta.id} current={view} badge={waiting[meta.id] ?? 0} onNavigate={close} />
+                ))}
               </div>
             );
           })}
           <Identity />
-          <Button className="sheet-close" onClick={close}>Close</Button>
+          <Button className="sheet-close" onClick={close}>
+            Close
+          </Button>
         </div>
       </dialog>
     </>
@@ -244,17 +313,47 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
             {VIEWS.map((meta, index) => (
               <tr key={meta.id}>
                 <td>{meta.label}</td>
-                <td><kbd>g</kbd> <kbd>{meta.key}</kbd>{index < 10 ? <> or <kbd>{(index + 1) % 10}</kbd></> : null}</td>
+                <td>
+                  <kbd>g</kbd> <kbd>{meta.key}</kbd>
+                  {index < 10 ? (
+                    <>
+                      {" "}
+                      or <kbd>{(index + 1) % 10}</kbd>
+                    </>
+                  ) : null}
+                </td>
               </tr>
             ))}
-            <tr><td>Focus search</td><td><kbd>/</kbd></td></tr>
-            <tr><td>Send a message</td><td><kbd>Ctrl</kbd> <kbd>Enter</kbd></td></tr>
-            <tr><td>Close a dialog</td><td><kbd>Esc</kbd></td></tr>
-            <tr><td>This help</td><td><kbd>?</kbd></td></tr>
+            <tr>
+              <td>Focus search</td>
+              <td>
+                <kbd>/</kbd>
+              </td>
+            </tr>
+            <tr>
+              <td>Send a message</td>
+              <td>
+                <kbd>Ctrl</kbd> <kbd>Enter</kbd>
+              </td>
+            </tr>
+            <tr>
+              <td>Close a dialog</td>
+              <td>
+                <kbd>Esc</kbd>
+              </td>
+            </tr>
+            <tr>
+              <td>This help</td>
+              <td>
+                <kbd>?</kbd>
+              </td>
+            </tr>
           </tbody>
         </table>
         <div className="dialog-actions">
-          <Button variant="primary" onClick={onClose}>Close</Button>
+          <Button variant="primary" onClick={onClose}>
+            Close
+          </Button>
         </div>
       </div>
     </dialog>
@@ -262,7 +361,9 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
 }
 
 function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest("input, textarea, select")));
+  return (
+    target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest("input, textarea, select")))
+  );
 }
 
 /** Digits jump to the first ten views, `g` then a letter to any, `/` to search, `?` to help. */
@@ -308,8 +409,16 @@ function useShortcuts(navigate: (route: Route) => void, onHelp: () => void) {
   }, [navigate, onHelp]);
 }
 
-export function Shell({ route, navigate, loading, children }: {
-  route: Route; navigate(route: Route): void; loading: boolean; children: ReactNode;
+export function Shell({
+  route,
+  navigate,
+  loading,
+  children,
+}: {
+  route: Route;
+  navigate(route: Route): void;
+  loading: boolean;
+  children: ReactNode;
 }) {
   const { whoami } = useSession();
   const dashboard = useDashboard();
@@ -318,10 +427,16 @@ export function Shell({ route, navigate, loading, children }: {
   const status = useStreamStatus();
   const data = dashboard.data;
   const pending = data?.metrics.deferredPending ?? 0;
-  const waiting: Waiting = data ? {
-    approvals: pending, mcp: data.mcp.elicitations.length, logs: deadEvents(data) + data.metrics.outboxFailed,
-    agents: data.pendingSkills, plugins: data.plugins.length, webhooks: data.webhookProblems.length,
-  } : {};
+  const waiting: Waiting = data
+    ? {
+        approvals: pending,
+        mcp: data.mcp.elicitations.length,
+        logs: deadEvents(data) + data.metrics.outboxFailed,
+        agents: data.pendingSkills,
+        plugins: data.plugins.length,
+        webhooks: data.webhookProblems.length,
+      }
+    : {};
   const stream = streamNotice(status, dashboard.dataUpdatedAt);
   const notices = [...(data ? blockers(data) : []), ...(stream ? [stream] : [])];
   const name = dashboard.data?.agentName ?? whoami.agentName;
@@ -342,15 +457,22 @@ export function Shell({ route, navigate, loading, children }: {
 
   return (
     <div className="shell">
-      <button type="button" className="skip-link" onClick={() => document.getElementById("main")?.focus()}>Skip to content</button>
+      <button type="button" className="skip-link" onClick={() => document.getElementById("main")?.focus()}>
+        Skip to content
+      </button>
       <Sidebar view={route.view} waiting={waiting} name={name} />
       <div className="workspace">
         <TopBar view={route.view} onHelp={openHelp} />
         <NoticeList label="Status" items={notices} />
         <p className="sr-only" role="status">
-          {[...notices.map((notice) => notice.title), ...(pending ? [`${plural(pending, "approval waits", "approvals wait")} for you.`] : [])].join(" ")}
+          {[
+            ...notices.map((notice) => notice.title),
+            ...(pending ? [`${plural(pending, "approval waits", "approvals wait")} for you.`] : []),
+          ].join(" ")}
         </p>
-        <main id="main" className="view" tabIndex={-1} aria-busy={loading}>{children}</main>
+        <main id="main" className="view" tabIndex={-1} aria-busy={loading}>
+          {children}
+        </main>
       </div>
       <MobileNav view={route.view} waiting={waiting} />
       <HelpDialog open={help} onClose={() => setHelp(false)} />

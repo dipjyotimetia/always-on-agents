@@ -31,7 +31,10 @@ export class SeenLinks {
     }
     // https://example.com and https://example.com/ are the same address.
     const forms = new Set([raw.trim(), href, ...(href.endsWith("/") ? [href.slice(0, -1)] : [])]);
-    return this.texts.some((text) => [...forms].some((form) => containsWhole(text, form))) || (this.parent?.has(raw) ?? false);
+    return (
+      this.texts.some((text) => [...forms].some((form) => containsWhole(text, form))) ||
+      (this.parent?.has(raw) ?? false)
+    );
   }
 }
 

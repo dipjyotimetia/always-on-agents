@@ -61,7 +61,11 @@ export type RoutineInput = {
 
 /** Check a routine without saving it. Throws InputError naming what is wrong. */
 export function checkRoutine(opts: RoutineInput): {
-  name: string; instruction: string; agent: string | null; skill: string | null; start: RoutineStart;
+  name: string;
+  instruction: string;
+  agent: string | null;
+  skill: string | null;
+  start: RoutineStart;
 } {
   const { name, everySeconds, cron, trigger } = opts;
   const agent = opts.agent?.trim() || null;
@@ -76,7 +80,8 @@ export function checkRoutine(opts: RoutineInput): {
   }
   let start: RoutineStart;
   if (trigger !== undefined) {
-    if (cron !== undefined || everySeconds !== undefined) throw new InputError("a routine starts on a schedule or on an event, not both");
+    if (cron !== undefined || everySeconds !== undefined)
+      throw new InputError("a routine starts on a schedule or on an event, not both");
     start = { trigger: parseTrigger(trigger) };
   } else if (cron) {
     try {
@@ -85,8 +90,12 @@ export function checkRoutine(opts: RoutineInput): {
       throw new InputError(errorMessage(error));
     }
     start = { cron };
-  } else if (everySeconds === undefined || !Number.isSafeInteger(everySeconds) || everySeconds < 1 ||
-      everySeconds > 31_536_000) {
+  } else if (
+    everySeconds === undefined ||
+    !Number.isSafeInteger(everySeconds) ||
+    everySeconds < 1 ||
+    everySeconds > 31_536_000
+  ) {
     throw new InputError("Routine interval must be from 1 second to 1 year");
   } else {
     start = { everyS: everySeconds };
@@ -113,12 +122,22 @@ export function saveRoutine(db: Db, opts: RoutineInput): Routine {
 }
 
 function saveRoutineTimer(
-  db: Db, name: string, start: { cron: string } | { everyS: number }, timerId: number | null, status: Routine["status"],
+  db: Db,
+  name: string,
+  start: { cron: string } | { everyS: number },
+  timerId: number | null,
+  status: Routine["status"],
 ): number {
   const dueAt = "cron" in start ? nextCronTime(start.cron, new Date()) : new Date(Date.now() + start.everyS * 1000);
   const id = timerId ?? createSchedule(db, { dueAt, ...start, sessionKey: `routine:${name}`, payload: { name } }).id;
-  db.prepare("UPDATE timers SET due_at = ?, every_s = ?, cron = ?, status = ?, updated_at = ? WHERE id = ?")
-    .run(dueAt.toISOString(), "cron" in start ? null : start.everyS, "cron" in start ? start.cron : null, status, nowIso(), id);
+  db.prepare("UPDATE timers SET due_at = ?, every_s = ?, cron = ?, status = ?, updated_at = ? WHERE id = ?").run(
+    dueAt.toISOString(),
+    "cron" in start ? null : start.everyS,
+    "cron" in start ? start.cron : null,
+    status,
+    nowIso(),
+    id,
+  );
   return id;
 }
 
@@ -142,15 +161,19 @@ export function findRoutine(db: Db, name: string): Routine | undefined {
  * given instruction and is resumed; one with the same cron is left alone, paused
  * or not, so an operator's pause survives restarts.
  */
-export function ensureRoutine(db: Db, opts: { name: string; cron: string; instruction: string }): {
-  routine: Routine; change: "created" | "updated" | "unchanged";
+export function ensureRoutine(
+  db: Db,
+  opts: { name: string; cron: string; instruction: string },
+): {
+  routine: Routine;
+  change: "created" | "updated" | "unchanged";
 } {
   return withTransaction(db, () => {
     const existing = findRoutine(db, opts.name);
     if (existing?.cron === opts.cron) return { routine: existing, change: "unchanged" as const };
     saveRoutine(db, { name: opts.name, cron: opts.cron, instruction: opts.instruction });
     const routine = setRoutinePaused(db, opts.name, false);
-    return { routine, change: existing ? "updated" as const : "created" as const };
+    return { routine, change: existing ? ("updated" as const) : ("created" as const) };
   });
 }
 
@@ -163,11 +186,15 @@ export function setRoutinePaused(db: Db, name: string, paused: boolean): Routine
       db.prepare("UPDATE routines SET status = ? WHERE name = ?").run(status, name);
       return getRoutine(db, name);
     }
-    const due = (routine.cron
-      ? nextCronTime(routine.cron, new Date())
-      : new Date(Date.now() + (routine.every_s ?? 86_400) * 1000)).toISOString();
-    db.prepare("UPDATE timers SET status = ?, due_at = ?, updated_at = ? WHERE id = ?")
-      .run(status, due, nowIso(), routine.timer_id);
+    const due = (
+      routine.cron ? nextCronTime(routine.cron, new Date()) : new Date(Date.now() + (routine.every_s ?? 86_400) * 1000)
+    ).toISOString();
+    db.prepare("UPDATE timers SET status = ?, due_at = ?, updated_at = ? WHERE id = ?").run(
+      status,
+      due,
+      nowIso(),
+      routine.timer_id,
+    );
     return getRoutine(db, name);
   });
 }
@@ -175,13 +202,19 @@ export function setRoutinePaused(db: Db, name: string, paused: boolean): Routine
 export function testRoutine(db: Db, name: string): InboxEvent {
   const routine = getRoutine(db, name);
   const trigger = readTrigger(routine.trigger_json);
-  if (trigger) throw new InputError(`${name} starts on ${trigger.source} events, so it has nothing to work on now. Send a matching event to try it.`, 409);
+  if (trigger)
+    throw new InputError(
+      `${name} starts on ${trigger.source} events, so it has nothing to work on now. Send a matching event to try it.`,
+      409,
+    );
   const result = insertEvent(db, {
     source: "routine",
     sourceId: `test:${randomUUID()}`,
     sessionKey: `routine:${routine.name}`,
     payload: {
-      name: routine.name, instruction: routine.instruction, trigger: "test",
+      name: routine.name,
+      instruction: routine.instruction,
+      trigger: "test",
       ...(routine.agent ? { agent: routine.agent } : {}),
       ...(routine.skill ? { skill: routine.skill } : {}),
     },
@@ -192,20 +225,25 @@ export function testRoutine(db: Db, name: string): InboxEvent {
 
 export function listRoutineHistory(db: Db, name: string) {
   const routine = getRoutine(db, name);
-  return db.query<{
-    event_id: number;
-    session_key: string;
-    status: InboxEvent["status"];
-    attempts: number;
-    last_error: string | null;
-    outcome: string | null;
-    created_at: string;
-  }, [string]>(
-    `SELECT e.id AS event_id, COALESCE(e.session_key, 'ephemeral:' || e.id) AS session_key, e.status, e.attempts, e.last_error, e.created_at,
+  return db
+    .query<
+      {
+        event_id: number;
+        session_key: string;
+        status: InboxEvent["status"];
+        attempts: number;
+        last_error: string | null;
+        outcome: string | null;
+        created_at: string;
+      },
+      [string]
+    >(
+      `SELECT e.id AS event_id, COALESCE(e.session_key, 'ephemeral:' || e.id) AS session_key, e.status, e.attempts, e.last_error, e.created_at,
         (SELECT l.outcome FROM run_log l, json_each(l.event_ids) ids
           WHERE l.session_key = COALESCE(e.session_key, 'ephemeral:' || e.id) AND ids.value = e.id ORDER BY l.id DESC LIMIT 1) AS outcome
      FROM events e WHERE e.id IN (
        SELECT id FROM events WHERE routine = ?1 OR (source = 'routine' AND session_key = 'routine:' || ?1) ORDER BY id DESC LIMIT 20)
      ORDER BY e.id DESC`,
-  ).all(routine.name);
+    )
+    .all(routine.name);
 }
