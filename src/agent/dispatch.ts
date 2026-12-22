@@ -111,7 +111,7 @@ export const WEB_RESULT_TOOLS: ReadonlySet<string> = new Set([
 /** Tools a subagent never gets: it reports to its parent instead of acting on the user's behalf. */
 const PARENT_ONLY = new Set([
   "notify_user", "request_approval", "proxied_request", "set_followup", "record_silence",
-  "mark_progress_complete", "write_memory", "spawn_task", "propose_skill",
+  "mark_progress_complete", "write_memory", "spawn_task", "list_tasks", "cancel_task", "propose_skill",
   "run_with_secret", "list_secrets", "browser_fill_secrets", "browser_handover",
   "set_goal", "list_goals", "save_routine", "list_routines", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);

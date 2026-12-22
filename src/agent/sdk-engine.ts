@@ -478,6 +478,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       tool("spawn_task", "Start a durable background task in its own session.", {
         goal: z.string(), agent: z.string().optional(), context: z.string().optional(),
       }, (a) => runTool("spawn_task", a)),
+      tool("list_tasks", "List the background tasks this session started, with their state. Open tasks come first.", {}, (a) => runTool("list_tasks", a)),
+      tool("cancel_task", "Stop a background task this session started, and any it started itself. No report comes back.", { task_id: z.string() }, (a) => runTool("cancel_task", a)),
       tool("propose_skill", "Propose a SKILL.md for operator review.", { name: z.string(), content: z.string() }, (a) => runTool("propose_skill", a)),
       tool("set_goal", "Create or update a long-horizon goal. The heartbeat advances active goals; recurring work is a routine, not a goal. Creating needs outcome and done_when. Mark completed only when done_when is verifiably met.", {
         slug: z.string(), outcome: z.string().optional(), done_when: z.string().optional(), state: z.string().optional(),

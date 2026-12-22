@@ -348,7 +348,7 @@ When Discord is configured, notifications and approval requests go there instead
 Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite into `dist/ui` by `bun run build` and served by the agent itself: no second server, no CDN, no third-party origin. It has:
 
 - **Overview**: what the agent is doing, how much of today's run and token limits is used, everything that waits for you (approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries), goals, recent runs and a live activity feed. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every view.
-- **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
+- **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents. It also lists background tasks, with a button to [stop one](tools-and-agents.md#stopping-a-task).
 - **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). Untrusted sessions can be cleared here.
 - **Approvals**: approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided.
 - **Browser**: the pages the agent has open. Watch one, or [take it over](tools-and-agents.md#take-over-the-browser) to sign in or get past a CAPTCHA, also from a phone.

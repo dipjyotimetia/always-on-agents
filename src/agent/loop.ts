@@ -287,7 +287,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
         : approval ? "An operator decision and action result are present. Continue the task using that result without repeating the action." : "",
       task ? "Work inside the task snapshot using relative paths." : `Workspace (writable): ${config.workspaceDir}. Readable roots: ${config.readRoots.join(", ")}.`,
       "Use tools. Do not claim work is done without evidence — use mark_progress_complete.",
-      "For independent subtasks, use delegate to run subagents in parallel; use spawn_task for long jobs that should continue in the background.",
+      "For independent subtasks, use delegate to run subagents in parallel; use spawn_task for long jobs that should continue in the background, and list_tasks and cancel_task to check on or stop them.",
       "Before an old part of a long session is compacted, save anything you will need later with write_memory. Use search_sessions to look up earlier conversations.",
       "When a durable preference, decision, correction or lesson comes up, record it with buffer_note rather than rewriting notes mid-conversation; the dream routine merges the buffer into notes.",
       "Unsolicited suggestions go only through offer_help, which enforces the operator's outreach budget. Long-horizon outcomes are goals (set_goal); work that repeats, on a schedule or whenever some event arrives, is a routine: list_routines shows them and save_routine proposes one to the operator.",

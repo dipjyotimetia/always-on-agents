@@ -406,6 +406,7 @@ CREATE VIRTUAL TABLE transcript_fts USING fts5(
 const READ_INDEXES = `
 CREATE INDEX IF NOT EXISTS read_sessions_recent ON sessions(updated_at, session_key);
 CREATE INDEX IF NOT EXISTS read_run_log_day ON run_log(inbox_id, created_at, tokens_in, tokens_out, cost_usd);
+CREATE INDEX IF NOT EXISTS read_events_session ON events(session_key, status);
 CREATE INDEX IF NOT EXISTS read_deferred_recent ON deferred_calls(status, created_at);
 `;
 

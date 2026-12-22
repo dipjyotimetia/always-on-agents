@@ -16,6 +16,7 @@ import {
   reportBudgetStop,
   type InboxEvent,
 } from "../inbox/store.js";
+import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
 import type { Brain } from "../agent/types.js";
 import { runAgent, type RunServices } from "../agent/loop.js";
@@ -149,8 +150,13 @@ async function processOnce(
 
   const stop = new AbortController();
   const runSignal = AbortSignal.any([signal, stop.signal]);
+  /** Task sessions running now. A stop is a mark in the database, so another process can set it. */
+  const taskStops = new Map<string, AbortController>();
   const watchStop = setInterval(() => {
     if (isStopped(config)) stop.abort(new Error("runtime stopped"));
+    for (const [sessionKey, task] of taskStops) {
+      if (!task.signal.aborted && isTaskStopped(db, inboxId, sessionKey)) task.abort(new Error("task stopped"));
+    }
   }, 100);
   const busy = new Set<string>();
   const services = opts.services?.();
@@ -176,6 +182,14 @@ async function processOnce(
 
   const runSession = async (sessionKey: string, events: InboxEvent[]): Promise<void> => {
     const unprocessed = new Set(events.map((event) => event.id));
+    const taskStop = sessionKey.startsWith("task:") ? new AbortController() : undefined;
+    if (taskStop) taskStops.set(sessionKey, taskStop);
+    const sessionSignal = taskStop ? AbortSignal.any([runSignal, taskStop.signal]) : runSignal;
+    /** Read in the caller's transaction, so nothing a stopped task does can commit after the stop. */
+    const checkTask = () => {
+      if (taskStop && !taskStop.signal.aborted && isTaskStopped(db, inboxId, sessionKey)) taskStop.abort(new Error("task stopped"));
+      return taskStop?.signal.aborted === true;
+    };
     try {
       for (const batch of splitControlEvents(events)) {
         if (!canRun() || !withinBudget()) return;
@@ -187,6 +201,7 @@ async function processOnce(
             stop.abort(new Error("runtime stopped"));
             runSignal.throwIfAborted();
           }
+          if (checkTask()) sessionSignal.throwIfAborted();
           return work();
         });
         const engine = config.engine;
@@ -253,7 +268,7 @@ async function processOnce(
             guard(() => incrementRunsToday(db, inboxId));
             await (opts.runner ?? runAgent)({
               db, config, brain: opts.brain,
-              inboxId, sessionKey, events: batch, signal: runSignal, guard,
+              inboxId, sessionKey, events: batch, signal: sessionSignal, guard,
               ...(services ? { services } : {}),
               ...(liveRun ? { liveRun } : {}),
               runSpan,
@@ -280,10 +295,12 @@ async function processOnce(
             });
             liveRun?.end(committed ?? { type: "error", error: "run ended without an outcome" });
           } catch (error) {
-            liveRun?.end(runSignal.aborted
-              ? { type: "aborted", reason: isStopped(config) ? "runtime stopped" : "shutdown" }
+            // The run can fail before it notices the stop; a stopped task is never retried.
+            const taskStopped = !runSignal.aborted && fenced(checkTask);
+            liveRun?.end(sessionSignal.aborted
+              ? { type: "aborted", reason: taskStopped ? "task stopped" : isStopped(config) ? "runtime stopped" : "shutdown" }
               : { type: "error", error: errorMessage(error) });
-            if (runSignal.aborted) return;
+            if (sessionSignal.aborted) return;
             failed = true;
             runError = errorMessage(error);
             fenced(() => settleFailure(errorMessage(error), failureKind(error)));
@@ -300,7 +317,7 @@ async function processOnce(
               }
             }
           }
-          const outcome = committed?.type ?? (runSignal.aborted ? "aborted" : failed ? "error" : "unknown");
+          const outcome = committed?.type ?? (sessionSignal.aborted ? "aborted" : failed ? "error" : "unknown");
           const cost = costMicros(costUsd) / 1_000_000;
           runSpan.set({
             "aoa.outcome": outcome,
@@ -324,8 +341,11 @@ async function processOnce(
         if (failed) return;
       }
     } finally {
+      taskStops.delete(sessionKey);
       if (unprocessed.size > 0) {
         fenced(() => {
+          // Whatever reached a stopped task in the meantime is dropped, not queued again.
+          if (checkTask()) return markEventsDone(db, [...unprocessed]);
           const reset = db.prepare(
             "UPDATE events SET status = 'pending', attempts = attempts - 1 WHERE id = ? AND status = 'running'",
           );

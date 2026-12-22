@@ -172,6 +172,8 @@ export const DEFAULT_POLICY: Policy = {
     read_email_attachment: "allow",
     delegate: "allow",
     spawn_task: "allow",
+    list_tasks: "allow",
+    cancel_task: "allow",
     browser_navigate: "allow",
     browser_snapshot: "allow",
     browser_screenshot: "allow",
