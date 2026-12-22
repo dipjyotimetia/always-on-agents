@@ -25,6 +25,7 @@ export function Button({
   const classes = ["btn", variant === "default" ? "" : `btn-${variant}`, size ? `btn-${size}` : "", className ?? ""]
     .filter(Boolean).join(" ");
   return (
+    // eslint-disable-next-line react/button-has-type -- the caller picks it; the default is "button"
     <button type={type} className={classes} {...rest}>
       {icon}
       {children === undefined ? null : <span>{children}</span>}

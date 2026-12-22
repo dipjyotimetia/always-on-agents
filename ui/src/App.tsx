@@ -19,7 +19,7 @@ function Signed() {
   const shown = next.view === route.view ? route : next;
   const View = VIEW_COMPONENTS[shown.view];
   useEffect(() => preloadViews(VIEW_IDS), []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new view starts at its top.
+  // A new view starts at its top.
   useEffect(() => { window.scrollTo(0, 0); }, [shown.view]);
   return (
     <LiveProvider onUnauthorized={expire}>

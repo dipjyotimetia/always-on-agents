@@ -44,8 +44,8 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
-  runtime.close();
+afterEach(async () => {
+  await runtime.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -294,7 +294,7 @@ describe("always-on architecture acceptance", () => {
 
   it("verifies HMAC against the raw request body", async () => {
     const secret = "test-secret";
-    runtime.close();
+    await runtime.close();
     runtime = createRuntime({
       config: {
         dataDir: dir,
@@ -396,7 +396,7 @@ describe("always-on architecture acceptance", () => {
   it("does not auto-notify bare assistant text by default", async () => {
     // Force a bare-message brain
     const { createRuntime: cr } = await import("../src/core/runtime.js");
-    runtime.close();
+    await runtime.close();
     runtime = cr({
       config: {
         dataDir: dir,

@@ -6,14 +6,15 @@ always-on-agents is a single Bun + TypeScript process that runs a personal agent
 
 ## Commands
 
-Requires Bun >= 1.4.5.
+Requires Bun >= 1.5.0.
 
 ```bash
 bun install --frozen-lockfile
-bun run check        # typecheck + lint + test (run this and `bun run build` before a PR)
-bun run typecheck    # tsc over src+tests (tsconfig.test.json), then ui/tsconfig.json
-bun run lint         # Biome lint only — formatting is OFF
-bun run test         # bun test
+bun run check        # typecheck + lint + fmt:check + test (run this and `bun run build` before a PR)
+bun run typecheck    # bun check over src+tests (tsconfig.test.json), then ui/tsconfig.json
+bun run lint         # bun lint, rules in bunfig.toml; warnings fail too
+bun run fmt          # bun fmt (120 columns, code only); fmt:check only reports
+bun run test         # bun test --parallel
 bun test tests/mcp.test.ts               # one file
 bun test tests/mcp.test.ts -t "pattern"  # one test by name
 bun run build        # tsc -> dist/, Vite -> dist/ui
@@ -44,7 +45,7 @@ Key cross-cutting ideas:
 ## Rules that are easy to break
 
 - Strict TS with `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` (spread conditionally instead of assigning `undefined`), `noPropertyAccessFromIndexSignature`, `verbatimModuleSyntax` (`import type`), and `erasableSyntaxOnly` (no enums, namespaces, or constructor parameter properties). Imports use `.js` extensions.
-- Biome errors on `any`, non-null assertions (allowed in tests), unsafe/useless `as` casts, floating promises (await or `void`), and non-`node:` builtin imports. Parse unknown data with zod or guards in `src/util/json.ts`.
+- `bun lint` errors on `any`, non-null assertions (allowed in tests), unsafe/useless `as` casts, floating promises (await or `void`), and non-`node:` builtin imports. Parse unknown data with zod or guards in `src/util/json.ts`.
 - Contracts implemented by code/tests (`Brain`, `ChatAdapter`, `Connector`, `Config` slices) are `interface`s; unions, function types and plain data are `type`. `Config` stays flat — extend slices, don't nest.
 - Control UI CSP is `script-src 'self'; style-src 'self'`: no inline `<script>`/`<style>`, `dangerouslySetInnerHTML`, `eval`, third-party origins, or CSS-in-JS that injects `<style>` tags.
 - Schema changes: edit `SCHEMA` in `src/core/db.ts` in place and raise `SCHEMA_VERSION` in `src/core/schema-version.ts`. There are no migrations; a build refuses a database with another version. An index that only speeds up a read goes in `READ_INDEXES` instead, with no version change.

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is always passed as a child.
+    // The control is always passed as a child.
     <label className="field">
       <span>{label}</span>
       {children}

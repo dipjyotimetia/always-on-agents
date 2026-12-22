@@ -113,19 +113,19 @@ function Transcript({ detail, queued, failed, working }: {
   const sessionKey = detail?.sessionKey ?? "";
 
   // A conversation opens at its newest message, and follows new ones while scrolled to the end.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the session or message count changes.
+  // Re-run when the session or message count changes.
   useLayoutEffect(() => {
     pinned.current = true;
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [sessionKey]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the message count changes.
+  // Re-run when the message count changes.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [size]);
   // Earlier messages go in above what is on screen: keep the distance to the end.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when earlier messages are added.
+  // Re-run when earlier messages are added.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && fromEnd.current !== null) el.scrollTop = el.scrollHeight - fromEnd.current;

@@ -591,7 +591,7 @@ async function main(): Promise<void> {
     controller.abort();
     await serving;
     await runtime.close();
-    shop.stop(true);
+    await shop.stop(true);
     rmSync(root, { recursive: true, force: true });
   }
 }

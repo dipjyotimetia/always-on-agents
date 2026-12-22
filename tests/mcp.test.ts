@@ -1,4 +1,4 @@
-// biome-ignore-all lint/nursery/noUnsafeTypeAssertion: the fake server parses untyped JSON-RPC
+/* eslint-disable @typescript-eslint/no-unsafe-type-assertion -- the fake server parses untyped JSON-RPC */
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -312,7 +312,7 @@ describe("MCP servers", () => {
     const fake = await fakeMcp(async (req, res, raw) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/token") {
-        tokens.push(Object.fromEntries(new URLSearchParams(raw)) as { code_verifier?: string });
+        tokens.push(Object.fromEntries(new URLSearchParams(raw)));
         return json(res, { access_token: "oauth-access-token-xyz", refresh_token: "refresh-1", token_type: "bearer", expires_in: 120 });
       }
       if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {

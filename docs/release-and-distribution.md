@@ -115,7 +115,7 @@ For installation without a checkout, follow the [quick start](setup/quickstart.m
 
 ## Reproduce the binary experiment
 
-The release build is now `bun run build:native` (UI embedded, version and commit stamped), checked with `bun run smoke:native <executable>`. See [Development](development.md#scripts). The original experiment, without embedding, follows.
+The release build is now `bun run build:native` (UI embedded, version and commit stamped), checked with `bun run smoke:native <executable>`. It embeds bytecode for a faster start. See [Development](development.md#scripts). The original experiment, without embedding, follows.
 
 From a disposable checkout with the pinned Bun version, build the UI and compile the CLI. Use an empty working directory and a minimal environment to catch accidental dependencies on local files or installed runtimes.
 

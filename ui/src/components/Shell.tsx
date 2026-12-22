@@ -77,7 +77,7 @@ type Waiting = Partial<Record<ViewId, number>>;
 function Sidebar({ view, waiting, name }: { view: ViewId; waiting: Waiting; name: string }) {
   const nav = useRef<HTMLElement>(null);
   // The list scrolls on short screens: keep the current view in sight.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the view changes.
+  // Re-run when the view changes.
   useEffect(() => {
     nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
   }, [view]);

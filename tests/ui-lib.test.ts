@@ -438,6 +438,7 @@ describe("MCP server form", () => {
     const requests = [{ key: "a", method: "elicitation/create" }, { key: "b", method: "elicitation/create", mode: "url" }];
     expect(elicitationAnswers(requests, { a: { project: "x" } }, "accept")).toEqual({ a: { project: "x" }, b: { action: "accept" } });
     expect(elicitationAnswers(requests, {}, "decline")).toEqual({ a: { action: "decline" }, b: { action: "decline" } });
+    // eslint-disable-next-line no-script-url -- webUrl must refuse it
     expect([webUrl("https://a.example"), webUrl("javascript:alert(1)"), webUrl(undefined)]).toEqual(["https://a.example", undefined, undefined]);
   });
 });

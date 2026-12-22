@@ -5,10 +5,9 @@ import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
 
 const NAME = /^[a-z][a-z0-9_-]{0,63}$/;
-const KINDS = ["secret", "note"] as const;
 const MAX_SECRET_BYTES = 8_192;
 
-export type VaultKind = (typeof KINDS)[number];
+export type VaultKind = "secret" | "note";
 export type VaultStatus = "active" | "retired" | "replaced";
 
 export type VaultInfo = {

@@ -131,6 +131,9 @@ function main(): void {
     // A service must not pick up .env or bunfig.toml from whatever directory it starts in.
     "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig",
     "--minify-syntax", "--minify-whitespace",
+    // Parsed at build time, so commands start several times faster for about 27 MB more.
+    // The entry point uses top-level await, which bytecode supports only as ESM.
+    "--bytecode", "--format=esm",
   ], { cwd: ROOT, stdio: "inherit" });
   if (build.status !== 0) fail(`bun build exited with ${build.status ?? build.signal}`);
 

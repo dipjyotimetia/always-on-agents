@@ -214,7 +214,7 @@ describe("a plugin", () => {
     expect(keys[0]).toBe("plugin:demo:news");
     expect(keys.filter((key) => !SESSION_KEY.test(key))).toEqual([]);
     expect(new Set(keys).size).toBe(topics.length);
-    expect(keys.at(-1)).toBe(keys[1]!);
+    expect(keys.at(-1)).toBe(keys[1]);
   });
 
   it("cannot break the Plugins page with facts that are not text", () => {

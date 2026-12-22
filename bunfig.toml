@@ -1,0 +1,94 @@
+# Settings for the tools built into Bun: `bun lint` and `bun fmt` (docs/development.md).
+# Bun's defaults (ESLint, typescript-eslint and React hooks recommended rules) stay on; the rules here add to them.
+
+[lint]
+ignorePatterns = ["site/", "examples/", "docs/"]
+maxWarnings = 0
+
+[lint.rules]
+# Types
+"@typescript-eslint/no-explicit-any" = "error"
+"@typescript-eslint/no-non-null-assertion" = "error"
+"@typescript-eslint/no-unsafe-type-assertion" = "error"
+"@typescript-eslint/no-unnecessary-type-assertion" = "error"
+"@typescript-eslint/no-unused-vars" = "error"
+"@typescript-eslint/consistent-type-imports" = "error"
+"@typescript-eslint/consistent-type-exports" = "error"
+"@typescript-eslint/no-extraneous-class" = "error"
+
+# Promises
+"@typescript-eslint/no-floating-promises" = "error"
+"@typescript-eslint/no-misused-promises" = "error"
+
+# Correctness and safety
+"eqeqeq" = ["error", "always", { null = "ignore" }]
+"no-param-reassign" = "error"
+"no-self-compare" = "error"
+"no-label-var" = "error"
+"no-sequences" = "error"
+"no-constructor-return" = "error"
+"no-eval" = "error"
+"no-script-url" = "error"
+"default-case-last" = "error"
+"array-callback-return" = "error"
+"radix" = "error"
+# Off: a cause would carry the original message, which may hold a secret, into logs.
+"preserve-caught-error" = "off"
+"unicorn/prefer-node-protocol" = "error"
+"unicorn/no-document-cookie" = "error"
+"unicorn/no-thenable" = "error"
+"oxc/no-accumulating-spread" = "error"
+
+# Control UI
+"react/exhaustive-deps" = "error"
+"react/button-has-type" = "error"
+"react/jsx-no-target-blank" = "error"
+"react/jsx-no-useless-fragment" = ["error", { allowExpressions = true }]
+"react/jsx-no-comment-textnodes" = "error"
+"react/jsx-no-duplicate-props" = "error"
+"react/void-dom-elements-no-children" = "error"
+"react/no-danger" = "error"
+"jsx-a11y/alt-text" = "error"
+"jsx-a11y/anchor-ambiguous-text" = "error"
+"jsx-a11y/anchor-has-content" = "error"
+"jsx-a11y/anchor-is-valid" = "error"
+"jsx-a11y/aria-activedescendant-has-tabindex" = "error"
+"jsx-a11y/aria-props" = "error"
+"jsx-a11y/aria-proptypes" = "error"
+"jsx-a11y/aria-role" = "error"
+"jsx-a11y/aria-unsupported-elements" = "error"
+"jsx-a11y/autocomplete-valid" = "error"
+"jsx-a11y/click-events-have-key-events" = "error"
+"jsx-a11y/heading-has-content" = "error"
+"jsx-a11y/html-has-lang" = "error"
+"jsx-a11y/iframe-has-title" = "error"
+"jsx-a11y/img-redundant-alt" = "error"
+"jsx-a11y/interactive-supports-focus" = "error"
+"jsx-a11y/label-has-associated-control" = "error"
+"jsx-a11y/lang" = "error"
+"jsx-a11y/media-has-caption" = "error"
+"jsx-a11y/mouse-events-have-key-events" = "error"
+"jsx-a11y/no-access-key" = "error"
+"jsx-a11y/no-aria-hidden-on-focusable" = "error"
+"jsx-a11y/no-autofocus" = "error"
+"jsx-a11y/no-distracting-elements" = "error"
+"jsx-a11y/no-interactive-element-to-noninteractive-role" = "error"
+"jsx-a11y/no-noninteractive-element-to-interactive-role" = "error"
+"jsx-a11y/no-noninteractive-tabindex" = "error"
+"jsx-a11y/no-redundant-roles" = "error"
+"jsx-a11y/no-static-element-interactions" = "error"
+"jsx-a11y/role-has-required-aria-props" = "error"
+"jsx-a11y/role-supports-aria-props" = "error"
+"jsx-a11y/scope" = "error"
+"jsx-a11y/tabindex-no-positive" = "error"
+
+[[lint.overrides]]
+files = ["tests/**"]
+
+[lint.overrides.rules]
+"@typescript-eslint/no-non-null-assertion" = "off"
+
+[fmt]
+printWidth = 120
+# Code only. Documents, examples and deployment files keep their own layout.
+ignorePatterns = ["*.md", "*.yml", "*.yaml", "site/", "examples/", "docs/", "deploy/"]

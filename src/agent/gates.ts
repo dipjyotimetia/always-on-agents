@@ -140,7 +140,7 @@ const ADDED_RULES: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /--passWithNoTests|--no-verify|\|\|\s*true\s*$/, label: "lets a failing check pass" },
   { pattern: /\b(jest|vi)\.mock\(|\bmock\.module\(|\bsinon\.(stub|mock|fake)\b/, label: "adds a mock (check it does not replace the code under test)" },
   { pattern: /\bunittest\.mock\b|\bMagicMock\b|\bmock\.patch\b|@patch\(|\bmonkeypatch\.setattr\b|\bgomock\b|\bmockall\b/, label: "adds a mock (check it does not replace the code under test)" },
-  { pattern: /@ts-(ignore|nocheck|expect-error)|eslint-disable|biome-ignore|#\s*type:\s*ignore|#\s*noqa|#!\[allow\(/, label: "silences a type or lint check" },
+  { pattern: /@ts-(ignore|nocheck|expect-error)|(eslint|oxlint)-disable|biome-ignore|#\s*type:\s*ignore|#\s*noqa|#!\[allow\(/, label: "silences a type or lint check" },
 ];
 
 const ASSERTION = /\b(expect|assert\w*)\s*[(.]|\bassert\s|\bt\.(Error|Fatal)f?\(/;

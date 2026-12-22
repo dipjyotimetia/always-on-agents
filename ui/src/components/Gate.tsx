@@ -35,7 +35,7 @@ export function Gate() {
             disabled={!allowed}
             required
             spellCheck={false}
-            // biome-ignore lint/a11y/noAutofocus: the gate has one field and nothing else to do.
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- the gate has one field and nothing else to do.
             autoFocus
             value={secret}
             onChange={(event) => setSecret(event.target.value)}

@@ -138,16 +138,14 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
     if (!brain) {
       const primary = resolveBrainKind(config);
       let kind = model ? providerForModel(model) ?? primary : primary;
-      let chosenModel = model;
       let first: Brain;
       try {
-        first = createBrainOfKind(config, kind, chosenModel);
+        first = createBrainOfKind(config, kind, model);
       } catch (error) {
         // An agent asks for a provider with no API key: use the primary brain and its model.
         if (kind === primary) throw error;
         log.error("brain.model_unavailable", { model, error: errorMessage(error) });
         kind = primary;
-        chosenModel = undefined;
         first = createBrainOfKind(config, kind);
       }
       const chain = [first];
