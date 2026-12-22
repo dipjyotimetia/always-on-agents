@@ -113,6 +113,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `architecture.test.ts` | Inbox deduplication and retries, timers, batching, leases, approvals, outbox claims, compaction, silence, STOP, HMAC ingest, injection screening, progress verification, the UI routes |
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |
+| `sandboxes.test.ts` | Running inside someone else's sandbox: container detection, published ports, proxy-only networks and `NO_PROXY`, volumes that cannot be written |
 | `system-agent.test.ts` | Policy, hardened ingest, file tools, checkpoints, sandbox, web fetch, cron, Discord, SDK permission gate, agents and skills |
 | `control-rules.test.ts` | Permission rules in both engines and what they cannot lift, always allow on an approval, the audit log's chain, routines that start on an event, routines the agent proposes |
 | `tool-log.test.ts` | What is logged of a tool call in both engines, suspicion flags and their messages, the log's chain and retention |

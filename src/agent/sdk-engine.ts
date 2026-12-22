@@ -19,6 +19,7 @@ import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
 import { checkpointAsync } from "../tools/checkpoint.js";
 import { resolveForRead, resolveForSearch, resolveForWrite } from "../tools/fs.js";
+import { networkEnv } from "../tools/proxy.js";
 import { assertPublicUrl } from "../tools/web.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
@@ -737,6 +738,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
 export function sdkEnv(config: Config, sdkHome: string): Record<string, string> {
   return {
     ...scrubbedEnv(config),
+    ...networkEnv({ credentials: true }),
     HOME: sdkHome,
     ...(config.anthropicApiKey ? { ANTHROPIC_API_KEY: config.anthropicApiKey } : {}),
     ...(config.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: config.anthropicBaseUrl } : {}),

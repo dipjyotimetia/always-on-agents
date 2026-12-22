@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/label.js";
@@ -118,9 +118,16 @@ export function isLoopbackHost(host: string): boolean {
   return ["127.0.0.1", "::1", "localhost"].includes(host);
 }
 
-/** True inside a Docker or Podman container, where binding every interface is the norm. */
-export function runningInContainer(): boolean {
-  return existsSync("/.dockerenv") || existsSync("/run/.containerenv");
+/**
+ * True inside a container or sandbox, where binding every interface is the norm.
+ * Docker and Podman leave a file. Others are known by what they set: `container`
+ * (systemd-nspawn, LXC, Podman), Kubernetes, Docker Sandboxes, and AOA_VERSION,
+ * which our own image carries into any runtime (containerd, gVisor, a microVM).
+ */
+export function runningInContainer(env: NodeJS.ProcessEnv = process.env): boolean {
+  const { container, KUBERNETES_SERVICE_HOST, IS_SANDBOX, SANDBOX_ID, AOA_VERSION } = env;
+  return existsSync("/.dockerenv") || existsSync("/run/.containerenv") ||
+    Boolean(container || KUBERNETES_SERVICE_HOST || AOA_VERSION) || (IS_SANDBOX === "1" && Boolean(SANDBOX_ID));
 }
 
 function envNumber(name: string, fallback: number): number {
@@ -467,16 +474,34 @@ function closeToOthers(dataDir: string): void {
   }
 }
 
+/** Volumes and fixed user ids are where a sandbox first goes wrong, so say which folder and what to do. */
+function makeDir(dir: string, setting: "DATA_DIR" | "WORKSPACE_DIR"): void {
+  try {
+    mkdirSync(dir, { recursive: true, ...(setting === "DATA_DIR" ? { mode: 0o700 } : {}) });
+    // A read-only workspace is a choice; a read-only data folder cannot work.
+    if (setting === "DATA_DIR") accessSync(dir, constants.W_OK | constants.X_OK);
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code !== "EACCES" && code !== "EPERM" && code !== "EROFS") throw error;
+    const user = process.getuid?.();
+    throw new Error(
+      `cannot write to ${dir}${user === undefined ? "" : ` as user ${user}`}${code === "EROFS" ? " (read-only file system)" : ""}. ` +
+      `Mount a volume there that this user owns, or point ${setting} at a folder it can write`,
+      { cause: error },
+    );
+  }
+}
+
 function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
   const dataDir = path.resolve(overrides.dataDir ?? envString("DATA_DIR") ?? "./data");
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  makeDir(dataDir, "DATA_DIR");
   closeToOthers(dataDir);
   mkdirSync(path.join(dataDir, "memory"), { recursive: true });
   mkdirSync(path.join(dataDir, "transcripts"), { recursive: true });
   const workspaceDir = path.resolve(
     overrides.workspaceDir ?? envString("WORKSPACE_DIR") ?? path.join(path.dirname(dataDir), "workspace"),
   );
-  mkdirSync(workspaceDir, { recursive: true });
+  makeDir(workspaceDir, "WORKSPACE_DIR");
   return { dataDir, workspaceDir };
 }
 

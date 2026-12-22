@@ -9,6 +9,7 @@ import { errorMessage } from "../util/errors.js";
 import { emailAddress, fromMatches } from "../util/email.js";
 import { asRecord, expectShape, isStringArray, parseJson, stringField, tryParseJson } from "../util/json.js";
 import type { Attachment } from "../tools/attachments.js";
+import { webSocketProxy } from "../tools/proxy.js";
 import { assertPublicUrl, fetchChecked, htmlToText } from "../tools/web.js";
 import type { Connector, GatewaySocketFactory } from "./types.js";
 import { log } from "../ops/log.js";
@@ -408,6 +409,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     // Bun's WebSocket takes headers, which keeps the key out of the URL.
     const ws = new Socket(`${url.replace(/\/+$/, "")}/v0`, {
       headers: { authorization: `Bearer ${opts.apiKey}` },
+      ...webSocketProxy(url),
     });
     await new Promise<void>((resolve) => {
       const finish = () => {

@@ -3,7 +3,8 @@ import http from "node:http";
 import net from "node:net";
 import tls from "node:tls";
 import type { Duplex } from "node:stream";
-import { assertPublicUrl, proxyFor } from "./web.js";
+import { proxyFor } from "./proxy.js";
+import { assertPublicUrl } from "./web.js";
 import { errorMessage } from "../util/errors.js";
 
 /**

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Config } from "../core/config.js";
 import { executeRemote } from "./executor-client.js";
 import { runProcess } from "./process.js";
+import { networkEnv } from "./proxy.js";
 import { realResolve } from "./fs.js";
 import { span } from "../ops/telemetry.js";
 
@@ -204,8 +205,10 @@ function resolveSandboxQuietly(config: Config): string {
 async function runCommandInner(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
   opts.signal?.throwIfAborted();
   const cwd = workspaceCwd(config, opts.cwd);
-  const env = scrubbedEnv(config, opts.env);
   const mode = resolveSandbox(config);
+  // A command that can use the network needs the same proxy the runtime does.
+  const online = mode === "none" || (mode === "bwrap" && (opts.network ?? config.sandboxNetwork));
+  const env = scrubbedEnv(config, { ...(online ? networkEnv({ credentials: false }) : {}), ...opts.env });
   if (opts.requireSandbox && mode !== "bwrap") throw new Error("this command needs the bubblewrap sandbox");
   const timeoutMs = Math.min(opts.timeoutMs ?? config.commandTimeoutMs, config.commandTimeoutMs);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Invalid command timeout");

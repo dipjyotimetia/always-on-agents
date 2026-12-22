@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config, DiscordApprovalMode } from "../core/config.js";
 import { checkRateLimit } from "../http/ratelimit.js";
+import { webSocketProxy } from "../tools/proxy.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
@@ -283,7 +284,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const url = state.resumeUrl && state.sessionId ? state.resumeUrl
       : expectShape(gatewayBotSchema, await rest("GET", "/gateway/bot", undefined, signal), "discord gateway response").url;
     const Socket: GatewaySocketFactory = opts.webSocketImpl ?? WebSocket;
-    const ws = new Socket(`${url}/?v=10&encoding=json`);
+    const ws = new Socket(`${url}/?v=10&encoding=json`, webSocketProxy(url));
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let firstBeat: ReturnType<typeof setTimeout> | undefined;
     let acked = true;

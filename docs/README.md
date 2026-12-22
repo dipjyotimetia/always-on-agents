@@ -12,6 +12,7 @@ Start with the [project README](../README.md) for the quick start.
 - [Quick start](setup/quickstart.md): one command (`scripts/setup.sh`) that installs and starts it with Docker Compose, with optional Grafana and Langfuse.
 - [Linux with systemd](setup/linux-systemd.md): native install as a dedicated user with the bubblewrap sandbox.
 - [Docker](setup/docker.md): the published image, Compose, the sandbox override, the Tailscale sidecar, and the observability and Langfuse add-ons.
+- [Run it inside a sandbox](setup/sandboxes.md): Docker Sandboxes, gVisor, Kubernetes and proxy-only networks, and what happens to the command sandbox in each.
 - [Remote access](setup/remote-access.md): run it on a laptop or homelab box and reach it safely from anywhere, with Tailscale, Discord or a webhook tunnel.
 - [Tailscale](setup/tailscale.md): reach the control UI from your devices with your tailnet identity.
 - [Webhooks from other services](setup/webhooks.md): events from GitHub, GitLab, Stripe, Slack, Linear, Sentry and others.

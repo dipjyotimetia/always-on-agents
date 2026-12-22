@@ -57,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - name: ShellCheck
-        run: shellcheck --version && shellcheck scripts/setup.sh scripts/install.sh
+        run: shellcheck --version && shellcheck scripts/setup.sh scripts/install.sh deploy/sandbox-kit/always-on-agents/always-on
       - name: Generate .env for each option combination and validate the Compose configuration
         run: |
           set -euo pipefail
@@ -142,6 +142,43 @@ jobs:
             always-on-agents:ci doctor --json | tee doctor.json
           grep -q '"sandbox": "bwrap"' doctor.json
           grep -q 'data dir hidden inside the sandbox' doctor.json
+      - name: Run in gVisor, with and without the inner sandbox
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          base=https://storage.googleapis.com/gvisor/releases/release/latest/x86_64
+          (cd "$dir" && curl -fsSLO "$base/gvisor.tar.bz2" && curl -fsSLO "$base/gvisor.tar.bz2.sha512" && sha512sum -c gvisor.tar.bz2.sha512)
+          sudo mkdir -p /opt/gvisor && sudo tar -xjf "$dir/gvisor.tar.bz2" -C /opt/gvisor
+          sudo /opt/gvisor/runsc install && sudo systemctl reload docker
+          docker run -d --name gv --runtime=runsc $HARDENED $RUNTIME_ENV always-on-agents:ci
+          for _ in $(seq 1 60); do docker exec gv bun -e "fetch('http://127.0.0.1:8787/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" && break; sleep 1; done
+          docker exec gv uname -r | grep gvisor
+          docker exec gv bun dist/cli.js doctor
+          docker exec gv bun -e "require('playwright-core').chromium.launch().then((b) => b.close()).then(() => console.log('chromium ok'))"
+          docker rm -f gv
+          docker run --rm --runtime=runsc $HARDENED $RUNTIME_ENV -e SANDBOX=bwrap \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+            always-on-agents:ci doctor --json | grep 'data dir hidden inside the sandbox'
+      - name: Build the Docker Sandboxes kit and start it the way the kit asks
+        run: |
+          set -euo pipefail
+          docker tag always-on-agents:ci always-on-agents-kit-base:latest
+          kit=deploy/sandbox-kit/always-on-agents
+          docker build -f "$kit/always-on-agents.yaml" --build-arg AOA_IMAGE=always-on-agents-kit-base -t aoa-kit "$kit"
+          docker volume create aoa-kit
+          docker run --rm --user 0 -v aoa-kit:/v --entrypoint chown always-on-agents:ci 0:0 /v
+          docker run -d --name kit -v aoa-kit:/var/lib/always-on-agents -p 127.0.0.1::8787 \
+            -e IS_SANDBOX=1 -e SANDBOX_ID=ci -e WORKSPACE_DIR=/home/agent/workspace -e BRAIN=mock --entrypoint sleep aoa-kit infinity
+          docker exec --user 0 kit chown agent:agent /var/lib/always-on-agents
+          docker exec -d kit always-on serve
+          port="$(docker port kit 8787 | cut -d: -f2)"
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$port/ready"
+          test "$(docker exec kit id -un)" = agent
+          docker exec kit always-on doctor
+          echo kit-password-0123456789 | docker exec -i kit always-on auth setup --password-stdin
+          curl -fsS -H 'content-type: application/json' -H 'x-aoa-csrf: 1' -H "origin: http://localhost:$port" \
+            -d '{"password":"kit-password-0123456789"}' "http://localhost:$port/api/auth/login"
+          docker rm -f kit
       - name: One-command install with the observability profile (setup.sh)
         env:
           AOA_WAIT_SECONDS: "180"

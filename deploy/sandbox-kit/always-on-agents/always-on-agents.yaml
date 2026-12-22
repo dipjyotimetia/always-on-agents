@@ -1,0 +1,134 @@
+# syntax=docker/sandbox-kit:3
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
+#
+# always-on-agents as a Docker Sandboxes kit: the whole app in its own microVM.
+#
+#   sbx secret set anthropic
+#   sbx run -d --name always-on ./deploy/sandbox-kit/always-on-agents
+#   sbx port ls always-on          # the control UI's address on this machine
+#
+# Needs sbx 0.45 or later. See docs/setup/sandboxes.md.
+schemaVersion: "3"
+displayName: always-on-agents
+description: A personal agent that runs around the clock, with approvals and a control UI
+sourceUrl: https://github.com/dipjyotimetia/always-on-agents
+licenses: [MIT]
+
+kind: workload
+
+args:
+  tag:
+    default: latest
+    pattern: '^[A-Za-z0-9._-]+$'
+    description: Published image tag to run, for example 0.1.0, edge or latest-nobrowser
+    buildArg: AOA_TAG
+  provider:
+    default: anthropic
+    enum: [anthropic, openai, gemini, mock]
+    description: Model provider. mock needs no key and only repeats what you send
+    env: BRAIN
+
+provides: ["always-on-agents@0.1.0"]
+
+capabilities:
+  - type: com.docker.sandbox/sbx@1
+
+  # The agent works while nobody is attached, and comes back after a reboot.
+  - type: com.docker.sandbox/long-running@1
+  - type: com.docker.sandbox/auto-restart@1
+    optional: true
+
+  - type: com.docker.sandbox/port@1
+    description: Control UI and API
+    config: {name: control-ui, container: 8787}
+
+  # Database, memory and secrets. They outlive the sandbox, unlike its own disk.
+  - type: com.docker.sandbox/volume@1
+    description: The agent's data
+    config: {path: /var/lib/always-on-agents, size: 20g, mode: "0700"}
+
+  - type: com.docker.sandbox/resources@1
+    optional: true
+    config: {memory: 4g}
+
+  # Model providers only. Allow what else the agent should reach yourself, such as
+  # sites to read or discord.com and gateway.discord.gg: docs/setup/sandboxes.md.
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - api.anthropic.com:443
+          - api.openai.com:443
+          - generativelanguage.googleapis.com:443
+
+  # The keys stay on your machine. Inside, each variable holds a placeholder that
+  # the sandbox's proxy swaps for the key on requests to that provider.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Anthropic API key
+    config:
+      service: anthropic
+      phase: runtime
+      apiKey:
+        name: ANTHROPIC_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.anthropic.com, header: x-api-key, format: "%s"}
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: OpenAI API key
+    config:
+      service: openai
+      phase: runtime
+      apiKey:
+        name: OPENAI_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.openai.com, header: Authorization, format: "Bearer %s"}
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Gemini API key
+    config:
+      service: google
+      phase: runtime
+      apiKey:
+        name: GEMINI_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: generativelanguage.googleapis.com, header: x-goog-api-key, format: "%s"}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        - command: [chown, "agent:agent", /var/lib/always-on-agents]
+          user: "0"
+          description: A new volume belongs to root
+        - command: [/usr/local/bin/always-on, serve]
+          background: true
+          # Hooks see only what is listed here.
+          env:
+            - WORKSPACE_DIR
+            - IS_SANDBOX
+            - SANDBOX_ID
+            - BRAIN
+            - ANTHROPIC_API_KEY
+            - OPENAI_API_KEY
+            - GEMINI_API_KEY
+            - HTTP_PROXY
+            - HTTPS_PROXY
+            - NO_PROXY
+            - http_proxy
+            - https_proxy
+            - no_proxy
+            - NODE_EXTRA_CA_CERTS
+            - SSL_CERT_FILE
+            - NODE_ENV
+            - AOA_VERSION
+            - AOA_COMMIT
+            - BROWSER
+            - PLAYWRIGHT_BROWSERS_PATH
+            - DATA_DIR
+            - HOST
+            - PORT
+            - DOCKER_LOOPBACK
+          description: Start the agent

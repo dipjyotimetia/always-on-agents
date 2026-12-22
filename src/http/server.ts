@@ -423,6 +423,9 @@ function requestHost(deps: Pick<HandlerDeps, "serveListener">, req: IncomingMess
 function hostAllowed(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage, host: string): boolean {
   const { config } = deps;
   if (allowedHostValues(config, req.socket.localPort ?? config.port).has(host)) return true;
+  // A container or sandbox publishes this port on one it picks. A loopback name is what
+  // guards against DNS rebinding; the port adds nothing, and Origin must still equal Host.
+  if (!deps.serveListener && /^(localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(host)) return true;
   // Serve and Funnel can publish on another port, such as 8443.
   return deps.serveListener === true && Boolean(config.tailscaleHostname) &&
     host.replace(/:\d{1,5}$/, "") === config.tailscaleHostname?.toLowerCase();

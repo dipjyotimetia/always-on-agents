@@ -272,7 +272,7 @@ describe("agentmail connector", () => {
     const running = connector.start(stop.signal);
     await Bun.sleep(50);
     expect(sockets[0]!.url).toBe("wss://ws.agentmail.test/v0");
-    expect(sockets[0]!.init).toEqual({ headers: { authorization: "Bearer k" } });
+    expect(sockets[0]!.init).toMatchObject({ headers: { authorization: "Bearer k" } });
     expect(JSON.parse(sockets[0]!.sent[0]!)).toEqual({ type: "subscribe", inbox_ids: ["agent@agentmail.to"], event_types: ["message.received"] });
 
     mail.push(inbound("live", "ann@example.com", "2999-01-01T00:00:01.000Z"));

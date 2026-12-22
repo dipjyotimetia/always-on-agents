@@ -38,5 +38,5 @@ export type GatewaySocket = Pick<WebSocket, "send" | "close" | "addEventListener
 /** Opens a GatewaySocket; the global WebSocket is the default. */
 export type GatewaySocketFactory = new (
   url: string,
-  options?: { headers?: Record<string, string> },
+  options?: { headers?: Record<string, string>; proxy?: string },
 ) => GatewaySocket;

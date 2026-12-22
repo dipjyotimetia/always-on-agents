@@ -2,6 +2,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { Config } from "../core/config.js";
 import { neverConnected } from "../util/failures.js";
+import { proxyFor } from "./proxy.js";
 
 /** True for loopback, private, link-local, CGNAT, multicast, metadata and other non-public addresses. */
 export function isPrivateAddress(address: string): boolean {
@@ -50,10 +51,28 @@ function isMetadataAddress(address: string): boolean {
   return /^fe[89ab]/.test(lower) || lower.startsWith("fd00:ec2:");
 }
 
+/** Names that only mean something on a private network, which a proxy could still resolve. */
+const LOCAL_NAME = /^[^.]+$|\.(localhost|local|internal|intranet|private|corp|home|lan|home\.arpa)$/i;
+
+/**
+ * The addresses behind a name. A sandbox whose only way out is an HTTP proxy often
+ * has no public DNS, so a name nothing here can resolve is left to that proxy, which
+ * looks it up anyway. Names of private networks must resolve here.
+ */
+async function resolveName(url: URL, host: string): Promise<string[] | undefined> {
+  try {
+    return (await lookup(host, { all: true })).map((item) => item.address);
+  } catch (error) {
+    if (!proxyFor(url) || !neverConnected(error) || LOCAL_NAME.test(host.replace(/\.$/, ""))) throw error;
+    return undefined;
+  }
+}
+
 /**
  * Refuse URLs the agent must not fetch. Private and local addresses are refused
  * unless the operator allowed them; cloud metadata endpoints are refused always,
- * by name and by the address the name resolves to. Returns the checked addresses.
+ * by name and by the address the name resolves to. Returns the checked addresses,
+ * or none when only the HTTP proxy can resolve the name.
  */
 export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<string[]> {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("only http and https URLs");
@@ -62,21 +81,15 @@ export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<
   if (host === "metadata.google.internal" || host === "metadata") {
     throw new Error("cloud metadata endpoints are blocked");
   }
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
-  if (addresses.some((item) => isMetadataAddress(item.address))) {
+  const addresses = isIP(host) ? [host] : await resolveName(url, host);
+  if (addresses === undefined) return [];
+  if (addresses.some(isMetadataAddress)) {
     throw new Error("cloud metadata endpoints are blocked");
   }
-  if (!allowPrivate && (addresses.length === 0 || addresses.some((item) => isPrivateAddress(item.address)))) {
+  if (!allowPrivate && (addresses.length === 0 || addresses.some(isPrivateAddress))) {
     throw new Error(`refusing to fetch a private or local address (${host})`);
   }
-  return addresses.map((item) => item.address);
-}
-
-/** The HTTP proxy from the environment that carries this URL, if any; that proxy resolves the name. */
-export function proxyFor(url: URL): URL | undefined {
-  const { HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy } = process.env;
-  const raw = url.protocol === "https:" ? HTTPS_PROXY || https_proxy : HTTP_PROXY || http_proxy;
-  return raw ? new URL(raw) : undefined;
+  return addresses;
 }
 
 /**
