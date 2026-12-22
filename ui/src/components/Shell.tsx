@@ -130,7 +130,7 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
     success: (result) => (result.stopped ? "Agent paused" : "Agent resumed"),
     invalidates: [],
   });
-  const streamLabel = status === "live" ? "live feed" : status;
+  const streamLabel = status === "live" ? "Live feed" : status === "offline" ? "Offline" : "Connecting";
   const streamTone = status === "live" ? "ok" : status === "offline" ? "bad" : "neutral";
   return (
     <header className="topbar">
@@ -141,7 +141,7 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
       <div className="topbar-actions">
         <span className={`pill pill-${streamTone} pill-stream`} title="Live feed connection"><span className="pill-text">{streamLabel}</span></span>
         <span className={`pill pill-state ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}>
-          {stopped ? "paused" : running ? `${running} running` : "idle"}
+          {stopped ? "Paused" : running ? `${running} running` : "Idle"}
         </span>
         <Button
           variant={stopped ? "primary" : "default"}

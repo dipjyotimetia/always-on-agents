@@ -2,57 +2,69 @@
  * Design tokens. Every colour is light-dark(light, dark): the system decides,
  * and data-theme on <html> overrides it.
  *
- * The page is glass over a soft backdrop (base.css). Two kinds of surface:
+ * The page is neutral glass over one soft light (base.css). Two kinds of surface:
  *   panel   translucent, never blurred. There can be dozens on a page.
  *   glass   translucent and blurred, only for the few bars and overlays that
  *           content moves under: the top bar, tab bar, dialogs and toasts.
+ *
+ * Colour is information. Surfaces, text and buttons are neutral; --accent marks
+ * what is live or measured, and the tones say what needs a look.
  */
 
 :root {
   color-scheme: light dark;
 
-  --bg: light-dark(#edf0e9, #0e1112);
-  --glow-1: light-dark(rgb(190 220 120 / 0.5), rgb(168 208 92 / 0.17));
-  --glow-2: light-dark(rgb(150 195 230 / 0.42), rgb(74 134 176 / 0.22));
-  --glow-3: light-dark(rgb(255 214 170 / 0.4), rgb(58 142 112 / 0.17));
+  --bg: light-dark(#eceeee, #0b0c0e);
+  --light-1: light-dark(rgb(255 255 255 / 0.95), rgb(150 168 192 / 0.27));
+  --light-2: light-dark(rgb(208 211 211 / 0.6), rgb(130 146 170 / 0.16));
 
   /* Behind text that scrolls under a sticky header, and where glass is off. */
-  --solid: light-dark(#fafbf8, #1b2021);
-  --panel: light-dark(rgb(255 255 255 / 0.64), rgb(255 255 255 / 0.055));
-  --panel-2: light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.075));
-  --inset: light-dark(rgb(255 255 255 / 0.5), rgb(0 0 0 / 0.24));
-  --hover: light-dark(rgb(30 40 24 / 0.06), rgb(255 255 255 / 0.08));
-  --glass: light-dark(rgb(250 252 247 / 0.7), rgb(26 31 32 / 0.66));
-  --blur: blur(22px) saturate(1.6);
+  --solid: light-dark(#fafbfb, #1a1d20);
+  --panel: light-dark(rgb(255 255 255 / 0.68), rgb(255 255 255 / 0.045));
+  --panel-2: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.09));
+  --inset: light-dark(rgb(18 24 30 / 0.04), rgb(255 255 255 / 0.05));
+  --button: light-dark(rgb(18 24 30 / 0.06), rgb(255 255 255 / 0.09));
+  --button-edge: light-dark(transparent, rgb(255 255 255 / 0.06));
+  --hover: light-dark(rgb(18 24 30 / 0.05), rgb(255 255 255 / 0.06));
+  --selected: light-dark(rgb(18 24 30 / 0.08), rgb(255 255 255 / 0.085));
+  --glass: light-dark(rgb(250 251 251 / 0.82), rgb(28 31 35 / 0.78));
+  --blur: blur(28px) saturate(1.5);
 
-  --line: light-dark(rgb(28 38 24 / 0.11), rgb(255 255 255 / 0.1));
-  --line-2: light-dark(rgb(28 38 24 / 0.2), rgb(255 255 255 / 0.18));
-  /* The lit upper edge of a pane. */
-  --shine: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.1));
+  --line: light-dark(rgb(18 24 30 / 0.08), rgb(255 255 255 / 0.075));
+  --line-2: light-dark(rgb(18 24 30 / 0.16), rgb(255 255 255 / 0.15));
+  /* The lit upper edge of a pane, and the light that falls just below it. */
+  --shine: light-dark(rgb(255 255 255 / 1), rgb(255 255 255 / 0.12));
+  --sheen: linear-gradient(light-dark(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.03)), transparent 160px);
 
-  --ink: light-dark(#1b1d1c, #f1f1ed);
-  --soft: light-dark(#3d4442, #cdd2d0);
-  --muted: light-dark(#565f5c, #a3adab);
-  --accent: light-dark(#4a6510, #ddf69b);
-  --accent-ink: light-dark(#ffffff, #1b2410);
-  --accent-line: light-dark(#9fb67a, #4f6340);
-  --mark-from: light-dark(#e9f2d2, #2b3a22);
-  --mark-to: light-dark(#d9e8b6, #1c241a);
-  --ok: light-dark(#176038, #9cddb7);
-  --warn: light-dark(#7d4a00, #ffce85);
-  --danger: light-dark(#ad221b, #ffa4a0);
-  --info: light-dark(#2653aa, #a9c8ff);
+  --ink: light-dark(#15181a, #f3f4f5);
+  --soft: light-dark(#3c4246, #c6cace);
+  --muted: light-dark(#5a6166, #a9afb6);
+  /* The one button on a screen that matters most. */
+  --primary: light-dark(#16191b, #f3f4f5);
+  --primary-ink: light-dark(#ffffff, #101214);
+  --accent: light-dark(#4a6510, #d3ee8a);
+  /* Bars and dots, which need less contrast than text. */
+  --accent-fill: light-dark(#6f931c, #cbe783);
+  --ok: light-dark(#176038, #93d8b0);
+  --warn: light-dark(#7d4a00, #f5c67d);
+  --danger: light-dark(#ad221b, #ff9d98);
+  --info: light-dark(#2653aa, #a5c4f7);
 
-  --backdrop: light-dark(rgb(30 36 28 / 0.32), rgb(0 0 0 / 0.5));
+  --backdrop: light-dark(rgb(24 28 32 / 0.28), rgb(0 0 0 / 0.55));
   --shadow-overlay:
     inset 0 1px 0 var(--shine),
-    0 24px 60px light-dark(rgb(28 38 24 / 0.22), rgb(0 0 0 / 0.5)),
-    0 2px 8px light-dark(rgb(28 38 24 / 0.1), rgb(0 0 0 / 0.3));
-  --shadow-glass: inset 0 1px 0 var(--shine), 0 8px 28px light-dark(rgb(28 38 24 / 0.1), rgb(0 0 0 / 0.28));
-  --shadow-panel: inset 0 1px 0 var(--shine), 0 1px 2px light-dark(rgb(28 38 24 / 0.05), rgb(0 0 0 / 0.16));
+    0 32px 80px -12px light-dark(rgb(18 24 30 / 0.28), rgb(0 0 0 / 0.7)),
+    0 4px 12px light-dark(rgb(18 24 30 / 0.08), rgb(0 0 0 / 0.3));
+  --shadow-glass:
+    inset 0 1px 0 var(--shine),
+    0 12px 32px -8px light-dark(rgb(18 24 30 / 0.14), rgb(0 0 0 / 0.45));
+  --shadow-panel:
+    inset 0 1px 0 var(--shine),
+    0 1px 2px light-dark(rgb(18 24 30 / 0.04), rgb(0 0 0 / 0.2)),
+    0 16px 32px -20px light-dark(rgb(18 24 30 / 0.16), rgb(0 0 0 / 0.5));
 
-  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
   --s1: 4px;
   --s2: 8px;
@@ -64,16 +76,20 @@
   --s8: 40px;
 
   --r1: 10px;
-  --r2: 16px;
-  --r3: 22px;
+  --r2: 18px;
+  --r3: 24px;
 
+  /* The side padding of a panel. Its title, text and first column share it. */
+  --pad: 20px;
   /* Space around the bars, which float over the page. */
   --gap: 12px;
-  --topbar-height: 64px;
-  --sidebar-width: 240px;
+  /* Between the page and the edge of the window. */
+  --gutter: var(--s6);
+  --topbar-height: 60px;
+  --sidebar-width: 236px;
   --rail-width: 84px;
   --tabbar-height: 62px;
-  --fade: 140ms ease-out;
+  --fade: 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 :root[data-theme="light"] {
@@ -87,13 +103,13 @@
 /* Glass is a look, not information: anyone who asks for less of it gets plain surfaces. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
-    --glow-1: transparent;
-    --glow-2: transparent;
-    --glow-3: transparent;
+    --light-1: transparent;
+    --light-2: transparent;
+    --sheen: none;
     --panel: var(--solid);
-    --panel-2: light-dark(#f0f2ec, #262c2d);
-    --inset: light-dark(#f1f3ed, #14181a);
-    --glass: var(--solid);
+    --panel-2: light-dark(#ffffff, #2a2d31);
+    --inset: light-dark(#eef0f0, #212428);
+    --glass: light-dark(rgb(250 251 251 / 0.82), rgb(28 31 35 / 0.78));
     --blur: none;
   }
 }
@@ -108,6 +124,6 @@
 
 @supports not (backdrop-filter: blur(1px)) {
   :root {
-    --glass: var(--solid);
+    --glass: light-dark(rgb(250 251 251 / 0.82), rgb(28 31 35 / 0.78));
   }
 }

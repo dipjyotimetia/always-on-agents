@@ -1,4 +1,6 @@
 import "./theme-boot.js";
+import "@fontsource-variable/geist/index.css";
+import "@fontsource-variable/geist-mono/index.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";

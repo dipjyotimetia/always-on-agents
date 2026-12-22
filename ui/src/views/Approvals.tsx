@@ -2,7 +2,7 @@ import { Ago } from "../components/Ago.js";
 import { ApprovalCard } from "../components/ApprovalCard.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
-import { Badge, Disclosure, EmptyState, JsonBlock, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
+import { Count, Disclosure, EmptyState, JsonBlock, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
 import { useApprovals, useMcpNames } from "../lib/queries.js";
 import { formatRoute, sessionHref } from "../lib/route.js";
@@ -17,7 +17,7 @@ export function Approvals() {
         const history = rows.filter((row) => row.status !== "pending");
         return (
           <div className="grid">
-            <Panel title="Waiting for you" actions={pending.length ? <Badge tone="warn">{pending.length}</Badge> : null}>
+            <Panel plain title="Waiting for you" actions={pending.length ? <Count>{pending.length}</Count> : null}>
               {pending.length ? (
                 <div className="cards cards-wide">{pending.map((row) => <ApprovalCard key={row.id} item={row} />)}</div>
               ) : (

@@ -1,6 +1,6 @@
 # Control UI design (React)
 
-Status: accepted. Where a later section differs from an earlier one, the later one wins (section 14, then section 15). This replaces the single-file page in
+Status: accepted. Where a later section differs from an earlier one, the later one wins (section 14, then 15, then 16). This replaces the single-file page in
 `src/http/ui/page.ts` (809 lines of string-embedded HTML, CSS and JS).
 
 ## 1. Decision: React + Vite SPA, not Next.js
@@ -47,7 +47,7 @@ component library or CSS framework, server-side rendering, i18n.
 | Types | `import type` from `src/http/ui/api.ts`, `snapshot.ts`, `ops/live.ts` | One definition for server and client; type-only imports are erased |
 | Tests | `bun test` for pure logic; a Playwright smoke script for the built app | No second test runner |
 
-No other runtime packages. Fonts are the system stack already in use.
+No other runtime packages. Fonts are bundled (section 16).
 
 ## 4. Repository layout
 
@@ -352,14 +352,38 @@ The server compresses API answers over 1 KB with gzip and UI files with Brotli
 
 Look
 
-- The page is glass over a fixed, soft backdrop (`body::before`). **Panels** are
-  translucent and never blurred, because a page can have dozens. **Glass**
-  (`--glass` with `--blur`) is only for what content moves under: the top bar,
-  the phone tab bar, dialogs, the sheet and toasts. Do not add blur to a panel.
+- **Panels** are translucent and never blurred, because a page can have dozens.
+  **Glass** (`--glass` with `--blur`) is only for what content moves under: the
+  phone tab bar, dialogs, the sheet and toasts. The top bar has no box: a blur
+  with a mask fades the page out under the title once it scrolls. Do not add
+  blur to a panel.
 - Tokens are `light-dark(light, dark)`, so each colour is written once. This needs
   Chrome or Edge 123, Firefox 121 or Safari 17.5 (`cssTarget` in `vite.config.ts`).
 - `--panel` is see-through. Something that text scrolls under, such as a sticky
-  table header, uses `--solid`.
+  table header, uses `--solid`. Browsers with scroll-driven animations show that
+  colour only once the table has scrolled; the others always do.
 - `prefers-reduced-transparency` and `prefers-contrast: more` turn the glass and
   the backdrop off; `prefers-contrast` also strengthens lines and muted text.
-- Text stays at 4.5:1 or better on every surface, measured on the rendered page.
+- Body text stays at 4.5:1 or better on every surface.
+
+## 16. Visual language
+
+These replace the colours, type and shapes of section 10.
+
+1. **Neutral first.** The backdrop is one soft light on graphite (dark) or pale
+   grey (light), with no coloured glow. Surfaces, links and buttons have no hue.
+   Lime (`--accent`, `--accent-fill`) is only for the brand mark, focus, and what
+   is live or measured: meters, a run in progress, today's bar.
+2. **One strong button per decision.** `variant="primary"` is ink on the page's
+   opposite. Everything beside it is a quiet fill or a ghost. No outlined buttons.
+3. **No box in a box.** Cards on a page are panes of their own under a plain title
+   (`<Panel plain>`). Rows in a panel are split by hairlines, not borders. Figures
+   sit together in one strip (`Stats`).
+4. **Status is a dot and a word** (`Badge`), not a filled pill. Red text is only for
+   what failed. How many wait is a `Count`.
+5. **Type is Geist and Geist Mono** (SIL Open Font License), built into the page from
+   `@fontsource-variable`, so it looks the same on every device and asks no other
+   server. Weights are 450 to 550; size and space make the order, not bold. Labels
+   are in sentence case, never spaced capitals.
+6. **One edge.** A panel's title, text and first table column start at `--pad`.
+7. The Overview shows the first three approvals and four notices, with a way to the rest.

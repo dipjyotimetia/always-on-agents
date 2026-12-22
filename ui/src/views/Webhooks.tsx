@@ -7,7 +7,7 @@ import { Copy } from "../components/Copy.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Check, Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
-import { Badge, Button, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
+import { Badge, Button, Count, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import type { Tone } from "../lib/format.js";
 import { keys, useAction, useSchedules, useWebhooks } from "../lib/queries.js";
@@ -218,7 +218,7 @@ function Problems({ data }: { data: WebhooksResponse }) {
     invalidates: [keys.webhooks],
   });
   return (
-    <Panel title="Not in use" actions={<Badge tone="warn">{data.problems.length}</Badge>}>
+    <Panel title="Not in use" actions={<Count>{data.problems.length}</Count>}>
       <ul className="problems">
         {data.problems.map((problem) => {
           const name = /^([a-z0-9-]+): /.exec(problem)?.[1];

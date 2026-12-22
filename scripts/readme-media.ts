@@ -300,7 +300,7 @@ async function addPointer(page: Page, touch: boolean): Promise<void> {
     const dot = document.createElement("div");
     dot.id = "demo-pointer";
     Object.assign(dot.style, { position: "fixed", left: "0", top: "0", zIndex: "99999", pointerEvents: "none", transition: "transform .55s cubic-bezier(.3,.7,.2,1), opacity .2s", transform: "translate(${touch ? "195px,700px" : "760px,460px"})" });
-    ${touch ? `Object.assign(dot.style, { width: "38px", height: "38px", margin: "-19px", borderRadius: "50%", background: "rgba(221,246,155,.35)", border: "2px solid rgba(221,246,155,.9)", boxSizing: "border-box" });`
+    ${touch ? `Object.assign(dot.style, { width: "38px", height: "38px", margin: "-19px", borderRadius: "50%", background: "rgba(255,255,255,.22)", border: "2px solid rgba(255,255,255,.85)", boxSizing: "border-box" });`
       : `dot.innerHTML = '<svg width="22" height="26" viewBox="0 0 22 26"><path d="M2 1l17 14.5-8 .9 4.4 8-3.4 1.6L7.800 18 2 23z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/></svg>';`}
     document.body.append(dot);
   })()`);
