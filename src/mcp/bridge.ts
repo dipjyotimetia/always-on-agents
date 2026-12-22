@@ -68,6 +68,8 @@ export type McpCallOrigin = {
   sessionKey: string;
   /** True once the session has read untrusted content. */
   tainted?: boolean;
+  /** The operator has an "ask first" rule for this tool, whatever the server's approval mode. */
+  askFirst?: boolean;
   /** True in a subagent, which may not ask the operator for approval. */
   subagent?: boolean;
 };
@@ -114,7 +116,7 @@ export async function executeMcpTool(opts: McpCallOrigin & {
     const server = loadMcpRuntimeByName(opts.db, parsed.serverName);
     if (!server?.enabled) return fail(opts.call.id, "MCP server is disabled");
     const prepared = await prepare(opts.db, server, parsed.remoteName, opts.call.arguments, opts.signal);
-    if (needsApproval(server, prepared.readOnly, opts.tainted === true)) {
+    if (opts.askFirst === true || needsApproval(server, prepared.readOnly, opts.tainted === true)) {
       if (opts.subagent) {
         return fail(opts.call.id, "needs operator approval. Do not retry; include this request in your report so the parent agent can ask for approval.");
       }

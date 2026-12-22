@@ -2,10 +2,12 @@ import path from "node:path";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
 import { allowsUntrustedRead, evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
+import { applyStandingRules, commandFolder, noteRuleUse, type RuleInput } from "../policy/rules.js";
 import type { AgentDefinition } from "./custom-agents.js";
 import { GENERAL_AGENT } from "./custom-agents.js";
 import type { McpManager } from "../tools/mcp.js";
 import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { stageWorkspace } from "../tools/workspace.js";
 import { checkpointAsync } from "../tools/checkpoint.js";
@@ -30,10 +32,13 @@ import {
   describeUse, parseSecretFill, parseSecretUse, recordSecretAccess, type SecretBroker, type SecretUse,
 } from "../secrets/broker.js";
 import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
+import { describeRoutineRequest, routineRequestProblem } from "../timers/routine-request.js";
 import { abortable } from "../util/abort.js";
 import { wrapUntrusted } from "./injection.js";
 import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
+import { recordToolCall } from "../ops/tool-log.js";
+import type { ToolCallOutcome } from "../http/ui/types.js";
 import { TOOL_DEFS, argText, executeTool, type ToolContext } from "./tool-registry.js";
 import type { AgentMessage, ModelUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
@@ -108,27 +113,34 @@ const PARENT_ONLY = new Set([
   "notify_user", "request_approval", "proxied_request", "set_followup", "record_silence",
   "mark_progress_complete", "write_memory", "spawn_task", "propose_skill",
   "run_with_secret", "list_secrets", "browser_fill_secrets", "browser_handover",
-  "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
+  "set_goal", "list_goals", "save_routine", "list_routines", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
 /** Core tools every main run keeps, even when a custom agent narrows its tool list. */
 export const CORE_TOOLS = new Set([
   "read_memory", "write_memory", "set_followup", "notify_user", "request_approval",
   "record_silence", "mark_progress_complete", "search_sessions", "read_skill",
-  "wallet_balance", "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
+  "wallet_balance", "set_goal", "list_goals", "save_routine", "list_routines", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
-export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace" | "links" | "plugins">, call: ToolCall): PolicyVerdict {
+type VerdictContext = Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace" | "links" | "plugins"> &
+  Partial<Pick<DispatchContext, "db">>;
+
+export function policyVerdict(ctx: VerdictContext, call: ToolCall): PolicyVerdict {
   const target = stringField(call.arguments, "path");
   // Match path rules against the real target, so a symlink cannot dodge them.
   const args = target !== undefined && SYSTEM_TOOLS.has(call.name)
     ? { ...call.arguments, resolvedPath: realResolve(path.resolve(ctx.policyWorkspace ?? ctx.config.workspaceDir, target)) }
     : { ...call.arguments };
   const plugin = ctx.plugins?.tool(call.name);
-  const verdict = evaluatePolicy(ctx.policy, {
+  const input: RuleInput = {
     tool: call.name, args, tainted: ctx.taint.value,
     ...(plugin ? { fallback: plugin.readOnly && !ctx.taint.value ? "allow" : "ask" } : {}),
-  });
+    ...(call.name === "run_command"
+      ? { cwd: commandFolder(ctx.policyWorkspace ?? ctx.config.workspaceDir, stringField(call.arguments, "cwd")) } : {}),
+  };
+  const decided = evaluatePolicy(ctx.policy, input);
+  const verdict = ctx.db ? applyStandingRules(ctx.db, decided, input) : decided;
   if (allowsUntrustedRead(ctx.config.webReadUntrusted, verdict, { tool: call.name, args }, (url) => ctx.links?.has(url) ?? false)) {
     return { decision: "allow", reason: "reads a public address this run was given" };
   }
@@ -144,35 +156,75 @@ export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "
 
 /** Run one tool call. Any secret value in the result is replaced before the model sees it. */
 export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
+  const seen: Seen = {};
+  const started = Date.now();
+  const tainted = ctx.taint.value;
+  const record = (logged: Logged) => recordToolCall(ctx.db, ctx.config, {
+    inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, agent: ctx.agentName ?? "main", tool: call.name, args: call.arguments,
+    ...logged, tainted, durationMs: Date.now() - started, redact: ctx.secrets && ((text) => ctx.secrets?.redact(text) ?? ""),
+  });
   return tracedTool(call, { agent: ctx.agentName ?? "main", depth: ctx.depth }, async (traced) => {
-    const result = await dispatchUnredacted(ctx, call, traced);
+    let result: ToolResult;
+    try {
+      result = await dispatchUnredacted(ctx, call, traced, seen);
+    } catch (error) {
+      record({ outcome: "stopped" });
+      throw error;
+    }
+    record(outcomeOf(call, result, seen.verdict));
     if (result.ok && !result.deferred && WEB_RESULT_TOOLS.has(call.name)) ctx.links?.add(result.content);
     return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
   });
 }
 
-function notePolicy(traced: SpanHandle, verdict: PolicyVerdict): void {
+type Seen = { verdict?: PolicyVerdict };
+
+type Logged = { outcome: ToolCallOutcome; reason?: string | undefined; output?: string | undefined };
+
+/** What the tool-call log keeps of a result: never the output itself, only a refusal or an error the runtime wrote. */
+function outcomeOf(call: ToolCall, result: ToolResult, verdict: PolicyVerdict | undefined): Logged {
+  // Outside text is screened for planted instructions, not stored.
+  const output = result.content.startsWith("<<<UNTRUSTED_EVENT_DATA>>>") ? result.content : undefined;
+  if (result.deferred) return { outcome: "waiting", reason: verdict?.reason };
+  if (result.ok) return { outcome: "ok", output };
+  if (verdict?.decision === "deny" || result.content.startsWith("needs operator approval")) return { outcome: "denied", reason: verdict?.reason };
+  // A failed command's text holds what it printed.
+  const quiet = output !== undefined || call.name === "run_command" || call.name === "run_with_secret";
+  return { outcome: "failed", output, reason: quiet ? undefined : result.content };
+}
+
+function notePolicy(traced: SpanHandle, verdict: PolicyVerdict, seen: Seen): void {
+  seen.verdict = verdict;
   traced.set({
     "aoa.policy.decision": verdict.decision,
     "aoa.policy.escalated": verdict.reason.includes("raised to ask"),
   });
 }
 
-async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: SpanHandle): Promise<ToolResult> {
+function countRule(ctx: DispatchContext, verdict: PolicyVerdict, tool: string): void {
+  if (verdict.ruleId !== undefined) ctx.guard(() => noteRuleUse(ctx.db, verdict, { tool, sessionKey: ctx.sessionKey }));
+}
+
+async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: SpanHandle, seen: Seen): Promise<ToolResult> {
   if (ctx.allowedTools && !ctx.allowedTools.has(call.name)) {
-    return fail(call.id, `tool ${call.name} is not available to this agent`);
+    const reason = `tool ${call.name} is not available to this agent`;
+    seen.verdict = { decision: "deny", reason };
+    return fail(call.id, reason);
   }
   // Servers added in the dashboard (mcp_<server>__<tool>). Each server's own approval
   // mode decides whether a call waits for the operator; the policy file can still deny one.
   if (call.name.startsWith("mcp_") && !call.name.startsWith("mcp__")) {
     const verdict = policyVerdict(ctx, call);
-    notePolicy(traced, verdict);
+    notePolicy(traced, verdict, seen);
+    countRule(ctx, verdict, call.name);
     if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
     let result: ToolResult | null;
     try {
       result = await executeMcpTool({
         db: ctx.db, call, inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, signal: ctx.signal, guard: ctx.guard,
         tainted: ctx.taint.value, subagent: ctx.subagent,
+        // A rule the operator added in the control UI holds here too; policy.json leaves this to the server's mode.
+        askFirst: verdict.decision === "ask" && verdict.ruleId !== undefined,
       });
     } catch (error) {
       return failedCall(ctx, call, error);
@@ -190,20 +242,31 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
   if (SECRET_TOOLS.has(call.name)) {
     if (!ctx.secrets) return fail(call.id, "no secrets are configured");
     traced.set({ "aoa.secret.use": true });
-    return await dispatchSecretUse(ctx, ctx.secrets, call);
+    return await dispatchSecretUse(ctx, ctx.secrets, call, seen);
   }
   if (call.name === "browser_fill_secrets") {
     traced.set({ "aoa.secret.use": true });
-    return await dispatchSecretFill(ctx, call);
+    return await dispatchSecretFill(ctx, call, seen);
   }
-  if (!POLICY_EXEMPT.has(call.name)) {
+  if (POLICY_EXEMPT.has(call.name)) {
+    // It always waits for the operator, so only a "never" rule changes anything.
+    const verdict = applyStandingRules(ctx.db, { decision: "ask", reason: "always asks" }, { tool: call.name, args: call.arguments });
+    if (verdict.decision === "deny") {
+      seen.verdict = verdict;
+      countRule(ctx, verdict, call.name);
+      return fail(call.id, `denied by policy: ${verdict.reason}`);
+    }
+  } else {
     const verdict = policyVerdict(ctx, call);
-    notePolicy(traced, verdict);
+    notePolicy(traced, verdict, seen);
+    countRule(ctx, verdict, call.name);
     if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
     if (verdict.decision === "ask") {
       if (ctx.subagent) {
         return fail(call.id, `needs operator approval (${verdict.reason}). Do not retry; include this request in your report so the parent agent can ask for approval.`);
       }
+      const problem = call.name === "save_routine" ? routineRequestProblem(ctx.config, call.arguments) : undefined;
+      if (problem) return fail(call.id, problem);
       let target: Record<string, unknown> | undefined;
       try {
         // The operator decides on a page and an element, not on a bare ref.
@@ -273,7 +336,7 @@ function failedCall(ctx: DispatchContext, call: ToolCall, error: unknown): ToolR
  * the catalog must allow the exact URL or command, the policy must not deny it, and it
  * waits for approval unless both the policy and the secret's entry allow it.
  */
-async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, call: ToolCall): Promise<ToolResult> {
+async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, call: ToolCall, seen: Seen): Promise<ToolResult> {
   const args = stripIdempotency(call.arguments);
   const use = parseSecretUse(call.name, args);
   if (typeof use === "string") return fail(call.id, use);
@@ -283,6 +346,7 @@ async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, cal
       target: describeUse(use), outcome, ...(detail ? { detail } : {}), ...(deferredId ? { deferredId } : {}),
     }));
   const refuse = (why: string) => {
+    seen.verdict = { decision: "deny", reason: why };
     audit("denied", why);
     return fail(call.id, why);
   };
@@ -295,7 +359,7 @@ async function dispatchSecretUse(ctx: DispatchContext, broker: SecretBroker, cal
   }
   const problem = broker.check(use);
   if (problem) return refuse(problem);
-  const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args: policyArgs(use) });
+  const verdict = secretVerdict(ctx, call.name, policyArgs(use));
   if (verdict.decision === "deny") return refuse(`denied by policy: ${verdict.reason}`);
   const spec = broker.spec(use.secret);
   if (!spec) return refuse(`unknown secret: ${use.secret}`);
@@ -345,7 +409,7 @@ from ${spec.ref}`,
  * value can only go into a page on the secret's own origins, and in an untrusted
  * session every fill waits for approval, whatever the secret's entry says.
  */
-async function dispatchSecretFill(ctx: DispatchContext, call: ToolCall): Promise<ToolResult> {
+async function dispatchSecretFill(ctx: DispatchContext, call: ToolCall, seen: Seen): Promise<ToolResult> {
   const { secrets: broker, browser } = ctx;
   if (!broker) return fail(call.id, "no secrets are configured");
   if (!browser) return fail(call.id, "browser control is turned off (BROWSER=false)");
@@ -361,6 +425,7 @@ async function dispatchSecretFill(ctx: DispatchContext, call: ToolCall): Promise
     }
   });
   const refuse = (why: string) => {
+    seen.verdict = { decision: "deny", reason: why };
     audit("denied", why);
     return fail(call.id, why);
   };
@@ -371,7 +436,7 @@ async function dispatchSecretFill(ctx: DispatchContext, call: ToolCall): Promise
     page = target.page;
     const problem = checkSecretFill(broker, fill, page);
     if (problem) return refuse(problem);
-    const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args: { url: page } });
+    const verdict = secretVerdict(ctx, call.name, { url: page });
     if (verdict.decision === "deny") return refuse(`denied by policy: ${verdict.reason}`);
     const asks = fill.fields.some((field) => broker.spec(field.secret)?.approval !== "allow");
     if (verdict.decision === "ask" || asks || ctx.taint.value) {
@@ -399,6 +464,13 @@ async function dispatchSecretFill(ctx: DispatchContext, call: ToolCall): Promise
     if (!ctx.signal.aborted) audit("failed", broker.redact(errorMessage(error)));
     return failedCall(ctx, call, error);
   }
+}
+
+/** What the policy and the standing rules say about using a secret. The secret's own entry can still ask. */
+function secretVerdict(ctx: DispatchContext, tool: string, args: Record<string, unknown>): PolicyVerdict {
+  const verdict = applyStandingRules(ctx.db, evaluatePolicy(ctx.policy, { tool, args }), { tool, args, tainted: ctx.taint.value });
+  countRule(ctx, verdict, tool);
+  return verdict;
 }
 
 /** The arguments policy rules see: command for command rules, url for host rules. */
@@ -496,7 +568,7 @@ function deferToolCall(ctx: DispatchContext, call: ToolCall, reason: string): To
   enqueueOutbox(ctx.db, {
     inboxId: ctx.inboxId,
     channel: "approval",
-    body: `Approval required for ${call.name} (${deferred.id}): ${reason}\n${summarizeArgs(call.name, args)}`,
+    body: `Approval required for ${call.name} (${deferred.id}): ${reason}\n${approvalSummary(ctx.db, call.name, args, ctx.taint.value)}`,
     meta: { deferredId: deferred.id, toolName: call.name, arguments: args, sessionKey: ctx.sessionKey },
     idempotencyKey: `approval:${deferred.id}`,
   });
@@ -508,6 +580,13 @@ function waiting(toolCallId: string, deferredId: string): ToolResult {
     toolCallId, ok: true, deferred: true, deferredId,
     content: `deferred:${deferredId} (waiting for operator approval; end this run)`,
   };
+}
+
+/** What an approval message says about a call, with what the operator should know before deciding. */
+export function approvalSummary(db: Db, name: string, args: Record<string, unknown>, tainted: boolean): string {
+  if (name !== "save_routine") return summarizeArgs(name, args);
+  const origin = tainted ? "Careful: this conversation has read untrusted content, which may have shaped this routine.\n" : "";
+  return `${origin}${describeRoutineRequest(db, args)}`.slice(0, 1800);
 }
 
 export function summarizeArgs(name: string, args: Record<string, unknown>): string {

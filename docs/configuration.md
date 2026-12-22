@@ -97,7 +97,7 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
 | `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
-| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log and the secret audit are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
+| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, logged tool calls, and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log, the secret audit and the audit log are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
 
 ### Concurrency
 
@@ -340,6 +340,28 @@ always-on policy check run_command '{"command":"df -h"}'
 ```
 
 If an edited file fails to load, the runtime logs the error and keeps the last good copy.
+
+### Permission rules
+
+Rules you add in the control UI (**Policy**, or **Always allow** on an approval) or with `always-on rule` sit on top of `policy.json`. They live in the database and apply to the next tool call, in both engines.
+
+| Decision | What it does | How it matches |
+| --- | --- | --- |
+| never | Refuses the call, whatever `policy.json` allows | A tool or a pattern such as `mcp__github__*`; optionally text the command contains, a file path or a host |
+| ask first | Asks every time, whatever `policy.json` allows | The same |
+| always allow | Answers a question the policy would ask only by default | One tool. For `run_command`, the exact command in the exact folder |
+
+Never beats ask first, and ask first beats always allow. An always-allow rule is deliberately weak:
+
+- It does nothing in a session that has read untrusted content.
+- It cannot lift a `deny`, an `ask` that `policy.json` spells out in `rules`, a write to `.git`, or the blocklist.
+- Messages to other people, routines the agent proposes, browser handovers and every use of a secret need your decision each time, so no rule can allow them.
+- Commands still ask when there is no sandbox.
+- It expires after 90 days unless you choose another end, at most 365 days. Ask and never rules last until you remove them, unless you set an end.
+
+Servers added in the control UI have their own approval mode; ask and never rules apply to them, always allow does not. There can be 100 rules. Each shows how often it was used, and each call an always-allow rule let through is in the [audit log](operations.md#audit-log).
+
+Two limits to know: a host rule covers addresses the agent opens, not a link it clicks inside a page, and "text the command contains" is a plain text match, which a rewritten command can get around. To confine commands, rely on the sandbox and on asking by default.
 
 ## mcp.json
 

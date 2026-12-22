@@ -383,11 +383,11 @@ describe("cron routines", () => {
     const routine = saveRoutine(runtime.db, { name: "morning", cron: "0 9 * * *", agent: "researcher", instruction: "brief me" });
     expect(routine.cron).toBe("0 9 * * *");
     expect(routine.agent).toBe("researcher");
-    const due = new Date(routine.due_at);
+    const due = new Date(routine.due_at!);
     expect(fireDueTimers(runtime.db, new Date(due.getTime() + 1000))).toBe(1);
     const event = runtime.db.query<{ payload: string }, []>("SELECT payload FROM events WHERE source = 'routine'").get();
     expect(JSON.parse(event!.payload).agent).toBe("researcher");
-    const next = runtime.db.query<{ due_at: string }, [number]>("SELECT due_at FROM timers WHERE id = ?").get(routine.timer_id);
+    const next = runtime.db.query<{ due_at: string }, [number]>("SELECT due_at FROM timers WHERE id = ?").get(routine.timer_id!);
     expect(new Date(next!.due_at).getTime()).toBeGreaterThan(due.getTime());
   });
 });

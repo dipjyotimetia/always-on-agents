@@ -12,7 +12,9 @@ import { loadMemorySnapshot } from "../memory/store.js";
 import { indexMessages } from "../memory/search.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall, getDeferredCall, markDeferredExecuted } from "../permissions/defer.js";
-import { DEFAULT_POLICY, allowsUntrustedRead, evaluatePolicy, type Policy } from "../policy/policy.js";
+import { DEFAULT_POLICY, allowsUntrustedRead, evaluatePolicy, type Policy, type PolicyVerdict } from "../policy/policy.js";
+import { applyStandingRules, commandFolder, noteRuleUse } from "../policy/rules.js";
+import { routineRequestProblem } from "../timers/routine-request.js";
 import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
 import { checkpointAsync } from "../tools/checkpoint.js";
@@ -22,7 +24,8 @@ import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
 import { eventsPrompt, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
-import { summarizeArgs } from "./dispatch.js";
+import { SdkToolLog } from "./sdk-tool-log.js";
+import { approvalSummary } from "./dispatch.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventLinks, eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
@@ -122,11 +125,11 @@ async function refusedUrl(config: Config, name: string, input: Record<string, un
   }
 }
 
-type Precheck = { decision: "allow" | "deny" | "ask"; reason: string };
+type Precheck = PolicyVerdict;
 
 /** Path rules and the operator policy for one SDK tool call. Shared by the hook and canUseTool. */
 function precheck(
-  opts: { config: Config; policy: Policy; taint: { value: boolean }; links?: SeenLinks },
+  opts: { config: Config; policy: Policy; taint: { value: boolean }; links?: SeenLinks; db?: Db },
   name: string, input: Record<string, unknown>, cwd?: string,
 ): Precheck {
   let resolvedPath: string | undefined;
@@ -146,7 +149,12 @@ function precheck(
   }
   // Path rules match the real target, so a symlink or a relative path cannot dodge them.
   const args = resolvedPath === undefined ? input : { ...input, resolvedPath };
-  const verdict = evaluatePolicy(opts.policy, { tool: name, args, tainted: opts.taint.value });
+  const call = {
+    tool: name, args, tainted: opts.taint.value,
+    ...(name === "Bash" && cwd !== undefined ? { cwd: commandFolder(opts.config.workspaceDir, cwd) } : {}),
+  };
+  const decided = evaluatePolicy(opts.policy, call);
+  const verdict = opts.db ? applyStandingRules(opts.db, decided, call) : decided;
   if (allowsUntrustedRead(opts.config.webReadUntrusted, verdict, { tool: name, args: input }, (url) => opts.links?.has(url) ?? false)) {
     return { decision: "allow", reason: "reads a public address this run was given" };
   }
@@ -176,22 +184,34 @@ function readsUntrusted(name: string, config: Config): boolean {
  */
 export function createPolicyHook(opts: {
   config: Config; policy: Policy; taint: { value: boolean }; links?: SeenLinks;
-  /** Filled with why a call must wait, by tool-use id; the permission gate reads it. */
-  raised?: Map<string, string>;
+  /** Where the standing rules are; without it only the policy decides. */
+  db?: Db;
+  sessionKey?: string;
+  guard?: <T>(work: () => T) => T;
+  /** Filled with the folder each call was made in, by tool-use id; the permission gate reads it. */
+  folders?: Map<string, string>;
+  calls?: SdkToolLog;
 }): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const args = recordOrEmpty(input.tool_input);
     const name = sdkToolName(input.tool_name, input.mcp_server);
+    opts.calls?.open(input.tool_use_id, { tool: name, args, agent: input.agent_type, tainted: opts.taint.value });
     // Bash keeps its folder between calls, so checks use the session's current one.
     const checked = precheck(opts, name, args, input.cwd);
     const refused = checked.decision === "deny" ? undefined : await refusedUrl(opts.config, name, args);
     const verdict: Precheck = refused === undefined ? checked : { decision: "deny", reason: refused };
-    if (verdict.decision === "ask") opts.raised?.set(input.tool_use_id, verdict.reason);
+    opts.folders?.set(input.tool_use_id, input.cwd);
+    const { db } = opts;
+    // Counted here, not in the gate: the SDK skips the gate for calls it allows itself.
+    if (db && opts.guard && verdict.ruleId !== undefined) {
+      opts.guard(() => noteRuleUse(db, verdict, { tool: name, sessionKey: opts.sessionKey ?? "" }));
+    }
     if (verdict.decision === "allow") {
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return {};
     }
+    if (verdict.decision === "deny") opts.calls?.end(input.tool_use_id, "denied", verdict.reason);
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -215,22 +235,27 @@ export function createPermissionGate(opts: {
   guard: <T>(work: () => T) => T;
   grants: Map<string, string>;
   onDeferred: (id: string) => void;
-  raised?: Map<string, string>;
+  folders?: Map<string, string>;
+  calls?: SdkToolLog;
 }): CanUseTool {
   return async (toolName, input, options): Promise<PermissionResult> => {
+    const refuse = (message: string, reason = message): PermissionResult => {
+      opts.calls?.end(options.toolUseID, "denied", reason);
+      return { behavior: "deny", message };
+    };
     const name = sdkToolName(toolName, options.mcpServer);
-    let checked = precheck(opts, name, input);
-    // The gate does not learn the session's folder, so it keeps what the hook found there.
-    const raised = opts.raised?.get(options.toolUseID);
-    opts.raised?.delete(options.toolUseID);
-    if (raised !== undefined && checked.decision === "allow") checked = { decision: "ask", reason: raised };
+    // The gate does not learn the session's folder, so the hook leaves it here.
+    const folder = opts.folders?.get(options.toolUseID);
+    opts.folders?.delete(options.toolUseID);
+    const checked = precheck(opts, name, input, folder);
     // Deny (path rules, hardline, policy) wins even over an operator grant.
-    if (checked.decision === "deny") return { behavior: "deny", message: `denied: ${checked.reason}` };
+    if (checked.decision === "deny") return refuse(`denied: ${checked.reason}`, checked.reason);
 
     const key = grantKey(name, input);
     const granted = opts.grants.get(key);
     if (granted) {
       opts.grants.delete(key);
+      opts.calls?.approved(options.toolUseID);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
       if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
@@ -239,13 +264,16 @@ export function createPermissionGate(opts: {
 
     const verdict = checked;
     if (verdict.decision === "ask") {
+      const problem = name === "save_routine" ? routineRequestProblem(opts.config, input) : undefined;
+      if (problem) return refuse(problem);
       let target: BrowserTarget | undefined;
       try {
         target = opts.browser && await browserTarget(opts.browser, opts.sessionKey, name, input);
       } catch (error) {
-        return { behavior: "deny", message: errorMessage(error) };
+        return refuse(errorMessage(error));
       }
-      const shown = target ? { ...input, ...target } : input;
+      // The operator decides on a command and the folder it runs in; grantKey leaves the folder out.
+      const shown = target ? { ...input, ...target } : name === "Bash" && folder !== undefined ? { ...input, cwd: folder } : input;
       const deferred = opts.guard(() => {
         const row = createDeferredCall(opts.db, {
           inboxId: opts.inboxId, sessionKey: opts.sessionKey, toolName: `sdk:${name}`, args: shown,
@@ -253,13 +281,14 @@ export function createPermissionGate(opts: {
         enqueueOutbox(opts.db, {
           inboxId: opts.inboxId,
           channel: "approval",
-          body: `Approval required for ${name} (${row.id}): ${verdict.reason}\n${summarizeArgs(name === "Bash" ? "run_command" : name, shown)}`,
+          body: `Approval required for ${name} (${row.id}): ${verdict.reason}\n${approvalSummary(opts.db, name === "Bash" ? "run_command" : name, shown, opts.taint.value)}`,
           meta: { deferredId: row.id, toolName: name, arguments: shown, sessionKey: opts.sessionKey },
           idempotencyKey: `approval:${row.id}`,
         });
         return row;
       });
       opts.onDeferred(deferred.id);
+      opts.calls?.end(options.toolUseID, "waiting", verdict.reason);
       return {
         behavior: "deny",
         message: `Deferred for operator approval (${deferred.id}). Stop now; you will be resumed with the decision.`,
@@ -340,9 +369,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     const tool = row.tool_name.slice(4);
     const stored = recordOrEmpty(parseJson(row.arguments_json));
     const target = storedTarget(tool, stored);
-    const { page: _page, element: _element, ...callArgs } = stored;
-    // The page and element were added for the operator; the model's call does not have them.
-    const args = target ? callArgs : stored;
+    // The page and element, and a command's folder, were added for the operator; the model's call does not have them.
+    const { page: _page, element: _element, ...browserArgs } = stored;
+    const { cwd: _cwd, ...bashArgs } = stored;
+    const args = target ? browserArgs : tool === "Bash" ? bashArgs : stored;
     if (target && row.status === "approved") targets.set(grantKey(tool, args), target);
     const shown = JSON.stringify(args).slice(0, 2000);
     if (row.status === "approved") {
@@ -357,12 +387,9 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     }
   }
 
-  const routine = events.find((event) => event.source === "routine");
   const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
-  const routinePayload = routine ? parse(routine.payload) : undefined;
   const taskPayload = task ? parse(task.payload) : undefined;
-  const agentName = [routinePayload, taskPayload].map((payload) => stringField(recordOrEmpty(payload), "agent"))
-    .find((value): value is string => typeof value === "string" && !!value);
+  const agentName = routineContext?.agent || stringField(recordOrEmpty(taskPayload), "agent") || undefined;
   const { taskId: parentTaskId, goal: taskGoal, fresh: freshSession } = recordOrEmpty(taskPayload);
   const agent = agentName ? agents.get(agentName) : undefined;
   if (agentName && !agent) throw new Error(`unknown agent: ${agentName}`);
@@ -456,6 +483,16 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         slug: z.string(), outcome: z.string().optional(), done_when: z.string().optional(), state: z.string().optional(),
         next_step: z.string().optional(), status: z.enum(GOAL_STATUSES).optional(),
       }, (a) => runTool("set_goal", a)),
+      tool("save_routine", "Propose a routine: an instruction that runs again and again, on a schedule (seconds, cron:EXPR or @daily) or on_event. The operator always decides. An existing routine with the same name is replaced.", {
+        name: z.string(), instruction: z.string(), schedule: z.string().optional(),
+        on_event: z.object({
+          source: z.string().describe("email, plugin, or the source a webhook sends"),
+          where: z.array(z.object({ field: z.string(), op: z.enum(["equals", "contains"]).optional(), value: z.string() })).optional(),
+          maxPerHour: z.number().optional(),
+        }).optional(),
+        agent: z.string().optional(), skill: z.string().optional(),
+      }, (a) => runTool("save_routine", a)),
+      tool("list_routines", "List the operator's routines and when each runs.", {}, (a) => runTool("list_routines", a)),
       tool("list_goals", "List goals; active ones in full.", { status: z.enum(GOAL_STATUSES).optional() }, (a) => runTool("list_goals", a)),
       tool("offer_help", "The only way to send an unsolicited suggestion. The runtime enforces an outreach budget; when it refuses, stay quiet.", {
         topic: z.string(), message: z.string(),
@@ -529,7 +566,12 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const prompt = routineContext?.dynamicContext ? `${request}\n\n${routineContext.dynamicContext}` : request;
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
-  const raised = new Map<string, string>();
+  const folders = new Map<string, string>();
+  const { secrets } = services;
+  const calls = new SdkToolLog({
+    db, config, inboxId, sessionKey, agent: agent?.name ?? "main", ...(secrets ? { redact: (text: string) => secrets.redact(text) } : {}),
+  });
+  const logResult = calls.resultHook((name) => readsUntrusted(name, config) || BROWSER_TOOLS.has(name) || name === "read_email_attachment");
   const options: Options = {
     abortController: abort,
     cwd: config.workspaceDir,
@@ -538,16 +580,17 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     settingSources: [],
     permissionMode: "default",
     hooks: {
-      PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint, raised, links })] }],
+      PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint, folders, calls, links, db, sessionKey, guard })] }],
       // Search results list addresses the model may open next. WebFetch answers are
       // written by a model, so they do not count.
       PostToolUse: [{ matcher: "WebSearch", hooks: [async (input) => {
         if (input.hook_event_name === "PostToolUse" && input.tool_name === "WebSearch") links.add(JSON.stringify(input.tool_response));
         return {};
-      }] }],
+      }] }, { hooks: [logResult] }],
+      PostToolUseFailure: [{ hooks: [logResult] }],
     },
     canUseTool: createPermissionGate({
-      db, config, policy, inboxId, sessionKey, taint, links, guard, grants, raised, ...(services.browser ? { browser: services.browser } : {}), onDeferred: (id) => { deferredId = id; },
+      db, config, policy, inboxId, sessionKey, taint, links, guard, grants, folders, calls, ...(services.browser ? { browser: services.browser } : {}), onDeferred: (id) => { deferredId = id; },
     }),
     mcpServers,
     agents: Object.fromEntries([...agents.values()].map((item) => [item.name, {
@@ -637,6 +680,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     if (!deferredId) error = errorMessage(caught);
   } finally {
     traced.close();
+    calls.close();
     clearTimeout(wall);
     opts.signal?.removeEventListener("abort", onAbort);
   }

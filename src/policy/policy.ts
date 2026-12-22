@@ -60,6 +60,10 @@ export type PolicyVerdict = {
   reason: string;
   /** The policy allows this call; only the untrusted session raised it to ask. */
   escalated?: true;
+  /** An ask that a standing "always allow" rule cannot lift: a rule in policy.json, or a step only the operator can take. */
+  fixed?: true;
+  /** The standing rule (./rules.ts) that made this decision. */
+  ruleId?: number;
 };
 
 /** Commands refused no matter what the policy file says. */
@@ -100,6 +104,14 @@ export const READ_ONLY_COMMAND =
 const FILE_WRITE_TOOLS = ["write_file", "edit_file", "Write", "Edit"] as const;
 
 const GIT_WRITE_REASON = "writes to .git can make git run other programs";
+
+/** Calls that wait for the operator whatever the policy says, and why. */
+const OPERATOR_DECIDES: Readonly<Record<string, string>> = {
+  // The answer to a handover is the operator's part of the work.
+  browser_handover: "only the operator can finish this step",
+  // A routine runs again and again, with its instruction read as the operator's.
+  save_routine: "a routine keeps running with this instruction as if you had written it",
+};
 
 export const DEFAULT_POLICY: Policy = {
   rules: [
@@ -174,6 +186,8 @@ export const DEFAULT_POLICY: Policy = {
     browser_wait: "allow",
     browser_tabs: "allow",
     browser_handover: "ask",
+    save_routine: "ask",
+    list_routines: "allow",
     "mcp__*": "ask",
     // Claude Agent SDK built-in tools
     Read: "allow",
@@ -249,7 +263,9 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
       const host = hostOf(input);
       if (host === undefined || !globMatch(rule.host, host)) continue;
     }
-    verdict = { decision: rule.decision, reason: rule.reason ?? `policy rule for ${rule.tool}` };
+    verdict = {
+      decision: rule.decision, reason: rule.reason ?? `policy rule for ${rule.tool}`, ...(rule.decision === "ask" ? { fixed: true } : {}),
+    };
     break;
   }
   if (!verdict) {
@@ -263,13 +279,11 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
     // .git. Only a rule the operator wrote for these tools can allow such a write.
     if (verdict.decision === "allow" && FILE_WRITE_TOOLS.some((tool) => tool === input.tool) &&
         pathOf(input)?.toLowerCase().split("/").includes(".git")) {
-      verdict = { decision: "ask", reason: GIT_WRITE_REASON };
+      verdict = { decision: "ask", reason: GIT_WRITE_REASON, fixed: true };
     }
   }
-  // The answer to a handover is the operator's part of the work, so no policy can give it.
-  if (input.tool === "browser_handover" && verdict.decision === "allow") {
-    return { decision: "ask", reason: "only the operator can finish this step" };
-  }
+  const operatorOnly = OPERATOR_DECIDES[input.tool];
+  if (operatorOnly !== undefined && verdict.decision !== "deny") return { decision: "ask", reason: operatorOnly, fixed: true };
   if (input.tainted && verdict.decision === "allow" &&
       policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {
     return { decision: "ask", reason: `${verdict.reason}; raised to ask because this run read untrusted content`, escalated: true };
@@ -287,7 +301,7 @@ function commandOf(input: PolicyInput): string | undefined {
   return typeof command === "string" ? command : "";
 }
 
-function pathOf(input: PolicyInput): string | undefined {
+export function pathOf(input: PolicyInput): string | undefined {
   for (const key of ["resolvedPath", "path", "file_path", "notebook_path"]) {
     const value = input.args[key];
     if (typeof value === "string") return value;
@@ -295,7 +309,7 @@ function pathOf(input: PolicyInput): string | undefined {
   return undefined;
 }
 
-function hostOf(input: PolicyInput): string | undefined {
+export function hostOf(input: PolicyInput): string | undefined {
   const { url } = input.args;
   if (typeof url !== "string") return undefined;
   try {

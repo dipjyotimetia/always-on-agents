@@ -205,8 +205,8 @@ describe("Claude Agent SDK tools", () => {
   const signal = new AbortController().signal;
 
   function sdk(cfg: Config, policy: Policy = DEFAULT_POLICY) {
-    const raised = new Map<string, string>();
-    const hook = createPolicyHook({ config: cfg, policy, taint: { value: false }, raised });
+    const folders = new Map<string, string>();
+    const hook = createPolicyHook({ config: cfg, policy, taint: { value: false }, folders });
     const decide = async (tool: string, input: Record<string, unknown>, cwd = workspace, id = "t") => {
       const event: PreToolUseHookInput = {
         hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: id, session_id: "s", transcript_path: "", cwd,
@@ -215,7 +215,7 @@ describe("Claude Agent SDK tools", () => {
       const specific = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
       return specific?.hookEventName === "PreToolUse" ? specific.permissionDecision ?? "allow" : "allow";
     };
-    return { raised, decide };
+    return { folders, decide };
   }
 
   it("keeps Glob and Grep inside readable folders and away from credentials", async () => {
@@ -245,13 +245,13 @@ describe("Claude Agent SDK tools", () => {
     plantRepository();
     const cfg: Config = { ...runtime.config, sandbox: "docker" };
     const policy: Policy = { ...DEFAULT_POLICY, rules: [{ tool: "Bash", command: "^git status$", decision: "allow" }] };
-    const { decide, raised } = sdk(cfg, policy);
+    const { decide, folders } = sdk(cfg, policy);
     expect(await decide("Bash", { command: "git status" })).toBe("allow");
     expect(await decide("Bash", { command: "git status" }, path.join(workspace, "proj"), "planted")).toBe("ask");
     let deferred = "";
     const gate = createPermissionGate({
       db: runtime.db, config: cfg, policy, inboxId: "default", sessionKey: "sdk", taint: { value: false },
-      guard: (work) => work(), grants: new Map(), onDeferred: (id) => { deferred = id; }, raised,
+      guard: (work) => work(), grants: new Map(), onDeferred: (id) => { deferred = id; }, folders,
     });
     const answer = await gate("Bash", { command: "git status" }, { signal, toolUseID: "planted", requestId: "r" });
     expect(answer?.behavior).toBe("deny");

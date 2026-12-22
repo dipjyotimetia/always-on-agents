@@ -922,6 +922,33 @@
   align-items: start;
 }
 
+/* One of several tests that must all hold. */
+.condition {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r1);
+}
+
+.condition legend {
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--soft);
+}
+
+.condition .btn {
+  justify-self: start;
+}
+
+.approval > .banner {
+  border: 1px solid var(--line);
+  border-radius: var(--r1);
+}
+
 .check {
   display: flex;
   align-items: flex-start;
@@ -1468,3 +1495,7 @@ fieldset.tabs {
   justify-content: center;
   padding: var(--s2);
 }
+
+/* Tool calls: short names stay on one line, and flags stack with a gap. */
+.tool-name { min-width: 8.5rem; }
+.flags { display: flex; flex-wrap: wrap; gap: 0.35rem; }

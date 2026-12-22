@@ -11,13 +11,13 @@
 import * as z from "zod/mini";
 import {
   BROWSER_KEYS, DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES, MAX_PRESS_MS,
-  type ApprovalDecisionResponse, type ApprovalsResponse, type AuthStatusResponse, type BrowserFrame, type BrowserTabsResponse,
+  type ApprovalDecisionResponse, type ApprovalsResponse, TOOL_CALL_FILTERS, type ToolCallsResponse, type AuditVerifyResponse, type AuditResponse, type AuthStatusResponse, type BrowserFrame, type BrowserTabsResponse,
   type CatalogResponse,
   type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
   type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
   type McpServerResponse, type McpTestResponse, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
   type OkResponse, type OutboxResponse, type OutreachResponse, type PluginsResponse, type PolicyView, type ReopenResponse,
-  type RoutineRunResponse, type RoutineToggleResponse, type SchedulesResponse, type SecretsView,
+  type RoutineHistoryResponse, type RoutineRunResponse, type RoutineToggleResponse, type RuleResponse, type RulesResponse, type SchedulesResponse, type SecretsView,
   type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
   type SystemStatus, type UsageResponse, type WalletView, type WhoamiResponse,
 } from "./types.js";
@@ -148,6 +148,30 @@ export const controlRoutes = {
     returns: returns<WalletView>(),
   }),
   policy: route({ method: "GET", path: "/api/policy", returns: returns<PolicyView>() }),
+  /** Rules the operator adds on top of the policy (src/policy/rules.ts checks them). */
+  rules: route({ method: "GET", path: "/api/rules", returns: returns<RulesResponse>() }),
+  addRule: route({
+    method: "POST", path: "/api/rules",
+    body: z.object({
+      tool: z.string({ error: "tool required" }).check(z.trim(), z.minLength(1, "tool required"), z.maxLength(200, "tool too long")),
+      decision: z.enum(["allow", "ask", "deny"], { error: "decision must be allow, ask or deny" }),
+      command: optionalText, cwd: optionalText, path: optionalText, host: optionalText, note: optionalText,
+      days: z.optional(z.number({ error: "days must be a number" })),
+    }),
+    returns: returns<RuleResponse>(),
+  }),
+  removeRule: route({ method: "POST", path: "/api/rules/:id/remove", params: rowId("invalid rule id"), returns: returns<OkResponse>() }),
+  audit: route({ method: "GET", path: "/api/audit", query: z.object(paging), returns: returns<AuditResponse>() }),
+  verifyAudit: route({
+    method: "GET", path: "/api/audit/verify",
+    query: z.object({ head: optionalText }),
+    returns: returns<AuditVerifyResponse>(),
+  }),
+  toolCalls: route({
+    method: "GET", path: "/api/tool-calls",
+    query: z.object({ show: z._default(z.enum(TOOL_CALL_FILTERS, "show must be all, flagged or denied"), "all"), session: optionalText, ...paging }),
+    returns: returns<ToolCallsResponse>(),
+  }),
   secrets: route({ method: "GET", path: "/api/secrets", returns: returns<SecretsView>() }),
   system: route({ method: "GET", path: "/api/system", returns: returns<SystemStatus>() }),
   security: route({ method: "GET", path: "/api/security", returns: returns<ExposureReport>() }),
@@ -246,9 +270,31 @@ export const controlRoutes = {
   decideApproval: route({
     method: "POST", path: "/api/approvals/:id",
     params: z.object({ id: segment("invalid approval id") }),
-    body: z.object({ decision: z.enum(["approved", "denied"], { error: "decision must be approved or denied" }) }),
+    body: z.object({
+      decision: z.enum(["approved", "denied"], { error: "decision must be approved or denied" }),
+      /** With an approval: also add the rule the approval offers as `remember`. */
+      remember: z._default(z.boolean({ error: "remember must be true or false" }), false),
+    }),
     returns: returns<ApprovalDecisionResponse>(),
   }),
+  saveRoutine: route({
+    method: "POST", path: "/api/routines",
+    body: z.object({
+      name: segment("invalid name"),
+      instruction: z._default(z.string().check(z.maxLength(8_000, "instruction too long")), ""),
+      /** Seconds, "cron:EXPR" or "@daily". Either this or trigger. */
+      schedule: optionalText,
+      /** Checked in src/timers/triggers.ts. */
+      trigger: z.optional(z.record(z.string(), z.unknown())),
+      agent: optionalText,
+      skill: optionalText,
+      /** Refuse to change a routine that exists. */
+      create: z._default(z.boolean(), false),
+    }),
+    returns: returns<RoutineToggleResponse>(),
+  }),
+  deleteRoutine: route({ method: "POST", path: "/api/routines/:name/delete", params: name, returns: returns<OkResponse>() }),
+  routineHistory: route({ method: "GET", path: "/api/routines/:name/history", params: name, returns: returns<RoutineHistoryResponse>() }),
   pauseRoutine: route({ method: "POST", path: "/api/routines/:name/pause", params: name, returns: returns<RoutineToggleResponse>() }),
   resumeRoutine: route({ method: "POST", path: "/api/routines/:name/resume", params: name, returns: returns<RoutineToggleResponse>() }),
   runRoutine: route({ method: "POST", path: "/api/routines/:name/run", params: name, returns: returns<RoutineRunResponse>() }),

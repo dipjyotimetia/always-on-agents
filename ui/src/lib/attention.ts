@@ -9,7 +9,7 @@ export type Notice = { id: string; tone: "warn" | "bad"; title: string; detail: 
 
 /** The parts of the dashboard snapshot this reads. */
 export type AttentionSource = {
-  metrics: Pick<BacklogMetrics, "stopped" | "budgetReached" | "walletOpen" | "walletAvailableUsd" | "events" | "outboxFailed">;
+  metrics: Pick<BacklogMetrics, "stopped" | "budgetReached" | "walletOpen" | "walletAvailableUsd" | "events" | "outboxFailed" | "suspiciousCalls">;
   mcp: {
     servers: readonly Pick<PublicMcpServer, "id" | "name" | "enabled" | "lastError">[];
     elicitations: readonly Pick<PublicElicitation, "id" | "serverId" | "serverName">[];
@@ -41,6 +41,12 @@ export function attention(d: AttentionSource): Notice[] {
   const dead = deadEvents(d);
   for (const item of d.mcp.elicitations) {
     out.push({ id: item.id, tone: "warn", title: `${item.serverName} asks a question`, detail: "A run waits for your answer.", href: link("mcp", item.serverId), action: "Answer" });
+  }
+  if (d.metrics.suspiciousCalls) {
+    out.push({
+      id: "suspicious", tone: "bad", title: `${plural(d.metrics.suspiciousCalls, "suspicious tool call")} in the last 24 hours`,
+      detail: "See what the agent tried and what stopped it.", href: link("audit", "flagged"), action: "Review",
+    });
   }
   if (dead) {
     out.push({ id: "dead", tone: "bad", title: `${plural(dead, "event")} could not be handled`, detail: "The agent stopped trying. Read the error, then retry.", href: link("logs", "dead"), action: "Review" });

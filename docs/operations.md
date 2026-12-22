@@ -99,9 +99,10 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `ingest <json>` | Insert an inbox event. Fields: `source` (default `cli`), `sourceId` (or `id`), `sessionKey`, `payload`. |
 | `followup <secs> [note]` | Create a one-shot follow-up timer. |
 | `schedule <secs>` | Create a recurring timer every `<secs>` seconds. |
-| `routine save [--agent <name>] [--skill <skill>] <name> <secs\|cron:EXPR\|@daily> [instruction]` | Create or update a named routine. With `--skill`, the approved skill's instructions go in the run prompt and the instruction is optional. The name `heartbeat` is reserved: use `heartbeat enable`. |
+| `routine save [--agent <name>] [--skill <skill>] <name> <secs\|cron:EXPR\|@daily> [instruction]` | Create or update a named routine. With `--on <source> [--where <field=value\|field~value>]... [--max-per-hour <n>]` in place of the schedule, it [starts on an event](#start-on-an-event). With `--skill`, the approved skill's instructions go in the run prompt and the instruction is optional. The name `heartbeat` is reserved: use `heartbeat enable`. |
 | `routine list` | List routines. |
 | `routine pause\|resume\|test\|history <name>` | Pause, resume, queue a run now, or show recent runs. |
+| `routine delete <name>` | Delete a routine. Runs already queued still finish. |
 | `dream enable [cron]` | Add the nightly memory curation routine (default `30 3 * * *`). Run it again after an upgrade to pick up a newer dream instruction. |
 | `heartbeat enable [cron]` | Create or resume the heartbeat routine that advances active goals (default `0 * * * *`, hourly). |
 | `heartbeat disable` | Pause the heartbeat routine. |
@@ -121,7 +122,13 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `checkpoint list` | List workspace snapshots. |
 | `checkpoint diff <id>` | Show what changed since a snapshot. |
 | `checkpoint rollback <id> [file]` | Restore the workspace, or one file, from a snapshot. |
-| `policy check <tool> [json-args]` | Show how the policy decides a call, trusted and untrusted. |
+| `policy check <tool> [json-args]` | Show how the policy and your rules decide a call, trusted and untrusted. |
+| `rule list` | List [permission rules](configuration.md#permission-rules). |
+| `rule allow\|ask\|deny <tool> [--command <text>] [--cwd <folder>] [--path <glob>] [--host <glob>] [--days <n>] [--note <text>]` | Add a rule. |
+| `rule remove <id>` | Remove a rule. |
+| `audit list [limit]` | Newest entries of the [audit log](#audit-log). |
+| `audit calls [limit] [--flagged] [--session <key>]` | The agent's [tool calls](#tool-calls-and-suspicious-activity), newest first. |
+| `audit verify [--head <hash>]` | Check that no entry of either log was changed or removed. Exits 1 on a problem. |
 | `plugin list` | Every [plugin](plugins.md), whether it is on, and what is wrong with it. |
 | `secrets list` | Show the secret catalog (names and targets, never values). |
 | `vault put <name> <secret\|note> <label>` | Seal a value read from stdin. Reference it from the catalog as `vault:<name>`. |
@@ -180,6 +187,10 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `GET /api/outreach` | operator | The outreach budget (allowed now, or why not), its settings, offers in the last 24 hours and recent offers. |
 | `POST /api/outreach/reopen` | operator | Allow offers about a declined topic again. JSON body: `topic`. |
 | `GET /api/system` | operator | Host, process, storage, loop, queue and remote-access status (the System view). Never exposed to the agent's tools. |
+| `GET /api/rules`, `POST /api/rules`, `POST /api/rules/<id>/remove` | operator | [Permission rules](configuration.md#permission-rules). |
+| `GET /api/audit`, `GET /api/audit/verify` | operator | The [audit log](#audit-log), and whether it and the tool-call log are intact (`?head=<hash>`). |
+| `GET /api/tool-calls` | operator | The agent's [tool calls](#tool-calls-and-suspicious-activity). `?show=flagged` or `denied`, `?session=<key>`. |
+| `POST /api/routines`, `POST /api/routines/<name>/delete`, `GET /api/routines/<name>/history` | operator | Save or delete a routine, and its recent runs. |
 | `GET /api/plugins`, `POST /api/plugins/<name>/check` | operator | [Plugins](plugins.md) and their state; check one now. |
 | `/api/browser` and below | operator | The agent's open pages, a picture of one, and [taking it over](tools-and-agents.md#take-over-the-browser). |
 | `GET /api/security` | operator | The remote-access posture alone: listeners, sign-in methods, Tailscale and Funnel state, and findings. |
@@ -207,7 +218,7 @@ curl --fail-with-body http://127.0.0.1:8787/events \
     -H "x-timestamp: $ts" -H "x-signature: $sig" -d "$body"
   ```
 
-- `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli`, `operator` and `plugin` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:`, `chat:`, `ui:`, `cli:`, `email:` or `plugin:`.
+- `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli`, `operator`, `email` and `plugin` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:`, `chat:`, `ui:`, `cli:`, `email:` or `plugin:`.
 - `sourceId` (or `id`) is required. A repeated `source` and `sourceId` is deduplicated.
 - `payload` is what the agent sees; without it the whole body is used.
 
@@ -230,6 +241,37 @@ curl --fail-with-body http://127.0.0.1:8787/events/approval \
 ```
 
 Once approved, the stored arguments run exactly once. Approval notifications sent to the delivery webhook omit the stored arguments, which are available in the authenticated UI.
+
+In the control UI, a command or an MCP or plugin tool that asks only by default also offers **Always allow**: it approves this call and adds a [permission rule](configuration.md#permission-rules) for the same one later. The card says what the rule covers. The button is missing when no rule could answer the call, for example because the session has read untrusted content.
+
+## Audit log
+
+The audit log records who decided or changed what: approvals, permission rules and each call an always-allow rule let through, routines, skills, MCP servers, goals, wallet credits, the pause switch, clearing a session's untrusted mark, browser takeovers and operator sign-ins. It never holds secret values, message text or the arguments of a call. Read it under **Audit log** in the control UI or with `always-on audit list`. It is never pruned.
+
+The database refuses to change or delete entries, and each entry's hash covers the one before it, so an entry edited or removed in the file shows up in `always-on audit verify`. Someone who can write the database file could still cut off the end or rewrite the whole chain consistently. To detect that too, note the head hash that verify prints (the control UI calls it the latest seal) somewhere outside this machine, and check against it later:
+
+```bash
+always-on audit verify
+always-on audit verify --head <hash you noted>
+```
+
+### Tool calls and suspicious activity
+
+Every tool call the agent makes or tries is logged too, in both engines and for subagents: when, in which conversation, the tool, what it acted on, whether it ran, failed, was refused, waited for you or was cut off, and why. See **Audit log**, **Tool calls** in the control UI, or `always-on audit calls`. The log keeps the command, path or address, with known credentials masked and an address's query left out. It does not keep other arguments or results; those are in the conversation. It is hash-chained like the audit log and checked with it. With `RETENTION_DAYS` set, old calls are dropped and the audit log notes where the log was cut.
+
+These calls are flagged:
+
+| Flag | When | Message to you |
+| --- | --- | --- |
+| `blocked_command` | A command on the fixed blocklist | yes |
+| `hostile_command` | Reverse shells, decoded text piped to a shell, `crontab`, `authorized_keys` and similar | yes |
+| `credentials` | A command or file path that reaches for credential files or `DATA_DIR` | yes |
+| `private_address` | A refused try at a private or cloud-metadata address | yes |
+| `secret_untrusted` | A try at a secret in a session that has read untrusted content | yes |
+| `repeated_denials` | Five or more refused calls in one conversation within 10 minutes | yes |
+| `planted_text` | A result from outside contains known prompt-injection phrases | no, it is common in mail and pages |
+
+A message goes out at most once an hour for each kind, and Overview shows the count for the last 24 hours. Flags are pattern matches: they miss a disguised attempt and can mark harmless work. They do not stop anything; the policy, the sandbox and your approvals do that. A call that was running when the process was killed is not in the log.
 
 ## Routines and timers
 
@@ -270,6 +312,25 @@ always-on offers reopen tidy-downloads
 
 The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time.
 
+### Start on an event
+
+A routine can start on incoming events instead of a schedule: an email, a plugin's event, or an event your webhook sends under its own `source`. Create one under **Schedules** in the control UI, or:
+
+```bash
+always-on routine save --on email --where "from=@vendor.example" --where "subject~invoice" \
+  invoices "Save the attached invoice and add a line to invoices.md."
+always-on routine save --on github --where "issue.labels.name=bug" triage "Suggest a severity and an owner."
+```
+
+- `field=value` is an exact match and `field~value` means contains; both ignore case. All conditions must hold, at most five. A dot reaches into the payload, and a list matches when any of its items does.
+- For email, `from=` compares the sender's address, not the display name, and `from=@vendor.example` matches everyone at that domain. A From address can be forged unless your mail provider checks it, so a condition picks events; it does not make them trusted.
+- The event runs in its own session, alone, with your instruction, agent and skill. It stays untrusted: what it says is data, and [the untrusted-session rules](architecture.md#trust-and-taint) apply to the run.
+- An event starts one routine, the first match by name. While a routine is paused, its events are handled like any other.
+- At most 6 runs an hour start (`--max-per-hour`, 1 to 60). More events wait their turn; once a day of runs is waiting, new ones are set aside under dead events in Logs, with one notice a day.
+- The runtime's own events (chat, control UI, CLI, timers, approvals, task results) cannot start a routine.
+
+The agent can propose a routine with `save_routine`. That always waits for your approval, which shows the instruction and when it runs.
+
 ## Webhook delivery
 
 Set `DELIVERY_WEBHOOK_URL` to a trusted HTTPS receiver. Loopback HTTP endpoints are supported for local development. The runtime POSTs JSON containing the message ID, inbox ID, channel, body, metadata and idempotency key. Return a 2xx response after accepting the message, and deduplicate retries using the `Idempotency-Key` header. Approved sends arrive on the `external` channel, and the receiver owns final delivery to the destination.
@@ -283,14 +344,14 @@ Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite i
 - **Overview**: what the agent is doing, how much of today's run and token limits is used, everything that waits for you (approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries), goals, recent runs and a live activity feed. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every view.
 - **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents.
 - **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). Untrusted sessions can be cleared here.
-- **Approvals**: approve or deny deferred actions. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided.
+- **Approvals**: approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided.
 - **Browser**: the pages the agent has open. Watch one, or [take it over](tools-and-agents.md#take-over-the-browser) to sign in or get past a CAPTCHA, also from a phone.
 - **Goals & outreach**: long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat routine (schedule, last run) and the outreach budget (whether an offer is allowed now, and why not), with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
-- **Schedules**: routines (run now, pause, resume) and pending timers.
+- **Schedules**: routines on a schedule or [on an event](#start-on-an-event) (create, edit, run now, pause, delete, recent runs) and pending timers.
 - **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject. Agent files that cannot be loaded are named.
 - **MCP servers**: add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
 - **Plugins**: what [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now.
-- **Memory**, **Usage** (spend per day and agent), **Policy** (effective rules and defaults), **Secrets** (catalog and access log) and **Logs** (inbox events, with retry for those it gave up on; outgoing messages, with the reason a delivery failed and buttons to send it again or say whether it arrived).
+- **Memory**, **Usage** (spend per day and agent), **Policy** ([permission rules](configuration.md#permission-rules) to add and remove, and what `policy.json` says), **Audit log** (who changed what, [every tool call](#tool-calls-and-suspicious-activity) with the suspicious ones marked, and whether the logs are intact), **Secrets** (catalog and access log) and **Logs** (inbox events, with retry for those it gave up on; outgoing messages, with the reason a delivery failed and buttons to send it again or say whether it arrived).
 - **System**: host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process (memory, CPU, event-loop delay, child processes), the database and WAL size, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 - A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).
 

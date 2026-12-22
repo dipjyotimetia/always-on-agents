@@ -3,6 +3,8 @@ import { openDb, type Db } from "../core/db.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { resolveDelivery } from "../outbox/store.js";
 import { getDeferredCall, submitApproval } from "../permissions/defer.js";
+import { recordAudit } from "../ops/audit.js";
+import { errorMessage } from "../util/errors.js";
 import { parseJson } from "../util/json.js";
 import { clearTaint, setStopped } from "./control.js";
 
@@ -21,7 +23,19 @@ function withDb<T>(fn: (db: Db) => T): void {
 }
 
 export function setStopCommand(stop: boolean): void {
-  console.log(JSON.stringify(setStopped(loadConfig(), stop, "local operator"), null, 2));
+  const config = loadConfig();
+  console.log(JSON.stringify(setStopped(config, stop, "local operator"), null, 2));
+  try {
+    const db = openDb(config.dbPath);
+    try {
+      recordAudit(db, { actor: "cli", action: stop ? "agent.stop" : "agent.resume" });
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    // The kill switch must work when the database does not.
+    console.error(`not written to the audit log: ${errorMessage(error)}`);
+  }
 }
 
 export function metricsCommand(): void {
@@ -30,7 +44,11 @@ export function metricsCommand(): void {
 }
 
 export function untaintCommand(sessionKey: string): void {
-  withDb((db) => ({ sessionKey, cleared: clearTaint(db, sessionKey) }));
+  withDb((db) => {
+    const cleared = clearTaint(db, sessionKey);
+    if (cleared) recordAudit(db, { actor: "cli", action: "session.untaint", target: sessionKey });
+    return { sessionKey, cleared };
+  });
 }
 
 export function approvalListCommand(): void {
@@ -62,6 +80,7 @@ export function outboxListCommand(uncertain: boolean): void {
 export function outboxResolveCommand(id: number, decision: "retry" | "sent" | "missing"): void {
   withDb((db) => {
     if (!resolveDelivery(db, id, decision)) throw new Error("Row missing or wrong state. Check outbox uncertain before retrying.");
+    recordAudit(db, { actor: "cli", action: `delivery.${decision}`, target: `message ${id}` });
     return { id, queued: decision !== "sent", decision };
   });
 }

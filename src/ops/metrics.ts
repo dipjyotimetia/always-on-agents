@@ -26,6 +26,8 @@ export type BacklogMetrics = {
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;
+  /** Tool calls in the last 24 hours that stood out as suspicious (src/ops/tool-log.ts). */
+  suspiciousCalls: number;
 };
 
 /** Run a parameterless `SELECT COUNT(*) AS c` query. */
@@ -81,6 +83,9 @@ export function getBacklogMetrics(
     walletOpen: wallet.open,
     walletAvailableUsd: microsToUsd(wallet.availableMicros),
     walletHeldUsd: microsToUsd(wallet.heldMicros),
+    // Planted text on its own is common in mail and pages, so it does not count here.
+    suspiciousCalls: db.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM tool_calls WHERE flags NOT IN ('', 'planted_text') AND at > ?")
+      .get(new Date(Date.now() - 86_400_000).toISOString())?.c ?? 0,
   };
 }
 

@@ -1,6 +1,7 @@
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, EmptyState, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
+import { RulesPanel } from "../components/RulesPanel.js";
 import { usePolicy } from "../lib/queries.js";
 
 export function Policy() {
@@ -22,6 +23,7 @@ export function Policy() {
           return (
             <div className="grid">
               {source}
+              <RulesPanel />
               <Panel title="Could not load policy.json">
                 <p className="banner banner-bad">The runtime keeps using the last good copy until the file parses again.</p>
                 <pre className="code">{view.error}</pre>
@@ -34,7 +36,8 @@ export function Policy() {
         return (
           <div className="grid">
             {source}
-            <Panel title="Rules" flush actions={<span className="hint">First match wins</span>}>
+            <RulesPanel />
+            <Panel title="Rules in the policy" flush actions={<span className="hint">First match wins</span>}>
               <DataTable
                 wide
                 rows={rules}

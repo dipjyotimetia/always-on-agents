@@ -6,21 +6,27 @@ import { loadAgents } from "../../agent/custom-agents.js";
 import { listSkills, skillExists, skillFromUntrusted } from "../../memory/skills.js";
 import { readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
-import { loadPolicy } from "../../policy/policy.js";
+import { loadPolicy, type Policy } from "../../policy/policy.js";
+import { describeRule, standingRuleFor, type RuleDraft, type StandingRule } from "../../policy/rules.js";
+import { resolveSandbox } from "../../tools/sandbox.js";
+import { listAudit } from "../../ops/audit.js";
+import { SUSPICION_FLAGS } from "./types.js";
+import { listToolCalls, type ToolCallFilter } from "../../ops/tool-log.js";
+import { canTrigger, readTrigger } from "../../timers/triggers.js";
 import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
 import { listVault } from "../../vault/store.js";
 import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
-import { listRoutines, type Routine } from "../../timers/routines.js";
+import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../../timers/routines.js";
 import { errorMessage } from "../../util/errors.js";
 import { traceUrl } from "../../ops/telemetry.js";
-import { asRecord, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
+import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
 import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
 import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
 import { listOffers, outreachState } from "../../outbox/offers.js";
 import type {
-  ApprovalRow, CatalogResponse, EventRow, GoalsResponse, MemoryFileResponse, MemoryFileRow, OutboxRow, OutreachResponse,
-  PolicyView, RoutineRow, RoutineWithLastRun, SchedulesResponse, SecretsView, SessionDetail, SessionEventRow, SessionListRow,
+  ToolCallRow, ApprovalContext, ApprovalRow, AuditRow, CatalogResponse, EventRow, GoalsResponse, MemoryFileResponse, MemoryFileRow, OutboxRow, OutreachResponse,
+  PolicyView, RoutineRow, RoutineRunRow, RoutineWithLastRun, SchedulesResponse, StandingRuleRow, SecretsView, SessionDetail, SessionEventRow, SessionListRow,
   SessionRunRow, TimerRow, TranscriptEntry, UsageResponse, WalletView,
 } from "./types.js";
 
@@ -129,14 +135,72 @@ export function getSessionDetail(
   };
 }
 
-export function listApprovals(db: Db, limit = 100, pendingOnly = false): ApprovalRow[] {
-  return db.query<ApprovalRow, [number]>(
+type PendingCall = { status: string; sessionKey: string; toolName: string; arguments: string };
+
+/** Adds what the operator should know before deciding to each row; decided calls only keep the origin. */
+export function withApprovalContext<T extends PendingCall>(db: Db, config: Config, rows: T[]): (T & ApprovalContext)[] {
+  const policy = rows.some((row) => row.status === "pending") ? getPolicyView(config).policy : null;
+  const taintOf = db.query<{ tainted: number }, [string]>("SELECT tainted FROM sessions WHERE session_key = ?");
+  return rows.map((row) => {
+    const tainted = taintOf.get(row.sessionKey)?.tainted === 1;
+    const rule = row.status === "pending" && policy ? rememberedRule(db, config, policy, { ...row, tainted }) : undefined;
+    const args = recordOrEmpty(tryParseJson(row.arguments));
+    const replaced = row.status === "pending" && /^(sdk:)?save_routine$/.test(row.toolName) && findRoutine(db, stringField(args, "name")?.trim() ?? "");
+    return {
+      ...row, tainted,
+      note: replaced ? `This replaces the routine ${replaced.name} you have now: ${clip(replaced.instruction, 300)}` : null,
+      remember: rule ? `${describeRule(rule)}${rule.command ? "" : ", with any arguments"}` : null,
+    };
+  });
+}
+
+/** The rule "Always allow" adds for a waiting call, if one could answer it. */
+export function rememberedRule(
+  db: Db, config: Config, policy: Policy, call: { toolName: string; arguments: string; tainted: boolean },
+): RuleDraft | undefined {
+  // Without a sandbox every command asks, whatever the rules say.
+  if (/^(sdk:)?(run_command|Bash)$/.test(call.toolName) && !commandsSandboxed(config)) return undefined;
+  return standingRuleFor(db, policy, config.workspaceDir, {
+    toolName: call.toolName, args: recordOrEmpty(tryParseJson(call.arguments)), tainted: call.tainted,
+  });
+}
+
+export function commandsSandboxed(config: Config): boolean {
+  try {
+    return resolveSandbox(config) !== "none";
+  } catch {
+    return false;
+  }
+}
+
+export function ruleView(rule: StandingRule): StandingRuleRow {
+  return {
+    id: rule.id, tool: rule.tool, command: rule.command, cwd: rule.cwd, path: rule.path, host: rule.host, decision: rule.decision,
+    note: rule.note, createdBy: rule.created_by, createdAt: rule.created_at, expiresAt: rule.expires_at, lastUsedAt: rule.last_used_at, uses: rule.uses,
+  };
+}
+
+export function getAuditPage(db: Db, limit: number, cursor?: string): Page<AuditRow> {
+  const rows = listAudit(db, limit + 1, idCursor(cursor)).map(({ prev_hash: _previous, ...entry }) => entry);
+  return page(rows, limit, (row) => String(row.id));
+}
+
+export function getToolCallPage(db: Db, limit: number, filter: ToolCallFilter, cursor?: string): Page<ToolCallRow> {
+  const rows = listToolCalls(db, limit + 1, idCursor(cursor), filter).map((row) => ({
+    id: row.id, at: row.at, sessionKey: row.session_key, agent: row.agent, tool: row.tool, target: row.target, outcome: row.outcome, reason: row.reason,
+    tainted: row.tainted === 1, flags: SUSPICION_FLAGS.filter((flag) => row.flags.split(" ").includes(flag)), durationMs: row.duration_ms,
+  }));
+  return page(rows, limit, (row) => String(row.id));
+}
+
+export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly = false): ApprovalRow[] {
+  return withApprovalContext(db, config, db.query<Omit<ApprovalRow, keyof ApprovalContext>, [number]>(
     `SELECT id, session_key AS sessionKey, tool_name AS toolName, arguments_json AS arguments, status,
             created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt, resolved_by AS resolvedBy,
             executed_at AS executedAt, substr(COALESCE(result_json, ''), 1, 2000) AS result
      FROM deferred_calls ${pendingOnly ? "WHERE status = 'pending'" : ""}
      ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT ?`,
-  ).all(pendingOnly ? -1 : limit);
+  ).all(pendingOnly ? -1 : limit));
 }
 
 export function listSchedules(db: Db): SchedulesResponse {
@@ -148,18 +212,32 @@ export function listSchedules(db: Db): SchedulesResponse {
      ORDER BY t.due_at ASC LIMIT 100`,
   ).all();
   const routines = listRoutines(db).map((routine) => withLastRun(db, routine));
-  return { routines, timers };
+  const seen = db.query<{ source: string }, []>("SELECT DISTINCT source FROM events ORDER BY source LIMIT 200").all()
+    .map((row) => row.source);
+  return { routines, timers, eventSources: [...new Set(["email", "plugin", ...seen])].filter(canTrigger) };
+}
+
+export function getRoutineHistory(db: Db, name: string): RoutineRunRow[] {
+  return listRoutineHistory(db, name).map((row) => ({
+    eventId: row.event_id, sessionKey: row.session_key, status: row.status, attempts: row.attempts, error: row.last_error,
+    outcome: row.outcome, createdAt: row.created_at,
+  }));
 }
 
 /** A routine as the UI reads it. */
 export function routineView(routine: Routine): RoutineRow {
   return {
     name: routine.name, instruction: routine.instruction, timerId: routine.timer_id, dueAt: routine.due_at,
+    trigger: readTrigger(routine.trigger_json),
     everySeconds: routine.every_s, cron: routine.cron, agent: routine.agent, skill: routine.skill, status: routine.status,
   };
 }
 
 function withLastRun(db: Db, routine: Routine): RoutineWithLastRun {
+  if (routine.trigger_json !== null) {
+    const last = listRoutineHistory(db, routine.name).find((run) => run.outcome !== null);
+    return { ...routineView(routine), lastRun: last?.outcome ? { outcome: last.outcome, createdAt: last.created_at } : null };
+  }
   return {
     ...routineView(routine),
     lastRun: db.query<{ outcome: string; createdAt: string }, [string]>(

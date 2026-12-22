@@ -6,6 +6,7 @@ import { Writable } from "node:stream";
 import { loadConfig, operatorConfigDir } from "../core/config.js";
 import { openDb } from "../core/db.js";
 import { isRecord, parseJsonObject } from "../util/json.js";
+import { recordAudit } from "../ops/audit.js";
 import { revoke, setPassword, verifier } from "./sessions.js";
 import * as z from "zod/mini";
 import { api, issueText, routeUrl, type CallArgs, type Route } from "../http/ui/contract.js";
@@ -52,9 +53,14 @@ export async function authCommand(action: AuthAction, options: { passwordStdin?:
   if (action === "setup" && verifier(config)) throw new Error("Password already configured. Use auth change-password.");
   const db = openDb(config.dbPath);
   try {
-    if (action === "revoke-all") return revoke(db);
+    if (action === "revoke-all") {
+      revoke(db);
+      recordAudit(db, { actor: "cli", action: "operator.sign_out_all" });
+      return;
+    }
     const { current, password } = await passwords(options.passwordStdin === true, action);
     await setPassword(db, config, action, password, current);
+    recordAudit(db, { actor: "cli", action: "operator.password_set" });
     console.log("Password configured. Previous login sessions revoked.");
   } finally {
     db.close();

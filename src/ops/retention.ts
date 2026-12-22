@@ -1,5 +1,6 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
+import { pruneToolLog } from "./tool-log.js";
 import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
 
@@ -14,6 +15,7 @@ export type PruneResult = {
   transcriptFiles: number;
   sessions: number;
   approvals: number;
+  toolCalls: number;
 };
 
 function cutoff(now: Date, days: number): string {
@@ -26,12 +28,12 @@ function cutoff(now: Date, days: number): string {
  * sent or suppressed messages, old search index rows and per-run transcript
  * files. One-off sessions (background tasks and events without a session) and
  * closed ones go too once nothing is waiting in them, as do approvals that are
- * settled; conversations you can return to stay. Pending, failed, dead-lettered and uncertain rows, run_log (usage and
- * budgets) and the secret audit stay. A pruned event no longer dedupes a source
+ * settled, and logged tool calls; conversations you can return to stay. Pending, failed, dead-lettered and uncertain rows, run_log (usage and
+ * budgets), the audit log and the secret audit stay. A pruned event no longer dedupes a source
  * that redelivers the same id after the retention window.
  */
 export function pruneHistory(db: Db, config: Config, now = new Date()): PruneResult {
-  const result: PruneResult = { toolReplays: 0, events: 0, outbox: 0, transcriptIndex: 0, transcriptFiles: 0, sessions: 0, approvals: 0 };
+  const result: PruneResult = { toolReplays: 0, events: 0, outbox: 0, transcriptIndex: 0, transcriptFiles: 0, sessions: 0, approvals: 0, toolCalls: 0 };
   withTransaction(db, () => {
     result.toolReplays = db.prepare("DELETE FROM tool_idempotency WHERE created_at < ?")
       .run(cutoff(now, TOOL_REPLAY_TTL_DAYS)).changes;
@@ -50,6 +52,10 @@ export function pruneHistory(db: Db, config: Config, now = new Date()): PruneRes
     const settled = `status IN ('denied','expired','executed','failed') AND COALESCE(executed_at, resolved_at, created_at) < ?`;
     db.prepare(`DELETE FROM deferred_execution_attempts WHERE deferred_id IN (SELECT id FROM deferred_calls WHERE ${settled})`).run(before);
     result.approvals = db.prepare(`DELETE FROM deferred_calls WHERE ${settled}`).run(before).changes;
+    // At most once a day: each cut leaves an entry in the audit log.
+    if (db.query("SELECT 1 FROM tool_calls WHERE at < ? LIMIT 1").get(cutoff(now, config.retentionDays + 1))) {
+      result.toolCalls = pruneToolLog(db, before);
+    }
     result.transcriptIndex = db.prepare("DELETE FROM transcript_fts WHERE at < ?").run(before).changes;
   });
   if (config.retentionDays > 0) result.transcriptFiles = pruneFiles(config.transcriptsDir, now.getTime() - config.retentionDays * 86_400_000);

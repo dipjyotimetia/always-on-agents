@@ -1,3 +1,4 @@
+import type { RoutineSaveOptions } from "./runtime.js";
 import { Argument, Command, InvalidArgumentError, Option } from "commander";
 import { RESOLVED_BRAINS } from "../core/config.js";
 import { appVersion, buildReport } from "../core/version.js";
@@ -231,6 +232,37 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .argument("[json-args]", "tool arguments as a JSON object")
     .action(async (tool: string, json: string | undefined) => (await runtime()).policyCheck(tool, json));
 
+  const rule = program.command("rule").description("permission rules on top of policy.json; they apply at once");
+  rule.command("list").description("rules, newest first").action(async () => (await runtime()).ruleList());
+  for (const [action, decision, about] of [
+    ["allow", "allow", "always allow a call the agent would ask about (never in a conversation that read untrusted content)"],
+    ["ask", "ask", "ask first, even for a call the policy allows"],
+    ["deny", "deny", "never allow a call"],
+  ] as const) {
+    rule.command(action).argument("<tool>", "tool name; ask and deny take patterns such as mcp__github__*").description(about)
+      .option("--command <text>", decision === "allow" ? "the exact command" : "text the command contains")
+      .option("--cwd <folder>", "allow: the folder it runs in (default: the workspace)")
+      .option("--path <glob>", "file tools: files this applies to, such as **/invoices/**")
+      .option("--host <glob>", "web tools: hosts this applies to, such as *.example.com")
+      .option("--days <n>", "days until the rule ends (allow: 90 unless set)", integer("days", 1))
+      .option("--note <text>", "why, shown with the rule")
+      .action(async (tool: string, options: { command?: string; cwd?: string; path?: string; host?: string; note?: string; days?: number }) =>
+        (await runtime()).ruleAdd(decision, tool, options));
+  }
+  rule.command("remove").argument("<id>", "rule id", integer("id", 1)).description("remove a rule")
+    .action(async (id: number) => (await runtime()).ruleRemove(id));
+
+  const audit = program.command("audit").description("every operator decision and control change");
+  audit.command("list").argument("[limit]", "entries to show", integer("limit", 1), 50).description("newest entries")
+    .action(async (limit: number) => (await runtime()).auditList(limit));
+  audit.command("calls").argument("[limit]", "entries to show", integer("limit", 1), 50).description("the agent's tool calls, newest first")
+    .option("--flagged", "only calls that look suspicious")
+    .option("--session <key>", "only this conversation's")
+    .action(async (limit: number, options: { flagged?: boolean; session?: string }) => (await runtime()).auditCalls(limit, options));
+  audit.command("verify").description("check that no entry was changed or removed")
+    .option("--head <hash>", "a head hash you noted earlier, to detect a rewrite of the whole log")
+    .action(async (options: { head?: string }) => (await runtime()).auditVerify(options));
+
   const outbox = program.command("outbox").description("outgoing deliveries (local)");
   outbox.command("list").description("recent deliveries").action(async () => (await local()).outboxListCommand(false));
   outbox.command("uncertain").description("failed deliveries whose outcome is unknown")
@@ -273,17 +305,23 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   routine.command("save")
     .description("create or update a routine (the instruction is optional with --skill)")
     .argument("<name>")
-    .argument("<schedule>", "seconds, cron:EXPR or @daily")
+    .argument("[schedule]", "seconds, cron:EXPR or @daily; leave out with --on")
     .argument("[instruction...]")
+    .option("--on <source>", "start on each event from this source (email, plugin, or your webhook's) instead of a schedule")
+    .option("--where <condition>", "with --on: only events where field=value (exact) or field~value (contains); repeat for more",
+      (value: string, earlier: string[] | undefined) => [...(earlier ?? []), value])
+    .option("--max-per-hour <n>", "with --on: runs per hour; more events wait (default 6)", integer("max-per-hour", 1))
     .option("--agent <name>", "custom agent that runs it")
     .option("--skill <skill>", "approved skill whose instructions go in the prompt")
-    .action(async (name: string, when: string, instruction: string[], options: { agent?: string; skill?: string }) =>
-      (await runtime()).routineSave(name, when, words(instruction), options));
+    .action(async (name: string, when: string | undefined, instruction: string[], options: RoutineSaveOptions) =>
+      (await runtime()).routineSave(name, when === undefined ? [] : [when, ...instruction], options));
   routine.command("list").description("list routines").action(async () => (await runtime()).routineList());
   routine.command("pause").argument("<name>").description("pause a routine")
     .action(async (name: string) => (await runtime()).routinePause(name, true));
   routine.command("resume").argument("<name>").description("resume a routine")
     .action(async (name: string) => (await runtime()).routinePause(name, false));
+  routine.command("delete").argument("<name>").description("delete a routine")
+    .action(async (name: string) => (await runtime()).routineDelete(name));
   routine.command("test").argument("<name>").description("queue a run now")
     .action(async (name: string) => (await runtime()).routineTest(name));
   routine.command("history").argument("<name>").description("recent runs")
