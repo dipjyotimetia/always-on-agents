@@ -150,6 +150,8 @@ jobs:
           (cd "$dir" && curl -fsSLO "$base/gvisor.tar.bz2" && curl -fsSLO "$base/gvisor.tar.bz2.sha512" && sha512sum -c gvisor.tar.bz2.sha512)
           sudo mkdir -p /opt/gvisor && sudo tar -xjf "$dir/gvisor.tar.bz2" -C /opt/gvisor
           sudo /opt/gvisor/runsc install && sudo systemctl reload docker
+          # The reload returns before the daemon has read its new settings.
+          for _ in $(seq 1 30); do docker info --format '{{json .Runtimes}}' | grep -q runsc && break; sleep 1; done
           docker run -d --name gv --runtime=runsc $HARDENED $RUNTIME_ENV always-on-agents:ci
           for _ in $(seq 1 60); do docker exec gv bun -e "fetch('http://127.0.0.1:8787/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" && break; sleep 1; done
           docker exec gv uname -r | grep gvisor

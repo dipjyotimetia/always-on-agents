@@ -2,7 +2,7 @@ import type { AgentCard as Agent, PendingSkillCard, SkillCard } from "../../../s
 import { api } from "../../../src/http/ui/contract.js";
 import { QueryView } from "../components/ErrorState.js";
 import { IconAlert } from "../components/icons.js";
-import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton } from "../components/primitives.js";
+import { Badge, Button, Count, Disclosure, EmptyState, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { keys, useAction, useCatalog } from "../lib/queries.js";
 
@@ -73,18 +73,18 @@ export function Agents() {
             </div>
           ) : null}
           {data.pendingSkills.length ? (
-            <Panel title="Skills waiting for review" actions={<Badge tone="warn">{data.pendingSkills.length}</Badge>}>
+            <Panel title="Skills waiting for review" actions={<Count>{data.pendingSkills.length}</Count>} plain>
               <div className="cards">{data.pendingSkills.map((skill) => <Skill key={skill.name} skill={skill} pending={skill} />)}</div>
             </Panel>
           ) : null}
-          <Panel title="Agents" actions={<span className="hint mono">DATA_DIR/agents/*.md</span>}>
+          <Panel plain title="Agents" actions={<span className="hint mono">DATA_DIR/agents/*.md</span>}>
             {data.agents.length ? (
               <div className="cards">{data.agents.map((agent) => <AgentCard key={agent.name} agent={agent} />)}</div>
             ) : (
               <EmptyState>No custom agents. Add markdown files to DATA_DIR/agents.</EmptyState>
             )}
           </Panel>
-          <Panel title="Skills" actions={<span className="hint mono">DATA_DIR/skills/&lt;name&gt;/SKILL.md</span>}>
+          <Panel plain title="Skills" actions={<span className="hint mono">DATA_DIR/skills/&lt;name&gt;/SKILL.md</span>}>
             {data.skills.length ? (
               <div className="cards">{data.skills.map((skill) => <Skill key={skill.name} skill={skill} />)}</div>
             ) : (

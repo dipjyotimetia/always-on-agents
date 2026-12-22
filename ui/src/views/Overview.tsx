@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import type { DashboardSnapshot } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
 import { ApprovalCard } from "../components/ApprovalCard.js";
@@ -7,14 +7,18 @@ import { QueryView } from "../components/ErrorState.js";
 import { Feed } from "../components/FeedItem.js";
 import { LimitMeter, Limits } from "../components/Meter.js";
 import { NoticeList } from "../components/Notices.js";
-import { Badge, EmptyState, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
+import { Button, Count, EmptyState, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
 import { RunList } from "../components/RunCard.js";
-import { attention } from "../lib/attention.js";
+import { attention, type Notice } from "../lib/attention.js";
 import { count, plural, tokens, usd } from "../lib/format.js";
 import { selectActive, selectFeed, selectRunning, useLiveState } from "../lib/live.js";
 import { visibleFeed } from "../lib/live-reducer.js";
 import { useDashboard, useGoals } from "../lib/queries.js";
 import { formatRoute, sessionHref } from "../lib/route.js";
+
+/** Approvals and notices on this page before it links to the rest. */
+const SHOWN_APPROVALS = 3;
+const SHOWN_NOTICES = 4;
 
 function RunningNow() {
   const active = useLiveState(selectActive);
@@ -41,7 +45,7 @@ function Summary({ d }: { d: DashboardSnapshot }) {
   return (
     <section className="summary" aria-label="Today">
       <div className="summary-state">
-        <p className={`summary-headline ${running && !m.stopped ? "is-running" : ""}`}><span className="pulse-dot" aria-hidden="true" />{headline}</p>
+        <p className={`summary-headline ${running && !m.stopped ? "is-running" : ""}`}>{running && !m.stopped ? <span className="pulse-dot" aria-hidden="true" /> : null}{headline}</p>
         <p className="muted">
           {d.model && d.model !== d.brain ? `${d.model} on ${d.brain}` : d.brain || "no model"}
           {d.engine && d.engine !== "native" ? ` · ${d.engine}` : ""}
@@ -90,6 +94,22 @@ function GoalsStrip() {
   );
 }
 
+/** The first few, so that a bad day does not push the rest of the page out of sight. */
+function Attention({ items }: { items: readonly Notice[] }) {
+  const [all, setAll] = useState(false);
+  if (items.length === 0) return null;
+  // One more than the cut is shown as is: a button would take the same room.
+  const cut = !all && items.length > SHOWN_NOTICES + 1;
+  return (
+    <Panel
+      title="Needs attention" flush
+      actions={cut ? <Button variant="ghost" size="small" onClick={() => setAll(true)}>Show all {items.length}</Button> : null}
+    >
+      <NoticeList label="Needs attention" items={cut ? items.slice(0, SHOWN_NOTICES) : items} />
+    </Panel>
+  );
+}
+
 export function Overview() {
   const dashboard = useDashboard();
   return (
@@ -99,12 +119,17 @@ export function Overview() {
         return (
           <div className="grid">
             <Summary d={d} />
-            <NoticeList label="Needs attention" items={attention(d)} />
+            <Attention items={attention(d)} />
             <div className="grid cols-main">
               <div className="grid">
                 {pending.length ? (
-                  <Panel title="Needs your decision" actions={<Badge tone="warn">{d.metrics.deferredPending}</Badge>}>
-                    <div className="stack">{pending.map((row) => <ApprovalCard key={row.id} item={row} />)}</div>
+                  <Panel
+                    plain title="Needs your decision"
+                    actions={d.metrics.deferredPending > SHOWN_APPROVALS
+                      ? <a className="small" href={formatRoute({ view: "approvals", param: null })}>See all {d.metrics.deferredPending}</a>
+                      : <Count>{d.metrics.deferredPending}</Count>}
+                  >
+                    <div className="stack">{pending.slice(0, SHOWN_APPROVALS).map((row) => <ApprovalCard key={row.id} item={row} />)}</div>
                   </Panel>
                 ) : null}
                 <RunningNow />

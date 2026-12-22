@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ViewId } from "../lib/route.js";
 
-/** Inline SVG icons (24px grid, 1.8 stroke, currentColor). Decorative: hidden from screen readers. */
+/** Inline SVG icons (24px grid, 1.5 stroke, currentColor). Decorative: hidden from screen readers. */
 
 function Icon({ children, size = 18 }: { children: ReactNode; size?: number }) {
   return (
@@ -12,7 +12,7 @@ function Icon({ children, size = 18 }: { children: ReactNode; size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

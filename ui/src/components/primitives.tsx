@@ -7,6 +7,11 @@ export function Badge({ children, tone: given }: { children: ReactNode; tone?: T
   return <span className={`badge badge-${given ?? "neutral"}`}>{children}</span>;
 }
 
+/** How many wait, beside a title. */
+export function Count({ children }: { children: number }) {
+  return <span className="count">{children}</span>;
+}
+
 /** A status word with the tone its meaning implies. */
 export function StatusBadge({ status, tone: given }: { status: string | null | undefined; tone?: Tone }) {
   return <Badge tone={given ?? tone(status)}>{label(status)}</Badge>;
@@ -28,10 +33,14 @@ export function Button({
 }
 
 export function Panel({
-  title, actions, children, flush, className, id,
-}: { title: ReactNode; actions?: ReactNode; children: ReactNode; flush?: boolean; className?: string; id?: string }) {
+  title, actions, children, flush, plain, id,
+}: {
+  title: ReactNode; actions?: ReactNode; children: ReactNode; flush?: boolean;
+  /** No box of its own: the cards inside are the panes. */
+  plain?: boolean; id?: string;
+}) {
   return (
-    <section id={id} className={`panel ${className ?? ""}`} aria-labelledby={id ? `${id}-title` : undefined}>
+    <section id={id} className={plain ? "panel panel-plain" : "panel"} aria-labelledby={id ? `${id}-title` : undefined}>
       <header className="panel-head">
         <h2 id={id ? `${id}-title` : undefined}>{title}</h2>
         {actions ? <div className="panel-actions">{actions}</div> : null}

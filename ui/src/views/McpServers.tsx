@@ -9,7 +9,7 @@ import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Check, Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
-import { Badge, Button, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
+import { Badge, Button, Count, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { plural, type Tone } from "../lib/format.js";
 import {
@@ -358,7 +358,7 @@ export function McpServers({ route, navigate }: ViewProps) {
         return (
           <div className="grid">
             {mcp.elicitations.length && !adding ? (
-              <Panel title="Questions for you" actions={<Badge tone="warn">{mcp.elicitations.length}</Badge>}>
+              <Panel title="Questions for you" actions={<Count>{mcp.elicitations.length}</Count>} plain>
                 <div className="cards cards-wide">{mcp.elicitations.map((item) => <Elicitation key={item.id} item={item} />)}</div>
               </Panel>
             ) : null}
