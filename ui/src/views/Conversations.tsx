@@ -12,10 +12,10 @@ import { eventSummary, summaryText } from "../lib/describe-call.js";
 import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
 import { moveNewDraft, readDraft, readQueued, subscribeDrafts, takeDraft, updateQueued, writeDraft } from "../lib/drafts.js";
 import { useWorking } from "../lib/live.js";
-import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
-import { NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
+import { keys, useAction, useApprovals, useSessionDetail, useSessions } from "../lib/queries.js";
+import { formatRoute, NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
-import { addQueued, buildTranscript, sameItem, stillQueued, type Queued, type TranscriptItem } from "../lib/transcript.js";
+import { addQueued, buildTranscript, failedEvent, sameItem, stillQueued, type Queued, type TranscriptItem } from "../lib/transcript.js";
 
 type DetailTab = "transcript" | "runs" | "events";
 
@@ -180,7 +180,7 @@ function Transcript({ detail, queued, failed, working }: {
 const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+Enter to send)";
 
 function Composer({ sessionKey, focus, onSent, onShow }: {
-  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void; onShow(sessionKey: string): void;
+  sessionKey: string | null; focus: boolean; onSent(result: SendMessageResponse, text: string): void; onShow(sessionKey: string, typing: boolean): void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const text = useSyncExternalStore(subscribeDrafts, () => readDraft(sessionKey));
@@ -194,7 +194,7 @@ function Composer({ sessionKey, focus, onSent, onShow }: {
     onSuccess: (result, { text: sent }) => onSent(result, sent),
     next: (result) => {
       if (!sessionKey) moveNewDraft(result.sessionKey);
-      onShow(result.sessionKey);
+      onShow(result.sessionKey, document.activeElement === box.current);
     },
   });
   const submit = () => {
@@ -234,8 +234,32 @@ function Composer({ sessionKey, focus, onSent, onShow }: {
   );
 }
 
-function Detail({ sessionKey, composing, onBack, navigate }: {
-  sessionKey: string | null; composing: boolean; onBack(): void; navigate: ViewProps["navigate"];
+/** What this conversation waits for, which its messages do not say. */
+function Standing({ detail }: { detail: SessionDetail }) {
+  const approvals = useApprovals().data?.approvals ?? [];
+  const waiting = approvals.filter((row) => row.status === "pending" && row.sessionKey === detail.sessionKey).length;
+  const failed = failedEvent(detail.events);
+  return (
+    <>
+      {waiting ? (
+        <p className="banner banner-warn">
+          {plural(waiting, "action waits", "actions wait")} for your decision. <a href={formatRoute({ view: "approvals", param: null })}>Review</a>
+        </p>
+      ) : null}
+      {failed ? (
+        <p className="banner banner-bad wrap">
+          “{eventSummary(failed.payload)}” {failed.status === "dead" ? "could not be handled" : "failed, and is tried again"}{failed.lastError ? ` (${failed.lastError.slice(0, 200)}).` : "."}
+          {failed.status === "dead" ? <> <a href={formatRoute({ view: "logs", param: "dead" })}>Retry it in Logs</a></> : null}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function Detail({ sessionKey, focus, onBack, onStart }: {
+  sessionKey: string | null; focus: boolean; onBack(): void;
+  /** The first message made a conversation. `typing`: the operator is still in the message box. */
+  onStart(sessionKey: string, typing: boolean): void;
 }) {
   const detail = useSessionDetail(sessionKey);
   const queued = useSyncExternalStore(subscribeDrafts, readQueued);
@@ -270,7 +294,7 @@ function Detail({ sessionKey, composing, onBack, navigate }: {
               {data.title ? <span className="mono wrap">{sessionKey}</span> : null}
               <Badge tone="info">{data.engine}</Badge>
               {data.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-              <span>{plural(data.runs.length, "run")} · updated <Ago at={data.updatedAt} /></span>
+              <span>{plural(data.runs.length, "run")}{data.updatedAt ? <> · updated <Ago at={data.updatedAt} /></> : null}</span>
             </p>
           ) : null}
         </div>
@@ -298,6 +322,7 @@ function Detail({ sessionKey, composing, onBack, navigate }: {
           This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for your approval here.
         </p>
       ) : null}
+      {data ? <Standing detail={data} /> : null}
       {sessionKey && data ? (
         <div className="chat-tabs">
           <Tabs<DetailTab>
@@ -375,13 +400,13 @@ function Detail({ sessionKey, composing, onBack, navigate }: {
       ) : null}
       <Composer
         sessionKey={sessionKey}
-        focus={composing && sessionKey === null}
+        focus={focus}
         onSent={(result, text) => {
           updateQueued((current) => addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []));
         }}
-        onShow={(key) => {
+        onShow={(key, typing) => {
           setTab("transcript");
-          if (!sessionKey) navigate({ view: "sessions", param: key });
+          if (!sessionKey) onStart(key, typing);
         }}
       />
     </section>
@@ -393,6 +418,8 @@ export function Conversations({ route, navigate }: ViewProps) {
   const composing = route.param === NEW_SESSION;
   const key = composing ? null : route.param;
   const showDetail = route.param !== null;
+  /** The conversation just started from the message box, which keeps the focus. */
+  const [started, setStarted] = useState<string | null>(null);
   useListScroll(showDetail);
   return (
     <div className="split" data-detail={showDetail ? "true" : "false"}>
@@ -409,8 +436,11 @@ export function Conversations({ route, navigate }: ViewProps) {
       <Detail
         key={key ?? ""}
         sessionKey={key}
-        composing={composing}
-        navigate={navigate}
+        focus={composing || (key !== null && key === started)}
+        onStart={(next, typing) => {
+          setStarted(typing ? next : null);
+          navigate({ view: "sessions", param: next });
+        }}
         onBack={() => navigate({ view: "sessions", param: null })}
       />
     </div>

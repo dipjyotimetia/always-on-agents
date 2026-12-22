@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import { call } from "../lib/api.js";
+import { plural } from "../lib/format.js";
 import { blockers, deadEvents, streamNotice } from "../lib/attention.js";
 import { useSession } from "../lib/auth.js";
 import { selectRunning, useLiveState } from "../lib/live.js";
@@ -140,9 +141,12 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
       </div>
       <div className="topbar-actions">
         <span className={`pill pill-${streamTone} pill-stream`} title="Live feed connection"><span className="pill-text">{streamLabel}</span></span>
-        <span className={`pill pill-state ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}>
-          {stopped ? "Paused" : running ? `${running} running` : "Idle"}
-        </span>
+        {/* Says nothing while the page cannot know. */}
+        {stopped || (status !== "offline" && dashboard.data) ? (
+          <span className={`pill pill-state ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}>
+            {stopped ? "Paused" : running ? `${running} running` : "Idle"}
+          </span>
+        ) : null}
         <Button
           variant={stopped ? "primary" : "default"}
           className="pause-btn"
@@ -318,7 +322,7 @@ export function Shell({ route, navigate, loading, children }: {
     approvals: pending, mcp: data.mcp.elicitations.length, logs: deadEvents(data) + data.metrics.outboxFailed,
     agents: data.pendingSkills, plugins: data.plugins.length, webhooks: data.webhookProblems.length,
   } : {};
-  const stream = streamNotice(status);
+  const stream = streamNotice(status, dashboard.dataUpdatedAt);
   const notices = [...(data ? blockers(data) : []), ...(stream ? [stream] : [])];
   const name = dashboard.data?.agentName ?? whoami.agentName;
   useShortcuts(navigate, openHelp);
@@ -334,6 +338,9 @@ export function Shell({ route, navigate, loading, children }: {
       <div className="workspace">
         <TopBar view={route.view} onHelp={openHelp} />
         <NoticeList label="Status" items={notices} />
+        <p className="sr-only" role="status">
+          {[...notices.map((notice) => notice.title), ...(pending ? [`${plural(pending, "approval waits", "approvals wait")} for you.`] : [])].join(" ")}
+        </p>
         <main id="main" className="view" tabIndex={-1} aria-busy={loading}>{children}</main>
       </div>
       <MobileNav view={route.view} waiting={waiting} />

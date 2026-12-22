@@ -132,9 +132,10 @@ export const selectFeed = (state: LiveState) => state.feed;
 export const selectActive = (state: LiveState) => state.active;
 export const selectRunning = (state: LiveState) => state.active.size;
 
-/** Whether a run works on this conversation now. */
+/** Whether a run works on this conversation now, as far as the page can know. */
 export function useWorking(sessionKey: string | null): boolean {
   return useLiveState((state) => {
+    if (state.status === "offline") return false;
     for (const run of state.active.values()) if (run.sessionKey === sessionKey) return true;
     return false;
   });

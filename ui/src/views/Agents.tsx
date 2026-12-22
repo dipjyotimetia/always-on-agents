@@ -1,5 +1,6 @@
 import type { AgentCard as Agent, PendingSkillCard, SkillCard } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
+import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { IconAlert } from "../components/icons.js";
 import { Badge, Button, Count, Disclosure, EmptyState, Panel, Skeleton } from "../components/primitives.js";
@@ -26,6 +27,7 @@ function AgentCard({ agent }: { agent: Agent }) {
 }
 
 function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCard }) {
+  const confirm = useConfirm();
   const install = useAction({
     run: () => call(api.approveSkill, { params: { name: skill.name }, body: pending ? { version: pending.version } : {} }),
     success: `Installed ${skill.name}`,
@@ -37,6 +39,11 @@ function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCar
     invalidates: [keys.catalog],
   });
   const busy = install.isPending || reject.isPending || install.isSuccess || reject.isSuccess;
+  const askReject = async () => {
+    if (await confirm({
+      title: `Reject ${skill.name}?`, body: "The proposed text is deleted. This cannot be undone, but the agent may propose it again.", confirm: "Reject skill", tone: "danger",
+    })) reject.mutate(undefined);
+  };
   return (
     <article className={pending ? "card card-attn" : "card"}>
       <div className="card-head">
@@ -50,7 +57,7 @@ function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCar
       {pending ? (
         <div className="actions">
           <Button variant="primary" disabled={busy} onClick={() => install.mutate(undefined)}>Install</Button>
-          <Button variant="danger" disabled={busy} onClick={() => reject.mutate(undefined)}>Reject</Button>
+          <Button variant="danger" disabled={busy} onClick={() => void askReject()}>Reject</Button>
         </div>
       ) : null}
     </article>

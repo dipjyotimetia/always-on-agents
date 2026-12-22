@@ -226,6 +226,12 @@ export type ManagedRoutine = {
   setBy: string | null;
 };
 
+/** GET /api/schedules. */
+export type SchedulesView = SchedulesResponse & {
+  /** The zone routines are evaluated in, such as "Asia/Kolkata"; the browser's can be another. */
+  timeZone: string;
+};
+
 export type SchedulesResponse = {
   managed: ManagedRoutine[];
   routines: RoutineWithLastRun[];

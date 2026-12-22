@@ -21,6 +21,7 @@ import { useRecordDraft } from "../lib/record-draft.js";
 import { keys, useAction, useDashboard } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
+import { FormProblem } from "./FormProblem.js";
 
 const NEW = "new";
 
@@ -106,7 +107,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
     >
       <div className="form-row">
         <Field label="Name" hint="Letters, digits and hyphens. Tools appear as mcp_name__tool.">
-          <input required maxLength={32} pattern="[A-Za-z][A-Za-z0-9\-]*" autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => set("name", event.target.value)} />
+          <input required maxLength={32} pattern="[A-Za-z][A-Za-z0-9\-]*" title="Letters, digits and hyphens, starting with a letter." autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => set("name", event.target.value)} />
         </Field>
         <Field label="Address">
           <input required type="url" maxLength={2000} placeholder="https://example.com/mcp" spellCheck={false} value={draft.url} onChange={(event) => set("url", event.target.value)} />
@@ -184,6 +185,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
           <Select value={draft.logLevel} options={["", ...LOG_LEVELS]} labels={{ "": "Server default" }} onChange={(value) => set("logLevel", value)} />
         </Field>
       </Disclosure>
+      <FormProblem action={save} />
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending}>{server ? "Save changes" : "Add server"}</Button>
       </div>
@@ -343,6 +345,7 @@ function Elicitation({ item }: { item: PublicElicitation }) {
           </div>
         );
       })}
+      <FormProblem action={answer} />
       <div className="actions">
         <Button type="submit" variant="primary" size="large" disabled={busy}>{item.requests.some((request) => request.mode === "url") ? "Done, continue" : "Send answer"}</Button>
         {canDecline ? <Button size="large" disabled={busy} onClick={() => answer.mutate("decline")}>Decline</Button> : null}

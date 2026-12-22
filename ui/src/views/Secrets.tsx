@@ -29,6 +29,10 @@ function outcomeTone(outcome: SecretAuditOutcome) {
   return outcome === "used" ? "ok" : outcome === "requested" ? "warn" : "bad";
 }
 
+/** An entry past its date is refused, whatever its row still says. */
+const vaultStatus = ({ status, expiresAt }: { status: string; expiresAt: string | null }) =>
+  status === "active" && expiresAt !== null && Date.parse(expiresAt) <= Date.now() ? "expired" : status;
+
 export function Secrets() {
   const secrets = useSecrets();
   return (
@@ -36,6 +40,7 @@ export function Secrets() {
       {(view) => (
         <div className="grid">
           <Panel title="Source">
+            <div className="stack">
             <KeyValue
               items={[
                 { term: "Catalog", value: view.path, mono: true },
@@ -44,6 +49,7 @@ export function Secrets() {
               ]}
             />
             {view.error ? <><p className="banner banner-bad">Some of the catalog is not in use.</p><pre className="code">{view.error}</pre></> : null}
+            </div>
           </Panel>
           <Panel title="Catalog" flush actions={<span className="hint">Values are never shown here or to the agent</span>}>
             <DataTable
@@ -76,7 +82,7 @@ export function Secrets() {
                 { header: "Label", className: "wrap", render: (entry) => entry.label },
                 { header: "Version", num: true, render: (entry) => entry.version },
                 { header: "Expires", className: "nowrap", render: (entry) => (entry.expiresAt ? <Ago at={entry.expiresAt} /> : "never") },
-                { header: "Status", render: (entry) => <StatusBadge status={entry.status} tone={entry.status === "active" ? "ok" : "warn"} /> },
+                { header: "Status", render: (entry) => <StatusBadge status={vaultStatus(entry)} tone={vaultStatus(entry) === "active" ? "ok" : "warn"} /> },
               ]}
             />
           </Panel>

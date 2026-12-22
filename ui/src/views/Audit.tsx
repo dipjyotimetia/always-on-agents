@@ -92,7 +92,7 @@ function ToolCalls({ show, setShow }: { show: ToolCallShow; setShow(show: ToolCa
                   </>
                 ),
               },
-              { header: "Stands out", className: "wrap", render: (row) => <div className="flags">{row.flags.map((flag) => <Badge key={flag} tone="bad">{FLAG_WORDS[flag]}</Badge>)}</div> },
+              { header: "Stands out", className: "wrap", render: (row) => (row.flags.length ? <div className="flags">{row.flags.map((flag) => <Badge key={flag} tone="bad">{FLAG_WORDS[flag]}</Badge>)}</div> : null) },
               {
                 header: "Conversation",
                 className: "small wrap",

@@ -17,7 +17,7 @@ import {
   type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
   type McpServerResponse, type McpTestResponse, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
   type OkResponse, type OutboxResponse, type OutreachResponse, type PluginsResponse, type PolicyView, type ReopenResponse,
-  type RoutineHistoryResponse, type RoutineRunResponse, type RoutineToggleResponse, type RuleResponse, type RulesResponse, type SchedulesResponse, type SecretsView,
+  type RoutineHistoryResponse, type RoutineRunResponse, type RoutineToggleResponse, type RuleResponse, type RulesResponse, type SchedulesView, type SecretsView,
   type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
   type SystemStatus, type TasksResponse, type UsageResponse, type WalletView, type WebhookSavedResponse, type WebhooksResponse, type WhoamiResponse,
 } from "./types.js";
@@ -136,7 +136,7 @@ export const controlRoutes = {
     params: z.object({ id: segment("invalid task id") }),
     returns: returns<OkResponse>(),
   }),
-  schedules: route({ method: "GET", path: "/api/schedules", returns: returns<SchedulesResponse>() }),
+  schedules: route({ method: "GET", path: "/api/schedules", returns: returns<SchedulesView>() }),
   catalog: route({ method: "GET", path: "/api/catalog", returns: returns<CatalogResponse>() }),
   memory: route({ method: "GET", path: "/api/memory", returns: returns<MemoryResponse>() }),
   memoryFile: route({

@@ -1,4 +1,4 @@
-import type { SessionDetail, TranscriptEntry } from "../../../src/http/ui/types.js";
+import type { SessionDetail, SessionEventRow, TranscriptEntry } from "../../../src/http/ui/types.js";
 import { isRecord, records, str } from "./guards.js";
 
 /** Turns a stored transcript into the bubbles the Conversations view shows. Pure. */
@@ -68,6 +68,12 @@ export function buildTranscript(entries: readonly TranscriptEntry[]): Transcript
     });
   });
   return out;
+}
+
+/** The newest event that was tried, when that failed: its text is in no transcript. It waits as "pending" between tries. Newest first. */
+export function failedEvent(events: readonly SessionEventRow[]): SessionEventRow | undefined {
+  const tried = events.find((event) => event.status === "done" || event.status === "dead" || event.lastError);
+  return tried?.status === "done" ? undefined : tried;
 }
 
 /** Whether an item shows the same as before. A refetch keeps the objects that did not change, so `===` is enough. */

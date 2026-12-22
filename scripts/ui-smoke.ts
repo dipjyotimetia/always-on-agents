@@ -296,6 +296,16 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   const decided = getDeferredCall(runtime.db, ids.approvalId)?.status;
   if (decided !== "approved" && decided !== "executed" && decided !== "failed") fail(`approve: status is ${decided}`);
 
+  // The conversation of a waiting call says so, and a decision leaves the keyboard at the next card.
+  await page.goto(`${base}/ui#/sessions/ui%3Ainbox-triage`);
+  await page.locator(".banner", { hasText: "1 action waits for your decision" }).getByRole("link", { name: "Review" }).click();
+  await page.waitForURL(/#\/approvals$/, { timeout: 4_000 });
+  createDeferredCall(runtime.db, { sessionKey: "ui:disk", toolName: "run_command", args: { command: "df -h /mnt/smoke" } });
+  const last = page.locator(".approval-pending", { hasText: "df -h /mnt/smoke" });
+  await last.getByRole("button", { name: "Deny" }).press("Enter");
+  await last.waitFor({ state: "detached", timeout: 8_000 });
+  if (!await page.locator(".approval h3:focus").count()) fail("approvals: a decision lost the focus");
+
   // Send a message in a new conversation; the mock brain answers with notify_user.
   await page.goto(`${base}/ui#/sessions`);
   await settle(page);
@@ -305,6 +315,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast(/Sent/);
   await page.waitForURL(/#\/sessions\/ui%3A/, { timeout: 8_000 });
   await page.locator(".msg-agent", { hasText: "Acknowledged" }).first().waitFor({ timeout: 15_000 });
+  if (!await page.locator("#composer:focus").count()) fail("chat: the message box lost the focus");
   await shot(page, "action-sent-message", false);
 
   // Pause and resume the agent.

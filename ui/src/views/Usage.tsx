@@ -10,6 +10,7 @@ import { call } from "../lib/api.js";
 import { clearDeposit, depositKey, readDeposit, subscribeDrafts, writeDeposit } from "../lib/drafts.js";
 import { count, tokens, usd, usdExact } from "../lib/format.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
+import { FormProblem } from "./FormProblem.js";
 
 const RANGES = [7, 14, 30, 90] as const;
 type Range = (typeof RANGES)[number];
@@ -55,6 +56,7 @@ function FundForm() {
     onSuccess: clearDeposit,
   });
   return (
+    <>
     <form
       className="fund"
       onSubmit={(event) => {
@@ -72,6 +74,8 @@ function FundForm() {
       </label>
       <Button type="submit" variant="primary" disabled={fund.isPending}>Add funds</Button>
     </form>
+    <FormProblem action={fund} />
+    </>
   );
 }
 
@@ -97,7 +101,8 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
   );
 }
 
-function UsageBody({ usage, wallet, days, setDays }: { usage: UsageResponse; wallet: WalletView | undefined; days: Range; setDays(days: Range): void }) {
+function UsageBody({ usage, wallet, days }: { usage: UsageResponse; wallet: ReturnType<typeof useWallet>; days: Range }) {
+  const view = wallet.data;
   return (
     <>
       <Stats>
@@ -105,15 +110,12 @@ function UsageBody({ usage, wallet, days, setDays }: { usage: UsageResponse; wal
         <Stat label="Runs" value={count(usage.totals.runs)} />
         <Stat label="Input tokens" value={tokens(usage.totals.tokensIn)} />
         <Stat label="Output tokens" value={tokens(usage.totals.tokensOut)} />
-        <Stat label="Wallet available" value={wallet ? (wallet.open ? usdExact(wallet.availableUsd) : "Off") : "…"} />
-        <Stat label="Wallet held" value={wallet?.open ? usdExact(wallet.heldUsd) : "—"} />
+        <Stat label="Wallet available" value={view ? (view.open ? usdExact(view.availableUsd) : "Off") : wallet.isError ? "Unknown" : "…"} />
+        <Stat label="Wallet held" value={view?.open ? usdExact(view.heldUsd) : "—"} />
       </Stats>
-      <Panel
-        title="Spend per day"
-        actions={<Tabs<Range> label="Range" value={days} onChange={setDays} options={RANGES.map((value) => ({ value, label: `${value} days` }))} />}
-      >
+      <Panel title="Spend per day">
         <BarChart bars={spendBars(usage.rows, days)} label={`Estimated spend per day, last ${days} days`} />
-        <p className="hint-block">Estimates use each model’s list price, which DATA_DIR/pricing.json can override, or the cost the Agent SDK reports.</p>
+        <p className="hint-block">Days start at midnight UTC. Estimates use each model’s list price, which DATA_DIR/pricing.json can override, or the cost the Agent SDK reports.</p>
       </Panel>
       <div className="grid cols-even">
         <Panel title="By agent" flush>
@@ -155,11 +157,15 @@ export function Usage() {
   const wallet = useWallet();
   return (
     <div className="grid">
+      {/* Outside the query: a new range loads anew, and its button would lose the keyboard's focus. */}
+      <div className="view-tabs">
+        <Tabs<Range> label="Range" value={days} onChange={setDays} options={RANGES.map((value) => ({ value, label: `${value} days` }))} />
+      </div>
       <QueryView query={usage} skeleton={<><Skeleton lines={2} block /><Skeleton lines={6} /></>}>
-        {(data) => <UsageBody usage={data} wallet={wallet.data} days={days} setDays={setDays} />}
+        {(data) => <UsageBody usage={data} wallet={wallet} days={days} />}
       </QueryView>
       {/* Outside the range's query, so that it stays while another range loads. */}
-      {wallet.data ? <WalletPanel wallet={wallet.data} /> : null}
+      <QueryView query={wallet} skeleton={<Skeleton lines={4} block />}>{(data) => <WalletPanel wallet={data} />}</QueryView>
     </div>
   );
 }

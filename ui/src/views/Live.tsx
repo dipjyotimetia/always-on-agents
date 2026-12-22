@@ -6,6 +6,7 @@ import { TaskList } from "../components/TaskList.js";
 import { RunList } from "../components/RunCard.js";
 import { IconPause, IconPlay } from "../components/icons.js";
 import { selectActive, selectFeed, useClearFeed, useLiveState } from "../lib/live.js";
+import { useStreamStatus } from "../lib/stream-status.js";
 import { feedSessions, visibleFeed, type FeedFilter } from "../lib/live-reducer.js";
 
 const FILTERS: readonly { value: FeedFilter; label: string }[] = [
@@ -17,7 +18,8 @@ const FILTERS: readonly { value: FeedFilter; label: string }[] = [
 
 function RunningNow() {
   const active = useLiveState(selectActive);
-  return <Panel title="Running now"><RunList runs={[...active.values()]} /></Panel>;
+  const offline = useStreamStatus() === "offline";
+  return <Panel title={offline ? "Running when last seen" : "Running now"}><RunList runs={[...active.values()]} /></Panel>;
 }
 
 export function Live() {
@@ -49,7 +51,6 @@ export function Live() {
               size="small"
               variant="ghost"
               icon={frozen ? <IconPlay /> : <IconPause />}
-              aria-pressed={frozen !== null}
               onClick={() => setFrozen(frozen ? null : live)}
             >
               {frozen ? `Resume${newer > 0 ? ` (${newer} new)` : ""}` : "Pause scroll"}

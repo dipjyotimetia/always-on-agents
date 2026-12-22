@@ -14,7 +14,8 @@ import { count, plural, tokens, usd } from "../lib/format.js";
 import { selectActive, selectFeed, selectRunning, useLiveState } from "../lib/live.js";
 import { visibleFeed } from "../lib/live-reducer.js";
 import { useDashboard, useGoals } from "../lib/queries.js";
-import { formatRoute, sessionHref } from "../lib/route.js";
+import { useStreamStatus } from "../lib/stream-status.js";
+import { formatRoute, NEW_SESSION, sessionHref } from "../lib/route.js";
 
 /** Approvals and notices on this page before it links to the rest. */
 const SHOWN_APPROVALS = 3;
@@ -22,9 +23,10 @@ const SHOWN_NOTICES = 4;
 
 function RunningNow() {
   const active = useLiveState(selectActive);
+  const offline = useStreamStatus() === "offline";
   if (active.size === 0) return null;
   return (
-    <Panel title="Running now" actions={<a className="small" href={formatRoute({ view: "live", param: null })}>Open live view</a>}>
+    <Panel title={offline ? "Running when last seen" : "Running now"} actions={<a className="small" href={formatRoute({ view: "live", param: null })}>Open live view</a>}>
       <RunList runs={[...active.values()]} />
     </Panel>
   );
@@ -37,15 +39,18 @@ function LiveActivity() {
 }
 
 function Summary({ d }: { d: DashboardSnapshot }) {
-  const running = useLiveState(selectRunning);
   const m = d.metrics;
+  const running = useLiveState(selectRunning);
+  const offline = useStreamStatus() === "offline";
+  const works = running > 0 && !m.stopped && !offline;
   const waiting = (m.events["pending"] ?? 0) + (m.events["running"] ?? 0);
   const retrying = m.events["failed"] ?? 0;
-  const headline = m.stopped ? "Paused" : m.budgetReached ? "Waiting for tomorrow" : running ? `Working on ${plural(running, "run")}` : "Idle, ready for work";
+  const headline = m.stopped ? "Paused" : m.budgetReached ? "Waiting for tomorrow"
+    : offline ? (running ? `Last seen working on ${plural(running, "run")}` : "Last seen idle") : running ? `Working on ${plural(running, "run")}` : "Idle, ready for work";
   return (
     <section className="summary" aria-label="Today">
       <div className="summary-state">
-        <p className={`summary-headline ${running && !m.stopped ? "is-running" : ""}`}>{running && !m.stopped ? <span className="pulse-dot" aria-hidden="true" /> : null}{headline}</p>
+        <p className={`summary-headline ${works ? "is-running" : ""}`}>{works ? <span className="pulse-dot" aria-hidden="true" /> : null}{headline}</p>
         <p className="muted">
           {d.model && d.model !== d.brain ? `${d.model} on ${d.brain}` : d.brain || "no model"}
           {d.engine && d.engine !== "native" ? ` · ${d.engine}` : ""}
@@ -72,21 +77,33 @@ function GoalsStrip() {
       <QueryView query={goals} skeleton={<Skeleton lines={2} />}>
         {(data) => {
           const active = data.goals.filter((goal) => goal.status === "active");
+          const beats = data.heartbeat.routine?.status === "active";
           if (active.length === 0) {
-            return <EmptyState>No active goals. Ask the agent in a conversation to set one; the heartbeat then advances it.</EmptyState>;
+            return (
+              <EmptyState action={<a className="btn btn-small" href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start a conversation</a>}>
+                No active goals. Ask the agent to set one. {beats ? "The heartbeat then works on it." : "To have it work on goals by itself, turn on the heartbeat."}
+              </EmptyState>
+            );
           }
           return (
-            <ul className="goal-strip">
-              {active.map((goal) => (
-                <li key={goal.slug}>
-                  <a href={formatRoute({ view: "goals", param: goal.slug })} className="goal-strip-item">
-                    <span className="goal-strip-slug mono">{goal.slug}</span>
-                    <span className="goal-strip-outcome">{goal.outcome.split("\n")[0]}</span>
-                    {goal.nextStep ? <span className="muted small">Next: {goal.nextStep.split("\n")[0]}</span> : null}
-                  </a>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="goal-strip">
+                {active.map((goal) => (
+                  <li key={goal.slug}>
+                    <a href={formatRoute({ view: "goals", param: goal.slug })} className="goal-strip-item">
+                      <span className="goal-strip-slug mono">{goal.slug}</span>
+                      <span className="goal-strip-outcome">{goal.outcome.split("\n")[0]}</span>
+                      {goal.nextStep ? <span className="muted small">Next: {goal.nextStep.split("\n")[0]}</span> : null}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+              {beats ? null : (
+                <p className="hint-block">
+                  The heartbeat is off, so nothing works on these by itself. <a href={formatRoute({ view: "goals", param: null })}>Turn it on</a>
+                </p>
+              )}
+            </>
           );
         }}
       </QueryView>

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { WebhookRow, BrowserTab, RoutineRow, SchedulesResponse, SessionEventRow, TranscriptEntry } from "../src/http/ui/types.js";
 import { SESSION_KEY } from "../src/http/ui/contract.js";
@@ -8,6 +8,9 @@ import {
 } from "../ui/src/lib/drafts.js";
 import { prettyJson } from "../ui/src/lib/format.js";
 import { withServer } from "../ui/src/lib/mcp-form.js";
+import { streamNotice } from "../ui/src/lib/attention.js";
+import { initialLiveState, liveReducer } from "../ui/src/lib/live-reducer.js";
+import { openStream } from "../ui/src/lib/stream.js";
 import { keys, topicKeys } from "../ui/src/lib/query-keys.js";
 import { formatRoute, NEW_SESSION, parseHash } from "../ui/src/lib/route.js";
 import { withRoutine } from "../ui/src/lib/routine-form.js";
@@ -15,7 +18,7 @@ import { newId } from "../ui/src/lib/new-id.js";
 import { rebase } from "../ui/src/lib/record-draft.js";
 import { pickTab } from "../ui/src/lib/screen.js";
 import { withWebhook } from "../ui/src/lib/webhook-form.js";
-import { addQueued, stillQueued, type Queued } from "../ui/src/lib/transcript.js";
+import { addQueued, failedEvent, stillQueued, type Queued } from "../ui/src/lib/transcript.js";
 
 describe("approval cards", () => {
   const old = "const LIMITS = {\n  a: 1,\n};\n".repeat(12);
@@ -91,6 +94,7 @@ describe("the browser view", () => {
 
 it("refetches a routine's history and last run when an event or a run changes", () => {
   expect(topicKeys(["events"])).toContainEqual(keys.schedules);
+  expect(topicKeys(["events"])).toContainEqual(["session"]);
   expect(topicKeys(["runs"])).toContainEqual(keys.schedules);
   expect(topicKeys(["runs"])).toContainEqual(keys.goals);
   expect(keys.routineHistory("x").slice(0, 1)).toEqual([...keys.schedules]);
@@ -245,4 +249,49 @@ it("a form keeps what was edited in it and takes the rest from a record changed 
   const after = { approval: "always", url: "https://b", roots: ["x", "y"] };
   expect(rebase({ ...before, url: "https://mine" }, before, after)).toEqual({ ...after, url: "https://mine" });
   expect(rebase(before, before, after)).toEqual(after);
+});
+
+describe("a lost connection", () => {
+  it("stays offline while it tries again, until the server answers", () => {
+    const offline = liveReducer(initialLiveState, { type: "status", status: "offline" });
+    expect(liveReducer(offline, { type: "status", status: "connecting" }).status).toBe("offline");
+    expect(liveReducer(offline, { type: "status", status: "live" }).status).toBe("live");
+  });
+
+  it("says how old the page is and promises no refresh", () => {
+    const at = new Date(2026, 0, 2, 9, 5, 7).getTime();
+    expect(streamNotice("offline", at)?.detail).toBe("Reconnecting. The agent's state was last read at 09:05:07.");
+    expect(streamNotice("offline", 0)?.detail).toBe("Reconnecting.");
+    expect(streamNotice("live", at)).toBeUndefined();
+  });
+
+  it("gives up on a server that takes the connection and never answers", async () => {
+    jest.useFakeTimers();
+    const hang = Object.assign((_input: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    }), { preconnect: () => undefined });
+    const fetching = spyOn(globalThis, "fetch").mockImplementation(hang);
+    const seen: string[] = [];
+    const none = () => undefined;
+    const stop = openStream({ since: () => 0, onHello: none, onEvent: none, onChanged: none, onUnauthorized: none, onStatus: (status) => seen.push(status) });
+    try {
+      jest.advanceTimersByTime(16_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      expect(seen.slice(0, 2)).toEqual(["connecting", "offline"]);
+    } finally {
+      stop();
+      fetching.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+});
+
+it("names the message a conversation could not handle, until a later one is", () => {
+  const event = (id: number, status: string, lastError: string | null = null): SessionEventRow =>
+    ({ id, status, source: "ui", attempts: 1, lastError, createdAt: "", payload: "" });
+  expect(failedEvent([event(3, "pending"), event(2, "dead"), event(1, "done")])?.id).toBe(2);
+  expect(failedEvent([event(2, "pending", "HTTP 500")])?.id).toBe(2);
+  expect(failedEvent([event(3, "done"), event(2, "dead")])).toBeUndefined();
+  expect(failedEvent([event(3, "running")])).toBeUndefined();
+  expect(failedEvent([])).toBeUndefined();
 });

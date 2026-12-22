@@ -18,6 +18,7 @@ import { useRecordDraft } from "../lib/record-draft.js";
 import {
   EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, withWebhook, type WebhookDraft,
 } from "../lib/webhook-form.js";
+import { FormProblem } from "./FormProblem.js";
 
 const NEW = "new webhook";
 const GUIDE = "https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/webhooks.md#let-services-on-the-internet-reach-it";
@@ -87,7 +88,7 @@ function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; 
         <div className="form-row">
           <Field label="Service"><Select value={draft.type} options={WEBHOOK_TYPES} labels={TYPE_LABELS} onChange={(type) => setDraft((current) => withType(current, type))} /></Field>
           <Field label="Name" hint="Lowercase letters, digits and hyphens. Routines start on this name.">
-            <input required maxLength={30} pattern="[a-z][a-z0-9\-]*" autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
+            <input required maxLength={30} pattern="[a-z][a-z0-9\-]*" title="Lowercase letters, digits and hyphens, starting with a letter." autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
           </Field>
         </div>
       )}
@@ -97,7 +98,7 @@ function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; 
       {usesHeader(draft.type) ? (
         <div className="form-row">
           <Field label="Header" hint={draft.type === "hmac" ? "The one that holds the signature." : "The one that holds the token."}>
-            <input required maxLength={64} pattern="[A-Za-z0-9\-]+" placeholder={draft.type === "hmac" ? "X-Signature" : "Authorization"} autoComplete="off" spellCheck={false} value={draft.header} onChange={(event) => change({ header: event.target.value })} />
+            <input required maxLength={64} pattern="[A-Za-z0-9\-]+" title="A header name: letters, digits and hyphens." placeholder={draft.type === "hmac" ? "X-Signature" : "Authorization"} autoComplete="off" spellCheck={false} value={draft.header} onChange={(event) => change({ header: event.target.value })} />
           </Field>
           {draft.type === "hmac" ? (
             <>
@@ -125,13 +126,18 @@ function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; 
         ) : null}
       </div>
       <Check label="Accept events" hint="Off keeps these settings and refuses requests." checked={draft.enabled} onChange={(enabled) => change({ enabled })} />
+      <FormProblem action={save} />
       <div className="actions"><Button type="submit" variant="primary" disabled={save.isPending}>{hook ? "Save changes" : "Add webhook"}</Button></div>
     </form>
   );
 }
 
+function useStartedBy(hook: WebhookRow) {
+  return useSchedules().data?.routines.filter((routine) => routine.trigger?.source === hook.name) ?? [];
+}
+
 function Routines({ hook }: { hook: WebhookRow }) {
-  const routines = useSchedules().data?.routines.filter((routine) => routine.trigger?.source === hook.name) ?? [];
+  const routines = useStartedBy(hook);
   return (
     <div className="stack">
       {routines.length ? (
@@ -156,6 +162,7 @@ function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
     invalidates: [keys.webhooks, keys.secrets],
     next: onBack,
   });
+  const started = useStartedBy(hook).map((routine) => routine.name);
   const { tone, text } = state(hook);
   const setup = SETUP_HINTS[hook.type];
   return (
@@ -173,7 +180,7 @@ function WebhookDetail({ hook, funnel, secret, onSaved, onBack }: {
           onClick={async () => {
             const ok = await confirm({
               title: `Remove ${hook.name}?`,
-              body: "Its address stops working, and a secret kept here for it is retired. Events already received stay.",
+              body: `Its address stops working, and a secret kept here for it is retired. Events already received stay.${started.length ? ` Nothing starts ${started.join(", ")} any more.` : ""}`,
               confirm: "Remove webhook",
               tone: "danger",
             });

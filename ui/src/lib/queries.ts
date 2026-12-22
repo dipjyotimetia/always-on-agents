@@ -236,14 +236,16 @@ export function useAction<TArgs, TResult>(options: {
   next?: (result: TResult, args: TArgs) => void;
 }) {
   const shown = useRef(false);
+  const pressed = useRef<Element | null>(null);
   useEffect(() => {
     shown.current = true;
     return () => { shown.current = false; };
   }, []);
   const client = useQueryClient();
   const toast = useToast();
-  return useMutation({
+  const mutation = useMutation({
     mutationFn: options.run,
+    onMutate: () => { pressed.current = document.activeElement; },
     onSuccess: (result, args) => {
       toast(typeof options.success === "string" ? options.success : options.success(result, args));
       invalidate(client, [keys.dashboard, ...options.invalidates]);
@@ -252,4 +254,13 @@ export function useAction<TArgs, TResult>(options: {
     },
     onError: (error) => toast(errorText(error), true),
   });
+  const { isPending } = mutation;
+  // A button loses the focus while it is disabled: give it back once it works again.
+  useEffect(() => {
+    if (isPending) return;
+    const button = pressed.current;
+    pressed.current = null;
+    if (button instanceof HTMLElement && document.activeElement === document.body) button.focus({ preventScroll: true });
+  }, [isPending]);
+  return mutation;
 }

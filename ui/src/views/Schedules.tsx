@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { ManagedRoutine, RoutineWithLastRun, SchedulesResponse, TimerRow } from "../../../src/http/ui/types.js";
+import type { ManagedRoutine, RoutineWithLastRun, SchedulesView, TimerRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
@@ -16,6 +16,7 @@ import { keys, useAction, useCatalog, useRoutineHistory, useSchedules } from "..
 import { useRecordDraft } from "../lib/record-draft.js";
 import { addCondition, CONDITION_OPS, routineBody, routineDraft, START_LABELS, STARTS, startsWhen, withRoutine, type RoutineDraft } from "../lib/routine-form.js";
 import { formatRoute, NEW_ROUTINE, sessionHref, type ViewProps } from "../lib/route.js";
+import { FormProblem } from "./FormProblem.js";
 
 const routineHref = (name: string) => formatRoute({ view: "schedules", param: name });
 
@@ -34,8 +35,8 @@ function RoutineActions({ routine }: { routine: RoutineWithLastRun }) {
   const busy = run.isPending || toggle.isPending;
   return (
     <div className="actions actions-tight">
-      {routine.trigger ? null : <Button size="small" disabled={busy} onClick={() => run.mutate(undefined)}>Run now</Button>}
-      <Button size="small" variant="ghost" disabled={busy} onClick={() => toggle.mutate(undefined)}>{active ? "Pause" : "Resume"}</Button>
+      {routine.trigger ? null : <Button size="small" disabled={busy} aria-label={`Run now: ${routine.name}`} onClick={() => run.mutate(undefined)}>Run now</Button>}
+      <Button size="small" variant="ghost" disabled={busy} aria-label={`${active ? "Pause" : "Resume"} ${routine.name}`} onClick={() => toggle.mutate(undefined)}>{active ? "Pause" : "Resume"}</Button>
     </div>
   );
 }
@@ -45,7 +46,7 @@ function EventFields({ draft, sources, change }: { draft: RoutineDraft; sources:
     <>
       <div className="form-row">
         <Field label="Event source" hint="email, plugin, or the name of a webhook.">
-          <input required list="event-sources" maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_.:\-]*" autoComplete="off" spellCheck={false} value={draft.source} onChange={(event) => change({ source: event.target.value })} />
+          <input required list="event-sources" maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_.:\-]*" title="Letters, digits and _ . : - without spaces." autoComplete="off" spellCheck={false} value={draft.source} onChange={(event) => change({ source: event.target.value })} />
         </Field>
         <datalist id="event-sources">{sources.map((source) => <option key={source} value={source} />)}</datalist>
         <Field label="At most, per hour" hint="More events wait their turn.">
@@ -78,17 +79,17 @@ function EventFields({ draft, sources, change }: { draft: RoutineDraft; sources:
   );
 }
 
-function CronField({ value, onChange }: { value: string; onChange(value: string): void }) {
+function CronField({ value, timeZone, onChange }: { value: string; timeZone: string; onChange(value: string): void }) {
   const words = cronWords(value);
   return (
-    <Field label="Times" hint={<>{words ? <b>{words.charAt(0).toUpperCase() + words.slice(1)}. </b> : null}Cron: minute hour day month weekday. 0 9 * * 1-5 is weekdays at 9:00, in the agent's time zone.</>}>
+    <Field label="Times" hint={<>{words ? <b>{words.charAt(0).toUpperCase() + words.slice(1)}. </b> : null}Cron: minute hour day month weekday. 0 9 * * 1-5 is weekdays at 9:00, in the agent's time zone ({timeZone}).</>}>
       <input required className="mono" maxLength={200} autoComplete="off" spellCheck={false} value={value} onChange={(event) => onChange(event.target.value)} />
     </Field>
   );
 }
 
-function RoutineForm({ routine, source, sources, onSaved }: {
-  routine: RoutineWithLastRun | undefined; source: string | undefined; sources: readonly string[]; onSaved(name: string): void;
+function RoutineForm({ routine, source, sources, timeZone, onSaved }: {
+  routine: RoutineWithLastRun | undefined; source: string | undefined; sources: readonly string[]; timeZone: string; onSaved(name: string): void;
 }) {
   const [draft, setDraft] = useRecordDraft(routineDraft(routine, source));
   const change = (patch: Partial<RoutineDraft>) => setDraft((current) => ({ ...current, ...patch }));
@@ -101,7 +102,7 @@ function RoutineForm({ routine, source, sources, onSaved }: {
     success: (result) => `Saved ${result.routine.name}`,
     invalidates: [keys.schedules],
     onSuccess: ({ routine: saved }) => {
-      client.setQueryData<SchedulesResponse>(keys.schedules, (data) => data && withRoutine(data, saved));
+      client.setQueryData<SchedulesView>(keys.schedules, (data) => data && { ...data, ...withRoutine(data, saved) });
     },
     next: ({ routine: saved }) => onSaved(saved.name),
   });
@@ -116,12 +117,12 @@ function RoutineForm({ routine, source, sources, onSaved }: {
       <div className="form-row">
         {routine ? null : (
           <Field label="Name" hint="Letters, digits, hyphens and underscores.">
-            <input required maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
+            <input required maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" title="Letters, digits, hyphens and underscores, starting with a letter or digit." autoComplete="off" spellCheck={false} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
           </Field>
         )}
         <Field label="Runs"><Select value={draft.start} options={STARTS} labels={START_LABELS} onChange={(start) => change({ start })} /></Field>
         {draft.start === "cron" ? (
-          <CronField value={draft.cron} onChange={(cron) => change({ cron })} />
+          <CronField value={draft.cron} timeZone={timeZone} onChange={(cron) => change({ cron })} />
         ) : null}
         {draft.start === "every" ? (
           <Field label="Minutes between runs"><input required type="number" min={1} step="any" max={525_600} value={draft.minutes} onChange={(event) => change({ minutes: event.target.value })} /></Field>
@@ -135,6 +136,7 @@ function RoutineForm({ routine, source, sources, onSaved }: {
         <Field label="Agent"><Select value={draft.agent} options={agents} labels={{ "": "The main agent" }} onChange={(agent) => change({ agent })} /></Field>
         <Field label="Skill"><Select value={draft.skill} options={skills} labels={{ "": "None" }} onChange={(skill) => change({ skill })} /></Field>
       </div>
+      <FormProblem action={save} />
       <div className="actions"><Button type="submit" variant="primary" disabled={save.isPending}>Save</Button></div>
     </form>
   );
@@ -164,7 +166,7 @@ function History({ name }: { name: string }) {
 }
 
 /** Change when a routine the agent brings runs; saving also turns it on. */
-function ManagedForm({ managed, routine }: { managed: ManagedRoutine; routine: RoutineWithLastRun | undefined }) {
+function ManagedForm({ managed, timeZone, routine }: { managed: ManagedRoutine; timeZone: string; routine: RoutineWithLastRun | undefined }) {
   const [cron, setCron] = useState(routine?.cron ?? managed.defaultCron);
   const save = useAction({
     run: () => call(api.enableRoutine, { params: { name: managed.name }, body: { cron } }),
@@ -180,13 +182,14 @@ function ManagedForm({ managed, routine }: { managed: ManagedRoutine; routine: R
         if (!save.isPending) save.mutate(undefined);
       }}
     >
-      <CronField value={cron} onChange={setCron} />
+      <CronField value={cron} timeZone={timeZone} onChange={setCron} />
+      <FormProblem action={save} />
       <div className="actions"><Button type="submit" variant="primary" disabled={save.isPending}>{routine?.status === "active" ? "Save" : "Turn on"}</Button></div>
     </form>
   );
 }
 
-function RoutineDetail({ name, data, navigate }: { name: string; data: SchedulesResponse; navigate: ViewProps["navigate"] }) {
+function RoutineDetail({ name, data, navigate }: { name: string; data: SchedulesView; navigate: ViewProps["navigate"] }) {
   const confirm = useConfirm();
   const routine = data.routines.find((item) => item.name === name);
   const list = () => navigate({ view: "schedules", param: null });
@@ -215,14 +218,14 @@ function RoutineDetail({ name, data, navigate }: { name: string; data: Schedules
           {managed ? (
             <>
               <p>{managed.description}</p>
-              <ManagedForm key={routine?.cron} managed={managed} routine={routine} />
+              <ManagedForm key={routine?.cron} managed={managed} timeZone={data.timeZone} routine={routine} />
               {routine ? <Disclosure summary="What it is told to do"><p className="prose">{routine.instruction}</p></Disclosure> : null}
               <p className="hint">The agent brings this routine, so its instruction is fixed.</p>
             </>
           ) : (
             <RoutineForm
               key={name} routine={routine} source={adding ? name.slice(NEW_ROUTINE.length + 1) || undefined : undefined}
-              sources={data.eventSources} onSaved={(saved) => navigate({ view: "schedules", param: saved })}
+              sources={data.eventSources} timeZone={data.timeZone} onSaved={(saved) => navigate({ view: "schedules", param: saved })}
             />
           )}
           {routine && !managed ? <div className="actions"><Button variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>Delete routine</Button></div> : null}
@@ -243,7 +246,7 @@ function Available({ managed }: { managed: readonly ManagedRoutine[] }) {
         {managed.map((item) => (
           <li key={item.name}>
             <span><b>{item.name}</b> <span className="muted">{item.description}</span></span>
-            <a className="btn btn-small" href={routineHref(item.name)}>Set up</a>
+            <a className="btn btn-small" href={routineHref(item.name)} aria-label={`Set up ${item.name}`}>Set up</a>
           </li>
         ))}
       </ul>
@@ -278,7 +281,12 @@ export function Schedules({ route, navigate }: ViewProps) {
           <Panel
             title="Routines"
             flush
-            actions={<Button size="small" icon={<IconPlus />} onClick={() => navigate({ view: "schedules", param: NEW_ROUTINE })}>New routine</Button>}
+            actions={(
+              <>
+                <span className="hint">Times are in {data.timeZone}</span>
+                <Button size="small" icon={<IconPlus />} onClick={() => navigate({ view: "schedules", param: NEW_ROUTINE })}>New routine</Button>
+              </>
+            )}
           >
             <DataTable
               wide

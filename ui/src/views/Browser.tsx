@@ -233,7 +233,7 @@ function Controls({ act, type, busy, dragging, onDragging }: {
           placeholder="Tap a field on the page, then type here" autoCapitalize="none" autoComplete="off" autoCorrect="off" spellCheck={false}
         />
         <Button type="submit" disabled={busy || !text}>Type</Button>
-        <Button variant="ghost" aria-pressed={hidden} onClick={() => setHidden(!hidden)}>{hidden ? "Show" : "Hide"}</Button>
+        <Button variant="ghost" aria-label={hidden ? "Show what you type" : "Hide what you type"} onClick={() => setHidden(!hidden)}>{hidden ? "Show" : "Hide"}</Button>
       </form>
       <div className="chips">
         <Button variant={dragging ? "primary" : "default"} aria-pressed={dragging} onClick={() => onDragging(!dragging)}>Drag or hold</Button>

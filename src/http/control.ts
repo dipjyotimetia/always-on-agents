@@ -51,7 +51,7 @@ import { safeMcpMessage } from "../mcp/sdk.js";
 import type { BrowserManager } from "../tools/browser.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
 import type { PluginHost } from "../plugins/host.js";
-import { deleteMcpServer, saveMcpServer } from "../mcp/store.js";
+import { deleteMcpServer, listMcpServers, saveMcpServer } from "../mcp/store.js";
 
 export type ControlDeps = {
   db: Db;
@@ -96,7 +96,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true };
   },
-  schedules: (_, { db, config }) => listSchedules(db, config),
+  schedules: (_, { db, config }) => ({ ...listSchedules(db, config), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   catalog: (_, { config }) => listCatalog(config),
   memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),
   memoryFile: ({ query }, { config }) => readMemory(config.memoryDir, query.path),
@@ -319,16 +319,22 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   },
 
   saveMcpServer: ({ body }, { db }) => mcp(() => ({ ok: true, server: saveMcpServer(db, body) })),
-  deleteMcpServer: ({ body }, { db }) => mcp(() => {
-    deleteMcpServer(db, body.id);
+  deleteMcpServer: ({ body }, { db, actor }) => mcp(() => {
+    // Read first: once it is gone, its id says nothing to whoever reads the audit log.
+    const target = mcpName(db, body.id);
+    withTransaction(db, () => {
+      deleteMcpServer(db, body.id);
+      recordAudit(db, { actor, action: "mcp.delete", target });
+    });
     return { ok: true };
   }),
   testMcpServer: ({ body }, { db }) => mcp(async () => ({
     ok: true, discovered: await testMcpServer(db, body.id, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)),
   })),
-  startMcpOauth: ({ body }, { db, origin }) => mcp(async () => {
+  startMcpOauth: ({ body }, { db, actor, origin }) => mcp(async () => {
     const redirectUri = `${origin()}/mcp/oauth/callback`;
     const started = await beginOauth(db, body.id, redirectUri, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS));
+    recordAudit(db, { actor, action: "mcp.sign_in", target: mcpName(db, body.id) });
     return { ok: true, url: started.url, redirectUri };
   }),
   answerMcpElicitation: ({ body }, { db, deps }) => mcp(() => {
@@ -359,7 +365,7 @@ type Changes = { [K in ControlRouteName as ControlRoutes[K]["method"] extends "P
  * or is not one worth keeping, such as a message or a click in the browser.
  */
 const AUDITED: Changes = {
-  decideApproval: null, addRule: null, removeRule: null, // These write their own entry, in the same transaction.
+  decideApproval: null, addRule: null, removeRule: null, deleteMcpServer: null, startMcpOauth: null, // These write their own entry.
   sendMessage: null, checkPlugin: null, browserInput: null, testMcpServer: null,
   browserOpen: () => ({ action: "browser.open" }),
   browserControl: ({ body }) => ({ action: body.take ? "browser.take_over" : "browser.hand_back", target: body.key }),
@@ -389,8 +395,6 @@ const AUDITED: Changes = {
     // Never the credentials that may be in the same form.
     detail: [URL.parse(stringField(body, "url") ?? "")?.origin, stringField(body, "approval") && `approval ${stringField(body, "approval")}`].filter(Boolean).join(", "),
   }),
-  deleteMcpServer: ({ body }) => ({ action: "mcp.delete", target: body.id }),
-  startMcpOauth: ({ body }) => ({ action: "mcp.sign_in", target: body.id }),
   answerMcpElicitation: ({ body }) => ({ action: "mcp.answer", target: body.id }),
 };
 
@@ -406,6 +410,8 @@ function browserOf(deps: ControlDeps): BrowserManager {
   if (!deps.browser) throw new HttpError(409, "browser control is turned off (BROWSER=false)");
   return deps.browser;
 }
+
+const mcpName = (db: Db, id: string): string => listMcpServers(db).find((server) => server.id === id)?.name ?? id;
 
 const MCP_CALL_TIMEOUT_MS = 20_000;
 
