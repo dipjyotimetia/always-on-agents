@@ -4,8 +4,11 @@
  * which may itself look like `<someone@else.example>`.
  */
 export function emailAddress(value: string): string {
-  const angled = value.match(/<([^<>\s]+@[^<>\s]+)>\s*$/);
-  return (angled?.[1] ?? value).trim().toLowerCase();
+  const text = value.trim();
+  // Plain string work: one regular expression for all of this goes quadratic on a long run of "@".
+  const inner = text.endsWith(">") ? text.slice(text.lastIndexOf("<") + 1, -1) : "";
+  const angled = text.includes("<") && !/[<>\s]/.test(inner) && inner.slice(1, -1).includes("@");
+  return (angled ? inner : text).toLowerCase();
 }
 
 const MAILBOX = /^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+$/;

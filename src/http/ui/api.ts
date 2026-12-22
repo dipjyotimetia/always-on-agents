@@ -104,10 +104,10 @@ const TITLE_CHARS = 100;
 /** What the first event of a session asked or brought. Runs on a schedule are named after their routine already. */
 function sessionTitle(db: Db, sessionKey: string): string | null {
   if (sessionKey.startsWith("routine:")) return null;
-  // An event without a session of its own runs in "ephemeral:<event id>".
+  // An event without a session of its own runs in "ephemeral:<event id>". The sender chose the payload, so a title may be a number.
   const ephemeral = /^ephemeral:(\d{1,15})$/.exec(sessionKey)?.[1];
   const first = db.query<{ title: string | null; webhook: string | null; event: string | null }, [string | number]>(
-    `SELECT COALESCE(payload ->> '$.text', payload ->> '$.goal', payload ->> '$.subject', payload ->> '$.title', payload ->> '$.body.note') AS title,
+    `SELECT CAST(COALESCE(payload ->> '$.text', payload ->> '$.goal', payload ->> '$.subject', payload ->> '$.title', payload ->> '$.body.note') AS TEXT) AS title,
             payload ->> '$.webhook' AS webhook, payload ->> '$.event' AS event
      FROM events WHERE id = ${ephemeral ? "?" : "(SELECT MIN(id) FROM events WHERE session_key = ?)"} AND json_valid(payload)`,
   ).get(ephemeral ? Number(ephemeral) : sessionKey);

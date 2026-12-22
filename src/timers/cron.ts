@@ -2,8 +2,8 @@
  * Five-field cron expressions (minute hour day-of-month month day-of-week),
  * evaluated in the process time zone (set TZ for the service).
  * Supports *, numbers, ranges (1-5), steps (*\/15, 0-30/10) and lists (1,15).
- * Day-of-week 0 and 7 are Sunday. As in classic cron, when both day fields are
- * restricted a day matches if either one does.
+ * Day-of-week 0 and 7 are Sunday. As in classic cron, a day matches if either day
+ * field does when both are restricted, and must match both when one starts with *.
  *
  * Clock changes follow Vixie cron. With * in the hour field a job keeps its pace
  * in real time. With set hours it runs once when an hour repeats, and right after
@@ -34,11 +34,11 @@ const ALIASES: Record<string, string> = {
 function parseField(field: string, min: number, max: number): Set<number> {
   const values = new Set<number>();
   for (const part of field.split(",")) {
-    const match = part.match(/^(\*|\d+)(?:-(\d+))?(?:\/(\d+))?$/);
+    const match = part.match(/^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/);
     if (!match) throw new Error(`invalid cron field: ${field}`);
     const [, startRaw, endRaw, stepRaw] = match;
-    const start = startRaw === "*" ? min : Number(startRaw);
-    const end = startRaw === "*" ? max : endRaw !== undefined ? Number(endRaw) : stepRaw ? max : start;
+    const start = startRaw === undefined ? min : Number(startRaw);
+    const end = startRaw === undefined ? max : endRaw !== undefined ? Number(endRaw) : stepRaw ? max : start;
     const step = stepRaw ? Number(stepRaw) : 1;
     if (start < min || end > max || start > end || step < 1) throw new Error(`cron field out of range: ${field}`);
     for (let value = start; value <= end; value += step) values.add(value);
@@ -61,8 +61,8 @@ export function parseCron(expression: string): CronSpec {
     days: parseField(day, 1, 31),
     months: parseField(month, 1, 12),
     weekdays,
-    dayRestricted: day !== "*",
-    weekdayRestricted: weekday !== "*",
+    dayRestricted: !day.startsWith("*"),
+    weekdayRestricted: !weekday.startsWith("*"),
     hourRestricted: !hour.startsWith("*"),
   };
 }
@@ -77,10 +77,7 @@ function wallTime(at: number): Date {
 function dayMatches(spec: CronSpec, wall: Date): boolean {
   const dom = spec.days.has(wall.getUTCDate());
   const dow = spec.weekdays.has(wall.getUTCDay());
-  if (spec.dayRestricted && spec.weekdayRestricted) return dom || dow;
-  if (spec.dayRestricted) return dom;
-  if (spec.weekdayRestricted) return dow;
-  return true;
+  return spec.dayRestricted && spec.weekdayRestricted ? dom || dow : dom && dow;
 }
 
 function matches(spec: CronSpec, wall: Date): boolean {

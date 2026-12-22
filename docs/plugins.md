@@ -72,7 +72,7 @@ export default {
 | Field | What it does |
 | --- | --- |
 | `settings` | What `settings.parse` returned. |
-| `emit({ id, topic, title, data })` | Queue an event for the agent. `id`, `topic` and `title` are strings that are not empty. The same `id` is queued once. Events with one `topic` share a conversation. Up to 16,000 characters; split longer news. |
+| `emit({ id, topic, title, data })` | Queue an event for the agent. `id`, `topic` and `title` are strings that are not empty. The same `id` is queued once. Events with one `topic` share a conversation. It becomes part of the conversation's name, so in a topic, characters other than letters, digits and `_ : . # @ / -` are replaced. Up to 16,000 characters; split longer news. |
 | `state.get/set/delete` | Small JSON values kept in the database, such as the last item seen. Each plugin sees only its own. |
 | `transaction(work)` | Save state and events together, so a crash neither loses nor repeats any. `work` must not be async: one that is throws, and what it saved so far is undone. |
 | `secret(ref, { fresh })` | Read a secret reference. Its value is taken out of everything the model reads. It is kept for an hour; `fresh` reads it again when the service rejects a key. |

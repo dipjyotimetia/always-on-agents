@@ -36,7 +36,7 @@ const LANGUAGES: Record<string, Language> = {
   ".java": {
     name: "Java",
     patterns: [
-      /^\s*(public|private|protected|static|final|abstract|sealed|\s)*\s*(class|interface|enum|record)\s+\w+/,
+      /^\s*((public|private|protected|static|final|abstract|sealed)\s+)*(class|interface|enum|record)\s+\w+/,
       /^\s{2,8}(public|private|protected)\s+[\w<>[\], ?]+\s+\w+\s*\(/,
     ],
   },
@@ -47,6 +47,8 @@ const LANGUAGES: Record<string, Language> = {
 };
 
 const MAX_ENTRIES = 500;
+/** How much of a line is matched. Some patterns take far longer than linear time on a hostile line. */
+const MAX_LINE = 1_000;
 
 export function outlineText(fileName: string, text: string): string {
   const language = LANGUAGES[path.extname(fileName).toLowerCase()];
@@ -56,7 +58,8 @@ export function outlineText(fileName: string, text: string): string {
   }
   const entries: string[] = [];
   let inBlockComment = false;
-  for (const [index, line] of lines.entries()) {
+  for (const [index, full] of lines.entries()) {
+    const line = full.slice(0, MAX_LINE);
     const trimmed = line.trim();
     if (language !== LANGUAGES[".md"]) {
       if (inBlockComment) {

@@ -538,3 +538,11 @@ describe("the SDK engine keeps the native engine's limits", () => {
     expect("env" in listed && listed.env).toMatchObject({ ANTHROPIC_API_KEY: "own" });
   });
 });
+
+describe("a rule naming a member every object has", () => {
+  it("is refused as an unknown tool", () => {
+    for (const tool of ["toString", "constructor"]) {
+      expect(() => addStandingRule(runtime.db, { decision: "deny", tool }, { workspaceDir: runtime.config.workspaceDir, actor: "t" })).toThrow("unknown tool");
+    }
+  });
+});

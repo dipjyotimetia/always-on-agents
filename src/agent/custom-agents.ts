@@ -42,7 +42,7 @@ export function parseFrontmatter(raw: string): { meta: Record<string, string>; b
   for (const line of header.split(/\r?\n/)) {
     const [, item] = line.match(/^\s*-\s+(.*)$/) ?? [];
     if (listKey !== undefined && item !== undefined) {
-      const value = item.replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
+      const value = item.replace(/\s#.*$/, "").trim().replace(/^["']|["']$/g, "");
       meta[listKey] = [meta[listKey], value].filter(Boolean).join(", ");
       continue;
     }

@@ -37,7 +37,8 @@ const policyRuleSchema = z.strictObject({
   tool: z.string().min(1),
   command: z.string().min(1).refine(isRegex, "is not a valid regular expression").optional(),
   path: z.string().min(1).optional(),
-  host: z.string().min(1).refine((host) => !/\/|[^:]:\d+$/.test(host), "must be a host name such as *.example.com, without https://, port or path").optional(),
+  host: z.string().min(1).refine((host) => !/\/|[^:]:\d+$/.test(host), "must be a host name such as *.example.com, without https://, port or path")
+    .refine((host) => /^[\x21-\x7e]+$/.test(host), "must be written the way addresses hold it, such as xn--bcher-kva.example for bücher.example").optional(),
   decision: decisionSchema,
   reason: z.string().optional(),
 }).refine((rule) => rule.path === undefined || OWN_PATHS.test(rule.tool) || /^[/*?]/.test(rule.path), {
@@ -88,19 +89,20 @@ export type PolicyVerdict = {
   ruleId?: number;
 };
 
-/** Commands refused no matter what the policy file says. */
+/** Commands refused no matter what the policy file says. Tested as written, and as the shell reads them without quotes and escapes. */
 const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
   {
-    re: /\brm\s+((-[a-z]*|--[a-z-]+)\s+)*(--\s+)?["']?(\/|~\/?|\$\{?HOME\}?\/?)["']?(\s|$|\*|;|&|\|)/i,
+    // Any argument counts, as in "rm -rf ./build /".
+    re: /\brm[ \t]+([^\s;&|]+[ \t]+){0,50}(\/+|~\/*|\$\{?HOME\}?\/*)(\s|$|[*;&|()<>`])/i,
     label: "recursive delete of / or home",
   },
   { re: /\bmkfs(\.\w+)?\b/i, label: "filesystem format" },
   { re: /\bdd\b[^\n]*\bof=\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
-  { re: />\s*\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
+  { re: />\|?\s*\/dev\/(sd|nvme|hd|vd|mmcblk)/i, label: "raw disk write" },
   { re: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, label: "fork bomb" },
   { re: /\b(shutdown|reboot|halt|poweroff)\b/i, label: "power control" },
-  { re: /\bchmod\s+(-R\s+)?[0-7]*777\s+\/(\s|$)/i, label: "chmod 777 /" },
-  { re: /\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/i, label: "pipe download to shell" },
+  { re: /\bchmod\s+(-R\s+)?[0-7]*777\s+\/(\s|$|\*)/i, label: "chmod 777 /" },
+  { re: /\b(curl|wget)\b[^|\n]*\|&?\s*((sudo|env)\s+)?([\w./-]*\/)?(ba|z|da)?sh\b/i, label: "pipe download to shell" },
   { re: /\bsudo\b/i, label: "sudo" },
 ];
 
@@ -112,8 +114,8 @@ const PLAIN = "[^;&|<>`$\\\\(){}\\n\\r]";
  */
 const GIT_ARG = "(?:--(?:format|pretty|grep|author|committer|since|until|after|before|date)=" +
   `(?:"[^"${PLAIN.slice(2)}*"|'[^'${PLAIN.slice(2)}*')|[^\\s"'*?\\[\\];&|<>\`$\\\\(){}]+)`;
-/** Long options that write a file or run a program, and any abbreviation of them. */
-const GIT_REFUSED = "(?!.*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
+/** Long options that write a file or run a program, and any abbreviation of them. Not `.`, which stops at U+2028 where the shell does not. */
+const GIT_REFUSED = "(?![\\s\\S]*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
 
 /** One read-only program and plain arguments, matched against the whole command. */
 export const READ_ONLY_COMMAND =
@@ -252,7 +254,8 @@ export function loadPolicy(policyPath: string): Policy {
 }
 
 export function hardlineViolation(command: string): string | undefined {
-  return HARDLINE.find((item) => item.re.test(command))?.label;
+  const plain = command.replace(/\\\n|["'\\]/g, "");
+  return HARDLINE.find((item) => item.re.test(command) || (plain !== command && item.re.test(plain)))?.label;
 }
 
 export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdict {
@@ -330,9 +333,9 @@ export function hostOf(input: PolicyInput): string | undefined {
   }
 }
 
-/** A host rule against a hostname. Case and a final dot name the same host, so neither can dodge a rule. */
+/** A host rule against a hostname. Case, a final dot and the brackets of an IPv6 address name the same host, so none can dodge a rule. */
 export function hostMatch(pattern: string, host: string): boolean {
-  const plain = (name: string) => name.toLowerCase().replace(/\.+$/, "");
+  const plain = (name: string) => name.toLowerCase().replace(/\.+$/, "").replace(/^\[|\]$/g, "");
   return globMatch(plain(pattern), plain(host));
 }
 

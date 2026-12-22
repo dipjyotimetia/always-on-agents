@@ -327,7 +327,7 @@ Every tool call is checked against the operator policy before it runs. Without a
 }
 ```
 
-The file is read strictly: an unknown key, a wrong type, an invalid regex, a `path` that does not start with `/` or `*` (except for MCP and plugin tools) or a `host` with `https://`, a port or a path is an error, because a rule that loses its condition may allow what you meant to deny.
+The file is read strictly: an unknown key, a wrong type, an invalid regex, a `path` that does not start with `/` or `*` (except for MCP and plugin tools) or a `host` with `https://`, a port, a path or letters outside ASCII (write the `xn--` form) is an error, because a rule that loses its condition may allow what you meant to deny.
 
 - **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks; `list_dir` and `search_files` without a path use the workspace) and `host` (a glob tested against the URL's hostname, ignoring case and a final dot), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
 - **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`, except a [plugin](plugins.md)'s read-only tools in a trusted session. `delegate` cannot wait for approval, so `ask` refuses it in the native engine.

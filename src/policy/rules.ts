@@ -86,7 +86,8 @@ export function ruleTools(): string[] {
 }
 
 function canonicalTool(name: string): string {
-  return SAME_TOOL[name.replace(/^sdk:/, "")] ?? name.replace(/^sdk:/, "");
+  const bare = name.replace(/^sdk:/, "");
+  return Object.hasOwn(SAME_TOOL, bare) ? SAME_TOOL[bare] ?? bare : bare;
 }
 
 /** Servers added in the control UI (mcp_<server>__<tool>) have an approval mode of their own. */

@@ -7,6 +7,7 @@ import { defaultModel, providerForModel, requireKey, resolveBrainKind, type Reso
 import type { Brain } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind } from "../../util/failures.js";
+import { isRecord } from "../../util/json.js";
 import { log } from "../../ops/log.js";
 import { countIncident, spanEvent } from "../../ops/telemetry.js";
 
@@ -94,6 +95,34 @@ export function withFallback(brains: Brain[]): Brain {
   };
 }
 
+/**
+ * Text cut in the middle of an emoji, or sent that way by a server, holds half a character.
+ * Providers can refuse a request over it, and it would stay in the transcript, so the session
+ * would fail for good. The half is replaced with U+FFFD on the way out.
+ */
+export function sendingWholeCharacters(brain: Brain): Brain {
+  return {
+    ...(brain.label ? { label: brain.label } : {}),
+    complete: (input) => brain.complete({
+      ...input,
+      messages: input.messages.map((message) => message.role === "assistant" && message.toolCalls
+        ? { ...message, content: message.content.toWellFormed(), toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: wholeCharacters(call.arguments) })) }
+        : { ...message, content: message.content.toWellFormed() }),
+      tools: input.tools.map((tool) => ({ ...tool, description: tool.description.toWellFormed() })),
+      ...(input.cacheableSystemPrefix === undefined ? {} : { cacheableSystemPrefix: input.cacheableSystemPrefix.toWellFormed() }),
+    }),
+  };
+}
+
+function wholeCharacters(args: Record<string, unknown>): Record<string, unknown> {
+  const fix = (value: unknown): unknown => {
+    if (typeof value === "string") return value.toWellFormed();
+    if (Array.isArray(value)) return value.map(fix);
+    return isRecord(value) ? wholeCharacters(value) : value;
+  };
+  return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, fix(value)]));
+}
+
 export type BrainResolver = (model?: string) => Brain;
 
 /**
@@ -130,7 +159,7 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
           // A fallback without a key is skipped.
         }
       }
-      brain = withFallback(chain);
+      brain = sendingWholeCharacters(withFallback(chain));
       cache.set(key, brain);
     }
     return brain;

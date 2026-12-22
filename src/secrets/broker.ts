@@ -184,6 +184,9 @@ export class SecretBroker {
     if (value.length < MIN_REDACT_LENGTH) return;
     const forms = new Set([
       value,
+      value.trim(),
+      // A key of many lines also shows up a line at a time: with line numbers, from grep or from head.
+      ...value.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\S{32,}$/.test(line)),
       Buffer.from(value).toString("base64"),
       Buffer.from(value).toString("base64").replace(/=+$/, ""),
       Buffer.from(value).toString("base64url"),

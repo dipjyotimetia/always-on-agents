@@ -13,6 +13,7 @@ import {
   type OAuthDiscoveryState,
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
+  type jsonSchemaValidator,
 } from "@modelcontextprotocol/client";
 import type { Db } from "../core/db.js";
 import { isRecord } from "../util/json.js";
@@ -67,6 +68,18 @@ export function advertisedCapabilities(
 
 export { Client, UnauthorizedError };
 
+const anyShape = <T>(_value: unknown): _value is T => true;
+
+/**
+ * Results become text for the model, so nothing here relies on a tool's output schema.
+ * Checking it would run the server's regular expressions over the server's text, and one
+ * such pair can hold up the whole process for good.
+ */
+const uncheckedOutput: jsonSchemaValidator = {
+  getValidator: <T>() => (input: unknown) => anyShape<T>(input)
+    ? { valid: true, data: input, errorMessage: undefined } : { valid: false, data: undefined, errorMessage: "" },
+};
+
 export function createMcpClient(server: RuntimeMcpServer): Client {
   return new Client(
     { name: CLIENT_NAME, version: CLIENT_VERSION },
@@ -74,6 +87,7 @@ export function createMcpClient(server: RuntimeMcpServer): Client {
       capabilities: advertisedCapabilities(server.capabilities, server.authType),
       versionNegotiation: { mode: { pin: MCP_PROTOCOL_VERSION } },
       logger: quiet,
+      jsonSchemaValidator: uncheckedOutput,
     },
   );
 }
@@ -402,11 +416,12 @@ function rememberTokens(db: Db, server: RuntimeMcpServer, tokens: StoredOAuthTok
   if (!persist(db, server, { tokens })) return;
   const access = tokens.access_token;
   if (typeof access !== "string" || !access) return;
-  const expiresIn = typeof tokens.expires_in === "number" ? tokens.expires_in : undefined;
+  // Not a date when the server gives none, or a number past any date for "never".
+  const expires = new Date(Date.now() + Number(tokens.expires_in) * 1000);
   saveMcpToken(db, server.id, {
     accessToken: access,
     ...(typeof tokens.refresh_token === "string" ? { refreshToken: tokens.refresh_token } : {}),
-    ...(expiresIn !== undefined ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() } : {}),
+    ...(Number.isNaN(expires.getTime()) ? {} : { expiresAt: expires.toISOString() }),
     scope: typeof tokens.scope === "string" ? tokens.scope : "",
     issuer: typeof tokens.issuer === "string" ? tokens.issuer : "",
   });

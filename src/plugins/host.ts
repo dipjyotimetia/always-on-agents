@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import type { ToolDef } from "../agent/types.js";
 import type { Config } from "../core/config.js";
 import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
 import type { Connector } from "../gateway/types.js";
+import { SESSION_KEY } from "../http/ui/contract.js";
 import type { PluginProblem, PluginStatus } from "../http/ui/types.js";
 import { insertEvent } from "../inbox/store.js";
 import { log } from "../ops/log.js";
@@ -162,7 +164,7 @@ export class PluginHost {
         const payload = { type: "plugin_event", plugin: name, title: event.title, data: event.data };
         if (JSON.stringify(payload).length > MAX_EVENT_CHARS) throw new Error(`an event may hold at most ${MAX_EVENT_CHARS} characters`);
         const { inserted } = insertEvent(db, {
-          source: PLUGIN_SOURCE, sourceId: `${name}:${event.id}`, sessionKey: `plugin:${name}:${event.topic}`,
+          source: PLUGIN_SOURCE, sourceId: `${name}:${event.id}`, sessionKey: sessionKeyOf(name, event.topic),
           payload, maxAttempts: this.config.eventMaxAttempts,
         });
         if (inserted) this.onEvent();
@@ -456,6 +458,17 @@ function refusePromise(value: unknown, message: string): void {
   throw new Error(message);
 }
 
+/**
+ * The control UI answers a conversation and clears its untrusted mark only under a SESSION_KEY.
+ * Another topic is rewritten, with a hash of the original so that no two share a conversation.
+ */
+function sessionKeyOf(plugin: string, topic: string): string {
+  const key = `plugin:${plugin}:${topic}`;
+  if (SESSION_KEY.test(key)) return key;
+  const hash = createHash("sha256").update(topic).digest("hex").slice(0, 8);
+  return `${key.replace(/[^A-Za-z0-9_:.#@/-]+/g, "-").slice(0, 180)}-${hash}`;
+}
+
 /** Tools return text; anything else a plugin file returns is shown as JSON. */
 function resultText(result: unknown): string {
   if (typeof result === "string") return result;
@@ -474,7 +487,10 @@ function facts(item: Running): PluginStatus["facts"] {
     const found = item.parts.status?.() ?? [];
     refusePromise(found, "status must not be async: keep the facts from the last check");
     if (!Array.isArray(found)) throw new Error("status must return a list of facts");
-    return found;
+    // The UI shows them as text: an object there would take the whole page down.
+    return found.map(({ label, value, problem }) => ({
+      label: String(label), value: typeof value === "string" ? value : resultText(value), ...(problem ? { problem: true } : {}),
+    }));
   } catch (error) {
     return [{ label: "Status", value: errorMessage(error), problem: true }];
   }

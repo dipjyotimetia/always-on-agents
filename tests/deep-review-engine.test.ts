@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createAnthropicBrain } from "../src/agent/brains/anthropic.js";
-import { withFallback } from "../src/agent/brains/factory.js";
+import { sendingWholeCharacters, withFallback } from "../src/agent/brains/factory.js";
 import { createGeminiBrain } from "../src/agent/brains/gemini.js";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
 import { wrapUntrusted } from "../src/agent/injection.js";
@@ -251,5 +251,23 @@ describe("fallback chain", () => {
     expect(await kind(529, 401)).toBe("outage");
     expect(await kind(401, 503)).toBe("outage");
     expect(await kind(400, 401)).toBe("error");
+  });
+});
+
+describe("text sent to a provider", () => {
+  it("never holds half a character, which would fail every later request of the session", async () => {
+    let sent: BrainInput | undefined;
+    const brain = sendingWholeCharacters({ complete: (input) => { sent = input; return Promise.resolve({ type: "message", content: "ok" }); } });
+    const cut = "ok 😀".slice(0, 4);
+    await brain.complete({
+      messages: [
+        { role: "user", content: cut },
+        { role: "assistant", content: "", toolCalls: [{ id: "1", name: "t", arguments: { list: [cut], n: 1 } }] },
+        { role: "tool", toolCallId: "1", content: cut },
+      ],
+      tools: [{ name: "t", description: cut, inputSchema: { type: "object", properties: {} } }],
+    });
+    expect(JSON.stringify(sent)).not.toContain("\\ud83d");
+    expect(JSON.stringify(sent)).toContain('"n":1');
   });
 });

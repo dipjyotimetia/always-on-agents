@@ -27,7 +27,7 @@ const GAP = "  ";
  * marks could make a command read as another.
  */
 export function cell(value: string | number | null | undefined): string {
-  return String(value ?? "").replace(/[\p{Cc}\p{Zl}\p{Zp}\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim();
+  return String(value ?? "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
 }
 
 function fit(text: string, width: number): string {
