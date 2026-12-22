@@ -667,6 +667,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
       [path.basename(config.backupsDir)]: "snapshots and backup archives",
       [path.basename(config.browserProfileDir)]: "browser profile and caches",
       [path.basename(config.sdkHomeDir)]: "Agent SDK runtime home",
+      [path.basename(config.chatgptAuthPath)]: "ChatGPT sign-in; sign in again on a new machine",
       [path.basename(config.checkpointsDir)]: "workspace checkpoints; use --include-workspace",
       [path.basename(vaultFile)]: "vault key: only in encrypted archives, or with --include-vault-key",
       [`${path.basename(config.dbPath)}-wal`]: "captured in the database snapshot",
@@ -1278,6 +1279,7 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
     PASSWORD_FILE,
     path.basename(config.browserProfileDir),
     path.basename(config.sdkHomeDir),
+    path.basename(config.chatgptAuthPath),
     "update.json",
   ]);
   keep.add(path.basename(config.checkpointsDir));

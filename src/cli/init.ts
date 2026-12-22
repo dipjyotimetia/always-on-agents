@@ -4,16 +4,19 @@ import path from "node:path";
 import { defaultStateDir, loadConfig, PROVIDER_KEY_ENV, RESOLVED_BRAINS } from "../core/config.js";
 import { openDb } from "../core/db.js";
 import { buildInfo } from "../core/build-info.js";
+import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { checkProvider } from "../ops/provider-check.js";
 import { passwords, prompt } from "../operator/cli.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { envFilePath, loadEnvFile, readEnvFile, updateEnvFile } from "./env-file.js";
+import { chooseChatGptModel, signInWithChatGpt } from "./chatgpt.js";
 import { installService, serviceUnavailable } from "./service.js";
 import { serviceInstalled } from "./service-state.js";
 import { ask, confirm, interactiveTerminal } from "./terminal.js";
 
+const CHATGPT_SIGN_IN = "ChatGPT sign-in";
 const PROVIDERS = RESOLVED_BRAINS;
 type Provider = (typeof PROVIDERS)[number];
 
@@ -55,6 +58,20 @@ async function askProviderKey(
       continue;
     } else console.error(`Saved without a full check: ${result.message}.`);
     return key;
+  }
+}
+
+/** Undefined when the operator would rather use an API key, or the sign-in failed. The answer is the model to use. */
+async function offerChatGptPlan(dirs: { dataDir: string; workspaceDir: string }): Promise<string | undefined> {
+  console.error("\nOpenAI can be paid with an API key, or with your ChatGPT plan (you sign in with ChatGPT).");
+  if (!(await confirm("Use your ChatGPT plan?", false))) return undefined;
+  const config = loadConfig(dirs);
+  try {
+    await signInWithChatGpt(config);
+    return await chooseChatGptModel(config);
+  } catch (error) {
+    console.error(`The ChatGPT sign-in did not finish: ${errorMessage(error)}. An API key works too.`);
+    return undefined;
   }
 }
 
@@ -204,14 +221,27 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   set("BRAIN", provider, !values.get("BRAIN"));
 
   const missing: string[] = [];
-  const keyVar = isProvider(provider) && provider !== "mock" ? PROVIDER_KEY_ENV[provider] : undefined;
+  const dirs = {
+    dataDir: values.get("DATA_DIR") ?? stateDir,
+    workspaceDir: values.get("WORKSPACE_DIR") ?? stateDir,
+  };
+  const hasOpenAiKey = ["OPENAI_API_KEY", "OPENAI_API_KEY_FILE"].some((name) => values.get(name) || env[name]);
+  let plan = (values.get("OPENAI_AUTH") || env["OPENAI_AUTH"]) === "chatgpt";
+  if (provider === "openai" && !plan && interactive && !hasOpenAiKey) {
+    const model = await offerChatGptPlan(dirs);
+    if (model) {
+      set("OPENAI_AUTH", "chatgpt", true);
+      set("OPENAI_MODEL", model, true);
+      plan = true;
+    }
+  }
+  const onPlan = provider === "openai" && plan;
+  if (onPlan && !chatGptAccount(loadConfig(dirs).chatgptAuthPath)?.signedIn) missing.push(CHATGPT_SIGN_IN);
+  const keyVar = isProvider(provider) && provider !== "mock" && !onPlan ? PROVIDER_KEY_ENV[provider] : undefined;
   if (keyVar && !values.get(keyVar) && !values.get(`${keyVar}_FILE`) && !env[keyVar] && !env[`${keyVar}_FILE`]) {
     const key =
       interactive && isProvider(provider) && provider !== "mock"
-        ? await askProviderKey(provider, keyVar, {
-            dataDir: values.get("DATA_DIR") ?? stateDir,
-            workspaceDir: values.get("WORKSPACE_DIR") ?? stateDir,
-          })
+        ? await askProviderKey(provider, keyVar, dirs)
         : undefined;
     if (key) set(keyVar, key, true);
     else missing.push(keyVar);
@@ -294,8 +324,13 @@ export function describeInit(result: InitResult): string {
     `Workspace: ${result.workspaceDir}`,
     `Provider:  ${result.provider}`,
   ];
-  for (const key of result.missing)
-    lines.push(`Missing:   ${key}. Add it to ${result.file} or the environment before serving.`);
+  for (const key of result.missing) {
+    lines.push(
+      key === CHATGPT_SIGN_IN
+        ? `Missing:   ${key}. Run \`always-on chatgpt login\` before serving.`
+        : `Missing:   ${key}. Add it to ${result.file} or the environment before serving.`,
+    );
+  }
   lines.push(
     result.passwordConfigured
       ? `Dashboard: ${result.url}`

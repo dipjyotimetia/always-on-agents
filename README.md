@@ -230,7 +230,7 @@ Expect one event under `events.done` and one pending message under `outboxPendin
 
 Start the HTTP service with `bun run start serve`. It listens on `127.0.0.1:8787`. Run `bun run start auth setup` in another terminal with the same data directory. Use that password at <http://127.0.0.1:8787/ui> or run `bun run start login` followed by `bun run start remote status`. See [operator login](docs/operations.md#operator-login). `bun run start` with no command lists every CLI command; see [Operating the service](docs/operations.md).
 
-To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`. With `BRAIN=auto` (the default) the runtime picks the first provider that has a key. See [`.env.example`](.env.example) and [Configuration](docs/configuration.md).
+To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`. With `BRAIN=auto` (the default) the runtime picks the first provider that has a key. You can also use a ChatGPT plan (`bun run start chatgpt login`) or, with the Claude Agent SDK engine, your own Claude subscription: see [API key or subscription](docs/configuration.md#api-key-or-subscription). See [`.env.example`](.env.example) and [Configuration](docs/configuration.md).
 
 ## Choose how to run it
 

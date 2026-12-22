@@ -26,7 +26,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 - **A blank value** (`NAME=`) counts as not set, so the default applies. The one exception is `AGENTMAIL_WEBSOCKET_URL`.
 - **Paths** are written in full. `~` is not expanded, and a path that starts with it stops startup.
 - **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS`, `TAILSCALE_NODES`, `DISCORD_ALLOWED_CHANNEL_IDS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
-- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `VAULT_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set; one that is missing or empty stops startup. The agent cannot read these files, wherever they are, but they must not be in `WORKSPACE_DIR`. This suits Docker and Compose secrets under `/run/secrets/`.
+- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `VAULT_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set; one that is missing or empty stops startup. The agent cannot read these files, wherever they are, but they must not be in `WORKSPACE_DIR`. This suits Docker and Compose secrets under `/run/secrets/`.
 - **Mistakes stop startup.** An invalid number, boolean, provider or mode, or an entry that could never match (such as a Discord name in place of its number), is an error that names the variable. The runtime never guesses, because a typo in a limit or a guard would otherwise switch it off.
 
 ## Environment variables
@@ -72,13 +72,15 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`, which runs Claude only: it needs `ANTHROPIC_API_KEY`, and `BRAIN` as `auto` or `anthropic`. See [Engines](architecture.md#engines). |
-| `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai` or `gemini`. `auto` picks Anthropic, then OpenAI, then Gemini, depending on which API key is set, and otherwise the offline mock. An explicit provider without its key stops startup. |
+| `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`, which runs Claude only: it needs `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, and `BRAIN` as `auto` or `anthropic`. See [Engines](architecture.md#engines). |
+| `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai` or `gemini`. `auto` picks Anthropic, then OpenAI, then Gemini, depending on which API key is set (`OPENAI_AUTH=chatgpt` counts as one), and otherwise the offline mock. An explicit provider without its key stops startup. |
 | `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. When all fail and one was down or overloaded, the event waits and tries again as in any outage, even if a fallback failed for another reason such as a bad key. |
 | `ANTHROPIC_API_KEY` | unset | Anthropic key. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | unset | Token of your Claude subscription, for `ENGINE=claude-agent-sdk` only. That engine uses it instead of `ANTHROPIC_API_KEY` when both are set. See [API key or subscription](#api-key-or-subscription). |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL. |
-| `OPENAI_API_KEY` | unset | OpenAI key. |
+| `OPENAI_AUTH` | `api-key` | What pays for OpenAI calls: `api-key`, or `chatgpt` for your ChatGPT plan, after `always-on chatgpt login`. See [API key or subscription](#api-key-or-subscription). |
+| `OPENAI_API_KEY` | unset | OpenAI key. Not used with `OPENAI_AUTH=chatgpt`. |
 | `OPENAI_MODEL` | `gpt-5.5` | OpenAI model. |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI API base URL. |
 | `GEMINI_API_KEY` | unset | Gemini key. Falls back to `GOOGLE_API_KEY`. |
@@ -86,6 +88,45 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `GEMINI_BASE_URL` | unset | Gemini API base URL override. |
 
 A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<digit>*`, `chatgpt-*`, `gemini-*`). If that provider has no key, the primary provider and model are used.
+
+### API key or subscription
+
+| Provider | API key | Subscription |
+| --- | --- | --- |
+| OpenAI | `OPENAI_API_KEY` | ChatGPT plan: `always-on chatgpt login`, `OPENAI_AUTH=chatgpt` |
+| Claude, `ENGINE=claude-agent-sdk` | `ANTHROPIC_API_KEY` | Claude plan: `CLAUDE_CODE_OAUTH_TOKEN` |
+| Claude, `ENGINE=native` | `ANTHROPIC_API_KEY` | Not possible: a plan's token works only through the Agent SDK |
+| Gemini | `GEMINI_API_KEY` | Not supported here |
+
+The agent never moves from a subscription to an API key by itself. `BRAIN_FALLBACK` does so only if you list another provider.
+
+**ChatGPT plan.** OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) lets an open-source app that you run yourself use your plan.
+
+```bash
+always-on chatgpt login     # prints an address to open, then offers to save the settings
+always-on chatgpt status    # the account, and the models your plan offers
+always-on chatgpt logout
+```
+
+- The browser may be on another machine. Its last page then does not load: paste that page's address into the terminal. An SSH tunnel (`ssh -L 1455:127.0.0.1:1455 your-server`) works too.
+- In Docker, run `docker compose run --rm agent chatgpt login`, then add the settings it prints to `.env`.
+- The sign-in is stored in `DATA_DIR/chatgpt.json` (mode `0600`). Backups leave it out, so sign in again on a new machine. The agent renews it. It ends after 30 days without use.
+- The model must be one that your plan offers; `chatgpt login` picks one if `OPENAI_MODEL` is not.
+- `OPENAI_BASE_URL` must stay at its default.
+
+**Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year.
+
+```bash
+always-on config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN
+```
+
+- Use only your own token, on your own agent. Anthropic [does not allow](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) an app to offer Claude sign-in or to run other people's requests on a plan, and says that developers building products should use an API key. It also [says](https://support.claude.com/en/articles/15036540) that Agent SDK use counts against your plan's limits for now, a rule it has changed before. An API key avoids the question.
+- The [differences between the engines](architecture.md#engines) apply. For example, only the native engine offers secret tools, plugin tools and remote MCP servers.
+- `ANTHROPIC_BASE_URL` must stay at its default.
+
+**When a plan is used up**, the message waits and is tried again for about six hours, as in any outage. After that it is in the dead-letter list, where you can retry it. The costs shown for a subscription are what the same tokens would cost with an API key; you are not billed for them, but the budgets still count them.
+
+**Gemini** has no subscription option: Google [does not let](https://www.geminicli.com/docs/resources/tos-privacy) other software use the sign-in of its own tools, and may suspend an account over it.
 
 ### Budgets and limits
 
@@ -272,6 +313,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `browser-profile/` | Chromium profile, so sites you sign in to stay signed in. |
 | `vault.key` | The local vault key (mode `0600`), unless `VAULT_KEY` is set. |
 | `sdk-home/` | Home directory of Claude Agent SDK runs. |
+| `chatgpt.json` | Your ChatGPT sign-in. See [API key or subscription](#api-key-or-subscription). |
 | `update.json` | The release that did not start here, so the nightly update skips it. |
 | `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
 

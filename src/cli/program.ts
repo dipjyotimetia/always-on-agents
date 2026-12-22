@@ -20,6 +20,7 @@ const data = () => import("./data.js");
 const operator = () => import("../operator/cli.js");
 const service = () => import("./service.js");
 const settings = () => import("./settings.js");
+const chatgpt = () => import("./chatgpt.js");
 
 function integer(label: string, min = 0) {
   return (value: string): number => {
@@ -198,6 +199,22 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .command("path")
     .description("where the settings file is")
     .action(async () => (await settings()).configPathCommand());
+
+  const plan = program.command("chatgpt").description("use your ChatGPT plan for OpenAI models instead of an API key");
+  plan
+    .command("login")
+    .description("sign in with ChatGPT in a browser, here or on another machine")
+    .option("--new-account", "sign in as another ChatGPT account, and forget the current one")
+    .option("--port <n>", "port on 127.0.0.1 that the browser returns to", integer("port", 1), 1455)
+    .action(async (options: { newAccount?: boolean; port: number }) => (await chatgpt()).chatGptLoginCommand(options));
+  plan
+    .command("status")
+    .description("the account, and the models its plan offers")
+    .action(async () => (await chatgpt()).chatGptStatusCommand());
+  plan
+    .command("logout")
+    .description("end the sign-in")
+    .action(async () => (await chatgpt()).chatGptLogoutCommand());
 
   program
     .command("stop")

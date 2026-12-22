@@ -8,24 +8,25 @@ export type ResolvedBrain = Exclude<BrainKind, "auto">;
 
 /**
  * auto prefers Anthropic, then OpenAI, then Gemini, and otherwise the offline mock.
- * An explicit kind with a missing key fails here, before a run starts.
+ * An explicit kind with a missing key fails here, before a run starts. A ChatGPT plan is chosen by
+ * name (OPENAI_AUTH), so it counts as configured even while signed out: falling back to the mock would hide that.
  */
 export function resolveBrainKind(config: Config): ResolvedBrain {
   switch (config.brain) {
     case "mock":
       return "mock";
     case "anthropic":
-      requireKey(config.anthropicApiKey, "ANTHROPIC_API_KEY", "anthropic");
+      if (!usesClaudeSubscription(config)) requireAnthropicKey(config);
       return "anthropic";
     case "openai":
-      requireKey(config.openaiApiKey, "OPENAI_API_KEY", "openai");
+      if (config.openaiAuth !== "chatgpt") requireKey(config.openaiApiKey, "OPENAI_API_KEY", "openai");
       return "openai";
     case "gemini":
       requireKey(config.geminiApiKey, "GEMINI_API_KEY", "gemini");
       return "gemini";
     case "auto":
-      if (config.anthropicApiKey) return "anthropic";
-      if (config.openaiApiKey) return "openai";
+      if (config.anthropicApiKey || usesClaudeSubscription(config)) return "anthropic";
+      if (config.openaiAuth === "chatgpt" || config.openaiApiKey) return "openai";
       if (config.geminiApiKey) return "gemini";
       return "mock";
     default: {
@@ -56,6 +57,23 @@ export function defaultModel(config: Config, kind: ResolvedBrain): string {
       throw new Error(`Unknown brain: ${String(unknown)}`);
     }
   }
+}
+
+/**
+ * Whether runs are paid by a Claude subscription. Only the Claude Agent SDK takes its token, and there
+ * the token wins over an API key, which then serves nothing but the runtime's own direct calls.
+ */
+export function usesClaudeSubscription(config: Config): boolean {
+  return config.engine === "claude-agent-sdk" && Boolean(config.claudeOauthToken);
+}
+
+export function requireAnthropicKey(config: Config): void {
+  if (!config.anthropicApiKey && config.claudeOauthToken) {
+    throw new Error(
+      "CLAUDE_CODE_OAUTH_TOKEN works only with ENGINE=claude-agent-sdk; a direct call to Claude needs ANTHROPIC_API_KEY",
+    );
+  }
+  requireKey(config.anthropicApiKey, "ANTHROPIC_API_KEY", "anthropic");
 }
 
 export function requireKey(key: string | undefined, envName: string, brain: string): void {

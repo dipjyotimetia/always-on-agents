@@ -49,7 +49,7 @@ export function neverConnected(error: unknown): boolean {
 }
 
 const OUTAGE_TEXT =
-  /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|overloaded(_error)?|rate.?limit(ed|_error)?|service unavailable|connection error|fetch failed|unable to connect)\b|\b(API Error|status|HTTP):? (429|5\d\d)\b/i;
+  /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|overloaded(_error)?|rate.?limit(ed|_error)?|server_error|service unavailable|connection error|fetch failed|unable to connect)\b|\b(API Error|status|HTTP):? (429|5\d\d)\b/i;
 const TERMINAL_TEXT = /token budget exceeded|error_max_turns|error_max_budget_usd/;
 
 /** Classify a thrown error, or the text of a run that ended with an error outcome. */
