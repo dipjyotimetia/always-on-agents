@@ -14,6 +14,7 @@ import type { Config } from "../src/core/config.js";
 import { isSessionTainted } from "../src/core/db.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { insertEvent } from "../src/inbox/store.js";
+import { runWorker } from "../src/worker/worker.js";
 import { failureKind } from "../src/util/failures.js";
 import { recordOrEmpty, type JsonObject } from "../src/util/json.js";
 
@@ -269,5 +270,29 @@ describe("text sent to a provider", () => {
     });
     expect(JSON.stringify(sent)).not.toContain("\\ud83d");
     expect(JSON.stringify(sent)).toContain('"n":1');
+  });
+});
+
+describe("a retry after an attempt that failed", () => {
+  const warned = async (first: Error) => {
+    const prompts: string[] = [];
+    const brain: Brain = {
+      complete: (input) => {
+        prompts.push(JSON.stringify(input.messages));
+        return prompts.length === 1 ? Promise.reject(first) : Promise.resolve({ type: "message", content: "done" });
+      },
+    };
+    insertEvent(runtime.db, { source: "cli", sourceId: `r${++seq}`, sessionKey: "s", payload: { text: "hello" } });
+    const pass = () => runWorker({ db: runtime.db, config: runtime.config, brain, once: true });
+    await pass();
+    runtime.db.run("UPDATE events SET next_attempt_at = NULL");
+    await pass();
+    expect(prompts).toHaveLength(2);
+    return prompts[1]?.includes("An earlier attempt at this") ?? false;
+  };
+
+  it("is warned that steps may have run, but not when no model ever answered", async () => {
+    expect(await warned(new Error("bad reply"))).toBe(true);
+    expect(await warned(Object.assign(new Error("overloaded"), { status: 529 }))).toBe(false);
   });
 });

@@ -92,8 +92,8 @@ export type PolicyVerdict = {
 /** Commands refused no matter what the policy file says. Tested as written, and as the shell reads them without quotes and escapes. */
 const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
   {
-    // Any argument counts, as in "rm -rf ./build /".
-    re: /\brm[ \t]+([^\s;&|]+[ \t]+){0,50}(\/+|~\/*|\$\{?HOME\}?\/*)(\s|$|[*;&|()<>`])/i,
+    // Any argument counts, as in "rm -rf ./build /". The option --rm is not the command.
+    re: /(?<!-)\brm[ \t]+([^\s;&|]+[ \t]+){0,50}(\/+|~\/*|\$\{?HOME\}?\/*)(\s|$|[*;&|()<>`])/i,
     label: "recursive delete of / or home",
   },
   { re: /\bmkfs(\.\w+)?\b/i, label: "filesystem format" },

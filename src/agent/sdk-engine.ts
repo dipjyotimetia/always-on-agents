@@ -27,7 +27,7 @@ import { resolveSandbox, scrubbedEnv, workspaceCwd } from "../tools/sandbox.js";
 import { eventsPrompt, interruptedNote, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { SdkToolLog } from "./sdk-tool-log.js";
-import { ALWAYS_DEFERS, approvalSummary, CORE_TOOLS, NOT_IN_TASKS, PARENT_ONLY } from "./dispatch.js";
+import { ALWAYS_DEFERS, approvalSummary, CORE_TOOLS, MEMORY_PATH_TOOLS, NOT_IN_TASKS, PARENT_ONLY } from "./dispatch.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventLinks, eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
@@ -250,7 +250,9 @@ function precheck(
   try {
     const named = stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
     const target = named === undefined ? undefined : namedPath(opts.config, name, named, cwd);
-    if (WRITE_TOOLS.has(name)) {
+    if (MEMORY_PATH_TOOLS.has(name)) {
+      if (named !== undefined) resolvedPath = realResolve(path.resolve(opts.config.memoryDir, named));
+    } else if (WRITE_TOOLS.has(name)) {
       if (!target || !named) return { decision: "deny", reason: "missing file path" };
       resolvedPath = resolveForWrite(opts.config, target);
     } else if (SEARCH_TOOLS.has(name)) {

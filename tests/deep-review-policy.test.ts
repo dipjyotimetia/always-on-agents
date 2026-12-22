@@ -116,6 +116,15 @@ describe("path rules", () => {
     }
   });
 
+  it("match the full path of a memory file, however the call spells it", () => {
+    const policy = withRules({ tool: "*_memory", path: "**/notes/private/*", decision: "deny" });
+    for (const file of ["notes/private/a.md", "./notes/private/a.md", "notes/x/../private/a.md"]) {
+      expect(policyVerdict(context(policy), call("write_memory", { path: file, content: "x" })).decision).toBe("deny");
+      expect(policyVerdict(context(policy), call("read_memory", { path: file })).decision).toBe("deny");
+    }
+    expect(policyVerdict(context(policy), call("read_memory", { path: "notes/open.md" })).decision).toBe("allow");
+  });
+
   it("see the workspace when a search or listing names no path", () => {
     const policy = withRules(...["list_dir", "search_files"].map((tool): PolicyRule => ({ tool, path: ws, decision: "deny" })));
     expect(policyVerdict(context(policy), call("list_dir")).decision).toBe("deny");

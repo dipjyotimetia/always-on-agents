@@ -143,12 +143,16 @@ function policyPath(ctx: Pick<DispatchContext, "config" | "policyWorkspace">, re
 /** Tools that read the workspace when the call names no path. */
 const DEFAULT_TO_WORKSPACE: ReadonlySet<string> = new Set(["list_dir", "search_files"]);
 
+/** Tools whose path is inside the memory folder. Path rules match the full path, as for files. */
+export const MEMORY_PATH_TOOLS: ReadonlySet<string> = new Set(["read_memory", "write_memory", "mark_progress_complete"]);
+
 export function policyVerdict(ctx: VerdictContext, call: ToolCall): PolicyVerdict {
   const target = stringField(call.arguments, "path") ?? (DEFAULT_TO_WORKSPACE.has(call.name) ? "." : undefined);
   let resolvedPath: string | undefined;
   let cwd: string | undefined;
   try {
     if (target !== undefined && SYSTEM_TOOLS.has(call.name)) resolvedPath = policyPath(ctx, target);
+    if (target !== undefined && MEMORY_PATH_TOOLS.has(call.name)) resolvedPath = realResolve(path.resolve(ctx.config.memoryDir, target));
     if (call.name === "run_command") cwd = policyPath(ctx, stringField(call.arguments, "cwd") ?? ".");
   } catch (error) {
     return { decision: "deny", reason: errorMessage(error) };

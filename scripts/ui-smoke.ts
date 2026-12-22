@@ -32,6 +32,7 @@ import { checkpoint } from "../src/tools/checkpoint.js";
 import { putVault } from "../src/vault/store.js";
 import { loadWebhooks } from "../src/webhooks/config.js";
 import { saveWebhook } from "../src/webhooks/manage.js";
+import { loadAgents } from "../src/agent/custom-agents.js";
 import { mapWithConcurrency } from "../src/agent/dispatch.js";
 import { fundAccount, inboxAccount } from "../src/wallet/ledger.js";
 import { VIEWS } from "../ui/src/lib/route.js";
@@ -149,7 +150,8 @@ async function seed(runtime: Runtime): Promise<Seeded> {
   mkdirSync(pending, { recursive: true });
   writeFileSync(path.join(pending, "SKILL.md"), "---\nname: invoice-triage\ndescription: Sort vendor invoices by age and flag disputes.\n---\n# Invoice triage\n\n1. List invoices.\n2. Flag those over 30 days.\n");
   mkdirSync(config.agentsDir, { recursive: true });
-  writeFileSync(path.join(config.agentsDir, "researcher.md"), "---\nname: researcher\ndescription: Reads the web and summarises sources.\ntools: web_fetch, read_memory\nmaxTurns: 8\n---\nYou research a question and cite every source.\n");
+  writeFileSync(path.join(config.agentsDir, "researcher.md"), "---\nname: researcher\ndescription: Reads the web and summarises sources.\ntools: web_fetch, read_memory\nmax_turns: 8\n---\nYou research a question and cite every source.\n");
+  loadAgents(config.agentsDir);
 
   // Two services that send events, one of them without its secret, and an entry with a mistake.
   saveWebhook(runtime, { name: "github", type: "github", events: ["issues.opened", "pull_request.opened"] });

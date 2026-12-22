@@ -73,6 +73,7 @@ function caller(options: Options): Use {
     const hook = options.hooks!.PreToolUse![0]!.hooks[0]!;
     const output = await hook({
       hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: id, session_id: "s", transcript_path: "", cwd,
+      ...(tool.startsWith("mcp__runtime__") ? { mcp_server: { name: "runtime", source: "sdk" as const } } : {}),
       ...(agentId ? { agent_id: agentId, agent_type: "helper" } : {}),
     }, id, { signal });
     const decided = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
@@ -451,5 +452,18 @@ describe("a subagent's tools list", () => {
       expect(tools).not.toContain("mcp__runtime__notify_user");
       yield result(0);
     });
+  });
+});
+
+describe("path rules on memory", () => {
+  it("match the full path of the file", async () => {
+    writeFileSync(runtime.config.policyPath, JSON.stringify({ rules: [{ tool: "write_memory", path: "**/notes/private/*", decision: "deny" }] }));
+    let refused: Awaited<ReturnType<Use>> | undefined;
+    await run(async function* (use) {
+      refused = await use("mcp__runtime__write_memory", { path: "./notes/private/a.md", content: "x" });
+      yield result(0);
+    });
+    expect(refused?.allowed).toBe(false);
+    expect(refused?.message).toContain("denied by policy");
   });
 });

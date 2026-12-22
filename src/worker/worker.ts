@@ -20,6 +20,7 @@ import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
 import type { Brain } from "../agent/types.js";
 import { runAgent, type RunServices } from "../agent/loop.js";
+import { NO_MODEL_ANSWERED } from "../agent/injection.js";
 import {
   acquireLease,
   assertFence,
@@ -241,8 +242,11 @@ async function processOnce(
           let runError: string | undefined;
           let agentName = "main";
           const settleFailure = (error: string, kind: FailureKind) => {
-            markEventsFailed(db, ids, error, kind);
-            if (kind === "outage" && tokensIn + tokensOut === 0) refundRunToday(db, inboxId);
+            const unanswered = kind === "outage" && tokensIn + tokensOut === 0;
+            // An error from an attempt that did run must stay: the next run is warned because of it.
+            const neverRan = unanswered && batch.every((event) => !event.last_error || event.last_error.startsWith(NO_MODEL_ANSWERED));
+            markEventsFailed(db, ids, neverRan ? NO_MODEL_ANSWERED + error : error, kind);
+            if (unanswered) refundRunToday(db, inboxId);
           };
           try {
             if (walletIsOpen(db, account)) {
