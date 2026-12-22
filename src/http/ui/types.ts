@@ -257,6 +257,8 @@ export type PendingSkillCard = SkillCard & {
   untrusted: boolean;
   /** Installing it replaces an installed skill of the same name. */
   replaces: boolean;
+  /** Names this exact text, for approving it. */
+  version: string;
 };
 
 export type CatalogResponse = {

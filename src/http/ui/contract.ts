@@ -303,6 +303,8 @@ export const controlRoutes = {
         ))),
         z.transform((key) => key || undefined),
       ),
+      /** Made by the client, one per message: sending it again after a lost answer does not queue a second one. */
+      id: z.optional(z.uuid({ error: "id must be a UUID" })),
     }),
     returns: returns<SendMessageResponse>(),
   }),
@@ -345,7 +347,13 @@ export const controlRoutes = {
     returns: returns<RoutineToggleResponse>(),
   }),
   cancelTimer: route({ method: "POST", path: "/api/timers/:id/cancel", params: rowId("invalid timer id"), returns: returns<OkResponse>() }),
-  approveSkill: route({ method: "POST", path: "/api/skills/:name/approve", params: name, returns: returns<OkResponse>() }),
+  approveSkill: route({
+    method: "POST", path: "/api/skills/:name/approve",
+    params: name,
+    /** The `version` that was read. Another proposal waiting under this name by now is refused, not installed. */
+    body: z.object({ version: z.optional(z.string()) }),
+    returns: returns<OkResponse>(),
+  }),
   rejectSkill: route({ method: "POST", path: "/api/skills/:name/reject", params: name, returns: returns<OkResponse>() }),
   retryEvent: route({
     method: "POST", path: "/api/events/:id/retry",

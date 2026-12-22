@@ -5,15 +5,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { z } from "zod";
+import { decide } from "../src/cli/chat.js";
 import { print } from "../src/cli/output.js";
 import type { Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { TailscaleClient } from "../src/http/tailscale.js";
 import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
-import { listPendingElicitations, readPersistedAuth, saveMcpServer } from "../src/mcp/store.js";
+import { listPendingElicitations, loadMcpRuntime, readPersistedAuth, saveMcpServer, saveMcpToken, writePersistedAuth } from "../src/mcp/store.js";
 import { createDiscordAdapter } from "../src/gateway/discord.js";
-import { createDeferredCall } from "../src/permissions/defer.js";
+import { createDeferredCall, submitApproval } from "../src/permissions/defer.js";
+import { proposeSkill, rejectSkill, skillExists } from "../src/memory/skills.js";
 import { mcpFetch } from "../src/mcp/sdk.js";
 import { login } from "../src/operator/sessions.js";
 import { saveWebhook } from "../src/webhooks/manage.js";
@@ -497,4 +499,117 @@ it("chat refuses a session name that the control UI could not open", async () =>
     env: { PATH: process.env["PATH"] ?? "", HOME: root, AOA_ENV_FILE: "none", DATA_DIR: path.join(root, "chat"), APPROVAL_SECRET: SECRET, BRAIN: "mock" },
   });
   expect(await new Response(child.stderr).text()).toContain("a session name starts with a letter or digit");
+});
+
+describe("the operator and the agent at the same time", () => {
+  const signal = () => AbortSignal.timeout(5_000);
+
+  it("queues a message once when it is sent again after a lost answer", async () => {
+    const base = await serve();
+    const id = "3f2b8a52-6a0e-4c86-9d58-0c8f1f6f2a11";
+    const answer = z.object({ sessionKey: z.string(), eventId: z.number() });
+    const send = async (body: unknown) => answer.parse(await (await post(base, "/api/messages", body)).json());
+    const first = await send({ text: "Hello", id });
+    // A new conversation gets its key from the server, so the second answer must name the first one's.
+    expect(await send({ text: "Hello", id })).toEqual(first);
+    expect((await send({ text: "Hello" })).eventId).not.toBe(first.eventId);
+    expect(runtime.db.query("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 2 });
+    expect((await post(base, "/api/messages", { text: "Hello", id: "x" })).status).toBe(400);
+  });
+
+  it("installs only the version of a skill that was read", async () => {
+    const base = await serve();
+    const { skillsDir, skillsPendingDir } = runtime.config;
+    const skill = (text: string) => `---\nname: tidy\ndescription: d\n---\n${text}`;
+    const read = async () => z.object({ pendingSkills: z.array(z.object({ version: z.string() })) })
+      .parse(await (await fetch(`${base}/api/catalog`, { headers: { "x-approval-secret": SECRET } })).json()).pendingSkills[0]?.version;
+    proposeSkill(skillsPendingDir, "tidy", skill("one"));
+    const seen = await read();
+    // Rejected from the command line; the agent then proposes another under the same name.
+    rejectSkill(skillsPendingDir, "tidy");
+    proposeSkill(skillsPendingDir, "tidy", skill("two"));
+    expect((await post(base, "/api/skills/tidy/approve", { version: seen })).status).toBe(409);
+    expect(skillExists(skillsDir, "tidy")).toBe(false);
+    expect((await post(base, "/api/skills/tidy/approve", { version: await read() })).status).toBe(200);
+    expect(skillExists(skillsDir, "tidy")).toBe(true);
+  });
+
+  it("keeps the terminal chat open when a request was decided elsewhere", async () => {
+    const said = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { db } = runtime;
+      const { id } = createDeferredCall(db, { sessionKey: "s", toolName: "run_command", args: {} });
+      submitApproval(db, id, "denied", "discord:1");
+      db.run("UPDATE events SET status = 'done'");
+      expect(await decide(db, "s", id, "approved", 0)).toEqual({ replies: [], approvals: [] });
+      expect(said.mock.calls.flat().join()).toContain("already denied");
+    } finally {
+      said.mockRestore();
+    }
+  });
+
+  /** A sign-in service whose refresh tokens work once, and an MCP server that takes only its newest token. */
+  async function rotating(answered: Promise<void> = Promise.resolve()): Promise<{ url: string; tokenRequests: () => number }> {
+    let made = 0;
+    let asked = 0;
+    let url = "";
+    url = await listen(createServer((req, res) => {
+      const { pathname } = new URL(req.url ?? "/", "http://x");
+      let raw = "";
+      req.on("data", (chunk: Buffer) => { raw += chunk.toString("utf8"); });
+      req.on("end", () => {
+        const json = (body: unknown, status = 200) => {
+          res.writeHead(status, { "content-type": "application/json" });
+          res.end(JSON.stringify(body));
+        };
+        if (pathname === "/token") {
+          asked += 1;
+          void answered.then(() => Bun.sleep(50)).then(() => {
+            const old = new URLSearchParams(raw).get("refresh_token");
+            if (old !== null && old !== `refresh-${made}`) return json({ error: "invalid_grant" }, 400);
+            made += 1;
+            json({ access_token: `access-${made}`, refresh_token: `refresh-${made}`, token_type: "bearer", expires_in: 3600 });
+          });
+          return;
+        }
+        if (pathname.startsWith("/.well-known/oauth-protected")) return json({ resource: `${url}/mcp`, authorization_servers: [url] });
+        if (pathname === "/.well-known/oauth-authorization-server") {
+          return json({
+            issuer: url, authorization_endpoint: `${url}/authorize`, token_endpoint: `${url}/token`, response_types_supported: ["code"],
+            code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
+          });
+        }
+        if (made > 0 && req.headers.authorization === `Bearer access-${made}`) return json({}, 404);
+        res.writeHead(401, { "www-authenticate": "Bearer" });
+        res.end();
+      });
+    }));
+    return { url, tokenRequests: () => asked };
+  }
+
+  it("refreshes an expired MCP sign-in once for runs that need it together", async () => {
+    const { db } = runtime;
+    const { url, tokenRequests } = await rotating();
+    const { id } = saveMcpServer(db, { name: "a", url: `${url}/mcp`, authType: "oauth", clientId: "app" });
+    writePersistedAuth(db, id, { redirectUri: `${url}/back`, tokens: { access_token: "old", refresh_token: "refresh-0", token_type: "bearer", issuer: url } });
+    saveMcpToken(db, id, { accessToken: "old", refreshToken: "refresh-0", scope: "", issuer: url });
+    const problems = await Promise.all([1, 2].map(() => testMcpServer(db, id, signal()).then(() => "", String)));
+    expect(problems.join()).not.toContain("Connect this server");
+    expect(tokenRequests()).toBe(1);
+  });
+
+  it("does not leave a token for the address a server had before", async () => {
+    const { db } = runtime;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const { url, tokenRequests } = await rotating(promise);
+    const settings = { name: "a", authType: "client_credentials", clientId: "app", clientSecret: "s", issuer: url };
+    const { id } = saveMcpServer(db, { ...settings, url: `${url}/mcp` });
+    const run = testMcpServer(db, id, signal()).catch(String);
+    while (tokenRequests() === 0) await Bun.sleep(5);
+    saveMcpServer(db, { ...settings, id, url: "http://127.0.0.1:9/mcp" });
+    resolve();
+    await run;
+    expect(loadMcpRuntime(db, id)?.token).toBeNull();
+    expect(readPersistedAuth(db, id)).toEqual({});
+  });
 });

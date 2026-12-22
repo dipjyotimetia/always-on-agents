@@ -13,6 +13,7 @@ import { call } from "../lib/api.js";
 import { cronWords, schedule } from "../lib/format.js";
 import { eventSummary } from "../lib/describe-call.js";
 import { keys, useAction, useCatalog, useRoutineHistory, useSchedules } from "../lib/queries.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import { addCondition, CONDITION_OPS, routineBody, routineDraft, START_LABELS, STARTS, startsWhen, withRoutine, type RoutineDraft } from "../lib/routine-form.js";
 import { formatRoute, NEW_ROUTINE, sessionHref, type ViewProps } from "../lib/route.js";
 
@@ -89,7 +90,7 @@ function CronField({ value, onChange }: { value: string; onChange(value: string)
 function RoutineForm({ routine, source, sources, onSaved }: {
   routine: RoutineWithLastRun | undefined; source: string | undefined; sources: readonly string[]; onSaved(name: string): void;
 }) {
-  const [draft, setDraft] = useState(() => routineDraft(routine, source));
+  const [draft, setDraft] = useRecordDraft(routineDraft(routine, source));
   const change = (patch: Partial<RoutineDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const client = useQueryClient();
   const catalog = useCatalog().data;

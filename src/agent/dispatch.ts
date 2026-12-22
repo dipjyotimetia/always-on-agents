@@ -189,7 +189,8 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
       record({ outcome: "stopped" });
       throw error;
     }
-    record(outcomeOf(call, result, seen.verdict));
+    // A command killed by a stop still returns what it printed; it did not finish.
+    record(ctx.signal.aborted ? { outcome: "stopped" } : outcomeOf(call, result, seen.verdict));
     if (result.ok && !result.deferred && WEB_RESULT_TOOLS.has(call.name)) ctx.links?.add(result.content);
     return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
   });
@@ -535,7 +536,11 @@ export async function executeSystemTool(
 ): Promise<string> {
   if (!isSystemTool(name)) throw new Error(`not a system tool: ${name}`);
   if (name === "web_fetch" || name === "web_search") return runSystemTool(config, name, args, signal, refused);
-  return lockWorkspace(config, () => runSystemTool(config, name, args, signal, refused));
+  return lockWorkspace(config, () => {
+    // A stop may have come while this call waited its turn.
+    signal?.throwIfAborted();
+    return runSystemTool(config, name, args, signal, refused);
+  });
 }
 
 async function runSystemTool(

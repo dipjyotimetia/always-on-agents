@@ -9,7 +9,7 @@ import type { InboxEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import { getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
-import { eventsPrompt, wrapUntrusted } from "./injection.js";
+import { eventsPrompt, interruptedNote, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
   AgentMessage,
@@ -297,6 +297,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
       events.some((event) => event.source === "email")
         ? EMAIL_GUIDANCE : "",
       services.plugins?.guidance(events) ?? "",
+      interruptedNote(events),
       "High-risk actions must use request_approval or proxied_request. A tool result starting with deferred: means an operator must approve it; end the run.",
       "wallet_balance shows the spend purse when one has been funded. You cannot add credits.",
     ]

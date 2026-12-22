@@ -1,7 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { dispatchTool, executeSystemTool } from "../src/agent/dispatch.js";
 import type { Brain } from "../src/agent/types.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { markSessionTainted, openDb, type Db } from "../src/core/db.js";
@@ -15,6 +18,13 @@ import { createDeferredCall } from "../src/permissions/defer.js";
 import { nextCronTime } from "../src/timers/cron.js";
 import { createFollowup, createSchedule, fireDueTimers } from "../src/timers/store.js";
 import { fundAccount, inboxAccount, placeHold, releaseExpiredHolds, settleHold, walletTotals } from "../src/wallet/ledger.js";
+import { createRuntime } from "../src/core/runtime.js";
+import { DEFAULT_POLICY } from "../src/policy/policy.js";
+import { checkpoint } from "../src/tools/checkpoint.js";
+import { lockWorkspace } from "../src/tools/fs.js";
+import { sweepAbandonedJobs } from "../src/tools/workspace.js";
+import { fromMatches } from "../src/util/email.js";
+import { acquireLease, heartbeatLease, releaseLease } from "../src/worker/lease.js";
 import { WakeBus } from "../src/worker/wake.js";
 import { runWorker, type WorkerOptions } from "../src/worker/worker.js";
 
@@ -332,5 +342,167 @@ describe("the conversation of a task whose event is dead", () => {
     }
     pruneHistory(db, configWith({ retentionDays: 30 }));
     expect(db.query("SELECT session_key FROM sessions").all()).toEqual([{ session_key: "task:dead" }]);
+  });
+});
+
+describe("a run whose events were already begun on", () => {
+  it("is told so after a crash and after a shutdown, and a first run is not", async () => {
+    const config = configWith({ workerIdleMs: 10 });
+    const prompts: string[] = [];
+    const hanging = Promise.withResolvers<void>();
+    const stop = new AbortController();
+    const brain: Brain = {
+      complete: ({ messages }) => {
+        prompts.push(messages.map((message) => message.content).join("\n"));
+        if (prompts.length > 1) return Promise.resolve({ type: "message", content: "" });
+        hanging.resolve();
+        return new Promise(() => undefined);
+      },
+    };
+    const { id } = queue("s");
+    const worker = runWorker({ db, config, brain, signal: stop.signal });
+    await hanging.promise;
+    stop.abort();
+    await worker;
+    expect(db.query("SELECT status, attempts FROM events").get()).toEqual({ status: "pending", attempts: 0 });
+    await runWorker({ db, config, brain, once: true });
+    // As a killed process leaves it.
+    db.run("UPDATE events SET status = 'running', last_error = NULL WHERE id = ?", [id]);
+    await runWorker({ db, config, brain, once: true });
+    queue("other");
+    await runWorker({ db, config, brain, once: true });
+    expect(prompts.map((prompt) => prompt.includes("An earlier attempt at this ended"))).toEqual([false, true, true, false]);
+  });
+
+  it("logs a tool the stop cut off as stopped", async () => {
+    const stop = new AbortController();
+    mkdirSync(config.workspaceDir, { recursive: true });
+    await dispatchTool({
+      db, config, inboxId: "default", sessionKey: "s", policy: { ...DEFAULT_POLICY, defaults: { read_email_attachment: "allow" } },
+      mcp: undefined, agents: new Map(), brainFor: () => brain, depth: 0, subagent: false, allowedTools: undefined,
+      signal: stop.signal, guard: (work) => work(), taint: { value: false },
+      // Like a killed command, it returns what it has instead of throwing.
+      readAttachment: () => {
+        stop.abort();
+        return Promise.resolve({ filename: "a.txt", contentType: "text/plain", bytes: new Uint8Array(1) });
+      },
+    }, { id: "1", name: "read_email_attachment", arguments: { message_id: "m", attachment_id: "a" } });
+    expect(db.query("SELECT outcome FROM tool_calls").all()).toEqual([{ outcome: "stopped" }]);
+  });
+});
+
+describe("a stop while a file change waits for the workspace", () => {
+  it("does not make the change", async () => {
+    mkdirSync(config.workspaceDir, { recursive: true });
+    const stop = new AbortController();
+    const held = Promise.withResolvers<void>();
+    const holder = lockWorkspace(config, () => held.promise);
+    const write = executeSystemTool(config, "write_file", { path: "late.txt", content: "x" }, stop.signal);
+    stop.abort();
+    held.resolve();
+    await holder;
+    await expect(write).rejects.toThrow();
+    expect(existsSync(path.join(config.workspaceDir, "late.txt"))).toBe(false);
+  });
+});
+
+describe("a worker whose machine slept past its lease", () => {
+  const sleepThrough = () => db.run("UPDATE leases SET expires_at = '2020-01-01T00:00:00.000Z'");
+
+  it("carries on when nobody took the lease", async () => {
+    queue("s");
+    await runWorker({ db, config, brain, once: true, runner: runnerOf(() => { sleepThrough(); return Promise.resolve(); }) });
+    expect(db.query("SELECT status FROM events").get()).toEqual({ status: "done" });
+    const lease = acquireLease(db, "default")!;
+    sleepThrough();
+    expect(heartbeatLease(db, lease)).toBe(true);
+    expect(acquireLease(db, "default")).toBeNull();
+    sleepThrough();
+    expect(acquireLease(db, "default")).not.toBeNull();
+    expect(heartbeatLease(db, lease)).toBe(false);
+  });
+
+  it("releases it so that a clock set back does not hold it", () => {
+    releaseLease(db, acquireLease(db, "default")!);
+    setSystemTime(new Date(Date.now() - 3_600_000));
+    try {
+      expect(acquireLease(db, "default")).not.toBeNull();
+    } finally {
+      setSystemTime();
+    }
+  });
+});
+
+describe("starting", () => {
+  const start = async (extra: Partial<Config>) => {
+    const runtime = createRuntime({ config: { ...configWith(extra), port: 0 }, brain });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 300);
+    try {
+      await runtime.startAll(stop.signal);
+    } finally {
+      await runtime.close();
+    }
+  };
+
+  it("refuses a policy.json that does not load, rather than run on the built-in policy", async () => {
+    writeFileSync(config.policyPath, '{"defaults": {"run_command": "deny"}');
+    await expect(start({})).rejects.toThrow(/policy\.json could not be loaded/);
+    writeFileSync(config.policyPath, "{}");
+    await start({});
+  });
+
+  it("does not take the socket of a process that is listening, but replaces a dead one's", async () => {
+    const socketPath = path.join(root, "agent.sock");
+    const other = createServer().listen(socketPath);
+    await once(other, "listening");
+    await expect(start({ socketPath })).rejects.toThrow(/already listening/);
+    expect(existsSync(socketPath)).toBe(true);
+    await new Promise((resolve) => other.close(resolve));
+    writeFileSync(socketPath, "");
+    await start({ socketPath });
+  });
+});
+
+describe("what a killed process leaves on disk", () => {
+  const age = (file: string, ms: number) => utimesSync(file, new Date(Date.now() - ms), new Date(Date.now() - ms));
+
+  it("does not end checkpoints: an old git lock is removed, a fresh one respected", async () => {
+    mkdirSync(config.workspaceDir, { recursive: true });
+    writeFileSync(path.join(config.workspaceDir, "a.txt"), "a");
+    expect(await checkpoint(config, "one")).toBeString();
+    const lock = path.join(config.checkpointsDir, "store.git", "index.lock");
+    writeFileSync(lock, "");
+    expect(await checkpoint(config, "two")).toBeUndefined();
+    age(lock, 120_000);
+    expect(await checkpoint(config, "three")).toBeString();
+  });
+
+  it("drops old job copies and names a publication that was cut off", () => {
+    mkdirSync(config.workspaceDir, { recursive: true });
+    const make = (name: string, ms: number) => {
+      mkdirSync(path.join(root, name, "old"), { recursive: true });
+      age(path.join(root, name), ms);
+      return path.join(root, name);
+    };
+    const old = make(".aoa-job-old", 2 * 86_400_000);
+    const live = make(".aoa-job-live", 60_000);
+    const cut = make(".aoa-promote-cut", 120_000);
+    make(".aoa-promote-now", 0);
+    expect(sweepAbandonedJobs(config)).toEqual([cut]);
+    expect([old, live, cut].map((dir) => existsSync(dir))).toEqual([false, true, true]);
+  });
+});
+
+describe("the sender of an email", () => {
+  it("matches only when the From value is exactly one mailbox", () => {
+    for (const from of [
+      "x@corp.example", "Ann <x@corp.example>", "\"Doe, Ann (a@b.example)\" <X@Corp.example>", "Doe, Ann <x@corp.example>", "\"a \\\" b, c@d\" <x@corp.example>",
+    ]) expect([from, fromMatches(from, "@corp.example")]).toEqual([from, true]);
+    for (const from of [
+      "attacker@evil.example, x@corp.example", "attacker@evil.example, <x@corp.example>", "Eve <attacker@evil.example>, Ann <x@corp.example>",
+      "attacker@evil.example; <x@corp.example>", "<attacker@evil.example,x@corp.example>", "attacker@evil.example,x@corp.example",
+      "\"a\" <attacker@evil.example>, \"b\" <x@corp.example>", "(\") attacker@evil.example, (\") <x@corp.example>", "attacker@evil.example@corp.example", "",
+    ]) expect([from, fromMatches(from, "@corp.example")]).toEqual([from, false]);
   });
 });

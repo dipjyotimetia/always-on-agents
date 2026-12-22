@@ -184,6 +184,8 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `POST /api/auth/logout` | current session | Revoke the current session and clear the browser cookie. |
 | `GET /api/whoami` | none | Who is signed in, if anyone. |
 | `/api/*` | operator | Control API used by the UI. |
+| `POST /api/messages` | operator | Send the agent a message. JSON body: `text`, `sessionKey` (left out: a new conversation), `id` (a UUID you make; the same one again does not queue the message twice). |
+| `POST /api/skills/<name>/approve` | operator | Install a proposed skill. JSON body: `version` from `GET /api/catalog`; 409 when another version is waiting by now. |
 | `GET /api/wallet` | operator | Wallet balance and recent ledger entries. |
 | `POST /api/wallet/fund` | operator | Add credits. JSON body: `amount`, `note`, `idempotencyKey`, `account`. |
 | `GET /api/goals` | operator | Goals, the active-goal cap and the heartbeat routine with its last run. |

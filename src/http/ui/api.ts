@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { loadAgents } from "../../agent/custom-agents.js";
-import { listSkills, skillExists, skillFromUntrusted } from "../../memory/skills.js";
+import { listSkills, readSkill, skillExists, skillFromUntrusted } from "../../memory/skills.js";
 import { readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
 import { loadPolicy, type Policy } from "../../policy/policy.js";
@@ -272,6 +273,11 @@ function withLastRun(db: Db, routine: Routine): RoutineWithLastRun {
   };
 }
 
+/** Which text waits under a pending skill's name: approval goes by name, and the agent can propose another once one is rejected. */
+export function pendingSkillVersion(config: Config, name: string): string {
+  return createHash("sha256").update(readSkill(config.skillsPendingDir, name)).digest("hex");
+}
+
 export function listCatalog(config: Config): CatalogResponse {
   const problems: string[] = [];
   // One unreadable file must not hide every other agent.
@@ -297,6 +303,7 @@ export function listCatalog(config: Config): CatalogResponse {
   const pendingSkills = listSkills(config.skillsPendingDir).map((skill) => ({
     name: skill.name, description: skill.description, content: readSkillFile(skill.dir),
     untrusted: skillFromUntrusted(skill.dir), replaces: skillExists(config.skillsDir, skill.name),
+    version: pendingSkillVersion(config, skill.name),
   }));
   return { agents, skills, pendingSkills, problems };
 }

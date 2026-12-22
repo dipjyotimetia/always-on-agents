@@ -27,6 +27,10 @@ import { hasPendingHandover } from "../permissions/defer.js";
 import { DEFAULT_POLICY, loadPolicy } from "../policy/policy.js";
 import { checkDocker, probeBwrap, resolveSandbox } from "../tools/sandbox.js";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { connect } from "node:net";
+import path from "node:path";
+import { sweepAbandonedJobs } from "../tools/workspace.js";
+import { enqueueOutbox } from "../outbox/store.js";
 import { LiveBus } from "../ops/live.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.js";
@@ -195,6 +199,14 @@ export function createRuntime(opts: {
       secrets,
     };
   };
+  /** Before the first run there is no last good copy, and the built-in policy may allow what the operator's denies. */
+  const requirePolicy = (): void => {
+    try {
+      lastPolicy = loadPolicy(config.policyPath);
+    } catch (error) {
+      throw new Error(`${config.policyPath} could not be loaded, so the agent does not start without your rules: ${errorMessage(error)}`);
+    }
+  };
   const runner = config.engine === "claude-agent-sdk" ? runSdkAgent : undefined;
 
   const label = brainLabel(config);
@@ -216,6 +228,7 @@ export function createRuntime(opts: {
       return ingress();
     },
     async runOnce() {
+      requirePolicy();
       await checkDocker(config);
       provisionRoutines(db, config);
       expireDeferredCalls(db);
@@ -225,6 +238,7 @@ export function createRuntime(opts: {
       await runDispatcher({ db, config, deliver, once: true });
     },
     async startAll(signal) {
+      requirePolicy();
       const sandbox = resolveSandbox(config);
       const sandboxProblem = sdkSandboxProblem(config, sandbox);
       if (sandboxProblem !== undefined) throw new Error(sandboxProblem);
@@ -233,6 +247,9 @@ export function createRuntime(opts: {
         if (item.change !== "unchanged") log.info("routine.provisioned", { ...item });
       }
       if (tailscale) await resolveTailnet(config, tailscale);
+      if (config.socketPath && await socketAnswers(config.socketPath)) {
+        throw new Error(`another process is already listening on ${config.socketPath}`);
+      }
       const server = ingress();
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
@@ -366,6 +383,33 @@ function sandboxOffReason(config: Config): string {
   return probe.ok ? "sandbox off" : probe.reason;
 }
 
+/** Whether a live process listens on a Unix socket, rather than a crashed one having left the file. */
+function socketAnswers(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(socketPath);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+function reportAbandonedJobs(db: Db, config: Config): void {
+  try {
+    for (const dir of sweepAbandonedJobs(config)) {
+      enqueueOutbox(db, {
+        channel: "notification",
+        body: "I was cut off while putting a background job's files into the workspace, so it may hold only some of them. " +
+          `The files it replaced or removed are in ${path.join(dir, "old")}. Delete ${dir} once you have checked.`,
+        idempotencyKey: `promote-cut-off:${dir}`,
+      });
+    }
+  } catch (error) {
+    log.warn("workspace.sweep_failed", { error: errorMessage(error) });
+  }
+}
+
 async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Promise<void> {
   let lastPrune = 0;
   while (!signal.aborted) {
@@ -379,6 +423,7 @@ async function sweepApprovals(db: Db, config: Config, signal: AbortSignal): Prom
       } catch (error) {
         log.warn("retention.failed", { error: errorMessage(error) });
       }
+      reportAbandonedJobs(db, config);
     }
     await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal })
       .catch((error: unknown) => { if (!signal.aborted) throw error; });

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { CheckpointDetail, CheckpointFile, CheckpointRow } from "../http/ui/types.js";
@@ -90,7 +90,23 @@ function* updateIndex(): Generator<[args: string[], input?: string], boolean, Gi
   return true;
 }
 
+/** Longer than any git call here may take (see gitOptions). */
+const STALE_LOCK_MS = 90_000;
+
+/** A git killed with the runtime, or by a power cut, leaves its lock files, and every later checkpoint would fail on them. */
+function clearStaleLocks(config: Config): void {
+  for (const dir of [storeDir(config), checkpointRefs(config)]) {
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir).filter((item) => item.endsWith(".lock"))) {
+      const file = path.join(dir, name);
+      const stat = statSync(file, { throwIfNoEntry: false });
+      if (stat && Date.now() - stat.mtimeMs > STALE_LOCK_MS) rmSync(file, { force: true });
+    }
+  }
+}
+
 async function stage(config: Config): Promise<boolean> {
+  clearStaleLocks(config);
   const steps = updateIndex();
   let next = steps.next();
   while (!next.done) next = steps.next(await git(config, ...next.value));

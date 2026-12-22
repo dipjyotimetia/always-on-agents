@@ -27,7 +27,7 @@ function AgentCard({ agent }: { agent: Agent }) {
 
 function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCard }) {
   const install = useAction({
-    run: () => call(api.approveSkill, { params: { name: skill.name } }),
+    run: () => call(api.approveSkill, { params: { name: skill.name }, body: pending ? { version: pending.version } : {} }),
     success: `Installed ${skill.name}`,
     invalidates: [keys.catalog],
   });
@@ -74,7 +74,7 @@ export function Agents() {
           ) : null}
           {data.pendingSkills.length ? (
             <Panel title="Skills waiting for review" actions={<Count>{data.pendingSkills.length}</Count>} plain>
-              <div className="cards">{data.pendingSkills.map((skill) => <Skill key={skill.name} skill={skill} pending={skill} />)}</div>
+              <div className="cards">{data.pendingSkills.map((skill) => <Skill key={`${skill.name} ${skill.version}`} skill={skill} pending={skill} />)}</div>
             </Panel>
           ) : null}
           <Panel plain title="Agents" actions={<span className="hint mono">DATA_DIR/agents/*.md</span>}>

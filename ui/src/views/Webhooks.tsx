@@ -14,6 +14,7 @@ import type { Tone } from "../lib/format.js";
 import { keys, useAction, useSchedules, useWebhooks } from "../lib/queries.js";
 import { formatRoute, newRoutineHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import {
   EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, withWebhook, type WebhookDraft,
 } from "../lib/webhook-form.js";
@@ -61,7 +62,7 @@ function WebhookList({ webhooks, selected, onNew }: { webhooks: readonly Webhook
 
 function WebhookForm({ hook, onSaved, onOpen }: { hook: WebhookRow | undefined; onSaved(result: WebhookSavedResponse): void; onOpen?(name: string): void }) {
   const client = useQueryClient();
-  const [draft, setDraft] = useState<WebhookDraft>(() => webhookDraft(hook));
+  const [draft, setDraft] = useRecordDraft<WebhookDraft>(webhookDraft(hook));
   const change = (patch: Partial<WebhookDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const save = useAction({
     run: () => call(api.saveWebhook, { body: webhookBody(draft, hook === undefined) }),

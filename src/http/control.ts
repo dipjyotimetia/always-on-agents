@@ -17,7 +17,7 @@ import { verifyLogs } from "../ops/tool-log.js";
 import { addStandingRule, listStandingRules, removeStandingRule, ruleTools } from "../policy/rules.js";
 import {
   commandsSandboxed, getAuditPage, getGoalsView, getOutreachView, getPolicyView, getRoutineHistory, rememberedRule, ruleView, getSecretsView, getSessionDetail, getToolCallPage, getUsage, getWalletView, listApprovals,
-  listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
+  listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, pendingSkillVersion, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
 import { readGoal, setGoalStatus } from "../memory/goals.js";
 import { resolveDelivery } from "../outbox/store.js";
@@ -216,13 +216,14 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     const sessionKey = body.sessionKey ?? `ui:${randomUUID().slice(0, 8)}`;
     const result = insertEvent(db, {
       source: "operator",
-      sourceId: `ui:${randomUUID()}`,
+      sourceId: `ui:${body.id ?? randomUUID()}`,
       sessionKey,
       payload: { type: "operator_message", text: body.text, from: actor },
       maxAttempts: config.eventMaxAttempts,
     });
     deps.onEvent?.();
-    return { ok: true, sessionKey, eventId: result.event?.id ?? null };
+    // A message sent again is in the conversation the first one started.
+    return { ok: true, sessionKey: result.event?.session_key ?? sessionKey, eventId: result.event?.id ?? null };
   },
   decideApproval: ({ params, body }, { db, config, deps, actor }) => {
     let result: ReturnType<typeof submitApproval>;
@@ -273,7 +274,10 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     cancelTimer(db, params.id);
     return { ok: true };
   },
-  approveSkill: ({ params }, { config }) => {
+  approveSkill: ({ params, body }, { config }) => {
+    if (body.version !== undefined && pendingSkillVersion(config, params.name) !== body.version) {
+      throw new HttpError(409, "another version of this skill is waiting now; reload the page and read it first");
+    }
     approveSkill(config.skillsDir, config.skillsPendingDir, params.name);
     return { ok: true };
   },

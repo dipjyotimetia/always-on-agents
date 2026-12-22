@@ -188,10 +188,10 @@ function Composer({ sessionKey, focus, onSent, onShow }: {
     if (focus) box.current?.focus();
   }, [focus]);
   const send = useAction({
-    run: (message: string) => call(api.sendMessage, { body: { text: message, ...(sessionKey ? { sessionKey } : {}) } }),
+    run: (message: { text: string; id: string }) => call(api.sendMessage, { body: { ...message, ...(sessionKey ? { sessionKey } : {}) } }),
     success: "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
-    onSuccess: onSent,
+    onSuccess: (result, { text: sent }) => onSent(result, sent),
     next: (result) => {
       if (!sessionKey) moveNewDraft(result.sessionKey);
       onShow(result.sessionKey);
@@ -200,9 +200,9 @@ function Composer({ sessionKey, focus, onSent, onShow }: {
   const submit = () => {
     const message = text.trim();
     if (!message || send.isPending) return;
-    const putBack = takeDraft(sessionKey, message);
+    const { id, putBack } = takeDraft(sessionKey, message);
     // useAction shows the error.
-    send.mutateAsync(message).catch(putBack);
+    send.mutateAsync({ text: message, id }).catch(putBack);
   };
   return (
     <form

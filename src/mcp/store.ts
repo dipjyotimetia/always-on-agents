@@ -140,6 +140,13 @@ export function listEnabledRuntime(db: Db): RuntimeMcpServer[] {
   return rows.map((row) => hydrate(db, row));
 }
 
+/** Whether a sign-in made with one version of a server's settings is also good for the other. */
+export function sameSignIn(a: SignInSettings, b: SignInSettings): boolean {
+  return a.url === b.url && a.authType === b.authType && a.issuer === b.issuer && a.clientId === b.clientId;
+}
+
+type SignInSettings = Pick<PublicMcpServer, "url" | "authType" | "issuer" | "clientId">;
+
 export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServer {
   const existing = typeof input.id === "string" && input.id
     ? loadMcpRuntime(db, input.id)
@@ -210,8 +217,7 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
 
   const id = existing?.id ?? randomUUID();
   const now = nowIso();
-  const identityChanged = !existing || existing.url !== url.href || existing.authType !== authType
-    || existing.issuer !== issuer || existing.clientId !== clientId;
+  const identityChanged = !existing || !sameSignIn(existing, { url: url.href, authType, issuer, clientId });
   db.prepare(
     `INSERT INTO mcp_servers
       (id, name, url, enabled, auth_type, client_id, scopes, issuer, algorithm, approval, log_level,

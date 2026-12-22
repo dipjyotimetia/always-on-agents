@@ -45,7 +45,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `HOST` | `127.0.0.1` | Bind address. `tailscale` binds to this machine's tailnet IPv4 (see [Tailscale](setup/tailscale.md)). Any address other than `127.0.0.1`, `::1` or `localhost` requires an explicit `APPROVAL_SECRET` of at least 24 characters and a `WEBHOOK_SECRET`. `0.0.0.0` or `::` outside a container also needs `ALLOW_PUBLIC_BIND=true`. See [Remote access](setup/remote-access.md). |
 | `ALLOW_PUBLIC_BIND` | `false` | Allow a wildcard `HOST` outside a container. Only behind a firewall that keeps the port off the internet. |
 | `PORT` | `8787` | TCP port. |
-| `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. The Host header check is skipped on the socket. |
+| `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. A second process on the same socket refuses to start. The Host header check is skipped on the socket. |
 | `ALLOWED_HOSTS` | empty | Extra `Host` header values accepted besides loopback names (on any port), for example behind a reverse proxy. Include `:port` if clients send it. |
 | `TRUSTED_PROXIES` | empty | Addresses or CIDR ranges your reverse proxy connects from, such as `127.0.0.1`. Its `X-Forwarded-For` then names the client for rate limits. Headers from any other address are ignored. See [reverse proxies](setup/remote-access.md#other-tunnels-and-reverse-proxies). |
 | `PUBLIC_ORIGIN` | unset | The one `https://` origin that proxy serves, such as `https://agent.example.com`. Turns on browser sign-in through it. Needs `TRUSTED_PROXIES`. |
@@ -342,7 +342,7 @@ Check how a call would be decided, in a trusted and an untrusted session:
 always-on policy check run_command '{"command":"df -h"}'
 ```
 
-If an edited file fails to load, the runtime logs the error and keeps the last good copy.
+If an edited file fails to load, the runtime logs the error and keeps the last good copy. After a restart there is none, so `serve` and `once` refuse to start until `policy.json` loads.
 
 ### Permission rules
 

@@ -28,9 +28,12 @@ import {
   type McpCapabilityConfig,
 } from "./protocol.js";
 import {
+  loadMcpRuntime,
   readPersistedAuth,
+  sameSignIn,
   saveMcpToken,
   writePersistedAuth,
+  type PersistedAuth,
   type RuntimeMcpServer,
 } from "./store.js";
 
@@ -104,9 +107,38 @@ export function mcpFetch(server: Pick<RuntimeMcpServer, "url" | "issuer">): (url
   const allowPrivate = host === "localhost" || (isIP(host) !== 0 && isPrivateAddress(host));
   return async (url, init) => {
     const target = new URL(url);
-    return capped(entered.has(target.origin) ? await fetch(target, init)
-      : await fetchChecked(target, await assertPublicUrl(target, allowPrivate), init ?? {}));
+    return await refreshOnce(target, init, async () => capped(entered.has(target.origin) ? await fetch(target, init)
+      : await fetchChecked(target, await assertPublicUrl(target, allowPrivate), init ?? {})));
   };
+}
+
+type Answer = { ok: boolean; status: number; headers: Headers; text: string };
+const refreshes = new Map<string, Promise<Answer>>();
+/** For a run that read the old token just before the new one was saved. */
+const REFRESH_KEPT_MS = 5_000;
+
+/**
+ * Runs that find the same token expired share one refresh. A refresh token often works
+ * once, so the second run would lose the server, and some services then end the sign-in.
+ */
+async function refreshOnce(target: URL, init: RequestInit | undefined, send: () => Promise<Response>): Promise<Response> {
+  const body = init?.body;
+  if (!(body instanceof URLSearchParams) || body.get("grant_type") !== "refresh_token") return await send();
+  const key = `${target.href} ${body.toString()}`;
+  let shared = refreshes.get(key);
+  if (!shared) {
+    shared = send().then(async (response) => ({
+      ok: response.ok, status: response.status, headers: response.headers, text: await response.text(),
+    }));
+    refreshes.set(key, shared);
+    const forget = () => { refreshes.delete(key); };
+    shared.then((answer) => {
+      if (answer.ok) setTimeout(forget, REFRESH_KEPT_MS).unref();
+      else forget();
+    }, forget);
+  }
+  const { status, headers, text } = await shared;
+  return new Response(text, { status, headers });
 }
 
 function capped(response: Response): Response {
@@ -141,6 +173,7 @@ export async function finishInteractiveAuth(
     }
     throw error;
   }
+  if (!current(db, server)) throw new McpConfigError("the server's settings changed during the sign-in; sign in again");
   // Used up: opening the callback again must not replace this sign-in with another account's.
   if (readPersistedAuth(db, server.id).oauthState === saved.oauthState) writePersistedAuth(db, server.id, { oauthState: "" });
 }
@@ -174,7 +207,7 @@ function authProvider(
   }
   if (server.authType === "client_credentials") {
     if (!server.issuer) throw new McpConfigError("issuer is required for this auth type");
-    return new RememberingCredentials(db, server.id, {
+    return new RememberingCredentials(db, server, {
       clientId: server.clientId,
       clientSecret: server.secretsMaterial.clientSecret,
       expectedIssuer: server.issuer,
@@ -184,7 +217,7 @@ function authProvider(
   }
   if (server.authType === "private_key_jwt") {
     if (!server.issuer) throw new McpConfigError("issuer is required for this auth type");
-    return new RememberingPrivateKey(db, server.id, {
+    return new RememberingPrivateKey(db, server, {
       clientId: server.clientId,
       privateKey: server.secretsMaterial.privateKeyPem,
       algorithm: server.algorithm,
@@ -198,41 +231,41 @@ function authProvider(
 
 class RememberingCredentials extends ClientCredentialsProvider {
   readonly #db: Db;
-  readonly #serverId: string;
+  readonly #server: RuntimeMcpServer;
 
-  constructor(db: Db, serverId: string, options: ConstructorParameters<typeof ClientCredentialsProvider>[0]) {
+  constructor(db: Db, server: RuntimeMcpServer, options: ConstructorParameters<typeof ClientCredentialsProvider>[0]) {
     super(options);
     this.#db = db;
-    this.#serverId = serverId;
+    this.#server = server;
   }
 
   override tokens(): StoredOAuthTokens | undefined {
-    return super.tokens() ?? readTokens(this.#db, this.#serverId);
+    return super.tokens() ?? readTokens(this.#db, this.#server.id);
   }
 
   override saveTokens(tokens: StoredOAuthTokens): void {
     super.saveTokens(tokens);
-    rememberTokens(this.#db, this.#serverId, tokens);
+    rememberTokens(this.#db, this.#server, tokens);
   }
 }
 
 class RememberingPrivateKey extends PrivateKeyJwtProvider {
   readonly #db: Db;
-  readonly #serverId: string;
+  readonly #server: RuntimeMcpServer;
 
-  constructor(db: Db, serverId: string, options: ConstructorParameters<typeof PrivateKeyJwtProvider>[0]) {
+  constructor(db: Db, server: RuntimeMcpServer, options: ConstructorParameters<typeof PrivateKeyJwtProvider>[0]) {
     super(options);
     this.#db = db;
-    this.#serverId = serverId;
+    this.#server = server;
   }
 
   override tokens(): StoredOAuthTokens | undefined {
-    return super.tokens() ?? readTokens(this.#db, this.#serverId);
+    return super.tokens() ?? readTokens(this.#db, this.#server.id);
   }
 
   override saveTokens(tokens: StoredOAuthTokens): void {
     super.saveTokens(tokens);
-    rememberTokens(this.#db, this.#serverId, tokens);
+    rememberTokens(this.#db, this.#server, tokens);
   }
 }
 
@@ -251,7 +284,7 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
     this.#onRedirect = onRedirect;
     const saved = readPersistedAuth(db, server.id);
     this.#redirect = redirect || saved.redirectUri || "";
-    if (redirect) writePersistedAuth(db, server.id, { redirectUri: redirect });
+    if (redirect) persist(db, server, { redirectUri: redirect });
     if (isDiscoveryState(saved.discovery)) this.#discovery = saved.discovery;
   }
 
@@ -276,7 +309,7 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
   state(): string {
     if (!this.#onRedirect) throw new McpConfigError(CONNECT_FIRST);
     const value = randomUUID();
-    writePersistedAuth(this.#db, this.#server.id, { oauthState: value });
+    persist(this.#db, this.#server, { oauthState: value });
     return value;
   }
 
@@ -298,7 +331,7 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: StoredOAuthTokens): void {
-    rememberTokens(this.#db, this.#server.id, tokens);
+    rememberTokens(this.#db, this.#server, tokens);
   }
 
   /**
@@ -314,7 +347,7 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
   }
 
   saveCodeVerifier(codeVerifier: string): void {
-    writePersistedAuth(this.#db, this.#server.id, { verifier: codeVerifier });
+    persist(this.#db, this.#server, { verifier: codeVerifier });
   }
 
   codeVerifier(): string {
@@ -325,7 +358,7 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
 
   saveDiscoveryState(state: OAuthDiscoveryState): void {
     this.#discovery = state;
-    writePersistedAuth(this.#db, this.#server.id, { discovery: state });
+    persist(this.#db, this.#server, { discovery: state });
   }
 
   discoveryState(): OAuthDiscoveryState | undefined {
@@ -352,12 +385,25 @@ function isDiscoveryState(value: unknown): value is OAuthDiscoveryState {
   return typeof authorizationServerUrl === "string" && authorizationServerUrl !== "";
 }
 
-function rememberTokens(db: Db, serverId: string, tokens: StoredOAuthTokens): void {
-  writePersistedAuth(db, serverId, { tokens });
+/** False once the operator has removed the server, or changed what it signs in to. */
+function current(db: Db, server: RuntimeMcpServer): boolean {
+  const now = loadMcpRuntime(db, server.id);
+  return now !== null && sameSignIn(now, server);
+}
+
+/** Keeps sign-in state for the settings it was made with: a call still under way must not leave the old address's tokens to the new one. */
+function persist(db: Db, server: RuntimeMcpServer, patch: PersistedAuth): boolean {
+  if (!current(db, server)) return false;
+  writePersistedAuth(db, server.id, patch);
+  return true;
+}
+
+function rememberTokens(db: Db, server: RuntimeMcpServer, tokens: StoredOAuthTokens): void {
+  if (!persist(db, server, { tokens })) return;
   const access = tokens.access_token;
   if (typeof access !== "string" || !access) return;
   const expiresIn = typeof tokens.expires_in === "number" ? tokens.expires_in : undefined;
-  saveMcpToken(db, serverId, {
+  saveMcpToken(db, server.id, {
     accessToken: access,
     ...(typeof tokens.refresh_token === "string" ? { refreshToken: tokens.refresh_token } : {}),
     ...(expiresIn !== undefined ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() } : {}),

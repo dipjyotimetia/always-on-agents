@@ -17,6 +17,7 @@ import {
   APPROVAL_LABELS, AUTH_LABELS, draftFrom, elicitationAnswers, needsIssuer, saveBody, usesClient, usesClientSecret, webUrl, withServer,
   type ElicitationAnswer, type McpDraft,
 } from "../lib/mcp-form.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import { keys, useAction, useDashboard } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
@@ -79,7 +80,7 @@ const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; hi
 ];
 
 function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSaved(server: PublicMcpServer): void }) {
-  const [draft, setDraft] = useState<McpDraft>(() => draftFrom(server));
+  const [draft, setDraft] = useRecordDraft<McpDraft>(draftFrom(server));
   const set = <K extends keyof McpDraft>(key: K, value: McpDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const client = useQueryClient();
   const save = useAction({

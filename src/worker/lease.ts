@@ -16,6 +16,9 @@ export type Lease = {
   fence: number;
 };
 
+/** In the past on any clock, so a clock set back never makes a released lease look held. */
+const RELEASED = new Date(0).toISOString();
+
 /**
  * Acquire lease with compare-and-swap on expiry and a monotonically increasing fence.
  * All subsequent heartbeats must present the same fence.
@@ -77,6 +80,10 @@ export function acquireLease(
   });
 }
 
+/**
+ * Renew the lease, also one that ran out: after the machine slept it is still this
+ * worker's own until another takes it, and taking it raises the fence.
+ */
 export function heartbeatLease(
   db: Db,
   lease: Lease,
@@ -87,24 +94,25 @@ export function heartbeatLease(
     .prepare(
       `UPDATE leases
        SET heartbeat_at = ?, expires_at = ?
-       WHERE inbox_id = ? AND owner = ? AND fence = ? AND expires_at > ?`,
+       WHERE inbox_id = ? AND owner = ? AND fence = ?`,
     )
-    .run(nowIso(), expires, lease.inboxId, lease.owner, lease.fence, nowIso());
+    .run(nowIso(), expires, lease.inboxId, lease.owner, lease.fence);
   return Number(result.changes) === 1;
 }
 
 export function releaseLease(db: Db, lease: Lease): void {
   db.prepare(
     `UPDATE leases SET expires_at = ? WHERE inbox_id = ? AND owner = ? AND fence = ?`,
-  ).run(nowIso(), lease.inboxId, lease.owner, lease.fence);
+  ).run(RELEASED, lease.inboxId, lease.owner, lease.fence);
 }
 
+/** Owner and fence decide, not the clock: nobody else can have taken the lease without raising the fence. */
 export function assertFence(db: Db, lease: Lease): void {
   const row = db
-    .prepare<Pick<LeaseRow, "owner" | "fence">, [string, string]>(
-      `SELECT owner, fence FROM leases WHERE inbox_id = ? AND expires_at > ?`,
+    .prepare<Pick<LeaseRow, "owner" | "fence">, [string]>(
+      `SELECT owner, fence FROM leases WHERE inbox_id = ?`,
     )
-    .get(lease.inboxId, nowIso());
+    .get(lease.inboxId);
   if (!row || row.owner !== lease.owner || row.fence !== lease.fence) {
     throw new Error(`stale lease fence for inbox ${lease.inboxId}`);
   }

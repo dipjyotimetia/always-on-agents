@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { WebhookRow, BrowserTab, RoutineRow, SchedulesResponse, SessionEventRow, TranscriptEntry } from "../src/http/ui/types.js";
 import { SESSION_KEY } from "../src/http/ui/contract.js";
@@ -11,6 +11,8 @@ import { withServer } from "../ui/src/lib/mcp-form.js";
 import { keys, topicKeys } from "../ui/src/lib/query-keys.js";
 import { formatRoute, NEW_SESSION, parseHash } from "../ui/src/lib/route.js";
 import { withRoutine } from "../ui/src/lib/routine-form.js";
+import { newId } from "../ui/src/lib/new-id.js";
+import { rebase } from "../ui/src/lib/record-draft.js";
 import { pickTab } from "../ui/src/lib/screen.js";
 import { withWebhook } from "../ui/src/lib/webhook-form.js";
 import { addQueued, stillQueued, type Queued } from "../ui/src/lib/transcript.js";
@@ -127,7 +129,7 @@ describe("conversations", () => {
 
   it("keeps what is typed while a message is being sent", () => {
     writeDraft("a", "one");
-    const putBack = takeDraft("a", "one");
+    const { putBack } = takeDraft("a", "one");
     expect(readDraft("a")).toBe("");
     writeDraft("a", "two");
     putBack();
@@ -137,8 +139,38 @@ describe("conversations", () => {
     expect([readDraft(null), readDraft("b")]).toEqual(["", "more"]);
   });
 
+  it("sends a message that came back with the same id, until it is edited or arrives", () => {
+    const first = takeDraft("a", "one");
+    first.putBack();
+    const again = takeDraft("a", "one");
+    expect(again.id).toBe(first.id);
+    // It arrived: the same words later are another message.
+    writeDraft("a", "one");
+    const later = takeDraft("a", "one");
+    expect(later.id).not.toBe(first.id);
+    later.putBack();
+    writeDraft("a", "one!");
+    const edited = takeDraft("a", "one!");
+    expect(edited.id).not.toBe(later.id);
+    // Joined with what was typed meanwhile, it is not the message that was sent.
+    writeDraft("a", "two");
+    edited.putBack();
+    expect(takeDraft("a", readDraft("a")).id).not.toBe(edited.id);
+  });
+
+  it("makes ids on a plain http page, where randomUUID is missing", () => {
+    const random = spyOn(crypto, "randomUUID").mockImplementation(() => { throw new TypeError("not a function"); });
+    try {
+      expect(newId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(takeDraft("a", "x").id).not.toBe(takeDraft("a", "x").id);
+      expect(depositKey()).toBeTruthy();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it("does not bring a draft back after signing out", () => {
-    const putBack = takeDraft("a", "private");
+    const { putBack } = takeDraft("a", "private");
     clearDrafts();
     putBack();
     expect(readDraft("a")).toBe("");
@@ -147,7 +179,7 @@ describe("conversations", () => {
   it("tells an open box about a draft that comes back, and keeps sent messages until signing out", () => {
     let told = 0;
     const stop = subscribeDrafts(() => { told += 1; });
-    const putBack = takeDraft("a", "one");
+    const { putBack } = takeDraft("a", "one");
     told = 0;
     putBack();
     expect(told).toBe(1);
@@ -206,4 +238,11 @@ describe("just saved", () => {
     expect(withServer([server("1", "a")], server("2", "b")).map((item) => item.name)).toEqual(["a", "b"]);
     expect(withServer([server("1", "a")], server("1", "c")).map((item) => item.name)).toEqual(["c"]);
   });
+});
+
+it("a form keeps what was edited in it and takes the rest from a record changed elsewhere", () => {
+  const before = { approval: "never", url: "https://a", roots: ["x"] };
+  const after = { approval: "always", url: "https://b", roots: ["x", "y"] };
+  expect(rebase({ ...before, url: "https://mine" }, before, after)).toEqual({ ...after, url: "https://mine" });
+  expect(rebase(before, before, after)).toEqual(after);
 });

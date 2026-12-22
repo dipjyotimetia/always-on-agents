@@ -9,7 +9,7 @@ import { parseTranscript } from "../agent/transcript.js";
 import { insertEvent } from "../inbox/store.js";
 import { SESSION_KEY } from "../http/ui/contract.js";
 import { liveLeases } from "../ops/backup.js";
-import { submitApproval } from "../permissions/defer.js";
+import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
 import { parseJson } from "../util/json.js";
 import { interactiveTerminal } from "./terminal.js";
 
@@ -88,6 +88,21 @@ export async function sendMessage(db: Db, sessionKey: string, text: string, hook
   return waitForReply(db, sessionKey, { outboxId, eventId: event.id }, hooks);
 }
 
+/** Answer one approval. The dashboard or a chat app may have decided it, or it expired, while the question was on screen. */
+export async function decide(
+  db: Db, sessionKey: string, id: string, decision: "approved" | "denied", outboxId: number, hooks: ChatHooks = {},
+): Promise<ChatTurn> {
+  let eventId = 0;
+  try {
+    eventId = submitApproval(db, id, decision, "cli").eventId ?? 0;
+  } catch (error) {
+    if (!(error instanceof ApprovalConflict)) throw error;
+    const status = getDeferredCall(db, id)?.status;
+    console.error(`Not applied: the request ${status === undefined || status === "pending" ? "has expired" : `is already ${status}`}.`);
+  }
+  return waitForReply(db, sessionKey, { outboxId, eventId }, hooks);
+}
+
 /** Text from the agent can carry control characters; they could redraw the terminal around an approval question. */
 export function printable(text: string): string {
   return text.replace(/(?![\n\t])\p{Cc}|\p{Bidi_Control}/gu, "");
@@ -159,15 +174,15 @@ async function converse(db: Db, sessionKey: string, hooks: ChatHooks, abort: Abo
         const [approval] = turn.approvals;
         if (!approval) break;
         console.log(`\nThe agent asks to run ${approval.tool_name}:\n${printable(showHidden(JSON.stringify(parseJson(approval.arguments_json), null, 2)))}`);
+        // What the agent says from here on, also when the request is decided elsewhere while this waits.
+        const outboxId = lastOutboxId(db);
         const answer = (await rl.question("Allow it? Type yes to run it, no to refuse, or press Enter to decide later: ", { signal })).trim().toLowerCase();
         if (!answer) {
           console.log("Left waiting. Decide in the dashboard or with `always-on approval list`.");
           break;
         }
         if (answer !== "yes" && answer !== "no") continue;
-        const outboxId = lastOutboxId(db);
-        const { eventId } = submitApproval(db, approval.id, answer === "yes" ? "approved" : "denied", "cli");
-        turn = await waitForReply(db, sessionKey, { outboxId, eventId: eventId ?? 0 }, hooks);
+        turn = await decide(db, sessionKey, approval.id, answer === "yes" ? "approved" : "denied", outboxId, hooks);
         show(turn);
       }
     }

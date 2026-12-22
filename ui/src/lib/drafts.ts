@@ -1,3 +1,4 @@
+import { newId } from "./new-id.js";
 import type { Queued } from "./transcript.js";
 
 /**
@@ -7,6 +8,8 @@ import type { Queued } from "./transcript.js";
  * Memory only: a draft may be private, and signing out drops it all.
  */
 const drafts = new Map<string, string>();
+/** The id a draft was sent with, while it is unchanged: its answer was lost, so it may have arrived. */
+const sentIds = new Map<string, string>();
 let queued: readonly Queued[] = [];
 type Deposit = { amount: string; note: string };
 const NO_DEPOSIT: Deposit = { amount: "", note: "" };
@@ -34,6 +37,7 @@ export function readDraft(sessionKey: string | null): string {
 export function writeDraft(sessionKey: string | null, text: string): void {
   if (text) drafts.set(sessionKey ?? "", text);
   else drafts.delete(sessionKey ?? "");
+  sentIds.delete(sessionKey ?? "");
   changed();
 }
 
@@ -54,7 +58,7 @@ export function writeDeposit(patch: Partial<Deposit>): void {
 /** One key per intended deposit: the same amount again, after a lost answer, is a retry and not a second one. */
 export function depositKey(): string {
   const amount = Number(deposit.amount);
-  if (tried?.amount !== amount) tried = { amount, key: crypto.randomUUID() };
+  if (tried?.amount !== amount) tried = { amount, key: newId() };
   return tried.key;
 }
 
@@ -66,14 +70,22 @@ export function clearDeposit(): void {
 
 /**
  * Takes a message out of its draft to send it, so what is typed meanwhile is a
- * draft of its own. The answer puts it back, above that; it does nothing once
- * signing out has dropped the drafts.
+ * draft of its own. `putBack` puts it back, above that; it does nothing once
+ * signing out has dropped the drafts. Put back unchanged, it keeps its `id`, by
+ * which the server knows a message it already has.
  */
-export function takeDraft(sessionKey: string | null, text: string): () => void {
+export function takeDraft(sessionKey: string | null, text: string): { id: string; putBack(): void } {
   const taken = generation;
+  const id = sentIds.get(sessionKey ?? "") ?? newId();
   writeDraft(sessionKey, "");
-  return () => {
-    if (taken === generation) writeDraft(sessionKey, [text, readDraft(sessionKey)].filter(Boolean).join("\n\n"));
+  return {
+    id,
+    putBack() {
+      if (taken !== generation) return;
+      const typed = readDraft(sessionKey);
+      writeDraft(sessionKey, [text, typed].filter(Boolean).join("\n\n"));
+      if (!typed) sentIds.set(sessionKey ?? "", id);
+    },
   };
 }
 
@@ -88,6 +100,7 @@ export function moveNewDraft(sessionKey: string): void {
 export function clearDrafts(): void {
   generation += 1;
   drafts.clear();
+  sentIds.clear();
   queued = [];
   clearDeposit();
 }

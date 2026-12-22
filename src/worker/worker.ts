@@ -180,6 +180,8 @@ async function processOnce(
 
   const runSession = async (sessionKey: string, events: InboxEvent[], services: RunServices | undefined): Promise<void> => {
     const unprocessed = new Set(events.map((event) => event.id));
+    /** Events whose run began, so its steps may have taken effect when it is cut off. */
+    const begun = new Set<number>();
     const taskStop = sessionKey.startsWith("task:") ? new AbortController() : undefined;
     if (taskStop) taskStops.set(sessionKey, taskStop);
     const sessionSignal = taskStop ? AbortSignal.any([runSignal, taskStop.signal]) : runSignal;
@@ -264,6 +266,7 @@ async function processOnce(
               }
             }
             guard(() => incrementRunsToday(db, inboxId));
+            for (const id of ids) begun.add(id);
             await (opts.runner ?? runAgent)({
               db, config, brain: opts.brain,
               inboxId, sessionKey, events: batch, signal: sessionSignal, guard,
@@ -347,9 +350,9 @@ async function processOnce(
           // Whatever reached a stopped task in the meantime is dropped, not queued again.
           if (checkTask()) return markEventsDone(db, [...unprocessed]);
           const reset = db.prepare(
-            "UPDATE events SET status = 'pending', attempts = attempts - 1 WHERE id = ? AND status = 'running'",
+            "UPDATE events SET status = 'pending', attempts = attempts - 1, last_error = COALESCE(?, last_error) WHERE id = ? AND status = 'running'",
           );
-          for (const id of unprocessed) reset.run(id);
+          for (const id of unprocessed) reset.run(begun.has(id) ? "stopped before the run finished" : null, id);
         });
       }
     }
