@@ -57,8 +57,8 @@ It checks:
 
 - what the server listens on (loopback, tailnet, LAN or every interface) and whether that is plain HTTP;
 - whether events are signed and timestamped;
-- whether tailscaled answers, whether Tailscale sign-in has a private serve socket and a device list;
-- whether Tailscale Funnel is on (read from tailscaled's serve configuration);
+- whether tailscaled answers, whether Tailscale sign-in has a private serve socket, a host name and a device list, and whether Serve points at that socket;
+- whether Tailscale Funnel is on, also when it was started without `--bg` (read from tailscaled's serve configuration);
 - Discord approval mode and the number of Discord users, an open email sender list;
 - `WEB_FETCH_ALLOW_PRIVATE` and `SANDBOX_NETWORK`, which let the agent reach other machines on your LAN or tailnet;
 - running as root.
@@ -69,7 +69,7 @@ Posture is `ok` with no warnings, `review` with warnings and `exposed` with a hi
 
 - `HOST=0.0.0.0` or `::` outside a container refuses to start unless `ALLOW_PUBLIC_BIND=true`. Inside a container it is the norm, so publish the port on `127.0.0.1` and set `DOCKER_LOOPBACK=true` as Compose does.
 - Any non-loopback bind needs an explicit `APPROVAL_SECRET` of at least 24 characters and a `WEBHOOK_SECRET`.
-- Requests through Tailscale Funnel are refused, except signed and timestamped `POST /events` with `ALLOW_FUNNEL_EVENTS=true`.
+- Requests through Tailscale Funnel are refused, except signed webhooks with `ALLOW_FUNNEL_EVENTS=true`: timestamped `POST /events` and [`POST /hooks/<name>`](webhooks.md).
 - Tailscale identity is trusted only on the private serve socket, or from whois on a direct tailnet connection, never from headers on TCP loopback. Tagged devices and this machine never count.
 - Rate limits on the serve socket are per tailnet device.
 - `/ready` detail is for this machine and operators only.
@@ -101,7 +101,7 @@ With both settings, password sign-in works with a `Secure` cookie, rate limits c
 
 A password is then all that stands between the internet and your agent. Put the proxy's own login (or Cloudflare Access) in front if you can; `always-on system` keeps a finding open as a reminder.
 
-If you need a public webhook endpoint, prefer Funnel with `ALLOW_FUNNEL_EVENTS=true` and timestamped signatures, or a tunnel that forwards only `POST /events`.
+If you need a public webhook endpoint, prefer [Funnel on a port of its own](webhooks.md#let-services-on-the-internet-reach-it), or a tunnel that forwards only `POST /hooks/` and `POST /events`.
 
 ## Homelab notes
 

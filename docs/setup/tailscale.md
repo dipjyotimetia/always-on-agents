@@ -22,11 +22,11 @@ bun dist/cli.js doctor                   # prints the URL, the serve command and
 
 Open `https://<machine>.<tailnet>.ts.net/ui`. You are signed in as your tailnet user.
 
-`unix:` targets need a recent Tailscale release. For password login use the private Serve socket or an SSH tunnel to localhost. TCP forwarding alone does not establish a trusted HTTPS origin for the dashboard.
+`unix:` targets need Tailscale 1.94 or later. Without `TAILSCALE_HOSTNAME` the server refuses what Serve forwards. For password login use the private Serve socket or an SSH tunnel to localhost. TCP forwarding alone does not establish a trusted HTTPS origin for the dashboard.
 
 ## Why a Unix socket
 
-`tailscale serve` strips any `Tailscale-User-*` headers a client sends and adds its own, plus the client's tailnet address in `X-Forwarded-For`. Those headers are only as trustworthy as the connection they arrive on. Any local process can reach TCP loopback, including the commands the agent runs and MCP servers, so a header on loopback could be forged by the agent itself.
+`tailscale serve` strips any `Tailscale-User-*` headers a client sends and adds its own, plus the client's tailnet address in `X-Forwarded-For`. For a `unix:` target it also replaces the `Host` header with `localhost` and puts the name you opened in `X-Forwarded-Host`, which the runtime reads on this socket alone. Those headers are only as trustworthy as the connection they arrive on. Any local process can reach TCP loopback, including the commands the agent runs and MCP servers, so a header on loopback could be forged by the agent itself.
 
 The runtime therefore listens on a second, private socket for `serve`. It creates `TAILSCALE_SERVE_SOCKET` with mode `0000`, so only root (`tailscaled`) can connect: not the agent, the commands it runs or MCP servers. Under systemd the socket lives in the unit's `RuntimeDirectory` (`/run/always-on-agents`, mode 0700).
 
@@ -61,6 +61,6 @@ This mode:
 - Reading whois and status needs no Tailscale operator rights.
 - If `tailscaled` uses a different socket, set `TAILSCALE_SOCKET` (default `/var/run/tailscale/tailscaled.sock`).
 - `TAILSCALE_HOSTNAME=auto` fails startup if MagicDNS is off; set the name explicitly in that case.
-- Never publish the UI with `tailscale funnel`. The runtime refuses every request that carries `Tailscale-Funnel-Request` (the UI, the API, `/health`, `/ready`, the operator secret), except signed and timestamped `POST /events` when `ALLOW_FUNNEL_EVENTS=true`. `doctor` and the System view warn when Funnel is on.
+- Never publish the UI with `tailscale funnel`. The runtime refuses every request that carries `Tailscale-Funnel-Request` (the UI, the API, `/health`, `/ready`, the operator secret), except signed webhooks when `ALLOW_FUNNEL_EVENTS=true`: timestamped `POST /events` and [`POST /hooks/<name>`](webhooks.md). Give those a port of their own, as described there. `doctor` and the System view warn when Funnel is on.
 - The whois cache lasts 30 seconds, so a device you remove from the tailnet can keep access for up to that long.
 - For the whole picture, including Discord and other tunnels, see [Remote access](remote-access.md).

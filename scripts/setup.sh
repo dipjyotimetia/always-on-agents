@@ -31,7 +31,7 @@ OTEL_LGTM_ENDPOINT="http://otel-lgtm:4318"
 
 # Files an install directory needs; fetched from AOA_REF when there is no checkout.
 AOA_FILES="compose.yaml compose.sandbox.yaml compose.langfuse.yaml .env.example
-deploy/docker/tailscale-serve.json deploy/grafana/dashboards.yaml
+deploy/docker/tailscale-serve.json deploy/docker/tailscale-serve-funnel.json deploy/grafana/dashboards.yaml
 deploy/grafana/dashboards/always-on-agents.json scripts/setup.sh"
 
 # ----------------------------------------------------------------------------

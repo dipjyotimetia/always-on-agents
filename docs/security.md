@@ -31,8 +31,8 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - `/events` needs an HMAC signature or the operator secret. `/events/approval` needs the operator secret.
 - Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The control UI has no inline script or style, so its Content-Security-Policy allows scripts and styles from the same origin only (`script-src 'self'; style-src 'self'`), with `default-src 'none'` and `frame-ancestors 'none'`. Data is always rendered as text.
 - A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret. A wildcard bind (`0.0.0.0`, `::`) outside a container refuses to start unless `ALLOW_PUBLIC_BIND=true`.
-- Requests that arrive through Tailscale Funnel are refused, except signed and timestamped `POST /events` with `ALLOW_FUNNEL_EVENTS=true`. The operator secret never counts through Funnel.
-- Signed webhooks can carry `x-timestamp`, which the signature covers, so a captured request expires after five minutes (`WEBHOOK_REQUIRE_TIMESTAMP`).
+- Requests that arrive through Tailscale Funnel are refused, except signed webhooks with `ALLOW_FUNNEL_EVENTS=true`: timestamped `POST /events`, and `POST /hooks/<name>` for the services in `webhooks.json`. The operator secret never counts through Funnel.
+- Signed webhooks can carry `x-timestamp`, which the signature covers, so a captured request expires after five minutes (`WEBHOOK_REQUIRE_TIMESTAMP`). For services that sign no time (GitHub, Sentry), a repeated body is refused while the first event is kept. A webhook's signature proves the sender, not the content: its events stay untrusted.
 - On the Tailscale Serve socket, rate limits are per tailnet device (the address tailscaled forwards), not one shared bucket.
 - `GET /ready` shows loop detail only to this machine and operators.
 - `always-on doctor`, `always-on system` and the System view run an exposure check over these settings and what tailscaled reports, and the service logs any warning at startup. See [Remote access](setup/remote-access.md).

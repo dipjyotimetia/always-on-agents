@@ -58,6 +58,7 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 | [`src/operator`](../src/operator) | Local administration, remote CLI, application sessions and shared operator controls. Runtime and backup command handlers load separately from [src/cli](../src/cli). |
 | [`src/executor.ts`](../src/executor.ts) | Separate restricted Docker job service. Only the executor account requires Docker permissions. |
 | [`src/tools`](../src/tools) | Host tools: files (`fs.ts`), bubblewrap and Docker command isolation (`sandbox.ts`, `docker.ts`), web fetch and search (`web.ts`, `search.ts`), the Playwright browser (`browser.ts`, `page-snapshot.ts`), the operator's side of it (`browser-operator.ts`) and the proxy it reaches the network through (`egress.ts`), email attachments (`attachments.ts`), workspace checkpoints (`checkpoint.ts`) and the MCP client (`mcp.ts`). |
+| [`src/webhooks`](../src/webhooks) | Events from outside services: reading `webhooks.json` (`config.ts`), and checking each service's signature and naming its event (`verify.ts`). |
 | [`src/util`](../src/util) | Small helpers: error messages (`errors.ts`), JSON type guards (`json.ts`), email addresses (`email.ts`), an async read-write lock (`rwlock.ts`) and abortable waits (`abort.ts`). |
 
 ## Observability

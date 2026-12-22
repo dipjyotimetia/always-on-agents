@@ -1,0 +1,20 @@
+{
+  "webhooks": {
+    "github": {
+      "type": "github",
+      "secret": "vault:webhook-github",
+      "events": ["issues.opened", "pull_request.opened"]
+    },
+    "stripe": {
+      "type": "stripe",
+      "secret": "op://Agent/Stripe webhook/credential",
+      "events": ["invoice.payment_failed"]
+    },
+    "shop": {
+      "type": "hmac",
+      "secret": "vault:webhook-shop",
+      "header": "x-shopify-hmac-sha256",
+      "encoding": "base64"
+    }
+  }
+}

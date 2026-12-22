@@ -66,13 +66,13 @@ const PLATFORM = /^(HTTPS?_PROXY|NO_PROXY|ALL_PROXY|NODE_|BUN_|SSL_CERT_|XDG_|LA
 export type UnknownSetting = { name: string; suggestion: string | undefined };
 
 /** Names in the settings file that nothing reads: usually a typo or a setting that no longer exists. */
-export function unknownSettings(config: Pick<Config, "mcpConfigPath" | "secretsPath" | "pluginsConfigPath">): UnknownSetting[] {
+export function unknownSettings(config: Pick<Config, "mcpConfigPath" | "secretsPath" | "pluginsConfigPath" | "webhooksConfigPath">): UnknownSetting[] {
   const file = envFilePath();
   const values = file ? readEnvFile(file) : undefined;
   if (!values) return [];
   const known = settingNames();
-  // MCP servers, plugins and the secret catalog may refer to any variable by name.
-  const references = [config.mcpConfigPath, config.secretsPath, config.pluginsConfigPath].map((item) => (existsSync(item) ? readFileSync(item, "utf8") : "")).join("\n");
+  // MCP servers, plugins, webhooks and the secret catalog may refer to any variable by name.
+  const references = [config.mcpConfigPath, config.secretsPath, config.pluginsConfigPath, config.webhooksConfigPath].map((item) => (existsSync(item) ? readFileSync(item, "utf8") : "")).join("\n");
   return [...values.keys()].filter((name) => !known.has(name) && !PLATFORM.test(name) && !references.includes(name))
     .map((name) => ({ name, suggestion: closest(name, known.keys()) }));
 }

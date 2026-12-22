@@ -1,4 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { loadConfig, type Config } from "../core/config.js";
+import { createTailscaleClient } from "../http/tailscale.js";
+import { loadWebhooks, parseWebhook, writeWebhook, type WebhookType } from "../webhooks/config.js";
 import { openDb, type Db } from "../core/db.js";
 import { ensureMemoryLayout } from "../memory/store.js";
 import { bindSealing } from "../vault/seal.js";
@@ -353,6 +356,78 @@ export const vaultPut = (name: string, kind: string, label: string) => withStore
   audit(store, "vault.put", name);
 });
 
+export type WebhookAddOptions = {
+  type: WebhookType; events?: string; secret?: string; secretStdin?: boolean;
+  header?: string; prefix?: string; encoding?: "hex" | "base64";
+};
+
+/** Here you choose the secret and give it to the service; the other services show you theirs. */
+const OWN_SECRET: ReadonlySet<WebhookType> = new Set(["github", "gitlab", "hmac", "token"]);
+const sealedName = (name: string) => `webhook-${name}`;
+
+export const webhookAdd = (name: string, options: WebhookAddOptions) => withStore(async (store) => {
+  const file = store.config.webhooksConfigPath;
+  const { type, header, prefix, encoding } = options;
+  if (options.secret && options.secretStdin) throw new Error("use --secret or --secret-stdin, not both");
+  const events = options.events?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
+  const entry = {
+    type, secret: options.secret ?? `vault:${sealedName(name)}`,
+    ...(events.length ? { events } : {}), ...(header ? { header } : {}), ...(prefix ? { prefix } : {}), ...(encoding ? { encoding } : {}),
+  };
+  // Checked before anything is sealed.
+  parseWebhook(name, entry);
+  let created: string | undefined;
+  if (!options.secret) {
+    if (!options.secretStdin && !OWN_SECRET.has(type)) {
+      throw new Error(`${type} shows you the signing secret when you add the webhook there: pass it with --secret-stdin`);
+    }
+    if (!options.secretStdin) created = randomBytes(32).toString("hex");
+    const secret = (created ?? await readSecretStdin()).trim();
+    if (!secret) throw new Error("the secret on stdin is empty");
+    putVault(store.db, store.config, { name: sealedName(name), kind: "secret", label: `Signing secret of the ${name} webhook`, secret });
+  }
+  writeWebhook(file, name, entry);
+  audit(store, "webhook.add", name, type);
+  print({
+    webhook: name, type, url: await webhookUrl(store.config, name), ...(events.length ? { events } : {}),
+    ...(created ? { secret: created, note: "Give the service this secret now: it is sealed in the vault and not shown again." } : {}),
+    ...(store.config.allowFunnelEvents ? {} : { reachable: "Only from this machine and your tailnet. For services on the internet see docs/setup/webhooks.md." }),
+  }, true);
+});
+
+export const webhookList = (options: OutputOptions) => withStore(async (store) => {
+  const { webhooks, problems } = loadWebhooks(store.config.webhooksConfigPath);
+  const rows = await Promise.all([...webhooks].map(async ([name, hook]) => ({
+    name, type: hook.type, enabled: hook.enabled, events: hook.events, url: await webhookUrl(store.config, name),
+  })));
+  printRows(rows, [
+    { header: "NAME", value: (row) => row.name },
+    { header: "TYPE", value: (row) => (row.enabled ? row.type : `${row.type} (off)`) },
+    { header: "EVENTS", value: (row) => row.events.join(", ") || "all" },
+    { header: "ADDRESS", value: (row) => row.url, fill: true },
+  ], { ...options, empty: "no webhooks yet; add one with `always-on webhook add`" });
+  for (const problem of problems) console.error(`Not in use: ${problem}`);
+  if (problems.length > 0) process.exitCode = 1;
+});
+
+export const webhookRemove = (name: string) => withStore((store) => {
+  const hook = loadWebhooks(store.config.webhooksConfigPath).webhooks.get(name);
+  if (!hook) throw new Error(`there is no webhook named ${name}`);
+  writeWebhook(store.config.webhooksConfigPath, name, undefined);
+  if (hook.secret === `vault:${sealedName(name)}`) retireVault(store.db, sealedName(name));
+  audit(store, "webhook.remove", name);
+  print({ removed: name });
+});
+
+/** Where the service sends its requests: the Funnel address when there is one, else this machine's own. */
+async function webhookUrl(config: Config, name: string): Promise<string> {
+  const target = config.tailscaleServeSocket;
+  const serve = target ? await createTailscaleClient(config.tailscaleSocket).serve().catch(() => undefined) : undefined;
+  const funnel = config.allowFunnelEvents ? serve?.funnel[0] : undefined;
+  const origin = funnel ? `https://${funnel.replace(/:443$/, "")}` : config.publicOrigin ?? `http://${config.host}:${config.port}`;
+  return `${origin}/hooks/${name}`;
+}
+
 export const walletShow = (account: string | undefined) => withStore((store) => {
   print(walletView(store.db, account ?? inboxAccount("default")), true);
 });
@@ -391,7 +466,7 @@ export const silences = () => withStore((store) => {
 
 /** One secret from stdin. A trailing newline is stripped; the value is never taken from argv. */
 async function readSecretStdin(): Promise<string> {
-  if (process.stdin.isTTY) throw new Error("vault secret must be passed on stdin");
+  if (process.stdin.isTTY) throw new Error("pass the secret on stdin, for example from a file or a password manager");
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
   let text = Buffer.concat(chunks).toString("utf8");

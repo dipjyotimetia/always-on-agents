@@ -14,6 +14,7 @@ Start with the [project README](../README.md) for the quick start.
 - [Docker](setup/docker.md): the published image, Compose, the sandbox override, the Tailscale sidecar, and the observability and Langfuse add-ons.
 - [Remote access](setup/remote-access.md): run it on a laptop or homelab box and reach it safely from anywhere, with Tailscale, Discord or a webhook tunnel.
 - [Tailscale](setup/tailscale.md): reach the control UI from your devices with your tailnet identity.
+- [Webhooks from other services](setup/webhooks.md): events from GitHub, GitLab, Stripe, Slack, Linear, Sentry and others.
 - [1Password](setup/1password.md): let the agent use secrets without seeing them.
 - [Discord](setup/discord.md): chat, notifications and approval buttons.
 - [Email with AgentMail](setup/email.md): an inbox for the agent, with approved replies.

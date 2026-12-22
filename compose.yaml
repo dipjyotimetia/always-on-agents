@@ -111,7 +111,7 @@ services:
       - tailscale-state:/var/lib/tailscale
       - tailscale-sock:/var/run/tailscale
       - agent-run:/run/always-on-agents
-      - ./deploy/docker/tailscale-serve.json:/config/serve.json:ro
+      - ./deploy/docker/${TS_SERVE_FILE:-tailscale-serve.json}:/config/serve.json:ro
     devices:
       - /dev/net/tun:/dev/net/tun
     cap_add: [NET_ADMIN, NET_RAW]

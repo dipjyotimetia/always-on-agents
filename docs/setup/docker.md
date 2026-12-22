@@ -110,6 +110,8 @@ TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock
 
 The two containers share that socket's folder (the `agent-run` volume) and tailscaled's LocalAPI socket (the `tailscale-sock` volume). The agent creates the serve socket with mode 0000, so only tailscaled (root in its container) can connect, which keeps identity headers trustworthy as on a native install. See [Tailscale](tailscale.md) for the trust rules. Also set `TAILSCALE_HOSTNAME=auto` (or the full MagicDNS name) so the tailnet name passes the `Host` check; `doctor` warns when it is missing.
 
+To receive webhooks from services on the internet as well, set `TS_SERVE_FILE=tailscale-serve-funnel.json`; see [Webhooks from other services](webhooks.md#let-services-on-the-internet-reach-it).
+
 ## 1Password
 
 Put the service account token in a file readable by uid 10001 and point Compose at it:
