@@ -30,11 +30,23 @@ const hmac = (key: string | Buffer, encoding: "hex" | "base64", ...parts: (strin
   return mac.digest(encoding);
 };
 
+/** The key inside a Standard Webhooks secret, which is base64 after its whsec_ prefix. */
+const standardKey = (secret: string) => Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+
+/** GitLab's signing token starts with whsec_; its older secret token is sent as it is. */
+const signsStandard = (type: Webhook["type"], secret: string) =>
+  type === "standard" || (type === "gitlab" && secret.startsWith("whsec_"));
+
+/** An empty key would make every signature forgeable, also one that only decodes to nothing. */
+export function usableSecret(type: Webhook["type"], secret: string): boolean {
+  return (signsStandard(type, secret) ? standardKey(secret).length : secret.length) > 0;
+}
+
 /** https://github.com/standard-webhooks/standard-webhooks: used by Svix, OpenAI, GitLab's signing tokens and others. */
 function standard(secret: string, request: WebhookRequest): boolean {
   const [id, timestamp] = [header(request, "webhook-id"), header(request, "webhook-timestamp")];
   if (!id || !freshTimestamp(timestamp, request.now)) return false;
-  const expected = hmac(Buffer.from(secret.replace(/^whsec_/, ""), "base64"), "base64", `${id}.${timestamp}.`, request.raw);
+  const expected = hmac(standardKey(secret), "base64", `${id}.${timestamp}.`, request.raw);
   return header(request, "webhook-signature").split(" ").some((item) => item.startsWith("v1,") && same(expected, item.slice(3)));
 }
 
@@ -54,12 +66,10 @@ function slack(secret: string, request: WebhookRequest): boolean {
 
 /** Whether the service that holds `secret` sent exactly these bytes. */
 export function verifyWebhook(hook: Webhook, secret: string, request: WebhookRequest): boolean {
-  // An empty key would make every signature forgeable.
-  if (!secret) return false;
+  if (!usableSecret(hook.type, secret)) return false;
   switch (hook.type) {
     case "github": return same(`sha256=${hmac(secret, "hex", request.raw)}`, header(request, "x-hub-signature-256"));
-    // A signing token starts with whsec_; the older secret token is sent as it is.
-    case "gitlab": return secret.startsWith("whsec_") ? standard(secret, request) : same(secret, header(request, "x-gitlab-token"));
+    case "gitlab": return signsStandard(hook.type, secret) ? standard(secret, request) : same(secret, header(request, "x-gitlab-token"));
     case "stripe": return stripe(secret, request);
     case "slack": return slack(secret, request);
     case "linear": return same(hmac(secret, "hex", request.raw), header(request, "linear-signature"));

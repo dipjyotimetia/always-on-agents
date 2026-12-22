@@ -43,7 +43,9 @@ import { searchConfigured } from "../tools/search.js";
 import { SeenLinks } from "./seen-links.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
-import { buildSummary, compactMessages, completeExchanges, parseTranscript } from "./transcript.js";
+import {
+  buildSummary, completeExchanges, cutOffResult, earlierSummary, parseTranscript, planCompaction, withSummary,
+} from "./transcript.js";
 import { countIncident, currentTraceId, span, type SpanHandle } from "../ops/telemetry.js";
 import { tracedComplete } from "./traced.js";
 import { roundUsd } from "../ops/pricing.js";
@@ -390,6 +392,15 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
   let turns = 0;
   let stalled: string | undefined;
   const stall = new StallDetector(config.stallRepeatLimit);
+  // Saved before the model acts on what it read, not at the commit: a follow-up or task it
+  // makes next outlives a run that fails. Setting the mark is monotonic, so it needs no fence.
+  let marked = false;
+  const saveTaint = (): void => {
+    if (marked || !run.taint.value) return;
+    markSessionTainted(run.db, run.inboxId, run.sessionKey);
+    marked = true;
+  };
+  saveTaint();
 
   while (turns < config.maxTurnsPerRun) {
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
@@ -411,7 +422,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
 
     if (output.type === "message") {
-      transcript.push({ role: "assistant", content: output.content });
+      if (output.content.trim()) transcript.push({ role: "assistant", content: output.content });
       finalText = output.content.trim();
       if (taskPayload) {
         silenceReason = "task report delivered to the parent session";
@@ -443,7 +454,8 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
 
     for (const call of output.toolCalls) {
       opts.liveRun?.toolStart(call);
-      const result = await dispatchTool(toolCtx, call);
+      const result = output.truncated ? cutOffResult(call) : await dispatchTool(toolCtx, call);
+      saveTaint();
       opts.liveRun?.toolEnd(call, result);
       const verdict = stall.record(call, result.content);
       if (verdict.kind === "stop") stalled = verdict.reason;
@@ -528,13 +540,14 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
 
 function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | undefined): RunResult {
   const { opts, db, config, inboxId, sessionKey, events, guard, usage, taint, transcript, agent, task, taskPayload, parentTaskId, taskGoal, taskParent } = run;
-  const compacted = compactMessages(transcript, config.sessionMaxMessages, config.sessionKeepRecent);
+  // Stored whole: the next run compacts it when it starts, where a model can write the summary.
+  const kept = [...transcript.filter((message) => message.role === "system"), ...completeExchanges(transcript)];
   if (finalText) opts.runSpan?.content("langfuse.observation.output", finalText);
   guard(() => {
-    saveSession(db, inboxId, sessionKey, compacted, config);
+    saveSession(db, inboxId, sessionKey, kept);
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, run.runStart)));
-    persistTranscriptFile(config, sessionKey, events, compacted, outcome);
+    persistTranscriptFile(config, sessionKey, events, kept, outcome);
     logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name);
     if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
         typeof taskParent === "string") {
@@ -560,7 +573,7 @@ function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | un
   });
   return {
     outcome,
-    transcript: compacted,
+    transcript: kept,
     eventIds: events.map((event) => event.id),
     usage,
   };
@@ -629,14 +642,7 @@ function saveSession(
   inboxId: string,
   sessionKey: string,
   transcript: AgentMessage[],
-  config: Config,
 ): void {
-  const summary = buildSummary(transcript);
-  const stored = compactMessages(
-    transcript,
-    config.sessionMaxMessages,
-    config.sessionKeepRecent,
-  );
   db.prepare(
     `INSERT INTO sessions (session_key, inbox_id, transcript_json, compact_summary, updated_at)
      VALUES (?, ?, ?, ?, ?)
@@ -645,7 +651,8 @@ function saveSession(
        compact_summary = excluded.compact_summary,
        updated_at = excluded.updated_at
      WHERE sessions.inbox_id = excluded.inbox_id`,
-  ).run(sessionKey, inboxId, JSON.stringify(stored), summary, nowIso());
+    // The conversation list shows this line, next to what the operator wrote: only the agent's side goes in.
+  ).run(sessionKey, inboxId, JSON.stringify(transcript), buildSummary(transcript.filter((m) => m.role !== "user")), nowIso());
 }
 
 /**
@@ -659,12 +666,10 @@ export async function compactWithSummary(
   signal: AbortSignal,
   onUsage?: (usage: ModelUsage) => void,
 ): Promise<AgentMessage[]> {
-  const plain = compactMessages(messages, config.sessionMaxMessages, config.sessionKeepRecent);
-  if (!summarizer || plain === messages || plain.length === messages.length) return plain;
-  const marker = plain.find((message) => message.role === "user" && message.content.startsWith("[compacted "));
-  if (!marker) return plain;
-  const keptRecent = plain.slice(plain.indexOf(marker) + 1);
-  const dropped = messages.filter((message) => message.role !== "system" && !keptRecent.includes(message));
+  const plan = planCompaction(messages, config.sessionMaxMessages, config.sessionKeepRecent);
+  const { dropped } = plan;
+  const plain = withSummary(plan, buildSummary(dropped));
+  if (!summarizer || dropped.length === 0) return plain;
   return span("aoa.compaction", {
     attributes: { "aoa.compaction.dropped_messages": dropped.length, "langfuse.observation.type": "chain" },
   }, async (traced) => {
@@ -684,9 +689,7 @@ export async function compactWithSummary(
         return plain;
       }
       traced.set({ "aoa.compaction.summary": "model" });
-      return plain.map((message): AgentMessage => message === marker
-        ? { role: "user", content: `[compacted ${dropped.length} earlier messages; model summary]\n${output.content.trim().slice(0, 4000)}` }
-        : message);
+      return withSummary(plan, output.content.trim().slice(0, 4000), "; model summary");
     } catch (error) {
       if (signal.aborted) throw error;
       traced.set({ "aoa.compaction.summary": "snippets", "aoa.compaction.model_error": true });
@@ -696,13 +699,16 @@ export async function compactWithSummary(
 }
 
 function renderForSummary(messages: AgentMessage[]): string {
-  return messages.map((message) => {
+  // An earlier summary stands for everything before it, so it goes in whole.
+  const earlier = messages.map(earlierSummary).filter((text) => text !== undefined);
+  const rest = messages.filter((message) => earlierSummary(message) === undefined).map((message) => {
     if (message.role === "assistant") {
       const calls = message.toolCalls?.map((call) => `  -> ${call.name} ${JSON.stringify(call.arguments).slice(0, 300)}`).join("\n");
       return `assistant: ${message.content.slice(0, 1500)}${calls ? `\n${calls}` : ""}`;
     }
     return `${message.role}: ${message.content.slice(0, 1500)}`;
   }).join("\n").slice(-60_000);
+  return [...earlier.map((text) => `summary of what came before:\n${text}`), rest].join("\n");
 }
 
 function persistTranscriptFile(

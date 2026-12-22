@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ManagedRoutine, RoutineWithLastRun, SchedulesResponse, TimerRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
@@ -12,7 +13,7 @@ import { call } from "../lib/api.js";
 import { cronWords, schedule } from "../lib/format.js";
 import { eventSummary } from "../lib/describe-call.js";
 import { keys, useAction, useCatalog, useRoutineHistory, useSchedules } from "../lib/queries.js";
-import { addCondition, CONDITION_OPS, routineBody, routineDraft, START_LABELS, STARTS, startsWhen, type RoutineDraft } from "../lib/routine-form.js";
+import { addCondition, CONDITION_OPS, routineBody, routineDraft, START_LABELS, STARTS, startsWhen, withRoutine, type RoutineDraft } from "../lib/routine-form.js";
 import { formatRoute, NEW_ROUTINE, sessionHref, type ViewProps } from "../lib/route.js";
 
 const routineHref = (name: string) => formatRoute({ view: "schedules", param: name });
@@ -90,6 +91,7 @@ function RoutineForm({ routine, source, sources, onSaved }: {
 }) {
   const [draft, setDraft] = useState(() => routineDraft(routine, source));
   const change = (patch: Partial<RoutineDraft>) => setDraft((current) => ({ ...current, ...patch }));
+  const client = useQueryClient();
   const catalog = useCatalog().data;
   const agents = ["", ...new Set([...(catalog?.agents ?? []).map((item) => item.name), ...(draft.agent ? [draft.agent] : [])])];
   const skills = ["", ...new Set([...(catalog?.skills ?? []).map((item) => item.name), ...(draft.skill ? [draft.skill] : [])])];
@@ -97,7 +99,10 @@ function RoutineForm({ routine, source, sources, onSaved }: {
     run: () => call(api.saveRoutine, { body: routineBody(draft, routine === undefined) }),
     success: (result) => `Saved ${result.routine.name}`,
     invalidates: [keys.schedules],
-    onSuccess: (result) => onSaved(result.routine.name),
+    onSuccess: ({ routine: saved }) => {
+      client.setQueryData<SchedulesResponse>(keys.schedules, (data) => data && withRoutine(data, saved));
+      onSaved(saved.name);
+    },
   });
   return (
     <form

@@ -105,7 +105,7 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
 
 function UsageBody({ usage, wallet, days, setDays }: { usage: UsageResponse; wallet: WalletView | undefined; days: Range; setDays(days: Range): void }) {
   return (
-    <div className="grid">
+    <>
       <Stats>
         <Stat label="Estimated spend" value={usd(usage.totals.costUsd)} note={`last ${days} days`} />
         <Stat label="Runs" value={count(usage.totals.runs)} />
@@ -151,8 +151,7 @@ function UsageBody({ usage, wallet, days, setDays }: { usage: UsageResponse; wal
           />
         </Panel>
       </div>
-      {wallet ? <WalletPanel wallet={wallet} /> : null}
-    </div>
+    </>
   );
 }
 
@@ -161,8 +160,12 @@ export function Usage() {
   const usage = useUsage(days);
   const wallet = useWallet();
   return (
-    <QueryView query={usage} skeleton={<><Skeleton lines={2} block /><Skeleton lines={6} /></>}>
-      {(data) => <UsageBody usage={data} wallet={wallet.data} days={days} setDays={setDays} />}
-    </QueryView>
+    <div className="grid">
+      <QueryView query={usage} skeleton={<><Skeleton lines={2} block /><Skeleton lines={6} /></>}>
+        {(data) => <UsageBody usage={data} wallet={wallet.data} days={days} setDays={setDays} />}
+      </QueryView>
+      {/* Outside the range's query: a deposit that is being retried keeps its form and its key while another range loads. */}
+      {wallet.data ? <WalletPanel wallet={wallet.data} /> : null}
+    </div>
   );
 }

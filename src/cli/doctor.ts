@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { resolveBrainKind } from "../agent/brains/label.js";
+import { sdkSandboxProblem } from "../agent/sdk-engine.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
@@ -151,6 +152,8 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
     const works = /hidden|succeeded/.test(facts.sandboxProbe);
     checks.push({ status: works ? "ok" : "fail", name: "Sandbox", detail: works ? `${sandbox}, and it hides your data` : `${sandbox}: ${facts.sandboxProbe}` });
   }
+  const sdkProblem = sdkSandboxProblem(config, sandbox);
+  if (sdkProblem) checks.push({ status: "fail", name: "Sandbox", detail: `${sdkProblem}, so every run fails`, fix: "sudo apt install socat" });
   if (!installation.git.ok) checks.push({ status: "warn", name: "Git", detail: "not found, so file changes cannot be undone", fix: "sudo apt install git" });
   if (installation.browser.enabled) {
     checks.push(installation.browser.ok

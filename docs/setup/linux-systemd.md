@@ -11,12 +11,13 @@ Host access is safe only with the agent separated from its own runtime data. Run
 - Linux with systemd.
 - [Bun](https://bun.sh) 1.4.5 or later.
 - bubblewrap, git (for checkpoints) and ripgrep.
+- socat, if you use `ENGINE=claude-agent-sdk`: the SDK's sandbox needs it next to bubblewrap.
 - An API key for Anthropic, OpenAI or Gemini.
 
 ## Install
 
 ```bash
-sudo apt install bubblewrap git ripgrep        # or dnf / pacman
+sudo apt install bubblewrap socat git ripgrep  # or dnf / pacman
 sudo useradd --system --create-home --home-dir /var/lib/always-on-agents aoa
 sudo install -d -o aoa -g aoa -m 700 /var/lib/always-on-agents/{data,workspace}
 sudo git clone https://github.com/dipjyotimetia/always-on-agents /opt/always-on-agents

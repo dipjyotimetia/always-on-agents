@@ -7,12 +7,13 @@ import {
 } from "./defer.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
+import { loadPolicy } from "../policy/policy.js";
 import { recordToolCall } from "../ops/tool-log.js";
 import type { ToolCallOutcome } from "../http/ui/types.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
-import { executeSystemTool, SECRET_TOOLS, SYSTEM_TOOLS } from "../agent/dispatch.js";
+import { executeSystemTool, resultText, SECRET_TOOLS, SYSTEM_TOOLS, targetCheck } from "../agent/dispatch.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
 import { describeUse, parseSecretFill, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
@@ -182,16 +183,19 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
         } else if (isPlugin) {
           if (!opts.plugins) throw new Error("no plugins are running");
           const { idempotencyKey: _ignored, ...input } = args;
-          const output = await opts.plugins.callTool(row.tool_name, input, opts.signal);
+          const output = resultText(await opts.plugins.callTool(row.tool_name, input, opts.signal));
           result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
         } else if (isAttachment) {
           if (!opts.readAttachment) throw new Error("email is not configured");
           const output = await saveAttachment(opts.config, opts.readAttachment, args, opts.signal);
           result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
         } else {
-          const output = await executeSystemTool(opts.config, row.tool_name, args, opts.signal);
+          const { config } = opts;
+          const refused = row.tool_name === "search_files" || row.tool_name === "web_fetch"
+            ? targetCheck({ db: opts.db, config, policy: loadPolicy(config.policyPath) }, row.tool_name, true) : undefined;
+          const output = await executeSystemTool(config, row.tool_name, args, opts.signal, refused);
           result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" || row.tool_name === "web_search" ||
-            (row.tool_name === "run_command" && opts.config !== undefined && commandsReachNetwork(opts.config)) };
+            (row.tool_name === "run_command" && commandsReachNetwork(config)) };
         }
         break;
       }

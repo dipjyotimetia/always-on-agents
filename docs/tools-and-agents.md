@@ -83,7 +83,7 @@ List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjs
 
 ## Custom agents and fan-out
 
-Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`](../examples/agents)). The frontmatter names the agent and sets its `description`, `tools` (names or globs), `model` and `max_turns`; the body is its prompt.
+Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`](../examples/agents)). The frontmatter names the agent and sets its `description`, `tools` (names or globs), `model` and `max_turns`; the body is its prompt. `tools` holds in both engines: under `ENGINE=claude-agent-sdk` a native name also stands for the SDK's tool (`read_file` for `Read`, `run_command` for `Bash`), and the runtime's own tools for memory, goals and messages are always there.
 
 - **In-run fan-out.** The main agent calls `delegate` with up to 10 tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval, use secrets, write memory, set goals, make offers or touch the dreaming buffer; a call that needs approval is reported back to the parent. Subagents cannot spawn their own.
 - **Durable fan-out.** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
@@ -123,7 +123,7 @@ These gates apply to `delegate` in the native engine. The Claude Agent SDK engin
 
 ### Remote MCP servers
 
-Add a server under **MCP servers** in the control UI: a name, its address, how to sign in (none, a bearer token, OAuth in your browser, client credentials or a private key) and when to ask you (every call, calls that change something, or never). **Test connection** reaches the server and lists what it offers. For OAuth, save first, then start the sign-in from the same page; it shows the redirect address to register with the provider.
+Add a server under **MCP servers** in the control UI: a name, its address, how to sign in (none, a bearer token, OAuth in your browser, client credentials or a private key) and when to ask you (every call, calls that change something, or never). **Test connection** reaches the server and lists what it offers. For OAuth, save first, then start the sign-in from the same page; it shows the redirect address to register with the provider. Until you have signed in, runs do not see that server's tools. When a sign-in can no longer be renewed, the server's error asks you to connect it again.
 
 A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer.
 
@@ -147,7 +147,7 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 
 - **Memory.** `DATA_DIR/memory/` holds `instructions.md` (yours; the agent must not edit it), a memory index, notes and progress files. The stable part is loaded at the start of every run and cached by Anthropic models.
 - **Session search.** Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
-- **Compaction.** Long sessions are compacted with a model-written summary, and the agent is told to save what it needs to memory first.
+- **Compaction.** A long session is compacted when its next run starts, with a model-written summary, or with snippets of what was asked, said and returned when that model call fails. An earlier summary is carried into the next one. The agent is told to save what it needs to memory first.
 - **Dreaming.** `always-on dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
 - **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
 - **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`, or [**Checkpoints**](control-ui.md#checkpoints) in the control UI. A rollback saves the workspace as it is first, and stops if it cannot.

@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { Config } from "../core/config.js";
+import { UntrustedError } from "../util/errors.js";
 import { neverConnected } from "../util/failures.js";
 import { proxyFor } from "./proxy.js";
 
@@ -164,9 +165,9 @@ export function textWindow(text: string, offset: number, limit: number): string 
   return end < text.length ? `${part}\n[cut at character ${end} of ${text.length}; call again with offset ${end} to read on]` : part;
 }
 
-/** GET a public URL, following up to 5 redirects with each hop re-checked. */
+/** GET a public URL, following up to 5 redirects with each hop re-checked. `refused` says why the policy keeps a hop from the agent. */
 export async function webFetch(
-  config: Config, rawUrl: string, signal?: AbortSignal, offset = 0,
+  config: Config, rawUrl: string, signal?: AbortSignal, offset = 0, refused: (url: string) => string | undefined = () => undefined,
 ): Promise<{ url: string; status: number; contentType: string; text: string }> {
   let url = new URL(rawUrl);
   for (let hop = 0; hop < 6; hop++) {
@@ -179,7 +180,11 @@ export async function webFetch(
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel();
-      url = new URL(location, url);
+      const next = URL.parse(location, url.href);
+      if (!next) throw new Error("the page redirects to an address that is not valid");
+      url = next;
+      const why = refused(url.href);
+      if (why !== undefined) throw new UntrustedError(`the page redirects to ${url.hostname}, which is refused by policy: ${why}`);
       continue;
     }
     const contentType = response.headers.get("content-type") ?? "";

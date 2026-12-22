@@ -26,9 +26,10 @@ FROM oven/bun:${BUN_VERSION}-slim AS runtime
 ARG INSTALL_BROWSER=true
 
 # bubblewrap sandboxes run_command when the container is allowed to create
-# namespaces (compose.sandbox.yaml); git is for checkpoints and the agent's own use.
+# namespaces (compose.sandbox.yaml), and the Claude Agent SDK's sandbox also needs
+# socat; git is for checkpoints and the agent's own use.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends bubblewrap ca-certificates git \
+ && apt-get install -y --no-install-recommends bubblewrap ca-certificates git socat \
  && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --system --gid 10001 aoa \

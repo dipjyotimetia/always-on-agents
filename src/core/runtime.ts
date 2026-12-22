@@ -15,7 +15,7 @@ import { expireDeferredCalls } from "../permissions/defer.js";
 import { WakeBus } from "../worker/wake.js";
 import { createBrainResolver } from "../agent/brains/factory.js";
 import type { RunServices } from "../agent/loop.js";
-import { runSdkAgent } from "../agent/sdk-engine.js";
+import { runSdkAgent, sdkSandboxProblem } from "../agent/sdk-engine.js";
 import { loadAgents, type AgentDefinition } from "../agent/custom-agents.js";
 import { pruneHistory } from "../ops/retention.js";
 import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, type Connector } from "../gateway/index.js";
@@ -226,6 +226,8 @@ export function createRuntime(opts: {
     },
     async startAll(signal) {
       const sandbox = resolveSandbox(config);
+      const sandboxProblem = sdkSandboxProblem(config, sandbox);
+      if (sandboxProblem !== undefined) throw new Error(sandboxProblem);
       await checkDocker(config, signal);
       for (const item of provisionRoutines(db, config)) {
         if (item.change !== "unchanged") log.info("routine.provisioned", { ...item });

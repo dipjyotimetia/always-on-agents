@@ -284,25 +284,26 @@ function debitOverrun(db: Db, hold: Entry, owed: number): void {
 /** Write release rows for holds whose ttl has passed, so the ledger shows why the funds returned. */
 export function releaseExpiredHolds(db: Db, now = nowIso()): number {
   return withTransaction(db, () => {
-    const holds = db.prepare<Entry, [string]>(
-      `SELECT * FROM wallet_entries WHERE kind = 'hold' AND expires_at IS NOT NULL AND expires_at <= ?`,
+    const holds = db.prepare<Entry & { remaining: number }, [string]>(
+      `SELECT * FROM (
+         SELECT h.*, h.amount - COALESCE((
+           SELECT SUM(c.amount) FROM wallet_entries c WHERE c.hold_id = h.id AND c.kind IN ('commit','release')
+         ), 0) AS remaining
+         FROM wallet_entries h WHERE h.kind = 'hold' AND h.expires_at <= ?
+       ) WHERE remaining > 0`,
     ).all(now);
-    let released = 0;
     for (const hold of holds) {
-      const remaining = holdRemaining(db, hold);
-      if (remaining <= 0) continue;
       insertEntry(db, {
         accountId: hold.account_id,
         kind: "release",
-        amount: remaining,
+        amount: hold.remaining,
         idempotencyKey: `hold:${hold.id}:release`,
         reason: HOLD_EXPIRED,
         actor: "runtime",
         holdId: hold.id,
       });
-      released += 1;
     }
-    return released;
+    return holds.length;
   });
 }
 
@@ -402,14 +403,6 @@ function findKey(db: Db, account: string, key: string): Entry | undefined {
   return db.prepare<Entry, [string, string]>(
     `SELECT * FROM wallet_entries WHERE account_id = ? AND idempotency_key = ?`,
   ).get(account, key) ?? undefined;
-}
-
-function holdRemaining(db: Db, hold: Entry): number {
-  const row = db.prepare<{ settled: number }, [number]>(
-    `SELECT COALESCE(SUM(amount), 0) AS settled FROM wallet_entries
-     WHERE hold_id = ? AND kind IN ('commit','release')`,
-  ).get(hold.id);
-  return hold.amount - (row?.settled ?? 0);
 }
 
 function insertEntry(db: Db, input: {

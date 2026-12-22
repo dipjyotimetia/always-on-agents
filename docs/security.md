@@ -27,7 +27,7 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 ## HTTP hardening
 
 - The `Host` header is pinned to loopback names (on any port, since a sandbox may publish another one), `ALLOWED_HOSTS` and the Tailscale name, against DNS rebinding.
-- Cross-site `Origin` and `Sec-Fetch-Site` values are refused, and every `POST` must be JSON, so a web page cannot post a simple request without a CORS preflight.
+- Cross-site `Origin` and `Sec-Fetch-Site` values are refused, and every `POST` must be JSON, so a web page cannot post a simple request without a CORS preflight. The one exception is a page load of `GET /mcp/oauth/callback`, where an authorization server sends your browser back; `Host` and `Origin` are still checked there.
 - `/events` needs an HMAC signature or the operator secret. `/events/approval` needs the operator secret.
 - Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The control UI has no inline script or style, so its Content-Security-Policy allows scripts and styles from the same origin only (`script-src 'self'; style-src 'self'`), with `default-src 'none'` and `frame-ancestors 'none'`. Data is always rendered as text.
 - A non-loopback bind requires an explicit operator secret of at least 24 characters and a webhook secret. A wildcard bind (`0.0.0.0`, `::`) outside a container refuses to start unless `ALLOW_PUBLIC_BIND=true`.
@@ -36,7 +36,7 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - On the Tailscale Serve socket, rate limits are per tailnet device (the address tailscaled forwards), not one shared bucket.
 - `GET /ready` shows loop detail only to this machine and operators.
 - `always-on doctor`, `always-on system` and the System view run an exposure check over these settings and what tailscaled reports, and the service logs any warning at startup. See [Remote access](setup/remote-access.md).
-- `/events`, `/events/approval` and failed sign-ins are rate-limited per client (120 a minute).
+- `/events`, `/events/approval` and failed sign-ins are rate-limited per client (120 a minute). After that many wrong operator secrets, the control API, `/metrics` and `/ready` refuse `x-approval-secret` from that client with 429 until the next minute, even when it is right. A signed-in browser or a Tailscale identity keeps working.
 
 Password setup is local only. The service stores an Argon2id verifier in `DATA_DIR/operator.argon2` with mode 0600. SQLite holds digests of random session tokens. Dashboard cookies use HttpOnly and SameSite=Strict, with Secure on the private HTTPS Serve listener. Login, logout and session-authenticated writes require `x-aoa-csrf: 1`. Login allows at most ten attempts per client and sixty total per minute, with at most two concurrent verifications. A proxy can cause clients to share a limit.
 
@@ -53,7 +53,7 @@ Detailed `/metrics` now requires operator authentication. Update scrapers to use
 - MCP servers run as the service user outside the sandbox. They get the variables listed in `mcp.json` plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys. Only configure servers you trust; their tools default to `ask`.
 - Plugin files in `DATA_DIR/plugins` run inside the runtime's own process, with everything it can reach. The agent cannot write there, and files that other accounts can change are refused, but nothing limits what the code does. Only install [plugins](plugins.md) you have read.
 - Whoever is signed in to the control UI can see and use the agent's browser, with the accounts it is signed in to. Taking over a page is logged with who did it; what they type is not.
-- File tools and commands share a lock, so a command cannot swap a symlink while a file tool is between its path check and its write. Policy path rules match the real path after symlinks.
+- File tools and commands share a lock, so a command cannot swap a symlink while a file tool is between its path check and its write. Policy path rules match the real path after symlinks, and a link to something that does not exist yet counts as its target.
 - `web_fetch` connects to the address it checked, so a changed DNS answer cannot lead it to a private one. Behind an HTTP proxy (`HTTPS_PROXY`) the proxy resolves the name, so there the check is only advisory; a name nothing on this machine can resolve is left to the proxy, except single-word names and private suffixes such as `.internal`. The browser is held to the same rules by a proxy inside the runtime that every Chromium connection goes through.
 - An untrusted session may open web addresses it was given or read on a page, without asking. Whoever wrote the page chose those addresses, so opening one can tell them that it was read and which of their links was picked, but not carry your text. `WEB_READ_UNTRUSTED=ask` closes this too; `any` lets a tricked model send text out in an address. Search queries go to the search provider you configured.
 - Secret redaction is a safety net: a command that transforms a value (reversing it, for example) would get around it. Commands that use secrets are pinned to a pattern and approved for that reason.

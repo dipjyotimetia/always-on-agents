@@ -8,6 +8,7 @@ import type {
   ToolCall,
 } from "../types.js";
 import { recordOrEmpty } from "../../util/json.js";
+import { calledToolName } from "./tool-name.js";
 
 export type AnthropicBrainOptions = {
   apiKey?: string | undefined;
@@ -57,11 +58,9 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
       for (const block of response.content) {
         if (block.type === "text") texts.push(block.text);
         if (block.type === "tool_use") {
-          const tool = input.tools.find((item) => item.name === block.name);
-          if (!tool) continue;
           toolCalls.push({
             id: block.id || randomUUID(),
-            name: tool.name,
+            name: calledToolName(input.tools, block.name),
             arguments: recordOrEmpty(block.input),
           });
         }
@@ -74,6 +73,7 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
           ...(content ? { content } : {}),
           toolCalls,
           usage,
+          ...(response.stop_reason === "max_tokens" || response.stop_reason === "model_context_window_exceeded" ? { truncated: true } : {}),
         };
       }
       return { type: "message", content, usage };
@@ -143,7 +143,7 @@ function toAnthropicMessages(
     }
     if (message.role === "assistant") {
       const content: Anthropic.ContentBlockParam[] = [];
-      if (message.content) content.push({ type: "text", text: message.content });
+      if (message.content.trim()) content.push({ type: "text", text: message.content });
       for (const call of message.toolCalls ?? []) {
         content.push({
           type: "tool_use",
@@ -152,10 +152,8 @@ function toAnthropicMessages(
           input: call.arguments,
         });
       }
-      out.push({
-        role: "assistant",
-        content: content.length > 0 ? content : [{ type: "text", text: "" }],
-      });
+      // The API refuses blank text, and an empty turn says nothing.
+      if (content.length > 0) out.push({ role: "assistant", content });
       continue;
     }
 

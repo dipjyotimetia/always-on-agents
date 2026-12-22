@@ -5,7 +5,7 @@ import { realResolve } from "../tools/fs.js";
 import { InputError } from "../util/errors.js";
 import { stringField } from "../util/json.js";
 import {
-  DEFAULT_POLICY, evaluatePolicy, globMatch, hardlineViolation, hostOf, pathOf,
+  DEFAULT_POLICY, evaluatePolicy, globMatch, hardlineViolation, hostMatch, hostOf, pathOf,
   type Decision, type Policy, type PolicyInput, type PolicyVerdict,
 } from "./policy.js";
 
@@ -123,7 +123,7 @@ function matches(rule: StandingRule, input: RuleInput): boolean {
   }
   if (rule.host !== null) {
     const host = HOST_TOOLS.has(tool) ? hostOf(input) : undefined;
-    if (host === undefined || !globMatch(rule.host, host.toLowerCase())) return false;
+    if (host === undefined || !hostMatch(rule.host, host)) return false;
   }
   return true;
 }
@@ -134,13 +134,28 @@ export function applyStandingRules(db: Db, verdict: PolicyVerdict, input: RuleIn
   const rules = activeRules(db).filter((rule) => matches(rule, input));
   const found = (decision: Decision) => rules.find((rule) => rule.decision === decision);
   const deny = found("deny");
-  if (deny) return { decision: "deny", reason: `your rule: never${noted(deny)}`, ruleId: deny.id };
+  if (deny) return { decision: "deny", reason: `your rule: never${noted(deny)}`, ruleId: deny.id, ...targeted(deny) };
   const ask = found("ask");
   // Not marked escalated: WEB_READ_UNTRUSTED must not answer a question the operator asked for.
-  if (ask) return { decision: "ask", reason: `your rule: ask first${noted(ask)}`, fixed: true, ruleId: ask.id };
+  if (ask) return { decision: "ask", reason: `your rule: ask first${noted(ask)}`, fixed: true, ruleId: ask.id, ...targeted(ask) };
   const allow = found("allow");
   if (!allow || !canStand(verdict, input)) return verdict;
   return { decision: "allow", reason: `your rule: always allow${noted(allow)}`, ruleId: allow.id };
+}
+
+function targeted(rule: StandingRule): Pick<PolicyVerdict, "targeted"> {
+  return rule.path !== null || rule.host !== null ? { targeted: true } : {};
+}
+
+/**
+ * Why a rule keeps one more target from a call that already runs: a file a search found,
+ * or a host a page redirects to. Only rules about paths and hosts count, since the rest
+ * was decided with the call. One the operator approved gets past "ask", never past "deny".
+ */
+export function targetRefusal(db: Db, policy: Policy, input: PolicyInput, approved: boolean): string | undefined {
+  const verdict = applyStandingRules(db, evaluatePolicy(policy, input), input);
+  if (!verdict.targeted || verdict.decision === "allow" || (approved && verdict.decision === "ask")) return undefined;
+  return verdict.reason;
 }
 
 /** Whether an always-allow rule may answer this call. */
@@ -279,7 +294,12 @@ export function standingRuleFor(db: Db, policy: Policy, workspaceDir: string, ca
   const isCommand = canonicalTool(name) === "run_command";
   const isPlugin = name.startsWith("plugin_");
   if (!isCommand && !isPlugin && !name.startsWith("mcp__")) return undefined;
-  const cwd = isCommand ? commandFolder(workspaceDir, stringField(call.args, "cwd")) : undefined;
+  let cwd: string | undefined;
+  try {
+    cwd = isCommand ? commandFolder(workspaceDir, stringField(call.args, "cwd")) : undefined;
+  } catch {
+    return undefined; // the folder is now a loop of links
+  }
   const input: RuleInput = { tool: name, args: call.args, tainted: call.tainted, cwd, ...(isPlugin ? { fallback: "ask" as const } : {}) };
   const verdict = applyStandingRules(db, evaluatePolicy(policy, input), input);
   if (!canStand(verdict, input)) return undefined;

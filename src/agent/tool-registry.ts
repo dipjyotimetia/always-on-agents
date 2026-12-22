@@ -29,7 +29,7 @@ import {
 import { MAX_OFFER_MESSAGE, normalizeTopic, outreachState, recordOffer, resolveOffer } from "../outbox/offers.js";
 import { errorMessage } from "../util/errors.js";
 import { inboxAccount, walletView } from "../wallet/ledger.js";
-import { asRecord, isStringArray, parseJson, stringField } from "../util/json.js";
+import { asRecord, isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
 import { parseExternalArgs } from "../outbox/external.js";
 
 export interface ToolContext {
@@ -866,6 +866,28 @@ const CATALOG: readonly CatalogEntry[] = [
 ];
 
 export const TOOL_DEFS: ToolDef[] = CATALOG.map((entry) => entry.def);
+
+const INPUT_SCHEMAS = new Map(TOOL_DEFS.map((def) => [def.name, def.inputSchema]));
+
+/**
+ * What is wrong with a built-in tool's arguments, if anything. Checked before the policy, since
+ * a reply cut off in the middle of a write_file would otherwise empty the file. Lists and
+ * objects are left to the tool, which knows their items.
+ */
+export function argumentProblem(call: ToolCall): string | undefined {
+  const schema = INPUT_SCHEMAS.get(call.name);
+  if (!schema) return undefined;
+  const missing = (schema.required ?? []).filter((key) => call.arguments[key] === undefined || call.arguments[key] === null);
+  if (missing.length > 0) return `missing required argument: ${missing.join(", ")}`;
+  for (const [key, property] of Object.entries(schema.properties)) {
+    const value = call.arguments[key];
+    const type = stringField(recordOrEmpty(property), "type");
+    // Some models send null for an argument they leave out.
+    if (value === undefined || value === null || (type !== "string" && type !== "number" && type !== "boolean")) continue;
+    if (typeof value !== type) return `argument ${key} must be a ${type}`;
+  }
+  return undefined;
+}
 
 const HANDLERS = new Map<string, ToolHandler["execute"]>();
 for (const entry of CATALOG) {

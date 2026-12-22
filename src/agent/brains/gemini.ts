@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  FinishReason,
   GoogleGenAI,
   type Content,
   type GenerateContentParameters,
@@ -13,6 +14,10 @@ import type {
   ToolCall,
 } from "../types.js";
 import { recordOrEmpty } from "../../util/json.js";
+import { calledToolName } from "./tool-name.js";
+
+/** Google's documented value for a call that has no signature because Gemini did not make it. */
+const NO_SIGNATURE = "skip_thought_signature_validator";
 
 export type GeminiBrainOptions = {
   apiKey?: string | undefined;
@@ -49,7 +54,7 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
       const systemInstruction = geminiSystem(input);
       const response = await client.models.generateContent({
         model: opts.model,
-        contents: toGeminiContents(input.messages),
+        contents: toGeminiContents(input.messages, opts.model),
         config: {
           ...(systemInstruction ? { systemInstruction } : {}),
           ...(input.signal ? { abortSignal: input.signal } : {}),
@@ -76,16 +81,16 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
         ...(cached > 0 ? { cacheReadTokens: cached } : {}),
       };
       const calls = response.functionCalls ?? [];
-      const toolCalls: ToolCall[] = calls.flatMap((call) => {
-        const tool = input.tools.find((item) => item.name === call.name);
-        if (!tool) return [];
-        return [
-          {
-            id: call.id || randomUUID(),
-            name: tool.name,
-            arguments: recordOrEmpty(call.args),
-          },
-        ];
+      // The SDK lists the calls of these same parts in order, without their signatures.
+      const callParts = (response.candidates?.[0]?.content?.parts ?? []).filter((part) => part.functionCall);
+      const toolCalls = calls.map((call, index): ToolCall => {
+        const signature = callParts[index]?.thoughtSignature;
+        return {
+          id: call.id || randomUUID(),
+          name: calledToolName(input.tools, call.name),
+          arguments: recordOrEmpty(call.args),
+          ...(signature ? { thoughtSignature: signature } : {}),
+        };
       });
       const content = geminiText(response);
       if (toolCalls.length > 0) {
@@ -94,6 +99,7 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
           ...(content ? { content } : {}),
           toolCalls,
           usage,
+          ...(response.candidates?.[0]?.finishReason === FinishReason.MAX_TOKENS ? { truncated: true } : {}),
         };
       }
       return { type: "message", content, usage };
@@ -126,7 +132,9 @@ function geminiSystem(input: BrainInput): string {
   return parts.join("\n\n");
 }
 
-function toGeminiContents(messages: AgentMessage[]): Content[] {
+function toGeminiContents(messages: AgentMessage[], model: string): Content[] {
+  // Gemini 3 and later refuse a turn whose first call is unsigned. Earlier models do not check.
+  const signed = !/^(models\/)?gemini-[12]\b/i.test(model);
   const contents: Content[] = [];
 
   for (const message of messages) {
@@ -137,16 +145,16 @@ function toGeminiContents(messages: AgentMessage[]): Content[] {
     }
     if (message.role === "assistant") {
       const parts: NonNullable<Content["parts"]> = [];
-      if (message.content) parts.push({ text: message.content });
-      for (const call of message.toolCalls ?? []) {
+      if (message.content.trim()) parts.push({ text: message.content });
+      for (const [index, call] of (message.toolCalls ?? []).entries()) {
+        // Of parallel calls, Gemini signs only the first.
+        const thoughtSignature = call.thoughtSignature ?? (signed && index === 0 ? NO_SIGNATURE : undefined);
         parts.push({
           functionCall: { id: call.id, name: call.name, args: call.arguments },
+          ...(thoughtSignature ? { thoughtSignature } : {}),
         });
       }
-      contents.push({
-        role: "model",
-        parts: parts.length > 0 ? parts : [{ text: "" }],
-      });
+      if (parts.length > 0) contents.push({ role: "model", parts });
       continue;
     }
 

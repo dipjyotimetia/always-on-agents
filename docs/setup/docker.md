@@ -6,7 +6,7 @@ For Docker Sandboxes, gVisor, Kubernetes and networks behind a proxy, see [Run i
 
 Docker gives the agent an isolated container that sees only the image, its data volume and folders you mount. For full host administration (systemd, packages, your home), run it natively under [systemd](linux-systemd.md) instead.
 
-[`compose.yaml`](../../compose.yaml) runs the published image (or builds it from the [`Dockerfile`](../../Dockerfile): Bun, bubblewrap, git and a headless Chromium matched to Playwright) as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
+[`compose.yaml`](../../compose.yaml) runs the published image (or builds it from the [`Dockerfile`](../../Dockerfile): Bun, bubblewrap, socat, git and a headless Chromium matched to Playwright) as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
 
 ## Start
 

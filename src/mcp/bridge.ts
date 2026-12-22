@@ -8,6 +8,7 @@ import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } fr
 import { MCP_PROTOCOL_VERSION, McpConfigError, localToolName, parseLocalToolName, stripHeaderAnnotations } from "./protocol.js";
 import type { Client } from "./sdk.js";
 import {
+  CONNECT_FIRST,
   UnauthorizedError,
   createMcpClient,
   finishInteractiveAuth,
@@ -237,6 +238,7 @@ export function submitElicitation(db: Db, id: string, answers: unknown): { pendi
 }
 
 async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSignal): Promise<ToolDef[]> {
+  if (needsSignIn(server)) return [];
   return usingClient(db, server, signal, async (client) => {
     const defs: ToolDef[] = [];
     recordMcpStatus(db, server.id, null, describe(client));
@@ -340,9 +342,6 @@ async function invoke(
   inboxId: string,
   sessionKey: string,
 ): Promise<string> {
-  if (server.authType === "oauth" && !server.token) {
-    throw new McpConfigError("Connect this OAuth server from the dashboard");
-  }
   return usingClient(db, server, signal, async (client) => {
     const { uri: rawUri, name: rawName, arguments: rawArguments } = prepared.params;
     if (prepared.method === "resources/read") {
@@ -366,6 +365,11 @@ async function invoke(
   }, { inboxId, sessionKey });
 }
 
+/** An OAuth server the operator has not connected yet. */
+function needsSignIn(server: RuntimeMcpServer): boolean {
+  return server.authType === "oauth" && !server.token;
+}
+
 async function usingClient<T>(
   db: Db,
   server: RuntimeMcpServer,
@@ -373,6 +377,7 @@ async function usingClient<T>(
   run: (client: Client) => Promise<T>,
   session: { inboxId: string; sessionKey: string } = { inboxId: "default", sessionKey: "mcp" },
 ): Promise<T> {
+  if (needsSignIn(server)) throw new McpConfigError(CONNECT_FIRST);
   const client = createMcpClient(server);
   installHandlers(client, db, server, signal, session);
   const transport = transportFor(db, server);
@@ -486,12 +491,15 @@ function needsApproval(server: RuntimeMcpServer, readOnly: boolean, tainted: boo
 }
 
 function toolSchema(schema: unknown): ToolInputSchema {
-  const { properties, required, additionalProperties } = recordOrEmpty(schema);
+  const { properties, required, additionalProperties, $defs, definitions } = recordOrEmpty(schema);
   return {
     type: "object",
     properties: isRecord(properties) ? properties : {},
     ...(Array.isArray(required) ? { required: required.filter((item): item is string => typeof item === "string") } : {}),
     ...(typeof additionalProperties === "boolean" ? { additionalProperties } : {}),
+    // What a $ref in the properties points to.
+    ...(isRecord($defs) ? { $defs } : {}),
+    ...(isRecord(definitions) ? { definitions } : {}),
   };
 }
 

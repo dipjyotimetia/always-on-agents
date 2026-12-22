@@ -6,10 +6,12 @@ import type { Connector } from "../gateway/types.js";
 import type { PluginProblem, PluginStatus } from "../http/ui/types.js";
 import { insertEvent } from "../inbox/store.js";
 import { log } from "../ops/log.js";
+import { DeliveryRejected } from "../outbox/dispatcher.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import type { SecretBroker } from "../secrets/broker.js";
+import { abortable } from "../util/abort.js";
 import { errorMessage, InputError, UntrustedError } from "../util/errors.js";
-import { tryParseJson } from "../util/json.js";
+import { isRecord, tryParseJson } from "../util/json.js";
 import { builtinPlugins } from "./builtin/index.js";
 import { findPlugin, loadPluginConfig, settingsProblem, type PluginEntry } from "./config.js";
 import {
@@ -25,18 +27,31 @@ export const PLUGIN_TOOL_PREFIX = "plugin_";
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,23}$/;
 const MIN_POLL_SECONDS = 30;
 const MAX_BACKOFF_MS = 60 * 60_000;
+/** The longest a failed check may ask to wait. */
+const MAX_RETRY_LATER_MS = 24 * 60 * 60_000;
+/** setTimeout fires at once for waits past 2^31 ms. */
+const MAX_WAIT_MS = 2_000_000_000;
+const CHECK_TIMEOUT_MS = 5 * 60_000;
+/** A connection that stays open this long counts as working. */
+const LISTENER_UP_MS = 60_000;
 /** Failures in a row before the operator hears about it, at most once a day. */
 const FAILURES_BEFORE_NOTICE = 3;
+
+type Health = {
+  failures: number;
+  error: string | undefined;
+  /** The last failure asked to be tried again later: a limit, not a failure. */
+  waiting: boolean;
+};
 
 type Running = {
   plugin: Plugin;
   builtIn: boolean;
   instruction: string | undefined;
   parts: PluginParts;
-  failures: number;
-  error: string | undefined;
-  /** The last check asked to be tried again later: a limit, not a failure. */
-  waiting: boolean;
+  /** Kept apart, so a check that works does not hide a connection that does not, or the reverse. */
+  poll: Health;
+  listener: Health;
   lastCheckAt: string | null;
   nextCheckAt: string | null;
   /** The check in progress, so a manual one joins it instead of running twice. */
@@ -52,17 +67,23 @@ export class PluginHost {
   private readonly config: Config;
   private readonly secrets: SecretBroker;
   private readonly onEvent: () => void;
+  private readonly checkTimeoutMs: number;
+  private readonly listenerUpMs: number;
   private signal: AbortSignal | undefined;
 
   constructor(opts: {
     db: Db; config: Config; secrets: SecretBroker; onEvent?: () => void;
     /** Used before the built-in ones and the plugin files, for tests. */
     plugins?: readonly Plugin[];
+    /** For tests. */
+    checkTimeoutMs?: number; listenerUpMs?: number;
   }) {
     this.db = opts.db;
     this.config = opts.config;
     this.secrets = opts.secrets;
     this.onEvent = opts.onEvent ?? (() => undefined);
+    this.checkTimeoutMs = opts.checkTimeoutMs ?? CHECK_TIMEOUT_MS;
+    this.listenerUpMs = opts.listenerUpMs ?? LISTENER_UP_MS;
     let entries = new Map<string, PluginEntry>();
     try {
       const loaded = loadPluginConfig(this.config.pluginsConfigPath);
@@ -94,17 +115,22 @@ export class PluginHost {
 
   private setUp(plugin: Plugin, builtIn: boolean, entry: PluginEntry): Running {
     const parts = plugin.setup(this.context(plugin.name, plugin.settings.parse(entry.settings)));
+    // A plugin file is not type-checked, so its mistakes are found here rather than in a run.
+    refusePromise(parts, "setup must return its parts, not a promise");
+    if (typeof parts !== "object" || parts === null) throw new Error("setup must return an object with the plugin's parts");
     const names = new Set<string>();
     for (const tool of parts.tools ?? []) {
       if (!TOOL_NAME.test(tool.name) || names.has(tool.name)) throw new Error(`invalid or repeated tool name: ${tool.name}`);
+      if (!isRecord(tool.input) || tool.input.type !== "object") throw new Error(`tool ${tool.name} needs an input: a JSON schema with type "object"`);
+      if (typeof tool.run !== "function") throw new Error(`tool ${tool.name} needs a run function`);
       names.add(tool.name);
     }
-    if (parts.poll && !(parts.poll.everySeconds >= MIN_POLL_SECONDS)) {
-      throw new Error(`a plugin may check at most every ${MIN_POLL_SECONDS} seconds`);
+    if (parts.poll && !(Number.isFinite(parts.poll.everySeconds) && parts.poll.everySeconds >= MIN_POLL_SECONDS)) {
+      throw new Error(`poll.everySeconds must be a number of at least ${MIN_POLL_SECONDS}: a plugin may check at most every ${MIN_POLL_SECONDS} seconds`);
     }
     return {
       plugin, builtIn, parts, instruction: entry.instruction ?? plugin.instruction,
-      failures: 0, error: undefined, waiting: false, lastCheckAt: null, nextCheckAt: null, checking: undefined,
+      poll: healthy(), listener: healthy(), lastCheckAt: null, nextCheckAt: null, checking: undefined,
     };
   }
 
@@ -114,6 +140,9 @@ export class PluginHost {
       settings,
       state: pluginState(db, name),
       emit: (event) => {
+        for (const field of ["id", "topic"] as const) {
+          if (typeof event[field] !== "string" || !event[field]) throw new Error(`an event needs ${field}, a string that is not empty`);
+        }
         const payload = { type: "plugin_event", plugin: name, title: event.title, data: event.data };
         if (JSON.stringify(payload).length > MAX_EVENT_CHARS) throw new Error(`an event may hold at most ${MAX_EVENT_CHARS} characters`);
         const { inserted } = insertEvent(db, {
@@ -123,7 +152,12 @@ export class PluginHost {
         if (inserted) this.onEvent();
         return inserted;
       },
-      transaction: (work) => withTransaction(db, work),
+      transaction: (work) => withTransaction(db, () => {
+        const result = work();
+        // It would commit before the work after its first await. Throwing rolls back.
+        refusePromise(result, "transaction work must not be async: fetch first, then save");
+        return result;
+      }),
       notify: (text, key) => {
         enqueueOutbox(db, { channel: "notification", body: text, idempotencyKey: `plugin:${name}:${key}` });
       },
@@ -166,7 +200,7 @@ export class PluginHost {
     const tool = this.tool(fullName);
     if (!tool) throw new Error(`unknown plugin tool: ${fullName}`);
     try {
-      return await tool.run(args, signal);
+      return resultText(await abortable(signal, () => tool.run(args, signal)));
     } catch (error) {
       if (signal.aborted) throw error;
       throw new UntrustedError(errorMessage(error));
@@ -175,11 +209,26 @@ export class PluginHost {
 
   /** Delivery for approved external messages. */
   connectors(): Connector[] {
-    return [...this.running.values()].flatMap(({ plugin, parts }) => parts.outbound ? [{
+    return [...this.running.values()].flatMap(({ plugin, parts: { outbound } }) => outbound ? [{
       name: `plugin:${plugin.name}`,
       start: () => Promise.resolve(),
-      accepts: (message) => parts.outbound?.accepts(message) ?? false,
-      deliver: parts.outbound.deliver,
+      accepts: (message) => {
+        try {
+          return outbound.accepts(message);
+        } catch (error) {
+          log.warn("plugin.accepts_failed", { plugin: plugin.name, error: this.problem(error) });
+          return false;
+        }
+      },
+      deliver: async (message, signal) => {
+        try {
+          await outbound.deliver(message, signal);
+        } catch (error) {
+          // Only the plugin knows that nothing went out; any other failure may have been a send.
+          if (isRecord(error) && error["notSent"] === true) throw new DeliveryRejected(this.problem(error));
+          throw error;
+        }
+      },
     } satisfies Connector] : []);
   }
 
@@ -195,10 +244,25 @@ export class PluginHost {
   /** Check and listen until the signal aborts. One plugin's failure never ends another. */
   async start(signal: AbortSignal): Promise<void> {
     this.signal = signal;
-    await Promise.all([...this.running.values()].flatMap((item) => [
-      ...(item.parts.poll ? [this.pollForever(item, item.parts.poll.everySeconds * 1000, signal)] : []),
-      ...(item.parts.start ? [this.listenForever(item, signal)] : []),
-    ]));
+    await Promise.all([...this.running.values()].flatMap((item) => {
+      const { poll } = item.parts;
+      return [
+        ...(poll ? [this.keepRunning(item, signal, () => this.pollForever(item, poll.everySeconds * 1000, signal))] : []),
+        ...(item.parts.start ? [this.keepRunning(item, signal, () => this.listenForever(item, signal))] : []),
+      ];
+    }));
+  }
+
+  /** The loops handle a plugin's failures themselves. Anything else must not reach start(), which would end the service. */
+  private async keepRunning(item: Running, signal: AbortSignal, loop: () => Promise<void>): Promise<void> {
+    while (!signal.aborted) {
+      try {
+        await loop();
+      } catch (error) {
+        log.error("plugin.loop_failed", { plugin: item.plugin.name, error: errorMessage(error) });
+        await sleep(MIN_POLL_SECONDS * 1000, signal);
+      }
+    }
   }
 
   private async pollForever(item: Running, everyMs: number, signal: AbortSignal): Promise<void> {
@@ -210,11 +274,12 @@ export class PluginHost {
           await this.check(item, signal);
         } catch (error) {
           const at = retryAt(error);
-          wait = at !== undefined ? Math.max(1_000, at - Date.now())
-            : Math.max(everyMs, Math.min(everyMs * 2 ** Math.min(item.failures, 10), MAX_BACKOFF_MS));
+          wait = at !== undefined ? Math.min(MAX_RETRY_LATER_MS, Math.max(MIN_POLL_SECONDS * 1000, at - Date.now()))
+            : Math.max(everyMs, Math.min(everyMs * 2 ** Math.min(item.poll.failures, 10), MAX_BACKOFF_MS));
         }
       }
       if (signal.aborted) return;
+      wait = Math.min(wait, MAX_WAIT_MS);
       item.nextCheckAt = new Date(Date.now() + wait).toISOString();
       await sleep(wait, signal);
     }
@@ -223,11 +288,15 @@ export class PluginHost {
   /** One check. Records how it went and throws when it failed. */
   private check(item: Running, signal: AbortSignal): Promise<void> {
     item.checking ??= (async () => {
+      const deadline = AbortSignal.timeout(this.checkTimeoutMs);
+      const limited = AbortSignal.any([signal, deadline]);
       try {
-        await item.parts.poll?.run(signal);
-        this.succeeded(item);
-      } catch (error) {
-        if (!signal.aborted) this.failed(item, error);
+        await abortable(limited, async () => item.parts.poll?.run(limited));
+        item.poll = healthy();
+      } catch (caught) {
+        const error = deadline.aborted && !signal.aborted
+          ? new Error(`the check did not finish within ${Math.ceil(this.checkTimeoutMs / 60_000)} minutes`) : caught;
+        if (!signal.aborted) this.failed(item, item.poll, error);
         throw error;
       } finally {
         item.lastCheckAt = nowIso();
@@ -240,40 +309,40 @@ export class PluginHost {
   private async listenForever(item: Running, signal: AbortSignal): Promise<void> {
     let wait = 1_000;
     while (!signal.aborted) {
-      const started = Date.now();
+      let up = false;
+      const settled = setTimeout(() => {
+        up = true;
+        item.listener = healthy();
+      }, this.listenerUpMs);
       try {
-        await item.parts.start?.(signal);
+        await abortable(signal, async () => item.parts.start?.(signal));
       } catch (error) {
-        if (!signal.aborted) this.failed(item, error);
+        if (!signal.aborted) this.failed(item, item.listener, error);
+      } finally {
+        clearTimeout(settled);
       }
       if (signal.aborted) return;
-      if (Date.now() - started > 60_000) {
-        wait = 1_000;
-        this.succeeded(item);
-      } else {
-        wait = Math.min(wait * 2, MAX_BACKOFF_MS);
-      }
+      wait = up ? 1_000 : Math.min(wait * 2, MAX_BACKOFF_MS);
       await sleep(wait, signal);
     }
   }
 
-  private succeeded(item: Running): void {
-    item.failures = 0;
-    item.error = undefined;
-    item.waiting = false;
+  /** What a plugin threw, fit to store and show. */
+  private problem(error: unknown): string {
+    return this.secrets.redact(errorMessage(error)).slice(0, 500);
   }
 
-  private failed(item: Running, error: unknown): void {
+  private failed(item: Running, health: Health, error: unknown): void {
     const { name } = item.plugin;
-    item.error = this.secrets.redact(errorMessage(error)).slice(0, 500);
-    log.warn("plugin.check_failed", { plugin: name, error: item.error });
-    item.waiting = retryAt(error) !== undefined;
-    if (item.waiting) return;
-    item.failures++;
-    if (item.failures < FAILURES_BEFORE_NOTICE) return;
+    health.error = this.problem(error);
+    log.warn("plugin.check_failed", { plugin: name, error: health.error });
+    health.waiting = retryAt(error) !== undefined;
+    if (health.waiting) return;
+    health.failures++;
+    if (health.failures < FAILURES_BEFORE_NOTICE) return;
     enqueueOutbox(this.db, {
       channel: "notification",
-      body: `The ${name} plugin has failed ${item.failures} times in a row: ${item.error}\nIt keeps trying. See Plugins in the control UI.`,
+      body: `The ${name} plugin has failed ${health.failures} times in a row: ${health.error}\nIt keeps trying. See Plugins in the control UI.`,
       idempotencyKey: `plugin-failed:${name}:${nowIso().slice(0, 10)}`,
     });
   }
@@ -287,14 +356,17 @@ export class PluginHost {
     try {
       await this.check(item, this.signal ?? AbortSignal.timeout(60_000));
     } catch (error) {
-      throw new InputError(this.secrets.redact(errorMessage(error)).slice(0, 500), 409);
+      throw new InputError(this.problem(error), 409);
     }
   }
 
   /** Plugins that are turned on and do not work, without the queries of status(). */
   notWorking(): PluginProblem[] {
     return [
-      ...[...this.running].flatMap(([name, item]): PluginProblem[] => (item.error !== undefined && !item.waiting ? [{ name, state: "failing", error: item.error }] : [])),
+      ...[...this.running].flatMap(([name, item]): PluginProblem[] => {
+        const { state, error } = condition(item);
+        return state === "failing" ? [{ name, state, error }] : [];
+      }),
       ...[...this.broken].map(([name, { error }]): PluginProblem => ({ name, state: "broken", error })),
     ];
   }
@@ -303,8 +375,7 @@ export class PluginHost {
   status(): PluginStatus[] {
     const rows: PluginStatus[] = [...this.running].map(([name, item]) => ({
       name, description: item.plugin.description, builtIn: item.builtIn,
-      state: item.error === undefined ? "running" : item.waiting ? "waiting" : "failing",
-      error: item.error ?? null,
+      ...condition(item),
       everySeconds: item.parts.poll?.everySeconds ?? null,
       lastCheckAt: item.lastCheckAt, nextCheckAt: item.nextCheckAt,
       lastEventAt: this.db.query<{ at: string | null }, [string]>(
@@ -327,6 +398,37 @@ export class PluginHost {
   }
 }
 
+function healthy(): Health {
+  return { failures: 0, error: undefined, waiting: false };
+}
+
+/** The state to show: a failure of either part comes before a limit. */
+function condition({ poll, listener }: Running): { state: "running" | "waiting" | "failing"; error: string | null } {
+  const bad = [poll, listener].filter((health) => health.error !== undefined);
+  const worst = bad.find((health) => !health.waiting) ?? bad[0];
+  return { state: !worst ? "running" : worst.waiting ? "waiting" : "failing", error: worst?.error ?? null };
+}
+
+function refusePromise(value: unknown, message: string): void {
+  if (!(value instanceof Promise)) return;
+  // Nobody waits for it, so its failure must not become an unhandled rejection.
+  void value.catch(() => undefined);
+  throw new Error(message);
+}
+
+/** Tools return text; anything else a plugin file returns is shown as JSON. */
+function resultText(result: unknown): string {
+  if (typeof result === "string") return result;
+  if (result === undefined) return "(no output)";
+  try {
+    const text: string | undefined = JSON.stringify(result);
+    return text ?? String(result);
+  } catch {
+    // The tool has run, so a value JSON cannot hold must not make it look failed.
+    return String(result);
+  }
+}
+
 function facts(item: Running): PluginStatus["facts"] {
   try {
     return item.parts.status?.() ?? [];
@@ -335,9 +437,9 @@ function facts(item: Running): PluginStatus["facts"] {
   }
 }
 
-/** When a failed check asked to be tried again. */
+/** When a failed check asked to be tried again. NaN, from a date that could not be read, is no answer. */
 function retryAt(error: unknown): number | undefined {
-  return error instanceof Error && "retryAt" in error && typeof error.retryAt === "number" ? error.retryAt : undefined;
+  return error instanceof Error && "retryAt" in error && typeof error.retryAt === "number" && Number.isFinite(error.retryAt) ? error.retryAt : undefined;
 }
 
 export function toolName(plugin: string, tool: string): string {
@@ -365,8 +467,7 @@ function pluginState(db: Db, plugin: string): PluginState {
 /** Wait for ms, or until the signal aborts. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    // setTimeout fires at once for waits past 2^31 ms.
-    const timer = setTimeout(done, Math.min(ms, 2_000_000_000));
+    const timer = setTimeout(done, ms);
     function done() {
       clearTimeout(timer);
       signal.removeEventListener("abort", done);

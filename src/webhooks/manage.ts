@@ -8,6 +8,7 @@ import { errorMessage, InputError } from "../util/errors.js";
 import { isRecord, stringField } from "../util/json.js";
 import { listVault, putVault, retireVault } from "../vault/store.js";
 import { loadWebhooks, parseWebhook, readEntries, writeWebhook } from "./config.js";
+import { usableSecret } from "./verify.js";
 
 /** Listing, saving and removing webhooks, for the CLI and the control UI. */
 
@@ -50,6 +51,7 @@ export function saveWebhook({ config, db }: Store, input: WebhookInput): { secre
   if (input.create && existing !== undefined) throw new InputError(`there is already a webhook named ${name}`, 409);
   const given = input.secret?.trim();
   if (input.secret !== undefined && !given) throw new InputError("the secret is empty");
+  if (given && !usableSecret(type, given)) throw new InputError("the secret has no key in it: copy the whole signing secret");
   if ([given, input.secretRef, input.newSecret].filter(Boolean).length > 1) throw new InputError("give the secret or where it is kept, not both");
   const stored = isRecord(existing) ? stringField(existing, "secret") : undefined;
   const kept = given || input.secretRef || input.newSecret ? undefined : stored;

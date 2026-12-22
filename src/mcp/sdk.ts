@@ -34,6 +34,9 @@ import {
 
 export { MCP_PROTOCOL_VERSION };
 
+/** Only the operator, in the control UI, can sign in to an OAuth server. */
+export const CONNECT_FIRST = "Connect this server from the control UI";
+
 const quiet = { debug() {}, warn() {}, error() {} };
 
 export function advertisedCapabilities(
@@ -202,6 +205,7 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
   readonly #redirect: string;
   readonly #onRedirect: ((url: URL) => void) | undefined;
   #discovery: OAuthDiscoveryState | undefined;
+  #tokensRejected = false;
 
   constructor(db: Db, server: RuntimeMcpServer, redirect: string, onRedirect?: (url: URL) => void) {
     this.#db = db;
@@ -230,7 +234,9 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
     };
   }
 
+  /** The first step of a new sign-in. A run must not take it: it would replace the state and verifier of one in progress. */
   state(): string {
+    if (!this.#onRedirect) throw new McpConfigError(CONNECT_FIRST);
     const value = randomUUID();
     writePersistedAuth(this.#db, this.#server.id, { oauthState: value });
     return value;
@@ -249,11 +255,19 @@ class InteractiveOAuthProvider implements OAuthClientProvider {
   }
 
   tokens(): StoredOAuthTokens | undefined {
-    return readTokens(this.#db, this.#server.id);
+    return this.#tokensRejected ? undefined : readTokens(this.#db, this.#server.id);
   }
 
   saveTokens(tokens: StoredOAuthTokens): void {
     rememberTokens(this.#db, this.#server.id, tokens);
+  }
+
+  /**
+   * The refresh token was refused, so a sign-in is needed. The stored tokens stay:
+   * another run may just have replaced them.
+   */
+  invalidateCredentials(scope: string): void {
+    if (scope === "tokens") this.#tokensRejected = true;
   }
 
   redirectToAuthorization(url: URL): void {

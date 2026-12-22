@@ -1,5 +1,5 @@
 import type { CallArgs, ControlRoutes } from "../../../src/http/ui/contract.js";
-import type { RoutineRow, RoutineTrigger } from "../../../src/http/ui/types.js";
+import type { RoutineRow, RoutineTrigger, SchedulesResponse } from "../../../src/http/ui/types.js";
 import { schedule } from "./format.js";
 
 /** The routine form's state and what it sends. Pure. */
@@ -71,4 +71,15 @@ export function startsWhen(routine: Pick<RoutineRow, "trigger" | "cron" | "every
   if (!trigger) return schedule(routine.cron, routine.everySeconds);
   const where = trigger.where.map((item) => `${item.field} ${item.op} “${item.value}”`).join(" and ");
   return `on ${trigger.source}${where ? ` where ${where}` : ""}`;
+}
+
+/** The schedules with a routine that was just saved, so its page can open before the list is read again. */
+export function withRoutine(data: SchedulesResponse, saved: RoutineRow): SchedulesResponse {
+  const known = data.routines.some((item) => item.name === saved.name);
+  return {
+    ...data,
+    routines: known
+      ? data.routines.map((item) => (item.name === saved.name ? { ...item, ...saved } : item))
+      : [...data.routines, { ...saved, lastRun: null }],
+  };
 }

@@ -20,7 +20,7 @@ import { listVault } from "../../vault/store.js";
 import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../../timers/routines.js";
-import { errorMessage } from "../../util/errors.js";
+import { errorMessage, InputError } from "../../util/errors.js";
 import { traceUrl } from "../../ops/telemetry.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
 import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
@@ -325,7 +325,12 @@ export function listMemoryFiles(memoryDir: string): MemoryFileRow[] {
 }
 
 export function readMemory(memoryDir: string, relPath: string): MemoryFileResponse {
-  return { path: relPath, content: clip(readMemoryFile(memoryDir, relPath), 200_000) };
+  try {
+    return { path: relPath, content: clip(readMemoryFile(memoryDir, relPath), 200_000) };
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EISDIR") throw new InputError(`not a memory file: ${relPath}`);
+    throw error;
+  }
 }
 
 export function getUsage(db: Db, days: number): UsageResponse {

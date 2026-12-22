@@ -6,7 +6,7 @@ import { globMatch } from "../policy/policy.js";
 import { startEgressProxy } from "./egress.js";
 import { assertPublicUrl, textWindow } from "./web.js";
 import { describeElement, readSnapshot, REF } from "./page-snapshot.js";
-import { resolveForWrite } from "./fs.js";
+import { lockWorkspace, writeWorkspaceFile } from "./fs.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { numberField, stringField } from "../util/json.js";
 
@@ -437,10 +437,10 @@ async function actOnPage(
       await page.goBack({ waitUntil: "domcontentloaded" });
       break;
     case "browser_screenshot": {
-      mkdirSync(path.join(config.workspaceDir, "screenshots"), { recursive: true });
-      // Resolved like write_file, so a planted symlink cannot send the PNG outside the workspace.
-      const file = resolveForWrite(config, path.join("screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`));
-      await page.screenshot({ path: file, fullPage: args["full_page"] === true });
+      const png = await page.screenshot({ fullPage: args["full_page"] === true });
+      // Written like write_file, so a planted symlink cannot send the PNG outside the workspace.
+      const file = await lockWorkspace(config, () =>
+        writeWorkspaceFile(config, path.join("screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`), png));
       return `saved screenshot to ${file} (${page.url()})`;
     }
     case "browser_snapshot":

@@ -45,10 +45,16 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
       </p>
       {summary.facts.length ? (
         <dl className="facts">
-          {summary.facts.map((fact) => <div key={fact.term}><dt>{fact.term}</dt><dd>{fact.value}</dd></div>)}
+          {summary.facts.map((fact) => <div key={`${fact.term}:${fact.value}`}><dt>{fact.term}</dt><dd>{fact.value}</dd></div>)}
         </dl>
       ) : null}
       {summary.body?.text ? <pre className={summary.body.code ? "code code-short" : "code code-short code-prose"}>{summary.body.text}</pre> : null}
+      {summary.parts?.map((part) => (
+        <div key={part.label} className="stack">
+          <p className="meta wrap">{part.label}</p>
+          <pre className="code code-short">{part.text}</pre>
+        </div>
+      ))}
       {pending && item.note ? <p className="banner banner-warn">{item.note}</p> : null}
       {pending && item.tainted && !handover ? (
         <p className="banner banner-warn">This conversation has read untrusted content, which may have shaped this request.</p>

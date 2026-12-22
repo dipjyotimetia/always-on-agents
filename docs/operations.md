@@ -199,7 +199,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `/api/browser` and below | operator | The agent's open pages, a picture of one, and [taking it over](tools-and-agents.md#take-over-the-browser). |
 | `GET /api/security` | operator | The remote-access posture alone: listeners, sign-in methods, Tailscale and Funnel state, and findings. |
 
-Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none`; and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
+Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none` (except when an MCP sign-in sends your browser back to `/mcp/oauth/callback`); and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
 
 ## Ingest events
 
@@ -225,6 +225,7 @@ curl --fail-with-body http://127.0.0.1:8787/events \
   ```
 
 - `source` defaults to `webhook`. The sources `approval`, `timer`, `routine`, `task`, `task_result`, `chat`, `cli`, `operator`, `email` and `plugin` are reserved, as are session keys starting with `routine:`, `ephemeral:`, `task:`, `chat:`, `ui:`, `cli:`, `email:` or `plugin:`.
+- `sessionKey` is optional: up to 200 letters, digits and `_:.#@/-`, starting with a letter or digit. Anything else is refused with 400.
 - `sourceId` (or `id`) is required. A repeated `source` and `sourceId` is deduplicated.
 - `payload` is what the agent sees; without it the whole body is used.
 
@@ -281,7 +282,7 @@ A message goes out at most once an hour for each kind, and Overview shows the co
 
 ## Routines and timers
 
-A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
+A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`. When the clocks change, a routine with set hours runs once if its hour repeats, and right after the change if its time is skipped; one with `*` in the hour field, such as `*/15 * * * *`, keeps its pace. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
 
 ```bash
 always-on routine save release-digest 3600 "Review release notes and report actionable changes."

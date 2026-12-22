@@ -671,7 +671,7 @@ async function main(): Promise<number> {
         await signIn(page, base);
       }
       if (size.name === "phone") shared ??= await context.storageState();
-      const extra = ["sessions/ui%3Avendor", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new", "schedules/new%20routine", "schedules/invoice-triage", "schedules/heartbeat", "audit/calls", "webhooks/github", "webhooks/new%20webhook", `checkpoints/${ids.checkpointId}`];
+      const extra = ["sessions/ui%3Avendor", "sessions/new%20conversation", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new", "schedules/new%20routine", "schedules/invoice-triage", "schedules/heartbeat", "audit/calls", "webhooks/github", "webhooks/new%20webhook", `checkpoints/${ids.checkpointId}`];
       await visitAll(page, base, prefix, extra, size);
       if (size.name === "phone") {
         await page.goto(`${base}/ui#/overview`);

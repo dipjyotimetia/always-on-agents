@@ -73,7 +73,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | --- | --- | --- |
 | `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`. See [Engines](architecture.md#engines). |
 | `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai` or `gemini`. `auto` picks Anthropic, then OpenAI, then Gemini, depending on which API key is set, and otherwise the offline mock. An explicit provider without its key stops startup. |
-| `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. |
+| `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. When all fail and one was down or overloaded, the event waits and tries again as in any outage, even if a fallback failed for another reason such as a bad key. |
 | `ANTHROPIC_API_KEY` | unset | Anthropic key. |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL. |
@@ -97,7 +97,7 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
 | `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
-| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, logged tool calls, and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log, the secret audit and the audit log are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
+| `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, logged tool calls, and per-run transcript files older than this. The event that started a background task is kept while the task still waits for a follow-up, an approval or a retry. Pending, failed, dead-lettered and uncertain rows, the run log, the secret audit and the audit log are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
 
 ### Concurrency
 
@@ -324,9 +324,11 @@ Every tool call is checked against the operator policy before it runs. Without a
 }
 ```
 
-- **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks) and `host` (a glob tested against the URL's hostname), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
+- **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks; `list_dir` and `search_files` without a path use the workspace) and `host` (a glob tested against the URL's hostname, ignoring case and a final dot), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
 - **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`.
 - **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `web_search`, `spawn_task`, `proxied_request`, `set_goal`, browser navigate, click, type, select, press and hover, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools). [`WEB_READ_UNTRUSTED`](#host-access-and-sandbox) then decides which web reads on it go ahead without asking; `rules` that say `ask` or `deny` still win. If your file sets this list, add `set_goal` to it: the heartbeat reads goals as a trusted routine, so a goal written from an untrusted session should need your approval.
+
+Path and host rules also hold for what a call comes upon: `search_files` leaves out matches in files that a `search_files` rule denies or asks about, and `web_fetch` stops at a redirect to a host that a `web_fetch` rule denies or asks about. In a call you approved, only `deny` still does.
 
 In globs, `*` matches anything except `/`, `**` matches anything, and `?` matches one character.
 
@@ -380,7 +382,7 @@ MCP servers to start over stdio; remote ones are added [in the control UI](tools
 }
 ```
 
-The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`. `${VAR}` in `env` values is expanded from the runtime's environment. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. Tools appear as `mcp__<server>__<tool>` and default to `ask`.
+The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`. `${VAR}` in `env` values is expanded from the runtime's environment. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. Tools appear as `mcp__<server>__<tool>` and default to `ask`. A name that is longer than 64 characters, has other characters than letters, digits, `_` and `-`, or could belong to two servers is changed and ends in a short hash; it stays the same across restarts, so rules can use it.
 
 MCP servers run as the service user outside the sandbox. Only configure servers you trust.
 

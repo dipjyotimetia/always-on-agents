@@ -1,5 +1,5 @@
 import type { Db } from "../core/db.js";
-import { nowIso, withTransaction } from "../core/db.js";
+import { isSessionTainted, nowIso, withTransaction } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import type { FailureKind } from "../util/failures.js";
 import { asRecord, stringField, tryParseJson } from "../util/json.js";
@@ -295,8 +295,10 @@ export function reportBudgetStop(db: Db, inboxId: string, reason: "daily limit" 
  * task tells the session that started it; anything else tells the operator.
  */
 function reportDead(db: Db, event: InboxEvent, error: string): void {
-  const payload = asRecord(tryParseJson(event.payload)) ?? {};
-  const parentSessionKey = event.source === "task" ? stringField(payload, "parentSessionKey") : undefined;
+  // A task also dies on what resumes it, such as an approval or a follow-up.
+  const task = event.source === "task" ? event : findTaskEvent(db, event.inbox_id, event.session_key ?? "");
+  const payload = asRecord(tryParseJson(task?.payload ?? "")) ?? {};
+  const parentSessionKey = stringField(payload, "parentSessionKey");
   if (parentSessionKey === undefined) {
     enqueueOutbox(db, {
       inboxId: event.inbox_id,
@@ -318,7 +320,8 @@ function reportDead(db: Db, event: InboxEvent, error: string): void {
     payload: {
       type: "task_result", taskId, agent: agent ?? "general", goal,
       outcome: "error", report: `the task failed and was dead-lettered: ${error.slice(0, 2000)}`,
-      tainted: tainted === true,
+      // The task may have read untrusted content since it was started.
+      tainted: tainted === true || isSessionTainted(db, event.inbox_id, event.session_key ?? ""),
     },
   });
 }
@@ -359,16 +362,19 @@ export function claimSessionBatch(
     // Busy sessions are excluded in SQL: filtering them after the LIMIT let one
     // session with a long backlog hide every other session from the claim.
     const candidates = db.query<InboxEvent, [string, string, string]>(
-      `SELECT * FROM events e
-       WHERE inbox_id = ?1 AND status = 'pending'
-         AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
-         AND (session_key IS NULL OR session_key NOT IN (SELECT value FROM json_each(?3)))
-         AND (session_key IS NULL OR NOT EXISTS (
-           SELECT 1 FROM events b WHERE b.inbox_id = e.inbox_id AND b.session_key = e.session_key
-             AND b.status = 'pending' AND b.next_attempt_at > ?2 AND b.id < e.id
-             -- An event held back by its routine's hourly limit has not failed; the rest need not wait.
-             AND NOT (b.routine IS NOT NULL AND b.attempts = 0 AND b.outage_attempts = 0)))
-       ORDER BY created_at ASC, id ASC LIMIT 200`,
+      // Each session's first event in backoff is found once, not again for every event after it.
+      `WITH held AS MATERIALIZED (
+         SELECT session_key AS held_key, MIN(id) AS held_id FROM events
+         WHERE inbox_id = ?1 AND status = 'pending' AND next_attempt_at > ?2 AND session_key IS NOT NULL
+           -- An event held back by its routine's hourly limit has not failed; the rest need not wait.
+           AND NOT (routine IS NOT NULL AND attempts = 0 AND outage_attempts = 0)
+         GROUP BY session_key)
+       SELECT e.* FROM events e LEFT JOIN held ON held_key = e.session_key
+       WHERE e.inbox_id = ?1 AND e.status = 'pending'
+         AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= ?2)
+         AND (e.session_key IS NULL OR e.session_key NOT IN (SELECT value FROM json_each(?3)))
+         AND (held_id IS NULL OR held_id > e.id)
+       ORDER BY e.created_at ASC, e.id ASC LIMIT 200`,
     ).all(inboxId, now, JSON.stringify([...busy]));
     const first = candidates.find((event) => !busy.has(event.session_key ?? `ephemeral:${event.id}`));
     if (!first) return undefined;

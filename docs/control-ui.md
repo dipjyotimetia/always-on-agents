@@ -45,7 +45,7 @@ In the terminal: `always-on chat`.
 
 ### Approvals
 
-Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided and links to the audit log.
+Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. The history shows who decided and links to the audit log.
 
 In the terminal: `always-on approval list`.
 

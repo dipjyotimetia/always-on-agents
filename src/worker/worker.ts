@@ -54,7 +54,7 @@ export type WorkerOptions = {
   once?: boolean;
   signal?: AbortSignal;
   wake?: WakeBus;
-  /** Called before each batch so policy and agent files can change without a restart. */
+  /** Called before each claim so policy and agent files can change without a restart. */
   services?: () => RunServices;
   /** The run engine; defaults to the native loop. */
   runner?: typeof runAgent;
@@ -106,7 +106,7 @@ export async function runWorker(opts: WorkerOptions): Promise<{ batches: number 
       if (signal.aborted) break;
       const did = await processOnce({ ...opts, signal }, inboxId, fenced);
       if (did) batches += 1;
-      else if (!opts.once) await idle({ ...opts, signal });
+      else if (!opts.once) await idle(opts, signal);
     } while (!opts.once);
     ownership.signal.throwIfAborted();
   } finally {
@@ -125,10 +125,10 @@ export async function runWorker(opts: WorkerOptions): Promise<{ batches: number 
 }
 
 /**
- * Run sessions through a pool of WORKER_CONCURRENCY slots. Each slot claims the
- * ready events of one session no other slot holds, so a slow session never
- * holds up the rest, and events within a session stay in order. Returns once
- * nothing is claimable and every slot is idle.
+ * Run up to WORKER_CONCURRENCY sessions at once. Each takes the ready events of
+ * one session that is not running, so events within a session stay in order. While
+ * any runs, a free place keeps looking for work, so a slow session never holds up
+ * one that arrives later. Returns once nothing is claimable and nothing runs.
  */
 async function processOnce(
   opts: WorkerOptions & { signal: AbortSignal },
@@ -159,28 +159,24 @@ async function processOnce(
     }
   }, 100);
   const busy = new Set<string>();
-  const services = opts.services?.();
+  const running = new Set<Promise<void>>();
+  /** A lost lease or a stop ends the whole pass; any other failure stays with its session. */
+  let fatal: { error: unknown } | undefined;
   let did = false;
 
-  const slot = async (): Promise<void> => {
-    while (canRun() && withinBudget()) {
-      const claim = fenced(() => claimSessionBatch(db, inboxId, busy));
-      if (!claim) return;
-      did = true;
-      busy.add(claim.sessionKey);
-      try {
-        await runSession(claim.sessionKey, claim.events);
-      } catch (error) {
-        // A lost lease or a stop ends the whole pass; any other failure stays with its session.
-        if (runSignal.aborted || (error instanceof Error && /lease/.test(error.message))) throw error;
-        log.error("worker.session_failed", { sessionKey: claim.sessionKey, error: errorMessage(error) });
-      } finally {
-        busy.delete(claim.sessionKey);
-      }
+  const start = async (sessionKey: string, events: InboxEvent[], services: RunServices | undefined): Promise<void> => {
+    busy.add(sessionKey);
+    try {
+      await runSession(sessionKey, events, services);
+    } catch (error) {
+      if (runSignal.aborted || (error instanceof Error && /lease/.test(error.message))) fatal ??= { error };
+      else log.error("worker.session_failed", { sessionKey, error: errorMessage(error) });
+    } finally {
+      busy.delete(sessionKey);
     }
   };
 
-  const runSession = async (sessionKey: string, events: InboxEvent[]): Promise<void> => {
+  const runSession = async (sessionKey: string, events: InboxEvent[], services: RunServices | undefined): Promise<void> => {
     const unprocessed = new Set(events.map((event) => event.id));
     const taskStop = sessionKey.startsWith("task:") ? new AbortController() : undefined;
     if (taskStop) taskStops.set(sessionKey, taskStop);
@@ -286,12 +282,13 @@ async function processOnce(
                   markEventsDone(db, ids);
                 }
               },
-              onUsage: (usage) => fenced(() => {
+              onUsage: (usage) => {
+                // Counted before the fence: the wallet pays for it even if the lease is gone.
                 tokensIn += usage.inputTokens;
                 tokensOut += usage.outputTokens;
                 costUsd += usage.costUsd;
-                addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens);
-              }),
+                fenced(() => addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens));
+              },
             });
             liveRun?.end(committed ?? { type: "error", error: "run ended without an outcome" });
           } catch (error) {
@@ -307,10 +304,11 @@ async function processOnce(
           } finally {
             const settledId = holdId;
             if (settledId !== undefined) {
-              // Whatever the models already billed is charged, also when the run was cut short.
+              // Whatever the models already billed is charged, also when the run was cut short or
+              // the lease was lost: the hold is this run's own, so no other worker settles it.
               const amount = costMicros(costUsd);
               try {
-                fenced(() => settleHold(db, settledId, amount));
+                settleHold(db, settledId, amount);
                 runSpan.event("aoa.wallet.settle", { "aoa.wallet.hold_id": settledId, "aoa.wallet.amount_usd": amount / 1_000_000 });
               } catch (error) {
                 log.error("worker.wallet_settle_failed", { error: errorMessage(error) });
@@ -356,8 +354,26 @@ async function processOnce(
   };
 
   try {
-    await Promise.all(Array.from({ length: config.workerConcurrency }, slot));
-    return did;
+    for (;;) {
+      while (!fatal && running.size < config.workerConcurrency && canRun() && withinBudget()) {
+        const services = opts.services?.();
+        const claim = fenced(() => claimSessionBatch(db, inboxId, busy));
+        if (!claim) break;
+        did = true;
+        const run: Promise<void> = start(claim.sessionKey, claim.events, services).finally(() => running.delete(run));
+        running.add(run);
+      }
+      if (fatal) throw fatal.error;
+      if (running.size === 0) return did;
+      const waiting = new AbortController();
+      try {
+        // Once the worker is stopping, only the runs are left to wait for.
+        const free = running.size < config.workerConcurrency && canRun();
+        await Promise.race(free ? [...running, idle(opts, waiting.signal)] : running);
+      } finally {
+        waiting.abort();
+      }
+    }
   } finally {
     clearInterval(watchStop);
   }
@@ -387,11 +403,11 @@ function splitControlEvents(events: InboxEvent[]): InboxEvent[][] {
   return batches;
 }
 
-async function idle(opts: WorkerOptions): Promise<void> {
+async function idle(opts: WorkerOptions, signal: AbortSignal): Promise<void> {
   if (opts.wake) {
-    await opts.wake.wait(opts.config.workerIdleMs, opts.signal);
+    await opts.wake.wait(opts.config.workerIdleMs, signal);
     return;
   }
-  await delay(opts.config.workerIdleMs, undefined, { signal: opts.signal })
-    .catch((error: unknown) => { if (!opts.signal?.aborted) throw error; });
+  await delay(opts.config.workerIdleMs, undefined, { signal })
+    .catch((error: unknown) => { if (!signal.aborted) throw error; });
 }

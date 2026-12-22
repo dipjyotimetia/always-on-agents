@@ -1,8 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import {
   APPROVAL_MODES, AUTH_TYPES, JWT_ALGS, LOG_LEVELS,
-  type McpCapabilityConfig, type McpFeatures, type PublicElicitation, type PublicMcpServer,
+  type DashboardSnapshot, type McpCapabilityConfig, type McpFeatures, type PublicElicitation, type PublicMcpServer,
 } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
@@ -13,10 +14,10 @@ import { Badge, Button, Count, Disclosure, EmptyState, KeyValue, Panel, Skeleton
 import { call } from "../lib/api.js";
 import { plural, type Tone } from "../lib/format.js";
 import {
-  APPROVAL_LABELS, AUTH_LABELS, draftFrom, elicitationAnswers, needsIssuer, saveBody, usesClient, usesClientSecret, webUrl,
+  APPROVAL_LABELS, AUTH_LABELS, draftFrom, elicitationAnswers, needsIssuer, saveBody, usesClient, usesClientSecret, webUrl, withServer,
   type ElicitationAnswer, type McpDraft,
 } from "../lib/mcp-form.js";
-import { useAction, useDashboard } from "../lib/queries.js";
+import { keys, useAction, useDashboard } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 
@@ -80,11 +81,14 @@ const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; hi
 function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSaved(server: PublicMcpServer): void }) {
   const [draft, setDraft] = useState<McpDraft>(() => draftFrom(server));
   const set = <K extends keyof McpDraft>(key: K, value: McpDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
+  const client = useQueryClient();
   const save = useAction({
     run: () => call(api.saveMcpServer, { body: saveBody(draft) }),
     success: (result) => `Saved ${result.server.name}`,
     invalidates: [],
     onSuccess: (result) => {
+      client.setQueryData<DashboardSnapshot>(keys.dashboard, (data) =>
+        data && { ...data, mcp: { ...data.mcp, servers: withServer(data.mcp.servers, result.server) } });
       setDraft(draftFrom(result.server));
       onSaved(result.server);
     },

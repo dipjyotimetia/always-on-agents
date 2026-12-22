@@ -103,6 +103,7 @@ describe("MCP servers", () => {
 
     const tools = await mcpToolDefinitions(runtime.db, AbortSignal.timeout(5_000));
     expect(tools.map((tool) => tool.name)).toEqual(["mcp_demo__get_weather", "mcp_demo__execute_sql"]);
+    expect(tools[0]?.inputSchema).toMatchObject({ $defs: { City: { type: "string" } } });
     const listed = seen.find((call) => call.body.method === "tools/list");
     expect(listed?.headers["mcp-protocol-version"]).toBe("2026-07-28");
     expect(listed?.headers["mcp-method"]).toBe("tools/list");
@@ -568,7 +569,9 @@ function toolsResult() {
         name: "get_weather",
         description: "Forecast",
         annotations: { readOnlyHint: true },
-        inputSchema: { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
+        inputSchema: {
+          type: "object", properties: { city: { $ref: "#/$defs/City" } }, required: ["city"], $defs: { City: { type: "string" } },
+        },
       },
       {
         name: "execute_sql",

@@ -4,6 +4,10 @@
  * Supports *, numbers, ranges (1-5), steps (*\/15, 0-30/10) and lists (1,15).
  * Day-of-week 0 and 7 are Sunday. As in classic cron, when both day fields are
  * restricted a day matches if either one does.
+ *
+ * Clock changes follow Vixie cron. With * in the hour field a job keeps its pace
+ * in real time. With set hours it runs once when an hour repeats, and right after
+ * the gap when its time is skipped.
  */
 export type CronSpec = {
   minutes: Set<number>;
@@ -13,6 +17,8 @@ export type CronSpec = {
   weekdays: Set<number>;
   dayRestricted: boolean;
   weekdayRestricted: boolean;
+  /** Runs at set hours, rather than every hour or every few hours. */
+  hourRestricted: boolean;
 };
 
 const ALIASES: Record<string, string> = {
@@ -57,47 +63,70 @@ export function parseCron(expression: string): CronSpec {
     weekdays,
     dayRestricted: day !== "*",
     weekdayRestricted: weekday !== "*",
+    hourRestricted: !hour.startsWith("*"),
   };
 }
 
-function dayMatches(spec: CronSpec, date: Date): boolean {
-  const dom = spec.days.has(date.getDate());
-  const dow = spec.weekdays.has(date.getDay());
+const MINUTE_MS = 60_000;
+
+/** Local time at an instant, held in a Date's UTC fields so that it can be stepped without clock changes. */
+function wallTime(at: number): Date {
+  return new Date(at - new Date(at).getTimezoneOffset() * MINUTE_MS);
+}
+
+function dayMatches(spec: CronSpec, wall: Date): boolean {
+  const dom = spec.days.has(wall.getUTCDate());
+  const dow = spec.weekdays.has(wall.getUTCDay());
   if (spec.dayRestricted && spec.weekdayRestricted) return dom || dow;
   if (spec.dayRestricted) return dom;
   if (spec.weekdayRestricted) return dow;
   return true;
 }
 
+function matches(spec: CronSpec, wall: Date): boolean {
+  return spec.months.has(wall.getUTCMonth() + 1) && dayMatches(spec, wall) &&
+    spec.hours.has(wall.getUTCHours()) && spec.minutes.has(wall.getUTCMinutes());
+}
+
+/** The clock jumped forward to `at`, over a local time that matches. */
+function matchesInGap(spec: CronSpec, at: number, wall: Date): boolean {
+  const gap = new Date(at - MINUTE_MS).getTimezoneOffset() - new Date(at).getTimezoneOffset();
+  for (let back = 1; back <= gap; back++) {
+    if (matches(spec, new Date(wall.getTime() - back * MINUTE_MS))) return true;
+  }
+  return false;
+}
+
+/** The clock went back, and this local time has already been. */
+function isRepeated(at: number): boolean {
+  const date = new Date(at);
+  const offset = date.getTimezoneOffset();
+  // Clocks go back by at most an hour, so the change is at most an hour ago.
+  const back = offset - new Date(at - 60 * MINUTE_MS).getTimezoneOffset();
+  return back > 0 && new Date(at - back * MINUTE_MS).getTimezoneOffset() === offset - back;
+}
+
 /** The first matching minute strictly after `after`. */
 export function nextCronTime(expression: string | CronSpec, after: Date): Date {
   const spec = typeof expression === "string" ? parseCron(expression) : expression;
-  const date = new Date(after.getTime());
-  date.setSeconds(0, 0);
-  date.setMinutes(date.getMinutes() + 1);
   const limit = after.getTime() + 5 * 366 * 86_400_000;
-  while (date.getTime() <= limit) {
-    if (!spec.months.has(date.getMonth() + 1)) {
-      date.setMonth(date.getMonth() + 1, 1);
-      date.setHours(0, 0, 0, 0);
-      continue;
+  // The search moves in real time: local setters can land on the first of two equal
+  // local times, which is before `after`.
+  let at = (Math.floor(after.getTime() / MINUTE_MS) + 1) * MINUTE_MS;
+  while (at <= limit) {
+    const wall = wallTime(at);
+    if (spec.hourRestricted && matchesInGap(spec, at, wall)) return new Date(at);
+    if (!spec.months.has(wall.getUTCMonth() + 1)) {
+      at = new Date(wall.getUTCFullYear(), wall.getUTCMonth() + 1, 1).getTime();
+    } else if (!dayMatches(spec, wall)) {
+      at = new Date(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() + 1).getTime();
+    } else if (!spec.hours.has(wall.getUTCHours())) {
+      at += (60 - wall.getUTCMinutes()) * MINUTE_MS;
+    } else if (!spec.minutes.has(wall.getUTCMinutes()) || (spec.hourRestricted && isRepeated(at))) {
+      at += MINUTE_MS;
+    } else {
+      return new Date(at);
     }
-    if (!dayMatches(spec, date)) {
-      date.setDate(date.getDate() + 1);
-      date.setHours(0, 0, 0, 0);
-      continue;
-    }
-    // Hours and minutes step in absolute time, so a DST change can neither
-    // skip a valid time nor send the search backwards.
-    if (!spec.hours.has(date.getHours())) {
-      date.setTime(date.getTime() + (60 - date.getMinutes()) * 60_000);
-      continue;
-    }
-    if (!spec.minutes.has(date.getMinutes())) {
-      date.setTime(date.getTime() + 60_000);
-      continue;
-    }
-    return date;
   }
   throw new Error("cron expression never matches");
 }

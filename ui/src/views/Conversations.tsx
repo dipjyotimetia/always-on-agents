@@ -10,20 +10,13 @@ import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary, summaryText } from "../lib/describe-call.js";
 import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
-import { readDraft, writeDraft } from "../lib/drafts.js";
+import { moveNewDraft, readDraft, takeDraft, writeDraft } from "../lib/drafts.js";
 import { useWorking } from "../lib/live.js";
 import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
-import { sessionHref, type ViewProps } from "../lib/route.js";
+import { NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
-import { buildTranscript, countMessage, sameItem, type TranscriptItem } from "../lib/transcript.js";
+import { addQueued, buildTranscript, sameItem, stillQueued, type Queued, type TranscriptItem } from "../lib/transcript.js";
 
-/** `before` is how many copies of the text the transcript held when it was sent, so repeating "yes" still shows. */
-type Queued = { key: string; text: string; before: number; eventId: number | null };
-
-function arrived(queued: Queued, detail: TranscriptSource & Partial<Pick<SessionDetail, "events">>): boolean {
-  return countMessage(detail.transcript, queued.text) > queued.before ||
-    (detail.events?.some((event) => event.id === queued.eventId && event.status === "done") ?? false);
-}
 type DetailTab = "transcript" | "runs" | "events";
 
 function SessionList({ sessions, current, onNew, more }: {
@@ -103,8 +96,10 @@ const MESSAGE_PAGE = 150;
 
 type TranscriptSource = Pick<SessionDetail, "sessionKey" | "transcript">;
 
+const NONE_QUEUED: readonly Queued[] = [];
+
 function Transcript({ detail, queued, failed, working }: {
-  detail: TranscriptSource | null; queued: Queued | null; failed: boolean; working: boolean;
+  detail: TranscriptSource | null; queued: readonly Queued[]; failed: ReadonlySet<number>; working: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -114,8 +109,7 @@ function Transcript({ detail, queued, failed, working }: {
   const [from, setFrom] = useState(() => Math.max(0, items.length - MESSAGE_PAGE));
   const first = Math.min(from, Math.max(0, items.length - MESSAGE_PAGE));
   const fromEnd = useRef<number | null>(null);
-  const showQueued = queued !== null && detail !== null && queued.key === detail.sessionKey && !arrived(queued, detail);
-  const size = items.length + (showQueued ? 1 : 0) + (working ? 1 : 0);
+  const size = items.length + queued.length + (working ? 1 : 0);
   const sessionKey = detail?.sessionKey ?? "";
 
   // A conversation opens at its newest message, and follows new ones while scrolled to the end.
@@ -147,7 +141,7 @@ function Transcript({ detail, queued, failed, working }: {
         pinned.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 32;
       }}
     >
-      {items.length === 0 && !showQueued ? (
+      {items.length === 0 && queued.length === 0 ? (
         <EmptyState>
           {detail ? "No messages stored yet." : "Start a new conversation. The agent answers with tools and memory, the same as on Discord."}
         </EmptyState>
@@ -167,7 +161,11 @@ function Transcript({ detail, queued, failed, working }: {
         </Button>
       ) : null}
       {items.slice(first).map((item) => <Bubble key={item.key} item={item} />)}
-      {showQueued ? <div className="msg msg-user msg-queued"><span className="msg-who">{failed ? "you · could not be handled" : "you · queued"}</span>{queued.text}</div> : null}
+      {queued.map((item, index) => (
+        <div key={item.eventId ?? `q${index}`} className="msg msg-user msg-queued">
+          <span className="msg-who">{item.eventId !== null && failed.has(item.eventId) ? "you · could not be handled" : "you · queued"}</span>{item.text}
+        </div>
+      ))}
       {working ? (
         <div className="msg msg-agent msg-working">
           <span className="msg-who">agent</span>
@@ -198,13 +196,17 @@ function Composer({ sessionKey, focus, onSent }: {
     success: "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
     onSuccess: (result, message) => {
-      write("");
+      if (!sessionKey) moveNewDraft(result.sessionKey);
       onSent(result, message);
     },
   });
   const submit = () => {
     const message = text.trim();
-    if (message && !send.isPending) send.mutate(message);
+    if (!message || send.isPending) return;
+    const putBack = takeDraft(sessionKey, message);
+    setText("");
+    // useAction shows the error.
+    send.mutateAsync(message).catch(() => setText(putBack()));
   };
   return (
     <form
@@ -237,7 +239,7 @@ function Composer({ sessionKey, focus, onSent }: {
 }
 
 function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: {
-  sessionKey: string | null; composing: boolean; onBack(): void; queued: Queued | null; setQueued(value: Queued | null): void; navigate: ViewProps["navigate"];
+  sessionKey: string | null; composing: boolean; onBack(): void; queued: readonly Queued[]; setQueued(update: (current: readonly Queued[]) => readonly Queued[]): void; navigate: ViewProps["navigate"];
 }) {
   const detail = useSessionDetail(sessionKey);
   const confirm = useConfirm();
@@ -250,13 +252,15 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
   const data = detail.data ?? null;
   const missing = detail.error instanceof ApiError && detail.error.status === 404;
   const working = useWorking(sessionKey);
-  // Once the sent message is in the transcript, drop the optimistic copy, so
+  const waiting = data ? stillQueued(queued, data) : queued;
+  const mine = sessionKey ? waiting.filter((item) => item.key === sessionKey) : NONE_QUEUED;
+  const failed = new Set((data?.events ?? []).filter((event) => event.status === "dead").map((event) => event.id));
+  // Once a sent message is in the transcript, drop the optimistic copy, so
   // it cannot reappear after compaction removes the original from the transcript.
-  const seen = queued !== null && data !== null && queued.key === data.sessionKey && arrived(queued, data);
-  const failed = queued !== null && (data?.events.some((event) => event.id === queued.eventId && event.status === "dead") ?? false);
+  const arrived = waiting.length < queued.length;
   useEffect(() => {
-    if (seen) setQueued(null);
-  }, [seen, setQueued]);
+    if (arrived && data) setQueued((current) => stillQueued(current, data));
+  }, [arrived, data, setQueued]);
 
   return (
     <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>
@@ -314,7 +318,7 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
       {sessionKey && detail.isPending ? <div className="msgs"><Skeleton lines={5} /></div> : null}
       {sessionKey && detail.isError && !missing && !data ? <div className="msgs"><ErrorState error={detail.error} onRetry={() => void detail.refetch()} /></div> : null}
       {(!sessionKey || data || missing) && (tab === "transcript" || !data) ? (
-        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={queued} failed={failed} working={working} />
+        <Transcript detail={data ?? (missing && sessionKey ? { sessionKey, transcript: [] } : null)} queued={mine} failed={failed} working={working} />
       ) : null}
       {data && tab === "runs" ? (
         <div className="chat-table">
@@ -376,7 +380,7 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
         sessionKey={sessionKey}
         focus={composing && sessionKey === null}
         onSent={(result, text) => {
-          setQueued({ key: result.sessionKey, text, eventId: result.eventId, before: data ? countMessage(data.transcript, text) : 0 });
+          setQueued((current) => addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []));
           setTab("transcript");
           if (!sessionKey) navigate({ view: "sessions", param: result.sessionKey });
         }}
@@ -387,10 +391,10 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
 
 export function Conversations({ route, navigate }: ViewProps) {
   const sessions = useSessions();
-  const [composing, setComposing] = useState(false);
-  const [queued, setQueued] = useState<Queued | null>(null);
-  const key = route.param;
-  const showDetail = key !== null || composing;
+  const [queued, setQueued] = useState<readonly Queued[]>(NONE_QUEUED);
+  const composing = route.param === NEW_SESSION;
+  const key = composing ? null : route.param;
+  const showDetail = route.param !== null;
   useListScroll(showDetail);
   return (
     <div className="split" data-detail={showDetail ? "true" : "false"}>
@@ -400,10 +404,7 @@ export function Conversations({ route, navigate }: ViewProps) {
             sessions={data.sessions}
             current={key}
             more={<LoadMore query={sessions} />}
-            onNew={() => {
-              setComposing(true);
-              navigate({ view: "sessions", param: null });
-            }}
+            onNew={() => navigate({ view: "sessions", param: NEW_SESSION })}
           />
         )}
       </QueryView>
@@ -414,10 +415,7 @@ export function Conversations({ route, navigate }: ViewProps) {
         queued={queued}
         setQueued={setQueued}
         navigate={navigate}
-        onBack={() => {
-          setComposing(false);
-          navigate({ view: "sessions", param: null });
-        }}
+        onBack={() => navigate({ view: "sessions", param: null })}
       />
     </div>
   );

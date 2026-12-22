@@ -16,7 +16,8 @@ import type { SystemMonitor } from "../ops/system.js";
 import { verifier } from "../operator/sessions.js";
 import { secretsEqual } from "./auth.js";
 import { endCompressed } from "./compress.js";
-import { handleControl, HttpError } from "./control.js";
+import { handleControl } from "./control.js";
+import { HttpError } from "./errors.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpOauthCallback } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
@@ -55,6 +56,7 @@ import { loadWebhooks, RESERVED_SOURCES } from "../webhooks/config.js";
 import { freshTimestamp, readWebhook, verifyWebhook, wantsEvent } from "../webhooks/verify.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord, parseJson, stringField } from "../util/json.js";
+import { SESSION_KEY } from "./ui/contract.js";
 import type { ErrorCode, WhoamiResponse } from "./ui/types.js";
 
 export function createIngressServer(deps: HandlerDeps): Server {
@@ -72,13 +74,14 @@ async function handle(
   res: ServerResponse,
 ): Promise<void> {
   try {
-    const url = new URL(req.url ?? "/", "http://localhost");
+    const url = requestUrl(req);
     const client = clientKey(deps, req);
 
     // Browsers on this machine can reach loopback. Pin the Host header against DNS
     // rebinding, refuse cross-site requests, and accept only JSON bodies so a web
     // page cannot post a "simple" request without a CORS preflight.
-    const rejection = checkRequestOrigin(deps, req);
+    const oauthCallback = req.method === "GET" && url.pathname === OAUTH_CALLBACK;
+    const rejection = checkRequestOrigin(deps, req, oauthCallback);
     if (rejection) return json(res, 403, { error: rejection });
     if (req.method === "POST" && !/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
       return json(res, 415, { error: "content-type must be application/json" });
@@ -105,7 +108,7 @@ async function handle(
       return json(res, report.ok ? 200 : 503, detailed ? report : { ok: report.ok });
     }
 
-    if (deps.config.enableUi && req.method === "GET" && url.pathname === "/mcp/oauth/callback") {
+    if (deps.config.enableUi && oauthCallback) {
       return await handleMcpOauthCallback({ deps, res, url, client });
     }
 
@@ -215,11 +218,21 @@ async function handle(
   } catch (err) {
     const message = errorMessage(err);
     const status = err instanceof HttpError ? err.status : err instanceof SyntaxError ? 400
-      : message === "body too large" ? 413 : err instanceof ApprovalConflict ? 409 : 500;
+      : err instanceof ApprovalConflict ? 409 : 500;
     json(res, status, {
       error: status === 500 ? "internal server error" : message,
       ...(err instanceof HttpError && err.code ? { code: err.code } : {}),
     });
+  }
+}
+
+const OAUTH_CALLBACK = "/mcp/oauth/callback";
+
+function requestUrl(req: IncomingMessage): URL {
+  try {
+    return new URL(req.url ?? "/", "http://localhost");
+  } catch {
+    throw new HttpError(400, "malformed path");
   }
 }
 
@@ -270,7 +283,11 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   // The worker serves one inbox; an event for another would be accepted and never run.
   if (inboxId !== undefined && inboxId !== "default") return reply(400, { error: "unknown inboxId; leave it out" });
 
-  const sessionKey = typeof rawSessionKey === "string" && rawSessionKey ? rawSessionKey : null;
+  const sessionKey = rawSessionKey === undefined || rawSessionKey === null || rawSessionKey === "" ? null : rawSessionKey;
+  // The control API takes no other keys, so such a session could not be answered or cleared there.
+  if (sessionKey !== null && (typeof sessionKey !== "string" || !SESSION_KEY.test(sessionKey))) {
+    return reply(400, { error: "invalid session key" });
+  }
   if (sessionKey && /^(routine|ephemeral|task|chat|ui|cli|email|plugin):/.test(sessionKey)) {
     return reply(400, { error: "reserved session key" });
   }
@@ -345,7 +362,7 @@ async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buff
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buf.length;
-    if (size > maxBytes) throw new Error("body too large");
+    if (size > maxBytes) throw new HttpError(413, "body too large");
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
@@ -431,8 +448,14 @@ function hostAllowed(deps: Pick<HandlerDeps, "config" | "serveListener">, req: I
     host.replace(/:\d{1,5}$/, "") === config.tailscaleHostname?.toLowerCase();
 }
 
-/** Returns a reason to refuse the request, or undefined when its Host and Origin are acceptable. */
-export function checkRequestOrigin(deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage): string | undefined {
+/**
+ * Returns a reason to refuse the request, or undefined when its Host and Origin are
+ * acceptable. An authorization server sends the operator's browser to the OAuth callback
+ * from its own site, so there a cross-site page load is expected; the one-time `state` guards it.
+ */
+function checkRequestOrigin(
+  deps: Pick<HandlerDeps, "config" | "serveListener">, req: IncomingMessage, oauthCallback: boolean,
+): string | undefined {
   const host = requestHost(deps, req);
   if ((deps.serveListener || !deps.config.socketPath) && !hostAllowed(deps, req, host)) return "unexpected Host header";
   const origin = req.headers.origin;
@@ -445,7 +468,8 @@ export function checkRequestOrigin(deps: Pick<HandlerDeps, "config" | "serveList
     }
     if (originHost !== host || !hostAllowed(deps, req, originHost)) return "cross-origin requests are not allowed";
   }
-  const site = req.headers["sec-fetch-site"];
+  const { "sec-fetch-site": site, "sec-fetch-mode": mode } = req.headers;
+  if (oauthCallback && (mode === undefined || mode === "navigate")) return undefined;
   if (site !== undefined && site !== "same-origin" && site !== "none") return "cross-site requests are not allowed";
   return undefined;
 }

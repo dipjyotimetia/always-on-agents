@@ -1,4 +1,4 @@
-import type { TranscriptEntry } from "../../../src/http/ui/types.js";
+import type { SessionDetail, TranscriptEntry } from "../../../src/http/ui/types.js";
 import { isRecord, records, str } from "./guards.js";
 
 /** Turns a stored transcript into the bubbles the Conversations view shows. Pure. */
@@ -80,4 +80,23 @@ export function sameItem(a: TranscriptItem, b: TranscriptItem): boolean {
 /** How many user turns hold this text. A queued message is in once the count passes what it was when sent. */
 export function countMessage(entries: readonly TranscriptEntry[], text: string): number {
   return entries.filter((entry) => entry["role"] === "user" && messageText(entry.content).includes(text)).length;
+}
+
+/**
+ * A message that was sent but is not in the transcript yet. `before` is how many
+ * copies of the text come first, so repeating "yes" still shows.
+ */
+export type Queued = { key: string; text: string; before: number; eventId: number | null };
+
+export function addQueued(queued: readonly Queued[], sent: Omit<Queued, "before">, transcript: readonly TranscriptEntry[]): Queued[] {
+  const waiting = queued.filter((item) => item.key === sent.key && item.text.includes(sent.text)).length;
+  return [...queued, { ...sent, before: countMessage(transcript, sent.text) + waiting }];
+}
+
+/** The messages that still wait. Those of other conversations are kept: only their own transcript can tell. */
+export function stillQueued(queued: readonly Queued[], detail: Pick<SessionDetail, "sessionKey" | "transcript" | "events">): Queued[] {
+  return queued.filter((item) => item.key !== detail.sessionKey || !(
+    countMessage(detail.transcript, item.text) > item.before ||
+    detail.events.some((event) => event.id === item.eventId && event.status === "done")
+  ));
 }

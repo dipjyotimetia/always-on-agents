@@ -141,4 +141,5 @@ certutil -A -d sql:$HOME/.pki/nssdb -t "C,," -n sandbox-proxy -i /path/to/ca.pem
 | `HOST=0.0.0.0 listens on every interface` | The app did not recognise the sandbox. Set `container=<name>` in its environment, or `ALLOW_PUBLIC_BIND=true` if only you can reach the port. |
 | `Non-loopback HTTP requires explicit APPROVAL_SECRET and WEBHOOK_SECRET` | Set both; the first needs at least 24 characters. |
 | Sign-in answers `Use localhost, Tailscale Serve or PUBLIC_ORIGIN` | The port is published on loopback but the app cannot tell. Set `DOCKER_LOOPBACK=true`, and only then. |
+| `ENGINE=claude-agent-sdk needs socat as well as bubblewrap` (in `doctor`), or `Sandbox required but unavailable` | Install `socat`. The SDK refuses every run without it. |
 | `SANDBOX=bwrap but bubblewrap ... cannot create a sandbox here` | Use `SANDBOX=auto`, or allow user namespaces as in [Docker](docker.md#command-sandbox). |

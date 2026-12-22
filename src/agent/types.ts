@@ -5,6 +5,8 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** Gemini's opaque signature for this call, which it wants back with the call. */
+  thoughtSignature?: string;
 }
 
 export interface ToolResult {
@@ -66,7 +68,9 @@ export interface BrainServed {
 
 export type BrainOutput =
   | ({ type: "message"; content: string; usage?: TokenUsage } & BrainServed)
-  | ({ type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage } & BrainServed);
+  | ({ type: "tool_calls"; content?: string; toolCalls: ToolCall[]; usage?: TokenUsage;
+      /** The reply hit its length limit, so arguments may be missing: do not run the calls. */
+      truncated?: boolean } & BrainServed);
 
 export interface Brain {
   complete(input: BrainInput): Promise<BrainOutput>;

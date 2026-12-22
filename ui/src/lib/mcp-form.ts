@@ -91,3 +91,10 @@ export function elicitationAnswers(
 export function webUrl(value: string | undefined): string | undefined {
   return value && /^https?:\/\//i.test(value) ? value : undefined;
 }
+
+/** The servers with one that was just saved, so its page can open before the list is read again. */
+export function withServer<T extends Pick<PublicMcpServer, "id">>(servers: readonly T[], saved: T): T[] {
+  return servers.some((server) => server.id === saved.id)
+    ? servers.map((server) => (server.id === saved.id ? saved : server))
+    : [...servers, saved];
+}

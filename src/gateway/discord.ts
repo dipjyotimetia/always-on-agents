@@ -1,5 +1,6 @@
 import { recordAudit } from "../ops/audit.js";
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config, DiscordApprovalMode } from "../core/config.js";
 import { checkRateLimit } from "../http/ratelimit.js";
@@ -443,7 +444,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         backoff = Date.now() - started > 60_000 ? 1_000 : Math.min(backoff * 2, 60_000);
         const wait = Math.max(backoff, state.delayMs ?? 0);
         state.delayMs = undefined;
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        await delay(wait, undefined, { signal }).catch(() => undefined);
       }
     },
     async deliver(message, signal) {

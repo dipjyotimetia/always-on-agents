@@ -1,6 +1,6 @@
 /** Geometry of the browser view. Pure. */
 
-import { MAX_PRESS_MS, type BrowserPoint } from "../../../src/http/ui/types.js";
+import { MAX_PRESS_MS, type BrowserPoint, type BrowserTab } from "../../../src/http/ui/types.js";
 
 type Size = { width: number; height: number };
 
@@ -35,4 +35,10 @@ export function isDrag(points: readonly BrowserPoint[]): boolean {
   const last = points.at(-1);
   if (!first || !last) return false;
   return last.at >= 600 || points.some((point) => Math.hypot(point.x - first.x, point.y - first.y) > 8);
+}
+
+/** The tab to show: the one the address names; without one, the tab already on screen (`stay`), then one that waits for the operator. */
+export function pickTab(tabs: readonly BrowserTab[], param: string | null, stay: string | null): BrowserTab | undefined {
+  if (param !== null) return tabs.find((tab) => tab.key === param);
+  return tabs.find((tab) => tab.key === stay) ?? tabs.find((tab) => tab.handover) ?? tabs[0];
 }

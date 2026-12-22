@@ -12,7 +12,7 @@ import { loadMemorySnapshot } from "../memory/store.js";
 import { indexMessages } from "../memory/search.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall, getDeferredCall, markDeferredExecuted } from "../permissions/defer.js";
-import { DEFAULT_POLICY, allowsUntrustedRead, evaluatePolicy, type Policy, type PolicyVerdict } from "../policy/policy.js";
+import { DEFAULT_POLICY, allowsUntrustedRead, evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
 import { applyStandingRules, commandFolder, noteRuleUse } from "../policy/rules.js";
 import { routineRequestProblem } from "../timers/routine-request.js";
 import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
@@ -22,11 +22,11 @@ import { resolveForRead, resolveForSearch, resolveForWrite } from "../tools/fs.j
 import { networkEnv } from "../tools/proxy.js";
 import { assertPublicUrl } from "../tools/web.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
-import { resolveSandbox, scrubbedEnv } from "../tools/sandbox.js";
+import { resolveSandbox, scrubbedEnv, workspaceCwd } from "../tools/sandbox.js";
 import { eventsPrompt, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { SdkToolLog } from "./sdk-tool-log.js";
-import { approvalSummary } from "./dispatch.js";
+import { approvalSummary, CORE_TOOLS } from "./dispatch.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventLinks, eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
@@ -59,6 +59,39 @@ import {
 const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
+/** The SDK's built-in tools an agent file can list, with the native engine's name for the same tool. */
+const BUILT_IN_TOOLS: ReadonlyMap<string, string> = new Map([
+  ["Bash", "run_command"], ["Read", "read_file"], ["NotebookRead", "read_file"], ["LS", "list_dir"],
+  ["Glob", "search_files"], ["Grep", "search_files"], ["Write", "write_file"], ["Edit", "edit_file"],
+  ["MultiEdit", "edit_file"], ["NotebookEdit", "edit_file"], ["WebFetch", "web_fetch"], ["WebSearch", "web_search"],
+  ["Agent", "delegate"], ["Task", "delegate"], ["Skill", "read_skill"], ["TodoWrite", "TodoWrite"],
+]);
+
+/** Whether an agent file's `tools:` list names a tool, by either engine's name for it. */
+function listsTool(patterns: readonly string[], name: string): boolean {
+  const native = BUILT_IN_TOOLS.get(name);
+  return patterns.some((pattern) => globMatch(pattern, name) || (native !== undefined && globMatch(pattern, native)));
+}
+
+/** Why the agent a run works as may not use a tool. The native engine offers its core tools whatever the list says. */
+function notForAgent(patterns: readonly string[] | undefined, name: string): PolicyVerdict | undefined {
+  // ToolSearch only loads the definitions of tools that are checked here when they are called.
+  if (!patterns || CORE_TOOLS.has(name) || name === "ToolSearch" || listsTool(patterns, name)) return undefined;
+  return { decision: "deny", reason: `tool ${name} is not available to this agent` };
+}
+
+/** An agent file's `tools:` list in the SDK's names. */
+function sdkTools(patterns: readonly string[]): string[] {
+  return [...new Set([...[...BUILT_IN_TOOLS.keys()].filter((name) => listsTool(patterns, name)), ...patterns])];
+}
+
+/** Why the SDK cannot start its sandbox although bubblewrap works. It then refuses every run. */
+export function sdkSandboxProblem(config: Config, sandbox: string): string | undefined {
+  if (config.engine !== "claude-agent-sdk" || sandbox !== "bwrap") return undefined;
+  if (Bun.which("socat", { PATH: process.env["PATH"] ?? "" })) return undefined;
+  return "ENGINE=claude-agent-sdk needs socat as well as bubblewrap, and socat is not installed";
+}
+
 export type SdkRunOptions = {
   db: Db;
   config: Config;
@@ -88,12 +121,13 @@ export function sdkToolName(toolName: string, server?: { name: string; source: s
 /**
  * The parts of a call that decide what it does. The SDK may add or reorder
  * cosmetic fields (description, timeout) between the deferred call and the
- * approved retry, so those are left out of the key.
+ * approved retry, so those are left out of the key. A command's folder is part
+ * of it (`cwd`, added by the caller): the same words do something else elsewhere.
  */
 export function grantKey(tool: string, input: Record<string, unknown>): string {
   const pick = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, input[key] ?? null]));
   let essential: Record<string, unknown>;
-  if (tool === "Bash") essential = pick("command");
+  if (tool === "Bash") essential = pick("command", "cwd");
   else if (tool === "Write") essential = pick("file_path", "content");
   else if (tool === "Edit") essential = pick("file_path", "old_string", "new_string", "replace_all");
   else {
@@ -101,6 +135,39 @@ export function grantKey(tool: string, input: Record<string, unknown>): string {
       .sort().map((key) => [key, input[key]]));
   }
   return JSON.stringify({ tool, input: essential });
+}
+
+/** The folder an operator approved this command in, when a grant for it is waiting. */
+function approvedFolder(grants: ReadonlyMap<string, string>, input: Record<string, unknown>): string | undefined {
+  const command = stringField(input, "command");
+  for (const key of grants.keys()) {
+    const { tool, input: granted } = recordOrEmpty(parseJson(key));
+    const args = recordOrEmpty(granted);
+    if (tool === "Bash" && stringField(args, "command") === command) return stringField(args, "cwd");
+  }
+  return undefined;
+}
+
+/** A `cd` that isWorkspaceCd recognises. */
+function cdCommand(folder: string): string {
+  return folder.includes("'") ? `cd "${folder}"` : `cd '${folder}'`;
+}
+
+/**
+ * Whether a command only moves the shell to another workspace folder. That runs
+ * nothing, and every later call is checked in the folder it is made from.
+ */
+function isWorkspaceCd(config: Config, command: string, cwd: string | undefined): boolean {
+  const match = /^cd (?:([\w@%+=:,./-]+)|'([^'\n\r]+)'|"([^"$`\\!\n\r]+)")$/.exec(command.trim());
+  const target = match?.[1] ?? match?.[2] ?? match?.[3];
+  // `cd -` and options mean something other than the folder they spell.
+  if (target === undefined || target.startsWith("-")) return false;
+  try {
+    workspaceCwd(config, path.resolve(cwd ?? config.workspaceDir, target));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Tools that walk a folder instead of reading one file. */
@@ -159,6 +226,9 @@ function precheck(
   if (allowsUntrustedRead(opts.config.webReadUntrusted, verdict, { tool: name, args: input }, (url) => opts.links?.has(url) ?? false)) {
     return { decision: "allow", reason: "reads a public address this run was given" };
   }
+  if (name === "Bash" && verdict.decision !== "deny" && !verdict.fixed && isWorkspaceCd(opts.config, argText(input, "command"), cwd)) {
+    return { decision: "allow", reason: "only changes to a workspace folder" };
+  }
   if (name === "Bash" && verdict.decision === "allow" && resolveSandbox(opts.config) === "none") {
     return { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox is available` };
   }
@@ -189,8 +259,12 @@ export function createPolicyHook(opts: {
   db?: Db;
   sessionKey?: string;
   guard?: <T>(work: () => T) => T;
-  /** Filled with the folder each call was made in, by tool-use id; the permission gate reads it. */
+  /** The `tools:` list of the agent this run works as. The SDK applies its subagents' own lists. */
+  agentTools?: readonly string[] | undefined;
+  /** Filled with the real folder each call was made in, by tool-use id; the permission gate reads it. */
   folders?: Map<string, string>;
+  /** Filled with whether the session was untrusted when each call was made, for the gate as well. */
+  taints?: Map<string, boolean>;
   calls?: SdkToolLog;
 }): HookCallback {
   return async (input) => {
@@ -199,10 +273,12 @@ export function createPolicyHook(opts: {
     const name = sdkToolName(input.tool_name, input.mcp_server);
     opts.calls?.open(input.tool_use_id, { tool: name, args, agent: input.agent_type, tainted: opts.taint.value });
     // Bash keeps its folder between calls, so checks use the session's current one.
-    const checked = precheck(opts, name, args, input.cwd);
+    const barred = input.agent_id === undefined ? notForAgent(opts.agentTools, name) : undefined;
+    const checked = barred ?? precheck(opts, name, args, input.cwd);
     const refused = checked.decision === "deny" ? undefined : await refusedUrl(opts.config, name, args);
     const verdict: Precheck = refused === undefined ? checked : { decision: "deny", reason: refused };
-    opts.folders?.set(input.tool_use_id, input.cwd);
+    opts.folders?.set(input.tool_use_id, commandFolder(opts.config.workspaceDir, input.cwd));
+    opts.taints?.set(input.tool_use_id, opts.taint.value);
     const { db } = opts;
     // Counted here, not in the gate: the SDK skips the gate for calls it allows itself.
     if (db && opts.guard && verdict.ruleId !== undefined) {
@@ -236,7 +312,9 @@ export function createPermissionGate(opts: {
   guard: <T>(work: () => T) => T;
   grants: Map<string, string>;
   onDeferred: (id: string) => void;
+  agentTools?: readonly string[] | undefined;
   folders?: Map<string, string>;
+  taints?: Map<string, boolean>;
   calls?: SdkToolLog;
 }): CanUseTool {
   return async (toolName, input, options): Promise<PermissionResult> => {
@@ -248,11 +326,18 @@ export function createPermissionGate(opts: {
     // The gate does not learn the session's folder, so the hook leaves it here.
     const folder = opts.folders?.get(options.toolUseID);
     opts.folders?.delete(options.toolUseID);
-    const checked = precheck(opts, name, input, folder);
+    // The hook marks the session for what this call is about to read. The call itself was
+    // written before that, so it is judged by the mark it was made under.
+    const taint = { value: opts.taints?.get(options.toolUseID) ?? opts.taint.value };
+    opts.taints?.delete(options.toolUseID);
+    const barred = options.agentID === undefined ? notForAgent(opts.agentTools, name) : undefined;
+    const checked = barred ?? precheck({ ...opts, taint }, name, input, folder);
     // Deny (path rules, hardline, policy) wins even over an operator grant.
     if (checked.decision === "deny") return refuse(`denied: ${checked.reason}`, checked.reason);
 
-    const key = grantKey(name, input);
+    // The operator decides on a command and the folder it runs in; the model's call does not name the folder.
+    const placed = name === "Bash" && folder !== undefined ? { ...input, cwd: folder } : input;
+    const key = grantKey(name, placed);
     const granted = opts.grants.get(key);
     if (granted) {
       opts.grants.delete(key);
@@ -265,6 +350,11 @@ export function createPermissionGate(opts: {
 
     const verdict = checked;
     if (verdict.decision === "ask") {
+      const approvedIn = name === "Bash" ? approvedFolder(opts.grants, input) : undefined;
+      if (approvedIn !== undefined) {
+        return refuse(`This command was approved in ${approvedIn}, not in ${folder ?? "this folder"}. ` +
+          `Run ${cdCommand(approvedIn)} by itself first, then make the approved call again.`, "approved in another folder");
+      }
       const problem = name === "save_routine" ? routineRequestProblem(opts.config, input) : undefined;
       if (problem) return refuse(problem);
       let target: BrowserTarget | undefined;
@@ -273,8 +363,7 @@ export function createPermissionGate(opts: {
       } catch (error) {
         return refuse(errorMessage(error));
       }
-      // The operator decides on a command and the folder it runs in; grantKey leaves the folder out.
-      const shown = target ? { ...input, ...target } : name === "Bash" && folder !== undefined ? { ...input, cwd: folder } : input;
+      const shown = target ? { ...input, ...target } : placed;
       const deferred = opts.guard(() => {
         const row = createDeferredCall(opts.db, {
           inboxId: opts.inboxId, sessionKey: opts.sessionKey, toolName: `sdk:${name}`, args: shown,
@@ -372,13 +461,18 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     const target = storedTarget(tool, stored);
     // The page and element, and a command's folder, were added for the operator; the model's call does not have them.
     const { page: _page, element: _element, ...browserArgs } = stored;
-    const { cwd: _cwd, ...bashArgs } = stored;
+    const { cwd: storedCwd, ...bashArgs } = stored;
     const args = target ? browserArgs : tool === "Bash" ? bashArgs : stored;
+    // As stored, links not followed again: a folder replaced by a link since then is not the approved one.
+    const folder = tool !== "Bash" ? undefined : typeof storedCwd === "string" ? storedCwd : commandFolder(config.workspaceDir, undefined);
     if (target && row.status === "approved") targets.set(grantKey(tool, args), target);
     const shown = JSON.stringify(args).slice(0, 2000);
     if (row.status === "approved") {
-      grants.set(grantKey(tool, args), row.id);
-      approvalNote += `The operator approved ${tool} with ${shown}. Make exactly that call once now, then continue.\n`;
+      grants.set(grantKey(tool, folder === undefined ? args : { ...args, cwd: folder }), row.id);
+      approvalNote += folder === undefined
+        ? `The operator approved ${tool} with ${shown}. Make exactly that call once now, then continue.\n`
+        : `The operator approved ${tool} with ${shown} in the folder ${folder}. ` +
+          `Unless the shell is already there, run ${cdCommand(folder)} by itself first. Then make exactly the approved call once and continue.\n`;
     } else if (row.status === "denied") {
       approvalNote += `The operator denied ${tool} with ${shown}. Do not retry it; continue without it.\n`;
     } else if (row.status === "executed") {
@@ -451,7 +545,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     if (name === "record_silence" && result.ok) silenceReason = result.content.replace(/^silence:/, "");
     return { content: [{ type: "text" as const, text: result.content }], isError: !result.ok };
   };
-  const runtimeServer = createSdkMcpServer({
+  // One per query: a server stays bound to the query it was first given to.
+  const runtimeServer = () => createSdkMcpServer({
     name: "runtime",
     version: "0.2.0",
     tools: [
@@ -533,7 +628,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     ],
   });
 
-  const mcpServers: Record<string, McpServerConfig> = { runtime: runtimeServer };
+  const mcpServers: Record<string, McpServerConfig> = {};
   for (const [name, spec] of Object.entries(loadMcpConfig(config.mcpConfigPath).servers)) {
     if (name === "runtime") continue; // reserved for the runtime's own tools
     mcpServers[name] = { type: "stdio", command: spec.command, args: spec.args ?? [], env: expandEnv(spec.env) };
@@ -570,6 +665,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
   const folders = new Map<string, string>();
+  const taints = new Map<string, boolean>();
+  const agentTools = agent?.tools;
   const { secrets } = services;
   const calls = new SdkToolLog({
     db, config, inboxId, sessionKey, agent: agent?.name ?? "main", ...(secrets ? { redact: (text: string) => secrets.redact(text) } : {}),
@@ -583,7 +680,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     settingSources: [],
     permissionMode: "default",
     hooks: {
-      PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint, folders, calls, links, db, sessionKey, guard })] }],
+      PreToolUse: [{ hooks: [createPolicyHook({ config, policy, taint, taints, agentTools, folders, calls, links, db, sessionKey, guard })] }],
       // Search results list addresses the model may open next. WebFetch answers are
       // written by a model, so they do not count.
       PostToolUse: [{ matcher: "WebSearch", hooks: [async (input) => {
@@ -593,20 +690,21 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       PostToolUseFailure: [{ hooks: [logResult] }],
     },
     canUseTool: createPermissionGate({
-      db, config, policy, inboxId, sessionKey, taint, links, guard, grants, folders, calls, ...(services.browser ? { browser: services.browser } : {}), onDeferred: (id) => { deferredId = id; },
+      db, config, policy, inboxId, sessionKey, taint, taints, agentTools, links, guard, grants, folders, calls, ...(services.browser ? { browser: services.browser } : {}), onDeferred: (id) => { deferredId = id; },
     }),
-    mcpServers,
+    // A subagent can only have tools the session offers, so an agent that may start one gets
+    // the full set offered; the hook still holds the agent itself to its list.
+    ...(agentTools && !listsTool(agentTools, "Agent") ? { tools: sdkTools(agentTools) } : {}),
     agents: Object.fromEntries([...agents.values()].map((item) => [item.name, {
       description: item.description,
       prompt: item.prompt,
-      ...(item.tools ? { tools: item.tools } : {}),
+      ...(item.tools ? { tools: sdkTools(item.tools) } : {}),
       ...(item.model ? { model: item.model } : {}),
       ...(item.maxTurns ? { maxTurns: item.maxTurns } : {}),
     }])),
     maxTurns: agent?.maxTurns ?? config.maxTurnsPerRun,
     maxBudgetUsd: config.maxBudgetUsdPerRun,
     env: sdkEnv(config, sdkHome),
-    ...(sessionRow?.sdk_session_id && !freshSession ? { resume: sessionRow.sdk_session_id } : {}),
     ...(sandboxMode !== "none" || config.sandbox === "bwrap" ? {
       sandbox: {
         enabled: true,
@@ -624,18 +722,42 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     } : {}),
   };
 
-  let sdkSessionId = sessionRow?.sdk_session_id ?? undefined;
+  let resume = freshSession ? undefined : sessionRow?.sdk_session_id ?? undefined;
+  let stored = { id: sessionRow?.sdk_session_id ?? null, cost: sessionRow?.sdk_cost_total ?? 0 };
+  let sdkSessionId: string | undefined;
+  /** The model replied, so the SDK has a transcript to resume. */
+  let answered = false;
+  /** Usage of each reply by message id: all there is to bill when the run is cut off before its result. */
+  const replies = new Map<string, ModelUsage>();
   const liveCalls = new Map<string, ToolCall>();
   let finalText = "";
-  const previousCost = sessionRow?.sdk_cost_total ?? 0;
   let sdkCostTotal: number | undefined;
   let error: string | undefined;
   const traced = new SdkTrace(agent?.name ?? "main", config);
-  try {
-    for await (const message of (opts.queryImpl ?? query)({ prompt, options })) {
+  const charge = (turn: ModelUsage) => {
+    usage.inputTokens += turn.inputTokens;
+    usage.outputTokens += turn.outputTokens;
+    usage.costUsd += turn.costUsd;
+    opts.onUsage?.(turn);
+    opts.liveRun?.turn(turn);
+  };
+  const consume = async () => {
+    const previousCost = resume === undefined ? 0 : stored.cost;
+    const attempt: Options = { ...options, mcpServers: { runtime: runtimeServer(), ...mcpServers }, ...(resume === undefined ? {} : { resume }) };
+    for await (const message of (opts.queryImpl ?? query)({ prompt, options: attempt })) {
+      if (message.type === "result" && message.subtype !== "success" && !answered) {
+        const lost = message.errors?.find((item) => NO_TRANSCRIPT.test(item));
+        if (lost !== undefined) throw new Error(lost);
+      }
       if ("session_id" in message && typeof message.session_id === "string") sdkSessionId = message.session_id;
       if (opts.liveRun) reportSdkProgress(opts.liveRun, message, liveCalls);
       traced.observe(message);
+      if (message.type === "assistant") {
+        answered = true;
+        const reply = replyUsage(config, message.message);
+        const { outputTokens = 0 } = replies.get(message.message.id) ?? {};
+        if (reply.outputTokens >= outputTokens) replies.set(message.message.id, reply);
+      }
       if (message.type === "result") {
         sdkCostTotal = message.total_cost_usd;
         // modelUsage covers subagents and side calls too; usage is the main loop only.
@@ -661,25 +783,48 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
           model,
           costUsd: sdkCostTotal === undefined
             ? callCost(config, "anthropic", model, tokens).usd
-            : sdkRunCost(sdkCostTotal, previousCost, Boolean(sessionRow?.sdk_session_id)),
+            : sdkRunCost(sdkCostTotal, previousCost, resume !== undefined),
         };
-        usage.inputTokens += turn.inputTokens;
-        usage.outputTokens += turn.outputTokens;
-        usage.costUsd += turn.costUsd;
-        opts.onUsage?.(turn);
-        opts.liveRun?.turn(turn);
-        if (message.subtype === "success") finalText = message.result;
-        else if (!deferredId) error = message.subtype;
+        charge(turn);
+        if (message.subtype === "success") {
+          answered = true;
+          finalText = message.result;
+        } else if (!deferredId) error = message.subtype;
         opts.runSpan?.set({ "aoa.turns": message.num_turns, "aoa.sdk.total_cost_usd": message.total_cost_usd });
       }
     }
+  };
+  /** A cut-off run is billed from its replies. The SDK's next total counts them too, so they join the stored one. */
+  const chargeCutOff = () => {
+    if (sdkCostTotal !== undefined || replies.size === 0) return;
+    for (const reply of replies.values()) charge(reply);
+    sdkCostTotal = (resume === undefined ? 0 : stored.cost) + usage.costUsd;
+  };
+  try {
+    try {
+      await consume();
+    } catch (caught) {
+      if (resume === undefined || answered || abort.signal.aborted || !NO_TRANSCRIPT.test(errorMessage(caught))) throw caught;
+      // sdk-home was lost, for example in a restore: go on in a new SDK session rather than fail for good.
+      resume = undefined;
+      stored = { id: null, cost: 0 };
+      sdkSessionId = undefined;
+      await consume();
+    }
+    chargeCutOff();
   } catch (caught) {
     if (opts.signal?.aborted) {
       // The SDK's resumed session already holds whatever untrusted text was read, so
       // the mark must outlive this aborted run. Setting it is monotonic, safe unfenced.
       if (taint.value) markSessionTainted(db, inboxId, sessionKey);
+      chargeCutOff();
+      const total = sdkCostTotal;
+      if (resume !== undefined && total !== undefined) {
+        guard(() => db.prepare("UPDATE sessions SET sdk_cost_total = ? WHERE session_key = ? AND inbox_id = ?").run(total, sessionKey, inboxId));
+      }
       throw caught;
     }
+    chargeCutOff();
     if (!deferredId) error = errorMessage(caught);
   } finally {
     traced.close();
@@ -707,7 +852,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
        ON CONFLICT(session_key) DO UPDATE SET sdk_session_id = excluded.sdk_session_id,
          sdk_cost_total = excluded.sdk_cost_total, updated_at = excluded.updated_at
        WHERE sessions.inbox_id = excluded.inbox_id`,
-    ).run(sessionKey, inboxId, sdkSessionId ?? null, sdkCostTotal ?? previousCost, nowIso());
+    ).run(sessionKey, inboxId, answered ? sdkSessionId ?? stored.id : stored.id, answered ? sdkCostTotal ?? stored.cost : stored.cost, nowIso());
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
     db.prepare(
@@ -783,15 +928,8 @@ class SdkTrace {
     // The SDK streams one content block per message; blocks of one API call share its id.
     if (!this.seen.has(body.id)) {
       this.seen.add(body.id);
-      const usage = {
-        inputTokens: (body.usage.input_tokens ?? 0) + (body.usage.cache_read_input_tokens ?? 0) +
-          (body.usage.cache_creation_input_tokens ?? 0),
-        outputTokens: body.usage.output_tokens ?? 0,
-        cacheReadTokens: body.usage.cache_read_input_tokens ?? 0,
-        cacheWriteTokens: body.usage.cache_creation_input_tokens ?? 0,
-      };
       // Display only: Langfuse shows a per-generation cost. The run's cost comes from the SDK's total.
-      const { usd } = callCost(this.config, "anthropic", body.model, usage);
+      const usage = replyUsage(this.config, body);
       const chat = openSpan(`chat ${body.model}`, {
         kind: "client",
         startTime: this.lastAt,
@@ -808,7 +946,7 @@ class SdkTrace {
           "aoa.depth": depth,
           "langfuse.observation.type": "generation",
           "langfuse.observation.model.name": body.model,
-          "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
+          "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usage.costUsd) }),
         },
       });
       const text = body.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
@@ -865,6 +1003,21 @@ class SdkTrace {
     }
     this.tools.clear();
   }
+}
+
+/** What the SDK says when the transcript of the session to resume is gone. */
+const NO_TRANSCRIPT = /No conversation found with session ID/;
+
+/** One reply's tokens, at the listed price of the model that wrote it. */
+function replyUsage(config: Config, reply: Extract<SDKMessage, { type: "assistant" }>["message"]): ModelUsage {
+  const cacheReadTokens = reply.usage.cache_read_input_tokens ?? 0;
+  const cacheWriteTokens = reply.usage.cache_creation_input_tokens ?? 0;
+  const tokens = {
+    inputTokens: (reply.usage.input_tokens ?? 0) + cacheReadTokens + cacheWriteTokens,
+    outputTokens: reply.usage.output_tokens ?? 0,
+    cacheReadTokens, cacheWriteTokens,
+  };
+  return { ...tokens, provider: "anthropic", model: reply.model, costUsd: callCost(config, "anthropic", reply.model, tokens).usd };
 }
 
 /** A resumed session reports a running total that includes earlier runs. */

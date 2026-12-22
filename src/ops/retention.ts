@@ -28,7 +28,8 @@ function cutoff(now: Date, days: number): string {
  * sent or suppressed messages, old search index rows and per-run transcript
  * files. One-off sessions (background tasks and events without a session) and
  * closed ones go too once nothing is waiting in them, as do approvals that are
- * settled, and logged tool calls; conversations you can return to stay. Pending, failed, dead-lettered and uncertain rows, run_log (usage and
+ * settled, and logged tool calls; conversations you can return to stay, and so does the
+ * event that started a background task while anything is open in the task. Pending, failed, dead-lettered and uncertain rows, run_log (usage and
  * budgets), the audit log and the secret audit stay. A pruned event no longer dedupes a source
  * that redelivers the same id after the retention window.
  */
@@ -39,7 +40,15 @@ export function pruneHistory(db: Db, config: Config, now = new Date()): PruneRes
       .run(cutoff(now, TOOL_REPLAY_TTL_DAYS)).changes;
     if (config.retentionDays <= 0) return;
     const before = cutoff(now, config.retentionDays);
-    result.events = db.prepare("DELETE FROM events WHERE status = 'done' AND updated_at < ?").run(before).changes;
+    // A task that waits is known only by its first event: its goal, its parent and whether it was
+    // stopped. A dead event counts as open, since the operator can retry it.
+    result.events = db.prepare(
+      `DELETE FROM events WHERE status = 'done' AND updated_at < ?
+         AND NOT (source = 'task' AND session_key IS NOT NULL AND (
+           EXISTS (SELECT 1 FROM events e WHERE e.session_key = events.session_key AND e.status <> 'done')
+           OR EXISTS (SELECT 1 FROM deferred_calls d WHERE d.session_key = events.session_key AND d.status IN ('pending','approved'))
+           OR EXISTS (SELECT 1 FROM timers t WHERE t.session_key = events.session_key AND t.status = 'active')))`,
+    ).run(before).changes;
     result.outbox = db.prepare("DELETE FROM outbox WHERE status IN ('sent','suppressed') AND updated_at < ?")
       .run(before).changes;
     result.sessions = db.prepare(

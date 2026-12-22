@@ -153,8 +153,17 @@ function reachesProtected(config: Config, command: string | undefined, file: str
   }
   if (file === undefined) return false;
   const wanted = path.resolve(config.workspaceDir, file.replace(/^~(?=\/)/, homedir()));
-  return [wanted, realResolve(wanted)].some((target) =>
+  return [wanted, resolved(wanted)].some((target) =>
     places.some((place) => target === place || target.startsWith(place + path.sep) || target.startsWith(realResolve(place) + path.sep)));
+}
+
+/** A loop of links resolves to nothing. The call was refused for it, and still belongs in the log. */
+function resolved(file: string): string {
+  try {
+    return realResolve(file);
+  } catch {
+    return file;
+  }
 }
 
 function isPrivateUrl(value: string | undefined): boolean {

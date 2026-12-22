@@ -62,6 +62,8 @@ export type PolicyVerdict = {
   escalated?: true;
   /** An ask that a standing "always allow" rule cannot lift: a rule in policy.json, or a step only the operator can take. */
   fixed?: true;
+  /** Decided by a rule about this one path or host, not about the tool as a whole. */
+  targeted?: true;
   /** The standing rule (./rules.ts) that made this decision. */
   ruleId?: number;
 };
@@ -160,6 +162,8 @@ export const DEFAULT_POLICY: Policy = {
     search_sessions: "allow",
     read_skill: "allow",
     propose_skill: "allow",
+    // Only loads tool definitions; each tool it names is still checked when called.
+    ToolSearch: "allow",
     read_file: "allow",
     outline_file: "allow",
     list_dir: "allow",
@@ -263,10 +267,11 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
     }
     if (rule.host !== undefined) {
       const host = hostOf(input);
-      if (host === undefined || !globMatch(rule.host, host)) continue;
+      if (host === undefined || !hostMatch(rule.host, host)) continue;
     }
     verdict = {
       decision: rule.decision, reason: rule.reason ?? `policy rule for ${rule.tool}`, ...(rule.decision === "ask" ? { fixed: true } : {}),
+      ...(rule.path !== undefined || rule.host !== undefined ? { targeted: true } : {}),
     };
     break;
   }
@@ -319,6 +324,12 @@ export function hostOf(input: PolicyInput): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** A host rule against a hostname. Case and a final dot name the same host, so neither can dodge a rule. */
+export function hostMatch(pattern: string, host: string): boolean {
+  const plain = (name: string) => name.toLowerCase().replace(/\.+$/, "");
+  return globMatch(plain(pattern), plain(host));
 }
 
 /** Glob with * (no slash) and ** (anything). Patterns without wildcards match exactly. */

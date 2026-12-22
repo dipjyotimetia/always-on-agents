@@ -26,9 +26,9 @@ List them in `DATA_DIR/plugins.json` and restart the agent. See [`examples/plugi
 | `instruction` | What the agent should do with this plugin's events, in your words. Replaces the plugin's own instruction. |
 | `settings` | The plugin's own settings. Give keys and tokens as references (`op://vault/item/field`, `vault:name` or `env:NAME`), never as values. |
 
-**Plugins** in the control UI shows each one: whether it runs, its last and next check, when it last had news, what is wrong with it, and a button to check now. `always-on plugin list` prints the same list, and `always-on doctor` reports a plugin that cannot start. One broken plugin never stops the others or the agent.
+**Plugins** in the control UI shows each one: whether it runs, its last and next check, when it last had news, what is wrong with it, and a button to check now. `always-on plugin list` prints the same list, and `always-on doctor` reports a plugin that cannot start. One broken plugin does not stop the others or the agent, as long as its code gives control back: a loop that never waits blocks the whole process.
 
-A check that fails is tried again with growing delays, up to an hour. After three failures in a row you get one message a day about it. While the agent is paused, plugins do not check.
+A check that fails is tried again with growing delays, up to an hour. A check may take up to 5 minutes; one that has not finished by then is given up and counts as failed. A connection that fails is shown apart from the checks, until it has stayed open for a minute. After three failures in a row you get one message a day about it. While the agent is paused, plugins do not check.
 
 ## What a plugin may do
 
@@ -53,14 +53,14 @@ export default {
 };
 ```
 
-`setup` runs once at startup and returns the parts the plugin has:
+`setup` runs once at startup. It returns, without `async`, the parts the plugin has:
 
 | Part | What it is for |
 | --- | --- |
-| `poll: { everySeconds, run(signal) }` | Check on a schedule (30 seconds or more), starting when the agent starts. Throw when it fails. An error with a `retryAt` time in milliseconds waits until then, for a rate limit. |
-| `start(signal)` | Keep a connection open until the signal aborts. It is started again if it ends. |
-| `tools: [{ name, description, input, readOnly, run(args, signal) }]` | Tools for the agent. `input` is a JSON schema, and `run` returns text. |
-| `outbound: { accepts(message), deliver(message) }` | Deliver `send_external` messages you approved, for the ones it accepts. |
+| `poll: { everySeconds, run(signal) }` | Check on a schedule (30 seconds or more), starting when the agent starts. Throw when it fails. An error with a `retryAt` time in milliseconds since 1970 waits until then, for a rate limit: at least 30 seconds and at most a day. `signal` aborts after 5 minutes and when the agent stops. |
+| `start(signal)` | Keep a connection open until the signal aborts. It is started again if it ends. The agent does not wait for it when it stops, so clean up in the signal's `abort` event. |
+| `tools: [{ name, description, input, readOnly, run(args, signal) }]` | Tools for the agent. `input` is a JSON schema with `type: "object"`, and `run` returns text (anything else becomes JSON). When `signal` aborts, the agent stops waiting for the result. |
+| `outbound: { accepts(message), deliver(message) }` | Deliver `send_external` messages you approved, for the ones it accepts. An `accepts` that throws counts as no. A `deliver` that throws is not repeated, because the message may have gone out. When you know nothing was sent, throw an error with `notSent: true` and it is tried again, up to 5 times. |
 | `status()` | Short facts for the control UI, such as today's usage. |
 
 `context` holds what the runtime offers:
@@ -68,9 +68,9 @@ export default {
 | Field | What it does |
 | --- | --- |
 | `settings` | What `settings.parse` returned. |
-| `emit({ id, topic, title, data })` | Queue an event for the agent. The same `id` is queued once. Events with one `topic` share a conversation. Up to 16,000 characters; split longer news. |
+| `emit({ id, topic, title, data })` | Queue an event for the agent. `id` and `topic` are strings that are not empty. The same `id` is queued once. Events with one `topic` share a conversation. Up to 16,000 characters; split longer news. |
 | `state.get/set/delete` | Small JSON values kept in the database, such as the last item seen. Each plugin sees only its own. |
-| `transaction(work)` | Save state and events together, so a crash neither loses nor repeats any. |
+| `transaction(work)` | Save state and events together, so a crash neither loses nor repeats any. `work` must not be async: one that is throws, and what it saved so far is undone. |
 | `secret(ref, { fresh })` | Read a secret reference. Its value is taken out of everything the model reads. It is kept for an hour; `fresh` reads it again when the service rejects a key. |
 | `notify(text, key)` | Tell you something directly, without the agent. The same `key` is sent once. |
 | `log(message, fields)` | Write to the service log. |

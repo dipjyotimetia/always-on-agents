@@ -1,4 +1,5 @@
 import { activeSession } from "./operator.js";
+import { HttpError } from "./errors.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -30,7 +31,7 @@ import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
 import { latestBackupAge } from "../ops/auto-backup.js";
 import { gatherExposure } from "../ops/exposure.js";
-import type { ErrorCode, StreamChanged, SystemStatus } from "./ui/types.js";
+import type { StreamChanged, SystemStatus } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import * as z from "zod/mini";
 import {
@@ -68,18 +69,6 @@ export type ControlDeps = {
 };
 
 type Reply = (status: number, body: unknown) => void;
-
-export class HttpError extends Error {
-  readonly status: number;
-  readonly code: ErrorCode | undefined;
-
-  constructor(status: number, message: string, code?: ErrorCode) {
-    super(message);
-    this.name = "HttpError";
-    this.status = status;
-    this.code = code;
-  }
-}
 
 type Ctx = {
   deps: ControlDeps; db: Db; config: Config; actor: string;

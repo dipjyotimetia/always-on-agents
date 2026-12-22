@@ -1,0 +1,263 @@
+import { createHmac } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, request as httpRequest, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { z } from "zod";
+import type { Config } from "../src/core/config.js";
+import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createIngressServer } from "../src/http/server.js";
+import type { TailscaleClient } from "../src/http/tailscale.js";
+import { mcpToolDefinitions, testMcpServer } from "../src/mcp/bridge.js";
+import { readPersistedAuth, saveMcpServer } from "../src/mcp/store.js";
+import { login } from "../src/operator/sessions.js";
+import { saveWebhook } from "../src/webhooks/manage.js";
+import { verifyWebhook } from "../src/webhooks/verify.js";
+
+const SECRET = "test-operator-secret-0123456789";
+let root: string;
+let runtime: Runtime;
+let servers: Server[];
+
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), "aoa-deep-http-"));
+  servers = [];
+  runtime = createRuntime({ config: {
+    dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", sandbox: "none",
+    browser: false, approvalSecret: SECRET,
+  } });
+});
+
+afterEach(async () => {
+  for (const server of servers) {
+    server.closeAllConnections();
+    server.close();
+  }
+  await runtime.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function listen(server: Server): Promise<string> {
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no address");
+  return `http://127.0.0.1:${address.port}`;
+}
+
+function serve(config: Partial<Config> = {}, more: { serveListener?: boolean; tailscale?: TailscaleClient } = {}): Promise<string> {
+  return listen(createIngressServer({ db: runtime.db, config: { ...runtime.config, ...config }, secrets: runtime.secrets, ...more }));
+}
+
+/** node:http, because fetch rewrites paths and does not let a test choose Host or Sec-Fetch headers. */
+function get(base: string, route: string, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
+  const { hostname, port } = new URL(base);
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ hostname, port, path: route, headers }, (res) => {
+      let text = "";
+      res.on("data", (chunk: Buffer) => { text += chunk.toString("utf8"); });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, text }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+function post(base: string, route: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(base + route, {
+    method: "POST", headers: { "content-type": "application/json", "x-approval-secret": SECRET, ...headers }, body: JSON.stringify(body),
+  });
+}
+
+describe("the OAuth callback in a browser", () => {
+  const fromProvider = { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" };
+
+  it("accepts a page load from another site, and nothing else does", async () => {
+    const base = await serve();
+    const callback = "/mcp/oauth/callback?state=x&code=y";
+    const loaded = await get(base, callback, fromProvider);
+    expect(loaded.status).toBe(400);
+    expect(loaded.text).toContain("authorization session expired");
+    expect((await get(base, callback, { ...fromProvider, "sec-fetch-mode": "no-cors" })).status).toBe(403);
+    expect((await get(base, callback, { ...fromProvider, origin: "https://evil.example" })).status).toBe(403);
+    expect((await get(base, callback, { ...fromProvider, host: "evil.example" })).status).toBe(403);
+    expect((await get(base, "/api/whoami", fromProvider)).status).toBe(403);
+    expect((await post(base, "/mcp/oauth/callback", {}, fromProvider)).status).toBe(403);
+  });
+});
+
+describe("an OAuth sign-in in progress", () => {
+  let refresh: () => { status: number; body: unknown };
+  let rejectTokens: boolean;
+  let requests: number;
+
+  async function provider(): Promise<string> {
+    let url = "";
+    url = await listen(createServer((req, res) => {
+      const { pathname } = new URL(req.url ?? "/", "http://x");
+      let raw = "";
+      req.on("data", (chunk: Buffer) => { raw += chunk.toString("utf8"); });
+      req.on("end", () => {
+        const json = (body: unknown, status = 200) => {
+          res.writeHead(status, { "content-type": "application/json" });
+          res.end(JSON.stringify(body));
+        };
+        if (pathname === "/token") {
+          if (new URLSearchParams(raw).get("grant_type") === "refresh_token") {
+            const answer = refresh();
+            return json(answer.body, answer.status);
+          }
+          return json({ access_token: "access", refresh_token: "refresh", token_type: "bearer", expires_in: 3600 });
+        }
+        if (pathname.startsWith("/.well-known/oauth-protected")) return json({ resource: `${url}/mcp`, authorization_servers: [url] });
+        if (pathname === "/.well-known/oauth-authorization-server") {
+          return json({
+            issuer: url, authorization_endpoint: `${url}/authorize`, token_endpoint: `${url}/token`,
+            response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"],
+          });
+        }
+        requests += 1;
+        if (rejectTokens || !req.headers.authorization) {
+          res.writeHead(401, { "www-authenticate": "Bearer" });
+          return res.end();
+        }
+        return json({}, 404);
+      });
+    }));
+    return url;
+  }
+
+  beforeEach(() => {
+    refresh = () => ({ status: 503, body: { error: "server_error" } });
+    rejectTokens = true;
+    requests = 0;
+  });
+
+  const signal = () => AbortSignal.timeout(5_000);
+
+  async function start(base: string, id: string): Promise<string> {
+    const { url } = z.object({ url: z.string() }).parse(await (await post(base, "/api/mcp/oauth/start", { id })).json());
+    return new URL(url).searchParams.get("state") ?? "";
+  }
+
+  it("survives runs and connection tests before and after the first token", async () => {
+    const base = await serve();
+    const url = await provider();
+    const { id } = saveMcpServer(runtime.db, { name: "user", url: `${url}/mcp`, authType: "oauth", clientId: "app" });
+
+    const state = await start(base, id);
+    const signIn = readPersistedAuth(runtime.db, id);
+    const before = requests;
+    expect(await mcpToolDefinitions(runtime.db, signal())).toEqual([]);
+    expect(requests).toBe(before);
+    await expect(testMcpServer(runtime.db, id, signal())).rejects.toThrow("Connect this server from the control UI");
+    expect(readPersistedAuth(runtime.db, id)).toEqual(signIn);
+    expect((await get(base, `/mcp/oauth/callback?state=${state}&code=c`)).status).toBe(200);
+
+    // Now it has tokens, which the server refuses and which cannot be refreshed.
+    for (const answer of [
+      { status: 503, body: { error: "server_error" } },
+      { status: 400, body: { error: "invalid_grant" } },
+    ]) {
+      refresh = () => answer;
+      const again = await start(base, id);
+      expect(again).not.toBe("");
+      const pending = readPersistedAuth(runtime.db, id);
+      expect(pending.oauthState).toBe(again);
+      await expect(testMcpServer(runtime.db, id, signal())).rejects.toThrow("Connect this server from the control UI");
+      expect(await mcpToolDefinitions(runtime.db, signal())).toEqual([]);
+      expect(readPersistedAuth(runtime.db, id)).toEqual(pending);
+      expect((await get(base, `/mcp/oauth/callback?state=${again}&code=c`)).status).toBe(200);
+    }
+  });
+});
+
+describe("guessing the operator secret", () => {
+  const limit = { rateLimitPerMinute: 5 };
+  const wrong = { "x-approval-secret": "wrong" };
+  const right = { "x-approval-secret": SECRET };
+  // A forwarded address makes a caller on this machine count as a remote one.
+  const remote = { "x-forwarded-for": "203.0.113.9" };
+
+  it("stops comparing after too many wrong ones, on every route", async () => {
+    const base = await serve(limit);
+    expect((await get(base, "/ready", { ...remote, ...right })).text).toContain("checks");
+    for (let i = 0; i < 5; i += 1) expect((await get(base, "/ready", { ...remote, ...wrong })).status).not.toBe(429);
+    for (const route of ["/ready", "/api/dashboard", "/api/whoami", "/metrics"]) {
+      expect((await get(base, route, { ...remote, ...wrong })).status).toBe(429);
+      expect((await get(base, route, { ...remote, ...right })).status).toBe(429);
+    }
+    // Probes that send no secret still work.
+    expect((await get(base, "/ready", remote)).status).not.toBe(429);
+  });
+
+  it("does not count the right secret, or requests without one", async () => {
+    const base = await serve(limit);
+    for (let i = 0; i < 10; i += 1) expect((await get(base, "/api/dashboard")).status).toBe(i < 5 ? 401 : 429);
+    for (let i = 0; i < 10; i += 1) expect((await get(base, "/api/dashboard", right)).status).toBe(200);
+  });
+
+  it("leaves a signed-in browser and a tailnet operator alone", async () => {
+    const session = await login(runtime.db, runtime.config, SECRET, false);
+    const base = await serve(limit);
+    for (let i = 0; i < 7; i += 1) await get(base, "/api/dashboard", wrong);
+    const host = new URL(base).host;
+    expect((await get(base, "/api/dashboard", { ...wrong, host, cookie: `aoa_session=${session?.token}` })).status).toBe(200);
+
+    const tailscale: TailscaleClient = {
+      whois: async () => ({ login: "me@example.com", displayName: "Me", node: "laptop.tail1.ts.net", nodeId: "nLaptop", tagged: false }),
+      self: async () => ({ nodeId: "nSelf", ips: ["100.100.1.1"], dnsName: "atlas.tail1.ts.net" }),
+      serve: async () => undefined,
+    };
+    const tailnet = await serve({
+      ...limit, tailscaleUsers: ["me@example.com"], tailscaleHostname: "atlas.tail1.ts.net", tailscaleServeSocket: "/run/aoa/ui.sock",
+    }, { serveListener: true, tailscale });
+    const device = { host: "atlas.tail1.ts.net", "x-forwarded-for": "100.101.2.3" };
+    for (let i = 0; i < 7; i += 1) await get(tailnet, "/api/dashboard", { ...device, ...wrong });
+    expect((await get(tailnet, "/api/dashboard", { ...device, ...right })).status).toBe(429);
+    expect((await get(tailnet, "/api/dashboard", { ...device, ...wrong, "tailscale-user-login": "me@example.com" })).status).toBe(200);
+  });
+});
+
+describe("request validation", () => {
+  it("refuses session keys on /events that the control API cannot name", async () => {
+    const base = await serve();
+    const send = (sourceId: string, sessionKey?: unknown) => post(base, "/events", { sourceId, sessionKey, payload: {} });
+    for (const key of ["a b", " lead", "é", "x".repeat(201), "line\nbreak", 7, {}]) {
+      const res = await send("bad", key);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("invalid session key");
+    }
+    expect((await send("a", "thread-1")).status).toBe(200);
+    expect((await send("b")).status).toBe(200);
+    expect((await send("c", "")).status).toBe(200);
+    expect((await send("d", null)).status).toBe(200);
+  });
+
+  it("answers malformed paths, folders and large sign-in bodies with a client error", async () => {
+    const base = await serve({ maxBodyBytes: 1_000 });
+    expect((await get(base, "//")).status).toBe(400);
+    mkdirSync(path.join(runtime.config.memoryDir, "goals"), { recursive: true });
+    expect((await get(base, "/api/memory/file?path=goals", { "x-approval-secret": SECRET })).status).toBe(400);
+    const { host } = new URL(base);
+    const large = await post(base, "/api/auth/login", { password: "x".repeat(2_000) }, { host, "x-aoa-csrf": "1" });
+    expect(large.status).toBe(413);
+  });
+});
+
+describe("a webhook secret with no key in it", () => {
+  const raw = Buffer.from("{}");
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const forged = createHmac("sha256", "").update(`m1.${timestamp}.`).update(raw).digest("base64");
+  const headers = { "webhook-id": "m1", "webhook-timestamp": timestamp, "webhook-signature": `v1,${forged}` };
+
+  for (const type of ["standard", "gitlab"] as const) {
+    for (const secret of ["whsec_", "whsec_!!"]) {
+      it(`is refused: ${type} ${secret}`, () => {
+        expect(verifyWebhook({ type, secret: "vault:x", enabled: true, events: [] }, secret, { headers, raw })).toBe(false);
+        expect(() => saveWebhook(runtime, { name: "svc", type, events: [], secret })).toThrow(/no key in it/);
+      });
+    }
+  }
+});

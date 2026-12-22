@@ -37,7 +37,7 @@ export interface PluginContext<Settings = unknown> {
    * Events with the same topic share a conversation. Returns false for a repeat.
    */
   emit(event: PluginEvent): boolean;
-  /** Commit state and events together, so a crash neither loses nor repeats any. */
+  /** Commit state and events together, so a crash neither loses nor repeats any. Async work is refused. */
   transaction<T>(work: () => T): T;
   /** Tell the operator directly, without a model run. The same key is only ever sent once. */
   notify(text: string, key: string): void;
@@ -68,13 +68,16 @@ export type PluginEvent = {
 export const MAX_EVENT_CHARS = 16_000;
 
 export interface PluginParts {
-  /** Check for something new, on a schedule. Throw when it fails: it is retried with growing delays. */
+  /** Check for something new, on a schedule. Throw when it fails, which includes taking over 5 minutes: it is retried with growing delays. */
   readonly poll?: { readonly everySeconds: number; run(signal: AbortSignal): Promise<void> };
   /** Keep a connection open until the signal aborts. Restarted with growing delays when it ends early. */
   start?(signal: AbortSignal): Promise<void>;
   /** Tools for the agent, offered as plugin_<plugin>__<tool>. */
   readonly tools?: readonly PluginTool[];
-  /** Deliver approved external messages this plugin accepts. */
+  /**
+   * Deliver approved external messages this plugin accepts. A failed delivery is retried only
+   * when the error has `notSent: true`, because otherwise the message may have gone out.
+   */
   readonly outbound?: { accepts(message: Delivery): boolean; deliver: DeliverFn };
   /** Short facts for the control UI, such as today's usage. Never secrets. */
   status?(): PluginFact[];

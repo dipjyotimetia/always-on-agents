@@ -7,6 +7,8 @@ export type CallSummary = {
   facts: { term: string; value: string }[];
   /** The part to read before deciding: a command, a message or file content. */
   body?: { text: string; code: boolean };
+  /** More to read in full, each under its own label: what an edit replaces, or each of several edits. */
+  parts?: { label: string; text: string }[];
 };
 
 const MAX_FACT = 160;
@@ -23,7 +25,10 @@ function parse(value: unknown): Record<string, unknown> {
 }
 
 const words = (name: string) => name.replaceAll("_", " ").trim();
-const list = (value: unknown): string => (Array.isArray(value) ? value.filter((item) => typeof item === "string").join(", ") : typeof value === "string" ? value : "");
+/** Empty when an item is not text, so that the caller shows the argument as it is. */
+const list = (value: unknown): string =>
+  Array.isArray(value) ? (value.every((item) => typeof item === "string") ? value.join(", ") : "") : typeof value === "string" ? value : "";
+const shown = (value: unknown): string => (typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value));
 
 /**
  * The arguments not in `used`: short ones as facts, the longest text as the
@@ -32,34 +37,62 @@ const list = (value: unknown): string => (Array.isArray(value) ? value.filter((i
  */
 function rest(args: Record<string, unknown>, used: readonly string[] = [], body?: CallSummary["body"]): Pick<CallSummary, "facts" | "body"> {
   const entries = Object.entries(args)
-    .filter(([key, value]) => !used.includes(key) && value !== undefined && value !== null && value !== "")
-    .map(([key, value]) => ({ key, text: typeof value === "string" ? value : JSON.stringify(value), code: typeof value !== "string" }));
+    .filter(([key, value]) => !used.includes(key) && value !== undefined && value !== null)
+    .map(([key, value]) => ({ key, text: shown(value) || "(empty)", code: typeof value !== "string" }));
   const long = entries.filter(({ text }) => text.length > MAX_FACT || text.includes("\n")).sort((a, b) => b.text.length - a.text.length);
   const main = body ? undefined : long[0];
   const facts = entries.filter((entry) => entry !== main).map(({ key, text }) => ({
     term: words(key), value: text.length > MAX_FACT ? `${text.slice(0, MAX_FACT)}…` : text,
   }));
-  const shown = body ?? (main ? { text: main.text, code: main.code } : undefined);
-  return { facts, ...(shown ? { body: shown } : {}) };
+  const read = body ?? (main ? { text: main.text, code: main.code } : undefined);
+  return { facts, ...(read ? { body: read } : {}) };
 }
+
+/** The argument `key` as the body. An empty one is a fact instead, since it may be the point: it clears a file. */
+function read(args: Record<string, unknown>, key: string, code: boolean, used: readonly string[] = []): Pick<CallSummary, "facts" | "body"> {
+  const text = shown(args[key]);
+  return text ? rest(args, [...used, key], { text, code }) : rest(args, used);
+}
+
+/** An edit: the new text is what will be in the file, so it is the body; the old text only says where. */
+function edit(args: Record<string, unknown>, pathKey: string): Omit<CallSummary, "title"> {
+  const oldKey = "old_text" in args ? "old_text" : "old_string";
+  const old = str(args, oldKey);
+  const summary = read(args, "new_text" in args ? "new_text" : "new_string", true, [pathKey, ...(old ? [oldKey] : [])]);
+  return { ...summary, ...(old ? { parts: [{ label: "Replaces", text: old }] } : {}) };
+}
+
+/** Several edits in one call, each with the text it puts in and the text it replaces. */
+function edits(items: readonly unknown[]): NonNullable<CallSummary["parts"]> {
+  return items.flatMap((item, index) => {
+    const label = `Edit ${index + 1} of ${items.length}`;
+    if (!isRecord(item)) return [{ label, text: shown(item) || "(empty)" }];
+    const { old_string: old, new_string: text, ...others } = item;
+    const notes = rest(others).facts.map((fact) => `, ${fact.term}: ${fact.value}`).join("");
+    return [{ label: `${label}${notes}`, text: shown(text) || "(empty)" }, { label: `${label} replaces`, text: shown(old) || "(empty)" }];
+  });
+}
+
+/** Tools whose whole purpose is to open an address. For any other tool, a url is one argument among others. */
+const OPENS = new Set(["web_fetch", "WebFetch", "browser_navigate"]);
 
 /** `servers` names MCP servers by id; a call through one stores only the id. */
 export function describeCall(toolName: string, rawArgs: unknown, servers: ReadonlyMap<string, string> = new Map()): CallSummary {
   const args = parse(rawArgs);
   const name = toolName.replace(/^sdk:/, "");
-  const command = str(args, "command");
-  const path = str(args, "path") ?? str(args, "file_path");
+  const pathKey = str(args, "path") === undefined ? "file_path" : "path";
+  const path = str(args, pathKey);
 
   if (name === "run_command" || name === "Bash") {
-    return { title: "Run a command", ...rest(args, ["command"], { text: command ?? "", code: true }) };
+    return { title: "Run a command", ...read(args, "command", true) };
   }
   if (name === "run_with_secret") {
-    return { title: "Run a command with a secret", ...rest(args, ["command"], { text: command ?? "", code: true }) };
+    return { title: "Run a command with a secret", ...read(args, "command", true) };
   }
   if (name === "send_external") {
     const to = list(args["to"]);
     const cc = list(args["cc"]);
-    const others = rest(args, [...(to ? ["to"] : []), ...(cc ? ["cc"] : []), "body"], { text: str(args, "body") ?? "", code: false });
+    const others = read(args, "body", false, [...(to ? ["to"] : []), ...(cc ? ["cc"] : [])]);
     return { title: `Send a message to ${to || "someone outside"}`, ...others, facts: [...(cc ? [{ term: "cc", value: cc }] : []), ...others.facts] };
   }
   if (name === "mcp_tool") {
@@ -70,10 +103,13 @@ export function describeCall(toolName: string, rawArgs: unknown, servers: Readon
     return { title: `Use ${str(prepared, "label") ?? "a tool"} on ${server}`, ...rest({ ...outer, ...parse(inner) }) };
   }
   if ((name === "write_file" || name === "Write") && path) {
-    return { title: `Write ${path}`, ...rest(args, ["path", "file_path", "content"], { text: str(args, "content") ?? "", code: true }) };
+    return { title: `Write ${path}`, ...read(args, "content", true, [pathKey]) };
+  }
+  if (name === "MultiEdit" && path && Array.isArray(args["edits"])) {
+    return { title: `Edit ${path}`, ...rest(args, [pathKey, "edits"]), parts: edits(args["edits"]) };
   }
   if ((name === "edit_file" || name === "Edit" || name === "MultiEdit") && path) {
-    return { title: `Edit ${path}`, ...rest(args, ["path", "file_path"]) };
+    return { title: `Edit ${path}`, ...edit(args, pathKey) };
   }
   const page = str(args, "page");
   if (name === "browser_fill_secrets" && page) {
@@ -85,17 +121,18 @@ export function describeCall(toolName: string, rawArgs: unknown, servers: Readon
         { term: "page", value: page },
         ...fields.map((secret, at) => ({ term: secret, value: `into ${elements[at] ?? "an unknown field"}` })),
         ...(args["submit"] === true ? [{ term: "then", value: "press Enter" }] : []),
+        ...rest(args, ["page", "fields", "elements", "submit"]).facts,
       ],
     };
   }
   if (name === "browser_handover") {
-    return { title: "Your turn in the browser", ...rest(args, ["reason"], { text: str(args, "reason") ?? "", code: false }) };
+    return { title: "Your turn in the browser", ...read(args, "reason", false) };
   }
   if (name.startsWith("browser_") && page) {
     const action = words(name.slice("browser_".length));
     const element = str(args, "element");
     // The page comes first, in full: the element's name is the page's own claim.
-    const others = rest(args, ["page", "element", "ref"]);
+    const others = rest(args, ["page", ...(element ? ["element", "ref"] : [])]);
     return { title: `${action.charAt(0).toUpperCase()}${action.slice(1)}${element ? ` ${element}` : " in the browser"}`, ...others, facts: [{ term: "page", value: page }, ...others.facts] };
   }
   if (name === "save_routine") {
@@ -109,11 +146,19 @@ export function describeCall(toolName: string, rawArgs: unknown, servers: Readon
       })),
       { term: "at most", value: `${typeof event["maxPerHour"] === "number" ? event["maxPerHour"] : 6} runs an hour` },
     ];
-    const others = rest(args, ["name", "instruction", ...(source === undefined ? [] : ["on_event"])], { text: str(args, "instruction") ?? "", code: false });
+    const others = read(args, "instruction", false, ["name", ...(source === undefined ? [] : ["on_event"])]);
     return { title: `Save the routine ${str(args, "name") ?? "?"}`, ...others, facts: [...starts, ...others.facts] };
   }
   const url = str(args, "url");
-  if (url) return { title: `${str(args, "method") ?? "Open"} ${url.length > 90 ? `${url.slice(0, 90)}…` : url}`, ...rest(args, ["url", "method"]) };
+  const request = name === "proxied_request";
+  if (url && (request || OPENS.has(name))) {
+    const method = request ? str(args, "method") : undefined;
+    const cut = url.length > 90;
+    return {
+      title: `${request ? method ?? "POST" : "Open"} ${cut ? `${url.slice(0, 90)}…` : url}`,
+      ...rest(args, [...(cut ? [] : ["url"]), ...(method ? ["method"] : [])]),
+    };
+  }
   const title = words(name.replace(/^mcp_{1,2}/, "").replace("__", ": "));
   return { title: title.charAt(0).toUpperCase() + title.slice(1), ...rest(args) };
 }

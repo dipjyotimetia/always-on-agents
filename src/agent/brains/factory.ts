@@ -6,6 +6,7 @@ import { createOpenAiBrain } from "./openai.js";
 import { providerForModel, requireKey, resolveBrainKind, type ResolvedBrain } from "./label.js";
 import type { Brain } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
+import { failureKind } from "../../util/failures.js";
 import { log } from "../../ops/log.js";
 import { countIncident, spanEvent } from "../../ops/telemetry.js";
 
@@ -69,6 +70,8 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
 
 /**
  * Try each brain in order. A provider error (not an abort) falls through to the next one.
+ * When all fail, an outage wins over other errors: the event then waits for the provider to
+ * come back, instead of dying because a fallback has a bad key.
  * Used for BRAIN_FALLBACK, e.g. BRAIN=anthropic BRAIN_FALLBACK=openai,gemini.
  */
 export function withFallback(brains: Brain[]): Brain {
@@ -78,12 +81,14 @@ export function withFallback(brains: Brain[]): Brain {
     ...(only?.label ? { label: only.label } : {}),
     async complete(input) {
       let last: unknown;
+      let outage: unknown;
       for (const brain of brains) {
         try {
           return await brain.complete(input);
         } catch (error) {
           if (input.signal?.aborted) throw error;
           last = error;
+          if (outage === undefined && failureKind(error) === "outage") outage = error;
           const provider = brain.label?.provider ?? "unknown";
           log.error("brain.fallback", { error: errorMessage(error), provider, model: brain.label?.model });
           // Recorded on the active chat span, so the trace shows which provider failed before the one that answered.
@@ -93,7 +98,8 @@ export function withFallback(brains: Brain[]): Brain {
           countIncident("aoa.brain.fallbacks", { provider });
         }
       }
-      throw last instanceof Error ? last : new Error(String(last));
+      const thrown = outage ?? last;
+      throw thrown instanceof Error ? thrown : new Error(String(thrown));
     },
   };
 }

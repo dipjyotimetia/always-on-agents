@@ -28,6 +28,8 @@
   --hover: light-dark(rgb(18 24 30 / 0.05), rgb(255 255 255 / 0.06));
   --selected: light-dark(rgb(18 24 30 / 0.08), rgb(255 255 255 / 0.085));
   --glass: light-dark(rgb(250 251 251 / 0.82), rgb(28 31 35 / 0.78));
+  /* Under the title, once the page scrolls. */
+  --veil: color-mix(in srgb, var(--bg) 72%, transparent);
   --blur: blur(28px) saturate(1.5);
 
   --line: light-dark(rgb(18 24 30 / 0.08), rgb(255 255 255 / 0.075));
@@ -109,7 +111,8 @@
     --panel: var(--solid);
     --panel-2: light-dark(#ffffff, #2a2d31);
     --inset: light-dark(#eef0f0, #212428);
-    --glass: light-dark(rgb(250 251 251 / 0.82), rgb(28 31 35 / 0.78));
+    --glass: var(--solid);
+    --veil: var(--bg);
     --blur: none;
   }
 }
@@ -122,8 +125,10 @@
   }
 }
 
-@supports not (backdrop-filter: blur(1px)) {
+/* Safari 17 knows it only with the prefix, which the build adds. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root {
-    --glass: light-dark(rgb(250 251 251 / 0.82), rgb(28 31 35 / 0.78));
+    --glass: var(--solid);
+    --veil: var(--bg);
   }
 }

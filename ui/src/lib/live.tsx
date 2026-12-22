@@ -4,7 +4,8 @@ import type { ChangeTopic, LiveEvent } from "../../../src/http/ui/types.js";
 import { createBatcher } from "./batch.js";
 import type { LiveState } from "./live-reducer.js";
 import { createLiveStore, type LiveStore } from "./live-store.js";
-import { invalidate, RUN_END_KEYS, topicKeys } from "./queries.js";
+import { invalidate } from "./queries.js";
+import { RUN_END_KEYS, topicKeys } from "./query-keys.js";
 import { StreamStatusContext } from "./stream-status.js";
 import { openStream } from "./stream.js";
 

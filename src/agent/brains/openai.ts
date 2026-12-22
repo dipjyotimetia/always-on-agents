@@ -7,6 +7,7 @@ import type {
   ToolCall,
 } from "../types.js";
 import { parseJsonObject } from "../../util/json.js";
+import { calledToolName } from "./tool-name.js";
 
 export type OpenAiBrainOptions = {
   apiKey?: string | undefined;
@@ -61,13 +62,10 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
       };
       const toolCalls: ToolCall[] = (choice?.tool_calls ?? []).flatMap((call) => {
         if (call.type !== "function") return [];
-        const { name } = call.function;
-        const tool = input.tools.find((item) => item.name === name);
-        if (!tool) return [];
         return [
           {
             id: call.id || randomUUID(),
-            name: tool.name,
+            name: calledToolName(input.tools, call.function.name),
             arguments: parseJsonObject(call.function.arguments),
           },
         ];
@@ -79,6 +77,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           ...(content ? { content } : {}),
           toolCalls,
           usage,
+          ...(response.choices[0]?.finish_reason === "length" ? { truncated: true } : {}),
         };
       }
       return { type: "message", content, usage };
@@ -128,6 +127,7 @@ function toOpenAiMessages(
           arguments: JSON.stringify(call.arguments),
         },
       }));
+      if (!message.content.trim() && toolCalls.length === 0) continue;
       out.push({
         role: "assistant",
         content: message.content || null,

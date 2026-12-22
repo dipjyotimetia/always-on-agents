@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { numberField, stringField } from "../util/json.js";
-import { resolveForWrite } from "./fs.js";
+import { lockWorkspace, writeWorkspaceFile } from "./fs.js";
 import { textWindow } from "./web.js";
 
 /** An email attachment as its provider serves it. */
@@ -30,9 +29,8 @@ export async function saveAttachment(
   // The sender chose the name: keep plain characters, and add a prefix so no name hides a file or replaces another email's.
   const safe = path.basename(attachment.filename.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]/gu, "_").replace(/^\.+/, "").slice(-100) || "attachment";
   const prefix = createHash("sha256").update(`${messageId}\n${attachmentId}`).digest("hex").slice(0, 8);
-  mkdirSync(path.join(config.workspaceDir, FOLDER), { recursive: true });
-  const file = resolveForWrite(config, path.join(FOLDER, `${prefix}-${safe}`));
-  writeFileSync(file, attachment.bytes, { mode: 0o600 });
+  const file = await lockWorkspace(config, () =>
+    writeWorkspaceFile(config, path.join(FOLDER, `${prefix}-${safe}`), attachment.bytes, 0o600));
   const text = attachment.text ?? (TEXT_TYPE.test(attachment.contentType) ? Buffer.from(attachment.bytes).toString("utf8") : undefined);
   return [
     `Saved ${file} (${attachment.contentType || "unknown type"}, ${attachment.bytes.byteLength} bytes)`,

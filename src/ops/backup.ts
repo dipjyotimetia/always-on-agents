@@ -1060,11 +1060,23 @@ function move(from: string, to: string): void {
 }
 
 /**
+ * Number new messages past every id used since the backup. The id is in the key a
+ * receiver dedupes by, so a reused one would make it drop a new message. Ids that
+ * follow the clock in milliseconds are past any earlier one, also after an earlier
+ * restore, and stay safe integers.
+ */
+function skipUsedOutboxIds(db: Database, now = Date.now()): void {
+  const moved = db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'outbox'").run(now);
+  if (moved.changes === 0) db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('outbox', ?)").run(now);
+}
+
+/**
  * Make restored state safe to resume: nothing was running when the restored
  * process starts, but rows say otherwise.
  */
 export function reconcileAfterRestore(db: Database): ReconcileReport {
   db.run("DELETE FROM operator_sessions");
+  skipUsedOutboxIds(db);
   const inboxes = db.query<{ inbox_id: string }, []>("SELECT DISTINCT inbox_id FROM events WHERE status = 'running'").all();
   let eventsRequeued = 0;
   for (const { inbox_id: inboxId } of inboxes) eventsRequeued += reclaimStaleRunning(db, inboxId);

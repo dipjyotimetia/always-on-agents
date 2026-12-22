@@ -1,0 +1,281 @@
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Brain } from "../src/agent/types.js";
+import { loadConfig, type Config } from "../src/core/config.js";
+import { markSessionTainted, openDb, type Db } from "../src/core/db.js";
+import { claimSessionBatch, findTaskEvent, insertEvent, markEventsFailed } from "../src/inbox/store.js";
+import { listTasks } from "../src/inbox/tasks.js";
+import { createBackup, restoreBackup } from "../src/ops/backup.js";
+import { pruneHistory } from "../src/ops/retention.js";
+import { runDispatcher } from "../src/outbox/dispatcher.js";
+import { enqueueOutbox } from "../src/outbox/store.js";
+import { createDeferredCall } from "../src/permissions/defer.js";
+import { nextCronTime } from "../src/timers/cron.js";
+import { createFollowup, createSchedule, fireDueTimers } from "../src/timers/store.js";
+import { fundAccount, inboxAccount, placeHold, releaseExpiredHolds, settleHold, walletTotals } from "../src/wallet/ledger.js";
+import { WakeBus } from "../src/worker/wake.js";
+import { runWorker, type WorkerOptions } from "../src/worker/worker.js";
+
+let root: string;
+let config: Config;
+let db: Db;
+const brain: Brain = { complete: () => Promise.reject(new Error("not used")) };
+const configWith = (extra: Partial<Config> = {}): Config =>
+  loadConfig({ dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", ...extra });
+
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), "aoa-durability-"));
+  config = configWith();
+  db = openDb(config.dbPath);
+});
+afterEach(() => {
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+type Runner = NonNullable<WorkerOptions["runner"]>;
+type RunOptions = Parameters<Runner>[0];
+/** A run that only does `work` and then commits. */
+const runnerOf = (work: (opts: RunOptions) => Promise<void>): Runner => async (opts) => {
+  await work(opts);
+  const outcome = { type: "silence" as const, reason: "test" };
+  opts.guard?.(() => opts.onCommit?.(outcome));
+  return { outcome, transcript: [], eventIds: [], usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } };
+};
+const queue = (sessionKey: string) =>
+  insertEvent(db, { source: "chat", sourceId: `${sessionKey}-${Math.random()}`, sessionKey, payload: { text: "x" } }).event!;
+
+describe("worker places", () => {
+  for (const withWake of [true, false]) {
+    it(`runs a session that arrives while another is running (${withWake ? "wake" : "poll"})`, async () => {
+      const wake = new WakeBus();
+      const stop = new AbortController();
+      const started: string[] = [];
+      const long = Promise.withResolvers<void>();
+      const chatRan = Promise.withResolvers<void>();
+      const longStarted = Promise.withResolvers<void>();
+      let reads = 0;
+      queue("long");
+      const worker = runWorker({
+        db, config: configWith({ workerIdleMs: withWake ? 60_000 : 20 }), brain, signal: stop.signal,
+        ...(withWake ? { wake } : {}),
+        services: () => { reads++; return {}; },
+        runner: runnerOf(async ({ sessionKey }) => {
+          started.push(sessionKey);
+          if (sessionKey === "chat") return chatRan.resolve();
+          longStarted.resolve();
+          await long.promise;
+        }),
+      });
+      await longStarted.promise;
+      await Bun.sleep(5);
+      const before = reads;
+      queue("chat");
+      wake.signal();
+      await Promise.race([chatRan.promise, Bun.sleep(3_000)]);
+      expect(started).toEqual(["long", "chat"]);
+      expect(reads).toBeGreaterThan(before);
+      long.resolve();
+      stop.abort();
+      await worker;
+    });
+  }
+
+  it("ends a one-shot run when everything is idle, and never exceeds the concurrency", async () => {
+    for (const key of ["a", "b", "c", "d", "e"]) queue(key);
+    let now = 0;
+    let most = 0;
+    await runWorker({
+      db, config: configWith({ workerConcurrency: 2, workerIdleMs: 60_000 }), brain, once: true, wake: new WakeBus(),
+      runner: runnerOf(async () => {
+        most = Math.max(most, ++now);
+        await Bun.sleep(5);
+        now--;
+      }),
+    });
+    expect(most).toBe(2);
+    expect(db.query("SELECT DISTINCT status FROM events").all()).toEqual([{ status: "done" }]);
+  });
+});
+
+describe("cron across clock changes", () => {
+  const zone = process.env.TZ;
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  const next = (cron: string, after: string) => nextCronTime(cron, new Date(after)).toISOString();
+
+  it("keeps its pace in the repeated hour and runs a set hour once", () => {
+    process.env.TZ = "America/New_York";
+    // 1:00 to 1:59 happens at 05:00Z and again at 06:00Z.
+    expect(next("*/5 * * * *", "2026-11-01T05:59:00Z")).toBe("2026-11-01T06:00:00.000Z");
+    expect(next("*/5 * * * *", "2026-11-01T06:31:00.300Z")).toBe("2026-11-01T06:35:00.000Z");
+    expect(next("0 * * * *", "2026-11-01T06:00:00.300Z")).toBe("2026-11-01T07:00:00.000Z");
+    expect(next("30 1 * * *", "2026-11-01T05:00:00Z")).toBe("2026-11-01T05:30:00.000Z");
+    expect(next("30 1 * * *", "2026-11-01T05:30:00.500Z")).toBe("2026-11-02T06:30:00.000Z");
+    expect(next("0 2 * * *", "2026-11-01T05:30:00Z")).toBe("2026-11-01T07:00:00.000Z");
+  });
+
+  it("fires each slot of the repeated hour once", () => {
+    process.env.TZ = "America/New_York";
+    createSchedule(db, { cron: "*/5 * * * *", payload: {} });
+    db.run("UPDATE timers SET due_at = '2026-11-01T05:00:00.000Z'");
+    let fired = 0;
+    for (let at = Date.parse("2026-11-01T05:00:00Z"); at < Date.parse("2026-11-01T07:00:00Z"); at += 20_000) {
+      fired += fireDueTimers(db, new Date(at));
+    }
+    expect(fired).toBe(24);
+  });
+
+  it("runs a set hour that is skipped right after the gap, once", () => {
+    process.env.TZ = "America/New_York";
+    // 2:00 to 2:59 does not exist; 3:00 is 07:00Z.
+    expect(next("30 2 * * *", "2026-03-08T00:00:00Z")).toBe("2026-03-08T07:00:00.000Z");
+    expect(next("30 2 * * *", "2026-03-08T07:00:00.500Z")).toBe("2026-03-09T06:30:00.000Z");
+    expect(next("30 2 * * 1", "2026-03-08T00:00:00Z")).toBe("2026-03-09T06:30:00.000Z");
+    expect(next("30 */2 * * *", "2026-03-08T06:00:00Z")).toBe("2026-03-08T08:30:00.000Z");
+  });
+
+  it("handles a gap at midnight and a half-hour change", () => {
+    process.env.TZ = "America/Santiago";
+    // 6 September 2026 starts at 1:00.
+    expect(next("0 0 * * *", "2026-09-05T12:00:00Z")).toBe("2026-09-06T04:00:00.000Z");
+    process.env.TZ = "Australia/Lord_Howe";
+    // 1:30 to 1:59 happens at 14:30Z and again at 15:00Z.
+    expect(next("45 1 * * *", "2026-04-04T14:45:00.500Z")).toBe("2026-04-05T15:15:00.000Z");
+  });
+});
+
+describe("retention", () => {
+  const old = "2026-01-01T00:00:00.000Z";
+  const task = (id: string) => insertEvent(db, {
+    source: "task", sourceId: id, sessionKey: `task:${id}`, payload: { taskId: id, goal: "g", parentSessionKey: "chat" },
+  });
+
+  it("keeps the event of a task that still waits, and drops it once nothing is open", () => {
+    const month = 30 * 86_400_000;
+    for (const id of ["timer", "approval", "queued", "over"]) task(id);
+    db.run("UPDATE events SET status = 'done', updated_at = ?", [old]);
+    createFollowup(db, { dueAt: new Date(Date.now() + month), sessionKey: "task:timer", note: "n", minFollowupSeconds: 0, maxActiveFollowups: 5 });
+    createDeferredCall(db, { sessionKey: "task:approval", toolName: "send_external", args: {}, ttlMs: month });
+    queue("task:queued");
+    expect(pruneHistory(db, configWith({ retentionDays: 7 })).events).toBe(1);
+    expect(listTasks(db, "default").map((item) => [item.id, item.state]).sort()).toEqual([
+      ["approval", "approval"], ["queued", "queued"], ["timer", "waiting"],
+    ]);
+    db.run("UPDATE timers SET status = 'done'");
+    expect(pruneHistory(db, configWith({ retentionDays: 7 })).events).toBe(1);
+    expect(findTaskEvent(db, "default", "task:timer")).toBeUndefined();
+  });
+});
+
+describe("restore", () => {
+  it("does not reuse the delivery key of a message sent after the backup", async () => {
+    const keys: string[] = [];
+    const send = async (body: string) => {
+      const row = enqueueOutbox(db, { body });
+      await runDispatcher({ db, config, once: true, deliver: (message) => { keys.push(message.idempotencyKey); } });
+      return row.id;
+    };
+    const backup = await createBackup({ config });
+    const archive = backup.out;
+    if (!archive) throw new Error("no archive");
+    const restore = async () => {
+      db.close();
+      await restoreBackup({ config, input: archive, force: true, stop: false });
+      db = openDb(config.dbPath);
+    };
+    await send("sent after the backup");
+    await restore();
+    const id = await send("sent after the restore");
+    expect(Number.isSafeInteger(id)).toBe(true);
+    await restore();
+    await send("sent after a second restore");
+    expect(new Set(keys).size).toBe(3);
+  });
+});
+
+describe("wallet", () => {
+  const account = inboxAccount("default");
+  const fund = () => fundAccount(db, { accountId: account, amount: 50_000_000, idempotencyKey: "f", reason: "", actor: "operator" });
+  const hold = (key: string) => placeHold(db, { accountId: account, amount: 1_000, idempotencyKey: key, reason: "run", actor: "runtime", ttlMs: 1 });
+
+  it("releases expired holds without looking at each settled one", () => {
+    fund();
+    for (let n = 0; n < 50; n++) settleHold(db, hold(`settled-${n}`).id, n % 2 === 0 ? 0 : 400);
+    hold("open");
+    const prepare = spyOn(db, "prepare");
+    expect(releaseExpiredHolds(db, "9999")).toBe(1);
+    expect(prepare.mock.calls.length).toBeLessThan(10);
+    expect(releaseExpiredHolds(db, "9999")).toBe(0);
+    prepare.mockRestore();
+    expect(walletTotals(db, account)).toMatchObject({ heldMicros: 0, spentMicros: 25 * 400 });
+  });
+
+  it("charges what a run spent when its lease was lost", async () => {
+    fund();
+    queue("s");
+    const worker = runWorker({
+      db, config: configWith({ leaseTtlMs: 10_000 }), brain, once: true,
+      runner: runnerOf(async ({ onUsage }) => {
+        const usage = { inputTokens: 10, outputTokens: 10, costUsd: 1 };
+        onUsage?.(usage);
+        db.run("UPDATE leases SET fence = fence + 1, owner = 'other'");
+        // Billed before the run noticed.
+        onUsage?.(usage);
+      }),
+    });
+    await expect(worker).rejects.toThrow(/lease/);
+    expect(walletTotals(db, account)).toMatchObject({ spentMicros: 2_000_000, heldMicros: 0 });
+  });
+});
+
+describe("claiming", () => {
+  it("claims from a long backlog of one session quickly", () => {
+    const insert = db.prepare("INSERT INTO events (source, source_id, session_key, payload) VALUES ('webhook', ?, 'same', '{}')");
+    db.transaction(() => { for (let n = 0; n < 8_000; n++) insert.run(`e${n}`); })();
+    const started = performance.now();
+    expect(claimSessionBatch(db, "default", new Set())?.events).toHaveLength(50);
+    // Quadratic, this took seconds.
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("holds back only what follows a failed event in its own session", () => {
+    const later = new Date(Date.now() + 60_000).toISOString();
+    const wait = (id: number, attempts: number, routine: string | null = null) =>
+      db.run("UPDATE events SET next_attempt_at = ?, attempts = ?, routine = ? WHERE id = ?", [later, attempts, routine, id]);
+    wait(queue("failed").id, 1);
+    queue("failed");
+    const before = queue("before");
+    wait(queue("before").id, 1);
+    wait(queue("limited").id, 0, "routine");
+    const free = queue("limited");
+    const single = insertEvent(db, { source: "webhook", sourceId: "none", payload: {} }).event!;
+    const claimed: number[] = [];
+    const busy = new Set<string>();
+    for (let claim = claimSessionBatch(db, "default", busy); claim; claim = claimSessionBatch(db, "default", busy)) {
+      claimed.push(...claim.events.map((event) => event.id));
+      busy.add(claim.sessionKey);
+    }
+    expect(claimed).toEqual([before.id, free.id, single.id]);
+  });
+});
+
+describe("a task that dies after it was resumed", () => {
+  it("is reported to the session that started it", () => {
+    const task = insertEvent(db, {
+      source: "task", sourceId: "t1", sessionKey: "task:t1", payload: { taskId: "t1", goal: "g", parentSessionKey: "parent" },
+    }).event!;
+    db.run("UPDATE events SET status = 'done' WHERE id = ?", [task.id]);
+    markSessionTainted(db, "default", "task:t1");
+    const resumed = insertEvent(db, { source: "approval", sourceId: "a", sessionKey: "task:t1", payload: {} }).event!;
+    markEventsFailed(db, [resumed.id], "token budget exceeded", "terminal");
+    const report = db.query<{ payload: string }, []>(
+      "SELECT payload FROM events WHERE source = 'task_result' AND session_key = 'parent'").get();
+    expect(JSON.parse(report?.payload ?? "{}")).toMatchObject({ taskId: "t1", goal: "g", outcome: "error", tainted: true });
+    expect(db.query("SELECT 1 FROM outbox").all()).toHaveLength(0);
+  });
+});
