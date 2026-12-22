@@ -23,6 +23,7 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `mcp_<server>__<tool>` | Tools from [remote MCP servers](#remote-mcp-servers) added in the control UI. Each server's approval mode decides: `always` asks, `writes` asks for anything the server does not mark read-only and for every call from an untrusted session, `never` runs without asking. A `deny` rule in `policy.json` still blocks a tool, and subagents cannot queue approvals | per server |
 | `delegate` | Run up to 10 subagents in parallel inside this run, each optionally in a `workdir`; see [Verified completion](#verified-completion) | allow |
 | `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event. `fork: true` starts it from a copy of this conversation; see [Forked tasks](#forked-tasks) | allow (ask in untrusted sessions) |
+| `list_tasks`, `cancel_task` | List the background tasks this session started, and stop one; see [Stopping a task](#stopping-a-task). Not for subagents | allow |
 | `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
 | `list_secrets`, `proxied_request`, `run_with_secret` | Use a secret from 1Password, the local vault, or the environment in an HTTPS header or one sandboxed command's environment, without the model seeing it; see [1Password](setup/1password.md) | set per secret; refused in untrusted sessions and subagents |
 | `wallet_balance` | Read the spend wallet (available, held, spent). The agent cannot add credits | allow |
@@ -89,6 +90,15 @@ Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`]
 - **Parallel sessions.** The worker keeps up to `WORKER_CONCURRENCY` sessions running at once (default 3), so a long task does not block chat.
 - **Routines with agents.** `always-on routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
 - **Fresh-eyes review.** [`examples/agents/reviewer.md`](../examples/agents/reviewer.md) is a read-only reviewer (read, outline, search and memory tools only). Delegate a draft, plan or diff to it before it goes out; it reports concrete problems with evidence and cannot change anything.
+
+### Stopping a task
+
+**Live runs** in the control UI lists the background tasks with their state: running, queued, needs your approval, waiting for a follow-up, done, failed or stopped. **Stop** ends an open one. The agent can do the same with `cancel_task`, for tasks its own session started.
+
+- A run in progress is cut off, and nothing it does is saved after the stop. Its queued work, follow-ups and pending approvals are dropped, and so are the tasks it started itself.
+- A stopped task stays stopped after a restart and cannot be resumed.
+- When you stop a task, the session that started it is told once. When the agent stops one, no report comes back.
+- An action already under way, such as a request to another service, may still finish. Changes the task published to the workspace earlier stay.
 
 ### Forked tasks
 

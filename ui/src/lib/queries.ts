@@ -14,6 +14,7 @@ export const keys = {
   sessions: ["sessions"],
   session: (key: string) => ["session", key],
   approvals: ["approvals"],
+  tasks: ["tasks"],
   schedules: ["schedules"],
   catalog: ["catalog"],
   memory: ["memory"],
@@ -91,6 +92,12 @@ export const useSessionDetail = (key: string | null) => useQuery({
 export const useApprovals = () => useQuery({
   queryKey: keys.approvals,
   queryFn: ({ signal }) => call(api.approvals, {}, signal),
+  refetchInterval: usePollInterval(APPROVALS_POLL_MS),
+});
+
+export const useTasks = () => useQuery({
+  queryKey: keys.tasks,
+  queryFn: ({ signal }) => call(api.tasks, {}, signal),
   refetchInterval: usePollInterval(APPROVALS_POLL_MS),
 });
 
@@ -219,12 +226,12 @@ export const useOutreach = () => useQuery({
 
 /** What each "changed" topic of the live feed can change. */
 export const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
-  events: [keys.dashboard, ["events"]],
+  events: [keys.dashboard, ["events"], keys.tasks],
   outbox: [keys.dashboard, keys.outbox],
-  approvals: [keys.dashboard, keys.approvals, ["session"]],
+  approvals: [keys.dashboard, keys.approvals, ["session"], keys.tasks],
   sessions: [keys.dashboard, keys.sessions, ["session"]],
   runs: [keys.dashboard, keys.sessions, ["session"], ["usage"]],
-  schedules: [keys.dashboard, keys.schedules, keys.goals],
+  schedules: [keys.dashboard, keys.schedules, keys.goals, keys.tasks],
   wallet: [keys.dashboard, keys.wallet],
   outreach: [keys.dashboard, keys.outreach],
   mcp: [keys.dashboard],

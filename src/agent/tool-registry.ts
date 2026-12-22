@@ -17,6 +17,7 @@ import { classifyRisk, createDeferredCall } from "../permissions/defer.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
+import { listTasks, stopTask, taskLine } from "../inbox/tasks.js";
 import { proposeSkill, readSkill } from "../memory/skills.js";
 import { searchTranscripts } from "../memory/search.js";
 import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
@@ -740,6 +741,25 @@ const CATALOG: readonly CatalogEntry[] = [
         }
       });
       return ok(call.id, `task ${taskId} queued${fork ? " as a fork of this conversation" : ""}; its report will arrive as a task_result event`);
+    },
+  ),
+  defineTool(
+    "list_tasks",
+    "List the background tasks this session started: id, state, agent, when each started and was last active, and its goal. Open tasks come first.",
+    {},
+    undefined,
+    (ctx, call) => ok(call.id, listTasks(ctx.db, ctx.inboxId, ctx.sessionKey).map(taskLine).join("\n") || "no background tasks"),
+  ),
+  defineTool(
+    "cancel_task",
+    "Stop a background task this session started, and any tasks it started itself. Its queued work, follow-ups and pending approvals are dropped and no report comes back. An action already under way may still finish.",
+    { task_id: { type: "string", description: "The task's id, from spawn_task or list_tasks." } },
+    ["task_id"],
+    (ctx, call) => {
+      const taskId = argText(call.arguments, "task_id").trim();
+      if (!taskId) return fail(call.id, "task_id is required");
+      stopTask(ctx.db, { inboxId: ctx.inboxId, taskId, by: "the agent", from: ctx.sessionKey });
+      return ok(call.id, `task ${taskId} stopped; no report will arrive`);
     },
   ),
   defineSchema(

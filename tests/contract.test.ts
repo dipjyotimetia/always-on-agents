@@ -77,6 +77,7 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   runRoutine: { params: { name: "brief" } },
   approveSkill: { params: { name: "missing" } },
   rejectSkill: { params: { name: "missing" } },
+  tasks: {}, stopTask: { params: { id: "missing" } },
   retryEvent: { params: { id: "999999" } },
   resolveDelivery: { params: { id: "999999" }, body: { decision: "retry" } },
   fundWallet: { body: { amount: "1.00", account: "inbox:default" } },

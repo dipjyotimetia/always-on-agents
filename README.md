@@ -132,7 +132,7 @@ Every run, model call and tool call becomes an OpenTelemetry trace, and the cont
 ### Gets work done
 
 - **Several models.** Anthropic, OpenAI or Gemini through their official SDKs, with fallback, or the Claude Agent SDK as an alternative engine. A deterministic mock model for tests.
-- **Custom agents and skills.** Markdown agent definitions for parallel subagents and durable background tasks, operator-approved skills, session search and nightly memory curation.
+- **Custom agents and skills.** Markdown agent definitions for parallel subagents, durable background tasks that you or the agent can stop, operator-approved skills, session search and nightly memory curation.
 - **Chat and email.** A Discord adapter with approval buttons, and an AgentMail inbox where every outbound email is approved.
 - **Control UI.** A React app served by the agent itself, with live runs, conversations, approvals, goals and outreach, schedules, memory, usage, policy, secrets and logs. It works on a phone and is reachable over Tailscale with your tailnet identity.
 
