@@ -4,7 +4,6 @@ import {
   mkdirSync,
   readFileSync,
   writeFileSync,
-  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -156,29 +155,6 @@ export function writeMemoryFile(
 export function isManagedMemoryPath(normalized: string): boolean {
   const lower = normalized.toLowerCase();
   return lower === BUFFER_FILE || lower === GOALS_DIR || lower.startsWith(`${GOALS_DIR}/`);
-}
-
-export function appendReported(memoryDir: string, line: string): void {
-  ensureMemoryLayout(memoryDir);
-  const full = path.join(memoryDir, "reported.md");
-  const existing = readFileSync(full, "utf8");
-  const stamp = new Date().toISOString();
-  const next = `${existing.trimEnd()}\n- [${stamp}] ${line.trim()}\n`;
-  writeFileSync(full, next.length > 40_000 ? next.slice(-40_000) : next, "utf8");
-}
-
-export function alreadyReported(memoryDir: string, needle: string): boolean {
-  ensureMemoryLayout(memoryDir);
-  const reported = readFileSync(path.join(memoryDir, "reported.md"), "utf8");
-  return reported.toLowerCase().includes(needle.toLowerCase());
-}
-
-export function listProgressFiles(memoryDir: string): string[] {
-  const dir = path.join(memoryDir, "progress");
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith(".md"))
-    .map((f) => `progress/${f}`);
 }
 
 export function readProvenance(content: string): MemoryProvenance | null {

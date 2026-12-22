@@ -13,7 +13,7 @@ import {
 } from "../memory/store.js";
 import { verifyProgressFile } from "../memory/verify.js";
 import { enqueueOutbox } from "../outbox/store.js";
-import { classifyRisk, createDeferredCall } from "../permissions/defer.js";
+import { createDeferredCall } from "../permissions/defer.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
@@ -49,9 +49,6 @@ export interface ToolContext {
    */
   forkSnapshot?: () => AgentMessage[];
 }
-
-/** Runtime tools whose deferred calls can run after approval (they can be raised to ask in untrusted sessions). */
-export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set(["set_goal", "spawn_task", "save_routine"]);
 
 /** Largest parent transcript, in JSON characters, that spawn_task copies into a fork. */
 export const MAX_FORK_CHARS = 200_000;
@@ -190,8 +187,6 @@ const CATALOG: readonly CatalogEntry[] = [
         return fail(call.id, "tool may only write agent or inferred_untrusted provenance");
       }
       const provenance: MemoryProvenance = requested;
-      const risk = classifyRisk("write_memory", { path: rel, provenance });
-      if (risk !== "allow") return fail(call.id, "memory write requires trusted authority");
       writeMemoryFile(ctx.config.memoryDir, rel, content, { provenance });
       return ok(call.id, `wrote ${rel} (provenance=${provenance})`);
     },
@@ -408,8 +403,9 @@ const CATALOG: readonly CatalogEntry[] = [
       if (!text) return fail(call.id, "empty notification");
       const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
       // Scope the key to this run's events: a retried run dedupes, but the same
-      // text in a later run (a routine's "nothing new today") is delivered again.
-      const runScope = ctx.eventIds?.length ? [...ctx.eventIds].sort((a, b) => a - b).join(",") : "adhoc";
+      // text in a later run (a routine's "nothing new today") is delivered again. An
+      // approved call has no events, and its id is that of the approval.
+      const runScope = ctx.eventIds?.length ? [...ctx.eventIds].sort((a, b) => a - b).join(",") : call.id;
       const key = `notify:${ctx.sessionKey}:${runScope}:${hash}`;
       const existing = ctx.db.prepare<{ status: string }, [string, string]>(
         "SELECT status FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
@@ -899,6 +895,9 @@ const HANDLERS = new Map<string, ToolHandler["execute"]>();
 for (const entry of CATALOG) {
   if (entry.execute) HANDLERS.set(entry.def.name, entry.execute);
 }
+
+/** Runtime tools whose deferred calls can run after approval: all that run here, since policy.json can make any of them ask. */
+export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set([...HANDLERS.keys()].filter((name) => name !== "request_approval"));
 
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
   try {

@@ -167,7 +167,7 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   if (duplicate) throw new McpConfigError("an MCP server with that name already exists");
 
   const url = assertFetchableUrl(requiredString(input.url, "url", 2000));
-  if (url.search) throw new McpConfigError("MCP URL cannot include a query");
+  if (url.search) throw new McpConfigError("Address: leave out the part after ?");
   const authType = oneOf(input.authType, AUTH_TYPES, "auth type");
   const clientId = optionalString(input.clientId, 200);
   const scopes = optionalString(input.scopes, 500);
@@ -228,12 +228,14 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
        client_id = excluded.client_id, scopes = excluded.scopes, issuer = excluded.issuer,
        algorithm = excluded.algorithm, approval = excluded.approval, log_level = excluded.log_level,
        features_json = excluded.features_json, capabilities_json = excluded.capabilities_json,
-       roots_json = excluded.roots_json, updated_at = excluded.updated_at`,
+       roots_json = excluded.roots_json, discovered_json = excluded.discovered_json, last_error = excluded.last_error,
+       last_checked_at = excluded.last_checked_at, updated_at = excluded.updated_at`,
   ).run(
     id, name, url.href, input.enabled === false ? 0 : 1, authType, clientId, scopes, issuer, algorithm,
     approval, logLevel, JSON.stringify(features), JSON.stringify(capabilities), JSON.stringify(roots),
-    existing?.discovered ? JSON.stringify(existing.discovered) : null,
-    existing?.lastError ?? null, existing?.lastCheckedAt ?? null,
+    // What the last check found holds only for the settings it was made with.
+    existing?.discovered && !identityChanged ? JSON.stringify(existing.discovered) : null,
+    identityChanged ? null : existing.lastError, identityChanged ? null : existing.lastCheckedAt,
     now, now,
   );
   db.prepare(
@@ -697,16 +699,16 @@ function parseStoredRoots(raw: string): McpRoot[] {
 function parseRoots(value: unknown): McpRoot[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new McpConfigError("roots must be a list");
-  if (value.length > 20) throw new McpConfigError("root limit is 20");
+  if (value.length > 20) throw new McpConfigError("Folders: at most 20");
   return value.map((item: unknown): McpRoot => {
     if (!isRecord(item)) throw new McpConfigError("root is invalid");
     const { uri: rawUri, name: rawName } = item;
-    const uri = requiredString(rawUri, "root URI", 2000);
+    const uri = requiredString(rawUri, "Folders: an address", 2000);
     let parsed: URL;
     try {
       parsed = new URL(uri);
     } catch {
-      throw new McpConfigError("root URI is invalid");
+      throw new McpConfigError("Folders: each line starts with file://");
     }
     if (parsed.protocol !== "file:") assertFetchableUrl(uri);
     const name = optionalString(rawName, 80);

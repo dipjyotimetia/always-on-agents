@@ -24,7 +24,7 @@ import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { StallDetector } from "./stall.js";
 import {
-  agentToolDefs, dispatchTool, notCopiedNote, WEB_RESULT_TOOLS, workspaceJob, type DispatchContext,
+  agentToolDefs, dispatchTool, NOT_IN_TASKS, notCopiedNote, WEB_RESULT_TOOLS, workspaceJob, type DispatchContext,
 } from "./dispatch.js";
 import { canWrite } from "./gates.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
@@ -36,7 +36,8 @@ import { GENERAL_AGENT } from "./custom-agents.js";
 import type { BrainResolver } from "./brains/factory.js";
 import { listSkills } from "../memory/skills.js";
 import { indexMessages } from "../memory/search.js";
-import { findTaskEvent, insertEvent } from "../inbox/store.js";
+import { findTaskEvent } from "../inbox/store.js";
+import { reportTask } from "../inbox/tasks.js";
 import type { BrowserManager } from "../tools/browser.js";
 import type { AttachmentReader } from "../tools/attachments.js";
 import { searchConfigured } from "../tools/search.js";
@@ -128,9 +129,6 @@ interface PreparedRun {
   approval?: ApprovalState;
   task: InboxEvent | undefined;
   taskPayload: JsonObject | undefined;
-  parentTaskId: unknown;
-  taskGoal: unknown;
-  taskParent: unknown;
   agent: AgentDefinition | undefined;
   taint: { value: boolean };
   tools: ToolDef[];
@@ -225,6 +223,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     if (decision === "approved") {
       const execution = await executeApprovedCall({
         db, deferredId, inboxId, sessionKey, signal, guard, config,
+        ...(services.policy ? { policy: services.policy } : {}),
         ...(services.mcp ? { mcp: services.mcp } : {}),
         ...(services.plugins ? { plugins: services.plugins } : {}),
         ...(services.browser ? { browser: services.browser } : {}),
@@ -252,7 +251,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   // A task resumed after an approval has no task event in this batch; look up the original.
   const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
   const taskPayload = task ? asRecord(safeJson(task.payload)) : undefined;
-  const { taskId: parentTaskId, goal: taskGoal, parentSessionKey: taskParent, fork: taskFork } = recordOrEmpty(taskPayload);
+  const { parentSessionKey: taskParent, fork: taskFork } = recordOrEmpty(taskPayload);
   const agentName = routine?.agent || stringField(recordOrEmpty(taskPayload), "agent") || undefined;
   if (agentName && !agents.has(agentName)) throw new Error(`unknown agent: ${agentName}`);
   const agent = agentName ? agents.get(agentName) : task ? GENERAL_AGENT : undefined;
@@ -267,8 +266,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     browser: Boolean(services.browser), secrets: Boolean(services.secrets?.size),
     search: searchConfigured(config), email: Boolean(services.readAttachment),
   })
-    // A background task reports to its parent session; it does not message the operator itself.
-    .filter((tool) => !(task && (tool.name === "notify_user" || tool.name === "offer_help")));
+    .filter((tool) => !(task && NOT_IN_TASKS.has(tool.name)));
   const agentCatalog = [...agents.values()].map((item) => `- ${item.name}: ${item.description}`).join("\n");
   const skillCatalog = skills.map((item) => `- ${item.name}: ${item.description}`).join("\n");
   const cacheablePrefix = [
@@ -369,9 +367,6 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     ...(approval ? { approval } : {}),
     task,
     taskPayload,
-    parentTaskId,
-    taskGoal,
-    taskParent,
     agent,
     taint,
     tools,
@@ -392,6 +387,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
   let deferredSummary: string | undefined;
   let turns = 0;
   let stalled: string | undefined;
+  const maxTurns = run.agent?.maxTurns ?? config.maxTurnsPerRun;
   const stall = new StallDetector(config.stallRepeatLimit);
   // Saved before the model acts on what it read, not at the commit: a follow-up or task it
   // makes next outlives a run that fails. Setting the mark is monotonic, so it needs no fence.
@@ -403,7 +399,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
   };
   saveTaint();
 
-  while (turns < config.maxTurnsPerRun) {
+  while (turns < maxTurns) {
     if (usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun) {
       return { outcome: { type: "error", error: "token budget exceeded" }, finalText };
     }
@@ -502,7 +498,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     }
   }
 
-  if (finalText === undefined && !deferredId && !silenceReason && !notified && turns >= config.maxTurnsPerRun) {
+  if (finalText === undefined && !deferredId && !silenceReason && !notified && turns >= maxTurns) {
     // The loop ran out before the model finished: say so rather than ending in silence.
     const lastText = transcript.findLast((message) => message.role === "assistant" && message.content.trim() !== "")?.content.trim();
     finalText = `I stopped after ${turns} steps, the limit for one run, before finishing.` +
@@ -541,7 +537,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
 }
 
 function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | undefined): RunResult {
-  const { opts, db, config, inboxId, sessionKey, events, guard, usage, taint, transcript, agent, task, taskPayload, parentTaskId, taskGoal, taskParent } = run;
+  const { opts, db, config, inboxId, sessionKey, events, guard, usage, taint, transcript, agent, task } = run;
   // Stored whole: the next run compacts it when it starts, where a model can write the summary.
   const kept = [...transcript.filter((message) => message.role === "system"), ...completeExchanges(transcript)];
   if (finalText) opts.runSpan?.content("langfuse.observation.output", finalText);
@@ -551,26 +547,7 @@ function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | un
     indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, run.runStart)));
     persistTranscriptFile(config, sessionKey, events, kept, outcome);
     logRun(db, inboxId, sessionKey, events, outcome, usage, agent?.name);
-    if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
-        typeof taskParent === "string") {
-      insertEvent(db, {
-        inboxId,
-        source: "task_result",
-        // One report per batch: a retried task, or one that ran again after a follow-up, reports again.
-        sourceId: `${String(parentTaskId ?? task.id)}:${events.map((event) => event.id).join(",")}`,
-        sessionKey: taskParent,
-        payload: {
-          type: "task_result",
-          taskId: parentTaskId,
-          agent: agent?.name ?? "general",
-          goal: taskGoal,
-          outcome: outcome.type,
-          report: (finalText ?? "").slice(0, 20_000),
-          tainted: taint.value,
-        },
-        maxAttempts: config.eventMaxAttempts,
-      });
-    }
+    if (task) reportTask(db, config, { task, events, agent: agent?.name, outcome: outcome.type, report: finalText ?? "", tainted: taint.value });
     opts.onCommit?.(outcome);
   });
   return {

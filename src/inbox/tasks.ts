@@ -3,7 +3,8 @@ import { nowIso, withTransaction } from "../core/db.js";
 import type { TaskRow, TaskState } from "../http/ui/types.js";
 import { InputError } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { findTaskEvent, insertEvent } from "./store.js";
+import type { Config } from "../core/config.js";
+import { findTaskEvent, insertEvent, type InboxEvent } from "./store.js";
 
 /**
  * Background tasks (spawn_task) as the agent and the operator see them. A task is
@@ -139,6 +140,29 @@ function closeSession(db: Db, inboxId: string, sessionKey: string, by: string): 
     `UPDATE deferred_calls SET status = 'failed', executed_at = ?, result_json = ?
      WHERE inbox_id = ? AND session_key = ? AND status = 'approved'`,
   ).run(now, JSON.stringify({ error: "the task was stopped; if this call had already started, check what it did" }), inboxId, sessionKey);
+}
+
+/** Deliver what a task's run ended with to the session that started it, unless the task goes on. Both engines commit through this. */
+export function reportTask(db: Db, config: Config, run: {
+  task: InboxEvent; events: readonly InboxEvent[]; agent: string | undefined; outcome: string; report: string; tainted: boolean;
+}): void {
+  const { task, outcome } = run;
+  const payload = recordOrEmpty(tryParseJson(task.payload));
+  const parent = stringField(payload, "parentSessionKey");
+  if (parent === undefined || outcome === "deferred" || outcome === "error") return;
+  const { taskId, goal } = payload;
+  insertEvent(db, {
+    inboxId: task.inbox_id,
+    source: "task_result",
+    // One report per batch: a retried task, or one that ran again after a follow-up, reports again.
+    sourceId: `${String(taskId ?? task.id)}:${run.events.map((event) => event.id).join(",")}`,
+    sessionKey: parent,
+    payload: {
+      type: "task_result", taskId, agent: run.agent ?? "general", goal, outcome,
+      report: run.report.slice(0, 20_000), tainted: run.tainted,
+    },
+    maxAttempts: config.eventMaxAttempts,
+  });
 }
 
 /** The session that started the task is waiting for a report, so it hears that none will come. */

@@ -325,10 +325,10 @@ Every tool call is checked against the operator policy before it runs. Without a
 ```
 
 - **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks; `list_dir` and `search_files` without a path use the workspace) and `host` (a glob tested against the URL's hostname, ignoring case and a final dot), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
-- **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`.
+- **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`, except a [plugin](plugins.md)'s read-only tools in a trusted session. `delegate` cannot wait for approval, so `ask` refuses it in the native engine.
 - **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `web_search`, `spawn_task`, `proxied_request`, `set_goal`, browser navigate, click, type, select, press and hover, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools). [`WEB_READ_UNTRUSTED`](#host-access-and-sandbox) then decides which web reads on it go ahead without asking; `rules` that say `ask` or `deny` still win. If your file sets this list, add `set_goal` to it: the heartbeat reads goals as a trusted routine, so a goal written from an untrusted session should need your approval.
 
-Path and host rules also hold for what a call comes upon: `search_files` leaves out matches in files that a `search_files` rule denies or asks about, and `web_fetch` stops at a redirect to a host that a `web_fetch` rule denies or asks about. In a call you approved, only `deny` still does. Under the Claude Agent SDK engine, `Grep` is refused in a folder that holds such a file, for rules on `Grep` or permission rules on `search_files`.
+Path and host rules also hold for what a call comes upon: `search_files` leaves out matches in files that a `search_files` rule denies or asks about, and `web_fetch` stops at a redirect to a host that a `web_fetch` rule denies or asks about. In a call you approved, only `deny` still does, and it is checked again when the call runs. Under the Claude Agent SDK engine, `Grep` is refused in a folder that holds such a file, for rules on `Grep` or permission rules on `search_files`.
 
 In globs, `*` matches anything except `/`, `**` matches anything, and `?` matches one character.
 
@@ -409,7 +409,7 @@ max_turns: 20
 You are a careful researcher. ...
 ```
 
-The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a comma-separated list of tool names or globs; omit it for the full tool set. `model`, `max_turns` and `verify` are optional. The body is the agent's prompt. `always-on agents` lists what was loaded.
+The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a list of tool names or globs on one line, separated by commas; omit it for the full tool set. Do not use a YAML list with a line for each tool. `model`, `max_turns` and `verify` are optional. The body is the agent's prompt. `always-on agents` lists what was loaded.
 
 `verify` is a shell command, such as `bun run check` or `pytest -q`, that decides whether a delegated subagent's work is done. See [Verified completion](tools-and-agents.md#verified-completion).
 

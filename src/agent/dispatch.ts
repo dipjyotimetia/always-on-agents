@@ -97,8 +97,11 @@ function isSystemTool(name: string): name is SystemToolName {
   return SYSTEM_TOOLS.has(name);
 }
 
-/** Defers by design, so the policy layer does not wrap it again. */
-const POLICY_EXEMPT = new Set(["request_approval"]);
+/** Defers by design, so an "ask" from the policy is already answered. Only a deny changes anything. */
+export const ALWAYS_DEFERS: ReadonlySet<string> = new Set(["request_approval"]);
+
+/** A background task reports to its parent session; it does not message the operator itself. */
+export const NOT_IN_TASKS: ReadonlySet<string> = new Set(["notify_user", "offer_help"]);
 
 /** Tools that use a secret; the secret broker checks and runs them. */
 export const SECRET_TOOLS = new Set(["proxied_request", "run_with_secret"]);
@@ -269,36 +272,28 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
     traced.set({ "aoa.secret.use": true });
     return await dispatchSecretFill(ctx, call, seen);
   }
-  if (POLICY_EXEMPT.has(call.name)) {
-    // It always waits for the operator, so only a "never" rule changes anything.
-    const verdict = applyStandingRules(ctx.db, { decision: "ask", reason: "always asks" }, { tool: call.name, args: call.arguments });
-    if (verdict.decision === "deny") {
-      seen.verdict = verdict;
-      countRule(ctx, verdict, call.name);
-      return fail(call.id, `denied by policy: ${verdict.reason}`);
+  const verdict = policyVerdict(ctx, call);
+  notePolicy(traced, verdict, seen);
+  countRule(ctx, verdict, call.name);
+  if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
+  if (verdict.decision === "ask" && !ALWAYS_DEFERS.has(call.name)) {
+    if (ctx.subagent) {
+      return fail(call.id, `needs operator approval (${verdict.reason}). Do not retry; include this request in your report so the parent agent can ask for approval.`);
     }
-  } else {
-    const verdict = policyVerdict(ctx, call);
-    notePolicy(traced, verdict, seen);
-    countRule(ctx, verdict, call.name);
-    if (verdict.decision === "deny") return fail(call.id, `denied by policy: ${verdict.reason}`);
-    if (verdict.decision === "ask") {
-      if (ctx.subagent) {
-        return fail(call.id, `needs operator approval (${verdict.reason}). Do not retry; include this request in your report so the parent agent can ask for approval.`);
-      }
-      const problem = call.name === "save_routine" ? routineRequestProblem(ctx.config, call.arguments) : undefined;
-      if (problem) return fail(call.id, problem);
-      let target: Record<string, unknown> | undefined;
-      try {
-        // The operator decides on a page and an element, not on a bare ref.
-        target = ctx.browser && await browserTarget(ctx.browser, ctx.browserKey ?? ctx.sessionKey, call.name, call.arguments);
-      } catch (error) {
-        return failedCall(ctx, call, error);
-      }
-      const { page: _page, element: _element, ...args } = call.arguments;
-      const stored = target ? { ...call, arguments: { ...args, ...target } } : call;
-      return ctx.guard(() => deferToolCall(ctx, stored, verdict.reason));
+    // Its subagents work inside this run, which ends when a call waits.
+    if (call.name === "delegate") return fail(call.id, `denied by policy: ${verdict.reason}, and delegate cannot wait for approval`);
+    const problem = call.name === "save_routine" ? routineRequestProblem(ctx.config, call.arguments) : undefined;
+    if (problem) return fail(call.id, problem);
+    let target: Record<string, unknown> | undefined;
+    try {
+      // The operator decides on a page and an element, not on a bare ref.
+      target = ctx.browser && await browserTarget(ctx.browser, ctx.browserKey ?? ctx.sessionKey, call.name, call.arguments);
+    } catch (error) {
+      return failedCall(ctx, call, error);
     }
+    const { page: _page, element: _element, ...args } = call.arguments;
+    const stored = target ? { ...call, arguments: { ...args, ...target } } : call;
+    return ctx.guard(() => deferToolCall(ctx, stored, verdict.reason));
   }
   try {
     if (call.name.startsWith("mcp__")) {

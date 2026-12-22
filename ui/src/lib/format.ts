@@ -107,7 +107,13 @@ export function label(status: string | null | undefined): string {
 /** "every 1h" for a routine or timer interval, or its cron in words. */
 export function schedule(cron: string | null, everySeconds: number | null): string {
   if (cron) return cronWords(cron) ?? cron;
-  return everySeconds ? `every ${dur(everySeconds)}` : "once";
+  return everySeconds ? every(everySeconds) : "once";
+}
+
+/** "every 90m": exact, in the largest unit that divides it, where dur() would round to 2h. */
+export function every(seconds: number): string {
+  const [size, unit] = ([[86_400, "d"], [3600, "h"], [60, "m"]] as const).find(([value]) => seconds % value === 0) ?? [1, "s"];
+  return `every ${seconds / size}${unit}`;
 }
 
 const CRON_ALIASES: Readonly<Record<string, string>> = {

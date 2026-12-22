@@ -99,9 +99,13 @@ export type UsageRow = {
   costUsd: number;
 };
 
+/** Midnight UTC `days - 1` days ago, so that a window is whole days, today included, and its total is the sum of its bars. */
+function firstDay(days: number): string {
+  return `${new Date(Date.now() - (days - 1) * 86_400_000).toISOString().slice(0, 10)}T00:00:00.000Z`;
+}
+
 /** Tokens and estimated cost per day and agent (routines count under routine:<name>). */
 export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[] {
-  const since = new Date(Date.now() - days * 86_400_000).toISOString();
   return db.query<UsageRow, [string, string]>(
     `SELECT substr(created_at, 1, 10) AS day,
             COALESCE(agent, CASE WHEN session_key LIKE 'routine:%' THEN session_key
@@ -113,17 +117,16 @@ export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[
             ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
      FROM run_log WHERE inbox_id = ? AND created_at >= ?
      GROUP BY day, agent ORDER BY day DESC, costUsd DESC`,
-  ).all(inboxId, since);
+  ).all(inboxId, firstDay(days));
 }
 
 /** The same sums over every agent and day. Reads only an index (read_run_log_day), so a dashboard can ask often. */
 export function getUsageTotals(db: Db, days = 7, inboxId = "default"): Omit<UsageRow, "day" | "agent"> {
-  const since = new Date(Date.now() - days * 86_400_000).toISOString();
   return db.query<Omit<UsageRow, "day" | "agent">, [string, string]>(
     `SELECT COUNT(*) AS runs, COALESCE(SUM(tokens_in), 0) AS tokensIn, COALESCE(SUM(tokens_out), 0) AS tokensOut,
             ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
      FROM run_log WHERE inbox_id = ? AND created_at >= ?`,
-  ).get(inboxId, since) ?? { runs: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
+  ).get(inboxId, firstDay(days)) ?? { runs: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
 }
 
 /** Values for the OpenTelemetry observable gauges; see observeRuntime in ops/telemetry.ts. */

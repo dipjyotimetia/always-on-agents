@@ -16,7 +16,7 @@ import { createDeferredCall, getDeferredCall, markDeferredExecuted } from "../pe
 import { DEFAULT_POLICY, allowsUntrustedRead, evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
 import { applyStandingRules, commandFolder, guardedPaths, noteRuleUse, targetRefusal } from "../policy/rules.js";
 import { routineRequestProblem } from "../timers/routine-request.js";
-import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
+import { loadMcpConfig, expandEnv, type McpServerSpec } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
 import { checkpoint } from "../tools/checkpoint.js";
 import { realResolve, resolveForRead, resolveForSearch, resolveForWrite } from "../tools/fs.js";
@@ -27,7 +27,7 @@ import { resolveSandbox, scrubbedEnv, workspaceCwd } from "../tools/sandbox.js";
 import { eventsPrompt, interruptedNote, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import { SdkToolLog } from "./sdk-tool-log.js";
-import { approvalSummary, CORE_TOOLS, PARENT_ONLY } from "./dispatch.js";
+import { ALWAYS_DEFERS, approvalSummary, CORE_TOOLS, NOT_IN_TASKS, PARENT_ONLY } from "./dispatch.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventLinks, eventsTainted, finishWithoutModel, type RunResult, type RunServices, type RunUsage } from "./loop.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
@@ -41,6 +41,7 @@ import type { AgentMessage, ModelUsage, RunOutcome, ToolCall } from "./types.js"
 import { callCost, roundUsd } from "../ops/pricing.js";
 import type { Db } from "../core/db.js";
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
+import { reportTask } from "../inbox/tasks.js";
 import type { Brain } from "./types.js";
 import type { LiveRun } from "../ops/live.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
@@ -74,8 +75,16 @@ function listsTool(patterns: readonly string[], name: string): boolean {
   return patterns.some((pattern) => globMatch(pattern, name) || (native !== undefined && globMatch(pattern, native)));
 }
 
-/** Why the agent a run works as may not use a tool. The native engine offers its core tools whatever the list says. */
-function notForAgent(patterns: readonly string[] | undefined, name: string): PolicyVerdict | undefined {
+/**
+ * Why the agent that makes a call may not use a tool. The SDK holds its subagents to their own lists, but
+ * one without a list is offered everything, so what no subagent may have is refused here. The agent a run
+ * works as keeps the core tools whatever its list says, as in the native engine.
+ */
+function notForAgent(patterns: readonly string[] | undefined, name: string, subagent: boolean): PolicyVerdict | undefined {
+  if (subagent) {
+    return PARENT_ONLY.has(name)
+      ? { decision: "deny", reason: `subagents cannot use ${name}; put what is needed in your report to the parent agent` } : undefined;
+  }
   // ToolSearch only loads the definitions of tools that are checked here when they are called.
   if (!patterns || CORE_TOOLS.has(name) || name === "ToolSearch" || listsTool(patterns, name)) return undefined;
   return { decision: "deny", reason: `tool ${name} is not available to this agent` };
@@ -261,6 +270,7 @@ function precheck(
   };
   const decided = evaluatePolicy(opts.policy, call);
   const verdict = opts.db ? applyStandingRules(opts.db, decided, call) : decided;
+  if (ALWAYS_DEFERS.has(name) && verdict.decision === "ask") return { ...verdict, decision: "allow" };
   if (allowsUntrustedRead(opts.config.webReadUntrusted, verdict, { tool: name, args: input }, (url) => opts.links?.has(url) ?? false)) {
     return { decision: "allow", reason: "reads a public address this run was given" };
   }
@@ -310,7 +320,7 @@ export function createPolicyHook(opts: {
     const name = sdkToolName(input.tool_name, input.mcp_server);
     opts.calls?.open(input.tool_use_id, { tool: name, args, agent: input.agent_type, tainted: opts.taint.value });
     // Bash keeps its folder between calls, so checks use the session's current one.
-    const barred = input.agent_id === undefined ? notForAgent(opts.agentTools, name) : undefined;
+    const barred = notForAgent(opts.agentTools, name, input.agent_id !== undefined);
     const checked = barred ?? precheck(opts, name, args, input.cwd);
     const refused = checked.decision === "deny" ? undefined
       : await refusedUrl(opts.config, name, args) ?? await refusedSearch(opts, name, args, input.cwd, checked.decision === "ask");
@@ -379,7 +389,7 @@ export function createPermissionGate(opts: {
     // written before that, so it is judged by the mark it was made under.
     const taint = { value: opts.taints?.get(options.toolUseID) ?? opts.taint.value };
     opts.taints?.delete(options.toolUseID);
-    const barred = options.agentID === undefined ? notForAgent(opts.agentTools, name) : undefined;
+    const barred = notForAgent(opts.agentTools, name, options.agentID !== undefined);
     const checked = barred ?? precheck({ ...opts, taint }, name, input, folder);
     // Deny (path rules, hardline, policy) wins even over an operator grant.
     if (checked.decision === "deny") return refuse(`denied: ${checked.reason}`, checked.reason);
@@ -465,7 +475,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     }
     try {
       const execution = await executeApprovedCall({
-        db, deferredId: id, inboxId, sessionKey, guard, config,
+        db, deferredId: id, inboxId, sessionKey, guard, config, policy,
         signal: opts.signal ?? new AbortController().signal,
         ...(services.mcp ? { mcp: services.mcp } : {}),
         ...(services.plugins ? { plugins: services.plugins } : {}),
@@ -534,7 +544,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
   const taskPayload = task ? parse(task.payload) : undefined;
   const agentName = routineContext?.agent || stringField(recordOrEmpty(taskPayload), "agent") || undefined;
-  const { taskId: parentTaskId, goal: taskGoal, fresh: freshSession } = recordOrEmpty(taskPayload);
+  const { fresh: freshSession } = recordOrEmpty(taskPayload);
   const agent = agentName ? agents.get(agentName) : undefined;
   if (agentName && !agent) throw new Error(`unknown agent: ${agentName}`);
   if (agent) opts.onAgent?.(agent.name);
@@ -548,7 +558,13 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const toolCtx: ToolContext = {
     db, config, inboxId, sessionKey, taint, eventIds: events.map((event) => event.id),
   };
+  const redact = (text: string) => services.secrets?.redact(text) ?? text;
+  /** The runtime's own tools. Like the native engine's, their results never show a secret's value. */
   const runTool = async (name: string, args: Record<string, unknown>) => {
+    const result = await runUnredacted(name, args);
+    return { ...result, content: result.content.map((block) => ({ ...block, text: redact(block.text) })) };
+  };
+  const runUnredacted = async (name: string, args: Record<string, unknown>) => {
     if (BROWSER_TOOLS.has(name)) {
       if (!services.browser) return { content: [{ type: "text" as const, text: "browser control is turned off" }], isError: true };
       try {
@@ -576,9 +592,6 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         return { content: [{ type: "text" as const, text: errorMessage(error) }], isError: true };
       }
     }
-    if (taskPayload && name === "offer_help") {
-      return { content: [{ type: "text" as const, text: "background tasks report to their parent session and cannot send offers" }], isError: true };
-    }
     const spawnAgent = name === "spawn_task" ? stringField(args, "agent") : undefined;
     if (spawnAgent && !agents.has(spawnAgent)) {
       return { content: [{ type: "text" as const, text: `unknown agent: ${spawnAgent}` }], isError: true };
@@ -594,7 +607,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     if (name === "record_silence" && result.ok) silenceReason = result.content.replace(/^silence:/, "");
     return { content: [{ type: "text" as const, text: result.content }], isError: !result.ok };
   };
-  const runtimeTools = [
+  const allRuntimeTools = [
     tool("notify_user", "Send the operator a message through the outbox.", { text: z.string() }, (a) => runTool("notify_user", a)),
     tool("record_silence", "Choose not to message the operator; record why.", { reason: z.string() }, (a) => runTool("record_silence", a)),
     tool("set_followup", "Wake this session again later.", { inSeconds: z.number(), note: z.string() }, (a) => runTool("set_followup", a)),
@@ -671,6 +684,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       }, (a) => runTool("read_email_attachment", a)),
     ] : []),
   ];
+  const runtimeTools = allRuntimeTools.filter((item) => !(taskPayload && NOT_IN_TASKS.has(item.name)));
   const subagentTools = runtimeTools.map((item) => item.name).filter((name) => !PARENT_ONLY.has(name));
   // One per query: a server stays bound to the query it was first given to.
   const runtimeServer = () => createSdkMcpServer({ name: "runtime", version: "0.2.0", tools: runtimeTools });
@@ -678,7 +692,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const mcpServers: Record<string, McpServerConfig> = {};
   for (const [name, spec] of Object.entries(loadMcpConfig(config.mcpConfigPath).servers)) {
     if (name === "runtime") continue; // reserved for the runtime's own tools
-    mcpServers[name] = { type: "stdio", command: spec.command, args: spec.args ?? [], env: expandEnv(spec.env) };
+    mcpServers[name] = sdkMcpServer(spec);
   }
 
   const sdkHome = path.join(config.dataDir, "sdk-home");
@@ -691,7 +705,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const skills = listSkills(config.skillsDir).map((item) => `- ${item.name}: ${item.description} (read ${path.join(item.dir, "SKILL.md")})`).join("\n");
   const append = [
     `You are ${config.agentName}, an always-on agent on the operator's Linux machine. Work briefly and prefer silence.`,
-    "End every run with exactly one of: mcp__runtime__notify_user (the operator should know), mcp__runtime__record_silence (nothing worth sending), or stopping after a deferred approval.",
+    taskPayload ? "" : "End every run with exactly one of: mcp__runtime__notify_user (the operator should know), mcp__runtime__record_silence (nothing worth sending), or stopping after a deferred approval.",
     "Use mcp__runtime__write_memory for facts you must keep and mcp__runtime__search_sessions to look up earlier conversations.",
     "Record durable preferences, decisions, corrections and lessons with mcp__runtime__buffer_note as they come up. Unsolicited suggestions go only through mcp__runtime__offer_help.",
     "mcp__runtime__wallet_balance shows the spend purse when one has been funded. You cannot add credits.",
@@ -896,17 +910,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     ).run(inboxId, sessionKey, JSON.stringify(events.map((event) => event.id)), outcome.type,
       outcome.type === "silence" ? outcome.reason : outcome.type === "error" ? outcome.error : null,
       usage.inputTokens, usage.outputTokens, agent?.name ?? null, costUsd, currentTraceId() ?? null);
-    const parentSessionKey = taskPayload ? stringField(taskPayload, "parentSessionKey") : undefined;
-    if (taskPayload && task && outcome.type !== "deferred" && outcome.type !== "error" &&
-        parentSessionKey !== undefined) {
-      db.prepare(
-        `INSERT OR IGNORE INTO events (inbox_id, source, source_id, session_key, payload, max_attempts)
-         VALUES (?, 'task_result', ?, ?, ?, ?)`,
-      ).run(inboxId, `${String(parentTaskId ?? task.id)}:${events.map((event) => event.id).join(",")}`, parentSessionKey, JSON.stringify({
-        type: "task_result", taskId: parentTaskId, agent: agent?.name ?? "general",
-        goal: taskGoal, outcome: outcome.type, report: finalText.slice(0, 20_000), tainted: taint.value,
-      }), config.eventMaxAttempts);
-    }
+    if (task) reportTask(db, config, { task, events, agent: agent?.name, outcome: outcome.type, report: finalText, tainted: taint.value });
     opts.onCommit?.(outcome);
   });
   return { outcome, transcript, eventIds: events.map((event) => event.id), usage };
@@ -927,6 +931,17 @@ function savedTaint(db: Db, inboxId: string, sessionKey: string, initial: boolea
   };
   taint.value = initial;
   return taint;
+}
+
+/**
+ * A server from mcp.json, as the SDK starts it: with the SDK's own environment underneath, so the model
+ * key is blanked unless the server lists it, and in the SDK's folder, so a shell moves to the server's.
+ */
+export function sdkMcpServer(spec: McpServerSpec): McpServerConfig {
+  const args = spec.args ?? [];
+  const env = { ANTHROPIC_API_KEY: "", ...expandEnv(spec.env) };
+  if (spec.cwd === undefined) return { type: "stdio", command: spec.command, args, env };
+  return { type: "stdio", command: "/bin/sh", args: ["-c", 'cd -- "$1" && shift && exec "$@"', "sh", spec.cwd, spec.command, ...args], env };
 }
 
 /** What a search found, without the query and the comments, which a model wrote. */

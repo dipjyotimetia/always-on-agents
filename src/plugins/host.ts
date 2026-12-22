@@ -6,7 +6,8 @@ import type { Connector } from "../gateway/types.js";
 import type { PluginProblem, PluginStatus } from "../http/ui/types.js";
 import { insertEvent } from "../inbox/store.js";
 import { log } from "../ops/log.js";
-import { DeliveryRejected } from "../outbox/dispatcher.js";
+import { DeliveryRejected, type Delivery } from "../outbox/dispatcher.js";
+import { externalFromDelivery } from "../outbox/external.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { abortable } from "../util/abort.js";
@@ -15,7 +16,7 @@ import { isRecord, tryParseJson } from "../util/json.js";
 import { builtinPlugins } from "./builtin/index.js";
 import { findPlugin, loadPluginConfig, settingsProblem, type PluginEntry } from "./config.js";
 import {
-  MAX_EVENT_CHARS, type Plugin, type PluginContext, type PluginParts, type PluginState, type PluginTool,
+  MAX_EVENT_CHARS, type Plugin, type PluginContext, type PluginMessage, type PluginParts, type PluginState, type PluginTool,
 } from "./types.js";
 
 /** Runs the plugins that plugins.json turns on and connects them to the inbox, the tools and the outbox. */
@@ -24,6 +25,8 @@ export const PLUGIN_SOURCE = "plugin";
 /** Tool names are plugin_<plugin>__<tool>. */
 export const PLUGIN_TOOL_PREFIX = "plugin_";
 
+/** Every part a plugin can have; a record, so that a new one cannot be forgotten here. */
+const PARTS: Readonly<Record<keyof PluginParts, true>> = { poll: true, start: true, tools: true, outbound: true, status: true };
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,23}$/;
 const MIN_POLL_SECONDS = 30;
 const MAX_BACKOFF_MS = 60 * 60_000;
@@ -114,14 +117,24 @@ export class PluginHost {
   }
 
   private setUp(plugin: Plugin, builtIn: boolean, entry: PluginEntry): Running {
-    const parts = plugin.setup(this.context(plugin.name, plugin.settings.parse(entry.settings)));
+    const settings = plugin.settings.parse(entry.settings);
+    refusePromise(settings, "settings.parse must not be async");
+    const parts = plugin.setup(this.context(plugin.name, settings));
     // A plugin file is not type-checked, so its mistakes are found here rather than in a run.
     refusePromise(parts, "setup must return its parts, not a promise");
     if (typeof parts !== "object" || parts === null) throw new Error("setup must return an object with the plugin's parts");
+    // A misspelled part would do nothing, without a word.
+    const unknown = Object.keys(parts).filter((key) => !Object.hasOwn(PARTS, key));
+    if (unknown.length > 0) throw new Error(`setup returned ${unknown.join(", ")}; this build knows the parts ${Object.keys(PARTS).join(", ")}`);
+    if (parts.poll && typeof parts.poll.run !== "function") throw new Error("poll needs a run function");
+    for (const key of ["start", "status"] as const) {
+      if (parts[key] !== undefined && typeof parts[key] !== "function") throw new Error(`${key} must be a function`);
+    }
     const names = new Set<string>();
     for (const tool of parts.tools ?? []) {
       if (!TOOL_NAME.test(tool.name) || names.has(tool.name)) throw new Error(`invalid or repeated tool name: ${tool.name}`);
       if (!isRecord(tool.input) || tool.input.type !== "object") throw new Error(`tool ${tool.name} needs an input: a JSON schema with type "object"`);
+      if (typeof tool.readOnly !== "boolean") throw new Error(`tool ${tool.name} needs readOnly: true when it only reads, otherwise false`);
       if (typeof tool.run !== "function") throw new Error(`tool ${tool.name} needs a run function`);
       names.add(tool.name);
     }
@@ -143,7 +156,7 @@ export class PluginHost {
       settings,
       state: pluginState(db, name),
       emit: (event) => {
-        for (const field of ["id", "topic"] as const) {
+        for (const field of ["id", "topic", "title"] as const) {
           if (typeof event[field] !== "string" || !event[field]) throw new Error(`an event needs ${field}, a string that is not empty`);
         }
         const payload = { type: "plugin_event", plugin: name, title: event.title, data: event.data };
@@ -165,8 +178,19 @@ export class PluginHost {
         enqueueOutbox(db, { channel: "notification", body: text, idempotencyKey: `plugin:${name}:${key}` });
       },
       secret: (ref, options) => this.secrets.resolveRef(ref, `plugin:${name}`, options),
-      log: (message, fields) => log.info("plugin.log", { plugin: name, message, ...fields }),
+      log: (message, fields) => log.info("plugin.log", {
+        plugin: name, message: this.secrets.redact(String(message)), ...(fields ? { fields: this.logFields(fields) } : {}),
+      }),
     };
+  }
+
+  /** Nested in the line, so that none can pass for the runtime's own. A plugin must not fail on what it logs. */
+  private logFields(fields: Record<string, unknown>): unknown {
+    try {
+      return this.secrets.redactValue(fields);
+    } catch {
+      return "could not be written as JSON";
+    }
   }
 
   get size(): number {
@@ -217,7 +241,9 @@ export class PluginHost {
       start: () => Promise.resolve(),
       accepts: (message) => {
         try {
-          const accepted = outbound.accepts(message);
+          const external = pluginMessage(message);
+          if (!external) return false;
+          const accepted = outbound.accepts(external);
           // A promise would count as yes, for every message.
           refusePromise(accepted, "accepts must not be async");
           return accepted;
@@ -227,8 +253,10 @@ export class PluginHost {
         }
       },
       deliver: async (message, signal) => {
+        const external = pluginMessage(message);
+        if (!external) throw new DeliveryRejected("not an external message");
         try {
-          await outbound.deliver(message, signal);
+          await outbound.deliver(external, signal);
         } catch (error) {
           // Only the plugin knows that nothing went out; any other failure may have been a send.
           if (isRecord(error) && error["notSent"] === true) throw new DeliveryRejected(this.problem(error));
@@ -402,6 +430,12 @@ export class PluginHost {
     }
     return rows;
   }
+}
+
+/** An approved message as plugins see it: what was approved, without the outbox's own fields. */
+function pluginMessage(delivery: Delivery): PluginMessage | undefined {
+  const external = externalFromDelivery(delivery);
+  return external && { ...external, idempotencyKey: delivery.idempotencyKey };
 }
 
 function healthy(): Health {

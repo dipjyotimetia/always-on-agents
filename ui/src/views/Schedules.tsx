@@ -6,6 +6,7 @@ import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
@@ -16,7 +17,6 @@ import { keys, useAction, useCatalog, useRoutineHistory, useSchedules } from "..
 import { useRecordDraft } from "../lib/record-draft.js";
 import { addCondition, CONDITION_OPS, routineBody, routineDraft, START_LABELS, STARTS, startsWhen, withRoutine, type RoutineDraft } from "../lib/routine-form.js";
 import { formatRoute, NEW_ROUTINE, sessionHref, type ViewProps } from "../lib/route.js";
-import { FormProblem } from "./FormProblem.js";
 
 const routineHref = (name: string) => formatRoute({ view: "schedules", param: name });
 

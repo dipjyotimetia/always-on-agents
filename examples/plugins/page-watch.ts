@@ -3,9 +3,10 @@
 //
 //   { "plugins": { "page-watch": { "settings": { "url": "https://example.com/status" } } } }
 //
-// The type import is erased when the file is loaded, so the package need not be installed.
+// The type import is erased when the file is loaded. For types in your editor, copy
+// src/plugins/types.ts next to this file as plugin-api.ts.
 // Every part a plugin can have is described in docs/plugins.md.
-import type { Plugin } from "always-on-agents";
+import type { Plugin } from "./plugin-api.ts";
 import { createHash } from "node:crypto";
 
 type Settings = { url: string };

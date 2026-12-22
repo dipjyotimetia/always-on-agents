@@ -6,7 +6,7 @@ import { describeCall } from "../ui/src/lib/describe-call.js";
 import {
   clearDeposit, clearDrafts, depositKey, moveNewDraft, readDeposit, readDraft, readQueued, subscribeDrafts, takeDraft, updateQueued, writeDeposit, writeDraft,
 } from "../ui/src/lib/drafts.js";
-import { prettyJson } from "../ui/src/lib/format.js";
+import { prettyJson, schedule } from "../ui/src/lib/format.js";
 import { withServer } from "../ui/src/lib/mcp-form.js";
 import { streamNotice } from "../ui/src/lib/attention.js";
 import { initialLiveState, liveReducer } from "../ui/src/lib/live-reducer.js";
@@ -294,4 +294,11 @@ it("names the message a conversation could not handle, until a later one is", ()
   expect(failedEvent([event(3, "done"), event(2, "dead")])).toBeUndefined();
   expect(failedEvent([event(3, "running")])).toBeUndefined();
   expect(failedEvent([])).toBeUndefined();
+});
+
+describe("how often something repeats", () => {
+  it("is said exactly, never rounded", () => {
+    expect([60, 90, 3_600, 5_400, 86_400, 129_600].map((seconds) => schedule(null, seconds)))
+      .toEqual(["every 1m", "every 90s", "every 1h", "every 90m", "every 1d", "every 36h"]);
+  });
 });

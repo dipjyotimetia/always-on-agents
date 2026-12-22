@@ -1,13 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { z } from "zod";
+import { SECRET_TOOLS, SYSTEM_TOOLS } from "../src/agent/dispatch.js";
+import { APPROVABLE_RUNTIME_TOOLS, TOOL_DEFS } from "../src/agent/tool-registry.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { DeliveryRejected, DeliveryUnreachable, runDispatcher } from "../src/outbox/dispatcher.js";
 import { enqueueOutbox, retryOutbox } from "../src/outbox/store.js";
 import { PluginHost } from "../src/plugins/host.js";
+import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
+import { BROWSER_TOOLS } from "../src/tools/browser.js";
 import { definePlugin, type Plugin, type PluginContext } from "../src/plugins/types.js";
 
 let root: string;
@@ -121,7 +125,7 @@ describe("a plugin that ignores its signal", () => {
 describe("plugin delivery", () => {
   const status = () => runtime.db.query<{ status: string; attempts: number; meta: string }, []>("SELECT status, attempts, meta FROM outbox ORDER BY id DESC").get();
   const dispatch = async (plugins: PluginHost) => {
-    enqueueOutbox(runtime.db, { channel: "external", body: "hi" });
+    enqueueOutbox(runtime.db, { channel: "external", body: "To: @ann\n\nhi", meta: { external: { to: ["@ann"], body: "hi" } } });
     await runDispatcher({ db: runtime.db, config: runtime.config, once: true, deliver: routeDelivery({ connectors: plugins.connectors() }) });
   };
 
@@ -252,8 +256,97 @@ describe("the service process", () => {
   });
 });
 
+describe("the plugin interface", () => {
+  const file = (name: string, source: string) => {
+    const dir = path.join(runtime.config.dataDir, "plugins");
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true, mode: 0o755 });
+    writeFileSync(path.join(dir, name), source, { mode: 0o644 });
+  };
+  const load = (...names: string[]) => {
+    writeFileSync(runtime.config.pluginsConfigPath, JSON.stringify({ plugins: Object.fromEntries(names.map((name) => [name, {}])) }));
+    return new PluginHost({ db: runtime.db, config: runtime.config, secrets: runtime.secrets });
+  };
+
+  it("imports nothing, so that it stands on its own beside a plugin", () => {
+    const types = path.join(import.meta.dir, "../src/plugins/types.ts");
+    expect(new Bun.Transpiler({ loader: "ts" }).scanImports(readFileSync(types, "utf8"))).toEqual([]);
+    expect(readFileSync(types, "utf8")).not.toMatch(/^import /m);
+    file("own/plugin-api.ts", readFileSync(types, "utf8"));
+    file("own/node_modules/dep/package.json", '{"name":"dep","type":"module","exports":"./index.js"}');
+    file("own/node_modules/dep/index.js", 'export const label = "from a dependency";');
+    file("own/index.ts", `import { definePlugin } from "./plugin-api.ts"; import { label } from "dep";
+      export default definePlugin<unknown>({ apiVersion: 1, name: "own", description: "d", settings: { parse: (value: unknown) => value },
+        setup: () => ({ status: () => [{ label, value: "yes" }] }) });`);
+    const plugins = load("own");
+    expect(plugins.problems).toEqual([]);
+    expect(plugins.status()[0]?.facts).toEqual([{ label: "from a dependency", value: "yes" }]);
+  });
+
+  it("says that a plugin is for another version, whatever its shape, or that it names none", () => {
+    file("next.ts", 'export default { apiVersion: 2, name: "next", create() {} };');
+    file("none.ts", 'export default { name: "none", description: "d", settings: { parse() {} }, setup: () => ({}) };');
+    expect(load("next", "none").problems).toEqual([expect.stringContaining("written for plugin API 2"), expect.stringContaining("needs apiVersion: 1")]);
+  });
+
+  it("runs the operator's own file when a built-in plugin has the same name", () => {
+    file("x.ts", 'export default { apiVersion: 1, name: "x", description: "mine", settings: { parse() {} }, setup: () => ({}) };');
+    expect(load("x").status()).toEqual([expect.objectContaining({ name: "x", description: "mine", builtIn: false, state: "running" })]);
+  });
+
+  it("refuses what would silently do nothing, or run without asking", () => {
+    const go = { name: "go", description: "d", input: { type: "object", properties: {} }, run: async () => "" };
+    const plugins = host({
+      a: () => ({ pol: { everySeconds: 60, run: async () => undefined } }), b: () => ({ poll: { everySeconds: 60 } }),
+      c: () => ({ start: true }), d: () => ({ tools: [{ ...go, readOnly: "false" }] }),
+    });
+    expect(plugins.names).toEqual([]);
+    expect(plugins.problems).toEqual(["setup returned pol", "poll needs a run", "start must be", "needs readOnly"].map((text) => expect.stringContaining(text)));
+  });
+
+  it("gives outbound the approved message, not the outbox's row", async () => {
+    let seen: unknown;
+    const [connector] = host({ a: () => ({ outbound: { accepts: () => true, deliver: async (message: unknown) => { seen = message; } } }) }).connectors();
+    const row = { id: 1, inboxId: "default", channel: "external", body: "To: @ann", meta: { deferredId: "d", external: { to: ["@ann"], subject: "s", body: "hi" } }, idempotencyKey: "k" };
+    await connector?.deliver(row, new AbortController().signal);
+    expect(seen).toEqual({ to: ["@ann"], cc: [], subject: "s", body: "hi", idempotencyKey: "k" });
+  });
+
+  it("logs under the plugin's name, without secrets", async () => {
+    let context: PluginContext | undefined;
+    host({ a: (given) => { context = given; return {}; } });
+    process.env["DEEP_PLUGIN_KEY"] = "a-very-secret-key";
+    const lines = spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await context?.secret("env:DEEP_PLUGIN_KEY");
+      context?.log("with a-very-secret-key", { type: "audit", plugin: "b", url: "https://x/?key=a-very-secret-key" });
+      context?.log("odd", { big: 5n });
+      const written = lines.mock.calls.map(([line]) => JSON.parse(String(line)));
+      expect(written).toEqual([
+        expect.objectContaining({ type: "plugin.log", plugin: "a", fields: expect.objectContaining({ type: "audit" }) }),
+        expect.objectContaining({ type: "plugin.log", message: "odd" }),
+      ]);
+      expect(JSON.stringify(written)).not.toContain("a-very-secret-key");
+    } finally {
+      lines.mockRestore();
+      delete process.env["DEEP_PLUGIN_KEY"];
+    }
+  });
+});
+
+describe("a built-in tool", () => {
+  // docs/development.md, "Add a tool": what a forgotten step would leave broken without a word.
+  const asks = (name: string, tainted: boolean) => evaluatePolicy(DEFAULT_POLICY, { tool: name, args: {}, tainted }).decision === "ask";
+
+  it("has a default policy, and can run after an approval when it may ask", () => {
+    const names = TOOL_DEFS.map((def) => def.name);
+    expect(names.filter((name) => !Object.hasOwn(DEFAULT_POLICY.defaults, name))).toEqual([]);
+    const runs = new Set([...SYSTEM_TOOLS, ...BROWSER_TOOLS, ...SECRET_TOOLS, ...APPROVABLE_RUNTIME_TOOLS]);
+    expect(names.filter((name) => (asks(name, false) || asks(name, true)) && !runs.has(name))).toEqual([]);
+  });
+});
+
 describe("a plugin that answers with a promise where a value is needed", () => {
-  const message = { id: 1, inboxId: "default", channel: "external", body: "hi", meta: {}, idempotencyKey: "k" };
+  const message = { id: 1, inboxId: "default", channel: "external", body: "hi", meta: { external: { to: ["@ann"], body: "hi" } }, idempotencyKey: "k" };
 
   it("does not take every approved message", () => {
     const plugins = host({ a: () => ({ outbound: { accepts: async () => false, deliver: async () => undefined } }) });

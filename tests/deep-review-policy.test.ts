@@ -2,10 +2,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { dispatchTool, policyVerdict, type DispatchContext } from "../src/agent/dispatch.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { dispatchTool, PARENT_ONLY, policyVerdict, type DispatchContext } from "../src/agent/dispatch.js";
 import { wrapUntrusted } from "../src/agent/injection.js";
 import { runAgent } from "../src/agent/loop.js";
-import { runSdkAgent } from "../src/agent/sdk-engine.js";
+import { runSdkAgent, sdkMcpServer } from "../src/agent/sdk-engine.js";
 import type { Brain, ToolCall } from "../src/agent/types.js";
 import type { Config } from "../src/core/config.js";
 import { isSessionTainted } from "../src/core/db.js";
@@ -374,5 +376,165 @@ describe("planted text", () => {
   it("says when outside text was cut", () => {
     expect(wrapUntrusted("x".repeat(20_001))).toContain("[cut: 20000 of 20001 characters shown]");
     expect(wrapUntrusted("x".repeat(20_000))).not.toContain("[cut: ");
+  });
+});
+
+describe("rules hold on every path to a tool", () => {
+  const asking = (tool: string): Policy => ({ ...DEFAULT_POLICY, defaults: { ...DEFAULT_POLICY.defaults, [tool]: "ask" } });
+  const approveDeferred = (id: string) => {
+    runtime.db.run("UPDATE deferred_calls SET status = 'approved' WHERE id = ?", [id]);
+    return executeApprovedCall({
+      db: runtime.db, config: runtime.config, inboxId: "default", sessionKey: "s", deferredId: id,
+      signal: new AbortController().signal, guard: (work) => work(),
+    });
+  };
+
+  it("denies an approved call whose link now leads to a refused file", async () => {
+    mkdirSync(path.join(ws, "private"));
+    writeFileSync(path.join(ws, "private/key"), "PRIVATE");
+    writeFileSync(path.join(ws, "fine"), "fine");
+    symlinkSync("fine", path.join(ws, "link"));
+    const policy = withRules({ tool: "read_file", path: `${ws}/private/**`, decision: "deny" }, { tool: "read_file", decision: "ask" });
+    const asked = await dispatchTool(context(policy), call("read_file", { path: "link" }));
+    expect(asked.deferred).toBe(true);
+    rmSync(path.join(ws, "link"));
+    symlinkSync("private/key", path.join(ws, "link"));
+    const { id, done } = approve("read_file", { path: "link" }, { policy });
+    expect(await done).toEqual({ ok: false, result: { error: expect.stringContaining("denied by policy") } });
+    expect(getDeferredCall(runtime.db, id)?.status).toBe("failed");
+  });
+
+  it("denies an approved call under a rule newer than the request", async () => {
+    addStandingRule(runtime.db, { tool: "run_command", decision: "deny", command: "touch" }, { workspaceDir: ws, actor: "op" });
+    addStandingRule(runtime.db, { tool: "send_external", decision: "deny" }, { workspaceDir: ws, actor: "op" });
+    expect(await approve("run_command", { command: "touch made" }).done).toMatchObject({ ok: false });
+    expect(existsSync(path.join(ws, "made"))).toBe(false);
+    expect(await approve("send_external", { to: "a@b.example", subject: "s", body: "b" }).done).toMatchObject({ ok: false });
+    expect(runtime.db.query("SELECT 1 FROM outbox WHERE channel = 'external'").all()).toEqual([]);
+  });
+
+  it("keeps the last good policy for an approved call when policy.json is broken", async () => {
+    writeFileSync(path.join(ws, "a.txt"), "needle");
+    writeFileSync(runtime.config.policyPath, "{");
+    expect(await approve("search_files", { pattern: "needle" }, { policy: DEFAULT_POLICY }).done).toMatchObject({ ok: true });
+  });
+
+  it("lets policy.json refuse request_approval", async () => {
+    const send = call("request_approval", { args: { to: "a@b.example", subject: "s", body: "b" }, reason: "r" });
+    expect(await dispatchTool(context(withRules({ tool: "request_approval", decision: "deny" })), send)).toMatchObject({ ok: false });
+    expect(await dispatchTool(context(asking("request_approval")), send)).toMatchObject({ ok: true, deferred: true });
+  });
+
+  it("runs any runtime tool that policy.json makes ask, and refuses delegate, which cannot wait", async () => {
+    for (const text of ["same words", "same words"]) {
+      const asked = await dispatchTool(context(asking("notify_user")), call("notify_user", { text }));
+      expect(await approveDeferred(asked.deferredId!)).toMatchObject({ ok: true, result: { output: "enqueued" } });
+    }
+    const note = await dispatchTool(context(asking("write_memory")), call("write_memory", { path: "notes/a.md", content: "kept" }));
+    expect(await approveDeferred(note.deferredId!)).toMatchObject({ ok: true });
+    expect(readFileSync(path.join(runtime.config.memoryDir, "notes/a.md"), "utf8")).toContain("kept");
+    writeFileSync(path.join(runtime.config.memoryDir, "notes/b.md"), "provenance: inferred_untrusted\n\nplanted");
+    const read = await dispatchTool(context(asking("read_memory")), call("read_memory", { path: "notes/b.md" }));
+    expect(await approveDeferred(read.deferredId!)).toMatchObject({ ok: true, result: { untrusted: true } });
+    expect(await dispatchTool(context(asking("delegate")), call("delegate", { tasks: [{ goal: "x" }] })))
+      .toMatchObject({ ok: false, content: expect.stringContaining("cannot wait for approval") });
+  });
+
+  it("holds a run that works as an agent to the agent's max_turns", async () => {
+    let turns = 0;
+    const brain: Brain = {
+      complete: () => {
+        turns += 1;
+        return Promise.resolve({ type: "tool_calls", content: "", toolCalls: [call("list_goals", { status: turns % 2 ? "active" : "paused" })] });
+      },
+    };
+    const { event } = insertEvent(runtime.db, {
+      source: "task", sourceId: "t", sessionKey: "task:t", payload: { type: "task", taskId: "t", goal: "g", agent: "brief", parentSessionKey: "s" },
+    });
+    await runAgent({
+      db: runtime.db, config: runtime.config, brain, inboxId: "default", sessionKey: "task:t", events: [event!],
+      services: { agents: new Map([["brief", { name: "brief", description: "", prompt: "p", tools: ["read_file"], maxTurns: 2 }]]) },
+    });
+    expect(turns).toBe(2);
+  });
+});
+
+describe("the SDK engine keeps the native engine's limits", () => {
+  /** Runs one SDK batch and hands over its options: the hook's answer per call, and a client of the runtime server. */
+  async function withSdk(
+    source: "cli" | "task", use: (sdk: { ask: (tool: string, agentId?: string) => Promise<unknown>; client: Client }) => Promise<void>,
+  ) {
+    const sessionKey = source === "task" ? "task:t" : "sdk";
+    const { event } = insertEvent(runtime.db, {
+      source, sourceId: "t", sessionKey, payload: { type: source, taskId: "t", goal: "g", parentSessionKey: "parent", text: "go" },
+    });
+    let failed: unknown;
+    await runSdkAgent({
+      db: runtime.db, config: runtime.config, brain: runtime.brain, inboxId: "default", sessionKey, events: [event!], services: runtime.services(),
+      async *queryImpl({ options }) {
+        const server = options.mcpServers!["runtime"]!;
+        if (!("instance" in server)) throw new Error("the runtime server is in-process");
+        const [near, far] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "test", version: "1" });
+        await Promise.all([server.instance.connect(far), client.connect(near)]);
+        const ask = async (tool: string, agentId?: string) => {
+          const id = `u${++seq}`;
+          const out = await options.hooks!.PreToolUse![0]!.hooks[0]!({
+            hook_event_name: "PreToolUse", session_id: "s", transcript_path: "", cwd: ws, tool_name: `mcp__runtime__${tool}`, tool_input: {},
+            tool_use_id: id, mcp_server: { name: "runtime", source: "sdk" }, ...(agentId ? { agent_id: agentId, agent_type: "helper" } : {}),
+          }, id, { signal: new AbortController().signal });
+          return "hookSpecificOutput" in out && out.hookSpecificOutput?.hookEventName === "PreToolUse" ? out.hookSpecificOutput.permissionDecision : "allow";
+        };
+        try {
+          await use({ ask, client });
+        } catch (error) {
+          failed = error;
+        } finally {
+          await client.close();
+        }
+        yield* [];
+      },
+    });
+    if (failed !== undefined) throw failed;
+  }
+
+  it("refuses its subagents what a native subagent never gets", () => withSdk("cli", async ({ ask }) => {
+    for (const tool of PARENT_ONLY) expect([tool, await ask(tool, "sub-1")]).toEqual([tool, "deny"]);
+    expect(await ask("read_memory", "sub-1")).toBe("allow");
+    expect(await ask("notify_user")).toBe("allow");
+  }));
+
+  it("asks once for a message, also under an ask rule", async () => {
+    addStandingRule(runtime.db, { tool: "send_external", decision: "ask" }, { workspaceDir: ws, actor: "op" });
+    await withSdk("cli", async ({ ask }) => expect(await ask("request_approval")).toBe("allow"));
+  });
+
+  it("offers a background task no way to message the operator", async () => {
+    await withSdk("task", async ({ client }) => {
+      const names = (await client.listTools()).tools.map((tool) => tool.name);
+      expect(names).toContain("read_memory");
+      expect(names).not.toContain("notify_user");
+      expect(names).not.toContain("offer_help");
+    });
+    const report = runtime.db.query<{ session_key: string }, []>("SELECT session_key FROM events WHERE source = 'task_result'").get();
+    expect(report?.session_key).toBe("parent");
+  });
+
+  it("redacts secrets in what the runtime's tools return", () => withSdk("cli", async ({ client }) => {
+    runtime.secrets.remember("api", "a-very-secret-value");
+    writeFileSync(path.join(runtime.config.memoryDir, "notes/x.md"), "it is a-very-secret-value");
+    const text = JSON.stringify(await client.callTool({ name: "read_memory", arguments: { path: "notes/x.md" } }));
+    expect(text).toContain("[secret:api]");
+    expect(text).not.toContain("a-very-secret-value");
+  }));
+
+  it("starts servers from mcp.json without the model key, in their own folder", async () => {
+    const started = sdkMcpServer({ command: "/bin/sh", args: ["-c", 'echo "$PWD|$1"', "sh", "a b"], cwd: root });
+    if (started.type !== "stdio") throw new Error("expected a stdio server");
+    expect(started.env?.["ANTHROPIC_API_KEY"]).toBe("");
+    const child = Bun.spawn([started.command, ...started.args ?? []], { cwd: ws, stdout: "pipe" });
+    expect(await new Response(child.stdout).text()).toBe(`${root}|a b\n`);
+    const listed = sdkMcpServer({ command: "x", env: { ANTHROPIC_API_KEY: "own" } });
+    expect("env" in listed && listed.env).toMatchObject({ ANTHROPIC_API_KEY: "own" });
   });
 });

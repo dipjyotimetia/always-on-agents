@@ -8,6 +8,7 @@ import {
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { Check, Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Count, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
@@ -21,7 +22,6 @@ import { useRecordDraft } from "../lib/record-draft.js";
 import { keys, useAction, useDashboard } from "../lib/queries.js";
 import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
-import { FormProblem } from "./FormProblem.js";
 
 const NEW = "new";
 

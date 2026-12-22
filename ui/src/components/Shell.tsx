@@ -331,6 +331,15 @@ export function Shell({ route, navigate, loading, children }: {
     document.title = `${pending ? `(${pending}) ` : ""}${viewMeta(route.view).label} · ${name}`;
   }, [pending, name, route.view]);
 
+  // Opening an entry removes the link that had the focus; without this a keyboard would start again at the top of the page.
+  const place = formatRoute(route);
+  const focusedFor = useRef(place);
+  useEffect(() => {
+    if (loading || focusedFor.current === place) return;
+    focusedFor.current = place;
+    if (document.activeElement === document.body) document.getElementById("main")?.focus({ preventScroll: true });
+  }, [place, loading]);
+
   return (
     <div className="shell">
       <button type="button" className="skip-link" onClick={() => document.getElementById("main")?.focus()}>Skip to content</button>

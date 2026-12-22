@@ -12,13 +12,15 @@ import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { TailscaleClient } from "../src/http/tailscale.js";
 import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
-import { listPendingElicitations, loadMcpRuntime, readPersistedAuth, saveMcpServer, saveMcpToken, writePersistedAuth } from "../src/mcp/store.js";
+import { listPendingElicitations, loadMcpRuntime, readPersistedAuth, recordMcpStatus, saveMcpServer, saveMcpToken, writePersistedAuth } from "../src/mcp/store.js";
 import { createDiscordAdapter } from "../src/gateway/discord.js";
 import { createDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { proposeSkill, rejectSkill, skillExists } from "../src/memory/skills.js";
 import { mcpFetch } from "../src/mcp/sdk.js";
 import { login } from "../src/operator/sessions.js";
-import { saveWebhook } from "../src/webhooks/manage.js";
+import { getUsageReport, getUsageTotals } from "../src/ops/metrics.js";
+import { putVault } from "../src/vault/store.js";
+import { listWebhooks, saveWebhook } from "../src/webhooks/manage.js";
 import { verifyWebhook } from "../src/webhooks/verify.js";
 
 const SECRET = "test-operator-secret-0123456789";
@@ -611,5 +613,40 @@ describe("the operator and the agent at the same time", () => {
     await run;
     expect(loadMcpRuntime(db, id)?.token).toBeNull();
     expect(readPersistedAuth(db, id)).toEqual({});
+  });
+});
+
+describe("what the control UI says about a connection", () => {
+  const base = { name: "tracker", url: "https://one.example.com/mcp", authType: "none" };
+
+  it("forgets what a check found once an MCP server's address changes, and only then", () => {
+    const { id } = saveMcpServer(runtime.db, base);
+    recordMcpStatus(runtime.db, id, null, { protocolVersion: "1", supportedVersions: [], capabilities: [], toolCount: 3 });
+    expect(saveMcpServer(runtime.db, { ...base, id, name: "renamed" }).discovered?.toolCount).toBe(3);
+    expect(saveMcpServer(runtime.db, { ...base, id, url: "https://two.example.com/mcp" }))
+      .toMatchObject({ discovered: null, lastError: null, lastCheckedAt: null });
+  });
+
+  it("names the form's field when an MCP server is refused", () => {
+    expect(() => saveMcpServer(runtime.db, { ...base, url: `${base.url}?a=1` })).toThrow("Address: leave out the part after ?");
+    expect(() => saveMcpServer(runtime.db, { ...base, roots: [{ uri: "notes" }] })).toThrow("Folders: each line starts with file://");
+  });
+
+  it("reports a webhook whose secret in the vault has expired", async () => {
+    putVault(runtime.db, runtime.config, { name: "old", kind: "secret", label: "Old", secret: "x".repeat(32), expiresAt: "2020-01-01T00:00:00Z" });
+    saveWebhook(runtime, { name: "svc", type: "github", events: [], secretRef: "vault:old" });
+    expect((await listWebhooks(runtime)).webhooks[0]?.secretProblem).toBe("vault:old has expired");
+  });
+
+  it("counts the same whole days in the usage totals as in the bars", () => {
+    const add = (daysAgo: number, time: string) => runtime.db.run(
+      "INSERT INTO run_log (inbox_id, event_ids, outcome, tokens_in, created_at) VALUES ('default', '[]', 'silence', 1, ?)",
+      [`${new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)}T${time}Z`],
+    );
+    add(7, "23:59:59.999");
+    add(6, "00:00:00.000");
+    add(0, "00:00:00.000");
+    expect(getUsageTotals(runtime.db, 7).runs).toBe(2);
+    expect(getUsageReport(runtime.db, 7).map((row) => row.runs)).toEqual([1, 1]);
   });
 });

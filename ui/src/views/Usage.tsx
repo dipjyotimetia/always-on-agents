@@ -5,12 +5,12 @@ import { Ago } from "../components/Ago.js";
 import { BarChart, type Bar } from "../components/BarChart.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { clearDeposit, depositKey, readDeposit, subscribeDrafts, writeDeposit } from "../lib/drafts.js";
 import { count, tokens, usd, usdExact } from "../lib/format.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
-import { FormProblem } from "./FormProblem.js";
 
 const RANGES = [7, 14, 30, 90] as const;
 type Range = (typeof RANGES)[number];

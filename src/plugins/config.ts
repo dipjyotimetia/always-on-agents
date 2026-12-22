@@ -51,20 +51,26 @@ export function settingsProblem(error: unknown): string {
 
 const requireFile = createRequire(import.meta.url);
 
-/** A built-in plugin, or the operator's own from DATA_DIR/plugins/<name>.ts, .js or <name>/index.ts, .js. */
+/**
+ * The operator's own plugin from DATA_DIR/plugins/<name>.ts, .js or <name>/index.ts, .js, or a built-in one.
+ * Their own comes first, so a plugin that a later release adds never takes the place of a file with its name.
+ */
 export function findPlugin(config: Config, name: string): { plugin: Plugin; builtIn: boolean } {
-  const known = builtinPlugins.find((item) => item.name === name);
-  if (known) return { plugin: known, builtIn: true };
   const file = [`${name}.ts`, `${name}.js`, path.join(name, "index.ts"), path.join(name, "index.js")]
     .map((item) => path.join(config.pluginsDir, item)).find((item) => existsSync(item));
+  const known = builtinPlugins.find((item) => item.name === name);
+  if (!file && known) return { plugin: known, builtIn: true };
   if (!file) throw new Error(`there is no plugin named ${name}: it is not built in, and ${config.pluginsDir} has no ${name}.ts or ${name}.js`);
   assertOwnFile(config, file);
   const loaded: unknown = requireFile(file);
   const exported = isRecord(loaded) && "default" in loaded ? loaded["default"] : loaded;
-  if (!isPlugin(exported)) throw new Error(`${file} must export a plugin as its default export (see docs/plugins.md)`);
-  if (exported.apiVersion !== PLUGIN_API_VERSION) {
-    throw new Error(`${file} is written for plugin API ${String(exported.apiVersion)}; this build has ${PLUGIN_API_VERSION}`);
+  // First, since a plugin for another version may have another shape.
+  const version = isRecord(exported) ? exported["apiVersion"] : undefined;
+  if (typeof version === "number" && version !== PLUGIN_API_VERSION) {
+    throw new Error(`${file} is written for plugin API ${version}; this build has ${PLUGIN_API_VERSION}`);
   }
+  if (!isPlugin(exported)) throw new Error(`${file} must export a plugin as its default export (see docs/plugins.md)`);
+  if (version === undefined) throw new Error(`${file} needs apiVersion: ${PLUGIN_API_VERSION}`);
   if (exported.name !== name) throw new Error(`${file} exports a plugin named ${exported.name}, not ${name}`);
   return { plugin: exported, builtIn: false };
 }

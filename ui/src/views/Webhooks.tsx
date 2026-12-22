@@ -6,6 +6,7 @@ import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { Copy } from "../components/Copy.js";
 import { QueryView } from "../components/ErrorState.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { Check, Field, Select } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Count, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
@@ -18,7 +19,6 @@ import { useRecordDraft } from "../lib/record-draft.js";
 import {
   EVENT_EXAMPLES, SECRET_LABELS, secretWays, SETUP_HINTS, TYPE_LABELS, usesHeader, webhookBody, webhookDraft, withType, withWebhook, type WebhookDraft,
 } from "../lib/webhook-form.js";
-import { FormProblem } from "./FormProblem.js";
 
 const NEW = "new webhook";
 const GUIDE = "https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/webhooks.md#let-services-on-the-internet-reach-it";

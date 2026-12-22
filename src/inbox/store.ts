@@ -252,17 +252,6 @@ export function countByStatus(db: Db, inboxId: string): Record<string, number> {
   return out;
 }
 
-export function groupBySessionKey(events: InboxEvent[]): Map<string, InboxEvent[]> {
-  const groups = new Map<string, InboxEvent[]>();
-  for (const event of events) {
-    const key = event.session_key ?? `ephemeral:${event.id}`;
-    const list = groups.get(key) ?? [];
-    list.push(event);
-    groups.set(key, list);
-  }
-  return groups;
-}
-
 /** At most one notice a day that the model provider cannot be reached. */
 function reportOutage(db: Db, event: InboxEvent, error: string): void {
   enqueueOutbox(db, {

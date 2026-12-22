@@ -157,7 +157,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `outbox reconcile <id> missing` | Queue a confirmed missing delivery with its original key. |
 | `telemetry status` | OpenTelemetry and Langfuse settings: endpoints, header names, auth mode and capture flags, never keys. |
 | `telemetry test` | Send one test trace (an agent span with a generation and a tool call), flush it, and print what each destination answered. Exits 1 when a destination refused it or none is configured. |
-| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). Each model call is costed at the price of the model that answered it. |
+| `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days: whole UTC days, today included). Each model call is costed at the price of the model that answered it. |
 | `pricing` | The per-model prices in use and where each came from (`pricing.json`, the built-in table or the fallback), and the configured models' price sources. See [Model prices](configuration.md#model-prices). |
 | `stop` | Create the STOP file: pause processing and stop active calls. |
 | `resume` | Remove the STOP file. |
