@@ -88,6 +88,9 @@ export function describeCall(toolName: string, rawArgs: unknown, servers: Readon
       ],
     };
   }
+  if (name === "browser_handover") {
+    return { title: "Your turn in the browser", ...rest(args, ["reason"], { text: str(args, "reason") ?? "", code: false }) };
+  }
   if (name.startsWith("browser_") && page) {
     const action = words(name.slice("browser_".length));
     const element = str(args, "element");

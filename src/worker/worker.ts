@@ -31,6 +31,7 @@ import { failureKind, type FailureKind } from "../util/failures.js";
 import { log } from "../ops/log.js";
 import { countIncident, genAiProvider, recordRunMetric, span } from "../ops/telemetry.js";
 import type { Health } from "../ops/health.js";
+import { PLUGIN_SOURCE } from "../plugins/host.js";
 import { stringField } from "../util/json.js";
 import {
   holdMicros,
@@ -352,7 +353,8 @@ function splitControlEvents(events: InboxEvent[]): InboxEvent[][] {
   const batches: InboxEvent[][] = [];
   let regular: InboxEvent[] = [];
   for (const event of events) {
-    if (event.source === "approval" || event.source === "routine" || event.source === "task") {
+    // A plugin event can fill the prompt on its own, so each gets a run.
+    if (["approval", "routine", "task", PLUGIN_SOURCE].includes(event.source)) {
       if (regular.length > 0) batches.push(regular);
       batches.push([event]);
       regular = [];

@@ -6,7 +6,7 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
-import { ApprovalConflict, submitApproval } from "../permissions/defer.js";
+import { ApprovalConflict, pendingHandovers, submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { setRoutinePaused, testRoutine } from "../timers/routines.js";
 import {
@@ -32,10 +32,15 @@ import {
   controlRoutes, isControlRouteName, issueText, streamRoute,
   type ControlRouteName, type ControlRoutes, type HandlerInput, type ResponseOf, type Route,
 } from "./ui/contract.js";
+import { log } from "../ops/log.js";
+import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { InputError } from "../util/errors.js";
 import { beginOauth, submitElicitation, testMcpServer } from "../mcp/bridge.js";
 import { McpConfigError } from "../mcp/protocol.js";
 import { safeMcpMessage } from "../mcp/sdk.js";
+import type { BrowserManager } from "../tools/browser.js";
+import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
+import type { PluginHost } from "../plugins/host.js";
 import { deleteMcpServer, saveMcpServer } from "../mcp/store.js";
 
 export type ControlDeps = {
@@ -49,6 +54,8 @@ export type ControlDeps = {
   changes?: ChangeWatcher | undefined;
   onEvent?: (() => void) | undefined;
   secrets?: SecretBroker | undefined;
+  plugins?: PluginHost | undefined;
+  browser?: BrowserManager | undefined;
 };
 
 type Reply = (status: number, body: unknown) => void;
@@ -106,6 +113,49 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   goals: (_, { db, config }) => getGoalsView(db, config),
   outreach: (_, { db, config }) => getOutreachView(db, config),
   live: ({ query }, { deps }) => ({ active: deps.live?.active() ?? [], events: deps.live?.recent(query.since) ?? [] }),
+
+  plugins: (_, { config, deps }) => ({ plugins: deps.plugins?.status() ?? [], configPath: config.pluginsConfigPath }),
+  checkPlugin: async ({ params }, { deps }) => {
+    if (!deps.plugins) throw new HttpError(404, "no plugins are running");
+    await deps.plugins.checkNow(params.name);
+    return { ok: true };
+  },
+
+  browserTabs: async (_, { db, deps }) => {
+    if (!deps.browser) return { enabled: false, tabs: [] };
+    const waiting = pendingHandovers(db);
+    const tabs = await listTabs(deps.browser);
+    return {
+      enabled: true,
+      tabs: tabs.map((tab) => {
+        const row = waiting.find((item) => item.session_key === tab.key);
+        const reason = row && stringField(recordOrEmpty(tryParseJson(row.arguments_json)), "reason");
+        return { ...tab, handover: row ? { approvalId: row.id, reason: reason ?? "" } : null };
+      }),
+    };
+  },
+  browserFrame: ({ query }, { deps }) => frame(browserOf(deps), query.key),
+  browserOpen: async ({ body }, { config, deps, actor }) => {
+    const shown = await openPage(config, browserOf(deps), body.url, { width: body.width, height: body.height }, body.key);
+    log.info("browser.operator_opened", { sessionKey: shown.key, actor });
+    return shown;
+  },
+  browserControl: async ({ body }, { deps, actor }) => {
+    const browser = browserOf(deps);
+    if (body.take) {
+      const shown = await takeOver(browser, body.key, { width: body.width, height: body.height });
+      log.info("browser.taken_over", { sessionKey: body.key, actor });
+      return shown;
+    }
+    await browser.handBack(body.key);
+    log.info("browser.handed_back", { sessionKey: body.key, actor });
+    return await frame(browser, body.key);
+  },
+  browserInput: ({ body }, { deps }) => act(browserOf(deps), body.key, body.action),
+  browserClose: async ({ body }, { deps }) => {
+    await browserOf(deps).closePage(body.key);
+    return { ok: true };
+  },
 
   stop: ({ body }, { config, deps, actor }) => {
     setStopped(config, body.stop, actor);
@@ -204,6 +254,11 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     return { ok: true, pending: result.pending };
   }),
 };
+
+function browserOf(deps: ControlDeps): BrowserManager {
+  if (!deps.browser) throw new HttpError(409, "browser control is turned off (BROWSER=false)");
+  return deps.browser;
+}
 
 const MCP_CALL_TIMEOUT_MS = 20_000;
 

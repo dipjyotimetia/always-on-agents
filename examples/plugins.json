@@ -1,0 +1,24 @@
+{
+  "plugins": {
+    "x": {
+      "enabled": true,
+      "instruction": "Send me one short digest: who posted, the gist in a few words, and the link. Skip ads and small talk. If nothing matters, stay silent.",
+      "settings": {
+        "accounts": ["@example"],
+        "homeTimeline": true,
+        "user": {
+          "apiKey": "vault:x-api-key",
+          "apiKeySecret": "vault:x-api-key-secret",
+          "accessToken": "vault:x-access-token",
+          "accessTokenSecret": "vault:x-access-token-secret"
+        },
+        "everyMinutes": 15,
+        "maxPostsPerDay": 300
+      }
+    },
+    "page-watch": {
+      "enabled": false,
+      "settings": { "url": "https://example.com/status" }
+    }
+  }
+}

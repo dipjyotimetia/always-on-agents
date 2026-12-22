@@ -4,7 +4,7 @@ import { call } from "../lib/api.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
 import { ago } from "../lib/format.js";
 import { keys, useAction, useMcpNames } from "../lib/queries.js";
-import { sessionHref } from "../lib/route.js";
+import { browserHref, sessionHref } from "../lib/route.js";
 import { Button, Disclosure, JsonBlock, StatusBadge } from "./primitives.js";
 
 /** The approval fields a card needs; the dashboard's rows are mapped to it. */
@@ -18,6 +18,7 @@ export type ApprovalItem = Pick<ApprovalRow, "id" | "sessionKey" | "toolName" | 
  */
 export function ApprovalCard({ item }: { item: ApprovalItem }) {
   const pending = item.status === "pending";
+  const handover = /^(sdk:)?browser_handover$/.test(item.toolName);
   const summary = describeCall(item.toolName, item.arguments, useMcpNames());
   const decide = useAction({
     run: (decision: "approved" | "denied") =>
@@ -49,8 +50,9 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
       {item.result ? <Disclosure summary="Result"><JsonBlock value={item.result} /></Disclosure> : null}
       {pending ? (
         <div className="actions">
-          <Button variant="primary" size="large" disabled={busy} onClick={() => decide.mutate("approved")}>Approve</Button>
-          <Button variant="danger" size="large" disabled={busy} onClick={() => decide.mutate("denied")}>Deny</Button>
+          {handover ? <a className="btn btn-primary btn-large" href={browserHref(item.sessionKey)}>Open the browser</a> : null}
+          <Button variant={handover ? "default" : "primary"} size="large" disabled={busy} onClick={() => decide.mutate("approved")}>{handover ? "I did it" : "Approve"}</Button>
+          <Button variant="danger" size="large" disabled={busy} onClick={() => decide.mutate("denied")}>{handover ? "Skip it" : "Deny"}</Button>
         </div>
       ) : null}
     </article>

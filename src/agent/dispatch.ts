@@ -36,6 +36,7 @@ import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
 import { TOOL_DEFS, argText, executeTool, type ToolContext } from "./tool-registry.js";
 import type { AgentMessage, ModelUsage, ToolCall, ToolDef, ToolResult } from "./types.js";
+import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeMcpTool } from "../mcp/bridge.js";
 import { asRecord, numberField, stringField } from "../util/json.js";
@@ -48,6 +49,8 @@ export interface DispatchContext extends ToolContext {
   /** Paths the workspace copy this run works in leaves out. */
   notCopied?: readonly string[];
   mcp: McpManager | undefined;
+  /** Plugins from plugins.json, for the tools they add. */
+  plugins?: PluginHost | undefined;
   agents: Map<string, AgentDefinition>;
   brainFor: BrainResolver;
   /** 0 for the main run, 1 for its subagents, and so on. */
@@ -104,7 +107,7 @@ export const WEB_RESULT_TOOLS: ReadonlySet<string> = new Set([
 const PARENT_ONLY = new Set([
   "notify_user", "request_approval", "proxied_request", "set_followup", "record_silence",
   "mark_progress_complete", "write_memory", "spawn_task", "propose_skill",
-  "run_with_secret", "list_secrets", "browser_fill_secrets",
+  "run_with_secret", "list_secrets", "browser_fill_secrets", "browser_handover",
   "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
@@ -115,13 +118,17 @@ export const CORE_TOOLS = new Set([
   "wallet_balance", "set_goal", "list_goals", "offer_help", "resolve_offer", "buffer_note", "drop_buffer_notes",
 ]);
 
-export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace" | "links">, call: ToolCall): PolicyVerdict {
+export function policyVerdict(ctx: Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace" | "links" | "plugins">, call: ToolCall): PolicyVerdict {
   const target = stringField(call.arguments, "path");
   // Match path rules against the real target, so a symlink cannot dodge them.
   const args = target !== undefined && SYSTEM_TOOLS.has(call.name)
     ? { ...call.arguments, resolvedPath: realResolve(path.resolve(ctx.policyWorkspace ?? ctx.config.workspaceDir, target)) }
     : { ...call.arguments };
-  const verdict = evaluatePolicy(ctx.policy, { tool: call.name, args, tainted: ctx.taint.value });
+  const plugin = ctx.plugins?.tool(call.name);
+  const verdict = evaluatePolicy(ctx.policy, {
+    tool: call.name, args, tainted: ctx.taint.value,
+    ...(plugin ? { fallback: plugin.readOnly && !ctx.taint.value ? "allow" : "ask" } : {}),
+  });
   if (allowsUntrustedRead(ctx.config.webReadUntrusted, verdict, { tool: call.name, args }, (url) => ctx.links?.has(url) ?? false)) {
     return { decision: "allow", reason: "reads a public address this run was given" };
   }
@@ -215,6 +222,12 @@ async function dispatchUnredacted(ctx: DispatchContext, call: ToolCall, traced: 
       const result = await ctx.mcp.callTool(call.name, stripIdempotency(call.arguments), ctx.signal);
       ctx.taint.value = true;
       return { toolCallId: call.id, ok: result.ok, content: wrapUntrusted(result.content) };
+    }
+    if (call.name.startsWith(PLUGIN_TOOL_PREFIX)) {
+      if (!ctx.plugins) return fail(call.id, "no plugins are running");
+      const content = await ctx.plugins.callTool(call.name, stripIdempotency(call.arguments), ctx.signal);
+      ctx.taint.value = true;
+      return { toolCallId: call.id, ok: true, content: wrapUntrusted(content) };
     }
     if (SYSTEM_TOOLS.has(call.name)) {
       const content = await executeSystemTool(ctx.config, call.name, call.arguments, ctx.signal);
@@ -504,6 +517,9 @@ export function summarizeArgs(name: string, args: Record<string, unknown>): stri
   if (name === "outline_file") return `outline ${argText(args, "path")}`;
   if (name === "web_fetch") return `GET ${argText(args, "url")}`;
   const page = stringField(args, "page");
+  if (name === "browser_handover") {
+    return `Your turn in the agent's browser: ${argText(args, "reason")}${page ? `\non ${page}` : ""}\nOpen Browser in the control UI, do the step, then approve.`.slice(0, 1500);
+  }
   if (BROWSER_TOOLS.has(name) && page !== undefined) {
     const { page: _page, element: _element, ref: _ref, ...rest } = args;
     const what = stringField(args, "element");
@@ -594,7 +610,7 @@ async function runDelegation(ctx: DispatchContext, call: ToolCall): Promise<Tool
       ...(workdir ? { workdir } : {}),
     });
   }
-  const mcpTools = ctx.mcp ? await ctx.mcp.listTools() : [];
+  const mcpTools = [...(ctx.mcp ? await ctx.mcp.listTools() : []), ...(ctx.plugins?.toolDefs() ?? [])];
   const reports = await mapWithConcurrency(tasks, ctx.config.subagentConcurrency, (task) =>
     tracedSubagent(ctx, (task.agent && ctx.agents.get(task.agent)) || GENERAL_AGENT, task, mcpTools));
   return { toolCallId: call.id, ok: true, content: JSON.stringify(reports, null, 1) };

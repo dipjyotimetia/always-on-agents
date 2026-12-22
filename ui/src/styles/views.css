@@ -1185,3 +1185,55 @@
     touch-action: manipulation;
   }
 }
+
+/* ---------- browser ---------- */
+
+.browser-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.browser-open input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.browser-tab-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser-ask {
+  display: grid;
+  gap: var(--s3);
+}
+
+.browser-address {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.screen {
+  display: block;
+  justify-self: start;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r1);
+  background: var(--inset);
+  overflow: hidden;
+  touch-action: manipulation;
+}
+
+.screen-held {
+  border-color: var(--accent);
+  cursor: crosshair;
+}
+
+.screen img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}

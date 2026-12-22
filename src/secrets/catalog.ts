@@ -169,6 +169,11 @@ export function isOneTimeRef(ref: string): boolean {
   return isOpRef(ref) && /\?attr(?:ibute)?=otp$/.test(ref);
 }
 
+/** Any reference the broker can read a value from. */
+export function isSecretRef(ref: string): boolean {
+  return isOpRef(ref) || isVaultRef(ref) || /^env:[A-Z_][A-Z0-9_]{0,63}$/.test(ref);
+}
+
 /** A value sealed in the local vault (`always-on vault put`). The name is the entry, not the secret. */
 export function isVaultRef(ref: string): boolean {
   return /^vault:[a-z][a-z0-9_-]{0,63}$/.test(ref);

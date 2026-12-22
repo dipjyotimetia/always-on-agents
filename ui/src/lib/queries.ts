@@ -25,6 +25,9 @@ export const keys = {
   goals: ["goals"],
   outreach: ["outreach"],
   system: ["system"],
+  plugins: ["plugins"],
+  browserTabs: ["browser", "tabs"],
+  browserFrame: (key: string) => ["browser", "frame", key],
 } as const;
 
 /**
@@ -36,6 +39,11 @@ export const DASHBOARD_POLL_MS = 6_000;
 export const APPROVALS_POLL_MS = 10_000;
 export const SYSTEM_POLL_MS = 10_000;
 export const SESSION_POLL_MS = 6_000;
+
+/** Pages and plugins change outside the database, so these have no change topic either. */
+export const PLUGINS_POLL_MS = 15_000;
+export const BROWSER_TABS_POLL_MS = 4_000;
+export const BROWSER_HELD_POLL_MS = 1_500;
 
 export const useDashboard = () => useQuery({
   queryKey: keys.dashboard,
@@ -139,6 +147,29 @@ export const useSystem = () => useQuery({
   queryKey: keys.system,
   queryFn: ({ signal }) => call(api.system, {}, signal),
   refetchInterval: SYSTEM_POLL_MS,
+});
+
+export const usePlugins = () => useQuery({
+  queryKey: keys.plugins,
+  queryFn: ({ signal }) => call(api.plugins, {}, signal),
+  refetchInterval: PLUGINS_POLL_MS,
+});
+
+export const useBrowserTabs = () => useQuery({
+  queryKey: keys.browserTabs,
+  queryFn: ({ signal }) => call(api.browserTabs, {}, signal),
+  refetchInterval: BROWSER_TABS_POLL_MS,
+});
+
+/** A picture of one tab, often while the operator has it. Pauses while this page is in the background. */
+export const useBrowserFrame = (key: string | null) => useQuery({
+  queryKey: keys.browserFrame(key ?? ""),
+  queryFn: ({ signal }) => call(api.browserFrame, { query: { key: key ?? "" } }, signal),
+  enabled: key !== null,
+  refetchInterval: (query) => (query.state.data?.held ? BROWSER_HELD_POLL_MS : BROWSER_TABS_POLL_MS),
+  retry: false,
+  // Pictures of signed-in pages are not worth keeping around.
+  gcTime: 0,
 });
 
 export const useOutreach = () => useQuery({

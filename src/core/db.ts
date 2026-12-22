@@ -302,6 +302,15 @@ CREATE TABLE offers (
 CREATE INDEX idx_offers_created ON offers (inbox_id, created_at);
 CREATE INDEX idx_offers_topic ON offers (inbox_id, topic, status);
 
+-- What each plugin remembers between checks, as JSON values. A plugin sees only its own rows.
+CREATE TABLE plugin_state (
+  plugin TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (plugin, key)
+);
+
 -- One counter per control UI topic, bumped by the CHANGE_TRIGGERS triggers on
 -- every write from any process, so the server can tell the UI what changed.
 CREATE TABLE change_versions (

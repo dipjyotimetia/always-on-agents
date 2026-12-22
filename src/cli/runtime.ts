@@ -196,6 +196,11 @@ export const policyCheck = (tool: string, json: string | undefined) => withRunti
   }, true);
 });
 
+export const pluginList = () => withRuntime((runtime) => {
+  // When it last checked is known only to the running service.
+  print(runtime.plugins.status().map(({ lastCheckAt: _last, nextCheckAt: _next, ...plugin }) => plugin), true);
+});
+
 export const secretsList = () => withRuntime((runtime) => {
   runtime.services();
   print({ onePassword: runtime.secrets.onePassword, secrets: runtime.secrets.describe(), problems: runtime.secrets.problems }, true);
@@ -300,7 +305,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) => withRunt
   const checks = await healthChecks({
     config: runtime.config, db: runtime.db, installation, database, exposure, pricing, sandbox, sandboxProbe: probe,
     ...(setupProblem ? { setupProblem } : {}), ...(telemetryProbe ? { telemetryProbe } : {}), probe: probeExporters,
-    secretProblems: runtime.secrets.problems,
+    secretProblems: runtime.secrets.problems, pluginProblems: runtime.plugins.problems,
   });
   const ok = !checks.some((check) => check.status === "fail");
   if (!ok) process.exitCode = 1;

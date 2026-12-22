@@ -17,6 +17,8 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `read_email_attachment` | Save an attachment of a received email to the workspace and read its text; see [Email](setup/email.md#attachments) | allow |
 | `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_select`, `browser_press`, `browser_hover`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_back`, `browser_screenshot`, `browser_close` | Drive a real Chromium: separate tabs for each session (and subagent), a persistent profile in `DATA_DIR/browser-profile` so sites you sign in to stay signed in, pages returned as an outline whose elements have refs to click or type into; see [Browser control](#browser-control). Tabs that nothing used for 30 minutes are closed, and the browser with the last one | allow (in untrusted sessions, click, type, select, press and hover ask; for navigate see [Reading the web](#reading-the-web)) |
 | `browser_fill_secrets` | Sign in to a website with secrets the model never sees; see [Signing in to websites](setup/1password.md#signing-in-to-websites) | set per secret; always asks in untrusted sessions, refused in subagents |
+| `browser_handover` | Ask you to do a step in the agent's tab that it cannot, such as a CAPTCHA; see [Take over the browser](#take-over-the-browser). Not for subagents | always asks: your answer is the step |
+| `plugin_<name>__<tool>` | Tools from [plugins](plugins.md) in `DATA_DIR/plugins.json`, native engine only | read-only ones allow (ask in untrusted sessions), others ask |
 | `mcp__<server>__<tool>` | Tools from MCP servers in `DATA_DIR/mcp.json` | ask |
 | `mcp_<server>__<tool>` | Tools from [remote MCP servers](#remote-mcp-servers) added in the control UI. Each server's approval mode decides: `always` asks, `writes` asks for anything the server does not mark read-only and for every call from an untrusted session, `never` runs without asking. A `deny` rule in `policy.json` still blocks a tool, and subagents cannot queue approvals | per server |
 | `delegate` | Run up to 10 subagents in parallel inside this run, each optionally in a `workdir`; see [Verified completion](#verified-completion) | allow |
@@ -57,8 +59,19 @@ Set `PLAYWRIGHT_BROWSERS_PATH` to the same folder in the service's env file, or 
 - An approval card for a browser action shows the page's address and the element, such as `button "Pay now"`. The name of an element is the page's own claim, so check the address. If the page or the element changed by the time you approve, nothing is done.
 - Chromium reaches the network only through a proxy inside the runtime, which holds every connection to the same private-address rules as `web_fetch`: pages, redirects, form posts, frames, scripts and websockets. WebRTC connections beside the proxy, service workers and downloads are off. Uploading files is not supported.
 - Page content is untrusted and taints the session unless its host, and the host of every frame in it, matches `BROWSER_TRUSTED_HOSTS` (globs, such as `*.mycompany.com`).
-- To use sites that need a login, let the agent [sign in with a secret](setup/1password.md#signing-in-to-websites), sign in once with a visible browser (`BROWSER_HEADLESS=false`, run as the service user with a display), or keep those sites behind `ask` rules. Cookies stay in `DATA_DIR/browser-profile`, which the agent's file tools and commands cannot read.
+- To use sites that need a login, let the agent [sign in with a secret](setup/1password.md#signing-in-to-websites), sign in yourself under **Browser** in the control UI, or keep those sites behind `ask` rules. Cookies stay in `DATA_DIR/browser-profile`, which the agent's file tools and commands cannot read.
 - Screenshots go to `screenshots/` in the workspace.
+
+### Take over the browser
+
+**Browser** in the control UI shows the pages the agent has open and lets you use them, also from your phone. Use it for what an agent cannot do: a CAPTCHA, a sign-in you confirm on your phone, a code only you have.
+
+- **When the agent gets stuck**, it asks with `browser_handover`. You get an approval request that says what to do. Open the browser from it, press **Take over**, do the step, and press **I did it**. The agent continues from the page as you left it. **Skip it** lets it continue without.
+- **To sign in ahead of time**, open an address under **Browser**. All of the agent's sessions share one browser profile, so they are signed in there afterwards.
+
+While you have a page, the agent's tools leave it alone. It goes back to the agent when you hand it back, or after 10 minutes without a tap. The page is laid out for your screen while you have it. A page the agent waits for stays open for as long as the request does.
+
+You see the page as pictures, about one every 1.5 seconds, and your taps and text are sent to it. Text you type is not logged or stored, but the page the agent reads next shows whatever the site displays. Passkeys and security keys do not work this way, because they are tied to the device in your hand. Neither do file uploads and downloads.
 
 ## MCP servers
 

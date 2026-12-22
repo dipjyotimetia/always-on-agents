@@ -15,6 +15,7 @@ import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from
 import { describeUse, parseSecretFill, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
 import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
 import { isSessionTainted } from "../core/db.js";
+import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
 import { isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
@@ -36,6 +37,7 @@ export async function executeApprovedCall(opts: {
   deferredId: string;
   config?: Config;
   mcp?: McpManager;
+  plugins?: PluginHost;
   browser?: BrowserManager;
   secrets?: SecretBroker;
   readAttachment?: AttachmentReader;
@@ -130,8 +132,9 @@ export async function executeApprovedCall(opts: {
         }
         const isMcp = row.tool_name.startsWith("mcp__");
         const isBrowser = BROWSER_TOOLS.has(row.tool_name);
+        const isPlugin = row.tool_name.startsWith(PLUGIN_TOOL_PREFIX);
         const isAttachment = row.tool_name === "read_email_attachment";
-        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp && !isBrowser && !isAttachment) throw new Error("unsupported approved action");
+        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp && !isBrowser && !isPlugin && !isAttachment) throw new Error("unsupported approved action");
         if (!opts.config) throw new Error("runtime config unavailable for approved tool");
         // Side effects run at most once: a crash mid-call needs a fresh decision.
         const claim = opts.guard(() => opts.db.prepare(
@@ -147,6 +150,11 @@ export async function executeApprovedCall(opts: {
           if (!opts.browser) throw new Error("browser control is turned off");
           const output = await runBrowserTool(opts.config, opts.browser, row.session_key, row.tool_name, args, storedTarget(row.tool_name, args));
           result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: output.untrusted };
+        } else if (isPlugin) {
+          if (!opts.plugins) throw new Error("no plugins are running");
+          const { idempotencyKey: _ignored, ...input } = args;
+          const output = await opts.plugins.callTool(row.tool_name, input, opts.signal);
+          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
         } else if (isAttachment) {
           if (!opts.readAttachment) throw new Error("email is not configured");
           const output = await saveAttachment(opts.config, opts.readAttachment, args, opts.signal);

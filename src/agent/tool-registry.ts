@@ -778,6 +778,12 @@ const CATALOG: readonly CatalogEntry[] = [
     },
     ["fields"],
   ),
+  defineSchema(
+    "browser_handover",
+    "Ask the operator to do a step in this tab that you cannot do: a CAPTCHA, a sign-in prompt on their phone, a code only they have. They take over the tab from the control UI, and you are resumed with the page as they left it.",
+    { reason: { type: "string", description: "What they should do, in one sentence." } },
+    ["reason"],
+  ),
   defineSchema("browser_close", "Close this session's tabs when you are done browsing.", {}),
 ];
 
