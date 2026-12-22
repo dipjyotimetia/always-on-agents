@@ -22,7 +22,10 @@ import { recordOffer, resolveOffer } from "../src/outbox/offers.js";
 import { createXPlugin } from "../src/plugins/builtin/x.js";
 import { OPERATOR_TAB, runBrowserTool } from "../src/tools/browser.js";
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
-import { saveRoutine } from "../src/timers/routines.js";
+import { findRoutine, saveRoutine } from "../src/timers/routines.js";
+import { markSessionTainted } from "../src/core/db.js";
+import { verifyAudit } from "../src/ops/audit.js";
+import { addStandingRule, listStandingRules } from "../src/policy/rules.js";
 import { createFollowup } from "../src/timers/store.js";
 import { fundAccount, inboxAccount } from "../src/wallet/ledger.js";
 import { VIEWS } from "../ui/src/lib/route.js";
@@ -66,6 +69,17 @@ function seed(runtime: Runtime): { goalSlug: string; approvalId: string } {
   const approval = createDeferredCall(db, {
     sessionKey: "ui:vendor", toolName: "send_external",
     args: { to: "billing@vendor.example", subject: "Invoice 2291", body: "Hello, invoice 2291 is 14 days late. Could you confirm the payment date?" },
+  });
+  createDeferredCall(db, { sessionKey: "ui:inbox-triage", toolName: "mcp__tracker__create_issue", args: { title: "Rotate the backup key", team: "ops" } });
+  createDeferredCall(db, {
+    sessionKey: "hook:github", toolName: "save_routine",
+    args: { name: "disk-watch", instruction: "Check the free space and tell me when it drops below 10%.", on_event: { source: "monitor", where: [{ field: "check", op: "equals", value: "disk" }] } },
+  });
+  markSessionTainted(db, "default", "hook:github");
+  addStandingRule(db, { tool: "run_command", decision: "deny", command: "git push --force", note: "use a branch" }, { workspaceDir: config.workspaceDir, actor: "cli" });
+  saveRoutine(db, {
+    name: "invoice-triage", instruction: "Read the invoice, check it against the vendor list, and tell me only when something is off.",
+    trigger: { source: "email", where: [{ field: "from", op: "equals", value: "@vendor.example" }, { field: "subject", op: "contains", value: "invoice" }], maxPerHour: 4 },
   });
   createDeferredCall(db, { sessionKey: "hook:github", toolName: "run_command", args: { command: "git push origin fix/build" } });
 
@@ -281,6 +295,66 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: { goalS
   await toast("Removed notes");
   if (loadMcpRuntimeByName(runtime.db, "notes")) fail("mcp: server still there");
 
+  // Always allow a waiting call, then remove the rule it added.
+  await page.goto(`${base}/ui#/approvals`);
+  await settle(page);
+  const untrusted = page.locator(".approval-pending", { hasText: "Save the routine disk-watch" });
+  if (await untrusted.getByRole("button", { name: "Always allow" }).count()) fail("rules: always allow is offered for an untrusted conversation");
+  await untrusted.getByText("read untrusted content").waitFor({ timeout: 4_000 });
+  await shot(page, "action-always-allow", false);
+  await page.locator(".approval-pending", { hasText: "Rotate the backup key" }).getByRole("button", { name: "Always allow" }).click();
+  await toast(/added a rule/);
+  await page.goto(`${base}/ui#/policy`);
+  await settle(page);
+  const added = page.getByRole("row", { name: /mcp__tracker__create_issue/ });
+  await shot(page, "action-rules", false);
+  await added.getByRole("button", { name: "Remove" }).click();
+  await toast("Rule removed");
+  await page.getByText("Add a rule", { exact: true }).click();
+  await page.getByLabel("Command contains").fill("terraform apply");
+  await page.getByRole("button", { name: "Add rule" }).click();
+  await toast("Rule added");
+  await page.getByRole("row", { name: /terraform apply/ }).waitFor({ timeout: 8_000 });
+  await shot(page, "action-rule-form", true);
+  const rules = listStandingRules(runtime.db).map((rule) => `${rule.decision} ${rule.command}`);
+  if (rules.join() !== "ask terraform apply,deny git push --force") fail(`rules: ${rules.join()}`);
+
+  // Create a routine that starts on an event, edit it, and delete it.
+  await page.goto(`${base}/ui#/schedules`);
+  await settle(page);
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name").fill("build-watch");
+  await page.getByLabel("Runs").selectOption("event");
+  await page.getByLabel("Event source").fill("ci");
+  await page.getByRole("button", { name: "Add a condition" }).click();
+  await page.getByLabel("Field", { exact: true }).fill("status");
+  await page.getByLabel("Value").fill("failed");
+  await page.getByLabel("Instruction").fill("Find out why the build failed and tell me in two lines.");
+  await shot(page, "action-routine-form", true);
+  await page.getByRole("button", { name: "Save" }).click();
+  await toast("Saved build-watch");
+  await page.waitForURL(/#\/schedules\/build-watch$/, { timeout: 8_000 });
+  insertEvent(runtime.db, { source: "ci", sourceId: "smoke:ci", payload: { status: "Failed" } });
+  runtime.wake.signal();
+  await page.getByRole("row", { name: /ephemeral:/ }).first().waitFor({ timeout: 8_000 });
+  await page.getByLabel("At most, per hour").fill("2");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.locator(".toast", { hasText: "Saved build-watch" }).nth(1).waitFor({ timeout: 8_000 });
+  if (!findRoutine(runtime.db, "build-watch")?.trigger_json?.includes('"maxPerHour":2')) fail("routines: the edit was not saved");
+  await page.getByRole("button", { name: "Delete routine" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await toast("Deleted build-watch");
+  if (findRoutine(runtime.db, "build-watch")) fail("routines: still there");
+
+  // The audit log holds all of it, and checks out.
+  await page.goto(`${base}/ui#/audit`);
+  await settle(page);
+  await page.getByRole("row", { name: /Deleted a routine/ }).first().waitFor({ timeout: 8_000 });
+  await page.getByRole("button", { name: "Check the log" }).click();
+  await toast("The log is intact");
+  await shot(page, "action-audit", false);
+  if (!verifyAudit(runtime.db).ok) fail("audit: the log does not check out");
+
   // Change a goal's status, then put it back.
   await page.goto(`${base}/ui#/goals/${ids.goalSlug}`);
   await settle(page);
@@ -467,7 +541,7 @@ async function main(): Promise<number> {
           await shot(page, `${prefix}-gate`, false);
         }
         await signIn(page, base);
-        const extra = ["sessions/ui%3Avendor", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new"];
+        const extra = ["sessions/ui%3Avendor", `goals/${ids.goalSlug}`, "memory/notes/vendors.md", "logs/outbox", "mcp/new", "schedules/new%20routine", "schedules/invoice-triage"];
         await visitAll(page, base, prefix, extra, size);
         if (size.name === "phone") {
           await page.goto(`${base}/ui#/overview`);

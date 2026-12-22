@@ -1,7 +1,7 @@
 /** Hash routes: parse and format only (pure). The React hook is in use-route.ts. */
 
 export const VIEW_IDS = [
-  "overview", "live", "sessions", "approvals", "browser", "goals", "schedules", "agents", "memory", "mcp", "plugins", "usage", "policy", "secrets", "logs", "system",
+  "overview", "live", "sessions", "approvals", "browser", "goals", "schedules", "agents", "memory", "mcp", "plugins", "usage", "policy", "secrets", "audit", "logs", "system",
 ] as const;
 
 export type ViewId = (typeof VIEW_IDS)[number];
@@ -40,6 +40,7 @@ export const VIEWS: readonly ViewMeta[] = [
   { id: "usage", label: "Usage", short: "Usage", description: "Tokens, estimated spend and the wallet", group: "Govern", key: "u" },
   { id: "policy", label: "Policy", short: "Policy", description: "What tools may do without asking", group: "Govern", key: "p" },
   { id: "secrets", label: "Secrets", short: "Secrets", description: "Secrets the agent may use, and every use", group: "Govern", key: "x" },
+  { id: "audit", label: "Audit log", short: "Audit", description: "Who approved, changed or stopped what", group: "Govern", key: "d" },
   { id: "logs", label: "Logs", short: "Logs", description: "Inbox events and outbound messages", group: "Govern", key: "e" },
   { id: "system", label: "System", short: "System", description: "Host resources, this process and remote access", group: "Govern", key: "h" },
 ];

@@ -41,8 +41,11 @@ export { listMcpServers, saveMcpServer, deleteMcpServer } from "./mcp/store.js";
 export { MCP_PROTOCOL_VERSION } from "./mcp/protocol.js";
 export { mcpToolDefinitions } from "./mcp/bridge.js";
 export {
-  ensureRoutine, listRoutineHistory, listRoutines, saveRoutine, setRoutinePaused, testRoutine, type Routine,
+  deleteRoutine, ensureRoutine, listRoutineHistory, listRoutines, saveRoutine, setRoutinePaused, testRoutine, type Routine,
 } from "./timers/routines.js";
+export type { EventTrigger } from "./timers/triggers.js";
+export { addStandingRule, listStandingRules, removeStandingRule, type RuleDraft, type StandingRule } from "./policy/rules.js";
+export { auditHead, listAudit, recordAudit, verifyAudit, type AuditEntry } from "./ops/audit.js";
 export { provisionRoutines } from "./core/runtime.js";
 export { listGoals, readGoal, saveGoal, setGoalStatus, type Goal, type GoalStatus } from "./memory/goals.js";
 export { appendBufferNote, dropBufferNotes, listBufferNotes } from "./memory/buffer.js";

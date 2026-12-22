@@ -3,6 +3,7 @@ import { nowIso, withTransaction } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import type { FailureKind } from "../util/failures.js";
 import { asRecord, stringField, tryParseJson } from "../util/json.js";
+import { routineForEvent, type TriggeredRun } from "../timers/triggers.js";
 import { countIncident, currentTraceParent } from "../ops/telemetry.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
@@ -21,6 +22,8 @@ export type InboxEvent = {
   outage_attempts: number;
   next_attempt_at: string | null;
   last_error: string | null;
+  /** The routine this event started, when one matches it (src/timers/triggers.ts). */
+  routine: string | null;
   created_at: string;
   updated_at: string;
   /** W3C traceparent of the request or run that queued the event, when telemetry was on. */
@@ -45,7 +48,12 @@ export function insertEvent(
   const inboxId = input.inboxId ?? "default";
   const payload =
     typeof input.payload === "string" ? input.payload : JSON.stringify(input.payload);
+  return withTransaction(db, () => insertInboxEvent(db, input, inboxId, payload));
+}
 
+function insertInboxEvent(
+  db: Db, input: InsertEventInput, inboxId: string, payload: string,
+): { inserted: boolean; event: InboxEvent | null } {
   const result = db
     .prepare(
       `INSERT OR IGNORE INTO events
@@ -71,12 +79,29 @@ export function insertEvent(
     return { inserted: false, event: existing };
   }
 
-  const event = db
-    .prepare<InboxEvent, [string, string, string]>(
-      `SELECT * FROM events WHERE inbox_id = ? AND source = ? AND source_id = ?`,
-    )
-    .get(inboxId, input.source, input.sourceId);
-  return { inserted: true, event };
+  const id = Number(result.lastInsertRowid);
+  const started = routineForEvent(db, { source: input.source, payload: tryParseJson(payload) });
+  if (started) startRoutine(db, inboxId, id, started);
+  return { inserted: true, event: db.query<InboxEvent, [number]>("SELECT * FROM events WHERE id = ?").get(id) };
+}
+
+/** Hand a new event to the routine it started, now or when the routine's hourly limit allows. */
+function startRoutine(db: Db, inboxId: string, id: number, run: TriggeredRun): void {
+  if (run.accepted) {
+    db.prepare("UPDATE events SET routine = ?, routine_at = ?, next_attempt_at = ? WHERE id = ?")
+      .run(run.routine, run.at, run.at > nowIso() ? run.at : null, id);
+    return;
+  }
+  // Without routine_at it does not count toward the limit. It can be retried from Logs.
+  db.prepare("UPDATE events SET routine = ?, status = 'dead', last_error = ? WHERE id = ?")
+    .run(run.routine, `routine ${run.routine} already has a day of runs waiting for its hourly limit`, id);
+  enqueueOutbox(db, {
+    inboxId,
+    channel: "notification",
+    body: `Routine ${run.routine} gets more events than its hourly limit allows, so I set new ones aside. ` +
+      "They are under dead events in Logs. Narrow what starts it, or raise its limit.",
+    idempotencyKey: `routine-flood:${run.routine}:${nowIso().slice(0, 10)}`,
+  });
 }
 
 /** Reclaim stale running events into pending with backoff, or dead-letter. */
@@ -340,7 +365,9 @@ export function claimSessionBatch(
          AND (session_key IS NULL OR session_key NOT IN (SELECT value FROM json_each(?3)))
          AND (session_key IS NULL OR NOT EXISTS (
            SELECT 1 FROM events b WHERE b.inbox_id = e.inbox_id AND b.session_key = e.session_key
-             AND b.status = 'pending' AND b.next_attempt_at > ?2 AND b.id < e.id))
+             AND b.status = 'pending' AND b.next_attempt_at > ?2 AND b.id < e.id
+             -- An event held back by its routine's hourly limit has not failed; the rest need not wait.
+             AND NOT (b.routine IS NOT NULL AND b.attempts = 0 AND b.outage_attempts = 0)))
        ORDER BY created_at ASC, id ASC LIMIT 200`,
     ).all(inboxId, now, JSON.stringify([...busy]));
     const first = candidates.find((event) => !busy.has(event.session_key ?? `ephemeral:${event.id}`));

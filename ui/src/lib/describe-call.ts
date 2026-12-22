@@ -98,6 +98,20 @@ export function describeCall(toolName: string, rawArgs: unknown, servers: Readon
     const others = rest(args, ["page", "element", "ref"]);
     return { title: `${action.charAt(0).toUpperCase()}${action.slice(1)}${element ? ` ${element}` : " in the browser"}`, ...others, facts: [{ term: "page", value: page }, ...others.facts] };
   }
+  if (name === "save_routine") {
+    const event = parse(args["on_event"]);
+    const source = str(event, "source");
+    const where = Array.isArray(event["where"]) ? event["where"].map(parse) : [];
+    const starts = source === undefined ? [] : [
+      { term: "starts on", value: `each ${source} event` },
+      ...where.map((condition) => ({
+        term: "only when", value: `${str(condition, "field") ?? "?"} ${str(condition, "op") ?? "contains"} “${str(condition, "value") ?? ""}”`,
+      })),
+      { term: "at most", value: `${typeof event["maxPerHour"] === "number" ? event["maxPerHour"] : 6} runs an hour` },
+    ];
+    const others = rest(args, ["name", "instruction", ...(source === undefined ? [] : ["on_event"])], { text: str(args, "instruction") ?? "", code: false });
+    return { title: `Save the routine ${str(args, "name") ?? "?"}`, ...others, facts: [...starts, ...others.facts] };
+  }
   const url = str(args, "url");
   if (url) return { title: `${str(args, "method") ?? "Open"} ${url.length > 90 ? `${url.slice(0, 90)}…` : url}`, ...rest(args, ["url", "method"]) };
   const title = words(name.replace(/^mcp_{1,2}/, "").replace("__", ": "));

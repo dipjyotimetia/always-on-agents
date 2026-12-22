@@ -4,7 +4,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import type { Config } from "../src/core/config.js";
-import { createAgentMailConnector, emailAddress } from "../src/gateway/agentmail.js";
+import { createAgentMailConnector } from "../src/gateway/agentmail.js";
+import { emailAddress, fromMatches } from "../src/util/email.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { eventsTainted } from "../src/agent/loop.js";
 import type { InboxEvent } from "../src/inbox/store.js";
@@ -105,6 +106,10 @@ describe("send_external arguments", () => {
   it("reads the bare address from a display name", () => {
     expect(emailAddress("Ann Example <Ann@Example.com>")).toBe("ann@example.com");
     expect(emailAddress("bob@example.com")).toBe("bob@example.com");
+    // The sender picks the display name, so only the last bracketed address counts.
+    expect(emailAddress("\"<ann@example.com>\" <eve@evil.example>")).toBe("eve@evil.example");
+    expect(fromMatches("\"<ann@example.com>\" <eve@evil.example>", "ann@example.com")).toBe(false);
+    expect(fromMatches("Ann <ann@example.com>", "@Example.com")).toBe(true);
   });
 });
 

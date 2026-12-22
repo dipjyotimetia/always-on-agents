@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "../core/db.js";
 import { nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
+import { recordAudit } from "../ops/audit.js";
+import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { currentTraceParent } from "../ops/telemetry.js";
 
 export type DeferredCall = {
@@ -191,11 +193,18 @@ export function submitApproval(
   /** Who decided, for the approval history. */
   actor?: string,
 ): { deferred: DeferredCall; inserted: boolean; eventId: number | null } {
-  return db.transaction(() => {
+  return withTransaction(db, () => {
     const deferred = resolveDeferredCall(db, { id: deferredId, decision, ...(actor ? { actor } : {}) });
     const result = queueDecision(db, deferred, decision);
+    if (result.inserted) {
+      const command = stringField(recordOrEmpty(tryParseJson(deferred.arguments_json)), "command");
+      recordAudit(db, {
+        actor: actor ?? "unknown", action: decision === "approved" ? "approval.approve" : "approval.deny", target: deferred.id,
+        detail: `${deferred.tool_name} in ${deferred.session_key}${command === undefined ? "" : `: ${command}`}`,
+      });
+    }
     return { deferred, inserted: result.inserted, eventId: result.event?.id ?? null };
-  }).immediate();
+  });
 }
 
 const HANDOVER = "status = 'pending' AND tool_name IN ('browser_handover', 'sdk:browser_handover')";

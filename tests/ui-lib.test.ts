@@ -4,6 +4,8 @@ import type { ActiveRun, LiveEvent, LiveEventType, PublicMcpServer } from "../sr
 import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
 import { decidedBy, describeCall, eventSummary } from "../ui/src/lib/describe-call.js";
 import { draftFrom, elicitationAnswers, saveBody, webUrl } from "../ui/src/lib/mcp-form.js";
+import { actorName, auditWords } from "../ui/src/lib/audit.js";
+import { addCondition, routineBody, routineDraft, startsWhen } from "../ui/src/lib/routine-form.js";
 import { createBackoff } from "../ui/src/lib/backoff.js";
 import { createBatcher, type BatchSchedulers } from "../ui/src/lib/batch.js";
 import { ago, bytes, dur, prettyJson, schedule, tokens, tone, usd, usdExact } from "../ui/src/lib/format.js";
@@ -146,7 +148,7 @@ describe("hash routes", () => {
 
   it("gives every view a unique shortcut letter", () => {
     expect(new Set(VIEWS.map((view) => view.key)).size).toBe(VIEWS.length);
-    expect(VIEWS.length).toBe(16);
+    expect(VIEWS.length).toBe(17);
   });
 });
 
@@ -356,5 +358,24 @@ describe("MCP server form", () => {
     expect(elicitationAnswers(requests, { a: { project: "x" } }, "accept")).toEqual({ a: { project: "x" }, b: { action: "accept" } });
     expect(elicitationAnswers(requests, {}, "decline")).toEqual({ a: { action: "decline" }, b: { action: "decline" } });
     expect([webUrl("https://a.example"), webUrl("javascript:alert(1)"), webUrl(undefined)]).toEqual(["https://a.example", undefined, undefined]);
+  });
+});
+
+describe("routine form and audit words", () => {
+  it("sends a schedule or an event, never both", () => {
+    const draft = { ...routineDraft(), name: " brief ", instruction: "Summarise." };
+    expect(routineBody({ ...draft, start: "every", minutes: "30" }, true)).toMatchObject({ name: "brief", schedule: "1800", create: true });
+    const onEmail = { ...draft, start: "event" as const, where: addCondition([], "email").map((item) => ({ ...item, value: "@acme.example" })) };
+    const body = routineBody(onEmail, false);
+    expect(body).not.toHaveProperty("schedule");
+    expect(body.trigger).toEqual({ source: "email", where: [{ field: "from", op: "equals", value: "@acme.example" }], maxPerHour: 6 });
+    expect(startsWhen({ trigger: { source: "email", where: [{ field: "from", op: "equals", value: "@acme.example" }], maxPerHour: 6 }, cron: null, everySeconds: null }))
+      .toBe("on email where from equals “@acme.example”");
+  });
+
+  it("spells out an audit entry, also one without words of its own", () => {
+    expect(auditWords("rule.add")).toBe("Added a rule");
+    expect(auditWords("delivery.mark_sent")).toBe("Delivery mark sent");
+    expect(actorName("cli")).not.toBe("");
   });
 });

@@ -4,11 +4,11 @@ import type { Db } from "../../core/db.js";
 import { getBacklogMetrics } from "../../ops/metrics.js";
 import { listSilences, silenceStats } from "../../ops/silence.js";
 import type { LiveBus } from "../../ops/live.js";
-import { getUsage } from "./api.js";
+import { getUsage, withApprovalContext } from "./api.js";
 import { listMcpServers, listPendingElicitations } from "../../mcp/store.js";
 import { listGoals } from "../../memory/goals.js";
 import type {
-  DashboardSnapshot, SnapshotDeferredRow, SnapshotEventRow, SnapshotOutboxRow, SnapshotRunRow, SnapshotTimerRow,
+  ApprovalContext, DashboardSnapshot, SnapshotDeferredRow, SnapshotEventRow, SnapshotOutboxRow, SnapshotRunRow, SnapshotTimerRow,
 } from "./types.js";
 
 
@@ -28,15 +28,15 @@ export function getDashboardSnapshot(db: Db, config: Config, live?: LiveBus): Da
        FROM run_log ORDER BY id DESC LIMIT 25`,
     )
     .all();
-  const deferred = db
-    .prepare<SnapshotDeferredRow, []>(
-      `SELECT id, tool_name AS toolName, status, session_key AS sessionKey, arguments_json AS argumentsJson,
+  const deferred: SnapshotDeferredRow[] = withApprovalContext(db, config, db
+    .prepare<Omit<SnapshotDeferredRow, keyof ApprovalContext | "argumentsJson"> & { arguments: string }, []>(
+      `SELECT id, tool_name AS toolName, status, session_key AS sessionKey, arguments_json AS arguments,
               expires_at AS expiresAt, created_at AS createdAt
        FROM deferred_calls
        WHERE status IN ('pending','approved','executed','failed','denied','expired')
        ORDER BY created_at DESC LIMIT 20`,
     )
-    .all();
+    .all()).map(({ arguments: argumentsJson, ...row }) => ({ ...row, argumentsJson }));
   const outbox = db
     .prepare<SnapshotOutboxRow, []>(
       `SELECT id, channel, status, substr(body, 1, 160) AS body, created_at AS createdAt, sent_at AS sentAt

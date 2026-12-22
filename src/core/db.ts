@@ -24,6 +24,9 @@ CREATE TABLE events (
   last_error TEXT,
   trace_parent TEXT,
   outage_attempts INTEGER NOT NULL DEFAULT 0,
+  -- The routine this event started, and when that run is due (its hourly limit can put it later).
+  routine TEXT,
+  routine_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   UNIQUE (inbox_id, source, source_id)
@@ -31,6 +34,8 @@ CREATE TABLE events (
 
 CREATE INDEX idx_events_pending
   ON events (inbox_id, status, COALESCE(next_attempt_at, created_at));
+
+CREATE INDEX idx_events_routine ON events (routine, routine_at) WHERE routine IS NOT NULL;
 
 CREATE TABLE timers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,12 +55,17 @@ CREATE TABLE timers (
 CREATE INDEX idx_timers_due
   ON timers (status, due_at);
 
+-- A routine runs on a timer, or on inbox events that match its trigger. Only the
+-- second kind uses this status; a timer has its own.
 CREATE TABLE routines (
   name TEXT PRIMARY KEY,
   instruction TEXT NOT NULL,
   agent TEXT,
   skill TEXT,
-  timer_id INTEGER NOT NULL UNIQUE REFERENCES timers(id)
+  timer_id INTEGER UNIQUE REFERENCES timers(id),
+  trigger_json TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')),
+  CHECK ((timer_id IS NULL) <> (trigger_json IS NULL))
 );
 
 CREATE TABLE outbox (
@@ -302,6 +312,42 @@ CREATE TABLE offers (
 CREATE INDEX idx_offers_created ON offers (inbox_id, created_at);
 CREATE INDEX idx_offers_topic ON offers (inbox_id, topic, status);
 
+-- Permission rules the operator added in the control UI or CLI, applied on top of policy.json.
+CREATE TABLE standing_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tool TEXT NOT NULL,
+  command TEXT,
+  cwd TEXT,
+  path TEXT,
+  host TEXT,
+  decision TEXT NOT NULL CHECK (decision IN ('allow','ask','deny')),
+  note TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT,
+  last_used_at TEXT,
+  uses INTEGER NOT NULL DEFAULT 0,
+  CHECK (decision <> 'allow' OR expires_at IS NOT NULL)
+);
+
+-- Every operator decision and control change. Each row's hash covers the row before it,
+-- so an edited or removed row shows up in \`always-on audit verify\` (src/ops/audit.ts).
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  hash TEXT NOT NULL
+);
+
+CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log
+  BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+  BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+
 -- What each plugin remembers between checks, as JSON values. A plugin sees only its own rows.
 CREATE TABLE plugin_state (
   plugin TEXT NOT NULL,
@@ -332,7 +378,7 @@ const CHANGE_TRIGGERS: readonly (readonly [table: string, topic: string])[] = [
   ["events", "events"], ["outbox", "outbox"], ["deferred_calls", "approvals"], ["sessions", "sessions"],
   ["run_log", "runs"], ["timers", "schedules"], ["routines", "schedules"], ["wallet_entries", "wallet"],
   ["offers", "outreach"], ["mcp_servers", "mcp"], ["mcp_elicitations", "mcp"], ["secret_access", "secrets"],
-  ["vault_entries", "secrets"],
+  ["vault_entries", "secrets"], ["standing_rules", "rules"], ["audit_log", "audit"],
 ];
 
 function createSchema(db: Db): void {

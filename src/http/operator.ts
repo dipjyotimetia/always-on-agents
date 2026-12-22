@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { login, revoke, session, SESSION_SECONDS, verifier } from "../operator/sessions.js";
+import { recordAudit } from "../ops/audit.js";
 import { log } from "../ops/log.js";
 import { authenticateOperator } from "./auth.js";
 import { checkRateLimit } from "./ratelimit.js";
@@ -113,6 +114,7 @@ export async function authRoute(
     const result = await login(db, config, password, cli);
     log.info("operator_login", { cli, success: Boolean(result) });
     if (!result) return reply(401, { error: "Sign-in failed." });
+    recordAudit(db, { actor: "operator-password", action: "operator.sign_in", detail: cli ? "command line" : "browser" });
     if (!cli) cookie(result.token, SESSION_SECONDS);
     const response: LoginResponse = cli ? result : { expiresAt: result.expiresAt };
     return reply(200, response);

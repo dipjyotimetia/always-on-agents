@@ -149,7 +149,7 @@ describe("addresses an untrusted run may open", () => {
   it("does not count addresses the model wrote to itself", () => {
     const event = (source: string, payload: unknown): InboxEvent => ({
       id: 1, inbox_id: "default", source, source_id: "1", session_key: "s", payload: JSON.stringify(payload), status: "pending",
-      attempts: 0, max_attempts: 1, outage_attempts: 0, next_attempt_at: null, last_error: null, created_at: "", updated_at: "",
+      attempts: 0, max_attempts: 1, outage_attempts: 0, next_attempt_at: null, last_error: null, routine: null, created_at: "", updated_at: "",
     });
     expect(eventLinks([event("cli", { text: "read https://a.example/x" })]).has("https://a.example/x")).toBe(true);
     expect(eventLinks([event("timer", { note: "https://a.example/x" })]).has("https://a.example/x")).toBe(false);

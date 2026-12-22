@@ -3,14 +3,17 @@ import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
-import type { Db } from "../core/db.js";
+import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
-import { ApprovalConflict, pendingHandovers, submitApproval } from "../permissions/defer.js";
+import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
-import { setRoutinePaused, testRoutine } from "../timers/routines.js";
+import { deleteRoutine, findRoutine, parseRoutineSchedule, setRoutinePaused, testRoutine } from "../timers/routines.js";
+import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
+import { recordAudit, verifyAudit } from "../ops/audit.js";
+import { addStandingRule, listStandingRules, removeStandingRule, ruleTools } from "../policy/rules.js";
 import {
-  getGoalsView, getOutreachView, getPolicyView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals,
+  commandsSandboxed, getAuditPage, getGoalsView, getOutreachView, getPolicyView, getRoutineHistory, rememberedRule, ruleView, getSecretsView, getSessionDetail, getUsage, getWalletView, listApprovals,
   listCatalog, listEvents, routineView, listMemoryFiles, listOutbox, listSchedules, listSessions, readMemory,
 } from "./ui/api.js";
 import { readGoal, setGoalStatus } from "../memory/goals.js";
@@ -91,7 +94,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     if (!detail) throw new HttpError(404, "unknown session");
     return detail;
   },
-  approvals: ({ query }, { db }) => ({ approvals: listApprovals(db, 100, query.pending) }),
+  approvals: ({ query }, { db, config }) => ({ approvals: listApprovals(db, config, 100, query.pending) }),
   schedules: (_, { db }) => listSchedules(db),
   catalog: (_, { config }) => listCatalog(config),
   memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),
@@ -99,6 +102,23 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   usage: ({ query }, { db }) => getUsage(db, query.days),
   wallet: ({ query }, { db }) => ledger(() => query.account ? getWalletView(db, query.account) : getWalletView(db)),
   policy: (_, { config }) => getPolicyView(config),
+  rules: (_, { db, config, deps }) => ({
+    rules: listStandingRules(db).map(ruleView),
+    commandsSandboxed: commandsSandboxed(config),
+    tools: [...new Set([...ruleTools(), ...(deps.plugins?.toolDefs().map((tool) => tool.name) ?? [])])],
+  }),
+  addRule: ({ body }, { db, config, actor }) => ({
+    ok: true, rule: ruleView(addStandingRule(db, body, { workspaceDir: config.workspaceDir, actor })),
+  }),
+  removeRule: ({ params }, { db, actor }) => {
+    removeStandingRule(db, params.id, actor);
+    return { ok: true };
+  },
+  audit: ({ query }, { db }) => {
+    const { rows, nextCursor } = getAuditPage(db, query.limit, query.cursor);
+    return { entries: rows, nextCursor };
+  },
+  verifyAudit: ({ query }, { db }) => verifyAudit(db, query.head?.trim()),
   secrets: (_, { config, db, deps }) => getSecretsView(config, db, deps.secrets),
   system: (_, { deps }) => systemStatus(deps),
   security: (_, { config, deps }) => gatherExposure(config, deps.tailscale),
@@ -174,10 +194,13 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true, sessionKey, eventId: result.event?.id ?? null };
   },
-  decideApproval: ({ params, body }, { db, deps, actor }) => {
+  decideApproval: ({ params, body }, { db, config, deps, actor }) => {
     let result: ReturnType<typeof submitApproval>;
     try {
-      result = submitApproval(db, params.id, body.decision, actor);
+      result = withTransaction(db, () => {
+        if (body.remember && body.decision === "approved") rememberApproval(db, config, params.id, actor);
+        return submitApproval(db, params.id, body.decision, actor);
+      });
     } catch (error) {
       if (error instanceof ApprovalConflict) {
         throw new HttpError(/^unknown deferred call/.test(error.message) ? 404 : 409, error.message);
@@ -187,6 +210,25 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true, status: result.deferred.status, eventId: result.eventId };
   },
+  saveRoutine: ({ body }, { db, config }) => {
+    const { name, instruction, schedule, trigger, agent, skill } = body;
+    if (body.create && findRoutine(db, name)) throw new HttpError(409, `there is already a routine named ${name}`);
+    if (!schedule && !trigger) throw new HttpError(400, "give a schedule or an event");
+    return {
+      ok: true,
+      routine: routineView(saveRequestedRoutine(db, config, {
+        name, instruction,
+        ...(schedule ? parseRoutineSchedule(schedule) : {}), ...(trigger ? { trigger } : {}),
+        ...(agent ? { agent } : {}), ...(skill ? { skill } : {}),
+      })),
+    };
+  },
+  deleteRoutine: ({ params }, { db }) => {
+    assertNotManaged(params.name);
+    deleteRoutine(db, params.name);
+    return { ok: true };
+  },
+  routineHistory: ({ params }, { db }) => ({ runs: getRoutineHistory(db, params.name) }),
   pauseRoutine: ({ params }, { db }) => ({ ok: true, routine: routineView(setRoutinePaused(db, params.name, true)) }),
   resumeRoutine: ({ params }, { db }) => ({ ok: true, routine: routineView(setRoutinePaused(db, params.name, false)) }),
   runRoutine: ({ params }, { db, deps }) => {
@@ -255,6 +297,61 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   }),
 };
 
+/** Add the always-allow rule the approval offers, worked out here from the stored call. */
+function rememberApproval(db: Db, config: Config, id: string, actor: string): void {
+  const row = getDeferredCall(db, id);
+  if (row?.status !== "pending") throw new ApprovalConflict(row ? "deferred call is no longer pending" : "unknown deferred call");
+  const { policy } = getPolicyView(config);
+  const draft = policy && rememberedRule(db, config, policy, {
+    toolName: row.tool_name, arguments: row.arguments_json, tainted: isSessionTainted(db, row.inbox_id, row.session_key),
+  });
+  if (!draft) throw new HttpError(409, "this call cannot be allowed ahead of time; approve it once instead");
+  addStandingRule(db, { ...draft, note: "from an approval" }, { workspaceDir: config.workspaceDir, actor });
+}
+
+type AuditLine = { action: string; target?: string | undefined; detail?: string | undefined };
+type Changes = { [K in ControlRouteName as ControlRoutes[K]["method"] extends "POST" ? K : never]: ((input: HandlerInput<ControlRoutes[K]>) => AuditLine) | null };
+
+/**
+ * What each route that changes something writes to the audit log once it worked. A new
+ * POST route fails to compile until it is listed; null means the change records itself
+ * or is not one worth keeping, such as a message or a click in the browser.
+ */
+const AUDITED: Changes = {
+  decideApproval: null, addRule: null, removeRule: null, // These write their own entry, in the same transaction.
+  sendMessage: null, checkPlugin: null, browserInput: null, testMcpServer: null,
+  browserOpen: () => ({ action: "browser.open" }),
+  browserControl: ({ body }) => ({ action: body.take ? "browser.take_over" : "browser.hand_back", target: body.key }),
+  browserClose: ({ body }) => ({ action: "browser.close", target: body.key }),
+  stop: ({ body }) => ({ action: body.stop ? "agent.stop" : "agent.resume" }),
+  saveRoutine: ({ body }) => ({ action: "routine.save", target: body.name, detail: body.trigger ? "starts on an event" : body.schedule }),
+  deleteRoutine: ({ params }) => ({ action: "routine.delete", target: params.name }),
+  pauseRoutine: ({ params }) => ({ action: "routine.pause", target: params.name }),
+  resumeRoutine: ({ params }) => ({ action: "routine.resume", target: params.name }),
+  runRoutine: ({ params }) => ({ action: "routine.run", target: params.name }),
+  approveSkill: ({ params }) => ({ action: "skill.approve", target: params.name }),
+  rejectSkill: ({ params }) => ({ action: "skill.reject", target: params.name }),
+  retryEvent: ({ params }) => ({ action: "event.retry", target: `event ${params.id}` }),
+  resolveDelivery: ({ params, body }) => ({ action: `delivery.${body.decision}`, target: `message ${params.id}` }),
+  fundWallet: ({ body }) => ({ action: "wallet.fund", target: body.account ?? "inbox:default", detail: `${body.amount} USD` }),
+  setGoalStatus: ({ params, body }) => ({ action: "goal.status", target: params.slug, detail: body.status }),
+  reopenOutreach: ({ body }) => ({ action: "outreach.reopen", target: body.topic }),
+  untaintSession: ({ body }) => ({ action: "session.untaint", target: body.sessionKey }),
+  saveMcpServer: ({ body }) => ({
+    action: "mcp.save", target: stringField(body, "name") ?? stringField(body, "id"),
+    // Never the credentials that may be in the same form.
+    detail: [URL.parse(stringField(body, "url") ?? "")?.origin, stringField(body, "approval") && `approval ${stringField(body, "approval")}`].filter(Boolean).join(", "),
+  }),
+  deleteMcpServer: ({ body }) => ({ action: "mcp.delete", target: body.id }),
+  startMcpOauth: ({ body }) => ({ action: "mcp.sign_in", target: body.id }),
+  answerMcpElicitation: ({ body }) => ({ action: "mcp.answer", target: body.id }),
+};
+
+function auditOf<K extends ControlRouteName>(name: K): ((input: HandlerInput<ControlRoutes[K]>) => AuditLine) | null {
+  const table: { [P in ControlRouteName]?: ((input: HandlerInput<ControlRoutes[P]>) => AuditLine) | null } = AUDITED;
+  return table[name] ?? null;
+}
+
 function browserOf(deps: ControlDeps): BrowserManager {
   if (!deps.browser) throw new HttpError(409, "browser control is turned off (BROWSER=false)");
   return deps.browser;
@@ -295,7 +392,7 @@ type Bound = {
   run(raw: { params: Record<string, string>; query: Record<string, string>; body: () => Promise<Record<string, unknown>> }, ctx: Ctx): Promise<unknown>;
 };
 
-function bind<R extends Route>(def: R, handler: Handler<R>): Bound {
+function bind<R extends Route>(def: R, handler: Handler<R>, audited: ((input: HandlerInput<R>) => AuditLine) | null): Bound {
   return {
     method: def.method,
     segments: def.path.split("/").slice(2),
@@ -305,12 +402,14 @@ function bind<R extends Route>(def: R, handler: Handler<R>): Bound {
         query: parse<R["query"]>(def.query, raw.query),
         body: parse<R["body"]>(def.body, def.method === "POST" ? await raw.body() : {}),
       };
-      return await handler(input, ctx);
+      const result = await handler(input, ctx);
+      if (audited) recordAudit(ctx.db, { actor: ctx.actor, ...audited(input) });
+      return result;
     },
   };
 }
 
-const bindRoute = <K extends ControlRouteName>(name: K): Bound => bind<ControlRoutes[K]>(controlRoutes[name], handlers[name]);
+const bindRoute = <K extends ControlRouteName>(name: K): Bound => bind<ControlRoutes[K]>(controlRoutes[name], handlers[name], auditOf(name));
 
 const ROUTES: readonly Bound[] = Object.keys(controlRoutes).filter(isControlRouteName).map(bindRoute);
 

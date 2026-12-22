@@ -39,6 +39,7 @@ export const IconMcp = () => <Icon><path d="M9 7V3.5M15 7V3.5M6.5 7h11v4a5.5 5.5
 export const IconUsage = () => <Icon><path d="M4 20h16M7 16.5V11M12 16.5V6.5M17 16.5v-4" /></Icon>;
 export const IconPolicy = () => <Icon><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8 7.5 9.5 4.3-1.5 7.5-5 7.5-9.5V6z" /><path d="M12 8v5M12 16h.01" /></Icon>;
 export const IconSecrets = () => <Icon><circle cx="8" cy="15" r="4" /><path d="m11 12 8.5-8.5M16 7l2.5 2.5M14 9l2 2" /></Icon>;
+export const IconAudit = () => <Icon><path d="M6 3.5h9l3.5 3.5v13.5h-12.5z" /><path d="m9 13.5 2.2 2.2 4.3-4.7" /></Icon>;
 export const IconLogs = () => <Icon><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></Icon>;
 export const IconMore = () => <Icon><circle cx="5.5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="18.5" cy="12" r="1.2" fill="currentColor" /></Icon>;
 export const IconSun = () => <Icon><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" /></Icon>;
@@ -76,6 +77,7 @@ export const VIEW_ICONS: Record<ViewId, () => ReactNode> = {
   usage: IconUsage,
   policy: IconPolicy,
   secrets: IconSecrets,
+  audit: IconAudit,
   logs: IconLogs,
   system: IconHost,
 };

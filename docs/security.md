@@ -8,8 +8,9 @@ The agent acts on your machine with your data, and it reads content written by o
 2. **Approvals.** An `ask` stores the exact arguments and ends the run. Only the stored arguments run, exactly once, after you approve.
 3. **Untrusted-session escalation.** Once a session reads webhook payloads, email, web pages, browser pages or MCP output, its writes, commands, background tasks and browser actions are raised to `ask`, as is opening a web address the model composed, and secrets are refused except for a [website sign-in](setup/1password.md#signing-in-to-websites) you approve. See [Trust and taint](architecture.md#trust-and-taint).
 4. **Git cannot be turned into an unapproved command.** The read-only `git` commands (`status`, `log`, `diff`, `show`) run without approval, and git runs programs named in a repository's config (`diff.external`, `textconv`, `fsmonitor`, hooks). So before an unapproved `git` runs, the runtime checks the folder it would use: a `.git` directory, a `.git` file pointing elsewhere, a bare-repository layout, or a folder with `HEAD` and a `commondir` file all raise the command to `ask`. Writes to `.git` (in any letter case) stay `ask` even under a custom policy. The checkpoint store that snapshots the workspace before each edit runs git outside the sandbox; it drops any repository nested in the workspace from its index first, so git never runs that repository's configured programs.
-5. **The sandbox.** [Docker command mode](setup/docker-commands.md) mounts only the workspace from the host. In bubblewrap mode, commands run with no network by default, a scrubbed environment, and only system folders, read roots and the workspace mounted.
-6. **Separation of runtime data.** Everything that controls the agent lives in `DATA_DIR`, which the agent can never reach.
+5. **Your own rules only loosen a little.** [Permission rules](configuration.md#permission-rules) added in the control UI can tighten any call. An always-allow rule covers one tool or one exact command in one folder, expires, and does nothing in an untrusted session. The model cannot add one.
+6. **The sandbox.** [Docker command mode](setup/docker-commands.md) mounts only the workspace from the host. In bubblewrap mode, commands run with no network by default, a scrubbed environment, and only system folders, read roots and the workspace mounted.
+7. **Separation of runtime data.** Everything that controls the agent lives in `DATA_DIR`, which the agent can never reach.
 
 Prompt-injection screening is a hint, not a boundary. It labels suspicious text and wraps untrusted content as data, but it cannot be relied on.
 
@@ -21,7 +22,7 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - **The local vault.** Sealed values live in the database as ciphertext. The key is `VAULT_KEY` or `DATA_DIR/vault.key`. File tools and the sandbox cannot read `DATA_DIR`. The catalog still decides where a `vault:` secret may be sent, and the model never receives the value.
 - **The spend wallet.** The agent can read the balance. Only an operator can fund it or move credits. A funded wallet refuses a run that cannot reserve `MAX_BUDGET_USD_PER_RUN`.
 - **The STOP switch.** Agent tools can never create or remove it.
-- **Its own approvals.** The approval webhook requires the operator secret. The control API accepts that secret, an operator session or a verified Tailscale identity from another device. Requests from this machine never count as a Tailscale operator.
+- **Its own approvals, rules and audit log.** The approval webhook requires the operator secret. The control API accepts that secret, an operator session or a verified Tailscale identity from another device. Requests from this machine never count as a Tailscale operator.
 
 ## HTTP hardening
 
@@ -43,6 +44,8 @@ Detailed `/metrics` now requires operator authentication. Update scrapers to use
 
 ## Known limits
 
+- The [audit log](operations.md#audit-log) makes changes visible, not impossible. An edited or missing entry breaks the chain, but someone who can write the database can rewrite all of it. Only a head hash noted elsewhere shows that.
+- A [routine that starts on an event](operations.md#start-on-an-event) acts on content someone else wrote. Its conditions choose events and do not vouch for them, so writes, commands and messages in its runs still ask.
 - With bubblewrap, commands see only system folders and the paths you list in `FS_READ_ROOTS`. To let a sysadmin agent read logs, add them there, for example `FS_READ_ROOTS=/var/log`. Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox; use an MCP server or a proxied request for those.
 - Allow rules for `run_command` should match the whole command and refuse shell operators, as the default rule and [`examples/policy.json`](../examples/policy.json) do. A rule like `^ls` also matches `ls && curl ...`.
 - Without either sandbox, commands are not isolated, so every `run_command` (and SDK `Bash`) requires approval. Install bubblewrap before relying on allow rules. Under Docker this needs [`compose.sandbox.yaml`](setup/docker.md#command-sandbox).

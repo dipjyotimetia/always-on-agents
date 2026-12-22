@@ -66,6 +66,11 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   stop: { body: { stop: false } },
   sendMessage: { body: { text: "hello" } },
   decideApproval: { params: { id: "missing" }, body: { decision: "denied" } },
+  rules: {}, addRule: { body: { tool: "run_command", decision: "deny", command: "git push" } }, removeRule: { params: { id: "999999" } },
+  audit: { query: { limit: 5 } }, verifyAudit: {},
+  saveRoutine: { body: { name: "weekly", instruction: "Sum up the week.", schedule: "@weekly" } },
+  deleteRoutine: { params: { name: "missing" } },
+  routineHistory: { params: { name: "brief" } },
   pauseRoutine: { params: { name: "brief" } },
   resumeRoutine: { params: { name: "brief" } },
   runRoutine: { params: { name: "brief" } },
@@ -311,7 +316,7 @@ describe("change feed", () => {
     const triggers = runtime.db.query<{ n: number }, []>(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'changes_%'",
     ).get()?.n;
-    expect(triggers).toBe(13 * 3);
+    expect(triggers).toBe(15 * 3);
   });
 
   it("sends changed frames on the stream", async () => {

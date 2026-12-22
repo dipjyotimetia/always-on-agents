@@ -47,7 +47,7 @@ export type StreamHello = { epoch: string; seq: number; active: ActiveRun[] };
  */
 export const CHANGE_TOPICS = [
   "events", "outbox", "approvals", "sessions", "runs", "schedules", "wallet", "outreach", "mcp", "secrets",
-  "control", "goals", "catalog",
+  "rules", "audit", "control", "goals", "catalog",
 ] as const;
 export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 
@@ -145,6 +145,16 @@ export type ApprovalRow = {
   resolvedBy: string | null;
   executedAt: string | null;
   result: string;
+} & ApprovalContext;
+
+/** What the operator should know before deciding, besides the call itself. */
+export type ApprovalContext = {
+  /** The session has read untrusted content, which may have shaped the call. */
+  tainted: boolean;
+  /** Something the arguments do not show, such as that a routine would be replaced. */
+  note: string | null;
+  /** The rule "Always allow" would add, in words; null when a rule cannot answer this call. */
+  remember: string | null;
 };
 
 export type ApprovalsResponse = { approvals: ApprovalRow[] };
@@ -163,11 +173,19 @@ export type TimerRow = {
   updatedAt: string;
 };
 
+export type RoutineTrigger = {
+  source: string;
+  where: { field: string; op: "equals" | "contains"; value: string }[];
+  maxPerHour: number;
+};
+
 export type RoutineRow = {
   name: string;
   instruction: string;
-  timerId: number;
-  dueAt: string;
+  /** Null, like dueAt, for a routine that starts on an event. */
+  timerId: number | null;
+  dueAt: string | null;
+  trigger: RoutineTrigger | null;
   everySeconds: number | null;
   cron: string | null;
   agent: string | null;
@@ -179,7 +197,18 @@ export type LastRun = { outcome: string; createdAt: string };
 
 export type RoutineWithLastRun = RoutineRow & { lastRun: LastRun | null };
 
-export type SchedulesResponse = { routines: RoutineWithLastRun[]; timers: TimerRow[] };
+export type SchedulesResponse = {
+  routines: RoutineWithLastRun[];
+  timers: TimerRow[];
+  /** Event sources seen so far, to choose what a routine starts on. */
+  eventSources: string[];
+};
+
+export type RoutineRunRow = {
+  eventId: number; sessionKey: string; status: string; attempts: number; error: string | null; outcome: string | null; createdAt: string;
+};
+
+export type RoutineHistoryResponse = { runs: RoutineRunRow[] };
 
 /* ---------- agents and skills ---------- */
 
@@ -280,6 +309,38 @@ export type Policy = {
 export type PolicyView =
   | { path: string; custom: boolean; policy: Policy; error: null }
   | { path: string; custom: boolean; policy: null; error: string };
+
+/** A rule the operator added in the control UI or CLI, on top of the policy. */
+export type StandingRuleRow = {
+  id: number;
+  tool: string;
+  command: string | null;
+  cwd: string | null;
+  path: string | null;
+  host: string | null;
+  decision: Decision;
+  note: string;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  uses: number;
+};
+
+export type RulesResponse = { rules: StandingRuleRow[]; tools: string[]; /** False when every command asks anyway. */ commandsSandboxed: boolean };
+export type RuleResponse = { ok: true; rule: StandingRuleRow };
+
+/* ---------- audit log ---------- */
+
+export type AuditRow = {
+  id: number; at: string; actor: string; action: string; target: string; detail: string; hash: string;
+};
+
+export type AuditResponse = { entries: AuditRow[]; nextCursor: string | null };
+
+export type AuditCheckResponse = {
+  ok: boolean; entries: number; head: string; brokenAt: number | null; problem: string | null;
+};
 
 /* ---------- secrets ---------- */
 
@@ -675,7 +736,7 @@ export type SnapshotRunRow = {
 export type SnapshotDeferredRow = {
   id: string; toolName: string; status: string; sessionKey: string; argumentsJson: string;
   expiresAt: string; createdAt: string;
-};
+} & ApprovalContext;
 export type SnapshotOutboxRow = {
   id: number; channel: string; status: string; body: string; createdAt: string; sentAt: string | null;
 };

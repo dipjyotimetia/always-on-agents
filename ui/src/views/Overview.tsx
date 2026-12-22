@@ -18,6 +18,7 @@ function toApproval(row: SnapshotDeferredRow): ApprovalItem {
   return {
     id: row.id, sessionKey: row.sessionKey, toolName: row.toolName, arguments: row.argumentsJson,
     status: row.status, createdAt: row.createdAt, expiresAt: row.expiresAt,
+    tainted: row.tainted, note: row.note, remember: row.remember,
   };
 }
 

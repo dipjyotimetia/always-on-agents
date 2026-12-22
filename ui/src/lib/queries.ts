@@ -19,6 +19,9 @@ export const keys = {
   usage: (days: number) => ["usage", days],
   wallet: ["wallet"],
   policy: ["policy"],
+  rules: ["rules"],
+  audit: ["audit"],
+  routineHistory: (name: string) => ["schedules", "history", name],
   secrets: ["secrets"],
   events: (status: string) => ["events", status],
   outbox: ["outbox"],
@@ -117,6 +120,24 @@ export const usePolicy = () => useQuery({
   queryFn: ({ signal }) => call(api.policy, {}, signal),
 });
 
+export const useRules = () => useQuery({
+  queryKey: keys.rules,
+  queryFn: ({ signal }) => call(api.rules, {}, signal),
+});
+
+export const useAudit = () => useInfiniteQuery({
+  queryKey: keys.audit,
+  queryFn: ({ signal, pageParam }) => call(api.audit, { query: pageParam ? { cursor: pageParam } : {} }, signal),
+  initialPageParam: "",
+  getNextPageParam: (last) => last.nextCursor ?? undefined,
+  select: (data) => ({ entries: data.pages.flatMap((page) => page.entries) }),
+});
+
+export const useRoutineHistory = (name: string) => useQuery({
+  queryKey: keys.routineHistory(name),
+  queryFn: ({ signal }) => call(api.routineHistory, { params: { name } }, signal),
+});
+
 export const useSecrets = () => useQuery({
   queryKey: keys.secrets,
   queryFn: ({ signal }) => call(api.secrets, {}, signal),
@@ -189,6 +210,9 @@ export const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
   outreach: [keys.dashboard, keys.outreach],
   mcp: [keys.dashboard],
   secrets: [keys.secrets],
+  // A rule changes which waiting calls can be allowed ahead of time.
+  rules: [keys.rules, keys.approvals, keys.dashboard],
+  audit: [keys.audit],
   control: [keys.dashboard],
   goals: [keys.dashboard, keys.goals],
   catalog: [keys.catalog],

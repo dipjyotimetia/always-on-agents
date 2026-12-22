@@ -11,6 +11,7 @@ import type { ViewId, ViewProps } from "./lib/route.js";
 import { useRoute } from "./lib/use-route.js";
 import { Agents } from "./views/Agents.js";
 import { Approvals } from "./views/Approvals.js";
+import { Audit } from "./views/Audit.js";
 import { Browser } from "./views/Browser.js";
 import { Conversations } from "./views/Conversations.js";
 import { Goals } from "./views/Goals.js";
@@ -41,6 +42,7 @@ const VIEW_COMPONENTS: Record<ViewId, ComponentType<ViewProps>> = {
   usage: Usage,
   policy: Policy,
   secrets: Secrets,
+  audit: Audit,
   logs: Logs,
   system: System,
 };

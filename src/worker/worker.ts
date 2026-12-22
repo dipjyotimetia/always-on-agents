@@ -354,7 +354,8 @@ function splitControlEvents(events: InboxEvent[]): InboxEvent[][] {
   let regular: InboxEvent[] = [];
   for (const event of events) {
     // A plugin event can fill the prompt on its own, so each gets a run.
-    if (["approval", "routine", "task", PLUGIN_SOURCE].includes(event.source)) {
+    // One that started a routine has its own instruction.
+    if (event.routine !== null || ["approval", "routine", "task", PLUGIN_SOURCE].includes(event.source)) {
       if (regular.length > 0) batches.push(regular);
       batches.push([event]);
       regular = [];

@@ -4,11 +4,11 @@ import { call } from "../lib/api.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
 import { ago } from "../lib/format.js";
 import { keys, useAction, useMcpNames } from "../lib/queries.js";
-import { browserHref, sessionHref } from "../lib/route.js";
+import { browserHref, formatRoute, sessionHref } from "../lib/route.js";
 import { Button, Disclosure, JsonBlock, StatusBadge } from "./primitives.js";
 
 /** The approval fields a card needs; the dashboard's rows are mapped to it. */
-export type ApprovalItem = Pick<ApprovalRow, "id" | "sessionKey" | "toolName" | "arguments" | "status" | "createdAt" | "expiresAt"> &
+export type ApprovalItem = Pick<ApprovalRow, "id" | "sessionKey" | "toolName" | "arguments" | "status" | "createdAt" | "expiresAt" | "tainted" | "note" | "remember"> &
   Partial<Pick<ApprovalRow, "result" | "resolvedAt" | "resolvedBy">>;
 
 /**
@@ -21,10 +21,13 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
   const handover = /^(sdk:)?browser_handover$/.test(item.toolName);
   const summary = describeCall(item.toolName, item.arguments, useMcpNames());
   const decide = useAction({
-    run: (decision: "approved" | "denied") =>
-      call(api.decideApproval, { params: { id: item.id }, body: { decision } }),
-    success: (_result, decision) => (decision === "approved" ? `Approved ${item.toolName}` : `Denied ${item.toolName}`),
-    invalidates: [keys.approvals, keys.sessions, keys.session(item.sessionKey)],
+    run: (answer: "approved" | "denied" | "always") =>
+      call(api.decideApproval, {
+        params: { id: item.id }, body: answer === "always" ? { decision: "approved", remember: true } : { decision: answer },
+      }),
+    success: (_result, answer) =>
+      answer === "denied" ? `Denied ${item.toolName}` : answer === "always" ? `Approved ${item.toolName}, and added a rule` : `Approved ${item.toolName}`,
+    invalidates: [keys.approvals, keys.sessions, keys.session(item.sessionKey), keys.rules],
   });
   const busy = decide.isPending || decide.isSuccess;
   return (
@@ -46,14 +49,24 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
         </dl>
       ) : null}
       {summary.body?.text ? <pre className={summary.body.code ? "code code-short" : "code code-short code-prose"}>{summary.body.text}</pre> : null}
+      {pending && item.note ? <p className="banner banner-warn">{item.note}</p> : null}
+      {pending && item.tainted && !handover ? (
+        <p className="banner banner-warn">This conversation has read untrusted content, which may have shaped this request.</p>
+      ) : null}
       <Disclosure summary="Exact arguments"><JsonBlock value={item.arguments} /></Disclosure>
       {item.result ? <Disclosure summary="Result"><JsonBlock value={item.result} /></Disclosure> : null}
       {pending ? (
         <div className="actions">
           {handover ? <a className="btn btn-primary btn-large" href={browserHref(item.sessionKey)}>Open the browser</a> : null}
           <Button variant={handover ? "default" : "primary"} size="large" disabled={busy} onClick={() => decide.mutate("approved")}>{handover ? "I did it" : "Approve"}</Button>
+          {item.remember ? <Button size="large" disabled={busy} onClick={() => decide.mutate("always")}>Always allow</Button> : null}
           <Button variant="danger" size="large" disabled={busy} onClick={() => decide.mutate("denied")}>{handover ? "Skip it" : "Deny"}</Button>
         </div>
+      ) : null}
+      {pending && item.remember ? (
+        <p className="hint-block wrap">
+          “Always allow” adds a 90-day rule: {item.remember}. It never applies after a conversation has read untrusted content. Remove it on the <a href={formatRoute({ view: "policy", param: null })}>Policy</a> page.
+        </p>
       ) : null}
     </article>
   );

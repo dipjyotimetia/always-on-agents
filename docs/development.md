@@ -114,6 +114,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |
 | `system-agent.test.ts` | Policy, hardened ingest, file tools, checkpoints, sandbox, web fetch, cron, Discord, SDK permission gate, agents and skills |
+| `control-rules.test.ts` | Permission rules in both engines and what they cannot lift, always allow on an approval, the audit log's chain, routines that start on an event, routines the agent proposes |
 | `brains.test.ts` | Anthropic, OpenAI and Gemini request mapping, `BRAIN=auto` selection, usage accounting |
 | `control-ui.test.ts` | Control API, goals and outreach routes, serving the built UI and its CSP, and Tailscale sign-in |
 | `ui-lib.test.ts` | The UI's SSE parser, live-feed reducer, hash routes, formatters, transcript builder, reconnect backoff and event batcher |
@@ -129,9 +130,10 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 1. Add its definition (name, description, JSON schema) to `TOOL_DEFS` in [`src/agent/tool-registry.ts`](../src/agent/tool-registry.ts) and its implementation to the switch in `executeToolInner`. Host tools that read or run things go in `SYSTEM_TOOLS` and `executeSystemTool` in [`src/agent/dispatch.ts`](../src/agent/dispatch.ts) instead, with the implementation under `src/tools/`.
 2. Give it a default in `DEFAULT_POLICY` in [`src/policy/policy.ts`](../src/policy/policy.ts). Without one it defaults to `ask`. If untrusted sessions should need approval, add it to `escalateWhenTainted`.
 3. If its output comes from outside (the web, a third party), set the run's taint and wrap the content with `wrapUntrusted` as `web_fetch` does in `dispatch.ts`. If the result holds links the agent may follow, add the tool to `WEB_RESULT_TOOLS`; never add one whose result repeats what the model wrote. Telemetry then withholds that result and the rest of the run's content by itself.
-4. If subagents must not have it, add it to `PARENT_ONLY` in `dispatch.ts`.
-5. To offer it under the Claude Agent SDK engine, add it to the in-process `runtime` MCP server in [`src/agent/sdk-engine.ts`](../src/agent/sdk-engine.ts).
-6. Add tests and document it in [Tools, agents and skills](tools-and-agents.md).
+4. If an "ask first" rule should work for it, its stored call must be able to run after approval; then add it to `ASKABLE` in [`src/policy/rules.ts`](../src/policy/rules.ts). If each use needs its own decision, add it to `NEVER_STANDING` there.
+5. If subagents must not have it, add it to `PARENT_ONLY` in `dispatch.ts`.
+6. To offer it under the Claude Agent SDK engine, add it to the in-process `runtime` MCP server in [`src/agent/sdk-engine.ts`](../src/agent/sdk-engine.ts).
+7. Add tests and document it in [Tools, agents and skills](tools-and-agents.md).
 
 ## Add a model provider
 

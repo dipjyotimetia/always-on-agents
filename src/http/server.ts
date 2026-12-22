@@ -253,7 +253,7 @@ async function ingestEvent(deps: HandlerDeps, req: IncomingMessage, res: ServerR
   const body = parseBody(raw);
   const { source: rawSource, sourceId: rawSourceId, id: rawId, sessionKey: rawSessionKey, inboxId, payload } = body;
   const source = String(rawSource ?? "webhook");
-  if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator", PLUGIN_SOURCE].includes(source)) {
+  if (["approval", "timer", "routine", "task", "task_result", "chat", "cli", "operator", "email", PLUGIN_SOURCE].includes(source)) {
     return reply(400, { error: "reserved event source" });
   }
   const sourceId = String(rawSourceId ?? rawId ?? "");

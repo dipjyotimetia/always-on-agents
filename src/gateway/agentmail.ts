@@ -6,6 +6,7 @@ import { enqueueOutbox } from "../outbox/store.js";
 import { DeliveryRejected, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";
 import { errorMessage } from "../util/errors.js";
+import { emailAddress, fromMatches } from "../util/email.js";
 import { asRecord, expectShape, isStringArray, parseJson, stringField, tryParseJson } from "../util/json.js";
 import type { Attachment } from "../tools/attachments.js";
 import { assertPublicUrl, fetchChecked, htmlToText } from "../tools/web.js";
@@ -186,8 +187,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
   function senderAllowed(from: string): boolean {
     const allowed = config.agentmailAllowedSenders;
     if (allowed.length === 0) return true;
-    const address = emailAddress(from);
-    return allowed.some((entry) => entry.startsWith("@") ? address.endsWith(entry) : address === entry);
+    return allowed.some((entry) => fromMatches(from, entry));
   }
 
   function ingest(message: AgentMailMessage): boolean {
@@ -505,12 +505,6 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
 
 function sendBody(email: ExternalMessage): { to: string[]; cc?: string[]; text: string } {
   return { to: email.to, ...(email.cc.length ? { cc: email.cc } : {}), text: email.body };
-}
-
-/** The bare address from `Name <user@example.com>` or `user@example.com`, lower-cased. */
-export function emailAddress(value: string): string {
-  const angled = value.match(/<([^<>\s]+@[^<>\s]+)>/);
-  return (angled?.[1] ?? value).trim().toLowerCase();
 }
 
 /** The new text of a message: AgentMail's extracted reply text, else the plain or stripped HTML body. */

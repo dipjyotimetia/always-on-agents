@@ -137,10 +137,10 @@ Sidebar groups (desktop), in order:
 - **Operate**: Overview, Live runs, Conversations, Approvals (badge: pending count)
 - **Plan**: Goals & outreach (new), Schedules
 - **Capabilities**: Agents & skills, Memory, MCP servers (badge: open questions)
-- **Govern**: Usage, Policy, Secrets, Logs (badge: given-up events and unconfirmed deliveries), System
+- **Govern**: Usage, Policy, Audit log, Secrets, Logs (badge: given-up events and unconfirmed deliveries), System
 
 Routes: `#/overview`, `#/live`, `#/sessions[/<key>]`, `#/approvals`, `#/goals[/<slug>]`,
-`#/schedules`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/secrets`,
+`#/schedules`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/audit`, `#/secrets`,
 `#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/system`. Unknown hashes go to Overview. Selection that is in component state
 today (memory file, session) moves into the route so the back button works.
 
@@ -167,13 +167,14 @@ say what would make the list non-empty.
 | Overview | Summary (state, daily run and token limits as meters, inbox, goals, spend, wallet); what waits for the operator (`lib/attention.ts`); Needs your decision and Running now when there is something; Live activity (last 40 feed items); Goals strip; Recent runs | Approve/Deny, open what a notice points to |
 | Live runs | Active run cards with turns, tokens, tool calls, current step; full feed with filters (all, tools, text, errors), pause-scroll toggle, subagent items indented by depth | Clear feed, open session |
 | Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Clear taint (confirm dialog) |
-| Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command or message open and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Deny (button disabled while its request runs) |
+| Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command or message open and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
 | Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
-| Schedules | Routines table (cron, status, next due, last run) and one-off timers | Run now, Pause/Resume |
+| Schedules | Routines table (when it runs, status, next due, last run), routine detail with form and recent runs, one-off timers | New, Save, Run now, Pause/Resume, Delete (confirm) |
 | Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
 | Memory | File tree with sizes; file content as monospace text | none (read only) |
 | Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (idempotency key kept until success) |
-| Policy | Policy path, custom or default, rules rendered as key/value and JSON | none |
+| Policy | Permission rules with use counts and end dates; policy path, custom or default, rules rendered as key/value and JSON | Add rule, Remove |
+| Audit log | Entries in words with who and when, newest first; whether the chain is intact | Check the log (optionally against a noted hash) |
 | Secrets | 1Password status, catalog, vault entries, access audit | none |
 | Logs | Inbox events in words with a status filter and the last error; outbox with the reason a delivery failed | Retry a given-up event; send a failed message again; say whether an uncertain one arrived |
 | MCP servers | Server list with state; detail with what the server offers and its settings (stored secrets are never shown); open questions | Add, save, test, sign in, remove (confirm), answer, decline |
