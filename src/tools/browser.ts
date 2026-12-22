@@ -95,7 +95,9 @@ export class BrowserManager {
         ...(this.config.browserExecutable ? { executablePath: this.config.browserExecutable } : {}),
         viewport: { width: 1280, height: 900 },
         args: [
-          "--disable-features=DownloadBubble", "--no-default-browser-check",
+          // No --disable-features here: Chromium keeps only the last one, and Playwright's own
+          // stops Chromium from refusing plain http pages (HTTPS-First mode).
+          "--no-default-browser-check",
           // WebRTC would otherwise open UDP connections beside the proxy.
           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ],
