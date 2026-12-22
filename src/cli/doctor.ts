@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
-import { resolveBrainKind } from "../agent/brains/label.js";
+import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
+import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.js";
 import { sdkSandboxProblem } from "../agent/sdk-engine.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
@@ -51,6 +52,14 @@ const duration = (ms: number) =>
   ms < 5_400_000 ? plural(Math.max(1, Math.round(ms / 60_000)), "minute") : plural(Math.round(ms / 3_600_000), "hour");
 const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
+function signInProblem(config: Config): string | undefined {
+  try {
+    return chatGptAccount(config.chatgptAuthPath)?.signedIn ? undefined : "not signed in with ChatGPT";
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+
 async function modelCheck(config: Config, probe: boolean): Promise<Check> {
   const name = "Model";
   let kind: ReturnType<typeof resolveBrainKind>;
@@ -72,7 +81,27 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
       fix: "always-on config set BRAIN=anthropic ANTHROPIC_API_KEY",
     };
   }
-  if (!probe) return { status: "ok", name, detail: `${kind} (run doctor --probe to test the key)` };
+  if (kind === "anthropic" && usesClaudeSubscription(config)) {
+    return {
+      status: "ok",
+      name,
+      detail: "anthropic, on your Claude subscription (the first run tests the token; doctor cannot)",
+    };
+  }
+  const plan = kind === "openai" && config.openaiAuth === "chatgpt";
+  if (plan) {
+    const problem = signInProblem(config);
+    if (problem) return { status: "fail", name, detail: problem, fix: "always-on chatgpt login" };
+  }
+  if (!probe) {
+    return {
+      status: "ok",
+      name,
+      detail: plan
+        ? "openai, on your ChatGPT plan (run doctor --probe to test the sign-in)"
+        : `${kind} (run doctor --probe to test the key)`,
+    };
+  }
   const result = await checkProvider(config, kind);
   if (result.ok) return { status: "ok", name, detail: `${kind} answers, model ${result.model}` };
   return {
@@ -81,7 +110,9 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
     detail: result.message,
     fix:
       result.reason === "key"
-        ? `always-on config set ${kind.toUpperCase()}_API_KEY`
+        ? plan
+          ? "always-on chatgpt login"
+          : `always-on config set ${kind.toUpperCase()}_API_KEY`
         : result.reason === "model"
           ? `always-on config set ${kind.toUpperCase()}_MODEL=...`
           : "check this machine's network, then try again",

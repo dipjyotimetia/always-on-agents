@@ -136,6 +136,9 @@ export const PROVIDER_KEY_ENV = {
   openai: "OPENAI_API_KEY",
   gemini: "GEMINI_API_KEY",
 } as const satisfies Record<Exclude<ResolvedBrain, "mock">, string>;
+const ANTHROPIC_API = "https://api.anthropic.com";
+const OPENAI_API = "https://api.openai.com/v1";
+const OPENAI_AUTHS = ["api-key", "chatgpt"] as const;
 const ENGINES = ["native", "claude-agent-sdk"] as const;
 const SANDBOX_MODES = ["auto", "bwrap", "docker", "none"] as const;
 const DISCORD_APPROVAL_MODES = ["on", "deny-only", "off"] as const;
@@ -148,6 +151,7 @@ function envBrainList(name: string): ResolvedBrain[] {
   });
 }
 
+export type OpenAiAuth = (typeof OPENAI_AUTHS)[number];
 export type EngineKind = (typeof ENGINES)[number];
 export type SandboxMode = (typeof SANDBOX_MODES)[number];
 /** What the Discord approval buttons may do: approve and deny, only deny, or nothing. */
@@ -279,6 +283,8 @@ export interface PathsConfig {
   browserProfileDir: string;
   /** HOME of Claude Agent SDK runs; never backed up. */
   sdkHomeDir: string;
+  /** The ChatGPT sign-in; never backed up, because its tokens belong to one installation. */
+  chatgptAuthPath: string;
 }
 
 /** Model provider, engine, and spend estimates. */
@@ -286,8 +292,12 @@ export interface ModelConfig {
   agentName: string;
   brain: BrainKind;
   anthropicApiKey: string | undefined;
+  /** Token of a Claude subscription (`claude setup-token`), used by the claude-agent-sdk engine and nothing else. */
+  claudeOauthToken: string | undefined;
   anthropicModel: string;
   anthropicBaseUrl: string;
+  /** What pays for OpenAI calls: an API key, or the ChatGPT plan signed in with `always-on chatgpt login`. */
+  openaiAuth: OpenAiAuth;
   openaiApiKey: string | undefined;
   openaiModel: string;
   openaiBaseUrl: string;
@@ -605,6 +615,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     backupCopyDir: overrides.backupCopyDir ?? envPath("BACKUP_COPY_DIR"),
     browserProfileDir: path.join(dataDir, "browser-profile"),
     sdkHomeDir: path.join(dataDir, "sdk-home"),
+    chatgptAuthPath: path.join(dataDir, "chatgpt.json"),
   };
 }
 
@@ -613,11 +624,13 @@ function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
     agentName: overrides.agentName ?? envString("AGENT_NAME") ?? "Personal agent",
     brain: overrides.brain ?? envEnum("BRAIN", BRAINS, "auto"),
     anthropicApiKey: overrides.anthropicApiKey ?? envSecret("ANTHROPIC_API_KEY"),
+    claudeOauthToken: overrides.claudeOauthToken ?? envSecret("CLAUDE_CODE_OAUTH_TOKEN"),
     anthropicModel: overrides.anthropicModel ?? envString("ANTHROPIC_MODEL") ?? "claude-sonnet-5-5",
-    anthropicBaseUrl: overrides.anthropicBaseUrl ?? envString("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com",
+    anthropicBaseUrl: overrides.anthropicBaseUrl ?? envString("ANTHROPIC_BASE_URL") ?? ANTHROPIC_API,
+    openaiAuth: overrides.openaiAuth ?? envEnum("OPENAI_AUTH", OPENAI_AUTHS, "api-key"),
     openaiApiKey: overrides.openaiApiKey ?? envSecret("OPENAI_API_KEY"),
     openaiModel: overrides.openaiModel ?? envString("OPENAI_MODEL") ?? "gpt-5.5",
-    openaiBaseUrl: overrides.openaiBaseUrl ?? envString("OPENAI_BASE_URL") ?? "https://api.openai.com/v1",
+    openaiBaseUrl: overrides.openaiBaseUrl ?? envString("OPENAI_BASE_URL") ?? OPENAI_API,
     geminiApiKey: overrides.geminiApiKey ?? envSecret("GEMINI_API_KEY") ?? envSecret("GOOGLE_API_KEY"),
     geminiModel: overrides.geminiModel ?? envString("GEMINI_MODEL") ?? "gemini-3.8-flash",
     geminiBaseUrl: overrides.geminiBaseUrl ?? envString("GEMINI_BASE_URL"),
@@ -943,8 +956,19 @@ function assertEngine(config: Config, overrides: Partial<Config>): void {
       `ENGINE=claude-agent-sdk runs Claude only, so BRAIN=${config.brain} has no effect. Set BRAIN=anthropic, or ENGINE=native`,
     );
   }
-  if (!config.anthropicApiKey)
-    throw new Error("ENGINE=claude-agent-sdk needs ANTHROPIC_API_KEY. Set it, or use ENGINE=native");
+  if (!config.anthropicApiKey && !config.claudeOauthToken) {
+    throw new Error(
+      "ENGINE=claude-agent-sdk needs ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN for a Claude subscription. Set one, or use ENGINE=native",
+    );
+  }
+  if (config.claudeOauthToken)
+    assertOwnHost("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", config.anthropicBaseUrl, ANTHROPIC_API);
+}
+
+/** A subscription's token opens the whole plan, so it goes to the provider that issued it and to no gateway. */
+function assertOwnHost(credential: string, name: string, value: string, own: string): void {
+  if (value.replace(/\/+$/, "") === own) return;
+  throw new Error(`${credential} works only with ${own}, and ${name} is ${value}. Remove ${name}, or use an API key`);
 }
 
 function inside(child: string, parent: string): boolean {
@@ -1013,6 +1037,8 @@ function assertPaths(config: Config): void {
 function assertServices(config: Config): void {
   assertHttpUrl("ANTHROPIC_BASE_URL", config.anthropicBaseUrl);
   assertHttpUrl("OPENAI_BASE_URL", config.openaiBaseUrl);
+  if (config.openaiAuth === "chatgpt")
+    assertOwnHost("OPENAI_AUTH=chatgpt", "OPENAI_BASE_URL", config.openaiBaseUrl, OPENAI_API);
   assertHttpUrl("GEMINI_BASE_URL", config.geminiBaseUrl);
   assertHttpUrl("AGENTMAIL_BASE_URL", config.agentmailBaseUrl);
 }

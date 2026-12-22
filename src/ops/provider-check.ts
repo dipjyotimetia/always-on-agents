@@ -1,5 +1,7 @@
+import { ChatGptAuthError, chatGptModels } from "../agent/brains/chatgpt-auth.js";
 import type { ResolvedBrain } from "../agent/brains/label.js";
 import type { Config } from "../core/config.js";
+import { errorMessage } from "../util/errors.js";
 
 /** Reads one model's description from the provider: it proves the key and the model name without spending tokens. */
 export type ProviderCheck =
@@ -34,11 +36,31 @@ function modelRequest(config: Config, provider: Exclude<ResolvedBrain, "mock">):
   }
 }
 
+async function checkChatGptPlan(
+  config: Config,
+  fetcher: (url: string, init: RequestInit) => Promise<Response>,
+): Promise<ProviderCheck> {
+  try {
+    const models = await chatGptModels(config.chatgptAuthPath, fetcher);
+    if (models.some((model) => model.id === config.openaiModel)) return { ok: true, model: config.openaiModel };
+    const offered = models.map((model) => model.id).join(", ") || "none";
+    return {
+      ok: false,
+      reason: "model",
+      message: `your ChatGPT plan does not offer the model ${config.openaiModel} (it offers ${offered})`,
+    };
+  } catch (error) {
+    const down = error instanceof ChatGptAuthError && error.status !== undefined && error.status >= 429;
+    return { ok: false, reason: down ? "unreachable" : "key", message: errorMessage(error) };
+  }
+}
+
 export async function checkProvider(
   config: Config,
   provider: Exclude<ResolvedBrain, "mock">,
   fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<ProviderCheck> {
+  if (provider === "openai" && config.openaiAuth === "chatgpt") return await checkChatGptPlan(config, fetcher);
   const { url, headers, model } = modelRequest(config, provider);
   let response: Response;
   try {

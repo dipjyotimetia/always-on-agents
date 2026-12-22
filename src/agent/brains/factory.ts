@@ -1,9 +1,19 @@
 import type { Config } from "../../core/config.js";
 import { createAnthropicBrain } from "./anthropic.js";
+import { createChatGptBrain } from "./chatgpt.js";
+import { chatGptAccount } from "./chatgpt-auth.js";
 import { createGeminiBrain } from "./gemini.js";
 import { createMockBrain } from "./mock.js";
 import { createOpenAiBrain } from "./openai.js";
-import { defaultModel, providerForModel, requireKey, resolveBrainKind, type ResolvedBrain } from "./label.js";
+import {
+  defaultModel,
+  providerForModel,
+  requireAnthropicKey,
+  requireKey,
+  resolveBrainKind,
+  usesClaudeSubscription,
+  type ResolvedBrain,
+} from "./label.js";
 import type { Brain } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind } from "../../util/failures.js";
@@ -36,13 +46,23 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
     case "mock":
       return createMockBrain();
     case "anthropic":
-      requireKey(config.anthropicApiKey, "ANTHROPIC_API_KEY", "anthropic");
+      // The SDK makes the calls. What would call Claude directly, such as an approved native delegation, fails then.
+      if (!config.anthropicApiKey && usesClaudeSubscription(config)) {
+        return { complete: () => Promise.reject(new Error("a direct call to Claude needs ANTHROPIC_API_KEY")) };
+      }
+      requireAnthropicKey(config);
       return createAnthropicBrain({
         apiKey: config.anthropicApiKey,
         model: model ?? config.anthropicModel,
         baseUrl: config.anthropicBaseUrl,
       });
     case "openai":
+      if (config.openaiAuth === "chatgpt") {
+        if (!chatGptAccount(config.chatgptAuthPath)) {
+          throw new Error("OPENAI_AUTH=chatgpt needs a ChatGPT sign-in. Run `always-on chatgpt login`");
+        }
+        return createChatGptBrain({ authPath: config.chatgptAuthPath, model: model ?? config.openaiModel });
+      }
       requireKey(config.openaiApiKey, "OPENAI_API_KEY", "openai");
       return createOpenAiBrain({
         apiKey: config.openaiApiKey,

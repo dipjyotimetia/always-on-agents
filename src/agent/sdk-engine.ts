@@ -170,6 +170,9 @@ function sdkTools(patterns: readonly string[], runtime: readonly string[] = []):
   ];
 }
 
+/** The variables that sign the SDK in. Nothing it starts may see them. */
+const SDK_CREDENTIALS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
+
 /** Why the SDK cannot start its sandbox although bubblewrap works. It then refuses every run. */
 export function sdkSandboxProblem(config: Config, sandbox: string): string | undefined {
   if (config.engine !== "claude-agent-sdk" || sandbox !== "bwrap") return undefined;
@@ -1171,8 +1174,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
               allowWrite: [config.workspaceDir],
               denyRead: [config.dataDir, ...config.sandboxHidePaths],
             },
-            // The SDK process needs the API key; commands it runs must not see it.
-            credentials: { envVars: [{ name: "ANTHROPIC_API_KEY", mode: "deny" }] },
+            // The SDK process needs its credential; commands it runs must not see it.
+            credentials: { envVars: SDK_CREDENTIALS.map((name) => ({ name, mode: "deny" as const })) },
           },
         }
       : {}),
@@ -1190,6 +1193,8 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const liveCalls = new Map<string, ToolCall>();
   let finalText = "";
   let error: string | undefined;
+  /** Why the last call to Claude failed, such as rate_limit for a used-up plan. The SDK's own error is only the text. */
+  let apiFailure: string | undefined;
   const traced = new SdkTrace(agent?.name ?? "main", config);
   const charge = (turn: ModelUsage) => {
     usage.inputTokens += turn.inputTokens;
@@ -1215,6 +1220,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       traced.observe(message);
       if (message.type === "assistant") {
         answered = true;
+        if (message.parent_tool_use_id === null) apiFailure = message.error;
         const reply = replyUsage(config, message.message);
         const { outputTokens = 0 } = replies.get(message.message.id) ?? {};
         if (reply.outputTokens >= outputTokens) replies.set(message.message.id, reply);
@@ -1229,7 +1235,9 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
         }
         if (message.subtype === "success") {
           answered = true;
-          finalText = message.result;
+          // A refused call also ends in "success", with the refusal as its text.
+          if (!message.is_error) finalText = message.result;
+          else if (!deferredId) error = message.result;
         } else if (!deferredId) error = message.subtype;
         opts.runSpan?.set({ "aoa.turns": message.num_turns, "aoa.sdk.total_cost_usd": message.total_cost_usd });
       }
@@ -1281,7 +1289,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const outcome: RunOutcome = deferredId
     ? { type: "deferred", deferredId, summary: "approval required" }
     : error
-      ? { type: "error", error: `claude-agent-sdk: ${error}` }
+      ? { type: "error", error: `claude-agent-sdk: ${apiFailure ? `${apiFailure}: ` : ""}${error}` }
       : notified
         ? { type: "notified", body: notified }
         : {
@@ -1367,7 +1375,7 @@ function savedTaint(db: Db, inboxId: string, sessionKey: string, initial: boolea
  */
 export function sdkMcpServer(spec: McpServerSpec): McpServerConfig {
   const args = spec.args ?? [];
-  const env = { ANTHROPIC_API_KEY: "", ...expandEnv(spec.env) };
+  const env = { ...Object.fromEntries(SDK_CREDENTIALS.map((name) => [name, ""])), ...expandEnv(spec.env) };
   if (spec.cwd === undefined) return { type: "stdio", command: spec.command, args, env };
   return {
     type: "stdio",
@@ -1385,7 +1393,8 @@ function searchHits(response: unknown): string {
 
 /**
  * The environment the Claude Agent SDK process gets: the scrubbed allowlist,
- * its own HOME, and the Anthropic key it needs. Runtime secrets such as
+ * its own HOME, and the one credential it needs: the subscription token when set,
+ * else the API key. With both, the SDK would bill the key. Runtime secrets such as
  * Langfuse keys and OTLP headers are never in it.
  */
 export function sdkEnv(config: Config, sdkHome: string): Record<string, string> {
@@ -1393,7 +1402,11 @@ export function sdkEnv(config: Config, sdkHome: string): Record<string, string> 
     ...scrubbedEnv(config),
     ...networkEnv({ credentials: true }),
     HOME: sdkHome,
-    ...(config.anthropicApiKey ? { ANTHROPIC_API_KEY: config.anthropicApiKey } : {}),
+    ...(config.claudeOauthToken
+      ? { CLAUDE_CODE_OAUTH_TOKEN: config.claudeOauthToken }
+      : config.anthropicApiKey
+        ? { ANTHROPIC_API_KEY: config.anthropicApiKey }
+        : {}),
     ...(config.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: config.anthropicBaseUrl } : {}),
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(config.subagentMaxDepth),
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(config.subagentConcurrency),
