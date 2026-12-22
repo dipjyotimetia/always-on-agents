@@ -49,6 +49,14 @@ export function stringField(record: JsonObject, key: string): string | undefined
   return typeof value === "string" ? value : undefined;
 }
 
+/** Any value as text: text as it is, a missing value as "", and an object or list as JSON, never "[object Object]". */
+export function textOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === undefined || value === null) return "";
+  if (typeof value === "object") return JSON.stringify(value);
+  return typeof value === "number" || typeof value === "boolean" || typeof value === "bigint" ? `${value}` : "";
+}
+
 /** A number field of an object, or `undefined` when missing or not a finite number. */
 export function numberField(record: JsonObject, key: string): number | undefined {
   const value = record[key];

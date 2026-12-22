@@ -3,7 +3,7 @@ import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../agent/ty
 import type { Db } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
-import { UntrustedError } from "../util/errors.js";
+import { UntrustedError, asError } from "../util/errors.js";
 import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import {
   MCP_PROTOCOL_VERSION,
@@ -502,7 +502,7 @@ function waitForOperator(
       signal.removeEventListener("abort", onAbort);
       if (error) {
         closeElicitation(db, id, "the agent run is no longer waiting");
-        reject(error);
+        reject(asError(error));
       } else resolve(value);
     };
     const onAbort = () => finish(signal.reason ?? new Error("MCP request was cancelled"));

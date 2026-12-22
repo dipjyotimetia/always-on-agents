@@ -217,9 +217,9 @@ describe("plugin tools", () => {
     const { insertEvent } = await import("../src/inbox/store.js");
     insertEvent(rt.db, { source: "cli", sourceId: "1", sessionKey: "s", payload: { text: "go" } });
     await rt.runOnce();
-    const results = brain.inputs.at(-1)!.messages.filter((message) => message.role === "tool");
-    expect(results[0]?.content).toContain("text from outside");
-    expect(results[0]?.content.toLowerCase()).toContain("untrusted");
+    const result = brain.inputs.at(-1)!.messages.find((message) => message.role === "tool");
+    expect(result?.content).toContain("text from outside");
+    expect(result?.content.toLowerCase()).toContain("untrusted");
     expect(rt.db.query("SELECT tool_name FROM deferred_calls").all()).toEqual([{ tool_name: "plugin_demo__read" }]);
   });
 

@@ -228,7 +228,7 @@ describe("API contract", () => {
       const res = await fetch(`${base}/api/stream?since=0`, { headers, signal: stop.signal });
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await Bun.sleep(200);
       let text = "";
       while ((text.match(/event: live/g) ?? []).length < total) {
         const { value, done } = await reader.read();
@@ -237,6 +237,7 @@ describe("API contract", () => {
       }
       run.text("still here");
       while (!text.includes("still here")) text += decoder.decode((await reader.read()).value, { stream: true });
+      expect(text.match(/event: live/g)?.length).toBeGreaterThan(total);
     } finally {
       stop.abort();
       await close();

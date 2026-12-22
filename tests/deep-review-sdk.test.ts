@@ -42,6 +42,7 @@ afterEach(async () => {
 
 /** Only the fields the engine reads; the SDK's own types ask for many more. */
 function sdkMessage(fields: object): SDKMessage {
+  // eslint-disable-next-line unicorn/prefer-structured-clone -- the result is untyped on purpose
   return JSON.parse(JSON.stringify(fields));
 }
 

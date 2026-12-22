@@ -86,6 +86,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             : failure.is("forbidden")
               ? "Open this page through localhost or Tailscale Serve."
               : "Sign-in failed. Check your credentials and try again.";
+        // Not an updater: the state is "loading" by now, and this goes back to the gate as it was.
+        // eslint-disable-next-line bun/react-prefer-updater-function -- see above
         setState({ ...state, error });
       }
     },
@@ -96,6 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     onUnauthorized(expire);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- it sets state only once the server answered
     void boot();
   }, [boot, expire]);
 

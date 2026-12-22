@@ -24,16 +24,16 @@ export type TimerRow = {
 
 export function countActiveFollowups(db: Db, inboxId: string): number {
   const row = db
-    .prepare<{ c: number }, [string]>(
+    .query<{ c: number }, [string]>(
       `SELECT COUNT(*) AS c FROM timers
        WHERE inbox_id = ? AND kind = 'followup' AND status = 'active'`,
     )
     .get(inboxId);
-  return Number(row?.c ?? 0);
+  return row?.c ?? 0;
 }
 
 function getTimer(db: Db, id: number): TimerRow | null {
-  return db.prepare<TimerRow, [number]>(`SELECT * FROM timers WHERE id = ?`).get(id);
+  return db.query<TimerRow, [number]>(`SELECT * FROM timers WHERE id = ?`).get(id);
 }
 
 function insertedTimer(db: Db, id: number): TimerRow {
@@ -61,7 +61,7 @@ export function createFollowup(
   }
 
   const result = db
-    .prepare(
+    .query(
       `INSERT INTO timers (inbox_id, kind, due_at, session_key, payload)
        VALUES (?, 'followup', ?, ?, ?)`,
     )
@@ -95,7 +95,7 @@ export function createSchedule(
   dueAt ??= new Date(Date.now() + (opts.everyS ?? 0) * 1000);
   if (!Number.isFinite(dueAt.getTime())) throw new Error("Schedule requires a valid date");
   const result = db
-    .prepare(
+    .query(
       `INSERT INTO timers (inbox_id, kind, due_at, every_s, cron, session_key, payload)
        VALUES (?, 'schedule', ?, ?, ?, ?, ?)`,
     )
@@ -120,7 +120,7 @@ export function cancelTimer(db: Db, id: number): void {
     if (timer.session_key?.startsWith("task:"))
       throw new InputError("a background task waits for this timer; stop the task instead", 409);
     if (timer.status !== "active") throw new InputError("this timer has already fired or was cancelled", 409);
-    db.prepare("UPDATE timers SET status = 'cancelled', updated_at = ? WHERE id = ?").run(nowIso(), id);
+    db.query("UPDATE timers SET status = 'cancelled', updated_at = ? WHERE id = ?").run(nowIso(), id);
   });
 }
 
@@ -130,7 +130,7 @@ export function cancelTimer(db: Db, id: number): void {
  */
 export function fireDueTimers(db: Db, now = new Date()): number {
   const due = db
-    .prepare<TimerRow, [string]>(
+    .query<TimerRow, [string]>(
       `SELECT * FROM timers
        WHERE status = 'active' AND due_at <= ?
        ORDER BY due_at ASC
@@ -185,23 +185,23 @@ export function fireDueTimers(db: Db, now = new Date()): number {
           });
 
           if (fresh.kind === "followup") {
-            db.prepare(`UPDATE timers SET status = 'done', updated_at = ? WHERE id = ?`).run(nowIso(), fresh.id);
+            db.query(`UPDATE timers SET status = 'done', updated_at = ? WHERE id = ?`).run(nowIso(), fresh.id);
           } else if (fresh.cron) {
             let next: string;
             try {
               next = nextCronTime(fresh.cron, now).toISOString();
             } catch {
-              db.prepare("UPDATE timers SET status = 'cancelled', updated_at = ? WHERE id = ?").run(nowIso(), fresh.id);
+              db.query("UPDATE timers SET status = 'cancelled', updated_at = ? WHERE id = ?").run(nowIso(), fresh.id);
               fired += 1;
               return;
             }
-            db.prepare(`UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?`).run(next, nowIso(), fresh.id);
+            db.query(`UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?`).run(next, nowIso(), fresh.id);
           } else {
             const seconds = fresh.every_s ?? 86_400;
             const interval = (Number.isSafeInteger(seconds) && seconds >= 1 ? seconds : 86_400) * 1000;
             const previous = Date.parse(fresh.due_at);
             const next = previous + (Math.floor((now.getTime() - previous) / interval) + 1) * interval;
-            db.prepare(`UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?`).run(
+            db.query(`UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?`).run(
               new Date(next).toISOString(),
               nowIso(),
               fresh.id,

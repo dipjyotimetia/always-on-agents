@@ -70,7 +70,8 @@ export async function call<R extends Route>(route: R, args: CallArgs<R>, signal?
       ? { method: "POST", headers: authHeaders(true), body: JSON.stringify(parts.body ?? {}) }
       : { headers: authHeaders() };
   const res = await request(routeUrl(route, parts), { ...init, ...(signal ? { signal } : {}) });
-  return res.json();
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the server's handlers are typed by the same contract
+  return (await res.json()) as ResponseOf<R>;
 }
 
 export function errorText(error: unknown): string {

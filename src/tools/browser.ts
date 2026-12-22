@@ -69,10 +69,10 @@ export type BrowserTarget = { page: string; element?: string };
 
 export class BrowserManager {
   private context: Promise<BrowserContext> | undefined;
-  private sessions = new Map<string, Tabs>();
-  private lastUsed = new Map<string, number>();
+  private readonly sessions = new Map<string, Tabs>();
+  private readonly lastUsed = new Map<string, number>();
   /** Sessions whose tabs were closed for being idle, so their next call can say so. */
-  private expired = new Set<string>();
+  private readonly expired = new Set<string>();
   private closing: Promise<void> | undefined;
   private readonly sweeper: ReturnType<typeof setInterval>;
 
@@ -535,7 +535,7 @@ async function tabsTool(tabs: Tabs, args: Record<string, unknown>): Promise<stri
 
 /** Let the effect of an action show: a navigation, a new tab, or a script updating the page. */
 async function settle(tabs: Tabs): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await Bun.sleep(400);
   if (!tabs.active.isClosed())
     await tabs.active.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => undefined);
 }

@@ -40,7 +40,7 @@ import {
 import { MAX_OFFER_MESSAGE, normalizeTopic, outreachState, recordOffer, resolveOffer } from "../outbox/offers.js";
 import { errorMessage } from "../util/errors.js";
 import { inboxAccount, walletView } from "../wallet/ledger.js";
-import { asRecord, isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
+import { asRecord, isStringArray, parseJson, recordOrEmpty, stringField, textOf } from "../util/json.js";
 import { parseExternalArgs } from "../outbox/external.js";
 
 export interface ToolContext {
@@ -474,7 +474,7 @@ const CATALOG: readonly CatalogEntry[] = [
       const runScope = ctx.eventIds?.length ? [...ctx.eventIds].sort((a, b) => a - b).join(",") : call.id;
       const key = `notify:${ctx.sessionKey}:${runScope}:${hash}`;
       const existing = ctx.db
-        .prepare<{ status: string }, [string, string]>(
+        .query<{ status: string }, [string, string]>(
           "SELECT status FROM outbox WHERE inbox_id = ? AND idempotency_key = ?",
         )
         .get(ctx.inboxId, key);
@@ -832,7 +832,7 @@ const CATALOG: readonly CatalogEntry[] = [
         });
         if (snapshot) {
           ctx.db
-            .prepare(
+            .query(
               `INSERT INTO sessions (session_key, inbox_id, transcript_json, tainted, updated_at)
              VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_key) DO NOTHING`,
             )
@@ -1007,16 +1007,14 @@ export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set(
 
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
   try {
-    const idempotencyKey = stringField(call.arguments, "idempotencyKey");
+    const replayKey = stringField(call.arguments, "idempotencyKey");
     // Replays are scoped to the inbox, session and tool, so a key reused elsewhere
     // never skips a different action.
-    const scopedKey = idempotencyKey
-      ? JSON.stringify([ctx.inboxId, ctx.sessionKey, call.name, idempotencyKey])
-      : undefined;
+    const scopedKey = replayKey ? JSON.stringify([ctx.inboxId, ctx.sessionKey, call.name, replayKey]) : undefined;
 
     if (scopedKey) {
       const cached = ctx.db
-        .prepare<{ result_json: string }, [string]>(`SELECT result_json FROM tool_idempotency WHERE key = ?`)
+        .query<{ result_json: string }, [string]>(`SELECT result_json FROM tool_idempotency WHERE key = ?`)
         .get(scopedKey);
       const stored = cached ? parseStoredResult(cached.result_json) : undefined;
       // The replay answers this call, so it carries this call's id.
@@ -1028,7 +1026,7 @@ export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
     // A deferred result names an approval that may since have been decided: never replay it.
     if (scopedKey && result.ok && !result.deferred) {
       ctx.db
-        .prepare(`INSERT OR IGNORE INTO tool_idempotency (key, tool_name, result_json) VALUES (?, ?, ?)`)
+        .query(`INSERT OR IGNORE INTO tool_idempotency (key, tool_name, result_json) VALUES (?, ?, ?)`)
         .run(scopedKey, call.name, JSON.stringify(result));
     }
     return result;
@@ -1060,9 +1058,9 @@ function parseStoredResult(text: string): ToolResult | undefined {
   };
 }
 
-/** A tool argument as text: `String(value)`, or the fallback when it is missing or null. */
+/** A tool argument as text, or the fallback when it is missing or null. */
 export function argText(args: Record<string, unknown>, key: string, fallback = ""): string {
-  return String(args[key] ?? fallback);
+  return textOf(args[key] ?? fallback);
 }
 
 function ok(toolCallId: string, content: string): ToolResult {

@@ -1163,8 +1163,8 @@ function move(from: string, to: string): void {
  * restore, and stay safe integers.
  */
 function skipUsedOutboxIds(db: Database, now = Date.now()): void {
-  const moved = db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'outbox'").run(now);
-  if (moved.changes === 0) db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('outbox', ?)").run(now);
+  const moved = db.query("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'outbox'").run(now);
+  if (moved.changes === 0) db.query("INSERT INTO sqlite_sequence (name, seq) VALUES ('outbox', ?)").run(now);
 }
 
 /**
@@ -1187,7 +1187,7 @@ export function reconcileAfterRestore(db: Database): ReconcileReport {
   // No run survives a restore, so every open hold is released.
   const holdsReleased = releaseExpiredHolds(db, FAR_FUTURE);
   const leasesCleared = db
-    .prepare("UPDATE leases SET expires_at = ? WHERE expires_at > ?")
+    .query("UPDATE leases SET expires_at = ? WHERE expires_at > ?")
     .run(new Date().toISOString(), new Date().toISOString()).changes;
   return { eventsRequeued, outboxUncertain, approvalsExpired, holdsReleased, leasesCleared };
 }

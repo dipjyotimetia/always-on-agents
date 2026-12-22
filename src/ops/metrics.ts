@@ -32,7 +32,7 @@ export type BacklogMetrics = {
 
 /** Run a parameterless `SELECT COUNT(*) AS c` query. */
 function count(db: Db, sql: string): number {
-  return db.prepare<{ c: number }, []>(sql).get()?.c ?? 0;
+  return db.query<{ c: number }, []>(sql).get()?.c ?? 0;
 }
 
 export function getBacklogMetrics(db: Db, config: Config, inboxId = "default"): BacklogMetrics {
@@ -44,7 +44,7 @@ export function getBacklogMetrics(db: Db, config: Config, inboxId = "default"): 
   const activeFollowups = count(db, `SELECT COUNT(*) AS c FROM timers WHERE kind = 'followup' AND status = 'active'`);
   const day = new Date().toISOString().slice(0, 10);
   const budget = db
-    .prepare<{ runs: number; tokens: number }, [string, string]>(
+    .query<{ runs: number; tokens: number }, [string, string]>(
       `SELECT runs, tokens FROM daily_budget WHERE day = ? AND inbox_id = ?`,
     )
     .get(day, inboxId);
@@ -56,12 +56,12 @@ export function getBacklogMetrics(db: Db, config: Config, inboxId = "default"): 
     stopped: isStopped(config),
     stopPath: config.stopPath,
     events,
-    outboxPending: Number(outboxPending),
-    outboxSending: Number(outboxSending),
+    outboxPending,
+    outboxSending,
     outboxFailed: count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'failed'`),
-    deferredPending: Number(deferredPending),
-    deferredExpired: Number(deferredExpired),
-    activeFollowups: Number(activeFollowups),
+    deferredPending,
+    deferredExpired,
+    activeFollowups,
     runsToday,
     tokensToday,
     runsLimit: config.maxRunsPerDay,
@@ -130,7 +130,7 @@ export function getUsageTotals(db: Db, days = 7, inboxId = "default"): Omit<Usag
 export function readRuntimeGauges(db: Db, config: Config, inboxId = "default"): RuntimeGauges {
   const backlog = getBacklogMetrics(db, config, inboxId);
   const oldest = db
-    .prepare<{ created_at: string | null }, [string]>(
+    .query<{ created_at: string | null }, [string]>(
       `SELECT MIN(created_at) AS created_at FROM events WHERE inbox_id = ? AND status = 'pending'`,
     )
     .get(inboxId)?.created_at;

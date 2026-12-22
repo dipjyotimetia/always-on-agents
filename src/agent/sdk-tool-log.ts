@@ -74,7 +74,7 @@ export class SdkToolLog {
 
   /** Calls still open when the run ends were cut off. */
   close(): void {
-    for (const id of [...this.#open.keys()]) this.end(id, "stopped");
+    for (const id of this.#open.keys()) this.end(id, "stopped");
   }
 
   /** For PostToolUse and PostToolUseFailure. `outside` says which tools return text from outside. */

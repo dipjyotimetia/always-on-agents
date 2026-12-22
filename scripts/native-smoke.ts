@@ -133,7 +133,7 @@ try {
   );
 
   const approval = /^APPROVAL_SECRET=(.+)$/m.exec(first)?.[1] ?? "";
-  for (const [label, cwd, first] of [
+  for (const [label, cwd, fresh] of [
     ["first start", workA, true],
     ["restart from another directory", workB, false],
   ] as const) {
@@ -159,9 +159,9 @@ try {
     });
     const token = login.ok ? String(Reflect.get(Object(await login.json()), "token")) : "";
     check(`${label}: sign in`, /^[0-9a-f]{64}$/.test(token), String(login.status));
-    const auth = { authorization: `Bearer ${token}` };
+    const bearer = { authorization: `Bearer ${token}` };
 
-    if (first) {
+    if (fresh) {
       const event = await fetch(`${base}/events`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-approval-secret": approval },
@@ -176,17 +176,17 @@ try {
     let status = "";
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
-      const res = await fetch(`${base}/api/events`, { headers: auth });
+      const res = await fetch(`${base}/api/events`, { headers: bearer });
       const body: unknown = res.ok ? await res.json() : {};
       const events: unknown = Reflect.get(Object(body), "events");
-      const found = Array.isArray(events)
+      const found: unknown = Array.isArray(events)
         ? events.find((item: unknown) => Reflect.get(Object(item), "source") === "webhook")
         : undefined;
       status = found ? String(Reflect.get(Object(found), "status")) : "";
       if (status === "done" || status === "dead") break;
       await Bun.sleep(500);
     }
-    check(`${label}: mock interaction ${first ? "completed" : "persisted"}`, status === "done", status || "missing");
+    check(`${label}: mock interaction ${fresh ? "completed" : "persisted"}`, status === "done", status || "missing");
 
     proc.kill("SIGTERM");
     const code = await Promise.race([proc.exited, Bun.sleep(15_000).then(() => "timeout" as const)]);

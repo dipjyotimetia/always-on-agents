@@ -52,7 +52,7 @@ export function recordAudit(db: Db, input: AuditInput): AuditEntry {
       prev_hash: last.hash,
     };
     const hash = hashOf(entry);
-    db.prepare(
+    db.query(
       "INSERT INTO audit_log (id, at, actor, action, target, detail, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(entry.id, entry.at, entry.actor, entry.action, entry.target, entry.detail, entry.prev_hash, hash);
     return { ...entry, hash };

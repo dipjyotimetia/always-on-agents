@@ -991,10 +991,10 @@ async function main(): Promise<number> {
       )
     )
       break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await Bun.sleep(100);
   }
   // Let the worker answer the seeded messages so transcripts and runs exist.
-  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  await Bun.sleep(2_500);
   seedMcp(runtime);
   const handoverId = await openShop(runtime, `http://127.0.0.1:${shop.port}/`);
 

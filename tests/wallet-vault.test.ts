@@ -166,7 +166,7 @@ describe("spend wallet", () => {
       actor: "runtime",
       ttlMs: 1,
     });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await Bun.sleep(5);
     expect(walletTotals(runtime.db, account).availableMicros).toBe(50);
     expect(releaseExpiredHolds(runtime.db)).toBe(1);
     expect(releaseExpiredHolds(runtime.db)).toBe(0);

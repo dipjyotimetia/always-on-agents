@@ -2,8 +2,10 @@ import {
   AuthorizationServerMismatchError,
   Client,
   ClientCredentialsProvider,
+  type ClientCredentialsProviderOptions,
   IssuerMismatchError,
   PrivateKeyJwtProvider,
+  type PrivateKeyJwtProviderOptions,
   StreamableHTTPClientTransport,
   UnauthorizedError,
   UnsupportedProtocolVersionError,
@@ -270,7 +272,11 @@ class RememberingCredentials extends ClientCredentialsProvider {
   readonly #db: Db;
   readonly #server: RuntimeMcpServer;
 
-  constructor(db: Db, server: RuntimeMcpServer, options: ConstructorParameters<typeof ClientCredentialsProvider>[0]) {
+  constructor(
+    db: Db,
+    server: RuntimeMcpServer,
+    options: ClientCredentialsProviderOptions & { expectedIssuer: string },
+  ) {
     super(options);
     this.#db = db;
     this.#server = server;
@@ -290,7 +296,7 @@ class RememberingPrivateKey extends PrivateKeyJwtProvider {
   readonly #db: Db;
   readonly #server: RuntimeMcpServer;
 
-  constructor(db: Db, server: RuntimeMcpServer, options: ConstructorParameters<typeof PrivateKeyJwtProvider>[0]) {
+  constructor(db: Db, server: RuntimeMcpServer, options: PrivateKeyJwtProviderOptions & { expectedIssuer: string }) {
     super(options);
     this.#db = db;
     this.#server = server;

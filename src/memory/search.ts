@@ -7,7 +7,7 @@ import type { AgentMessage } from "../agent/types.js";
  * what happened in any earlier session instead of keeping it all in memory.
  */
 export function indexMessages(db: Db, inboxId: string, sessionKey: string, messages: AgentMessage[]): void {
-  const insert = db.prepare("INSERT INTO transcript_fts (session_key, role, content, at) VALUES (?, ?, ?, ?)");
+  const insert = db.query("INSERT INTO transcript_fts (session_key, role, content, at) VALUES (?, ?, ?, ?)");
   const at = nowIso();
   for (const message of messages) {
     if (message.role === "system") continue;
@@ -31,7 +31,7 @@ export function searchTranscripts(db: Db, inboxId: string, query: string, limit 
     .map((term) => `"${term.replaceAll('"', '""')}"`);
   if (terms.length === 0) return [];
   const prefix = `${inboxId}/`;
-  const isTainted = db.prepare<{ tainted: number }, [string, string]>(
+  const isTainted = db.query<{ tainted: number }, [string, string]>(
     "SELECT tainted FROM sessions WHERE session_key = ? AND inbox_id = ?",
   );
   return db

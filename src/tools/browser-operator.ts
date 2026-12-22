@@ -137,7 +137,7 @@ export async function act(browser: BrowserManager, key: string, action: BrowserA
     // Playwright's message can repeat what was typed.
     throw new InputError("the page did not accept that", 409);
   }
-  await new Promise((resolve) => setTimeout(resolve, EFFECT_MS));
+  await Bun.sleep(EFFECT_MS);
   return await frame(browser, key);
 }
 
@@ -151,7 +151,7 @@ async function drag(page: Page, points: readonly BrowserPoint[]): Promise<void> 
     const start = Date.now();
     for (const point of points) {
       const early = point.at - (Date.now() - start);
-      if (early > 0) await new Promise((resolve) => setTimeout(resolve, early));
+      if (early > 0) await Bun.sleep(early);
       await page.mouse.move(point.x, point.y);
     }
   } finally {

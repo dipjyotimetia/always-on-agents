@@ -202,7 +202,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
           return true;
         }
         // Clears the untrusted-content mark on this chat's session once you have checked it.
-        opts.db.prepare("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(`chat:discord:${channelId}`);
+        opts.db.query("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(`chat:discord:${channelId}`);
         audit("session.untaint", `chat:discord:${channelId}`);
         await send(channelId, "Cleared the untrusted-content mark for this conversation.");
         return true;

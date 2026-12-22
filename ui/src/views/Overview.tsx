@@ -93,7 +93,7 @@ function Summary({ d }: { d: DashboardSnapshot }) {
         <Stat
           label="Active goals"
           value={d.goals.active}
-          note={`${plural(d.offers.open, "open offer")}`}
+          note={plural(d.offers.open, "open offer")}
           href={formatRoute({ view: "goals", param: null })}
         />
         <Stat

@@ -224,7 +224,7 @@ export class PluginHost {
       log: (message, fields) =>
         log.info("plugin.log", {
           plugin: name,
-          message: this.secrets.redact(String(message)),
+          message: this.secrets.redact(message),
           ...(fields ? { fields: this.logFields(fields) } : {}),
         }),
     };
@@ -563,10 +563,10 @@ function resultText(result: unknown): string {
   if (result === undefined) return "(no output)";
   try {
     const text: string | undefined = JSON.stringify(result);
-    return text ?? String(result);
+    return text ?? "(no output)";
   } catch {
     // The tool has run, so a value JSON cannot hold must not make it look failed.
-    return String(result);
+    return typeof result === "bigint" ? `${result}` : "(output that cannot be shown as text)";
   }
 }
 
@@ -577,7 +577,7 @@ function facts(item: Running): PluginStatus["facts"] {
     if (!Array.isArray(found)) throw new Error("status must return a list of facts");
     // The UI shows them as text: an object there would take the whole page down.
     return found.map(({ label, value, problem }) => ({
-      label: String(label),
+      label,
       value: typeof value === "string" ? value : resultText(value),
       ...(problem ? { problem: true } : {}),
     }));
@@ -609,13 +609,13 @@ function pluginState(db: Db, plugin: string): PluginState {
       return row ? tryParseJson(row.value) : undefined;
     },
     set: (key, value) => {
-      db.prepare(
+      db.query(
         `INSERT INTO plugin_state (plugin, key, value) VALUES (?, ?, ?)
          ON CONFLICT (plugin, key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
       ).run(plugin, key, JSON.stringify(value));
     },
     delete: (key) => {
-      db.prepare("DELETE FROM plugin_state WHERE plugin = ? AND key = ?").run(plugin, key);
+      db.query("DELETE FROM plugin_state WHERE plugin = ? AND key = ?").run(plugin, key);
     },
   };
 }

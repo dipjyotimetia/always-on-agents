@@ -47,7 +47,7 @@ export function clientKey(
     return last && viaFunnel(req) && isIP(last) ? `funnel:${last}` : "serve";
   }
   const proxied = proxiedClient(deps.config, req);
-  return proxied ? `proxied:${proxied}` : String(req.socket.remoteAddress ?? "socket");
+  return proxied ? `proxied:${proxied}` : (req.socket.remoteAddress ?? "socket");
 }
 
 /** True when Tailscale Funnel (the public internet) proxied this request. */

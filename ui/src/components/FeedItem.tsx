@@ -119,7 +119,7 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
  * One line of the live feed. Subagent work is indented by depth and names its
  * agent. Events never change, so a line renders once however fast the feed grows.
  */
-const FeedItem = memo(function FeedItem({
+const FeedItem = memo(function Item({
   event,
   start,
   showSession = true,

@@ -10,7 +10,8 @@ import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { envFilePath, loadEnvFile, readEnvFile, updateEnvFile } from "./env-file.js";
-import { installService, serviceInstalled, serviceUnavailable } from "./service.js";
+import { installService, serviceUnavailable } from "./service.js";
+import { serviceInstalled } from "./service-state.js";
 import { ask, confirm, interactiveTerminal } from "./terminal.js";
 
 const PROVIDERS = RESOLVED_BRAINS;

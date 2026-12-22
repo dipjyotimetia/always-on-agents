@@ -51,7 +51,7 @@ export class OtlpHttpTransport {
   }
 
   async settle(): Promise<void> {
-    await Promise.allSettled([...this.pending]);
+    await Promise.allSettled(this.pending);
   }
 
   private async post(body: Uint8Array): Promise<boolean> {

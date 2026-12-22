@@ -232,7 +232,7 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
     const { browser } = runtime.services();
     const later = Date.now() + 2 * 3_600_000;
     expect(await browser?.closeIdle(later)).toBe(0);
-    runtime.db.exec("UPDATE deferred_calls SET status = 'denied'");
+    runtime.db.run("UPDATE deferred_calls SET status = 'denied'");
     expect(await browser?.closeIdle(later)).toBe(1);
   }, 60_000);
 

@@ -6,7 +6,7 @@
 export class RwLock {
   private shared = 0;
   private exclusive = false;
-  private queue: Array<{ mode: "shared" | "exclusive"; resolve: () => void }> = [];
+  private readonly queue: Array<{ mode: "shared" | "exclusive"; resolve: () => void }> = [];
 
   async run<T>(mode: "shared" | "exclusive", work: () => Promise<T> | T): Promise<T> {
     await this.acquire(mode);

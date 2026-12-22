@@ -550,10 +550,8 @@ describe("a worker whose machine slept past its lease", () => {
 describe("starting", () => {
   const start = async (extra: Partial<Config>) => {
     const runtime = createRuntime({ config: { ...configWith(extra), port: 0 }, brain });
-    const stop = new AbortController();
-    setTimeout(() => stop.abort(), 300);
     try {
-      await runtime.startAll(stop.signal);
+      await runtime.startAll(AbortSignal.timeout(300));
     } finally {
       await runtime.close();
     }

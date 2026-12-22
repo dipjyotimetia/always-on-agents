@@ -3,6 +3,7 @@ import { z } from "zod";
 import { expectShape, isStringArray, numberField, recordOrEmpty, stringField, tryParseJson } from "../../util/json.js";
 import { definePlugin, RetryLater, type Plugin, type PluginContext, type PluginParts } from "../types.js";
 import { isSecretRef } from "../../secrets/catalog.js";
+import { asError } from "../../util/errors.js";
 
 /**
  * New posts on X, read through its official API (https://docs.x.com). X's terms do
@@ -327,7 +328,7 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
       context.log("author names could not be read", { error: String(error) });
     });
     report(results);
-    if (stopped !== undefined) throw stopped;
+    if (stopped !== undefined) throw asError(stopped);
     if (remaining() < MIN_PAGE_SIZE) pausedForToday();
   }
 

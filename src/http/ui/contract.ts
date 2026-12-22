@@ -684,9 +684,9 @@ function entries(value: unknown): [string, unknown][] {
 }
 
 /** The path with params filled in and the query appended. Throws on a missing param. */
-export function routeUrl(route: Route, args: { params?: unknown; query?: unknown } = {}): string {
+export function routeUrl(target: Route, args: { params?: unknown; query?: unknown } = {}): string {
   const params = new Map(entries(args.params));
-  const path = route.path.replace(/:([A-Za-z]+)/g, (_match, key: string) => {
+  const path = target.path.replace(/:([A-Za-z]+)/g, (_match, key: string) => {
     const value = params.get(key);
     if (typeof value !== "string" && typeof value !== "number") throw new Error(`missing path param ${key}`);
     return encodeURIComponent(String(value));
@@ -694,7 +694,10 @@ export function routeUrl(route: Route, args: { params?: unknown; query?: unknown
   const search = new URLSearchParams();
   for (const [key, value] of entries(args.query)) {
     if (value === undefined || value === null || value === "") continue;
-    search.set(key, typeof value === "boolean" ? (value ? "1" : "0") : String(value));
+    search.set(
+      key,
+      typeof value === "boolean" ? (value ? "1" : "0") : typeof value === "string" ? value : JSON.stringify(value),
+    );
   }
   const query = search.toString();
   return query ? `${path}?${query}` : path;

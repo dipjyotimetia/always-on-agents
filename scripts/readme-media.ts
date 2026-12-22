@@ -36,7 +36,7 @@ const outDir = path.join(repo, "docs", "assets");
 const PASSWORD = "readme media password";
 const SECRET = "readme-media-operator-secret-0123456789";
 const wanted = process.argv.slice(2);
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const pause = (ms: number) => Bun.sleep(ms);
 
 // --- The scripted model -------------------------------------------------------------
 
@@ -58,7 +58,7 @@ const demoBrain: Brain = {
     const system = input.messages.map((message) => (message.role === "system" ? message.content : "")).join("\n");
     const lastUser = input.messages.findLastIndex((message) => message.role === "user");
     const user = input.messages[lastUser];
-    const ask = user && "content" in user ? String(user.content) : "";
+    const ask = user && "content" in user ? user.content : "";
     const step = input.messages.slice(lastUser + 1).filter((message) => message.role === "tool").length;
     const usage = { inputTokens: 5_200 + step * 900, outputTokens: 180 };
     await pause(system.includes("You are a subagent") ? 1_100 + Math.random() * 1_300 : 1_000);
@@ -248,7 +248,7 @@ async function seed(runtime: Runtime): Promise<string> {
   );
 
   // Background tasks: two that wait for their next check, and one that is over.
-  const task = (id: string, goal: string, hours?: number) => {
+  const task = (id: string, taskGoal: string, hours?: number) => {
     insertEvent(db, {
       source: "task",
       sourceId: id,
@@ -256,7 +256,7 @@ async function seed(runtime: Runtime): Promise<string> {
       payload: {
         type: "task",
         taskId: id,
-        goal,
+        goal: taskGoal,
         context: "",
         parentSessionKey: "ui:mornings",
         tainted: false,

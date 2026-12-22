@@ -299,7 +299,9 @@ function metricDestination(config: TelemetryConfig): OtlpDestination | undefined
 function runtimeSecretValues(config: Config): string[] {
   return [
     // By name, so that a new provider or connector cannot be forgotten here.
-    ...Object.entries(config).flatMap(([name, value]) => (/(?:Key|Secret|Token)$/.test(name) ? [value] : [])),
+    ...Object.entries(config).flatMap(([name, value]: [string, unknown]) =>
+      /(?:Key|Secret|Token)$/.test(name) ? [value] : [],
+    ),
     ...Object.values(config.otelHeaders),
   ].filter((value): value is string => typeof value === "string" && value.length >= 6);
 }
@@ -562,10 +564,10 @@ function scrubValue(value: unknown, current: State, onWithheld: () => void, dept
 /** Tool results that carry the untrusted-data wrapper are untrusted on their own. */
 const RESULT_KEYS = new Set(["gen_ai.tool.call.result", "langfuse.observation.output"]);
 
-function makeHandle(span: Span, current: State, trust: TrustNode): SpanHandle {
-  const traceId = span.spanContext().traceId;
+function makeHandle(target: Span, current: State, trust: TrustNode): SpanHandle {
+  const traceId = target.spanContext().traceId;
   const withheld = (reason: "untrusted_session" | "untrusted_source") => {
-    span.setAttribute("aoa.content.withheld", reason);
+    target.setAttribute("aoa.content.withheld", reason);
   };
   /** Text every destination sees: redacted, masked, cut, and withheld in an untrusted context. */
   const shortText = (raw: string, max: number): string => {
@@ -575,24 +577,24 @@ function makeHandle(span: Span, current: State, trust: TrustNode): SpanHandle {
     return placeholder(raw.length);
   };
   return {
-    recording: span.isRecording(),
+    recording: target.isRecording(),
     traceId,
     set(attrs) {
       try {
-        span.setAttributes(cleanAttrs(attrs, current));
+        target.setAttributes(cleanAttrs(attrs, current));
       } catch {
         // never let telemetry break a run
       }
     },
     rename(name) {
       try {
-        span.updateName(spanName(current, name));
+        target.updateName(spanName(current, name));
       } catch {
         // ignored
       }
     },
     content(key, value, opts) {
-      if (!current.captureContent || !span.isRecording() || value === undefined) return;
+      if (!current.captureContent || !target.isRecording() || value === undefined) return;
       try {
         CONTENT_KEYS.add(key);
         let out: unknown;
@@ -609,15 +611,15 @@ function makeHandle(span: Span, current: State, trust: TrustNode): SpanHandle {
         } else {
           out = scrubValue(value, current, () => withheld("untrusted_source"));
         }
-        span.setAttribute(key, typeof out === "string" ? out : JSON.stringify(out));
+        target.setAttribute(key, typeof out === "string" ? out : JSON.stringify(out));
       } catch {
         // ignored
       }
     },
     note(key, text) {
-      if (text === undefined || !span.isRecording()) return;
+      if (text === undefined || !target.isRecording()) return;
       try {
-        span.setAttribute(key, shortText(text, 300));
+        target.setAttribute(key, shortText(text, 300));
       } catch {
         // ignored
       }
@@ -627,7 +629,7 @@ function makeHandle(span: Span, current: State, trust: TrustNode): SpanHandle {
     },
     event(name, attrs) {
       try {
-        span.addEvent(spanName(current, name), cleanAttrs(attrs, current));
+        target.addEvent(spanName(current, name), cleanAttrs(attrs, current));
       } catch {
         // ignored
       }
@@ -635,10 +637,10 @@ function makeHandle(span: Span, current: State, trust: TrustNode): SpanHandle {
     fail(error, type) {
       try {
         const message = shortText(typeof error === "string" ? error : errorMessage(error), 1_000);
-        span.setStatus({ code: SpanStatusCode.ERROR, message });
-        span.setAttribute("error.type", type ?? (error instanceof Error ? error.name : "error"));
-        span.setAttribute("langfuse.observation.level", "ERROR");
-        span.setAttribute("langfuse.observation.status_message", message);
+        target.setStatus({ code: SpanStatusCode.ERROR, message });
+        target.setAttribute("error.type", type ?? (error instanceof Error ? error.name : "error"));
+        target.setAttribute("langfuse.observation.level", "ERROR");
+        target.setAttribute("langfuse.observation.status_message", message);
       } catch {
         // ignored
       }
@@ -672,7 +674,7 @@ function startSpan(
     ...cleanAttrs(opts.inherit, current),
   };
   const links = (opts.links ?? []).map(linkFrom).filter((link): link is Link => link !== undefined);
-  const span = tracer.startSpan(
+  const started = tracer.startSpan(
     spanName(current, name),
     {
       kind: opts.kind === "server" ? SpanKind.SERVER : opts.kind === "client" ? SpanKind.CLIENT : SpanKind.INTERNAL,
@@ -682,8 +684,8 @@ function startSpan(
     },
     parentCtx,
   );
-  const ctx = trace.setSpan(parentCtx, span).setValue(INHERIT_KEY, inherited).setValue(TRUST_KEY, trust);
-  return { span, ctx, trust };
+  const ctx = trace.setSpan(parentCtx, started).setValue(INHERIT_KEY, inherited).setValue(TRUST_KEY, trust);
+  return { span: started, ctx, trust };
 }
 
 function isAttributes(value: unknown): value is Attributes {

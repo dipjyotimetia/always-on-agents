@@ -122,7 +122,7 @@ async function listAllTools(client: Client) {
 }
 
 export class McpManager {
-  private connected = new Map<string, Promise<Connected | undefined>>();
+  private readonly connected = new Map<string, Promise<Connected | undefined>>();
 
   readonly #config: McpConfig;
 
@@ -224,7 +224,7 @@ export class McpManager {
   }
 
   async close(): Promise<void> {
-    const all = await Promise.allSettled([...this.connected.values()]);
+    const all = await Promise.allSettled(this.connected.values());
     this.connected.clear();
     await Promise.allSettled(
       all.map((item) => (item.status === "fulfilled" && item.value ? item.value.client.close() : Promise.resolve())),

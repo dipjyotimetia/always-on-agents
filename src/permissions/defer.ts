@@ -38,7 +38,7 @@ export function createDeferredCall(
 ): DeferredCall {
   const id = randomUUID();
   const expires = new Date(Date.now() + (opts.ttlMs ?? DEFAULT_TTL_MS)).toISOString();
-  db.prepare(
+  db.query(
     `INSERT INTO deferred_calls
       (id, inbox_id, session_key, tool_name, arguments_json, expires_at, trace_parent)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -57,7 +57,7 @@ export function createDeferredCall(
 }
 
 export function getDeferredCall(db: Db, id: string): DeferredCall | null {
-  return db.prepare<DeferredCall, [string]>(`SELECT * FROM deferred_calls WHERE id = ?`).get(id);
+  return db.query<DeferredCall, [string]>(`SELECT * FROM deferred_calls WHERE id = ?`).get(id);
 }
 
 export class ApprovalConflict extends Error {}
@@ -76,7 +76,7 @@ export function resolveDeferredCall(
   }
   const now = nowIso();
   const result = db
-    .prepare(
+    .query(
       `UPDATE deferred_calls SET status = ?, resolved_at = ?, resolved_by = ?
      WHERE id = ? AND status = 'pending' AND expires_at > ?`,
     )
@@ -88,7 +88,7 @@ export function resolveDeferredCall(
 }
 
 export function markDeferredExecuted(db: Db, id: string, result: unknown): void {
-  db.prepare(
+  db.query(
     `UPDATE deferred_calls
      SET status = 'executed', executed_at = ?, result_json = ?
      WHERE id = ?`,
@@ -97,7 +97,7 @@ export function markDeferredExecuted(db: Db, id: string, result: unknown): void 
 
 /** `result` is the error, plus `untrusted: true` when a remote server or page may have written it. */
 export function markDeferredFailed(db: Db, id: string, error: string, untrusted = false): void {
-  db.prepare(
+  db.query(
     `UPDATE deferred_calls
      SET status = 'failed', executed_at = ?, result_json = ?
      WHERE id = ?`,
@@ -115,7 +115,7 @@ export function expireDeferredCalls(db: Db): number {
       .query<DeferredCall, [string]>("SELECT * FROM deferred_calls WHERE status = 'pending' AND expires_at <= ?")
       .all(now);
     for (const call of expired) {
-      db.prepare("UPDATE deferred_calls SET status = 'expired', resolved_at = ? WHERE id = ?").run(now, call.id);
+      db.query("UPDATE deferred_calls SET status = 'expired', resolved_at = ? WHERE id = ?").run(now, call.id);
       queueDecision(db, call, "expired");
     }
     return expired.length;

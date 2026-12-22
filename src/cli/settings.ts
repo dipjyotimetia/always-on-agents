@@ -5,6 +5,7 @@ import { knownSettings, loadConfig, type Config } from "../core/config.js";
 import { prompt } from "../operator/cli.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath, readEnvFile, updateEnvFile } from "./env-file.js";
+import { serviceActive } from "./service-state.js";
 import { ask, interactiveTerminal } from "./terminal.js";
 
 /** `always-on config`: read and change the settings file, checking a change before it is saved. */
@@ -174,7 +175,6 @@ export async function applySettings(changes: ReadonlyMap<string, string | undefi
   updateEnvFile(file, changes);
   console.log(`Saved to ${file}.`);
   if (problem) console.error(`warning: another setting still needs fixing: ${problem}`);
-  const { serviceActive } = await import("./service.js");
   console.log(
     serviceActive() ? "Apply it with: always-on service restart" : "It applies the next time the agent starts.",
   );

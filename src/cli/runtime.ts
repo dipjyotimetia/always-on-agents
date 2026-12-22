@@ -231,7 +231,7 @@ export const system = () =>
   withRuntime(async (runtime) => {
     // Two samples a moment apart, so CPU figures are current rather than since boot.
     const monitor = new SystemMonitor();
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await Bun.sleep(500);
     try {
       print(
         await systemStatus({ db: runtime.db, config: runtime.config, tailscale: runtime.tailscale, system: monitor }),

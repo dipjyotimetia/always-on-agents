@@ -373,7 +373,7 @@ export function commandFolder(workspaceDir: string, cwd: string | undefined): st
 export function addStandingRule(db: Db, draft: RuleDraft, opts: { workspaceDir: string; actor: string }): StandingRule {
   const rule = checkRule(draft, opts.workspaceDir);
   return withTransaction(db, () => {
-    db.prepare(
+    db.query(
       `DELETE FROM standing_rules WHERE (expires_at IS NOT NULL AND expires_at <= ?)
          OR (tool = ? AND decision = ? AND command IS ? AND cwd IS ? AND path IS ? AND host IS ?)`,
     ).run(nowIso(), rule.tool, rule.decision, rule.command, rule.cwd, rule.path, rule.host);

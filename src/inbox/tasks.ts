@@ -2,7 +2,7 @@ import type { Db } from "../core/db.js";
 import { nowIso, withTransaction } from "../core/db.js";
 import type { TaskRow, TaskState } from "../http/ui/types.js";
 import { InputError } from "../util/errors.js";
-import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { recordOrEmpty, stringField, tryParseJson, textOf } from "../util/json.js";
 import type { Config } from "../core/config.js";
 import { findTaskEvent, insertEvent, type InboxEvent } from "./store.js";
 
@@ -144,23 +144,23 @@ function closeSession(db: Db, inboxId: string, sessionKey: string, by: string): 
   const now = nowIso();
   const mark = `${STOPPED}${by}`;
   // Dead events too: retrying one from Logs would wake a session that is over.
-  db.prepare(
+  db.query(
     `UPDATE events SET status = 'done', next_attempt_at = NULL, last_error = ?, updated_at = ?
      WHERE inbox_id = ? AND session_key = ? AND (status <> 'done' OR source = 'task')`,
   ).run(mark, now, inboxId, sessionKey);
-  db.prepare(
+  db.query(
     "UPDATE timers SET status = 'cancelled', updated_at = ? WHERE inbox_id = ? AND session_key = ? AND status = 'active'",
   ).run(now, inboxId, sessionKey);
   // An approval request that has not gone out yet asks about nothing now.
-  db.prepare(
+  db.query(
     `UPDATE outbox SET status = 'suppressed', updated_at = ? WHERE inbox_id = ? AND status = 'pending' AND idempotency_key IN (
        SELECT 'approval:' || id FROM deferred_calls WHERE session_key = ? AND status = 'pending')`,
   ).run(now, inboxId, sessionKey);
-  db.prepare(
+  db.query(
     "UPDATE deferred_calls SET status = 'expired', resolved_at = ?, resolved_by = ? WHERE inbox_id = ? AND session_key = ? AND status = 'pending'",
   ).run(now, by, inboxId, sessionKey);
   // Approved but not finished: the decision stands on record, and the call never completes.
-  db.prepare(
+  db.query(
     `UPDATE deferred_calls SET status = 'failed', executed_at = ?, result_json = ?
      WHERE inbox_id = ? AND session_key = ? AND status = 'approved'`,
   ).run(
@@ -193,7 +193,7 @@ export function reportTask(
     inboxId: task.inbox_id,
     source: "task_result",
     // One report per batch: a retried task, or one that ran again after a follow-up, reports again.
-    sourceId: `${String(taskId ?? task.id)}:${run.events.map((event) => event.id).join(",")}`,
+    sourceId: `${textOf(taskId ?? task.id)}:${run.events.map((event) => event.id).join(",")}`,
     sessionKey: parent,
     payload: {
       type: "task_result",

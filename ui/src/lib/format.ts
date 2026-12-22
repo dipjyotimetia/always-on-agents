@@ -16,7 +16,7 @@ export function dur(seconds: number): string {
 export function ago(value: string | null | undefined, now: number = Date.now()): string {
   if (!value) return "";
   const at = Date.parse(value);
-  if (Number.isNaN(at)) return String(value);
+  if (Number.isNaN(at)) return value;
   const seconds = Math.round((now - at) / 1000);
   if (Math.abs(seconds) < 5) return "just now";
   return seconds < 0 ? `in ${dur(-seconds)}` : `${dur(seconds)} ago`;
@@ -33,17 +33,17 @@ export function dateTime(value: string | null | undefined): string {
   if (!value) return "";
   const at = new Date(value);
   return Number.isNaN(at.getTime())
-    ? String(value)
+    ? value
     : at.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 export function count(value: number | null | undefined): string {
-  return Number(value ?? 0).toLocaleString("en-US");
+  return (value ?? 0).toLocaleString("en-US");
 }
 
 /** 1234 -> 1.2k, 2500000 -> 2.5M. */
 export function tokens(value: number | null | undefined): string {
-  const v = Number(value ?? 0);
+  const v = value ?? 0;
   if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
   if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
   return String(v);
@@ -51,13 +51,13 @@ export function tokens(value: number | null | undefined): string {
 
 /** Three decimals under a dollar, two above. */
 export function usd(value: number | null | undefined): string {
-  const v = Number(value ?? 0);
+  const v = value ?? 0;
   return `$${v.toFixed(Math.abs(v) < 1 ? 3 : 2)}`;
 }
 
 /** Wallet amounts keep sub-cent precision. */
 export function usdExact(value: number | null | undefined): string {
-  const v = Number(value ?? 0);
+  const v = value ?? 0;
   return v !== 0 && Math.abs(v) < 0.01 ? `$${v.toFixed(6)}` : usd(v);
 }
 
@@ -81,7 +81,7 @@ export function prettyJson(value: unknown): string {
 
 /** Status words to badge tones. Status is never shown by colour alone: badges carry the word. */
 export function tone(status: string | null | undefined): Tone {
-  const s = String(status ?? "");
+  const s = status ?? "";
   if (
     [
       "done",
@@ -147,7 +147,7 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 export function label(status: string | null | undefined): string {
-  return String(status ?? "").replaceAll("_", " ");
+  return (status ?? "").replaceAll("_", " ");
 }
 
 /** "every 1h" for a routine or timer interval, or its cron in words. */
@@ -199,8 +199,8 @@ export function cronWords(expression: string): string | undefined {
   const minutes = numbers(minute, 59);
   const everyDay = day === "*" && weekday === "*";
   if (everyDay && hour === "*") {
-    const every = step(minute, 60);
-    if (every !== undefined) return every === 1 ? "every minute" : `every ${every} minutes`;
+    const minuteStep = step(minute, 60);
+    if (minuteStep !== undefined) return minuteStep === 1 ? "every minute" : `every ${minuteStep} minutes`;
     if (minutes)
       return minutes.length === 1 && minutes[0] === 0
         ? "every hour"
@@ -211,8 +211,8 @@ export function cronWords(expression: string): string | undefined {
   const at = `:${String(minutes[0]).padStart(2, "0")}`;
   const hours = numbers(hour, 23);
   if (!hours) {
-    const every = step(hour, 24);
-    return everyDay && every !== undefined ? `every ${every} hours${at === ":00" ? "" : ` at ${at}`}` : undefined;
+    const hourStep = step(hour, 24);
+    return everyDay && hourStep !== undefined ? `every ${hourStep} hours${at === ":00" ? "" : ` at ${at}`}` : undefined;
   }
   const times = and(hours.map((value) => `${String(value).padStart(2, "0")}${at}`));
   if (everyDay) return `every day at ${times}`;

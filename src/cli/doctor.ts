@@ -16,7 +16,7 @@ import { errorMessage } from "../util/errors.js";
 import type { databaseSummary } from "./data.js";
 import { vaultKeyPath } from "../vault/store.js";
 import { envFilePath } from "./env-file.js";
-import { autoUpdateInstalled, serviceInstalled } from "./service.js";
+import { autoUpdateInstalled, serviceInstalled } from "./service-state.js";
 import { unknownSettings } from "./settings.js";
 
 /** One line of `always-on doctor`. `fail` means the agent cannot work, or is not safe, until it is fixed. */

@@ -16,7 +16,7 @@ type OutcomeCountRow = { outcome: string; c: number };
 
 export function listSilences(db: Db, opts: { limit?: number; inboxId?: string } = {}): SilenceEvalRow[] {
   return db
-    .prepare<SilenceEvalRow, [string | null, string | null, number]>(
+    .query<SilenceEvalRow, [string | null, string | null, number]>(
       `SELECT id, session_key, silence_reason, created_at
        FROM run_log
        WHERE outcome = 'silence'
@@ -38,12 +38,10 @@ export function silenceStats(
   silenceRate: number;
 } {
   const rows = db
-    .prepare<OutcomeCountRow, [string]>(
-      `SELECT outcome, COUNT(*) AS c FROM run_log WHERE inbox_id = ? GROUP BY outcome`,
-    )
+    .query<OutcomeCountRow, [string]>(`SELECT outcome, COUNT(*) AS c FROM run_log WHERE inbox_id = ? GROUP BY outcome`)
     .all(inboxId);
   const counts = new Map<string, number>();
-  for (const r of rows) counts.set(r.outcome, Number(r.c));
+  for (const r of rows) counts.set(r.outcome, r.c);
   const totalRuns = [...counts.values()].reduce((a, b) => a + b, 0);
   const silences = counts.get("silence") ?? 0;
   return {

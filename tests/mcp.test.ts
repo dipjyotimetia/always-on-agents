@@ -594,7 +594,7 @@ async function waitForPendingElicitation(): Promise<{ id: string }> {
       .prepare("SELECT id FROM mcp_elicitations WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1")
       .get() as { id: string } | undefined;
     if (row) return row;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Bun.sleep(20);
   }
   throw new Error("elicitation was not requested");
 }

@@ -271,10 +271,10 @@ export async function webFetch(
     const chunks: Uint8Array[] = [];
     let size = 0;
     while (reader) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      chunks.push(value);
+      const next: { done: boolean; value?: Uint8Array } = await reader.read();
+      if (next.done || !next.value) break;
+      size += next.value.byteLength;
+      chunks.push(next.value);
       if (size >= config.webFetchMaxBytes) {
         await reader.cancel();
         break;

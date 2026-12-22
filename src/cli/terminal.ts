@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 
 export function interactiveTerminal(): boolean {
-  return Boolean(process.stdin.isTTY && process.stderr.isTTY);
+  return process.stdin.isTTY && process.stderr.isTTY;
 }
 
 /** One question on stderr, so stdout stays clean for the result. */

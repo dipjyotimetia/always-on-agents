@@ -61,8 +61,8 @@ function rest(
       term: words(key),
       value: text.length > MAX_FACT ? `${text.slice(0, MAX_FACT)}…` : text,
     }));
-  const read = body ?? (main ? { text: main.text, code: main.code } : undefined);
-  return { facts, ...(read ? { body: read } : {}) };
+  const shownBody = body ?? (main ? { text: main.text, code: main.code } : undefined);
+  return { facts, ...(shownBody ? { body: shownBody } : {}) };
 }
 
 /** The argument `key` as the body. An empty one is a fact instead, since it may be the point: it clears a file. */

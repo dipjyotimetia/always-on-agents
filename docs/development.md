@@ -101,9 +101,9 @@ The code targets ES2024 with `strict` plus:
 - `noPropertyAccessFromIndexSignature`: read index-signature keys with brackets or destructuring, not dots;
 - `verbatimModuleSyntax`: type-only imports must use `import type`;
 - `erasableSyntaxOnly`: the code runs unchanged under Bun's type stripping, so no enums, namespaces or constructor parameter properties;
+- `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, `noImplicitOverride` and `noFallthroughCasesInSwitch`.
 
 Object contracts that code or tests implement, and context or config objects that extend another contract, are `interface`s (`Brain`, `ChatAdapter`, `Connector`, `Config` and its slices). Unions, function signatures, constructors and plain data records stay `type` aliases. `Config` stays a flat object: slices such as `HttpConfig` and `ModelConfig` are extended, not nested, so call sites keep reading `config.port`.
-- `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, `noImplicitOverride` and `noFallthroughCasesInSwitch`.
 
 Imports use `.js` extensions (`NodeNext` resolution).
 
@@ -116,9 +116,25 @@ Imports use `.js` extensions (`NodeNext` resolution).
 - `no-unsafe-type-assertion` and `no-unnecessary-type-assertion`: no `as` casts that widen or lie about a type. Parse unknown data with zod schemas or the guards in [`src/util/json.ts`](../src/util/json.ts) (`isRecord`, `asRecord`, `recordOrEmpty`, `stringField`, `parseJson`);
 - `no-floating-promises` and `no-misused-promises`: await every promise, or mark a deliberate fire-and-forget with `void`;
 - `consistent-type-imports`, `consistent-type-exports`, `prefer-node-protocol` (`node:fs`, not `fs`), `no-param-reassign` and `no-unused-vars`;
-- the `jsx-a11y` rules, for accessibility in the control UI.
+- the `no-unsafe-*` rules (off in tests): a value of type `any`, such as the result of `res.json()` or an untyped `new Map()`, has to be given a type before it is used;
+- `no-base-to-string`: use `textOf` from `src/util/json.ts` for a value that may be an object, never `String(value)`;
+- `only-throw-error` and `prefer-promise-reject-errors`: use `asError` from [`src/util/errors.ts`](../src/util/errors.ts) for a caught value;
+- `return-await`: inside `try`, write `return await`, or the `catch` never sees the failure;
+- `no-shadow`: no local name that hides one from an outer scope;
+- `import/no-cycle`: no import cycles;
+- the `bun:test/*` rules: every test asserts something, and none is focused or commented out;
+- the `react-hooks` and `jsx-a11y` rules, for the control UI.
 
 Silence a rule for one line with `// eslint-disable-next-line <rule> -- <reason>`. A comment that silences nothing fails the run.
+
+Read the diff after `bun lint --fix`. Its fixes can change what the code does: on this code it has turned a value import into a type-only import and removed a `return` that ended a `switch` case.
+
+## Bun APIs
+
+- `db.query(sql)`, not `db.prepare(sql)`: Bun keeps the compiled statement for the next call. [`src/core/db.ts`](../src/core/db.ts) raises the number it keeps. Use `prepare` only for a statement that runs once with its own text, such as `VACUUM INTO`, or that is read with `iterate()`: a cached one left half-read would hold its read lock.
+- `Bun.sleep(ms)` for a pause and `AbortSignal.timeout(ms)` for a deadline.
+- The HTTP server, crypto and child processes use the `node:` modules, which Bun implements natively.
+- `minimumReleaseAge` in `bunfig.toml` keeps `bun add` and `bun update` from picking a release younger than 3 days. For an urgent security fix, pass `--minimum-release-age 0`.
 
 `bun fmt` formats TypeScript, CSS, HTML and JSON at 120 columns. Documents, examples and deployment files are left alone. The commit that formatted everything is in `.git-blame-ignore-revs`; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` to skip it in `git blame`.
 

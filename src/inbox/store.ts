@@ -2,7 +2,7 @@ import type { Db } from "../core/db.js";
 import { isSessionTainted, nowIso, withTransaction } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import type { FailureKind } from "../util/failures.js";
-import { asRecord, stringField, tryParseJson } from "../util/json.js";
+import { asRecord, stringField, tryParseJson, textOf } from "../util/json.js";
 import { routineForEvent, type TriggeredRun } from "../timers/triggers.js";
 import { countIncident, currentTraceParent } from "../ops/telemetry.js";
 
@@ -54,7 +54,7 @@ function insertInboxEvent(
   payload: string,
 ): { inserted: boolean; event: InboxEvent | null } {
   const result = db
-    .prepare(
+    .query(
       `INSERT OR IGNORE INTO events
         (inbox_id, source, source_id, session_key, payload, max_attempts, trace_parent)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -71,7 +71,7 @@ function insertInboxEvent(
 
   if (result.changes === 0) {
     const existing = db
-      .prepare<InboxEvent, [string, string, string]>(
+      .query<InboxEvent, [string, string, string]>(
         `SELECT * FROM events WHERE inbox_id = ? AND source = ? AND source_id = ?`,
       )
       .get(inboxId, input.source, input.sourceId);
@@ -87,7 +87,7 @@ function insertInboxEvent(
 /** Hand a new event to the routine it started, now or when the routine's hourly limit allows. */
 function startRoutine(db: Db, inboxId: string, id: number, run: TriggeredRun): void {
   if (run.accepted) {
-    db.prepare("UPDATE events SET routine = ?, routine_at = ?, next_attempt_at = ? WHERE id = ?").run(
+    db.query("UPDATE events SET routine = ?, routine_at = ?, next_attempt_at = ? WHERE id = ?").run(
       run.routine,
       run.at,
       run.at > nowIso() ? run.at : null,
@@ -96,7 +96,7 @@ function startRoutine(db: Db, inboxId: string, id: number, run: TriggeredRun): v
     return;
   }
   // Without routine_at it does not count toward the limit. It can be retried from Logs.
-  db.prepare("UPDATE events SET routine = ?, status = 'dead', last_error = ? WHERE id = ?").run(
+  db.query("UPDATE events SET routine = ?, status = 'dead', last_error = ? WHERE id = ?").run(
     run.routine,
     `routine ${run.routine} already has a day of runs waiting for its hourly limit`,
     id,
@@ -116,13 +116,13 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
   return withTransaction(db, () => {
     const now = nowIso();
     const stale = db
-      .prepare<InboxEvent, [string]>(`SELECT * FROM events WHERE inbox_id = ? AND status = 'running'`)
+      .query<InboxEvent, [string]>(`SELECT * FROM events WHERE inbox_id = ? AND status = 'running'`)
       .all(inboxId);
 
     let n = 0;
     for (const event of stale) {
       if (event.attempts >= event.max_attempts) {
-        db.prepare(
+        db.query(
           `UPDATE events
            SET status = 'dead',
                last_error = COALESCE(last_error, 'exceeded max attempts'),
@@ -133,7 +133,7 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
         countIncident("aoa.events.dead_lettered", { source: event.source });
       } else {
         // Crash reclaim is immediate; soft-fail backoff is applied in markEventsFailed.
-        db.prepare(
+        db.query(
           `UPDATE events
            SET status = 'pending',
                next_attempt_at = NULL,
@@ -156,7 +156,7 @@ export function claimPendingBatch(db: Db, inboxId: string, limit = 50): InboxEve
   return withTransaction(db, () => {
     const now = nowIso();
     const pending = db
-      .prepare<InboxEvent, [string, string, number]>(
+      .query<InboxEvent, [string, string, number]>(
         `SELECT * FROM events
          WHERE inbox_id = ?
            AND status = 'pending'
@@ -170,7 +170,7 @@ export function claimPendingBatch(db: Db, inboxId: string, limit = 50): InboxEve
 
     const ids = pending.map((e) => e.id);
     const placeholders = ids.map(() => "?").join(",");
-    db.prepare(
+    db.query(
       `UPDATE events
        SET status = 'running',
            attempts = attempts + 1,
@@ -179,9 +179,7 @@ export function claimPendingBatch(db: Db, inboxId: string, limit = 50): InboxEve
     ).run(now, ...ids);
 
     return db
-      .prepare<InboxEvent, number[]>(
-        `SELECT * FROM events WHERE id IN (${placeholders}) ORDER BY created_at ASC, id ASC`,
-      )
+      .query<InboxEvent, number[]>(`SELECT * FROM events WHERE id IN (${placeholders}) ORDER BY created_at ASC, id ASC`)
       .all(...ids);
   });
 }
@@ -189,7 +187,7 @@ export function claimPendingBatch(db: Db, inboxId: string, limit = 50): InboxEve
 export function markEventsDone(db: Db, ids: number[]): void {
   if (ids.length === 0) return;
   const placeholders = ids.map(() => "?").join(",");
-  db.prepare(
+  db.query(
     `UPDATE events SET status = 'done', updated_at = ?, next_attempt_at = NULL
      WHERE id IN (${placeholders})`,
   ).run(nowIso(), ...ids);
@@ -211,14 +209,14 @@ export function markEventsFailed(db: Db, ids: number[], error: string, kind: Fai
   const now = nowIso();
   const retry = (row: InboxEvent, seconds: number, attempts: number, outages: number) =>
     db
-      .prepare(
+      .query(
         `UPDATE events
      SET status = 'pending', last_error = ?, next_attempt_at = ?, attempts = ?, outage_attempts = ?, updated_at = ?
      WHERE id = ?`,
       )
       .run(error, new Date(Date.now() + seconds * 1000).toISOString(), attempts, outages, now, row.id);
   for (const id of ids) {
-    const row = db.prepare<InboxEvent, [number]>(`SELECT * FROM events WHERE id = ?`).get(id);
+    const row = db.query<InboxEvent, [number]>(`SELECT * FROM events WHERE id = ?`).get(id);
     if (!row) continue;
     const outages = row.outage_attempts + 1;
     if (kind === "outage" && outages < OUTAGE_ATTEMPTS) {
@@ -227,7 +225,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string, kind: Fai
     } else if (kind === "error" && row.attempts < row.max_attempts) {
       retry(row, Math.min(300, 2 ** row.attempts), row.attempts, row.outage_attempts);
     } else {
-      db.prepare(
+      db.query(
         `UPDATE events
          SET status = 'dead', last_error = ?, updated_at = ?, next_attempt_at = NULL
          WHERE id = ?`,
@@ -241,7 +239,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string, kind: Fai
 export function reopenDead(db: Db, id: number): boolean {
   return (
     db
-      .prepare(
+      .query(
         `UPDATE events
      SET status = 'pending', attempts = 0, outage_attempts = 0, next_attempt_at = NULL,
          last_error = NULL, updated_at = ?
@@ -253,12 +251,12 @@ export function reopenDead(db: Db, id: number): boolean {
 
 export function countByStatus(db: Db, inboxId: string): Record<string, number> {
   const rows = db
-    .prepare<{ status: string; c: number }, [string]>(
+    .query<{ status: string; c: number }, [string]>(
       `SELECT status, COUNT(*) AS c FROM events WHERE inbox_id = ? GROUP BY status`,
     )
     .all(inboxId);
   const out: Record<string, number> = {};
-  for (const r of rows) out[r.status] = Number(r.c);
+  for (const r of rows) out[r.status] = r.c;
   return out;
 }
 
@@ -318,7 +316,7 @@ function reportDead(db: Db, event: InboxEvent, error: string): void {
     inboxId: event.inbox_id,
     source: "task_result",
     // Not the id of the report itself: a retried task that works must still deliver it.
-    sourceId: `${String(taskId ?? event.id)}:dead:${nowIso()}`,
+    sourceId: `${textOf(taskId ?? event.id)}:dead:${nowIso()}`,
     sessionKey: parentSessionKey,
     payload: {
       type: "task_result",
@@ -413,9 +411,7 @@ export function claimSessionBatch(
        ORDER BY created_at ASC, id ASC LIMIT ?`,
             )
             .all(inboxId, first.session_key, now, limit);
-    const mark = db.prepare(
-      "UPDATE events SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?",
-    );
+    const mark = db.query("UPDATE events SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?");
     for (const event of events) mark.run(now, event.id);
     return {
       sessionKey,

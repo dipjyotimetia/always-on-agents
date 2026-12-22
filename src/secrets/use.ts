@@ -112,10 +112,10 @@ async function readLimited(res: Response, limit: number): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    size += value.byteLength;
+    const next: { done: boolean; value?: Uint8Array } = await reader.read();
+    if (next.done || !next.value) break;
+    chunks.push(next.value);
+    size += next.value.byteLength;
     if (size >= limit) {
       await reader.cancel();
       break;
