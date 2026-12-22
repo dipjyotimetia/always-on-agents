@@ -1,14 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useRef, useState, type FormEvent, type MouseEvent, type PointerEvent } from "react";
 import { api } from "../../../src/http/ui/contract.js";
-import type { BrowserAction, BrowserFrame, BrowserKey, BrowserTab } from "../../../src/http/ui/types.js";
+import type { BrowserAction, BrowserFrame, BrowserKey, BrowserPoint, BrowserTab } from "../../../src/http/ui/types.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
 import { Badge, Button, EmptyState, Panel, Skeleton } from "../components/primitives.js";
 import { useToast } from "../components/Toasts.js";
 import { call, errorText } from "../lib/api.js";
 import { invalidate, keys, useAction, useBrowserFrame, useBrowserTabs } from "../lib/queries.js";
 import { browserHref, sessionHref, type ViewProps } from "../lib/route.js";
-import { pagePoint, pageSize } from "../lib/screen.js";
+import { addPoint, isDrag, pagePoint, pageSize } from "../lib/screen.js";
 
 /** The operator's own tab (OPERATOR_TAB on the server). */
 const OWN_TAB = "ui:browser";
@@ -128,10 +128,35 @@ function Screen({ tab }: { tab: BrowserTab }) {
     invalidates: [["browser"], keys.approvals],
   });
   const held = shown?.held ?? tab.held;
+  /** With a finger, a swipe scrolls this page unless the operator says it is meant for the picture. */
+  const [dragging, setDragging] = useState(false);
+  const press = useRef<{ start: number; points: BrowserPoint[] } | null>(null);
+  /** The browser also reports a click at the end of a drag. */
+  const dragged = useRef(false);
+  const point = (event: MouseEvent<HTMLButtonElement>, page: BrowserFrame) =>
+    pagePoint({ x: event.clientX, y: event.clientY }, event.currentTarget.getBoundingClientRect(), page);
+  const down = (event: PointerEvent<HTMLButtonElement>) => {
+    dragged.current = false;
+    if (!shown || !event.isPrimary || event.button !== 0 || (event.pointerType !== "mouse" && !dragging)) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    press.current = { start: event.timeStamp, points: [{ ...point(event, shown), at: 0 }] };
+  };
+  const move = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!shown || !press.current) return;
+    press.current.points = addPoint(press.current.points, { ...point(event, shown), at: event.timeStamp - press.current.start });
+  };
+  const up = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!shown || !press.current) return;
+    const points = addPoint(press.current.points, { ...point(event, shown), at: event.timeStamp - press.current.start }, true);
+    press.current = null;
+    if (!isDrag(points)) return;
+    dragged.current = true;
+    input.mutate({ type: "drag", points });
+  };
   const click = (event: MouseEvent<HTMLButtonElement>) => {
     // A click made with the keyboard has no place on the page.
-    if (!shown || event.detail === 0) return;
-    input.mutate({ type: "click", ...pagePoint({ x: event.clientX, y: event.clientY }, event.currentTarget.getBoundingClientRect(), shown) });
+    if (!shown || event.detail === 0 || dragged.current) return;
+    input.mutate({ type: "click", ...point(event, shown) });
   };
   return (
     <Panel
@@ -168,11 +193,15 @@ function Screen({ tab }: { tab: BrowserTab }) {
                 ))}
               </div>
             ) : null}
-            <button type="button" className={held ? "screen screen-held" : "screen"} disabled={!held} onClick={click} aria-label={held ? "The page. Tap where you want to click" : "The page"}>
+            <button
+              type="button" className={`screen${held ? " screen-held" : ""}${dragging ? " screen-drag" : ""}`} disabled={!held}
+              onClick={click} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
+              onContextMenu={(event) => event.preventDefault()} aria-label={held ? "The page. Tap where you want to click" : "The page"}
+            >
               <img src={`data:image/jpeg;base64,${shown.image}`} width={shown.width} height={shown.height} alt={shown.title || "The page as it looks now"} draggable={false} />
             </button>
             {shown.note ? <p className="hint">{shown.note}</p> : null}
-            {held ? <Controls act={input.mutate} busy={input.isPending} />
+            {held ? <Controls act={input.mutate} busy={input.isPending} dragging={dragging} onDragging={setDragging} />
               : <p className="hint">You are watching. Take over to click and type; the agent leaves the page alone until you hand it back.</p>}
           </>
         ) : query.isError ? null : <Skeleton lines={6} />}
@@ -181,7 +210,9 @@ function Screen({ tab }: { tab: BrowserTab }) {
   );
 }
 
-function Controls({ act, busy }: { act(action: BrowserAction, options?: { onSuccess(): void }): void; busy: boolean }) {
+function Controls({ act, busy, dragging, onDragging }: {
+  act(action: BrowserAction, options?: { onSuccess(): void }): void; busy: boolean; dragging: boolean; onDragging(on: boolean): void;
+}) {
   const [text, setText] = useState("");
   const [hidden, setHidden] = useState(false);
   const submit = (event: FormEvent) => {
@@ -199,12 +230,14 @@ function Controls({ act, busy }: { act(action: BrowserAction, options?: { onSucc
         <Button variant="ghost" aria-pressed={hidden} onClick={() => setHidden(!hidden)}>{hidden ? "Show" : "Hide"}</Button>
       </form>
       <div className="chips">
+        <Button variant={dragging ? "primary" : "default"} aria-pressed={dragging} onClick={() => onDragging(!dragging)}>Drag or hold</Button>
         {KEYS.map(({ key, label }) => <Button key={key} aria-label={key} onClick={() => act({ type: "key", key })}>{label}</Button>)}
         <Button onClick={() => act({ type: "scroll", by: 500 })}>Scroll down</Button>
         <Button onClick={() => act({ type: "scroll", by: -500 })}>Scroll up</Button>
         <Button onClick={() => act({ type: "back" })}>Back</Button>
         <Button onClick={() => act({ type: "reload" })}>Reload</Button>
       </div>
+      {dragging ? <p className="hint">Drag or press on the picture. The page gets the same movement once you let go, so hold as long as it asks.</p> : null}
       <p className="hint">What you type is not stored. The page goes back to the agent after 10 minutes without a tap.</p>
     </div>
   );

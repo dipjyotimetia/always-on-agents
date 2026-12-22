@@ -773,8 +773,15 @@ export const BROWSER_KEYS = [
 ] as const;
 export type BrowserKey = (typeof BROWSER_KEYS)[number];
 
+/** Where the finger or mouse was, and when, in milliseconds from the press. */
+export type BrowserPoint = { x: number; y: number; at: number };
+/** The longest press the browser repeats. */
+export const MAX_PRESS_MS = 20_000;
+
 export type BrowserAction =
   | { type: "click"; x: number; y: number }
+  /** Press, move along the points and release: a slider, a puzzle piece, or press and hold. */
+  | { type: "drag"; points: BrowserPoint[] }
   | { type: "text"; text: string }
   | { type: "key"; key: BrowserKey }
   | { type: "scroll"; by: number }

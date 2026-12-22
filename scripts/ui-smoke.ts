@@ -314,7 +314,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: { goalS
 /** What the agent's own browser shows: a sign-in only the operator can finish. */
 const SHOP_PAGE = `<!doctype html><meta name="viewport" content="width=device-width"><title>Corner shop</title>
 <style>body{font:18px sans-serif;margin:24px;max-width:420px}input,button{display:block;width:100%;height:48px;font-size:18px;margin:12px 0;box-sizing:border-box}</style>
-<h1>Check your phone</h1><p>Enter the code we sent you.</p><input id="code" aria-label="Code">
+<h1>Check your phone</h1><input id="slide" type="range" value="0" style="height:40px" aria-label="Slide to unlock"><p>Enter the code we sent you.</p><input id="code" aria-label="Code">
 <button onclick="document.body.innerHTML='<h1>Signed in with '+code.value+'</h1>'">Continue</button>`;
 
 async function openShop({ config, db, services }: Runtime, url: string): Promise<string> {
@@ -348,6 +348,33 @@ async function takeOver(page: Page, base: string, runtime: Runtime, handoverId: 
     if (!at) throw new Error(`the page has no ${selector}`);
     return [at.x + at.width / 2, at.y + at.height / 2] as const;
   };
+  // Slide with a real touch, which would scroll the control UI if the picture did not claim it.
+  await page.getByRole("button", { name: "Drag or hold" }).tap();
+  await screen.scrollIntoViewIfNeeded();
+  const slide = await middle("#slide");
+  const picture = await screen.boundingBox();
+  const track = await inShop()?.locator("#slide").boundingBox();
+  if (!picture || !track) throw new Error("no slider");
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", x: number) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: type === "touchEnd" ? [] : [{ x: picture.x + x, y: picture.y + slide[1] }],
+  });
+  await touch("touchStart", track.x + 8);
+  for (let step = 1; step <= 10; step++) {
+    await touch("touchMove", track.x + 8 + (track.width - 16) * step / 10);
+    await page.waitForTimeout(30);
+  }
+  await touch("touchEnd", 0);
+  // The page gets the movement at the pace it was made, so give it time to arrive.
+  let slid = 0;
+  for (let at = 0; at < 50 && slid < 90; at++) {
+    await page.waitForTimeout(100);
+    slid = Number(await inShop()?.locator("#slide").inputValue());
+  }
+  await page.waitForTimeout(1_000);
+  if (slid < 90) fail(`${label}: the slider is at ${slid}`);
+  await shot(page, `${label}-dragged`, false);
+  await page.getByRole("button", { name: "Drag or hold" }).tap();
   await press(...await middle("#code"));
   await page.getByLabel("Text to type into the page").fill("731904");
   await page.getByRole("button", { name: "Type", exact: true }).tap();

@@ -1232,6 +1232,14 @@
   cursor: crosshair;
 }
 
+/* Swipes on the picture are for the page in it, not for scrolling this one. */
+.screen-drag {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .screen img {
   display: block;
   max-width: 100%;

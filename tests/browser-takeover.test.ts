@@ -12,7 +12,7 @@ import { pendingHandovers, submitApproval } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { runBrowserTool } from "../src/tools/browser.js";
 import { parseJsonObject } from "../src/util/json.js";
-import { pagePoint, pageSize } from "../ui/src/lib/screen.js";
+import { addPoint, isDrag, pagePoint, pageSize } from "../ui/src/lib/screen.js";
 import { chromiumPath } from "./helpers/chromium.js";
 
 const SECRET = "test-operator-secret-0123456789";
@@ -102,6 +102,43 @@ describe.skipIf(!chromiumPath)("taking over the agent's browser", () => {
     expect((await api("GET", "/api/browser/frame?key=shop")).status).toBe(404);
   }, 60_000);
 
+  it("gets past a slider, a press and hold, an embedded check and a sign-in window", async () => {
+    const html = (body: string) => new Response(`<!doctype html><style>*{margin:0}</style>${body}`, { headers: { "content-type": "text/html" } });
+    const box = (id: string, top: number) => `<div id="${id}" style="position:absolute;left:0;top:${top}px;width:60px;height:40px"></div>`;
+    // The embedded check is on another site, as real ones are.
+    const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => html(`<button style="width:100px;height:50px" onclick="parent.postMessage('check','*')">I am human</button>`) });
+    const challenge = Bun.serve({
+      port: 0, hostname: "127.0.0.1",
+      fetch: (request) => (new URL(request.url).pathname === "/login"
+        ? html(`<title>Login window</title><button style="width:100px;height:50px" onmousedown="opener.postMessage('window','*');window.close()">Allow</button>`)
+        : html(`${box("slider", 0)}${box("hold", 60)}
+          <iframe src="http://127.0.0.1:${other.port}" style="position:absolute;top:120px;left:0;width:200px;height:60px;border:0"></iframe>
+          <button style="position:absolute;top:200px;left:0;width:100px;height:50px" onclick="window.open('/login')">Sign in</button>
+          <script>
+            const passed = (name) => { document.title += ' ' + name; };
+            let moves = 0, from = null;
+            slider.onmousedown = (e) => { from = e.clientX; };
+            onmousemove = () => { if (from !== null) moves++; };
+            onmouseup = (e) => { if (from !== null && e.clientX - from >= 200 && moves > 5) passed('slider'); from = null; };
+            let since = 0;
+            hold.onmousedown = () => { since = Date.now(); };
+            hold.onmouseup = () => { if (Date.now() - since >= 700) passed('hold'); };
+            onmessage = (e) => passed(e.data);
+          </script>`)),
+    });
+    cleanups.push(() => other.stop(true), () => challenge.stop(true));
+    await api("POST", "/api/browser/open", { url: `http://127.0.0.1:${challenge.port}/`, width: 400, height: 600 });
+    const input = async (action: unknown) => (await api("POST", "/api/browser/input", { key: "ui:browser", action })).body;
+    const slide = Array.from({ length: 12 }, (_, at) => ({ x: 20 + at * 20, y: 20, at: at * 25 }));
+    expect((await input({ type: "drag", points: slide }))["title"]).toBe("slider");
+    expect((await input({ type: "drag", points: [{ x: 20, y: 80, at: 0 }, { x: 20, y: 80, at: 800 }] }))["title"]).toBe("slider hold");
+    expect((await input({ type: "click", x: 30, y: 140 }))["title"]).toBe("slider hold check");
+    expect(await input({ type: "click", x: 30, y: 220 })).toMatchObject({ title: "Login window", width: 400, pages: [{}, { active: true }] });
+    // The window closes itself, and the operator is back on the page that opened it.
+    expect(await input({ type: "click", x: 30, y: 20 })).toMatchObject({ title: "slider hold check window", held: true, pages: [{}] });
+    expect((await api("POST", "/api/browser/input", { key: "ui:browser", action: { type: "drag", points: [{ x: 1, y: 1, at: 999_999 }] } })).status).toBe(400);
+  }, 60_000);
+
   it("keeps the agent out while the operator has the tab, and refuses unsafe addresses", async () => {
     const opened = await api("POST", "/api/browser/open", { url: site, width: 5000, height: 10 });
     expect(opened.body).toMatchObject({ key: "ui:browser", held: true, width: 1600, height: 400 });
@@ -166,4 +203,15 @@ it("maps a tap on a scaled picture to the page", () => {
   expect(pagePoint({ x: 110, y: 220 }, { left: 10, top: 20, width: 200, height: 400 }, { width: 400, height: 800 })).toEqual({ x: 200, y: 400 });
   expect(pagePoint({ x: 999, y: 0 }, { left: 10, top: 20, width: 200, height: 400 }, { width: 400, height: 800 })).toEqual({ x: 399, y: 0 });
   expect(pageSize({ width: 343, height: 200 })).toEqual({ width: 343, height: 400 });
+});
+
+it("tells a drag and a hold from a click", () => {
+  const at = (x: number, time: number) => ({ x, y: 0, at: time });
+  expect(isDrag([at(0, 0), at(3, 120)])).toBe(false);
+  expect(isDrag([at(0, 0), at(40, 120)])).toBe(true);
+  expect(isDrag([at(0, 0), at(0, 900)])).toBe(true);
+  // Crowded points are thinned, but where it ended is always kept.
+  expect(addPoint([at(0, 0)], at(5, 10))).toEqual([at(0, 0)]);
+  expect(addPoint([at(0, 0)], at(5, 10), true)).toEqual([at(0, 0), at(5, 10)]);
+  expect(addPoint([at(0, 0)], at(5, 99_999), true).at(-1)?.at).toBe(20_000);
 });

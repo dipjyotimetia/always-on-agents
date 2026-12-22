@@ -1,6 +1,6 @@
 import type { Page } from "playwright-core";
 import type { Config } from "../core/config.js";
-import type { BrowserAction, BrowserFrame, BrowserTab } from "../http/ui/types.js";
+import type { BrowserAction, BrowserFrame, BrowserPoint, BrowserTab } from "../http/ui/types.js";
 import { InputError } from "../util/errors.js";
 import { OPERATOR_TAB, type BrowserManager, type Viewport } from "./browser.js";
 import { assertPublicUrl } from "./web.js";
@@ -83,6 +83,9 @@ export async function act(browser: BrowserManager, key: string, action: BrowserA
       case "click":
         await page.mouse.click(action.x, action.y);
         break;
+      case "drag":
+        await drag(page, action.points);
+        break;
       case "text":
         await page.keyboard.type(action.text);
         break;
@@ -108,11 +111,31 @@ export async function act(browser: BrowserManager, key: string, action: BrowserA
     }
   } catch (error) {
     if (error instanceof InputError) throw error;
+    // A sign-in window that closes itself when it is done took the input; show what is left.
+    if (page.isClosed()) return await frame(browser, key);
     // Playwright's message can repeat what was typed.
     throw new InputError("the page did not accept that", 409);
   }
   await new Promise((resolve) => setTimeout(resolve, EFFECT_MS));
   return await frame(browser, key);
+}
+
+/** Repeat a press as it was made, at its own pace: a slider can refuse one that jumps to its end. */
+async function drag(page: Page, points: readonly BrowserPoint[]): Promise<void> {
+  const [first] = points;
+  if (!first) return;
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  try {
+    const start = Date.now();
+    for (const point of points) {
+      const early = point.at - (Date.now() - start);
+      if (early > 0) await new Promise((resolve) => setTimeout(resolve, early));
+      await page.mouse.move(point.x, point.y);
+    }
+  } finally {
+    await page.mouse.up();
+  }
 }
 
 function tabsOf(browser: BrowserManager, key: string) {

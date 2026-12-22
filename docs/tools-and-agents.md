@@ -69,9 +69,11 @@ Set `PLAYWRIGHT_BROWSERS_PATH` to the same folder in the service's env file, or 
 - **When the agent gets stuck**, it asks with `browser_handover`. You get an approval request that says what to do. Open the browser from it, press **Take over**, do the step, and press **I did it**. The agent continues from the page as you left it. **Skip it** lets it continue without.
 - **To sign in ahead of time**, open an address under **Browser**. All of the agent's sessions share one browser profile, so they are signed in there afterwards.
 
+This works on any site the agent can open. Tap to click, and use the text field to type. For a slider, a puzzle piece or a "press and hold" check, turn on **Drag or hold** and do it on the picture (with a mouse, just drag). The page gets the same movement when you let go. Checks embedded from another site and sign-in windows that open on their own work too.
+
 While you have a page, the agent's tools leave it alone. It goes back to the agent when you hand it back, or after 10 minutes without a tap. The page is laid out for your screen while you have it. A page the agent waits for stays open for as long as the request does.
 
-You see the page as pictures, about one every 1.5 seconds, and your taps and text are sent to it. Text you type is not logged or stored, but the page the agent reads next shows whatever the site displays. Passkeys and security keys do not work this way, because they are tied to the device in your hand. Neither do file uploads and downloads.
+You see the page as pictures, about one every 1.5 seconds, and your taps and text are sent to it. Text you type is not logged or stored, but the page the agent reads next shows whatever the site displays. Passkeys and security keys do not work this way, because they are tied to the device in your hand. Neither do file uploads and downloads. Some sites refuse a sign-in from a browser that is controlled by a program, whoever does the typing.
 
 ## MCP servers
 

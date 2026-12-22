@@ -10,7 +10,7 @@
  */
 import * as z from "zod/mini";
 import {
-  BROWSER_KEYS, DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES,
+  BROWSER_KEYS, DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES, MAX_PRESS_MS,
   type ApprovalDecisionResponse, type ApprovalsResponse, type AuthStatusResponse, type BrowserFrame, type BrowserTabsResponse,
   type CatalogResponse,
   type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
@@ -200,6 +200,11 @@ export const controlRoutes = {
       key: tabKey,
       action: z.discriminatedUnion("type", [
         z.object({ type: z.literal("click"), x: coordinate, y: coordinate }),
+        z.object({
+          type: z.literal("drag"),
+          points: z.array(z.object({ x: coordinate, y: coordinate, at: z.number().check(z.gte(0), z.lte(MAX_PRESS_MS)) }))
+            .check(z.minLength(1), z.maxLength(1_000)),
+        }),
         z.object({ type: z.literal("text"), text: z.string().check(z.minLength(1), z.maxLength(2_000, "text too long")) }),
         z.object({ type: z.literal("key"), key: z.enum(BROWSER_KEYS) }),
         z.object({ type: z.literal("scroll"), by: z.number().check(z.gte(-5_000), z.lte(5_000)) }),
