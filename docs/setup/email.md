@@ -21,9 +21,19 @@ Restart the service. `always-on doctor --json` shows the inbox, whether the webs
 
 The connector checks the inbox every minute and subscribes to AgentMail's websocket so new mail is picked up within seconds. Both are outbound connections, so no public endpoint is needed. Set `AGENTMAIL_WEBSOCKET_URL` empty to poll only. Mail that arrived before the first start is not replayed.
 
+## Mail that does not reach the agent
+
+AgentMail sorts out spam, blocked senders and mail that fails sender authentication, and its Agent Armor scan can hold a message for a person to check. None of that mail is given to the agent. The runtime looks for it every 10 minutes and sends you one notice a day at most, with how many messages there were, why, and up to five claimed senders. Open the AgentMail console to read them. With `AGENTMAIL_ALLOWED_SENDERS` set, only mail claiming to be from those senders is counted.
+
+Once you release a held message, the agent gets it within 10 minutes, or sooner if other mail arrives. The notice needs an API key that may list this mail; without that permission everything else still works and the log says so.
+
 ## Inbound mail is untrusted
 
-Each message becomes an `email` event in a session per email thread, with the sender, subject, text and attachment names. The event taints its session: secrets are off, risky tools escalate to approval, and the content is wrapped as data. `AGENTMAIL_ALLOWED_SENDERS` (addresses or `@domain` entries) limits which senders become events at all; empty accepts all.
+Each message becomes an `email` event in a session per email thread, with the sender, subject, text and attachment names. An HTML-only message is turned into text that keeps the address of every link. The event taints its session: secrets are off, risky tools escalate to approval, and the content is wrapped as data. `AGENTMAIL_ALLOWED_SENDERS` (addresses or `@domain` entries) limits which senders become events at all; empty accepts all.
+
+## Attachments
+
+`read_email_attachment` saves one attachment of a received message (up to 20 MB) to `attachments/` in the workspace and gives the agent its text, when AgentMail could extract some or the file is text. Attachments are untrusted like the message, and nothing in them is run.
 
 ## Outbound mail always needs approval
 

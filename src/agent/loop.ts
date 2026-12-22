@@ -24,7 +24,7 @@ import { argText, executeTool } from "./tool-registry.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { StallDetector } from "./stall.js";
 import {
-  agentToolDefs, dispatchTool, notCopiedNote, workspaceJob, type DispatchContext,
+  agentToolDefs, dispatchTool, notCopiedNote, WEB_RESULT_TOOLS, workspaceJob, type DispatchContext,
 } from "./dispatch.js";
 import { canWrite } from "./gates.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
@@ -37,6 +37,9 @@ import { listSkills } from "../memory/skills.js";
 import { indexMessages } from "../memory/search.js";
 import { findTaskEvent, insertEvent } from "../inbox/store.js";
 import type { BrowserManager } from "../tools/browser.js";
+import type { AttachmentReader } from "../tools/attachments.js";
+import { searchConfigured } from "../tools/search.js";
+import { SeenLinks } from "./seen-links.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
 import { buildSummary, compactMessages, completeExchanges, parseTranscript } from "./transcript.js";
@@ -57,6 +60,8 @@ export interface RunServices {
   live?: LiveBus;
   /** Secrets the agent may use without seeing them. */
   secrets?: SecretBroker;
+  /** Fetches attachments of received email. */
+  readAttachment?: AttachmentReader;
 }
 
 /** Event sources written by the operator or the runtime itself. Everything else is untrusted. */
@@ -219,6 +224,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
         ...(services.mcp ? { mcp: services.mcp } : {}),
         ...(services.browser ? { browser: services.browser } : {}),
         ...(services.secrets ? { secrets: services.secrets } : {}),
+        ...(services.readAttachment ? { readAttachment: services.readAttachment } : {}),
       });
       approval.result = execution.result;
       approval.ok = execution.ok;
@@ -258,6 +264,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   const httpMcpTools = await mcpToolDefinitions(db, signal);
   const tools = agentToolDefs(agent, [...mcpTools, ...httpMcpTools], {
     browser: Boolean(services.browser), secrets: Boolean(services.secrets?.size),
+    search: searchConfigured(config), email: Boolean(services.readAttachment),
   })
     // A background task reports to its parent session; it does not message the operator itself.
     .filter((tool) => !(task && (tool.name === "notify_user" || tool.name === "offer_help")));
@@ -336,6 +343,8 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     onUsage: addUsage,
     budgetExceeded: () => usage.inputTokens + usage.outputTokens >= config.maxTokensPerRun,
     taint,
+    links: seenLinks(events, prior.messages, approval),
+    readAttachment: services.readAttachment,
     eventIds: events.map((event) => event.id),
     ...(opts.liveRun ? { live: opts.liveRun } : {}),
     // Only complete tool exchanges, so the copy is valid for every provider.
@@ -568,6 +577,39 @@ function loadSession(
     .get(sessionKey, inboxId);
   if (!row) return { messages: [] };
   return { messages: parseTranscript(row.transcript_json) };
+}
+
+/** Sources whose text the model may have written itself, such as its own follow-up note. */
+const MODEL_WRITTEN_SOURCES = new Set(["timer", "task", "task_result", "approval", "routine"]);
+
+/** Addresses in incoming messages; what the model wrote for itself is left out. */
+export function eventLinks(events: readonly InboxEvent[]): SeenLinks {
+  const links = new SeenLinks();
+  for (const event of events) {
+    if (event.source === "task") {
+      // The parent wrote the goal. It counts when nothing untrusted could have shaped it.
+      const { tainted } = recordOrEmpty(safeJson(event.payload));
+      if (tainted !== true) links.add(event.payload);
+    } else if (!MODEL_WRITTEN_SOURCES.has(event.source)) {
+      links.add(event.payload);
+    }
+  }
+  return links;
+}
+
+function seenLinks(events: readonly InboxEvent[], prior: readonly AgentMessage[], approval: ApprovalState | undefined): SeenLinks {
+  const links = eventLinks(events);
+  const webCalls = new Set<string>();
+  for (const message of prior) {
+    if (message.role === "assistant") {
+      for (const call of message.toolCalls ?? []) if (WEB_RESULT_TOOLS.has(call.name)) webCalls.add(call.id);
+    } else if (message.role === "tool" && webCalls.has(message.toolCallId)) {
+      links.add(message.content);
+    }
+  }
+  const { tool, output } = recordOrEmpty(approval?.result);
+  if (approval?.ok && typeof tool === "string" && WEB_RESULT_TOOLS.has(tool) && typeof output === "string") links.add(output);
+  return links;
 }
 
 /** True when any event came from an untrusted source or carries untrusted content. */

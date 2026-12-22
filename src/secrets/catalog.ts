@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { errorMessage } from "../util/errors.js";
 import { isRecord, parseJson } from "../util/json.js";
 
 /**
@@ -32,6 +33,11 @@ export type SecretSpec = {
     /** Give the sandbox network for this command. Defaults to true. */
     network: boolean;
   };
+  /** Type into a login form in the browser with browser_fill_secrets. */
+  browser?: {
+    /** Exact origins whose pages may receive the value, such as https://github.com. */
+    origins: string[];
+  };
   /** ask (default): every use waits for operator approval. allow: pinned uses run without asking. */
   approval: "ask" | "allow";
   /**
@@ -49,18 +55,28 @@ const HEADER = /^[A-Za-z0-9-]{1,64}$/;
 /** Variables the sandbox sets itself; a secret must not replace them. */
 const RESERVED_ENV = new Set(["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TERM", "USER", "LOGNAME", "SHELL", "LD_PRELOAD", "LD_LIBRARY_PATH"]);
 
-export function loadSecretCatalog(file: string): SecretCatalog {
+/**
+ * Read the catalog. A bad entry is left out and reported in `problems`, so one
+ * mistake does not turn every other secret off. Throws when the file itself
+ * cannot be read as a catalog.
+ */
+export function loadSecretCatalog(file: string): { catalog: SecretCatalog; problems: string[] } {
   const catalog: SecretCatalog = new Map();
-  if (!existsSync(file)) return catalog;
+  const problems: string[] = [];
+  if (!existsSync(file)) return { catalog, problems };
   const raw = parseJson(readFileSync(file, "utf8"));
   const { secrets: entries } = isRecord(raw) ? raw : {};
   if (!isRecord(entries)) {
     throw new Error(`${file} must have a "secrets" object`);
   }
   for (const [name, value] of Object.entries(entries)) {
-    catalog.set(name, parseSpec(name, value));
+    try {
+      catalog.set(name, parseSpec(name, value));
+    } catch (error) {
+      problems.push(errorMessage(error));
+    }
   }
-  return catalog;
+  return { catalog, problems };
 }
 
 function parseSpec(name: string, value: unknown): SecretSpec {
@@ -69,7 +85,7 @@ function parseSpec(name: string, value: unknown): SecretSpec {
   };
   if (!NAME.test(name)) fail("name must be lowercase letters, digits and _");
   if (!isRecord(value)) return fail("must be an object");
-  const { ref: rawRef, approval: rawApproval, description, trustOutput, http, command } = value;
+  const { ref: rawRef, approval: rawApproval, description, trustOutput, http, command, browser } = value;
   const ref = typeof rawRef === "string" ? rawRef.trim() : "";
   if (!isOpRef(ref) && !/^env:[A-Z_][A-Z0-9_]*$/.test(ref) && !isVaultRef(ref)) {
     fail("ref must be op://vault/item/field, env:NAME, or vault:name");
@@ -119,12 +135,38 @@ function parseSpec(name: string, value: unknown): SecretSpec {
     new RegExp(pattern);
     spec.command = { env, pattern, network: network !== false };
   }
-  if (!spec.http && !spec.command) fail("needs http or command (or both)");
+  if (browser !== undefined) {
+    const { origins: rawOrigins } = isRecord(browser) ? browser : {};
+    const origins = (Array.isArray(rawOrigins) ? rawOrigins : []).map((item) => pageOrigin(item) ??
+      fail(`browser.origins entry ${JSON.stringify(item)} must be an origin such as https://example.com`));
+    if (origins.length === 0) fail("browser.origins needs at least one origin");
+    spec.browser = { origins };
+  }
+  if (!spec.http && !spec.command && !spec.browser) fail("needs http, command or browser");
   return spec;
 }
 
+/** An https origin with nothing after it. Plain http is allowed for this machine only. */
+function pageOrigin(value: unknown): string | undefined {
+  if (typeof value !== "string" || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !local) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return undefined;
+  return url.origin;
+}
+
+/**
+ * op://vault/item/[section/]field. Names may hold spaces; 1Password itself rejects
+ * the few other characters it does not support when the secret is fetched.
+ */
 export function isOpRef(ref: string): boolean {
-  return /^op:\/\/[^/\s]+\/[^/\s]+(\/[^/\s]+){1,2}(\?attribute=[a-z]+)?$/.test(ref);
+  const part = String.raw`[^/?#\s](?:[^/?#\r\n\t]*[^/?#\s])?`;
+  return new RegExp(`^op://${part}/${part}(?:/${part}){1,2}(?:\\?(?:attribute|attr|ssh-format)=[a-z-]+)?$`).test(ref);
+}
+
+/** A one-time password: a new value every 30 seconds, so it is never cached. */
+export function isOneTimeRef(ref: string): boolean {
+  return isOpRef(ref) && /\?attr(?:ibute)?=otp$/.test(ref);
 }
 
 /** A value sealed in the local vault (`always-on vault put`). The name is the entry, not the secret. */

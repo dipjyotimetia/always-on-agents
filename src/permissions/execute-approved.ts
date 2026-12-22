@@ -11,13 +11,14 @@ import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
 import { executeSystemTool, SECRET_TOOLS, SYSTEM_TOOLS } from "../agent/dispatch.js";
-import { BROWSER_TOOLS, runBrowserTool, type BrowserManager } from "../tools/browser.js";
-import { describeUse, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
-import { performSecretUse } from "../secrets/use.js";
+import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
+import { describeUse, parseSecretFill, parseSecretUse, recordSecretAccess, type SecretBroker } from "../secrets/broker.js";
+import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
 import { isSessionTainted } from "../core/db.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
-import { parseJson, recordOrEmpty } from "../util/json.js";
+import { isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
+import { saveAttachment, type AttachmentReader } from "../tools/attachments.js";
 import { commandsReachNetwork } from "../tools/sandbox.js";
 import { APPROVABLE_RUNTIME_TOOLS, executeTool } from "../agent/tool-registry.js";
 import { completeExchanges, parseTranscript } from "../agent/transcript.js";
@@ -37,6 +38,7 @@ export async function executeApprovedCall(opts: {
   mcp?: McpManager;
   browser?: BrowserManager;
   secrets?: SecretBroker;
+  readAttachment?: AttachmentReader;
 }): Promise<{ ok: boolean; result: unknown }> {
   const row = getDeferredCall(opts.db, opts.deferredId);
   if (!row || row.inbox_id !== opts.inboxId || row.session_key !== opts.sessionKey) throw new Error(`unknown deferred call: ${opts.deferredId}`);
@@ -63,6 +65,8 @@ export async function executeApprovedCall(opts: {
     opts.guard(() => markDeferredFailed(opts.db, row.id, "no secrets are configured"));
     return { ok: false, result: { error: "no secrets are configured" } };
   }
+
+  if (row.tool_name === "browser_fill_secrets") return await executeSecretFill({ ...opts, row, args });
 
   try {
     let result: unknown;
@@ -126,7 +130,8 @@ export async function executeApprovedCall(opts: {
         }
         const isMcp = row.tool_name.startsWith("mcp__");
         const isBrowser = BROWSER_TOOLS.has(row.tool_name);
-        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp && !isBrowser) throw new Error("unsupported approved action");
+        const isAttachment = row.tool_name === "read_email_attachment";
+        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp && !isBrowser && !isAttachment) throw new Error("unsupported approved action");
         if (!opts.config) throw new Error("runtime config unavailable for approved tool");
         // Side effects run at most once: a crash mid-call needs a fresh decision.
         const claim = opts.guard(() => opts.db.prepare(
@@ -140,11 +145,15 @@ export async function executeApprovedCall(opts: {
           result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: true };
         } else if (isBrowser) {
           if (!opts.browser) throw new Error("browser control is turned off");
-          const output = await runBrowserTool(opts.config, opts.browser, row.session_key, row.tool_name, args);
+          const output = await runBrowserTool(opts.config, opts.browser, row.session_key, row.tool_name, args, storedTarget(row.tool_name, args));
           result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: output.untrusted };
+        } else if (isAttachment) {
+          if (!opts.readAttachment) throw new Error("email is not configured");
+          const output = await saveAttachment(opts.config, opts.readAttachment, args, opts.signal);
+          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
         } else {
           const output = await executeSystemTool(opts.config, row.tool_name, args, opts.signal);
-          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" ||
+          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: row.tool_name === "web_fetch" || row.tool_name === "web_search" ||
             (row.tool_name === "run_command" && opts.config !== undefined && commandsReachNetwork(opts.config)) };
         }
         break;
@@ -212,5 +221,59 @@ async function executeSecretUse(opts: {
     return { ok: true, result };
   } catch (err) {
     return failWith(secrets.redact(errorMessage(err)));
+  }
+}
+
+/**
+ * Fill secrets into the page the operator approved. The tab must still show that
+ * page and those fields, and the catalog must still allow it.
+ */
+async function executeSecretFill(opts: {
+  db: Db;
+  signal: AbortSignal;
+  guard: <T>(work: () => T) => T;
+  config?: Config;
+  secrets?: SecretBroker;
+  browser?: BrowserManager;
+  row: DeferredCall;
+  args: Record<string, unknown>;
+}): Promise<{ ok: boolean; result: unknown }> {
+  const { db, row, args, secrets, browser, config } = opts;
+  const fill = parseSecretFill(args);
+  const page = stringField(args, "page") ?? "";
+  const { elements } = args;
+  const audit = (outcome: "used" | "failed" | "denied", detail?: string) => {
+    if (typeof fill === "string") return;
+    opts.guard(() => {
+      for (const { secret } of fill.fields) {
+        recordSecretAccess(db, {
+          secret, inboxId: row.inbox_id, sessionKey: row.session_key, tool: row.tool_name,
+          target: `fill a field on ${page}`, outcome, deferredId: row.id, ...(detail ? { detail } : {}),
+        });
+      }
+    });
+  };
+  const failWith = (message: string, outcome: "failed" | "denied" = "failed", untrusted = false) => {
+    audit(outcome, message);
+    opts.guard(() => markDeferredFailed(db, row.id, message, untrusted));
+    return { ok: false, result: untrusted ? { error: message, untrusted } : { error: message } };
+  };
+  if (typeof fill === "string") return failWith(fill);
+  if (!config || !secrets || !browser) return failWith("secrets or browser control are turned off");
+  if (!isStringArray(elements)) return failWith("the stored request does not name its fields");
+  const problem = checkSecretFill(secrets, fill, page);
+  if (problem) return failWith(problem, "denied");
+  const claim = opts.guard(() => db.prepare(
+    "INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)",
+  ).run(row.id).changes);
+  if (!claim) return failWith("previous attempt outcome unknown; look at the page before asking again");
+  try {
+    const out = await performSecretFill({ config, broker: secrets, browser, key: row.session_key, fill, expected: { page, elements } });
+    const result = { tool: row.tool_name, output: out.content.slice(0, 20_000), untrusted: out.untrusted };
+    audit("used");
+    opts.guard(() => markDeferredExecuted(db, row.id, result));
+    return { ok: true, result };
+  } catch (error) {
+    return failWith(secrets.redact(errorMessage(error)), "failed", error instanceof UntrustedError);
   }
 }

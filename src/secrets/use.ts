@@ -1,6 +1,8 @@
 import type { Config } from "../core/config.js";
 import { formatCommandResult, resolveSandbox, runCommand } from "../tools/sandbox.js";
-import type { SecretBroker, SecretUse } from "./broker.js";
+import { assertOrigin, fillSecrets, type BrowserManager } from "../tools/browser.js";
+import { errorMessage } from "../util/errors.js";
+import type { SecretBroker, SecretFill, SecretUse } from "./broker.js";
 
 export type SecretUseResult = { content: string; untrusted: boolean; status?: number };
 
@@ -66,6 +68,40 @@ export async function performSecretUse(opts: {
     content: broker.redact(formatCommandResult(result)),
     untrusted: command.network && !spec.trustOutput,
   };
+}
+
+/** Why these secrets may not be typed into this page, or undefined when the catalog permits it. */
+export function checkSecretFill(broker: SecretBroker, fill: SecretFill, page: string): string | undefined {
+  for (const { secret } of fill.fields) {
+    const spec = broker.spec(secret);
+    if (!spec) return `unknown secret: ${secret}`;
+    if (!spec.browser) return `secret ${secret} cannot be typed into web pages`;
+    try {
+      assertOrigin(page, spec.browser.origins);
+    } catch (error) {
+      return `${secret}: ${errorMessage(error)}`;
+    }
+  }
+  return undefined;
+}
+
+/** Fill the fields. The page is checked again against each secret's origins as its field is filled. */
+export async function performSecretFill(opts: {
+  config: Config;
+  broker: SecretBroker;
+  browser: BrowserManager;
+  /** Whose tabs to use. */
+  key: string;
+  fill: SecretFill;
+  /** What the operator approved. */
+  expected?: { page: string; elements: readonly string[] };
+}): Promise<{ content: string; untrusted: boolean }> {
+  const { broker, fill } = opts;
+  const fields = fill.fields.map(({ ref, secret }) => ({
+    ref, origins: broker.spec(secret)?.browser?.origins ?? [], value: () => broker.value(secret),
+  }));
+  const out = await fillSecrets(opts.config, opts.browser, opts.key, fields, fill.submit, opts.expected);
+  return { ...out, content: broker.redact(out.content) };
 }
 
 async function readLimited(res: Response, limit: number): Promise<string> {

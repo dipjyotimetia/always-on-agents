@@ -104,6 +104,7 @@ export function createRuntime(opts: {
   const health = new Health();
   const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
   const connectors = opts.connectors ?? createConnectors({ db, config, onEvent: () => wake.signal() });
+  const email = connectors.find((connector) => connector.readAttachment !== undefined);
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
   const deliver = opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors });
   const brainFor = createBrainResolver(config, opts.brain);
@@ -133,9 +134,24 @@ export function createRuntime(opts: {
   let lastPolicy = DEFAULT_POLICY;
   let lastAgents = new Map<string, AgentDefinition>();
   let lastSecrets: SecretCatalog = new Map();
+  /** Set once the service has loaded every secret for redaction; one-off commands do not. */
+  let secretsWarmed = false;
   const loadSecrets = (): SecretCatalog => {
-    lastSecrets = reload("secrets.json", () => loadSecretCatalog(config.secretsPath), lastSecrets);
+    let problems: readonly string[];
+    try {
+      const loaded = loadSecretCatalog(config.secretsPath);
+      lastSecrets = loaded.catalog;
+      problems = loaded.problems;
+    } catch (error) {
+      problems = [`${errorMessage(error)}; keeping the previous copy`];
+    }
+    // Read before every batch, so say it once per change rather than each time.
+    if (problems.length > 0 && problems.join() !== secrets.problems.join()) {
+      log.error("runtime.reload_failed", { file: "secrets.json", message: "some of secrets.json is not in use", error: problems.join("; ") });
+    }
+    secrets.problems = problems;
     secrets.setCatalog(lastSecrets);
+    if (secretsWarmed) void secrets.warmMissing();
     return lastSecrets;
   };
   const reload = <T>(label: string, load: () => T, fallback: T): T => {
@@ -160,6 +176,7 @@ export function createRuntime(opts: {
       brainFor,
       ...(mcp ? { mcp } : {}),
       ...(browser ? { browser } : {}),
+      ...(email?.readAttachment ? { readAttachment: email.readAttachment } : {}),
       live,
       secrets,
     };
@@ -262,7 +279,9 @@ export function createRuntime(opts: {
       }
 
       // Fetch every secret once so output redaction knows the values from the start.
-      if (loadSecrets().size > 0) {
+      const catalog = loadSecrets();
+      secretsWarmed = true;
+      if (catalog.size > 0) {
         void secrets.warm().then((errors) => {
           log.info("secrets.ready", {
             count: secrets.size, onePassword: secrets.onePassword,

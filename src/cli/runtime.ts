@@ -198,13 +198,15 @@ export const policyCheck = (tool: string, json: string | undefined) => withRunti
 
 export const secretsList = () => withRuntime((runtime) => {
   runtime.services();
-  print({ onePassword: runtime.secrets.onePassword, secrets: runtime.secrets.describe() }, true);
+  print({ onePassword: runtime.secrets.onePassword, secrets: runtime.secrets.describe(), problems: runtime.secrets.problems }, true);
 });
 
 export const secretsCheck = () => withRuntime(async (runtime) => {
   runtime.services();
   const errors = await runtime.secrets.warm();
+  errors.unshift(...runtime.secrets.problems);
   print({ count: runtime.secrets.size, onePassword: runtime.secrets.onePassword, ok: errors.length === 0, errors }, true);
+  if (errors.length > 0) process.exitCode = 1;
 });
 
 export const secretsAudit = (limit: number) => withRuntime((runtime) => {
@@ -298,6 +300,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) => withRunt
   const checks = await healthChecks({
     config: runtime.config, db: runtime.db, installation, database, exposure, pricing, sandbox, sandboxProbe: probe,
     ...(setupProblem ? { setupProblem } : {}), ...(telemetryProbe ? { telemetryProbe } : {}), probe: probeExporters,
+    secretProblems: runtime.secrets.problems,
   });
   const ok = !checks.some((check) => check.status === "fail");
   if (!ok) process.exitCode = 1;

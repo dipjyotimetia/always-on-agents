@@ -12,8 +12,11 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `outline_file` | A source file's functions, classes, types or headings with line numbers, so the agent reads only the lines it needs (TypeScript, JavaScript, Python, Go, Rust, Java, Kotlin, Ruby, C, shell, Markdown) | allow |
 | `write_file`, `edit_file` | Change files in the workspace, after a checkpoint | allow (ask in untrusted sessions, and for paths inside `.git`, where git config and hooks can run programs) |
 | `run_command` | [Docker mode](setup/docker-commands.md) runs offline with only the workspace at `/workspace`. Otherwise, with bubblewrap, `/bin/sh -c` sees only system folders such as `/usr`, `/etc`, `/opt` and the library folders (read-only), your `FS_READ_ROOTS` (read-only) and the workspace (writable); home, `/run`, `/var`, `DATA_DIR` and credential folders do not; no network; scrubbed environment | ask, except one read-only program with plain arguments (`ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `grep`, `git status/log/diff/show` and listing with `git branch`; no `;`, `&&`, pipes, redirects or `$(...)`). `git` also asks when the repository's settings (`.git`, or a folder laid out like one) are somewhere the agent can write, because they can name programs for git to run |
-| `web_fetch` | GET a public URL; private, loopback and metadata addresses are refused | allow (ask in untrusted sessions) |
-| `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_press`, `browser_back`, `browser_screenshot`, `browser_close` | Drive a real Chromium: one tab per session (and per subagent), a persistent profile in `DATA_DIR/browser-profile` so sites you sign in to stay signed in, pages returned as text plus numbered elements to click or type into. A tab that nothing used for 30 minutes is closed, and the browser with the last one | allow (navigate, click, type and press ask in untrusted sessions) |
+| `web_fetch` | GET a public URL, with links written in full; `offset` reads on in a long page. Private, loopback and metadata addresses are refused | allow (in untrusted sessions, see [Reading the web](#reading-the-web)) |
+| `web_search` | Search the web through your SearXNG or the Brave Search API; offered once [one is set](configuration.md#web-search). The SDK engine has its own `WebSearch` | allow (in untrusted sessions, see [Reading the web](#reading-the-web)) |
+| `read_email_attachment` | Save an attachment of a received email to the workspace and read its text; see [Email](setup/email.md#attachments) | allow |
+| `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_select`, `browser_press`, `browser_hover`, `browser_scroll`, `browser_wait`, `browser_tabs`, `browser_back`, `browser_screenshot`, `browser_close` | Drive a real Chromium: separate tabs for each session (and subagent), a persistent profile in `DATA_DIR/browser-profile` so sites you sign in to stay signed in, pages returned as an outline whose elements have refs to click or type into; see [Browser control](#browser-control). Tabs that nothing used for 30 minutes are closed, and the browser with the last one | allow (in untrusted sessions, click, type, select, press and hover ask; for navigate see [Reading the web](#reading-the-web)) |
+| `browser_fill_secrets` | Sign in to a website with secrets the model never sees; see [Signing in to websites](setup/1password.md#signing-in-to-websites) | set per secret; always asks in untrusted sessions, refused in subagents |
 | `mcp__<server>__<tool>` | Tools from MCP servers in `DATA_DIR/mcp.json` | ask |
 | `mcp_<server>__<tool>` | Tools from [remote MCP servers](#remote-mcp-servers) added in the control UI. Each server's approval mode decides: `always` asks, `writes` asks for anything the server does not mark read-only and for every call from an untrusted session, `never` runs without asking. A `deny` rule in `policy.json` still blocks a tool, and subagents cannot queue approvals | per server |
 | `delegate` | Run up to 10 subagents in parallel inside this run, each optionally in a `workdir`; see [Verified completion](#verified-completion) | allow |
@@ -29,9 +32,15 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 
 Every call goes through the operator policy in `DATA_DIR/policy.json` (see [policy.json](configuration.md#policyjson)). `ask` stores the exact arguments, sends you an approval request, and ends the run; once you approve, the stored arguments run exactly once. A fixed blocklist of destructive commands is refused whatever the policy says.
 
-Sessions that read webhook payloads, email, web pages, browser pages or MCP output are marked untrusted, and their writes, commands, fetches and browser actions are raised to `ask`. See [Trust and taint](architecture.md#trust-and-taint).
+Sessions that read webhook payloads, email, web pages, browser pages or MCP output are marked untrusted, and their writes, commands and browser actions are raised to `ask`. So is opening a web address the agent made up itself. See [Trust and taint](architecture.md#trust-and-taint).
 
 To let the agent read your projects, add them to `FS_READ_ROOTS`. To let it change one, clone it into the workspace.
+
+## Reading the web
+
+The first page an agent reads makes its session untrusted. It can still read on without asking you, as long as it opens an address it was given: one in your message, in an email or webhook, or in a page or search result it read. An address the model put together itself waits for approval, because a page could trick it into writing private text into one (`https://evil.example/?data=...`). Subagents follow the same rule, and get a refusal where the main agent would ask.
+
+`WEB_READ_UNTRUSTED` changes this: `ask` makes every fetch, search and page in an untrusted session wait for approval, and `any` lets it open any public address, which gives up that protection. A search goes to your own search provider, so `links` allows it, but the provider sees the query.
 
 ## Browser control
 
@@ -44,9 +53,11 @@ sudo bunx playwright-core install-deps chromium
 
 Set `PLAYWRIGHT_BROWSERS_PATH` to the same folder in the service's env file, or point `BROWSER_EXECUTABLE` at an existing Chrome or Chromium. `BROWSER=false` removes the tools. The Docker image includes Chromium unless built with `INSTALL_BROWSER=false`.
 
-- Every request a page makes (not only the address you navigate to) passes the same private-address check as `web_fetch`. Service workers and downloads are off, and a redirect that lands on a private address is refused.
-- Page content is untrusted and taints the session unless the page's host matches `BROWSER_TRUSTED_HOSTS` (globs, such as `*.mycompany.com`).
-- To use sites that need a login, sign in once with a visible browser (`BROWSER_HEADLESS=false`, run as the service user with a display), or keep those sites behind `ask` rules. Cookies stay in `DATA_DIR/browser-profile`, which the agent's file tools and commands cannot read.
+- The agent sees each page as an outline with frames, shadow DOM, link addresses and element refs. It can choose from dropdowns, follow links into new tabs and switch between them, scroll, hover and wait. A confirmation dialog is dismissed unless the click said to accept it. Password fields read as `[hidden]`.
+- An approval card for a browser action shows the page's address and the element, such as `button "Pay now"`. The name of an element is the page's own claim, so check the address. If the page or the element changed by the time you approve, nothing is done.
+- Chromium reaches the network only through a proxy inside the runtime, which holds every connection to the same private-address rules as `web_fetch`: pages, redirects, form posts, frames, scripts and websockets. WebRTC connections beside the proxy, service workers and downloads are off. Uploading files is not supported.
+- Page content is untrusted and taints the session unless its host, and the host of every frame in it, matches `BROWSER_TRUSTED_HOSTS` (globs, such as `*.mycompany.com`).
+- To use sites that need a login, let the agent [sign in with a secret](setup/1password.md#signing-in-to-websites), sign in once with a visible browser (`BROWSER_HEADLESS=false`, run as the service user with a display), or keep those sites behind `ask` rules. Cookies stay in `DATA_DIR/browser-profile`, which the agent's file tools and commands cannot read.
 - Screenshots go to `screenshots/` in the workspace.
 
 ## MCP servers

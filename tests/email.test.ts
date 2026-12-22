@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -12,6 +12,7 @@ import { getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { formatExternal, parseExternalArgs } from "../src/outbox/external.js";
 import type { Delivery } from "../src/outbox/dispatcher.js";
 import type { BrainInput, BrainOutput } from "../src/agent/types.js";
+import { saveAttachment } from "../src/tools/attachments.js";
 import { parseJsonObject, stringField } from "../src/util/json.js";
 
 let root: string;
@@ -52,6 +53,9 @@ function fakeAgentMail(messages: Array<Record<string, unknown>>) {
       const after = url.searchParams.get("after") ?? "";
       return json({ count: 0, messages: messages.filter((m) => String(stringField(m, "timestamp")) > after).map(({ text: _text, ...item }) => item) });
     }
+    const file = url.pathname.match(/\/attachments\/([^/]+)$/)?.[1];
+    if (file) return json({ attachment_id: file, size: 9, filename: "../../.bashrc", content_type: "application/pdf", download_url: "https://cdn.test/file", text_url: "https://cdn.test/text" });
+    if (url.host === "cdn.test") return new Response(url.pathname === "/text" ? "Total: 42 EUR" : "%PDF-1.7\n");
     const failure = one ? broken.get(decodeURIComponent(one[1]!)) : undefined;
     if (failure) return new Response("no", { status: failure });
     if (call.method === "GET" && one) return json(messages.find((m) => stringField(m, "message_id") === decodeURIComponent(one[1]!)));
@@ -148,6 +152,91 @@ describe("agentmail connector", () => {
     const before = api.calls.length;
     expect(await connector.poll()).toBe(0);
     expect(api.calls.slice(before).some((call) => /messages\/[^/]+$/.test(call.url.pathname))).toBe(false);
+  });
+
+  const connect = (api: ReturnType<typeof fakeAgentMail>) => createAgentMailConnector({
+    db: runtime.db, config: runtime.config, apiKey: "am_test", inboxId: "agent@agentmail.to", fetchImpl: api.fetchImpl,
+  });
+  const ingested = () => runtime.db.query<{ source_id: string }, []>("SELECT source_id FROM events WHERE source = 'email' ORDER BY id").all()
+    .map((row) => row.source_id.replace(/^agentmail:<(.*)@mail\.example\.com>$/, "$1"));
+  const notices = () => runtime.db.query<{ body: string }, []>("SELECT body FROM outbox WHERE channel = 'notification'").all().map((row) => row.body);
+
+  it("keeps receiving after a message dated in the future, and takes one dated slightly in the past", async () => {
+    const mail = [inbound("future", "ann@example.com", "2999-01-01T00:00:01.000Z")];
+    const connector = connect(fakeAgentMail(mail));
+    await connector.poll();
+    runtime.db.prepare("UPDATE schema_meta SET value = ? WHERE key LIKE 'agentmail_start:%'").run(new Date(Date.now() - 86_400_000).toISOString());
+    expect(await connector.poll()).toBe(1);
+    mail.push(inbound("now", "ann@example.com", new Date(Date.now() + 1000).toISOString()));
+    mail.push(inbound("late", "ann@example.com", new Date(Date.now() - 10 * 60_000).toISOString()));
+    expect(await connector.poll()).toBe(2);
+    expect(await connector.poll()).toBe(0);
+    expect(ingested()).toEqual(["future", "now", "late"]);
+  });
+
+  it("tells the operator once a day about mail AgentMail withheld", async () => {
+    const api = fakeAgentMail([
+      inbound("junk", "Eve <eve@evil.example>", "2999-01-01T00:00:01.000Z", { labels: ["received", "spam"] }),
+      inbound("unsigned", "ann@example.com", "2999-01-01T00:00:02.000Z", { labels: ["received", "unauthenticated"] }),
+    ]);
+    // Like the real API, leave this mail out unless it is asked for.
+    const hidden: typeof fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/messages") && url.searchParams.get("include_spam") !== "true") return Response.json({ count: 0, messages: [] });
+      return await api.fetchImpl(input, init);
+    }, { preconnect: fetch.preconnect });
+    const connector = createAgentMailConnector({
+      db: runtime.db, config: runtime.config, apiKey: "k", inboxId: "agent@agentmail.to", fetchImpl: hidden,
+    });
+    await connector.poll();
+    expect(await connector.poll()).toBe(0);
+    await connector.poll();
+    expect(ingested()).toEqual([]);
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toContain("2 emails");
+    expect(notices()[0]).toContain("1 spam, 1 unauthenticated");
+    expect(notices()[0]).toContain("eve@evil.example, ann@example.com");
+  });
+
+  it("leaves mail held by Agent Armor alone until it is released", async () => {
+    const message = inbound("held", "ann@example.com", "2999-01-01T00:00:01.000Z", { labels: ["received", "agent-armor-held"] });
+    const mail: Array<Record<string, unknown>> = [message];
+    const api = fakeAgentMail(mail);
+    const connector = connect(api);
+    await connector.poll();
+    expect(await connector.poll()).toBe(0);
+    expect(notices()[0]).toContain("1 held by Agent Armor");
+    mail[0] = { ...message, labels: ["received"] };
+    // A connector started later still knows about it.
+    expect(await connect(api).poll()).toBe(1);
+    expect(ingested()).toEqual(["held"]);
+  });
+
+  it("keeps the links of HTML-only mail and reads attachments of mail it received", async () => {
+    const api = fakeAgentMail([inbound("m1", "ann@example.com", "2999-01-01T00:00:01.000Z", {
+      text: undefined, extracted_text: undefined,
+      html: '<p>Please <a href="https://shop.example/confirm?a=1&amp;b=2">confirm</a></p>',
+      attachments: [{ attachment_id: "att1", filename: "invoice.pdf", size: 9, content_type: "application/pdf" }],
+    })]);
+    const connector = connect(api);
+    await connector.poll();
+    await connector.poll();
+    const payload = parseJsonObject(runtime.db.query<{ payload: string }, []>("SELECT payload FROM events").get()!.payload);
+    expect(stringField(payload, "text")).toContain("confirm (https://shop.example/confirm?a=1&b=2)");
+    expect(payload).toMatchObject({ attachments: [{ id: "att1", filename: "invoice.pdf" }] });
+
+    const signal = new AbortController().signal;
+    const read = connector.readAttachment!;
+    const text = await saveAttachment(runtime.config, read, { message_id: "<m1@mail.example.com>", attachment_id: "att1" }, signal);
+    expect(text).toContain("Total: 42 EUR");
+    const files = readdirSync(path.join(root, "workspace", "attachments"));
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^[0-9a-f]{8}-bashrc$/);
+    // The download address is another host, so the API key must not go there.
+    const downloads = api.calls.filter((call) => call.url.host === "cdn.test");
+    expect(downloads).toHaveLength(2);
+    expect(downloads.every((call) => call.headers.get("authorization") === null)).toBe(true);
+    await expect(read("<other@mail.example.com>", "att1", signal)).rejects.toThrow("unknown message_id");
   });
 
   it("checks the inbox as soon as the websocket reports new mail", async () => {

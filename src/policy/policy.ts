@@ -1,3 +1,4 @@
+import type { WebReadMode } from "../core/config.js";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { isRecord, parseJson } from "../util/json.js";
@@ -52,7 +53,12 @@ export type PolicyInput = {
   tainted?: boolean;
 };
 
-export type PolicyVerdict = { decision: Decision; reason: string };
+export type PolicyVerdict = {
+  decision: Decision;
+  reason: string;
+  /** The policy allows this call; only the untrusted session raised it to ask. */
+  escalated?: true;
+};
 
 /** Commands refused no matter what the policy file says. */
 const HARDLINE: ReadonlyArray<{ re: RegExp; label: string }> = [
@@ -127,6 +133,7 @@ export const DEFAULT_POLICY: Policy = {
     // A policy rule here can still raise a use to ask or deny it.
     proxied_request: "allow",
     run_with_secret: "allow",
+    browser_fill_secrets: "allow",
     list_secrets: "allow",
     wallet_balance: "allow",
     // Goals, the dreaming buffer and offers. offer_help enforces its own budget in code.
@@ -147,6 +154,8 @@ export const DEFAULT_POLICY: Policy = {
     edit_file: "allow",
     run_command: "ask",
     web_fetch: "allow",
+    web_search: "allow",
+    read_email_attachment: "allow",
     delegate: "allow",
     spawn_task: "allow",
     browser_navigate: "allow",
@@ -157,6 +166,11 @@ export const DEFAULT_POLICY: Policy = {
     browser_click: "allow",
     browser_type: "allow",
     browser_press: "allow",
+    browser_select: "allow",
+    browser_hover: "allow",
+    browser_scroll: "allow",
+    browser_wait: "allow",
+    browser_tabs: "allow",
     "mcp__*": "ask",
     // Claude Agent SDK built-in tools
     Read: "allow",
@@ -176,8 +190,8 @@ export const DEFAULT_POLICY: Policy = {
   escalateWhenTainted: [
     // set_goal: the heartbeat reads goals as a trusted routine, so a goal written
     // from an untrusted session needs approval or it becomes a way to persist an injection.
-    "write_file", "edit_file", "run_command", "web_fetch", "spawn_task", "proxied_request", "set_goal",
-    "browser_navigate", "browser_click", "browser_type", "browser_press",
+    "write_file", "edit_file", "run_command", "web_fetch", "web_search", "spawn_task", "proxied_request", "set_goal",
+    "browser_navigate", "browser_click", "browser_type", "browser_press", "browser_select", "browser_hover",
     "Edit", "Write", "Bash", "WebFetch", "WebSearch", "mcp__*", "mcp__runtime__browser_*",
   ],
 };
@@ -249,7 +263,7 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
   }
   if (input.tainted && verdict.decision === "allow" &&
       policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {
-    return { decision: "ask", reason: `${verdict.reason}; raised to ask because this run read untrusted content` };
+    return { decision: "ask", reason: `${verdict.reason}; raised to ask because this run read untrusted content`, escalated: true };
   }
   return verdict;
 }
@@ -302,4 +316,24 @@ export function globMatch(pattern: string, value: string): boolean {
     }
   }
   return new RegExp(`^${re}$`).test(value);
+}
+
+/** Tools that only read the web, and SDK tools that do the same. */
+const WEB_READS = new Set(["web_fetch", "browser_navigate", "WebFetch"]);
+const WEB_SEARCHES = new Set(["web_search", "WebSearch"]);
+
+/**
+ * Whether an untrusted session may read the web without approval after all. The
+ * danger is an address that carries private text to a stranger, so by default only
+ * addresses the run was given (`seen`) are opened. A search goes to the operator's
+ * own search provider. A rule or default of ask or deny in the policy still holds.
+ */
+export function allowsUntrustedRead(
+  mode: WebReadMode, verdict: PolicyVerdict, input: Pick<PolicyInput, "tool" | "args">, seen: (url: string) => boolean,
+): boolean {
+  if (verdict.escalated !== true || mode === "ask") return false;
+  if (WEB_SEARCHES.has(input.tool)) return true;
+  if (!WEB_READS.has(input.tool)) return false;
+  const { url } = input.args;
+  return mode === "any" || (typeof url === "string" && seen(url));
 }

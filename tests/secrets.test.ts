@@ -8,7 +8,7 @@ import { insertEvent } from "../src/inbox/store.js";
 import { getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { markSessionTainted } from "../src/core/db.js";
 import { SecretBroker, listSecretAccess } from "../src/secrets/broker.js";
-import { loadSecretCatalog, urlAllowed } from "../src/secrets/catalog.js";
+import { isOpRef, loadSecretCatalog, urlAllowed } from "../src/secrets/catalog.js";
 import { takeServiceAccountToken } from "../src/secrets/onepassword.js";
 import { hasBwrap } from "../src/tools/sandbox.js";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
@@ -95,7 +95,7 @@ describe("secret catalog", () => {
         http: { urls: ["https://api.github.com/repos/me/", "https://api.github.com/user"], methods: ["get"] },
       },
     });
-    const spec = loadSecretCatalog(path.join(dataDir, "secrets.json")).get("github")!;
+    const spec = loadSecretCatalog(path.join(dataDir, "secrets.json")).catalog.get("github")!;
     expect(spec.approval).toBe("ask");
     expect(spec.http?.methods).toEqual(["GET"]);
     expect(urlAllowed(spec, new URL("https://api.github.com/repos/me/app/pulls"))).toBe(true);
@@ -117,8 +117,51 @@ describe("secret catalog", () => {
     ];
     for (const entry of bad) {
       writeCatalog({ s: entry });
-      expect(() => loadSecretCatalog(path.join(dataDir, "secrets.json"))).toThrow();
+      const { catalog, problems } = loadSecretCatalog(path.join(dataDir, "secrets.json"));
+      expect(catalog.size).toBe(0);
+      expect(problems).toHaveLength(1);
     }
+  });
+});
+
+describe("secret catalog mistakes", () => {
+  it("loads the shipped example, whose 1Password names hold spaces", () => {
+    const { catalog, problems } = loadSecretCatalog(path.join(import.meta.dir, "../examples/secrets.json"));
+    expect(problems).toEqual([]);
+    expect(catalog.get("github")?.ref).toBe("op://Agent/GitHub agent token/credential");
+  });
+
+  it("accepts 1Password's reference forms and refuses look-alikes", () => {
+    for (const ref of ["op://Agent/GitHub/Security/one-time password?attribute=otp", "op://a/ssh keys/private key?ssh-format=openssh", "op://a/b/c"]) {
+      expect(isOpRef(ref)).toBe(true);
+    }
+    for (const ref of ["op://a/b", "op://a/b/ ", "op:// /b/c", "op://a/b/c/d/e", "op://a/b\n/c", "op://a/b/c?x=1", "https://a/b/c"]) {
+      expect(isOpRef(ref)).toBe(false);
+    }
+  });
+
+  it("keeps the good entries when one is wrong, and says which", () => {
+    writeCatalog({
+      good: { ref: "env:TEST_GITHUB_TOKEN", http: { urls: ["https://x.test/"] } },
+      bad: { ref: "nope", http: { urls: ["https://x.test/"] } },
+      site: { ref: "env:TEST_GITHUB_TOKEN", browser: { origins: ["https://x.test/login"] } },
+    });
+    runtime = createRuntime({ config: config() });
+    runtime.services();
+    expect([...runtime.secrets.describe()].map((item) => item["name"])).toEqual(["good"]);
+    expect(runtime.secrets.problems.join("\n")).toMatch(/secret bad: ref must be[\s\S]*secret site: browser\.origins/);
+  });
+
+  it("fetches a one-time password anew each time and retries a secret that failed to load", async () => {
+    let calls = 0;
+    const broker = new SecretBroker({ resolveOp: async () => { calls++; if (calls === 1) throw new Error("offline"); return `value-${calls}`; } });
+    broker.setCatalog(loadFrom({ pw: { ref: "op://A/B/password", browser: { origins: ["https://x.test"] } } }));
+    expect(await broker.warm()).toHaveLength(1);
+    await broker.warmMissing();
+    expect(broker.redact("value-2")).toBe("[secret:pw]");
+    broker.setCatalog(loadFrom({ code: { ref: "op://A/B/code?attribute=otp", browser: { origins: ["https://x.test"] } } }));
+    expect(await broker.value("code")).toBe("value-3");
+    expect(await broker.value("code")).toBe("value-4");
   });
 });
 
@@ -162,7 +205,7 @@ describe("secret broker", () => {
 
 function loadFrom(secrets: Record<string, unknown>) {
   writeCatalog(secrets);
-  return loadSecretCatalog(path.join(dataDir, "secrets.json"));
+  return loadSecretCatalog(path.join(dataDir, "secrets.json")).catalog;
 }
 
 describe("secrets in a run", () => {

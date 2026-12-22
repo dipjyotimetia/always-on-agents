@@ -2,10 +2,13 @@ import { z } from "zod";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
+import { enqueueOutbox } from "../outbox/store.js";
 import { DeliveryRejected, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";
 import { errorMessage } from "../util/errors.js";
-import { asRecord, expectShape, parseJson, stringField, tryParseJson } from "../util/json.js";
+import { asRecord, expectShape, isStringArray, parseJson, stringField, tryParseJson } from "../util/json.js";
+import type { Attachment } from "../tools/attachments.js";
+import { assertPublicUrl, fetchChecked, htmlToText } from "../tools/web.js";
 import type { Connector, GatewaySocketFactory } from "./types.js";
 import { log } from "../ops/log.js";
 
@@ -18,6 +21,10 @@ import { log } from "../ops/log.js";
  * message becomes an `email` inbox event in a session per email thread. Email is
  * an untrusted source: the event taints its session, so secrets are off and every
  * risky tool needs approval there.
+ *
+ * Mail AgentMail labels as spam, blocked or unauthenticated, or holds after its own
+ * security scan, never reaches the agent. The operator gets a notice about it, at
+ * most once a day.
  *
  * Outbound: only approved send_external messages whose recipients are all email
  * addresses. A reply (inReplyTo) stays in its thread. Each send carries an
@@ -41,6 +48,7 @@ const agentMailMessageSchema = z.object({
   extracted_text: z.string().nullish(),
   in_reply_to: z.string().nullish(),
   attachments: z.array(z.object({
+    attachment_id: z.string().nullish(),
     filename: z.string().nullish(),
     size: z.number().nullish(),
     content_type: z.string().nullish(),
@@ -53,9 +61,18 @@ const listMessagesResponseSchema = z.object({
   messages: z.array(z.object({
     message_id: z.string(),
     timestamp: z.string(),
+    from: z.string().nullish(),
     labels: z.array(z.string()).nullish(),
   })).nullish(),
   next_page_token: z.string().nullish(),
+});
+
+const attachmentSchema = z.object({
+  size: z.number(),
+  download_url: z.string(),
+  text_url: z.string().nullish(),
+  filename: z.string().nullish(),
+  content_type: z.string().nullish(),
 });
 
 export type AgentMailOptions = {
@@ -80,6 +97,22 @@ const MAX_TEXT = 20_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Polls that may fail on one message before it is skipped. */
 const MAX_FETCH_FAILURES = 5;
+/**
+ * How far before the cursor each check looks again. AgentMail does not say who sets
+ * a message's timestamp, so mail may arrive with one a little in the past.
+ */
+const OVERLAP_MS = 60 * 60_000;
+/** Messages remembered as not wanted, so the overlap does not download them again. */
+const MAX_REMEMBERED = 5_000;
+const MAX_ATTACHMENT_BYTES = 20_000_000;
+const MAX_ATTACHMENT_TEXT_BYTES = 2_000_000;
+/** How often to look for withheld mail, and the shortest time between two notices about it. */
+const WITHHELD_CHECK_MS = 10 * 60_000;
+const WITHHELD_NOTICE_MS = 24 * 60 * 60_000;
+const WITHHELD_LABELS = ["spam", "blocked", "unauthenticated"];
+/** Set by AgentMail's Agent Armor on mail it holds for a person to look at. */
+const HELD_LABEL = "agent-armor-held";
+const MAX_HELD = 200;
 
 export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConnector {
   const { db, config, inboxId } = opts;
@@ -87,13 +120,26 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
   const base = config.agentmailBaseUrl.replace(/\/+$/, "");
   const inboxPath = `/v0/inboxes/${encodeURIComponent(inboxId)}`;
   const cursorKey = `agentmail_cursor:${inboxId}`;
+  const startKey = `agentmail_start:${inboxId}`;
+  const heldKey = `agentmail_held:${inboxId}`;
+  const noticeKey = `agentmail_withheld:${inboxId}`;
   const ownAddress = inboxId.toLowerCase();
   // Set by the websocket when mail arrives; the poll loop checks it before sleeping.
   let nudged = false;
   let wake: (() => void) | undefined;
   /** Failed downloads by message id. */
   const fetchFailures = new Map<string, number>();
+  /** Messages already looked at that did not become events. */
+  const unwanted = new Set<string>();
+  const skip = (messageId: string) => {
+    unwanted.add(messageId);
+    const [oldest] = unwanted;
+    if (unwanted.size > MAX_REMEMBERED && oldest !== undefined) unwanted.delete(oldest);
+  };
+  let nextWithheldCheck = 0;
+  let nextHeldCheck = 0;
   const nudge = () => {
+    nextHeldCheck = 0; // a released message is announced like a new one
     nudged = true;
     wake?.();
   };
@@ -127,12 +173,12 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     return text ? parseJson(text) : undefined;
   }
 
-  const readCursor = () => db.query<{ value: string }, [string]>(
+  const readState = (key: string) => db.query<{ value: string }, [string]>(
     "SELECT value FROM schema_meta WHERE key = ?",
-  ).get(cursorKey)?.value;
-  const writeCursor = (value: string) => db.prepare(
+  ).get(key)?.value;
+  const writeState = (key: string, value: string) => db.prepare(
     "INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(cursorKey, value);
+  ).run(key, value);
   const seen = (messageId: string) => Boolean(db.query<{ id: number }, [string]>(
     "SELECT id FROM events WHERE source = 'email' AND source_id = ?",
   ).get(`agentmail:${messageId}`));
@@ -169,7 +215,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         ...(message.in_reply_to ? { inReplyTo: message.in_reply_to } : {}),
         text: bodyText(message).slice(0, MAX_TEXT),
         attachments: (message.attachments ?? []).map((item) => ({
-          filename: item.filename ?? "", size: item.size ?? 0, contentType: item.content_type ?? "",
+          id: item.attachment_id ?? "", filename: item.filename ?? "", size: item.size ?? 0, contentType: item.content_type ?? "",
         })),
       },
       maxAttempts: config.eventMaxAttempts,
@@ -177,57 +223,183 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     return inserted;
   }
 
+  const readHeld = (): string[] => {
+    const ids: unknown = tryParseJson(readState(heldKey) ?? "[]");
+    return isStringArray(ids) ? ids : [];
+  };
+
+  /** Download one listed message and turn it into an event. Throws while a failure may be temporary. */
+  async function take(messageId: string, signal: AbortSignal | undefined): Promise<boolean> {
+    let raw: unknown;
+    try {
+      // Listings carry a preview only; fetch the message for its body.
+      raw = await api("GET", `${inboxPath}/messages/${encodeURIComponent(messageId)}`, { signal });
+      fetchFailures.delete(messageId);
+    } catch (error) {
+      const failures = (fetchFailures.get(messageId) ?? 0) + 1;
+      // A message that is gone, or that keeps failing, must not hold back every later one.
+      const gone = error instanceof AgentMailHttpError && [400, 404, 410, 422].includes(error.status);
+      if (signal?.aborted || (!gone && failures < MAX_FETCH_FAILURES)) {
+        fetchFailures.set(messageId, failures);
+        throw error;
+      }
+      fetchFailures.delete(messageId);
+      skip(messageId);
+      log.error("agentmail.message_skipped", { messageId, error: errorMessage(error) });
+      return false;
+    }
+    let full: AgentMailMessage;
+    try {
+      full = expectShape(agentMailMessageSchema, raw, "agentmail message");
+    } catch (error) {
+      // One malformed message must not pin the cursor and block every later one.
+      skip(messageId);
+      log.warn("agentmail.message_skipped", { messageId, error: errorMessage(error) });
+      return false;
+    }
+    if (full.labels?.includes(HELD_LABEL)) {
+      hold(messageId);
+      return false;
+    }
+    const added = ingest(full);
+    if (!added) skip(messageId);
+    return added;
+  }
+
+  function hold(messageId: string): void {
+    const held = readHeld();
+    if (!held.includes(messageId)) writeState(heldKey, JSON.stringify([...held, messageId].slice(-MAX_HELD)));
+  }
+
+  /** Take held mail that a person has released since. */
+  async function takeReleased(signal: AbortSignal | undefined): Promise<number> {
+    const held = readHeld();
+    if (held.length === 0 || Date.now() < nextHeldCheck) return 0;
+    nextHeldCheck = Date.now() + WITHHELD_CHECK_MS;
+    let added = 0;
+    for (const messageId of held) {
+      // Off the list first: take() puts it back while it is still held.
+      writeState(heldKey, JSON.stringify(readHeld().filter((id) => id !== messageId)));
+      try {
+        if (await take(messageId, signal)) added++;
+      } catch (error) {
+        hold(messageId);
+        throw error;
+      }
+    }
+    return added;
+  }
+
+  /** Tell the operator about mail AgentMail kept from the agent, at most once a day. */
+  async function reportWithheld(signal: AbortSignal | undefined): Promise<void> {
+    if (Date.now() < nextWithheldCheck) return;
+    nextWithheldCheck = Date.now() + WITHHELD_CHECK_MS;
+    const since = readState(noticeKey) ?? readState(startKey) ?? new Date().toISOString();
+    if (readState(noticeKey) !== undefined && Date.now() - Date.parse(since) < WITHHELD_NOTICE_MS) return;
+    const now = new Date().toISOString();
+    const list = expectShape(listMessagesResponseSchema, await api("GET", `${inboxPath}/messages`, {
+      query: {
+        after: since, ascending: "true", limit: "100",
+        include_spam: "true", include_blocked: "true", include_unauthenticated: "true",
+      },
+      signal,
+    }), "agentmail message list");
+    const counts = new Map<string, number>();
+    const senders = new Set<string>();
+    for (const item of list.messages ?? []) {
+      const reason = item.labels?.includes(HELD_LABEL) ? "held by Agent Armor" : WITHHELD_LABELS.find((label) => item.labels?.includes(label));
+      // With a sender list, mail from anyone else would not have reached the agent anyway.
+      if (!reason || item.labels?.includes("sent") || !senderAllowed(item.from ?? "")) continue;
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+      const sender = emailAddress(item.from ?? "");
+      if (isEmailAddress(sender)) senders.add(sender);
+    }
+    const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+    if (total === 0) return;
+    const reasons = [...counts].map(([reason, count]) => `${count} ${reason}`).join(", ");
+    enqueueOutbox(db, {
+      channel: "notification",
+      body: `${total}${list.next_page_token ? " or more" : ""} email${total === 1 ? "" : "s"} to ${inboxId} did not reach the agent: ${reasons}.` +
+        `${senders.size ? ` Claimed senders: ${[...senders].slice(0, 5).join(", ")}${senders.size > 5 ? " and others" : ""}.` : ""}` +
+        " Check them in the AgentMail console.",
+      idempotencyKey: `agentmail-withheld:${inboxId}:${since}`,
+    });
+    writeState(noticeKey, now);
+  }
+
   async function poll(signal?: AbortSignal): Promise<number> {
-    const cursor = readCursor();
+    const cursor = readState(cursorKey);
     if (!cursor) {
       // First start: mail that arrived before email was turned on is not replayed.
-      writeCursor(new Date().toISOString());
+      const now = new Date().toISOString();
+      writeState(startKey, now);
+      writeState(cursorKey, now);
       return 0;
     }
+    const start = readState(startKey) ?? cursor;
+    const after = new Date(Math.max(Date.parse(cursor) - OVERLAP_MS, Date.parse(start))).toISOString();
+    const held = new Set(readHeld());
     let newest = cursor;
     let added = 0;
     let pageToken: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const list = expectShape(listMessagesResponseSchema, await api("GET", `${inboxPath}/messages`, {
-        query: { after: cursor, ascending: "true", limit: String(PAGE_SIZE), page_token: pageToken },
+        query: { after, ascending: "true", limit: String(PAGE_SIZE), page_token: pageToken },
         signal,
       }), "agentmail message list");
       for (const item of list.messages ?? []) {
         if (item.timestamp > newest) newest = item.timestamp;
-        if (seen(item.message_id) || item.labels?.includes("sent")) continue;
-        // Listings carry a preview only; fetch the message for its body.
-        let raw: unknown;
-        try {
-          raw = await api("GET", `${inboxPath}/messages/${encodeURIComponent(item.message_id)}`, { signal });
-          fetchFailures.delete(item.message_id);
-        } catch (error) {
-          const failures = (fetchFailures.get(item.message_id) ?? 0) + 1;
-          // A message that is gone, or that keeps failing, must not hold back every later one.
-          const gone = error instanceof AgentMailHttpError && [400, 404, 410, 422].includes(error.status);
-          if (signal?.aborted || (!gone && failures < MAX_FETCH_FAILURES)) {
-            fetchFailures.set(item.message_id, failures);
-            throw error;
-          }
-          fetchFailures.delete(item.message_id);
-          log.error("agentmail.message_skipped", { messageId: item.message_id, error: errorMessage(error) });
-          continue;
-        }
-        let full: z.infer<typeof agentMailMessageSchema>;
-        try {
-          full = expectShape(agentMailMessageSchema, raw, "agentmail message");
-        } catch (error) {
-          // One malformed message must not pin the cursor and block every later one.
-          log.warn("agentmail.message_skipped", { messageId: item.message_id, error: errorMessage(error) });
-          continue;
-        }
-        if (ingest(full)) added++;
+        if (item.labels?.includes("sent") || held.has(item.message_id) || unwanted.has(item.message_id) || seen(item.message_id)) continue;
+        if (await take(item.message_id, signal)) added++;
       }
       pageToken = list.next_page_token ?? undefined;
       if (!pageToken) break;
     }
-    writeCursor(newest);
+    // A message dated in the future must not hide the mail that arrives until then.
+    writeState(cursorKey, new Date(Math.min(Date.parse(newest), Date.now())).toISOString());
     if (added > 0) opts.onEvent?.();
-    return added;
+    const released = await takeReleased(signal);
+    if (released > 0) opts.onEvent?.();
+    try {
+      await reportWithheld(signal);
+    } catch (error) {
+      // An API key may lack permission to list this mail; receiving goes on without the notice.
+      if (!signal?.aborted) log.warn("agentmail.withheld_check_failed", { error: errorMessage(error) });
+    }
+    return added + released;
+  }
+
+  /** GET a signed file address. It is not an API call, so the key stays out of it. */
+  async function download(address: string, limit: number, signal: AbortSignal): Promise<Uint8Array> {
+    const url = new URL(address);
+    if (url.protocol !== "https:") throw new Error("the attachment address is not https");
+    const init = { redirect: "error" as const, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) };
+    const response = opts.fetchImpl ? await opts.fetchImpl(url, init) : await fetchChecked(url, await assertPublicUrl(url, false), init);
+    if (!response.ok) throw new Error(`the attachment download returned HTTP ${response.status}`);
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      size += chunk.byteLength;
+      if (size > limit) throw new Error(`the attachment is larger than ${Math.round(limit / 1e6)} MB`);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  async function readAttachment(messageId: string, attachmentId: string, signal: AbortSignal): Promise<Attachment> {
+    // Only mail that reached the agent: not what the sender list or AgentMail kept out.
+    if (!seen(messageId)) throw new Error("unknown message_id; use the messageId of an email event");
+    const info = expectShape(attachmentSchema, await api(
+      "GET", `${inboxPath}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`, { signal },
+    ), "agentmail attachment");
+    if (info.size > MAX_ATTACHMENT_BYTES) throw new Error(`the attachment is larger than ${MAX_ATTACHMENT_BYTES / 1e6} MB`);
+    const bytes = await download(info.download_url, MAX_ATTACHMENT_BYTES, signal);
+    // The file is what matters; without the extracted text it can still be used from the workspace.
+    const text = info.text_url ? await download(info.text_url, MAX_ATTACHMENT_TEXT_BYTES, signal)
+      .then((data) => Buffer.from(data).toString("utf8")).catch(() => undefined) : undefined;
+    return {
+      filename: info.filename ?? "", contentType: info.content_type ?? "", bytes, ...(text !== undefined ? { text } : {}),
+    };
   }
 
   /** One websocket session; resolves when it closes. New mail only triggers a poll. */
@@ -305,6 +477,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     name: "agentmail",
     poll,
     deliver,
+    readAttachment,
     accepts(message) {
       const email = externalFromDelivery(message);
       return email !== undefined && [...email.to, ...email.cc].every(isEmailAddress);
@@ -344,17 +517,7 @@ export function emailAddress(value: string): string {
 function bodyText(message: AgentMailMessage): string {
   const text = message.extracted_text || message.text;
   if (text) return text;
-  if (message.html) {
-    return message.html
-      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
-      .replace(/<br\s*\/?>|<\/p>/gi, "\n")
-      .replace(/<[^>]+>/g, "")
-      .replace(/&nbsp;/g, " ")
-      .replace(/&amp;/g, "&")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .trim();
-  }
+  if (message.html) return htmlToText(message.html);
   return message.preview ?? "";
 }
 

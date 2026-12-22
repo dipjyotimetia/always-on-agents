@@ -72,10 +72,11 @@ export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<
   return addresses.map((item) => item.address);
 }
 
-/** Whether an HTTP proxy from the environment carries this URL; then the proxy resolves the name. */
-function usesProxy(url: URL): boolean {
+/** The HTTP proxy from the environment that carries this URL, if any; that proxy resolves the name. */
+export function proxyFor(url: URL): URL | undefined {
   const { HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy } = process.env;
-  return Boolean(url.protocol === "https:" ? HTTPS_PROXY || https_proxy : HTTP_PROXY || http_proxy);
+  const raw = url.protocol === "https:" ? HTTPS_PROXY || https_proxy : HTTP_PROXY || http_proxy;
+  return raw ? new URL(raw) : undefined;
 }
 
 /**
@@ -85,7 +86,7 @@ function usesProxy(url: URL): boolean {
  */
 export async function fetchChecked(url: URL, addresses: readonly string[], init: RequestInit): Promise<Response> {
   const name = url.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(name) || usesProxy(url)) return fetch(url, init);
+  if (isIP(name) || proxyFor(url)) return fetch(url, init);
   let failure: unknown;
   for (const address of addresses) {
     const pinned = new URL(url);
@@ -103,27 +104,56 @@ export async function fetchChecked(url: URL, addresses: readonly string[], init:
   throw failure instanceof Error ? failure : new Error(`could not reach ${name}`);
 }
 
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|h[1-6]|tr|section|article)>/gi, "\n")
-    .replace(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, "$2 ($1)")
-    .replace(/<[^>]+>/g, " ")
+function decodeEntities(text: string): string {
+  return text
     .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, "\"")
-    .replace(/&#39;/g, "'")
+    .replace(/&#(\d{1,7});/g, (whole, code: string) => Number(code) > 0 && Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : whole)
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/** A link as an absolute web address, so the agent can open it as written; other schemes are left out. */
+function linkTarget(raw: string, base?: string): string | undefined {
+  try {
+    const url = new URL(decodeEntities(raw).trim(), base);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Readable text of an HTML page or email, with each link's address after its text. */
+export function htmlToText(html: string, base?: string): string {
+  return decodeEntities(html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|h[1-6]|tr|section|article)>/gi, "\n")
+    .replace(/<a\s[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_all, double: string | undefined, single: string | undefined, label: string) => {
+      const target = linkTarget(double ?? single ?? "", base);
+      // Escaped, because the entities of the whole text are decoded at the end.
+      return target ? `${label} (${target.replaceAll("&", "&amp;")})` : label;
+    })
+    .replace(/<[^>]+>/g, " "))
     .replace(/[ \t]+/g, " ")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
     .trim();
 }
 
+/** A window of a long text, with a note on how to read on. */
+export function textWindow(text: string, offset: number, limit: number): string {
+  const start = Math.min(Math.max(0, Math.floor(offset)), text.length);
+  const part = text.slice(start, start + limit);
+  const end = start + part.length;
+  return end < text.length ? `${part}\n[cut at character ${end} of ${text.length}; call again with offset ${end} to read on]` : part;
+}
+
 /** GET a public URL, following up to 5 redirects with each hop re-checked. */
 export async function webFetch(
-  config: Config, rawUrl: string, signal?: AbortSignal,
+  config: Config, rawUrl: string, signal?: AbortSignal, offset = 0,
 ): Promise<{ url: string; status: number; contentType: string; text: string }> {
   let url = new URL(rawUrl);
   for (let hop = 0; hop < 6; hop++) {
@@ -154,8 +184,8 @@ export async function webFetch(
       }
     }
     const raw = Buffer.concat(chunks).toString("utf8");
-    const text = /html/i.test(contentType) ? htmlToText(raw) : raw;
-    return { url: url.href, status: response.status, contentType, text: text.slice(0, config.maxToolOutputBytes) };
+    const text = /html/i.test(contentType) ? htmlToText(raw, url.href) : raw;
+    return { url: url.href, status: response.status, contentType, text: textWindow(text, offset, config.maxToolOutputBytes) };
   }
   throw new Error("too many redirects");
 }
