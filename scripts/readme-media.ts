@@ -22,6 +22,7 @@ import { createDeferredCall } from "../src/permissions/defer.js";
 import { addStandingRule } from "../src/policy/rules.js";
 import { OPERATOR_TAB, runBrowserTool } from "../src/tools/browser.js";
 import { saveRoutine } from "../src/timers/routines.js";
+import { createFollowup } from "../src/timers/store.js";
 import { fundAccount, inboxAccount } from "../src/wallet/ledger.js";
 import { freePort } from "./lib/free-port.js";
 
@@ -138,6 +139,20 @@ function seed(runtime: Runtime): void {
   fundAccount(db, { accountId: inboxAccount("default"), amount: 25_000_000, idempotencyKey: "media-fund", reason: "monthly allowance", actor: "operator" });
   addStandingRule(db, { tool: "run_command", decision: "deny", command: "git push --force", note: "use a branch" }, { workspaceDir: config.workspaceDir, actor: "cli" });
 
+  // Background tasks: two that wait for their next check, and one that is over.
+  const task = (id: string, goal: string, hours?: number) => {
+    insertEvent(db, {
+      source: "task", sourceId: id, sessionKey: `task:${id}`,
+      payload: { type: "task", taskId: id, goal, context: "", parentSessionKey: "ui:mornings", tainted: false, agent: "researcher" },
+    });
+    db.prepare("UPDATE events SET status = 'done' WHERE source = 'task' AND source_id = ?").run(id);
+    if (hours !== undefined) {
+      createFollowup(db, { dueAt: new Date(Date.now() + hours * 3_600_000), sessionKey: `task:${id}`, note: "Check again", minFollowupSeconds: 60, maxActiveFollowups: 20 });
+    }
+  };
+  task("statement-check", "Match last month's statement against the invoices");
+  task("release-watch", "Tell me when restic 0.20 is out, with what changed", 6);
+  task("train-prices", "Watch the train to Pune and report a fare below 900", 2);
   createDeferredCall(db, { sessionKey: "ui:home-server", toolName: "run_command", args: { command: "restic forget --keep-weekly 8 --prune" } });
   const logged = { inboxId: "default", agent: "main", durationMs: 40 };
   recordToolCall(db, config, { ...logged, sessionKey: "ui:mornings", tainted: false, tool: "read_memory", args: { path: "notes/vendors.md" }, outcome: "ok" });
@@ -287,12 +302,18 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
   async live(stage) {
     const page = await open(stage, { theme: "dark", route: "live" });
     await page.getByRole("button", { name: "Clear" }).click();
+    await addPointer(page, false);
     const recorder = new Recorder(page);
     await recorder.start();
     await pause(700);
     say(stage.runtime, "ui:backups", COMPARE_ASK);
     await page.getByText("notify_user").first().waitFor({ timeout: 20_000 });
-    await pause(2_500);
+    await pause(1_800);
+    await press(page, page.getByRole("button", { name: /Stop task: Watch the train/ }));
+    await pause(1_200);
+    await press(page, page.getByRole("dialog").getByRole("button", { name: "Stop task" }));
+    await page.locator(".toast", { hasText: "Task stopped" }).waitFor({ timeout: 8_000 });
+    await pause(1_800);
     await recorder.stop();
     await recorder.gif("live", 960);
     await page.context().close();
@@ -367,7 +388,7 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
   async stills(stage) {
     for (const theme of ["dark", "light"] as const) {
       const page = await open(stage, { theme });
-      for (const route of ["overview", "usage", "goals/vendor-invoices", "policy", "audit/calls", "schedules"]) {
+      for (const route of ["overview", "live", "usage", "goals/vendor-invoices", "policy", "audit/calls"]) {
         await page.goto(`${stage.base}/ui#/${route}`);
         await settle(page);
         await still(page, `${route.split("/")[0]}-${theme}`);

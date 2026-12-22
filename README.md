@@ -20,7 +20,7 @@ One Bun and TypeScript process that runs a personal agent around the clock. It r
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/assets/live.gif" alt="The live view while three subagents work in parallel" width="100%"><br><b>Fan out, and watch</b><br>One question becomes three parallel subagents. Every model turn and tool call shows up live.</td>
+<td width="50%" valign="top"><img src="docs/assets/live.gif" alt="The live view while three subagents work in parallel, then stopping a background task" width="100%"><br><b>Fan out, and watch</b><br>One question becomes three parallel subagents. Every model turn and tool call shows up live, and a background task stops with one button.</td>
 <td width="50%" valign="top"><img src="docs/assets/browser.gif" alt="Taking over the agent's browser to type a sign-in code, then handing it back" width="100%"><br><b>Take over the browser</b><br>The agent meets a sign-in code. You type it into its browser, hand the page back, and it carries on. What you type is not stored.</td>
 </tr>
 </table>
@@ -56,7 +56,7 @@ The control UI works on a phone, over [Tailscale](docs/setup/tailscale.md) with 
 </tr>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/policy-light.webp"><img src="docs/assets/policy-dark.webp" alt="The policy page" width="100%"></picture><br><b>Policy</b><br>What it may do alone, what it must ask about and what it may never do.</td>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/schedules-light.webp"><img src="docs/assets/schedules-dark.webp" alt="The schedules page" width="100%"></picture><br><b>Schedules</b><br>Routines on a clock, a cron line or an event such as an email from one sender.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/live-light.webp"><img src="docs/assets/live-dark.webp" alt="The live view with a list of background tasks" width="100%"></picture><br><b>Background tasks</b><br>Work that goes on by itself for hours or days. See where each task is, and stop the ones you no longer need.</td>
 </tr>
 </table>
 
