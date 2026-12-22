@@ -59,7 +59,7 @@ Docker installations update with `./scripts/setup.sh update`; see the [quick sta
 
 ### Optional programs
 
-Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
 
 ## Operator login
 
@@ -231,7 +231,7 @@ curl --fail-with-body http://127.0.0.1:8787/events \
 - `sourceId` (or `id`) is required. A repeated `source` and `sourceId` is deduplicated.
 - `payload` is what the agent sees; without it the whole body is used.
 
-The response reports whether the event was inserted. Processing and delivery happen independently after ingestion. Webhook events are untrusted: in those sessions, writes, commands and fetches need approval (see [Trust and taint](architecture.md#trust-and-taint)).
+The response reports whether the event was inserted. Processing and delivery happen independently after ingestion. Webhook events are untrusted: in those sessions, writes, commands and web addresses the model made up need approval (see [Trust and taint](architecture.md#trust-and-taint)).
 
 ## Approvals
 

@@ -34,6 +34,8 @@ export interface DoctorFacts {
   /** Why the runtime's services could not be built. */
   setupProblem?: string;
   telemetryProbe?: Record<string, ExportStatus>;
+  /** Files in agents/ that are not in use, and why. */
+  agentProblems?: readonly string[];
   /** Entries of secrets.json that are not in use, and why. */
   secretProblems?: readonly string[];
   /** Plugins in plugins.json that cannot run, and why. */
@@ -155,11 +157,13 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   const sdkProblem = sdkSandboxProblem(config, sandbox);
   if (sdkProblem) checks.push({ status: "fail", name: "Sandbox", detail: `${sdkProblem}, so every run fails`, fix: "sudo apt install socat" });
   if (!installation.git.ok) checks.push({ status: "warn", name: "Git", detail: "not found, so file changes cannot be undone", fix: "sudo apt install git" });
+  if (installation.ripgrep === null) checks.push({ status: "warn", name: "Search", detail: "ripgrep not found, so the agent cannot search files", fix: "sudo apt install ripgrep" });
   if (installation.browser.enabled) {
     checks.push(installation.browser.ok
       ? { status: "ok", name: "Browser", detail: "Chromium found" }
       : { status: "warn", name: "Browser", detail: installation.browser.problem ?? "not available" });
   }
+  for (const problem of facts.agentProblems ?? []) checks.push({ status: "fail", name: "Agents", detail: problem, fix: `edit it in ${config.agentsDir}` });
   for (const problem of facts.secretProblems ?? []) checks.push({ status: "fail", name: "Secrets", detail: problem, fix: `edit ${config.secretsPath}, then always-on secrets check` });
   for (const problem of facts.pluginProblems ?? []) checks.push({ status: "fail", name: "Plugins", detail: problem, fix: `edit ${config.pluginsConfigPath}, then restart the agent` });
   for (const problem of facts.webhookProblems ?? []) checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });

@@ -5,7 +5,7 @@ import type { Config } from "../core/config.js";
 import { executeRemote } from "./executor-client.js";
 import { runProcess } from "./process.js";
 import { networkEnv } from "./proxy.js";
-import { realResolve } from "./fs.js";
+import { realResolve, within } from "./fs.js";
 import { span } from "../ops/telemetry.js";
 
 export type CommandResult = {
@@ -112,8 +112,15 @@ export function bwrapArgs(
   } else {
     args.push("--unshare-net");
   }
+  const roots = config.readRoots.map((root) => ({ root, real: realResolve(root) }));
   for (const hidden of [config.dataDir, ...config.sandboxHidePaths]) {
     hide(args, hidden);
+    // A root that is reached through a link shows the same place under another name.
+    const target = realResolve(hidden);
+    for (const { root, real } of roots) {
+      const shown = path.join(root, path.relative(real, target));
+      if (shown !== hidden && within(target, real)) hide(args, shown);
+    }
   }
   // With no env, bwrap passes on its own environment, which the caller sets when spawning.
   // That keeps secret values off the command line, which other processes can read.

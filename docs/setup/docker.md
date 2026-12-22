@@ -6,7 +6,7 @@ For Docker Sandboxes, gVisor, Kubernetes and networks behind a proxy, see [Run i
 
 Docker gives the agent an isolated container that sees only the image, its data volume and folders you mount. For full host administration (systemd, packages, your home), run it natively under [systemd](linux-systemd.md) instead.
 
-[`compose.yaml`](../../compose.yaml) runs the published image (or builds it from the [`Dockerfile`](../../Dockerfile): Bun, bubblewrap, socat, git and a headless Chromium matched to Playwright) as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
+[`compose.yaml`](../../compose.yaml) runs the published image (or builds it from the [`Dockerfile`](../../Dockerfile): Bun, bubblewrap, socat, git, ripgrep and a headless Chromium matched to Playwright) as an unprivileged user (uid 10001) with a read-only root filesystem, every capability dropped, `no-new-privileges`, and its data and workspace in the `agent-data` volume.
 
 ## Start
 
@@ -36,7 +36,7 @@ Run any other CLI command the same way: `docker compose exec agent bun dist/cli.
 | `X.Y.Z` | a `vX.Y.Z` Git tag, after the image and native tests pass. Never overwritten. |
 | `X.Y`, `latest` | moved to `X.Y.Z` only after the published release is verified anonymously, and only when it is the newest release (in that minor) |
 | `edge` | every push to `main`, after its tests pass |
-| `sha-<commit>` | every build (the tested candidate) |
+| `sha-<commit>`, `sha-<commit>-X.Y.Z` | every build of `main`, and of a `vX.Y.Z` tag (the tested candidate) |
 | the same tags with `-nobrowser` (`latest-nobrowser`, `edge-nobrowser`, ...) | `INSTALL_BROWSER=false`: no Chromium, no `browser_*` tools, a much smaller image |
 
 Each image carries OCI labels (source, version, license), an SBOM and a build provenance attestation; check one with `gh attestation verify oci://ghcr.io/dipjyotimetia/always-on-agents:latest --repo dipjyotimetia/always-on-agents`. The version and source revision are also in the container as `AOA_VERSION` and `AOA_COMMIT`, and `docker exec <container> bun dist/cli.js version` prints both.
@@ -194,5 +194,5 @@ An image opens only a database with its own schema version and refuses any other
 
 ## Secrets in `.env`
 
-Compose passes `.env` to the agent container as well as using it for interpolation, so the Grafana and Langfuse secrets are in that file too. `compose.yaml` sets them to empty strings for the agent, so the agent process never sees them; the Langfuse API keys are the agent's own and stay. Keep `.env` at mode 0600.
+Compose passes `.env` to the agent container as well as using it for interpolation, so the Tailscale auth key and the Grafana and Langfuse secrets are in that file too. `compose.yaml` sets them to empty strings for the agent, so the agent process never sees them; the Langfuse API keys are the agent's own and stay. Keep `.env` at mode 0600.
 

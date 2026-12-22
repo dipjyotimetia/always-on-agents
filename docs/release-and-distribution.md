@@ -27,7 +27,7 @@ Updated 20 December 2026. The P0 items and most of P1 are implemented. What has 
 
 Still open: optional integrations in the executable (Playwright with `BROWSER_EXECUTABLE`, 1Password, MCP subprocesses, Claude Agent SDK, telemetry), macOS signing and notarization (release notes document the quarantine step), image size measurements, the systemd guide, and all of P2.
 
-Found during implementation: a container killed with `docker rm -f` leaves its worker lease held. A replacement started at once exits with `inbox default already leased by another worker` until 30 seconds have passed; with `--restart unless-stopped` it recovers after that. The documented upgrade stops the old container gracefully, which releases the lease.
+Found during implementation: a container killed with `docker rm -f` leaves its worker lease held. A replacement started at once waits up to 30 seconds for it to run out, and `/ready` answers 503 until then. The documented upgrade stops the old container gracefully, which releases the lease.
 
 ## What works today
 
@@ -192,7 +192,7 @@ The Docker repository is `ghcr.io/dipjyotimetia/always-on-agents`. Use the same 
 | Source | Full | Browser-free | Purpose |
 | --- | --- | --- | --- |
 | Main branch | `edge` | `edge-nobrowser` | Latest development build |
-| Commit | `sha-<short>` | `sha-<short>-nobrowser` | Trace a build to source. Use a digest for exact deployment. |
+| Commit | `sha-<short>`, for a tag `sha-<short>-0.1.0` | the same with `-nobrowser` | Trace a build to source. Use a digest for exact deployment. |
 | Stable tag `v0.1.0` | `0.1.0` | `0.1.0-nobrowser` | Fixed release. Never overwrite a published version. |
 | Stable aliases | `0.1`, `latest` | `0.1-nobrowser`, `latest-nobrowser` | Move only after the matching release passes verification. |
 

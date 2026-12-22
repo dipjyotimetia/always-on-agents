@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
-import { isRecord, parseJson } from "../util/json.js";
+import { isRecord, parseJson, problemsOf } from "../util/json.js";
 import { builtinPlugins } from "./builtin/index.js";
 import { PLUGIN_API_VERSION, type Plugin } from "./types.js";
 
@@ -46,7 +46,7 @@ export function loadPluginConfig(file: string): PluginConfig {
 /** A zod error in one line, or any other error's message. */
 export function settingsProblem(error: unknown): string {
   if (!(error instanceof z.ZodError)) return errorMessage(error);
-  return error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`).join("; ");
+  return problemsOf(error);
 }
 
 const requireFile = createRequire(import.meta.url);

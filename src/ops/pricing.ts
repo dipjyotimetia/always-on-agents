@@ -382,10 +382,3 @@ export function priceTable(config: PricingConfig, now = new Date()): {
     ],
   };
 }
-
-/** Configured models that have no specific price and are costed at the fallback rate. */
-export function unpricedModels(
-  config: PricingConfig, models: Array<{ provider: string; model: string; use: string }>,
-): Array<{ provider: string; model: string; use: string }> {
-  return models.filter((item) => priceFor(config, item.provider, item.model).source === "fallback");
-}

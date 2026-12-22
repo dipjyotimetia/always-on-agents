@@ -12,3 +12,6 @@ coverage/
 STOP
 .temp/
 *.log
+/backups/
+/op-token
+/compose.override.yaml

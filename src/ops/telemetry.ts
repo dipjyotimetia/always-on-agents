@@ -414,10 +414,6 @@ async function stopState(target: State, timeoutMs: number): Promise<void> {
   if (timer) clearTimeout(timer);
 }
 
-export function telemetryEnabled(): boolean {
-  return state?.tracer !== undefined;
-}
-
 /* ---------- spans ---------- */
 
 function cleanAttrs(attrs: Attrs | undefined, current?: State): Attributes {

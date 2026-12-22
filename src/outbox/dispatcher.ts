@@ -41,7 +41,7 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
   if ((url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
       url.username || url.password || url.hash) {
-    throw new Error("Delivery endpoint must be HTTPS or a loopback HTTP URL");
+    throw new Error("DELIVERY_WEBHOOK_URL must be an https:// URL, or http:// on this machine, without a password in it");
   }
   return async (message, signal) => {
     const response = await fetch(url, {

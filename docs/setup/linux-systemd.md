@@ -22,7 +22,7 @@ sudo useradd --system --create-home --home-dir /var/lib/always-on-agents aoa
 sudo install -d -o aoa -g aoa -m 700 /var/lib/always-on-agents/{data,workspace}
 sudo git clone https://github.com/dipjyotimetia/always-on-agents /opt/always-on-agents
 cd /opt/always-on-agents && sudo bun install --frozen-lockfile && sudo bun run build
-sudo install -d -m 700 /etc/always-on-agents
+sudo install -d -m 750 -g aoa /etc/always-on-agents
 sudo install -m 600 deploy/env.example /etc/always-on-agents/env   # then fill in keys
 sudo install -m 644 deploy/always-on-agents.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now always-on-agents

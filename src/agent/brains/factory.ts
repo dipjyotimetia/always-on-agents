@@ -3,7 +3,7 @@ import { createAnthropicBrain } from "./anthropic.js";
 import { createGeminiBrain } from "./gemini.js";
 import { createMockBrain } from "./mock.js";
 import { createOpenAiBrain } from "./openai.js";
-import { providerForModel, requireKey, resolveBrainKind, type ResolvedBrain } from "./label.js";
+import { defaultModel, providerForModel, requireKey, resolveBrainKind, type ResolvedBrain } from "./label.js";
 import type { Brain } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind } from "../../util/failures.js";
@@ -25,19 +25,9 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
   };
 }
 
-function modelFor(config: Config, kind: ResolvedBrain, model: string | undefined): string {
-  if (model) return model;
-  switch (kind) {
-    case "anthropic": return config.anthropicModel;
-    case "openai": return config.openaiModel;
-    case "gemini": return config.geminiModel;
-    default: return "mock";
-  }
-}
-
 /** A brain for one provider, with an optional model override. */
 export function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
-  return labeled(createUnlabeledBrain(config, kind, model), kind, modelFor(config, kind, model));
+  return labeled(createUnlabeledBrain(config, kind, model), kind, model ?? defaultModel(config, kind));
 }
 
 function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: string): Brain {

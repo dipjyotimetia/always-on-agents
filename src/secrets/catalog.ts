@@ -85,6 +85,17 @@ function parseSpec(name: string, value: unknown): SecretSpec {
   };
   if (!NAME.test(name)) fail("name must be lowercase letters, digits and _");
   if (!isRecord(value)) return fail("must be an object");
+  /** A key that is ignored, or a "false" read as true, could lift a limit the operator wrote. */
+  const only = (part: string, item: unknown, keys: readonly string[]): void => {
+    const unknown = isRecord(item) ? Object.keys(item).filter((key) => !keys.includes(key)) : [];
+    if (unknown.length > 0) fail(`unknown ${unknown.map((key) => part + key).join(", ")}; the keys are ${keys.join(", ")}`);
+  };
+  const flag = (key: string, item: unknown, fallback: boolean): boolean =>
+    item === undefined ? fallback : typeof item === "boolean" ? item : fail(`${key} must be true or false, without quotes`);
+  only("", value, ["ref", "description", "approval", "trustOutput", "http", "command", "browser"]);
+  only("http.", value["http"], ["urls", "methods", "header", "scheme", "returnBody"]);
+  only("command.", value["command"], ["env", "pattern", "network"]);
+  only("browser.", value["browser"], ["origins"]);
   const { ref: rawRef, approval: rawApproval, description, trustOutput, http, command, browser } = value;
   const ref = typeof rawRef === "string" ? rawRef.trim() : "";
   if (!isOpRef(ref) && !/^env:[A-Z_][A-Z0-9_]*$/.test(ref) && !isVaultRef(ref)) {
@@ -97,7 +108,7 @@ function parseSpec(name: string, value: unknown): SecretSpec {
     ref,
     description: typeof description === "string" ? description.slice(0, 300) : "",
     approval,
-    trustOutput: trustOutput === true,
+    trustOutput: flag("trustOutput", trustOutput, false),
   };
   if (http !== undefined) {
     if (!http || typeof http !== "object") fail("http must be an object");
@@ -113,6 +124,7 @@ function parseSpec(name: string, value: unknown): SecretSpec {
       }
       urls.push(url);
     }
+    if (rawMethods !== undefined && !Array.isArray(rawMethods)) fail('http.methods must be a list such as ["GET"]');
     const methods = (Array.isArray(rawMethods) ? rawMethods : ["GET"]).map((m) => String(m).trim().toUpperCase());
     if (methods.some((m) => !/^[A-Z]{3,7}$/.test(m))) fail("http.methods must be HTTP verbs");
     const header = typeof rawHeader === "string" ? rawHeader : "Authorization";
@@ -122,7 +134,7 @@ function parseSpec(name: string, value: unknown): SecretSpec {
       methods,
       header,
       scheme: typeof scheme === "string" ? scheme.trim() : "Bearer",
-      returnBody: returnBody === true,
+      returnBody: flag("http.returnBody", returnBody, false),
     };
   }
   if (command !== undefined) {
@@ -133,7 +145,7 @@ function parseSpec(name: string, value: unknown): SecretSpec {
     const pattern = typeof rawPattern === "string" ? rawPattern : "";
     if (!pattern.startsWith("^") || !pattern.endsWith("$")) fail("command.pattern must be anchored with ^ and $");
     new RegExp(pattern);
-    spec.command = { env, pattern, network: network !== false };
+    spec.command = { env, pattern, network: flag("command.network", network, true) };
   }
   if (browser !== undefined) {
     const { origins: rawOrigins } = isRecord(browser) ? browser : {};

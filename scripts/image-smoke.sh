@@ -67,6 +67,9 @@ ok "read-only root"
 docker exec "$name" sh -c 'grep -q "^CapEff:[[:space:]]*0*$" /proc/self/status' || fail "capabilities dropped"
 ok "no effective capabilities"
 
+docker exec "$name" sh -c 'command -v bwrap && command -v git && command -v rg && command -v socat' >/dev/null || fail "bwrap, git, rg and socat are installed"
+ok "programs the tools run"
+
 info="$(docker exec "$name" bun dist/cli.js version)"
 echo "$info"
 if [ -n "$expect_version" ]; then

@@ -7,6 +7,13 @@
   "engines": {
     "bun": ">=1.4.5"
   },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "always-on": "./dist/cli.js"
   },

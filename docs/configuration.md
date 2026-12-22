@@ -24,9 +24,10 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 
 - **Booleans** are `true`/`false`, `yes`/`no`, `on`/`off` or `1`/`0`, in any case.
 - **A blank value** (`NAME=`) counts as not set, so the default applies. The one exception is `AGENTMAIL_WEBSOCKET_URL`.
+- **Paths** are written in full. `~` is not expanded, and a path that starts with it stops startup.
 - **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS`, `TAILSCALE_NODES`, `DISCORD_ALLOWED_CHANNEL_IDS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
-- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
-- **Mistakes stop startup.** An invalid number, boolean, provider or mode is an error that names the variable. The runtime never guesses, because a typo in a limit or a guard would otherwise switch it off.
+- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `VAULT_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set; one that is missing or empty stops startup. The agent cannot read these files, wherever they are, but they must not be in `WORKSPACE_DIR`. This suits Docker and Compose secrets under `/run/secrets/`.
+- **Mistakes stop startup.** An invalid number, boolean, provider or mode, or an entry that could never match (such as a Discord name in place of its number), is an error that names the variable. The runtime never guesses, because a typo in a limit or a guard would otherwise switch it off.
 
 ## Environment variables
 
@@ -35,8 +36,8 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATA_DIR` | `./data` | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
-| `WORKSPACE_DIR` | `workspace` next to `DATA_DIR` | The only folder the agent may write to. It must not contain `DATA_DIR` or sit inside it. |
-| `FS_READ_ROOTS` | empty | Extra folders the agent may read. The workspace is always readable. An entry that contains `DATA_DIR` stops startup. |
+| `WORKSPACE_DIR` | `workspace` next to `DATA_DIR` | The only folder the agent may write to. It must not contain `DATA_DIR` or sit inside it, also through a link, or lie in a hidden folder. |
+| `FS_READ_ROOTS` | empty | Extra folders the agent may read. The workspace is always readable. An entry that contains `DATA_DIR`, also through a link, stops startup. |
 
 ### HTTP
 
@@ -45,11 +46,11 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `HOST` | `127.0.0.1` | Bind address. `tailscale` binds to this machine's tailnet IPv4 (see [Tailscale](setup/tailscale.md)). Any address other than `127.0.0.1`, `::1` or `localhost` requires an explicit `APPROVAL_SECRET` of at least 24 characters and a `WEBHOOK_SECRET`. `0.0.0.0` or `::` outside a container also needs `ALLOW_PUBLIC_BIND=true`. See [Remote access](setup/remote-access.md). |
 | `ALLOW_PUBLIC_BIND` | `false` | Allow a wildcard `HOST` outside a container. Only behind a firewall that keeps the port off the internet. |
 | `PORT` | `8787` | TCP port. |
-| `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. A second process on the same socket refuses to start. The Host header check is skipped on the socket. |
+| `SOCKET_PATH` | unset | Listen on this Unix socket (mode `0600`) instead of TCP. A second process on the same socket refuses to start. The Host header check is skipped on the socket. It must be outside `WORKSPACE_DIR` and differ from `TAILSCALE_SERVE_SOCKET`. |
 | `ALLOWED_HOSTS` | empty | Extra `Host` header values accepted besides loopback names (on any port), for example behind a reverse proxy. Include `:port` if clients send it. |
 | `TRUSTED_PROXIES` | empty | Addresses or CIDR ranges your reverse proxy connects from, such as `127.0.0.1`. Its `X-Forwarded-For` then names the client for rate limits. Headers from any other address are ignored. See [reverse proxies](setup/remote-access.md#other-tunnels-and-reverse-proxies). |
 | `PUBLIC_ORIGIN` | unset | The one `https://` origin that proxy serves, such as `https://agent.example.com`. Turns on browser sign-in through it. Needs `TRUSTED_PROXIES`. |
-| `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |
+| `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. It must differ from `APPROVAL_SECRET`: whoever signs events must not be able to approve. |
 | `WEBHOOK_REQUIRE_TIMESTAMP` | `false` | Refuse signed events without `x-timestamp`. With a timestamp, the signature covers `<timestamp>.<body>` and the request must be within five minutes of the server clock. |
 | `ALLOW_FUNNEL_EVENTS` | `false` | Accept signed webhooks that arrive through Tailscale Funnel: timestamped `POST /events`, and `POST /hooks/<name>` for the services in [`webhooks.json`](setup/webhooks.md). Every other Funnel request is refused either way. |
 | `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
@@ -64,14 +65,14 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `TAILSCALE_USERS` | empty | Tailnet logins (`you@example.com`) allowed to operate the UI without the operator secret. Empty turns Tailscale sign-in off. |
 | `TAILSCALE_NODES` | empty | Optional device allow-list for Tailscale sign-in: MagicDNS names (`laptop` or `laptop.tailnet.ts.net`) or stable node IDs. Empty allows every untagged device of a listed user. |
 | `TAILSCALE_HOSTNAME` | unset | MagicDNS name the UI is served at, accepted as a `Host` value. `auto` asks tailscaled at startup. |
-| `TAILSCALE_SERVE_SOCKET` | unset | Private Unix socket for `tailscale serve unix:<path>`. Identity headers are read only on this socket. |
+| `TAILSCALE_SERVE_SOCKET` | unset | Private Unix socket for `tailscale serve unix:<path>`. Identity headers are read only on this socket. It must be outside `WORKSPACE_DIR`. |
 | `TAILSCALE_SOCKET` | `/var/run/tailscale/tailscaled.sock` | tailscaled's LocalAPI socket. |
 
 ### Model and engine
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`. See [Engines](architecture.md#engines). |
+| `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`, which runs Claude only: it needs `ANTHROPIC_API_KEY`, and `BRAIN` as `auto` or `anthropic`. See [Engines](architecture.md#engines). |
 | `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai` or `gemini`. `auto` picks Anthropic, then OpenAI, then Gemini, depending on which API key is set, and otherwise the offline mock. An explicit provider without its key stops startup. |
 | `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. When all fail and one was down or overloaded, the event waits and tries again as in any outage, even if a fallback failed for another reason such as a bad key. |
 | `ANTHROPIC_API_KEY` | unset | Anthropic key. |
@@ -88,11 +89,13 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 
 ### Budgets and limits
 
+The per-run and per-day limits must be above 0: `0` stops startup, since it would leave every message waiting. To pause the agent, use `always-on stop`.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MAX_TURNS_PER_RUN` | `40` | Model turns per run. |
 | `MAX_TOKENS_PER_RUN` | `400000` | Tokens per run. |
-| `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds. |
+| `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds, at least 1000. |
 | `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. When this or the token limit is used up, queued work waits until midnight UTC; you get one message about it and the control UI shows it. |
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
@@ -114,8 +117,8 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `EXECUTOR_SOCKET` | `/run/aoa-executor/command.sock` | Absolute path to the [restricted Docker executor](setup/docker-commands.md) socket. |
 | `SANDBOX_DOCKER_IMAGE` | `alpine:3.22` | Preloaded local BusyBox-compatible image. Pin an approved digest for long-lived deployments. |
 | `SANDBOX_NETWORK` | `false` | Give sandboxed commands network access. |
-| `SANDBOX_HIDE_PATHS` | empty | More paths to hide from file tools and sandboxed commands. Always hidden, whatever you set: `DATA_DIR`, `BACKUP_COPY_DIR`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`. |
-| `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command. |
+| `SANDBOX_HIDE_PATHS` | empty | More paths to hide from file tools and sandboxed commands. Always hidden, whatever you set: `DATA_DIR`, `BACKUP_COPY_DIR`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`, the settings file and every `NAME_FILE` of a secret. |
+| `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command, in milliseconds, at least 1000. |
 | `WEB_FETCH_ALLOW_PRIVATE` | `false` | Let `web_fetch` and the browser reach private and loopback addresses. Cloud metadata addresses (169.254.0.0/16, `fe80::/10`, `fd00:ec2::254`) stay blocked. |
 | `WEB_READ_UNTRUSTED` | `links` | What an untrusted session may read on the web without approval. `links`: addresses it was given or found on a page, and searches. `any`: every public address. `ask`: nothing. See [Reading the web](tools-and-agents.md#reading-the-web). |
 
@@ -155,7 +158,7 @@ Both crons are checked at startup; an invalid expression stops it.
 | --- | --- | --- |
 | `AGENT_NAME` | `Personal agent` | Label shown in the UI and routine listings. |
 | `DELIVERY_WEBHOOK_URL` | unset | Trusted HTTPS receiver for outbox messages. Loopback HTTP works for local development. See [Operating the service](operations.md#webhook-delivery). |
-| `TZ` | system | Read by the process: the time zone cron routines are evaluated in. |
+| `TZ` | system | Read by the process: the time zone cron routines are evaluated in, such as `Australia/Sydney`. An unknown one stops startup. |
 
 ### Discord
 
@@ -324,6 +327,8 @@ Every tool call is checked against the operator policy before it runs. Without a
 }
 ```
 
+The file is read strictly: an unknown key, a wrong type, an invalid regex, a `path` that does not start with `/` or `*` (except for MCP and plugin tools) or a `host` with `https://`, a port or a path is an error, because a rule that loses its condition may allow what you meant to deny.
+
 - **`rules`** are checked in order and the first match wins. A rule has a `tool` (name or glob), optional `command` (a regex tested against the command of `run_command`, `run_with_secret` or SDK `Bash`), `path` (a glob tested against the resolved path, after symlinks; `list_dir` and `search_files` without a path use the workspace) and `host` (a glob tested against the URL's hostname, ignoring case and a final dot), a `decision` of `allow`, `ask` or `deny`, and an optional `reason` shown in approval requests.
 - **`defaults`** set the decision for tools no rule matches. They are merged over the built-in defaults, and the most specific matching pattern wins. Unknown tools default to `ask`, except a [plugin](plugins.md)'s read-only tools in a trusted session. `delegate` cannot wait for approval, so `ask` refuses it in the native engine.
 - **`escalateWhenTainted`** lists tools whose `allow` becomes `ask` in an untrusted session. Setting it replaces the built-in list (writes, commands, `web_fetch`, `web_search`, `spawn_task`, `proxied_request`, `set_goal`, browser navigate, click, type, select, press and hover, SDK `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`, and all MCP tools). [`WEB_READ_UNTRUSTED`](#host-access-and-sandbox) then decides which web reads on it go ahead without asking; `rules` that say `ask` or `deny` still win. If your file sets this list, add `set_goal` to it: the heartbeat reads goals as a trusted routine, so a goal written from an untrusted session should need your approval.
@@ -342,7 +347,7 @@ Check how a call would be decided, in a trusted and an untrusted session:
 always-on policy check run_command '{"command":"df -h"}'
 ```
 
-If an edited file fails to load, the runtime logs the error and keeps the last good copy. After a restart there is none, so `serve` and `once` refuse to start until `policy.json` loads.
+If an edited `policy.json` fails to load, the runtime logs the error and keeps the last good copy. After a restart there is none, so `serve` and `once` refuse to start until `policy.json` loads.
 
 ### Permission rules
 
@@ -382,7 +387,7 @@ MCP servers to start over stdio; remote ones are added [in the control UI](tools
 }
 ```
 
-The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`. `${VAR}` in `env` values is expanded from the runtime's environment. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. Tools appear as `mcp__<server>__<tool>` and default to `ask`. A name that is longer than 64 characters, has other characters than letters, digits, `_` and `-`, or could belong to two servers is changed and ends in a short hash; it stays the same across restarts, so rules can use it.
+The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`; any other key (such as `disabled`) stops startup, so remove a server you do not want. `${VAR}` in `env` values is expanded from the runtime's environment, and the log names one that is not set. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. Tools appear as `mcp__<server>__<tool>` and default to `ask`. A name that is longer than 64 characters, has other characters than letters, digits, `_` and `-`, or could belong to two servers is changed and ends in a short hash; it stays the same across restarts, so rules can use it.
 
 MCP servers run as the service user outside the sandbox. Only configure servers you trust.
 
@@ -409,7 +414,7 @@ max_turns: 20
 You are a careful researcher. ...
 ```
 
-The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a list of tool names or globs on one line, separated by commas; omit it for the full tool set. Do not use a YAML list with a line for each tool. `model`, `max_turns` and `verify` are optional. The body is the agent's prompt. `always-on agents` lists what was loaded.
+The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a list of tool names or globs, on one line separated by commas or one `- name` to a line; omit it for the full tool set. `model`, `max_turns` and `verify` are optional. The body is the agent's prompt. A file with an unknown key, an empty `tools` or a header that cannot be read is not used, so that no limit is dropped; the other agents work, and `always-on agents` and `doctor` say what is wrong.
 
 `verify` is a shell command, such as `bun run check` or `pytest -q`, that decides whether a delegated subagent's work is done. See [Verified completion](tools-and-agents.md#verified-completion).
 
@@ -423,4 +428,4 @@ Approved skills live in `DATA_DIR/skills/`; their names and descriptions are lis
 
 ## secrets.json
 
-The catalog of secrets the agent may use. See [1Password setup](setup/1password.md) for the format.
+The catalog of secrets the agent may use. See [1Password setup](setup/1password.md) for the format. An entry with an unknown key or a wrong type is not used, and `doctor` says why.

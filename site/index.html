@@ -175,7 +175,7 @@
       </article>
       <article class="item">
         <div class="item-head"><h3>Taint tracking</h3><span class="tag">untrusted</span></div>
-        <p>A session that reads a webhook payload, email, web page, browser page or MCP output is marked untrusted. Its writes, commands, fetches and browser actions are raised to ask, and it cannot use secrets. The mark stays until you clear it.</p>
+        <p>A session that reads a webhook payload, email, web page, browser page or MCP output is marked untrusted. Its writes, commands and browser actions are raised to ask, as are web addresses the model made up, and it cannot use secrets except to sign in to a website you approve. The mark stays until you clear it.</p>
       </article>
       <article class="item">
         <div class="item-head"><h3>Sandbox</h3><span class="tag">bwrap</span></div>

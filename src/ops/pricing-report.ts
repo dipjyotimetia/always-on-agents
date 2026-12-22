@@ -1,17 +1,7 @@
 import type { Config } from "../core/config.js";
-import { brainLabel, providerForModel, type ResolvedBrain } from "../agent/brains/label.js";
+import { brainLabel, defaultModel, providerForModel } from "../agent/brains/label.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { priceFor, priceTable, pricingFileStatus, type PricingFileStatus } from "./pricing.js";
-
-/** The model each provider runs when no agent names one. */
-function defaultModel(config: Config, kind: ResolvedBrain): string {
-  switch (kind) {
-    case "anthropic": return config.anthropicModel;
-    case "openai": return config.openaiModel;
-    case "gemini": return config.geminiModel;
-    default: return "mock";
-  }
-}
 
 export type ConfiguredModel = { use: string; provider: string; model: string; source: string };
 
@@ -23,14 +13,11 @@ export function configuredModels(config: Config): ConfiguredModel[] {
     ...config.brainFallback.map((kind) => ({ use: "fallback", provider: kind, model: defaultModel(config, kind) })),
   ];
   if (config.engine === "claude-agent-sdk") wanted.push({ use: "claude-agent-sdk", provider: "anthropic", model: config.anthropicModel });
-  try {
-    for (const agent of loadAgents(config.agentsDir).values()) {
-      if (agent.model) {
-        wanted.push({ use: `agent ${agent.name}`, provider: providerForModel(agent.model) ?? primary, model: agent.model });
-      }
+  // doctor reports agent file problems on its own.
+  for (const agent of loadAgents(config.agentsDir, () => undefined).values()) {
+    if (agent.model) {
+      wanted.push({ use: `agent ${agent.name}`, provider: providerForModel(agent.model) ?? primary, model: agent.model });
     }
-  } catch {
-    // doctor reports agent file problems elsewhere
   }
   const seen = new Set<string>();
   return wanted.filter((item) => {

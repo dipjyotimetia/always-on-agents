@@ -16,7 +16,7 @@ import { WakeBus } from "../worker/wake.js";
 import { createBrainResolver } from "../agent/brains/factory.js";
 import type { RunServices } from "../agent/loop.js";
 import { runSdkAgent, sdkSandboxProblem } from "../agent/sdk-engine.js";
-import { loadAgents, type AgentDefinition } from "../agent/custom-agents.js";
+import { loadAgents } from "../agent/custom-agents.js";
 import { pruneHistory } from "../ops/retention.js";
 import { createChatAdapters, createConnectors, routeDelivery, type ChatAdapter, type Connector } from "../gateway/index.js";
 import { loadMcpConfig, McpManager } from "../tools/mcp.js";
@@ -146,10 +146,11 @@ export function createRuntime(opts: {
     ...(browser ? { browser } : {}),
     ...(tailscale ? { tailscale } : {}),
   });
-  // Policy and agent files are re-read per batch, so edits apply without a restart.
-  // A broken edit keeps the last good copy instead of stopping every run.
+  // Policy and agent files are re-read per batch, so edits apply without a restart. A broken
+  // policy.json keeps the last good copy; a broken agent file leaves out that agent alone.
   let lastPolicy = DEFAULT_POLICY;
-  let lastAgents = new Map<string, AgentDefinition>();
+  /** Agent files not in use, as last logged: they are read before every batch. */
+  let agentProblems = "";
   let lastSecrets: SecretCatalog = new Map();
   /** Set once the service has loaded every secret for redaction; one-off commands do not. */
   let secretsWarmed = false;
@@ -185,11 +186,16 @@ export function createRuntime(opts: {
   };
   const services = (): RunServices => {
     lastPolicy = reload("policy.json", () => loadPolicy(config.policyPath), lastPolicy);
-    lastAgents = reload("agents", () => loadAgents(config.agentsDir), lastAgents);
+    const problems: string[] = [];
+    const agents = loadAgents(config.agentsDir, (file, error) => { problems.push(`${file}: ${errorMessage(error)}`); });
+    if (problems.length > 0 && problems.join("; ") !== agentProblems) {
+      log.error("runtime.reload_failed", { file: "agents", message: "some agent files are not in use", error: problems.join("; ") });
+    }
+    agentProblems = problems.join("; ");
     loadSecrets();
     return {
       policy: lastPolicy,
-      agents: lastAgents,
+      agents,
       brainFor,
       ...(mcp ? { mcp } : {}),
       ...(plugins.size > 0 ? { plugins } : {}),

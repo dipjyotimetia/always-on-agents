@@ -270,11 +270,6 @@ export function saveMcpToken(db: Db, serverId: string, token: StoredToken): void
     token.refreshToken ? sealText(db, sealContext(serverId, "refreshToken"), token.refreshToken) : null, token.expiresAt ?? null, token.scope, token.issuer);
 }
 
-export function clearMcpToken(db: Db, serverId: string): void {
-  db.prepare("DELETE FROM mcp_tokens WHERE server_id = ?").run(serverId);
-  db.prepare("DELETE FROM mcp_auth_state WHERE server_id = ?").run(serverId);
-}
-
 export type PersistedAuth = {
   tokens?: unknown;
   discovery?: unknown;
@@ -441,14 +436,6 @@ export function closeElicitation(db: Db, id: string, reason: string): void {
   db.prepare(
     `UPDATE mcp_elicitations SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending','submitting')`,
   ).run(reason.slice(0, 300), nowIso(), id);
-}
-
-export function reopenElicitation(db: Db, id: string, manual: JsonObject, auto: JsonObject, requestState?: string): void {
-  db.prepare(
-    `UPDATE mcp_elicitations
-     SET status = 'pending', manual_json = ?, auto_json = ?, request_state = ?, error = NULL, updated_at = ?
-     WHERE id = ?`,
-  ).run(JSON.stringify(manual), JSON.stringify(auto), requestState ?? null, nowIso(), id);
 }
 
 export function buildInputResponses(manual: JsonObject, answers: unknown): JsonObject {

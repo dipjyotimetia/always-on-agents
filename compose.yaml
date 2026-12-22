@@ -36,6 +36,8 @@ services:
         AOA_COMMIT: "${AOA_BUILD_REVISION:-}"
     restart: unless-stopped
     init: true
+    # The runtime gives itself 30 seconds to stop; Docker's default kills it after 10.
+    stop_grace_period: 45s
     env_file:
       - path: .env
         required: false
@@ -58,8 +60,9 @@ services:
       OP_SERVICE_ACCOUNT_TOKEN_FILE: /run/secrets/op_service_account_token
       # Telemetry (OTEL_*, LANGFUSE_*, TRACE_URL_TEMPLATE) comes from .env through
       # env_file; unset means off. See docs/observability.md.
-      # .env also holds the secrets of the bundled Grafana and Langfuse
+      # .env also holds the secrets of the Tailscale, Grafana and Langfuse
       # containers. Blank them here so the agent never sees them.
+      TS_AUTHKEY: ""
       GRAFANA_ADMIN_PASSWORD: ""
       LANGFUSE_INIT_USER_PASSWORD: ""
       LANGFUSE_NEXTAUTH_SECRET: ""

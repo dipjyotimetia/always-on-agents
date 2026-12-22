@@ -6,7 +6,7 @@ import { z } from "zod";
 import { networkEnv } from "./proxy.js";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
-import { isRecord, isStringArray, parseJson, stringField } from "../util/json.js";
+import { isRecord, isStringArray, parseJson, problemsOf, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
 
 /**
@@ -30,8 +30,11 @@ export type McpServerSpec = {
 
 export type McpConfig = { servers: Record<string, McpServerSpec> };
 
-const mcpServerSpecSchema = z.object({
-  command: z.string(),
+/** Strict: a key such as "disabled" that other programs know would otherwise be ignored, and the server started. */
+const mcpServerSpecSchema = z.strictObject({
+  /** Written by many programs; stdio is the only kind here. */
+  type: z.literal("stdio").optional(),
+  command: z.string().min(1),
   args: z.array(z.string()).optional(),
   env: z.record(z.string(), z.string()).optional(),
   cwd: z.string().optional(),
@@ -41,16 +44,20 @@ export function loadMcpConfig(file: string): McpConfig {
   if (!existsSync(file)) return { servers: {} };
   const raw = parseJson(readFileSync(file, "utf8"));
   if (!isRecord(raw)) throw new Error(`${file} must hold a JSON object`);
-  const { servers: listed, mcpServers } = raw;
+  const { servers: listed, mcpServers, ...others } = raw;
+  const unknown = Object.keys(others);
+  if (unknown.length > 0) throw new Error(`${file}: unknown ${unknown.join(", ")}; the servers go under "servers"`);
+  if (listed !== undefined && mcpServers !== undefined) throw new Error(`${file} has both "servers" and "mcpServers"; keep one`);
   const entries = listed ?? mcpServers ?? {};
   if (!isRecord(entries)) throw new Error(`${file}: servers must be an object`);
   const servers: Record<string, McpServerSpec> = {};
   for (const [name, spec] of Object.entries(entries)) {
     if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) throw new Error(`invalid MCP server name: ${name}`);
-    if (!isRecord(spec) || stringField(spec, "command") === undefined) throw new Error(`MCP server ${name} needs a command`);
+    if (!isRecord(spec) || stringField(spec, "command") === undefined) throw new Error(`MCP server ${name} needs a command; add a remote server in the control UI instead`);
     const parsed = mcpServerSpecSchema.safeParse(spec);
-    if (!parsed.success) throw new Error(`invalid MCP server ${name}: ${parsed.error.message.slice(0, 200)}`);
-    servers[name] = parsed.data;
+    if (!parsed.success) throw new Error(`${file}: MCP server ${name}: ${problemsOf(parsed.error)}`);
+    const { type: _stdio, ...server } = parsed.data;
+    servers[name] = server;
   }
   return { servers };
 }
@@ -59,7 +66,11 @@ export function expandEnv(env: Record<string, string> = {}): Record<string, stri
   const { PATH: systemPath = "/usr/bin:/bin" } = process.env;
   const out: Record<string, string> = { PATH: systemPath };
   for (const [key, value] of Object.entries(env)) {
-    out[key] = value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name: string) => process.env[name] ?? "");
+    out[key] = value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name: string) => {
+      const found = process.env[name];
+      if (found === undefined) log.warn("mcp.variable_unset", { variable: name, message: `mcp.json gives ${key} the value of ${name}, which is not set` });
+      return found ?? "";
+    });
   }
   return out;
 }

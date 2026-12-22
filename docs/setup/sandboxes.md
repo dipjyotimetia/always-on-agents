@@ -74,7 +74,7 @@ kind: StatefulSet
 metadata: {name: always-on}
 spec:
   serviceName: always-on
-  replicas: 1                      # one worker holds the lease; more would only wait
+  replicas: 1                      # each replica would be another agent with its own volume
   selector: {matchLabels: {app: always-on}}
   template:
     metadata: {labels: {app: always-on}}

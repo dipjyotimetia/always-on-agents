@@ -1,7 +1,7 @@
 import type { WebReadMode } from "../core/config.js";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { isRecord, parseJson } from "../util/json.js";
+import { parseJson, problemsOf } from "../util/json.js";
 
 /**
  * Operator-owned tool policy. Every tool call is checked here before it runs:
@@ -26,17 +26,37 @@ export type PolicyRule = {
   reason?: string | undefined;
 };
 
-/** A rule as written in policy.json; keys this runtime does not know are kept. */
-const policyRuleSchema = z.looseObject({
-  tool: z.string(),
-  command: z.string().optional(),
-  path: z.string().optional(),
-  host: z.string().optional(),
+/** Tools whose path the policy may see as the model wrote it; every other path is resolved first. */
+const OWN_PATHS = /^(mcp__|plugin_)/;
+
+/**
+ * policy.json. Strict, and a condition that can never match is refused: a rule that
+ * is dropped, or loses its condition, may allow what the operator meant to deny.
+ */
+const policyRuleSchema = z.strictObject({
+  tool: z.string().min(1),
+  command: z.string().min(1).refine(isRegex, "is not a valid regular expression").optional(),
+  path: z.string().min(1).optional(),
+  host: z.string().min(1).refine((host) => !/\/|[^:]:\d+$/.test(host), "must be a host name such as *.example.com, without https://, port or path").optional(),
   decision: decisionSchema,
   reason: z.string().optional(),
+}).refine((rule) => rule.path === undefined || OWN_PATHS.test(rule.tool) || /^[/*?]/.test(rule.path), {
+  path: ["path"], message: "is matched against the full path, so it must start with / or **/",
 }) satisfies z.ZodType<PolicyRule>;
-const policyDefaultsSchema = z.record(z.string(), decisionSchema);
-const escalateSchema = z.array(z.string());
+const policySchema = z.strictObject({
+  rules: z.array(policyRuleSchema).default([]),
+  defaults: z.record(z.string(), decisionSchema).default({}),
+  escalateWhenTainted: z.array(z.string()).optional(),
+});
+
+function isRegex(source: string): boolean {
+  try {
+    new RegExp(source);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type Policy = {
   rules: PolicyRule[];
@@ -221,29 +241,13 @@ export const DEFAULT_POLICY: Policy = {
 
 export function loadPolicy(policyPath: string): Policy {
   if (!existsSync(policyPath)) return DEFAULT_POLICY;
-  const raw = parseJson(readFileSync(policyPath, "utf8"));
-  if (!isRecord(raw)) throw new Error(`${policyPath} must hold a JSON object`);
-  const { rules: rawRules, defaults: rawDefaults, escalateWhenTainted: rawEscalate } = raw;
-  const rules: PolicyRule[] = [];
-  for (const item of Array.isArray(rawRules) ? rawRules : []) {
-    const parsed = policyRuleSchema.safeParse(item);
-    if (!parsed.success) {
-      throw new Error(`invalid policy rule in ${policyPath}: ${JSON.stringify(item)}`);
-    }
-    const rule = parsed.data;
-    if (rule.command) new RegExp(rule.command);
-    rules.push(rule);
-  }
-  const defaults = policyDefaultsSchema.safeParse(rawDefaults ?? {});
-  if (!defaults.success) throw new Error(`invalid policy defaults in ${policyPath}: ${JSON.stringify(rawDefaults)}`);
-  const escalate = escalateSchema.safeParse(rawEscalate ?? DEFAULT_POLICY.escalateWhenTainted);
-  if (!escalate.success) {
-    throw new Error(`invalid policy escalateWhenTainted in ${policyPath}: ${JSON.stringify(rawEscalate)}`);
-  }
+  const parsed = policySchema.safeParse(parseJson(readFileSync(policyPath, "utf8")));
+  if (!parsed.success) throw new Error(`invalid ${policyPath}: ${problemsOf(parsed.error)}`);
+  const { rules, defaults, escalateWhenTainted } = parsed.data;
   return {
     rules,
-    defaults: { ...DEFAULT_POLICY.defaults, ...defaults.data },
-    escalateWhenTainted: escalate.data,
+    defaults: { ...DEFAULT_POLICY.defaults, ...defaults },
+    escalateWhenTainted: escalateWhenTainted ?? DEFAULT_POLICY.escalateWhenTainted,
   };
 }
 

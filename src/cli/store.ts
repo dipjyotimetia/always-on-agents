@@ -16,6 +16,7 @@ import { goalLine, listGoals, readGoalText, setGoalStatus, isGoalStatus } from "
 import { listOffers, outreachState, reopenTopic } from "../outbox/offers.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
 import { loadAgents } from "../agent/custom-agents.js";
+import { errorMessage } from "../util/errors.js";
 import { evaluatePolicy, loadPolicy, type Decision } from "../policy/policy.js";
 import {
   addStandingRule, applyStandingRules, commandFolder, listStandingRules, removeStandingRule,
@@ -201,7 +202,8 @@ export const offersReopen = (topic: string) => withStore((store) => {
 });
 
 export const agents = (options: OutputOptions) => withStore((store) => {
-  printRows([...loadAgents(store.config.agentsDir).values()], [
+  const found = loadAgents(store.config.agentsDir, (file, error) => { console.error(`${file} is not in use: ${errorMessage(error)}`); });
+  printRows([...found.values()], [
     { header: "NAME", value: (row) => row.name },
     { header: "MODEL", value: (row) => row.model ?? "default" },
     { header: "DESCRIPTION", value: (row) => row.description, fill: true },

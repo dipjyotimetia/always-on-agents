@@ -85,7 +85,7 @@ cd /opt/always-on-agents
 sudo sh -c 'set -a; . /etc/always-on-agents/env; BACKUP_PASSPHRASE_FILE=/etc/always-on-agents/backup-pass; exec sudo -E -u aoa "$(command -v bun)" dist/cli.js backup'
 ```
 
-The passphrase file must be readable by `aoa` (`chown aoa /etc/always-on-agents/backup-pass; chmod 600`). For the daily backup, set `BACKUP_PASSPHRASE_FILE` and `BACKUP_COPY_DIR` in `/etc/always-on-agents/env`, and add the copy folder to `ReadWritePaths=` with `systemctl edit always-on-agents`. No timer is needed.
+The passphrase file must be readable by `aoa`: `sudo chown aoa /etc/always-on-agents/backup-pass`, mode 600, in a folder `aoa` may enter (the guide makes it `root:aoa`, mode 750). For the daily backup, set `BACKUP_PASSPHRASE_FILE` and `BACKUP_COPY_DIR` in `/etc/always-on-agents/env`, and add the copy folder to `ReadWritePaths=` with `systemctl edit always-on-agents`. No timer is needed.
 
 ### In Docker
 
@@ -107,7 +107,7 @@ An archive written inside the container (without `--out -`) lands in the volume 
 A host cron entry for a nightly backup:
 
 ```cron
-15 3 * * * cd /home/me/always-on-agents && ./scripts/setup.sh backup --passphrase-file /home/me/.aoa-backup-pass >>backups/backup.log 2>&1
+15 3 * * * cd /home/me/always-on-agents && mkdir -p backups && ./scripts/setup.sh backup --passphrase-file /home/me/.aoa-backup-pass >>backups/backup.log 2>&1
 ```
 
 ## Restore

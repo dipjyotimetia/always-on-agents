@@ -1,4 +1,4 @@
-import type { ZodType } from "zod";
+import type { ZodError, ZodType } from "zod";
 
 /**
  * Helpers for values whose shape is only known at run time: parsed JSON,
@@ -68,4 +68,9 @@ export function expectShape<T>(schema: ZodType<T>, value: unknown, label: string
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error(`unexpected ${label}: ${parsed.error.message.slice(0, 200)}`);
   return parsed.data;
+}
+
+/** What is wrong with a file the operator wrote, in one line: where, and why. */
+export function problemsOf(error: ZodError): string {
+  return error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`).join("; ");
 }
