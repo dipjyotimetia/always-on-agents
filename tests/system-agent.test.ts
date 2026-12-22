@@ -188,14 +188,14 @@ describe("file tools and checkpoints", () => {
     expect(() => editFileTool(config, "notes/a.txt", "missing", "x")).toThrow(/not found/);
   });
 
-  it("snapshots the workspace and rolls back", () => {
+  it("snapshots the workspace and rolls back", async () => {
     const config = runtime.config;
     writeFileTool(config, "doc.md", "first");
-    const id = checkpoint(config, "test");
+    const id = await checkpoint(config, "test");
     expect(id).toBeTruthy();
     writeFileTool(config, "doc.md", "second");
-    expect(listCheckpoints(config).length).toBeGreaterThan(0);
-    rollback(config, id!, "doc.md");
+    expect((await listCheckpoints(config)).length).toBeGreaterThan(0);
+    await rollback(config, id!, "doc.md");
     expect(readFileSync(path.join(workspace, "doc.md"), "utf8")).toBe("first");
   });
 });

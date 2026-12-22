@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
+import { checkpointRefs } from "../tools/checkpoint.js";
 import type { Db } from "../core/db.js";
 import { CHANGE_TOPICS, type ChangeTopic } from "../http/ui/types.js";
 
@@ -109,6 +110,8 @@ export class ChangeWatcher {
     versions.set("control", fileMtime(config.stopPath));
     versions.set("goals", newestMtime(path.join(config.memoryDir, "goals")));
     versions.set("catalog", Math.max(newestMtime(config.skillsDir), newestMtime(config.skillsPendingDir)));
+    versions.set("webhooks", fileMtime(config.webhooksConfigPath));
+    versions.set("checkpoints", newestMtime(checkpointRefs(config)));
     return versions;
   }
 }

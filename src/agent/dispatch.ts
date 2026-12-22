@@ -10,7 +10,7 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { stageWorkspace } from "../tools/workspace.js";
-import { checkpointAsync } from "../tools/checkpoint.js";
+import { checkpoint } from "../tools/checkpoint.js";
 import {
   editFileTool, listDirTool, readFileTool, realResolve, searchFilesTool, writeFileTool,
 } from "../tools/fs.js";
@@ -526,19 +526,19 @@ async function runSystemTool(
     case "search_files":
       return await searchFilesTool(config, str("pattern"), str("path") || ".");
     case "write_file": {
-      const id = await checkpointAsync(config, `before write_file ${str("path")}`);
+      const id = await checkpoint(config, `before write_file ${str("path")}`);
       return `${writeFileTool(config, str("path"), str("content"))}${id ? ` (checkpoint ${id})` : ""}`;
     }
     case "edit_file": {
       const { replace_all: replaceAll } = args;
-      const id = await checkpointAsync(config, `before edit_file ${str("path")}`);
+      const id = await checkpoint(config, `before edit_file ${str("path")}`);
       return `${editFileTool(config, str("path"), str("old_text"), str("new_text"), replaceAll === true)}${id ? ` (checkpoint ${id})` : ""}`;
     }
     case "run_command": {
       const command = str("command");
       if (!command.trim()) throw new Error("command is required");
       const writes = /(^|[;&|]\s*)(rm|mv|cp|git\s+(checkout|reset|clean|restore)|sed\s+-i)\b|>/.test(command);
-      const id = writes ? await checkpointAsync(config, `before run_command ${command.slice(0, 120)}`) : undefined;
+      const id = writes ? await checkpoint(config, `before run_command ${command.slice(0, 120)}`) : undefined;
       const timeoutSeconds = numberField(args, "timeout_seconds");
       const result = await runCommand(config, {
         command,
@@ -822,9 +822,9 @@ async function runCandidate(
   let gate: Gate | undefined;
   let lastVerify: VerifyRun | undefined;
   let repairRounds = 0;
-  const finish = (status: SubagentStatus, report: string): SubagentReport => {
+  const finish = async (status: SubagentStatus, report: string): Promise<SubagentReport> => {
     const verification = gate ? summarize(gate, lastVerify, repairRounds) : undefined;
-    const flags = gate ? shortcutFlags(gate) : [];
+    const flags = gate ? await shortcutFlags(gate) : [];
     let final = status;
     if (status === "completed") {
       if (verification?.skipped) final = "unverified";
@@ -847,7 +847,7 @@ async function runCandidate(
     for (let turn = 0; turn < maxTurns; turn++) {
       parent.signal.throwIfAborted();
       if (parent.budgetExceeded?.()) {
-        return finish("error", `token budget exceeded${last ? `; last progress: ${last}` : ""}`);
+        return await finish("error", `token budget exceeded${last ? `; last progress: ${last}` : ""}`);
       }
       const { output, usage } = await abortable(parent.signal, () => tracedComplete(
         brain, { messages, tools, signal: parent.signal },
@@ -859,7 +859,7 @@ async function runCandidate(
       if (output.type === "message") {
         parent.live?.text(output.content, child.depth, def.name);
         const report = output.content.slice(0, 20_000);
-        if (!gate?.def.verify || gate.skipped) return finish("completed", report);
+        if (!gate?.def.verify || gate.skipped) return await finish("completed", report);
         const verifyCommand = gate.def.verify;
         const activeGate = gate;
         lastVerify = await span("aoa.verify", {
@@ -872,7 +872,7 @@ async function runCandidate(
         });
         parent.live?.text(`verify: ${lastVerify.passed ? "passed" : "failed"}`, child.depth, def.name);
         if (lastVerify.passed || repairRounds >= parent.config.verifyRepairRounds || turn + 1 >= maxTurns) {
-          return finish("completed", report);
+          return await finish("completed", report);
         }
         repairRounds += 1;
         last = report;
@@ -903,13 +903,13 @@ async function runCandidate(
       }
       if (stalled) {
         countIncident("aoa.runs.stalled", { agent: def.name });
-        return finish("error", `${stalled}${last ? `; last progress: ${last}` : ""}`);
+        return await finish("error", `${stalled}${last ? `; last progress: ${last}` : ""}`);
       }
     }
-    return finish("max_turns", last || "stopped at the turn limit without a report");
+    return await finish("max_turns", last || "stopped at the turn limit without a report");
   } catch (error) {
     if (parent.signal.aborted) throw error;
-    return finish("error", errorMessage(error));
+    return await finish("error", errorMessage(error));
   } finally {
     if (child.browser && child.browserKey) await child.browser.closePage(child.browserKey);
   }

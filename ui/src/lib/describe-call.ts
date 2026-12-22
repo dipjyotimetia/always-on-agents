@@ -128,14 +128,50 @@ export function decidedBy(actor: string | null | undefined): string {
   return actor.replace(/^tailscale:/, "");
 }
 
+/** Where an event says what it is about, best first. */
+const TEXT_KEYS = ["text", "goal", "subject", "title", "message", "instruction", "note", "report"] as const;
+
+/** Long payloads arrive cut off, which is no longer JSON: read the short fields that are whole. */
+function readCut(payload: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [, key = "", text = ""] of payload.matchAll(/"([a-z_]{1,20})":"((?:[^"\\]|\\.)*)("|$)/g)) {
+    if (key in out) continue;
+    try {
+      out[key] = JSON.parse(`"${text.replace(/\\$/, "")}"`);
+    } catch {
+      out[key] = text;
+    }
+  }
+  return out;
+}
+
+/** What a service sent, from the object it is about: an issue, a pull request, a message. */
+function subjectOf(data: Record<string, unknown>): string | undefined {
+  for (const value of [data, ...Object.values(data).filter(isRecord), ...Object.values(data).filter(isRecord).flatMap((item) => Object.values(item).filter(isRecord))]) {
+    const found = ["title", "subject", "name", "text", "message", "description"].map((key) => str(value, key)).find(Boolean);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 /** One line for an inbox event: what was said or happened, not its JSON. */
 export function eventSummary(payload: string): string {
-  const data = parse(payload);
+  const whole = parse(payload);
+  const data = Object.keys(whole).length > 0 ? whole : readCut(payload);
   const type = str(data, "type");
-  if (type === "approval") return `Approval request ${str(data, "decision") ?? "decided"}`;
-  const issue = parse(data["issue"]);
-  const text = ["text", "subject", "title", "message", "instruction", "note", "report"].map((key) => str(data, key)).find(Boolean) ?? str(issue, "title");
-  const line = text ?? payload;
+  const line = type === "approval" || type === "approval_result"
+    ? `Approval request ${str(data, "decision") ?? "decided"}`
+    : type === "webhook" ? [[str(data, "webhook"), str(data, "event")].filter(Boolean).join(" "), subjectOf(isRecord(data["data"]) ? data["data"] : { title: data["title"] })].filter(Boolean).join(": ")
+      : type === "task_result" ? `Task ${str(data, "outcome") === "error" ? "failed" : str(data, "outcome") === "stopped" ? "stopped" : "finished"}: ${str(data, "goal") ?? ""}`
+        : TEXT_KEYS.map((key) => str(data, key)).find(Boolean) ?? str(parse(data["body"]), "note") ?? str(parse(data["issue"]), "title") ?? payload;
   const flat = line.replace(/\s+/g, " ").trim();
   return flat.length > 90 ? `${flat.slice(0, 90)}…` : flat;
+}
+
+/** A stored session summary without its markers: what the agent said, not the results its tools gave. */
+export function summaryText(summary: string): string {
+  return summary.split(/(?:^|\n)(?=(?:assistant|tool): )/)
+    .filter((part) => !part.startsWith("tool: "))
+    .map((part) => part.replace(/^assistant: /, "").trim())
+    .filter(Boolean).join(" ");
 }

@@ -3,7 +3,7 @@ import type { RoutineSaveOptions, WebhookAddOptions } from "./store.js";
 import { Argument, Command, InvalidArgumentError, Option } from "commander";
 import { RESOLVED_BRAINS } from "../core/config.js";
 import { appVersion, buildReport } from "../core/version.js";
-import { WEBHOOK_TYPES } from "../webhooks/config.js";
+import { WEBHOOK_TYPES } from "../http/ui/types.js";
 import { loadEnvFile } from "./env-file.js";
 
 /**

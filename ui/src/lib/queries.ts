@@ -33,6 +33,9 @@ export const keys = {
   outreach: ["outreach"],
   system: ["system"],
   plugins: ["plugins"],
+  webhooks: ["webhooks"],
+  checkpoints: ["checkpoints"],
+  checkpoint: (id: string) => ["checkpoints", "detail", id],
   browserTabs: ["browser", "tabs"],
   browserFrame: (key: string) => ["browser", "frame", key],
 } as const;
@@ -70,7 +73,9 @@ const allSessions = (data: Pages<SessionsResponse>) => ({ sessions: data.pages.f
 const allEntries = (data: Pages<AuditResponse>) => ({ entries: data.pages.flatMap((page) => page.entries) });
 const allCalls = (data: Pages<ToolCallsResponse>) => ({ calls: data.pages.flatMap((page) => page.calls) });
 const allEvents = (data: Pages<EventsResponse>) => ({ events: data.pages.flatMap((page) => page.events) });
-const allOutbox = (data: Pages<OutboxResponse>) => ({ outbox: data.pages.flatMap((page) => page.outbox) });
+const allOutbox = (data: Pages<OutboxResponse>) => ({
+  outbox: data.pages.flatMap((page) => page.outbox), receiver: data.pages[0]?.receiver ?? true,
+});
 
 /** Paged lists: newest first, one page fetched per "Load more". A refetch reloads every loaded page. */
 export const useSessions = () => useInfiniteQuery({
@@ -202,6 +207,25 @@ export const usePlugins = () => useQuery({
   refetchInterval: PLUGINS_POLL_MS,
 });
 
+export const useWebhooks = () => useQuery({
+  queryKey: keys.webhooks,
+  queryFn: ({ signal }) => call(api.webhooks, {}, signal),
+});
+
+export const useCheckpoints = () => useQuery({
+  queryKey: keys.checkpoints,
+  queryFn: ({ signal }) => call(api.checkpoints, {}, signal),
+});
+
+/** Comparing reads the whole workspace, so it is not repeated on focus or on a timer. */
+export const useCheckpoint = (id: string | null) => useQuery({
+  queryKey: keys.checkpoint(id ?? ""),
+  queryFn: ({ signal }) => call(api.checkpoint, { params: { id: id ?? "" } }, signal),
+  enabled: id !== null,
+  refetchOnWindowFocus: false,
+  retry: false,
+});
+
 export const useBrowserTabs = () => useQuery({
   queryKey: keys.browserTabs,
   queryFn: ({ signal }) => call(api.browserTabs, {}, signal),
@@ -226,7 +250,7 @@ export const useOutreach = () => useQuery({
 
 /** What each "changed" topic of the live feed can change. */
 export const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
-  events: [keys.dashboard, ["events"], keys.tasks],
+  events: [keys.dashboard, ["events"], keys.tasks, keys.webhooks],
   outbox: [keys.dashboard, keys.outbox],
   approvals: [keys.dashboard, keys.approvals, ["session"], keys.tasks],
   sessions: [keys.dashboard, keys.sessions, ["session"]],
@@ -242,7 +266,9 @@ export const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
   tool_calls: [keys.toolCalls],
   control: [keys.dashboard],
   goals: [keys.dashboard, keys.goals],
-  catalog: [keys.catalog],
+  catalog: [keys.catalog, keys.dashboard],
+  webhooks: [keys.webhooks, keys.dashboard, keys.schedules],
+  checkpoints: [keys.checkpoints],
 };
 
 export function topicKeys(topics: readonly ChangeTopic[]): QueryKey[] {
@@ -258,8 +284,8 @@ export function topicKeys(topics: readonly ChangeTopic[]): QueryKey[] {
   return out;
 }
 
-/** Memory files have no change topic: a finished run refetches them. */
-export const RUN_END_KEYS: readonly QueryKey[] = [keys.memory];
+/** Memory and workspace files have no change topic: a finished run refetches them. */
+export const RUN_END_KEYS: readonly QueryKey[] = [keys.memory, keys.checkpoints];
 
 export function invalidate(client: QueryClient, queryKeys: readonly QueryKey[]): void {
   for (const queryKey of queryKeys) void client.invalidateQueries({ queryKey });

@@ -10,16 +10,16 @@
  */
 import * as z from "zod/mini";
 import {
-  BROWSER_KEYS, DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES, MAX_PRESS_MS,
+  BROWSER_KEYS, DELIVERY_DECISIONS, GOAL_SLUG, GOAL_STATUSES, MAX_PRESS_MS, WEBHOOK_ENCODINGS, WEBHOOK_TYPES,
   type ApprovalDecisionResponse, type ApprovalsResponse, TOOL_CALL_FILTERS, type ToolCallsResponse, type AuditVerifyResponse, type AuditResponse, type AuthStatusResponse, type BrowserFrame, type BrowserTabsResponse,
-  type CatalogResponse,
+  type CatalogResponse, type CheckpointDetail, type CheckpointRestoredResponse, type CheckpointsResponse,
   type DashboardSnapshot, type EventsResponse, type ExposureReport, type FundWalletResponse, type GoalStatusResponse,
   type GoalsResponse, type LiveSnapshot, type McpElicitationResponse, type McpOauthStartResponse,
   type McpServerResponse, type McpTestResponse, type LoginResponse, type MemoryFileResponse, type MemoryResponse,
   type OkResponse, type OutboxResponse, type OutreachResponse, type PluginsResponse, type PolicyView, type ReopenResponse,
   type RoutineHistoryResponse, type RoutineRunResponse, type RoutineToggleResponse, type RuleResponse, type RulesResponse, type SchedulesResponse, type SecretsView,
   type SendMessageResponse, type SessionDetail, type SessionsResponse, type StopResponse, type StreamHello,
-  type SystemStatus, type TasksResponse, type UsageResponse, type WalletView, type WhoamiResponse,
+  type SystemStatus, type TasksResponse, type UsageResponse, type WalletView, type WebhookSavedResponse, type WebhooksResponse, type WhoamiResponse,
 } from "./types.js";
 
 /* ---------- route definitions ---------- */
@@ -102,6 +102,7 @@ const name = z.object({ name: segment("invalid name") });
 const rowId = (error: string) => z.object({
   id: z.pipe(z.string().check(z.regex(/^\d{1,15}$/, error)), z.transform((id) => Number.parseInt(id, 10))),
 });
+const checkpointId = z.object({ id: z.string().check(z.regex(/^[0-9a-f]{4,40}$/, "invalid checkpoint id")) });
 const tabKey = segment("key required");
 /** The operator's screen, within what a page can sensibly be laid out for. */
 const viewport = { width: int(320, 1_600, 1_280), height: int(400, 1_200, 900) };
@@ -201,6 +202,38 @@ export const controlRoutes = {
 
   plugins: route({ method: "GET", path: "/api/plugins", returns: returns<PluginsResponse>() }),
   checkPlugin: route({ method: "POST", path: "/api/plugins/:name/check", params: name, returns: returns<OkResponse>() }),
+
+  webhooks: route({ method: "GET", path: "/api/webhooks", returns: returns<WebhooksResponse>() }),
+  /** src/webhooks/config.ts checks the rest: names, header rules and secret references. */
+  saveWebhook: route({
+    method: "POST", path: "/api/webhooks",
+    body: z.object({
+      name: segment("invalid name"),
+      type: z.enum(WEBHOOK_TYPES, { error: "unknown webhook type" }),
+      events: z._default(z.array(z.string()), []),
+      header: optionalText, prefix: optionalText,
+      encoding: z.optional(z.enum(WEBHOOK_ENCODINGS, { error: "encoding must be hex or base64" })),
+      enabled: z._default(z.boolean(), true),
+      /** One of these at most: the secret itself, where to read it, or true for a new one. None keeps the stored one. */
+      secret: z.optional(z.string().check(z.maxLength(8_000, "secret too long"))),
+      secretRef: optionalText,
+      newSecret: z._default(z.boolean(), false),
+      /** Refuse to change a webhook that exists. */
+      create: z._default(z.boolean(), false),
+    }),
+    returns: returns<WebhookSavedResponse>(),
+  }),
+  removeWebhook: route({ method: "POST", path: "/api/webhooks/:name/remove", params: name, returns: returns<OkResponse>() }),
+
+  checkpoints: route({ method: "GET", path: "/api/checkpoints", returns: returns<CheckpointsResponse>() }),
+  checkpoint: route({ method: "GET", path: "/api/checkpoints/:id", params: checkpointId, returns: returns<CheckpointDetail>() }),
+  restoreCheckpoint: route({
+    method: "POST", path: "/api/checkpoints/:id/restore",
+    params: checkpointId,
+    /** Without a file, the whole workspace. */
+    body: z.object({ file: z.optional(z.string().check(z.minLength(1, "invalid file"), z.maxLength(4_000, "invalid file"))) }),
+    returns: returns<CheckpointRestoredResponse>(),
+  }),
 
   browserTabs: route({ method: "GET", path: "/api/browser", returns: returns<BrowserTabsResponse>() }),
   browserFrame: route({
@@ -304,6 +337,14 @@ export const controlRoutes = {
   pauseRoutine: route({ method: "POST", path: "/api/routines/:name/pause", params: name, returns: returns<RoutineToggleResponse>() }),
   resumeRoutine: route({ method: "POST", path: "/api/routines/:name/resume", params: name, returns: returns<RoutineToggleResponse>() }),
   runRoutine: route({ method: "POST", path: "/api/routines/:name/run", params: name, returns: returns<RoutineRunResponse>() }),
+  /** Turn on a routine the runtime brings (heartbeat, dream), or change its times. */
+  enableRoutine: route({
+    method: "POST", path: "/api/routines/:name/enable",
+    params: name,
+    body: z.object({ cron: optionalText }),
+    returns: returns<RoutineToggleResponse>(),
+  }),
+  cancelTimer: route({ method: "POST", path: "/api/timers/:id/cancel", params: rowId("invalid timer id"), returns: returns<OkResponse>() }),
   approveSkill: route({ method: "POST", path: "/api/skills/:name/approve", params: name, returns: returns<OkResponse>() }),
   rejectSkill: route({ method: "POST", path: "/api/skills/:name/reject", params: name, returns: returns<OkResponse>() }),
   retryEvent: route({

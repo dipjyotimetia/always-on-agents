@@ -7,6 +7,7 @@ import { LoadMore, QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Disclosure, JsonBlock, Panel, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { eventSummary } from "../lib/describe-call.js";
+import { eventStatus, tone } from "../lib/format.js";
 import { keys, useAction, useEvents, useOutbox } from "../lib/queries.js";
 import { sessionHref, type ViewProps } from "../lib/route.js";
 
@@ -14,7 +15,7 @@ const STATUSES = ["", "pending", "running", "failed", "dead", "done"] as const;
 type StatusFilter = (typeof STATUSES)[number];
 
 const STATUS_LABELS: Record<StatusFilter, string> = {
-  "": "All", pending: "Waiting", running: "Running", failed: "Retrying", dead: "Gave up", done: "Done",
+  "": "All", pending: "Waiting", running: "Running", failed: "Trying again", dead: "Gave up", done: "Done",
 };
 
 function RetryButton({ event }: { event: EventRow }) {
@@ -59,7 +60,7 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
                 className: "cell-status",
                 render: (row) => (
                   <>
-                    <StatusBadge status={row.status} />
+                    <Badge tone={tone(row.status)}>{eventStatus(row.status)}</Badge>
                     {row.lastError && row.status !== "done" ? <p className="cell-error">{row.lastError}</p> : null}
                   </>
                 ),
@@ -127,6 +128,12 @@ function Outbox() {
     <Panel title="Outgoing messages" flush>
       <QueryView query={outbox} skeleton={<Skeleton lines={6} />}>
         {(data) => (
+          <>
+          {data.receiver ? null : (
+            <p className="banner banner-warn">
+              Nothing delivers these messages: no chat, email or delivery webhook is set up. They wait here, and go out once you add one and restart the agent.
+            </p>
+          )}
           <DataTable
             rows={data.outbox}
             wide
@@ -147,10 +154,12 @@ function Outbox() {
                 ),
               },
               { header: "Tries", num: true, render: (row) => row.attempts },
-              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
+              { header: "Queued", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
+              { header: "Delivered", className: "nowrap muted", render: (row) => (row.sentAt ? <Ago at={row.sentAt} /> : "—") },
               { header: "Actions", bare: true, render: (row) => <DeliveryActions row={row} /> },
             ]}
           />
+          </>
         )}
       </QueryView>
       <LoadMore query={outbox} />

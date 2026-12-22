@@ -4,6 +4,7 @@ import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { bool, isRecord, str, strings } from "../lib/guards.js";
+import { plural } from "../lib/format.js";
 import { useSecrets } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
 
@@ -39,7 +40,7 @@ export function Secrets() {
               items={[
                 { term: "Catalog", value: view.path, mono: true },
                 { term: "1Password", value: view.onePassword ? "service account configured" : "not configured (op:// secrets will fail)" },
-                { term: "Local vault", value: `${view.vault.length} sealed entries. Catalog refs use vault:name` },
+                { term: "Local vault", value: `${plural(view.vault.length, "sealed entry", "sealed entries")}. Catalog refs use vault:name` },
               ]}
             />
             {view.error ? <><p className="banner banner-bad">Some of the catalog is not in use.</p><pre className="code">{view.error}</pre></> : null}
@@ -74,6 +75,7 @@ export function Secrets() {
                 { header: "Kind", render: (entry) => <Badge>{entry.kind}</Badge> },
                 { header: "Label", className: "wrap", render: (entry) => entry.label },
                 { header: "Version", num: true, render: (entry) => entry.version },
+                { header: "Expires", className: "nowrap", render: (entry) => (entry.expiresAt ? <Ago at={entry.expiresAt} /> : "never") },
                 { header: "Status", render: (entry) => <StatusBadge status={entry.status} tone={entry.status === "active" ? "ok" : "warn"} /> },
               ]}
             />

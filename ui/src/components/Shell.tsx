@@ -140,7 +140,7 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
       </div>
       <div className="topbar-actions">
         <span className={`pill pill-${streamTone} pill-stream`} title="Live feed connection"><span className="pill-text">{streamLabel}</span></span>
-        <span className={`pill ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}>
+        <span className={`pill pill-state ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}>
           {stopped ? "paused" : running ? `${running} running` : "idle"}
         </span>
         <Button
@@ -316,6 +316,7 @@ export function Shell({ route, navigate, loading, children }: {
   const pending = data?.metrics.deferredPending ?? 0;
   const waiting: Waiting = data ? {
     approvals: pending, mcp: data.mcp.elicitations.length, logs: deadEvents(data) + data.metrics.outboxFailed,
+    agents: data.pendingSkills, plugins: data.plugins.length, webhooks: data.webhookProblems.length,
   } : {};
   const stream = streamNotice(status);
   const notices = [...(data ? blockers(data) : []), ...(stream ? [stream] : [])];

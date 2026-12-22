@@ -9,8 +9,9 @@ import type { Config } from "../src/core/config.js";
 import { createIngressServer } from "../src/http/server.js";
 import { setPassword } from "../src/operator/sessions.js";
 import { saveRoutine } from "../src/timers/routines.js";
-import { putVault } from "../src/vault/store.js";
+import { listVault, putVault, revealVault } from "../src/vault/store.js";
 import { loadWebhooks, parseWebhook, writeWebhook } from "../src/webhooks/config.js";
+import { listWebhooks, removeWebhook, saveWebhook } from "../src/webhooks/manage.js";
 import { readWebhook, verifyWebhook, wantsEvent } from "../src/webhooks/verify.js";
 import type { TailscaleClient } from "../src/http/tailscale.js";
 
@@ -66,6 +67,61 @@ const now = () => String(Math.floor(Date.now() / 1000));
 const configure = (name: string, entry: Record<string, unknown>) => writeWebhook(runtime.config.webhooksConfigPath, name, entry);
 const stored = () => runtime.db.query<{ source: string; source_id: string; payload: string; routine: string | null }, []>(
   "SELECT source, source_id, payload, routine FROM events ORDER BY id").all();
+
+describe("managing webhooks", () => {
+  const save = (input: Partial<Parameters<typeof saveWebhook>[1]> = {}) => saveWebhook(runtime, { name: "github", type: "github", events: [], ...input });
+  const sealed = () => revealVault(runtime.db, runtime.config, "webhook-github");
+
+  it("makes a secret once, and keeps it through edits", async () => {
+    const { secret } = save({ create: true });
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(sealed()).toBe(secret ?? "");
+    expect(save({ events: ["issues.opened", " "], enabled: false })).toEqual({ secret: null });
+    expect(sealed()).toBe(secret ?? "");
+    const { webhooks, problems } = await listWebhooks(runtime);
+    expect(problems).toEqual([]);
+    expect(webhooks).toEqual([{
+      name: "github", type: "github", enabled: false, events: ["issues.opened"], header: null, prefix: null, encoding: null,
+      secretRef: "vault:webhook-github", secretProblem: null, url: `http://${runtime.config.host}:${runtime.config.port}/hooks/github`, lastEventAt: null,
+    }]);
+  });
+
+  it("refuses to replace one by adding, a service's own secret left out, and settings that do not fit", () => {
+    save();
+    expect(() => save({ create: true })).toThrow(/already a webhook/);
+    expect(() => save({ name: "stripe", type: "stripe" })).toThrow(/shows you the signing secret/);
+    expect(() => save({ name: "shop", type: "hmac" })).toThrow(/needs the header/);
+    expect(() => save({ name: "email" })).toThrow(/reserved/);
+    expect(() => save({ secret: "a", secretRef: "env:B" })).toThrow(/not both/);
+    expect(() => save({ secret: "  " })).toThrow(/empty/);
+    // Nothing is sealed for a webhook that was refused.
+    expect(listVault(runtime.db).map((row) => row.name).filter((name) => name.startsWith("webhook-"))).toEqual(["webhook-github"]);
+  });
+
+  it("retires its own secret when it is removed or kept elsewhere, and no other", async () => {
+    const status = (name: string) => listVault(runtime.db).find((row) => row.name === name)?.status;
+    save();
+    save({ secretRef: "vault:hook" });
+    expect(status("webhook-github")).toBe("retired");
+    removeWebhook(runtime, "github");
+    expect(status("hook")).toBe("active");
+    expect(() => removeWebhook(runtime, "github")).toThrow(/no webhook/);
+    save({ secretRef: "env:NOT_SET_ANYWHERE" });
+    save({ name: "lost", secretRef: "vault:nowhere" });
+    save({ name: "one", secretRef: "op://a/b/c" });
+    const { webhooks } = await listWebhooks(runtime, { onePassword: false });
+    expect(webhooks.map((row) => row.secretProblem)).toEqual([
+      "NOT_SET_ANYWHERE is not set in the agent's environment", "vault:nowhere is not in the vault", "1Password is not set up, so this secret cannot be read",
+    ]);
+  });
+
+  it("removes an entry with a mistake", () => {
+    writeFileSync(runtime.config.webhooksConfigPath, JSON.stringify({ webhooks: { bad: { type: "nope" } } }));
+    expect(loadWebhooks(runtime.config.webhooksConfigPath).problems).toHaveLength(1);
+    removeWebhook(runtime, "bad");
+    expect(loadWebhooks(runtime.config.webhooksConfigPath).problems).toEqual([]);
+  });
+});
 
 describe("webhook signatures", () => {
   const check = (entry: Record<string, unknown>, secret: string, headers: Record<string, string>, body: string) =>

@@ -27,15 +27,16 @@ export type RoutineDraft = {
   skill: string;
 };
 
-export function routineDraft(routine?: RoutineRow): RoutineDraft {
+/** `source` starts a new routine on that event source. */
+export function routineDraft(routine?: RoutineRow, source?: string): RoutineDraft {
   const trigger = routine?.trigger;
   return {
     name: routine?.name ?? "",
     instruction: routine?.instruction ?? "",
-    start: trigger ? "event" : routine?.everySeconds ? "every" : "cron",
+    start: trigger || source ? "event" : routine?.everySeconds ? "every" : "cron",
     cron: routine?.cron ?? "0 9 * * *",
     minutes: routine?.everySeconds ? String(routine.everySeconds / 60) : "60",
-    source: trigger?.source ?? "email",
+    source: trigger?.source ?? source ?? "email",
     where: (trigger?.where ?? []).map((condition, id) => ({ ...condition, id })),
     maxPerHour: String(trigger?.maxPerHour ?? 6),
     agent: routine?.agent ?? "",
@@ -45,7 +46,8 @@ export function routineDraft(routine?: RoutineRow): RoutineDraft {
 
 export function addCondition(where: readonly Condition[], source: string): Condition[] {
   const id = Math.max(-1, ...where.map((item) => item.id)) + 1;
-  return [...where, { id, field: source === "email" ? "from" : "", op: source === "email" ? "equals" : "contains", value: "" }];
+  const webhook = source !== "email" && source !== "plugin" && where.length === 0;
+  return [...where, { id, field: source === "email" ? "from" : webhook ? "event" : "", op: source === "email" || webhook ? "equals" : "contains", value: "" }];
 }
 
 type RoutineBody = CallArgs<ControlRoutes["saveRoutine"]>["body"];

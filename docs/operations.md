@@ -305,7 +305,7 @@ Use `serve` to process routine events continuously, or run `always-on once` afte
 
 ### Heartbeat and goals
 
-The heartbeat is a routine named `heartbeat` that advances the agent's active goals. Turn it on with `HEARTBEAT_CRON` (provisioned on every start) or with `always-on heartbeat enable [cron]`, and pause it with `always-on heartbeat disable`. Its instruction is fixed in code; the routine's stored instruction is not used. When it fires with no active goals and no offer allowed, it records a quiet outcome without calling the model, so an idle heartbeat costs nothing but a run-log row (it still counts toward `MAX_RUNS_PER_DAY`).
+The heartbeat is a routine named `heartbeat` that advances the agent's active goals. Turn it on with `HEARTBEAT_CRON` (provisioned on every start) or with `always-on heartbeat enable [cron]` or under **Schedules** in the control UI, and pause it with `always-on heartbeat disable`. While `HEARTBEAT_CRON` is set, only that setting changes the time. Its instruction is fixed in code; the routine's stored instruction is not used. When it fires with no active goals and no offer allowed, it records a quiet outcome without calling the model, so an idle heartbeat costs nothing but a run-log row (it still counts toward `MAX_RUNS_PER_DAY`).
 
 ```bash
 always-on heartbeat enable "0 9-18 * * 1-5"
@@ -316,7 +316,7 @@ always-on offers
 always-on offers reopen tidy-downloads
 ```
 
-The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time.
+The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one.
 
 ### Start on an event
 
@@ -345,23 +345,7 @@ When Discord is configured, notifications and approval requests go there instead
 
 ## Control UI
 
-Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite into `dist/ui` by `bun run build` and served by the agent itself: no second server, no CDN, no third-party origin. It has:
-
-- **Overview**: what the agent is doing, how much of today's run and token limits is used, everything that waits for you (approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries), goals, recent runs and a live activity feed. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every view.
-- **Live runs**: every model turn, assistant message and tool call as it happens, including fan-out subagents. It also lists background tasks, with a button to [stop one](tools-and-agents.md#stopping-a-task).
-- **Conversations**: every session's transcript, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). Untrusted sessions can be cleared here.
-- **Approvals**: approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command or message to read, and keeps the exact stored arguments one click away. The history shows who decided.
-- **Browser**: the pages the agent has open. Watch one, or [take it over](tools-and-agents.md#take-over-the-browser) to sign in or get past a CAPTCHA, also from a phone.
-- **Goals & outreach**: long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat routine (schedule, last run) and the outreach budget (whether an offer is allowed now, and why not), with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
-- **Schedules**: routines on a schedule or [on an event](#start-on-an-event) (create, edit, run now, pause, delete, recent runs) and pending timers.
-- **Agents & skills**: custom agents, installed skills, and agent-proposed skills to install or reject. Agent files that cannot be loaded are named.
-- **MCP servers**: add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
-- **Plugins**: what [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now.
-- **Memory**, **Usage** (spend per day and agent), **Policy** ([permission rules](configuration.md#permission-rules) to add and remove, and what `policy.json` says), **Audit log** (who changed what, [every tool call](#tool-calls-and-suspicious-activity) with the suspicious ones marked, and whether the logs are intact), **Secrets** (catalog and access log) and **Logs** (inbox events, with retry for those it gave up on; outgoing messages, with the reason a delivery failed and buttons to send it again or say whether it arrived).
-- **System**: host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process (memory, CPU, event-loop delay, child processes), the database and WAL size, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
-- A pause and resume switch for the whole agent (the STOP file), a light, dark or system theme, and keyboard shortcuts (`?` lists them: `g` then a letter, or `1`-`0`, jumps to a view; `/` focuses search).
-
-On a tablet the sidebar shrinks to a rail of icons with short labels. In portrait, lists open their detail as a separate screen with Back; in landscape the list and the detail sit side by side. On a phone, upright or on its side, the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More). A table turns into stacked cards when its panel is too narrow for the columns, and controls are larger on any touch screen.
+Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite into `dist/ui` by `bun run build` and served by the agent itself: no second server, no CDN, no third-party origin. [Control UI, screen by screen](control-ui.md) shows all 19 screens, what you can do on each, and the few things that stay in the terminal.
 
 Sign in with your [operator password](#operator-login) or [Tailscale identity](setup/tailscale.md). Until you configure a password, the dashboard accepts `APPROVAL_SECRET`. The dashboard exchanges the credential for an HttpOnly cookie and clears the old tab storage entry. Existing scripts can continue sending `x-approval-secret` after password setup. Rotate that secret separately if exposed.
 

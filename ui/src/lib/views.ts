@@ -16,11 +16,13 @@ const LOADERS: Record<ViewId, () => Promise<ViewModule>> = {
   memory: () => import("../views/Memory.js").then((module) => ({ default: module.Memory })),
   mcp: () => import("../views/McpServers.js").then((module) => ({ default: module.McpServers })),
   plugins: () => import("../views/Plugins.js").then((module) => ({ default: module.Plugins })),
+  webhooks: () => import("../views/Webhooks.js").then((module) => ({ default: module.Webhooks })),
   usage: () => import("../views/Usage.js").then((module) => ({ default: module.Usage })),
   policy: () => import("../views/Policy.js").then((module) => ({ default: module.Policy })),
   secrets: () => import("../views/Secrets.js").then((module) => ({ default: module.Secrets })),
   audit: () => import("../views/Audit.js").then((module) => ({ default: module.Audit })),
   logs: () => import("../views/Logs.js").then((module) => ({ default: module.Logs })),
+  checkpoints: () => import("../views/Checkpoints.js").then((module) => ({ default: module.Checkpoints })),
   system: () => import("../views/System.js").then((module) => ({ default: module.System })),
 };
 
@@ -49,8 +51,8 @@ const view = (id: ViewId) => lazy(() => load(id));
 export const VIEW_COMPONENTS: Record<ViewId, ComponentType<ViewProps>> = {
   overview: view("overview"), live: view("live"), sessions: view("sessions"), approvals: view("approvals"),
   browser: view("browser"), goals: view("goals"), schedules: view("schedules"), agents: view("agents"),
-  memory: view("memory"), mcp: view("mcp"), plugins: view("plugins"), usage: view("usage"), policy: view("policy"),
-  secrets: view("secrets"), audit: view("audit"), logs: view("logs"), system: view("system"),
+  memory: view("memory"), mcp: view("mcp"), plugins: view("plugins"), webhooks: view("webhooks"), usage: view("usage"), policy: view("policy"),
+  secrets: view("secrets"), audit: view("audit"), logs: view("logs"), checkpoints: view("checkpoints"), system: view("system"),
 };
 
 /** Start loading a view before it is shown. Failures wait for the real visit. */

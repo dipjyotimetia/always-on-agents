@@ -14,6 +14,8 @@ import { SUSPICION_FLAGS } from "./types.js";
 import { listToolCalls, type ToolCallFilter } from "../../ops/tool-log.js";
 import { canTrigger, readTrigger } from "../../timers/triggers.js";
 import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
+import { managedRoutines } from "../../timers/managed.js";
+import { loadWebhooks } from "../../webhooks/config.js";
 import { listVault } from "../../vault/store.js";
 import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
@@ -80,7 +82,7 @@ function sessionCursor(cursor: string | undefined): [string, string] | undefined
 export function listSessions(db: Db, limit = 100, cursor?: string): Page<SessionListRow> {
   const after = sessionCursor(cursor);
   // updated_at sits behind the transcript in each row, so the order comes from an index (READ_INDEXES in core/db.ts).
-  const rows = db.query<SessionListRow, (string | number)[]>(
+  const rows = db.query<Omit<SessionListRow, "title">, (string | number)[]>(
     `SELECT s.session_key AS sessionKey, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
             (SELECT ROUND(COALESCE(SUM(cost_usd), 0), 4) FROM run_log r
@@ -92,7 +94,24 @@ export function listSessions(db: Db, limit = 100, cursor?: string): Page<Session
      ${after ? "WHERE (s.updated_at, s.session_key) < (?, ?)" : ""}
      ORDER BY s.updated_at DESC, s.session_key DESC LIMIT ?`,
   ).all(...(after ?? []), limit + 1);
-  return page(rows, limit, (row) => `${row.updatedAt}|${row.sessionKey}`);
+  const { rows: kept, nextCursor } = page(rows, limit, (row) => `${row.updatedAt}|${row.sessionKey}`);
+  return { rows: kept.map((row) => ({ ...row, title: sessionTitle(db, row.sessionKey) })), nextCursor };
+}
+
+const TITLE_CHARS = 100;
+
+/** What the first event of a session asked or brought. Runs on a schedule are named after their routine already. */
+function sessionTitle(db: Db, sessionKey: string): string | null {
+  if (sessionKey.startsWith("routine:")) return null;
+  // An event without a session of its own runs in "ephemeral:<event id>".
+  const ephemeral = /^ephemeral:(\d{1,15})$/.exec(sessionKey)?.[1];
+  const first = db.query<{ title: string | null; webhook: string | null; event: string | null }, [string | number]>(
+    `SELECT COALESCE(payload ->> '$.text', payload ->> '$.goal', payload ->> '$.subject', payload ->> '$.title', payload ->> '$.body.note') AS title,
+            payload ->> '$.webhook' AS webhook, payload ->> '$.event' AS event
+     FROM events WHERE id = ${ephemeral ? "?" : "(SELECT MIN(id) FROM events WHERE session_key = ?)"} AND json_valid(payload)`,
+  ).get(ephemeral ? Number(ephemeral) : sessionKey);
+  const title = (first?.title ?? [first?.webhook, first?.event].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim();
+  return title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS)}…` : title || null;
 }
 
 /** Id cursor: the last row's id; rows after it have smaller ids. */
@@ -121,6 +140,7 @@ export function getSessionDetail(
   if (!row && runs.length === 0 && events.length === 0) return undefined;
   return {
     sessionKey,
+    title: sessionTitle(db, sessionKey),
     inboxId: row?.inbox_id ?? "default",
     status: row?.status ?? "open",
     tainted: Boolean(row?.tainted),
@@ -202,7 +222,7 @@ export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly =
   ).all(limit));
 }
 
-export function listSchedules(db: Db): SchedulesResponse {
+export function listSchedules(db: Db, config: Config): SchedulesResponse {
   const timers = db.query<TimerRow, []>(
     `SELECT t.id, t.kind, t.due_at AS dueAt, t.every_s AS everySeconds, t.cron, t.status,
             t.session_key AS sessionKey, substr(t.payload, 1, 600) AS payload, t.updated_at AS updatedAt
@@ -219,7 +239,8 @@ export function listSchedules(db: Db): SchedulesResponse {
        SELECT (SELECT MIN(source) FROM events WHERE inbox_id = 'default' AND source > seen.source) FROM seen WHERE seen.source IS NOT NULL
      ) SELECT source FROM seen WHERE source IS NOT NULL LIMIT 200`,
   ).all().map((row) => row.source);
-  return { routines, timers, eventSources: [...new Set(["email", "plugin", ...seen])].filter(canTrigger) };
+  const webhooks = loadWebhooks(config.webhooksConfigPath).webhooks.keys();
+  return { managed: managedRoutines(config), routines, timers, eventSources: [...new Set(["email", "plugin", ...webhooks, ...seen])].filter(canTrigger) };
 }
 
 export function getRoutineHistory(db: Db, name: string): RoutineRunRow[] {

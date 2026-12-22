@@ -25,6 +25,7 @@ Start with the [project README](../README.md) for the quick start.
 
 - [Configuration](configuration.md): every environment variable, the `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](operations.md): the CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
+- [Control UI, screen by screen](control-ui.md): every screen with a picture, and what stays in the terminal.
 - [Tools, agents and skills](tools-and-agents.md): what the agent can do, the browser, MCP, custom agents, memory and checkpoints.
 - [Plugins](plugins.md): turn on what watches outside services for the agent, and write your own.
 - [Observability](observability.md): OpenTelemetry traces and metrics, Langfuse, what content is captured, and the bundled Grafana and Langfuse stacks.

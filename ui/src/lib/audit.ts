@@ -16,6 +16,8 @@ const WORDS: Readonly<Record<string, string>> = {
   "mcp.save": "Saved an MCP server", "mcp.delete": "Deleted an MCP server", "mcp.sign_in": "Signed in to an MCP server", "mcp.answer": "Answered an MCP server",
   "browser.take_over": "Took over the browser", "browser.hand_back": "Handed the browser back", "browser.open": "Opened a page", "browser.close": "Closed a tab",
   "vault.put": "Sealed a secret", "vault.retire": "Retired a secret", "vault.reveal": "Revealed a secret",
+  "webhook.save": "Saved a webhook", "webhook.remove": "Removed a webhook", "timer.cancel": "Cancelled a timer",
+  "checkpoint.rollback": "Restored files",
   "tool_log.prune": "Dropped old tool calls",
 };
 

@@ -1,6 +1,7 @@
 import type { Db } from "../core/db.js";
 import { nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
+import { InputError } from "../util/errors.js";
 import { parseJson } from "../util/json.js";
 import { nextCronTime } from "./cron.js";
 import { setActiveAttributes, spanSync } from "../ops/telemetry.js";
@@ -108,6 +109,18 @@ export function createSchedule(
       JSON.stringify(opts.payload),
     );
   return insertedTimer(db, Number(result.lastInsertRowid));
+}
+
+/** Stop a timer the agent set. A routine's timer and a background task's follow-up have their own controls. */
+export function cancelTimer(db: Db, id: number): void {
+  withTransaction(db, () => {
+    const timer = getTimer(db, id);
+    if (!timer) throw new InputError("unknown timer", 404);
+    if (db.query("SELECT 1 FROM routines WHERE timer_id = ?").get(id)) throw new InputError("this timer belongs to a routine; pause the routine", 409);
+    if (timer.session_key?.startsWith("task:")) throw new InputError("a background task waits for this timer; stop the task instead", 409);
+    if (timer.status !== "active") throw new InputError("this timer has already fired or was cancelled", 409);
+    db.prepare("UPDATE timers SET status = 'cancelled', updated_at = ? WHERE id = ?").run(nowIso(), id);
+  });
 }
 
 /**

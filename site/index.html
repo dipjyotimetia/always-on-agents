@@ -64,7 +64,7 @@
       </ul>
     </div>
     <figure class="hero-shot">
-      <img src="assets/overview.png" width="1440" height="950" alt="The control UI overview page. Stat cards show one run in progress, two approvals waiting, the inbox count, three runs today and 6.60 dollars of spend over 14 days. Panels list the running routine, a live activity feed of tool calls, two pending approvals for send_external and run_command with Approve and Deny buttons, and recent runs.">
+      <img src="assets/overview.png" width="1440" height="950" alt="The control UI overview page. A summary shows the agent idle with today's runs and tokens against their limits, active goals, spend over 14 days and the wallet. Below it are notices to review, two actions waiting for approval with Approve and Deny buttons, and the active goals.">
     </figure>
   </div>
 </section>
@@ -200,22 +200,22 @@
   <div class="wrap">
     <p class="eyebrow">Control UI</p>
     <h2 id="screens-title">See every run as it happens</h2>
-    <p class="section-lede">The control UI ships with the runtime as a single page with no build step and no CDN. Sign in with the operator secret or with your Tailscale identity.</p>
+    <p class="section-lede">The control UI ships with the runtime and is served by it, with no CDN. Sign in with a password or with your Tailscale identity. The <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/control-ui.md">guide</a> shows all 19 screens.</p>
     <div class="gallery">
       <figure class="shot shot-wide">
-        <a href="assets/live.png"><img src="assets/live.png" width="1440" height="950" loading="lazy" alt="The Live runs page. A timestamped activity stream lists run started and run finished entries, assistant messages and tool calls such as search_sessions, write_memory and notify_user, each marked ok. A side panel says nothing is running."></a>
+        <a href="assets/live.png"><img src="assets/live.png" width="1440" height="950" loading="lazy" alt="The Live runs page. A timestamped activity stream lists runs that started and finished, and tool calls such as notify_user, each marked ok. Side panels show what is running and three background tasks."></a>
         <figcaption><strong>Live runs.</strong> Every model turn, assistant message and tool call, including subagents, streamed as it happens.</figcaption>
       </figure>
       <figure class="shot">
-        <a href="assets/sessions.png"><img src="assets/sessions.png" width="1440" height="950" loading="lazy" alt="The Conversations page. A session list on the left and a transcript on the right where the operator asks how full the disk is, the agent calls search_sessions and write_memory, and replies that the disk is at 71 percent. A message box at the bottom sends a new message."></a>
+        <a href="assets/sessions.png"><img src="assets/sessions.png" width="1440" height="950" loading="lazy" alt="The Conversations page. A list of sessions on the left and a transcript on the right, where the operator asks how much disk is left on the backup volume and the agent answers that 412 GB is free. A message box at the bottom sends a new message."></a>
         <figcaption><strong>Conversations.</strong> Read any session's transcript and message the agent from the composer.</figcaption>
       </figure>
       <figure class="shot">
-        <a href="assets/usage.png"><img src="assets/usage.png" width="1440" height="950" loading="lazy" alt="The Usage page. Totals for estimated spend, runs, input tokens and output tokens, a bar chart of spend per day over 14 days, and a table of runs, tokens and cost for the researcher, chat, coder and default agents."></a>
+        <a href="assets/usage.png"><img src="assets/usage.png" width="1440" height="950" loading="lazy" alt="The Usage page. Totals for estimated spend, runs, tokens and the wallet, a bar chart of spend per day over 14 days, and tables of runs, tokens and cost by agent and by day."></a>
         <figcaption><strong>Usage.</strong> Tokens and estimated spend per day and per agent.</figcaption>
       </figure>
       <figure class="shot shot-phone">
-        <a href="assets/mobile.png"><img src="assets/mobile.png" width="390" height="844" loading="lazy" alt="The Approvals page on a phone in light mode. Two pending requests show their full JSON arguments: a send_external email with a weekly report and a run_command to restart nginx with sudo. Each has Approve and Deny buttons."></a>
+        <a href="assets/mobile.png"><img src="assets/mobile.png" width="390" height="844" loading="lazy" alt="The Approvals page on a phone in light mode. Two requests wait, an email and a restic command, each with what it would do and Approve and Deny buttons."></a>
         <figcaption><strong>Approvals on a phone.</strong> The exact stored arguments, reachable over your tailnet.</figcaption>
       </figure>
     </div>

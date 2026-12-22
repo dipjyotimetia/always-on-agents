@@ -17,7 +17,7 @@ import { applyStandingRules, commandFolder, noteRuleUse } from "../policy/rules.
 import { routineRequestProblem } from "../timers/routine-request.js";
 import { loadMcpConfig, expandEnv } from "../tools/mcp.js";
 import { listSkills } from "../memory/skills.js";
-import { checkpointAsync } from "../tools/checkpoint.js";
+import { checkpoint } from "../tools/checkpoint.js";
 import { resolveForRead, resolveForSearch, resolveForWrite } from "../tools/fs.js";
 import { networkEnv } from "../tools/proxy.js";
 import { assertPublicUrl } from "../tools/web.js";
@@ -258,7 +258,7 @@ export function createPermissionGate(opts: {
       opts.grants.delete(key);
       opts.calls?.approved(options.toolUseID);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
-      if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
+      if (WRITE_TOOLS.has(name)) await checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return { behavior: "allow" };
     }
@@ -296,7 +296,7 @@ export function createPermissionGate(opts: {
         interrupt: true,
       };
     }
-    if (WRITE_TOOLS.has(name)) await checkpointAsync(opts.config, `before ${name} ${argText(input, "file_path")}`);
+    if (WRITE_TOOLS.has(name)) await checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
     if (readsUntrusted(name, opts.config)) opts.taint.value = true;
     return { behavior: "allow" };
   };

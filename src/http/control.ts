@@ -39,7 +39,11 @@ import {
 } from "./ui/contract.js";
 import { log } from "../ops/log.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { InputError } from "../util/errors.js";
+import { errorMessage, InputError } from "../util/errors.js";
+import { cancelTimer } from "../timers/store.js";
+import { enableManagedRoutine } from "../timers/managed.js";
+import { describeCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
+import { listWebhooks, removeWebhook, saveWebhook } from "../webhooks/manage.js";
 import { beginOauth, submitElicitation, testMcpServer } from "../mcp/bridge.js";
 import { McpConfigError } from "../mcp/protocol.js";
 import { safeMcpMessage } from "../mcp/sdk.js";
@@ -86,7 +90,7 @@ type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf
 
 /** One handler per contract route; a missing route or a wrong response shape fails to compile. */
 const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
-  dashboard: (_, { db, config }) => getDashboardSnapshot(db, config),
+  dashboard: (_, { db, config, deps }) => getDashboardSnapshot(db, config, deps.plugins?.notWorking()),
   sessions: ({ query }, { db }) => {
     const { rows, nextCursor } = listSessions(db, query.limit, query.cursor);
     return { sessions: rows, nextCursor };
@@ -103,7 +107,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true };
   },
-  schedules: (_, { db }) => listSchedules(db),
+  schedules: (_, { db, config }) => listSchedules(db, config),
   catalog: (_, { config }) => listCatalog(config),
   memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),
   memoryFile: ({ query }, { config }) => readMemory(config.memoryDir, query.path),
@@ -140,9 +144,9 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     const { rows, nextCursor } = listEvents(db, query.status, query.limit, query.cursor);
     return { events: rows, nextCursor };
   },
-  outbox: ({ query }, { db }) => {
+  outbox: ({ query }, { db, deps }) => {
     const { rows, nextCursor } = listOutbox(db, query.limit, query.cursor);
-    return { outbox: rows, nextCursor };
+    return { outbox: rows, nextCursor, receiver: deps.health?.idleReason("dispatcher") === undefined };
   },
   goals: (_, { db, config }) => getGoalsView(db, config),
   outreach: (_, { db, config }) => getOutreachView(db, config),
@@ -154,6 +158,29 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     await deps.plugins.checkNow(params.name);
     return { ok: true };
   },
+
+  webhooks: (_, ctx) => webhookList(ctx),
+  saveWebhook: async ({ body }, ctx) => {
+    const { secret } = saveWebhook(ctx, body);
+    const webhook = (await webhookList(ctx)).webhooks.find((row) => row.name === body.name);
+    if (!webhook) throw new HttpError(409, "the webhook was changed by someone else at the same time; reload the list");
+    return { ok: true, webhook, secret };
+  },
+  removeWebhook: ({ params }, ctx) => {
+    removeWebhook(ctx, params.name);
+    return { ok: true };
+  },
+
+  checkpoints: async (_, { config }) => {
+    const base = { enabled: config.checkpoints, workspace: config.workspaceDir };
+    try {
+      return { ...base, problem: null, checkpoints: await listCheckpoints(config, 100) };
+    } catch (error) {
+      return { ...base, problem: errorMessage(error), checkpoints: [] };
+    }
+  },
+  checkpoint: ({ params }, { config }) => describeCheckpoint(config, params.id),
+  restoreCheckpoint: async ({ params, body }, { config }) => ({ ok: true, ...await rollback(config, params.id, body.file) }),
 
   browserTabs: async (_, { db, deps }) => {
     if (!deps.browser) return { enabled: false, tabs: [] };
@@ -250,6 +277,13 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true, eventId: event.id };
   },
+  enableRoutine: ({ params, body }, { db, config }) => ({
+    ok: true, routine: routineView(enableManagedRoutine(db, config, params.name, body.cron)),
+  }),
+  cancelTimer: ({ params }, { db }) => {
+    cancelTimer(db, params.id);
+    return { ok: true };
+  },
   approveSkill: ({ params }, { config }) => {
     approveSkill(config.skillsDir, config.skillsPendingDir, params.name);
     return { ok: true };
@@ -343,6 +377,11 @@ const AUDITED: Changes = {
   pauseRoutine: ({ params }) => ({ action: "routine.pause", target: params.name }),
   resumeRoutine: ({ params }) => ({ action: "routine.resume", target: params.name }),
   runRoutine: ({ params }) => ({ action: "routine.run", target: params.name }),
+  enableRoutine: ({ params, body }) => ({ action: "routine.save", target: params.name, detail: body.cron ?? "at its usual times" }),
+  cancelTimer: ({ params }) => ({ action: "timer.cancel", target: `timer ${params.id}` }),
+  saveWebhook: ({ body }) => ({ action: "webhook.save", target: body.name, detail: `${body.type}${body.enabled ? "" : ", off"}` }),
+  removeWebhook: ({ params }) => ({ action: "webhook.remove", target: params.name }),
+  restoreCheckpoint: ({ params, body }) => ({ action: "checkpoint.rollback", target: params.id, detail: body.file }),
   approveSkill: ({ params }) => ({ action: "skill.approve", target: params.name }),
   rejectSkill: ({ params }) => ({ action: "skill.reject", target: params.name }),
   stopTask: ({ params }) => ({ action: "task.stop", target: params.id }),
@@ -366,6 +405,9 @@ function auditOf<K extends ControlRouteName>(name: K): ((input: HandlerInput<Con
   const table: { [P in ControlRouteName]?: ((input: HandlerInput<ControlRoutes[P]>) => AuditLine) | null } = AUDITED;
   return table[name] ?? null;
 }
+
+const webhookList = ({ config, db, deps }: Ctx) =>
+  listWebhooks({ config, db }, { tailscale: deps.tailscale, ...(deps.secrets ? { onePassword: deps.secrets.onePassword } : {}) });
 
 function browserOf(deps: ControlDeps): BrowserManager {
   if (!deps.browser) throw new HttpError(409, "browser control is turned off (BROWSER=false)");

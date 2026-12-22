@@ -5,13 +5,15 @@ import { getBacklogMetrics, getUsageTotals } from "../../ops/metrics.js";
 import { listApprovals } from "./api.js";
 import { listMcpServers, listPendingElicitations } from "../../mcp/store.js";
 import { listGoals } from "../../memory/goals.js";
-import type { DashboardSnapshot, SnapshotRunRow } from "./types.js";
+import { listSkills } from "../../memory/skills.js";
+import { loadWebhooks } from "../../webhooks/config.js";
+import type { DashboardSnapshot, PluginProblem, SnapshotRunRow } from "./types.js";
 
 const RECENT_RUNS = 12;
 const SHOWN_APPROVALS = 20;
 const USAGE_DAYS = 14;
 
-export function getDashboardSnapshot(db: Db, config: Config): DashboardSnapshot {
+export function getDashboardSnapshot(db: Db, config: Config, plugins: PluginProblem[] = []): DashboardSnapshot {
   return {
     at: new Date().toISOString(),
     agentName: config.agentName,
@@ -29,7 +31,18 @@ export function getDashboardSnapshot(db: Db, config: Config): DashboardSnapshot 
     offers: {
       open: db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM offers WHERE inbox_id = 'default' AND status = 'sent'").get()?.c ?? 0,
     },
+    pendingSkills: pendingSkills(config.skillsPendingDir),
+    plugins,
+    webhookProblems: loadWebhooks(config.webhooksConfigPath).problems,
   };
+}
+
+function pendingSkills(dir: string): number {
+  try {
+    return listSkills(dir).length;
+  } catch {
+    return 0;
+  }
 }
 
 /** Goal counts for the dashboard; a goals directory that cannot be listed counts as none. */

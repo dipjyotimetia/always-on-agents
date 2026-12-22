@@ -8,8 +8,8 @@ import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
 import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, JsonBlock, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
-import { eventSummary } from "../lib/describe-call.js";
-import { plural, tokens, usd } from "../lib/format.js";
+import { eventSummary, summaryText } from "../lib/describe-call.js";
+import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
 import { readDraft, writeDraft } from "../lib/drafts.js";
 import { useWorking } from "../lib/live.js";
 import { keys, useAction, useSessionDetail, useSessions } from "../lib/queries.js";
@@ -32,7 +32,7 @@ function SessionList({ sessions, current, onNew, more }: {
   const [search, setSearch] = useState("");
   const needle = useDeferredValue(search).trim().toLowerCase();
   const shown = needle
-    ? sessions.filter((row) => row.sessionKey.toLowerCase().includes(needle) || row.summary.toLowerCase().includes(needle))
+    ? sessions.filter((row) => [row.sessionKey, row.title ?? "", row.summary].some((text) => text.toLowerCase().includes(needle)))
     : sessions;
   return (
     <section className="panel split-list" aria-label="Conversations">
@@ -51,9 +51,10 @@ function SessionList({ sessions, current, onNew, more }: {
           {shown.map((row) => (
             <li key={row.sessionKey}>
               <a href={sessionHref(row.sessionKey)} className="list-item" aria-current={row.sessionKey === current ? "true" : undefined}>
-                <span className="list-title wrap">{row.sessionKey}</span>
-                {row.summary ? <span className="list-summary">{row.summary}</span> : null}
+                <span className="list-title wrap">{row.title ?? row.sessionKey}</span>
+                {summaryText(row.summary) ? <span className="list-summary">{summaryText(row.summary)}</span> : null}
                 <span className="list-meta">
+                  {row.title ? <span className="mono wrap">{row.sessionKey}</span> : null}
                   {row.lastOutcome ? <StatusBadge status={row.lastOutcome} /> : null}
                   {row.pendingApprovals ? (
                     <Badge tone="warn">{row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}</Badge>
@@ -262,9 +263,10 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
       <header className="panel-head chat-head">
         <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>Back</Button>
         <div className="chat-title">
-          <h2 className="wrap">{sessionKey ?? "New conversation"}</h2>
+          <h2 className="wrap">{data?.title ?? sessionKey ?? "New conversation"}</h2>
           {data ? (
             <p className="list-meta">
+              {data.title ? <span className="mono wrap">{sessionKey}</span> : null}
               <Badge tone="info">{data.engine}</Badge>
               {data.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
               <span>{plural(data.runs.length, "run")} · updated <Ago at={data.updatedAt} /></span>
@@ -322,7 +324,11 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
             empty="No runs yet."
             columns={[
               { header: "#", num: true, render: (row) => row.id },
-              { header: "Outcome", render: (row) => <StatusBadge status={row.outcome} /> },
+              {
+                header: "Outcome",
+                className: "cell-status",
+                render: (row) => <><StatusBadge status={row.outcome} />{row.silenceReason ? <p className="muted small wrap">{row.silenceReason}</p> : null}</>,
+              },
               { header: "Agent", render: (row) => row.agent ?? "main" },
               { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
               { header: "Cost", num: true, render: (row) => (row.costUsd ? usd(row.costUsd) : "—") },
@@ -351,9 +357,9 @@ function Detail({ sessionKey, composing, onBack, queued, setQueued, navigate }: 
             columns={[
               { header: "#", num: true, render: (row) => row.id },
               { header: "Source", render: (row) => <Badge tone="info">{row.source}</Badge> },
-              { header: "Status", render: (row) => <StatusBadge status={row.status} /> },
+              { header: "Status", render: (row) => <Badge tone={tone(row.status)}>{eventStatus(row.status)}</Badge> },
               {
-                header: "Payload",
+                header: "What",
                 render: (row) => (
                   <Disclosure summary={eventSummary(row.payload)}>
                     <JsonBlock value={row.payload} />
