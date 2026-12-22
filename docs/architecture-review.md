@@ -10,19 +10,24 @@ The review below describes earlier revisions. Current deployments use [operator 
 
 The SQLite inbox, timers, lease and outbox are a good fit for one personal agent. A durable inbox absorbs bursts while providers are slow. The worker renews its lease and propagates cancellation. Approval records keep exact arguments and the outbox separates delivery retries from model spend. Retain these boundaries. Split privileged execution first if stronger isolation is needed.
 
+The diagram shows how commands run today, with the changes listed above. [Where things run](architecture.md#where-things-run) has the whole picture.
+
 ```mermaid
 flowchart TD
   A[Inbox and timers] --> B[Leased worker]
-  B --> C[Native policy and approvals]
+  B --> C[Policy and approvals]
   C --> D[File tools and checkpoints]
   C --> E[Command runner]
   B --> F[Operator verification]
   F --> E
-  E --> G[Local Docker daemon]
-  G --> H[Temporary container]
-  H --> I[(Shared workspace)]
+  E --> G[Executor service, separate account]
+  G --> H[Temporary container on a snapshot]
+  H -->|Checked changes| I[(Workspace)]
+  E --> L[bubblewrap]
+  L --> I
   D --> I
-  C --> J[Browser and MCP]
+  C --> J[Browser through the address-checking proxy]
+  C --> M[MCP servers and plugins]
   B --> K[(SQLite outbox)]
 ```
 

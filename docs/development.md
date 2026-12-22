@@ -8,7 +8,14 @@ src/
   index.ts          library exports
   core/             config, SQLite schema, runtime wiring, STOP switch, budgets
   agent/            native loop, Agent SDK engine, dispatch, tool registry, custom agents, brains/
-  inbox/ outbox/ timers/ worker/ permissions/ policy/ secrets/ memory/ ops/
+  cli/              the command tree and each command's work
+  inbox/ outbox/ timers/ worker/      durable events, delivery, schedules, the leased worker
+  permissions/ policy/ operator/      approvals, rules, operator sessions
+  secrets/ vault/ wallet/             secret broker, sealed values, spend ledger
+  memory/ ops/                        memory, goals and skills; telemetry, backup, audit, updates
+  mcp/              remote MCP servers added in the control UI
+  webhooks/         signed events from outside services
+  executor.ts       the separate Docker command service
   gateway/          Discord adapter and AgentMail connector
   plugins/          plugin interface, host and built-in plugins
   http/             server, control API, auth, rate limits, tailscaled client, ui/
@@ -21,8 +28,8 @@ ui/                 the control UI: React + Vite single-page app, built to dist/
 tests/              bun:test suites
 scripts/            maintenance scripts, including the UI smoke test (ui-smoke.ts)
 examples/           sample policy, MCP config, secrets catalog, plugins, agents and skills
-deploy/             systemd unit, env template, Tailscale serve config for Docker
-docs/               this documentation
+deploy/             systemd units, env template, Tailscale serve config, the Docker Sandboxes kit
+docs/               this documentation; assets/ holds the README media
 ```
 
 One line per module is in the [module map](architecture.md#module-map).

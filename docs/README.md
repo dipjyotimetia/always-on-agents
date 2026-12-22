@@ -4,7 +4,7 @@ Start with the [project README](../README.md) for the quick start.
 
 ## Understand it
 
-- [Architecture](architecture.md): how the runtime works, the module map, the event lifecycle, engines, and the trust and taint model.
+- [Architecture](architecture.md): how the runtime works, where each part runs, the module map, the event lifecycle, engines, and the trust and taint model.
 - [Security model and limits](security.md): the boundaries, what the agent cannot reach, and known limits.
 
 ## Set it up

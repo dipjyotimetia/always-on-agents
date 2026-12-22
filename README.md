@@ -152,22 +152,53 @@ The whole agent runs inside a sandbox with no privileges, no kernel features and
 ## How it works
 
 ```mermaid
-flowchart TD
-    Ingress["Webhook, CLI, Discord, email or control UI"] --> Inbox[("SQLite inbox")]
-    Timers[("Follow-ups and routines")] --> Scheduler["Scheduler"]
-    Scheduler -->|"Insert due event"| Inbox
-    Inbox -->|"Claim ready events"| Worker["Leased worker"]
-    Worker -->|"Batch by session"| Run["Bounded agent run"]
-    Run <-->|"Load and save context"| Memory[("Sessions and file-backed memory")]
-    Run <-->|"Messages and tool calls"| Model["Model provider"]
-    Run -->|"Schedule a follow-up"| Timers
-    Run -->|"Queue a notification or approval request"| Outbox[("SQLite outbox")]
-    Outbox --> Dispatcher["Dispatcher"]
-    Dispatcher -->|"Deliver with idempotency key"| Receiver["Chat adapter, connector or webhook receiver"]
-    Run -->|"Record a quiet outcome"| Silence["Run log"]
+flowchart TB
+    subgraph Sources["What wakes it"]
+        direction LR
+        You(["You: control UI, Discord, CLI"])
+        World(["Email, webhooks, plugins"])
+    end
+
+    subgraph Service["One Bun process, on your machine or in any sandbox"]
+        Inbox[("Inbox<br/>deduplicated, in order per session")]
+        Scheduler["Scheduler<br/>routines, follow-ups, heartbeat"]
+        Worker["Leased worker<br/>several sessions at once"]
+        Run["Bounded run<br/>native loop or Claude Agent SDK"]
+        Policy{"Policy and your rules"}
+        Approval[("Waiting for approval<br/>exact arguments stored")]
+        Tools["Tools<br/>files, web, browser, MCP, plugins, secrets"]
+        Outbox[("Outbox<br/>idempotency keys")]
+        Memory[("Sessions, memory, goals")]
+    end
+
+    Shell["Command sandbox<br/>bubblewrap or Docker, offline by default"]
+    Model(["Model provider<br/>Anthropic, OpenAI, Gemini"])
+    Out(["Discord, email, your webhook"])
+
+    You -->|"trusted"| Inbox
+    World -->|"always untrusted"| Inbox
+    Scheduler -->|"insert due event"| Inbox
+    Inbox -->|"claim by session"| Worker
+    Worker --> Run
+    Run <--> Model
+    Run <--> Memory
+    Run -->|"spawn a background task"| Inbox
+    Run -->|"every tool call"| Policy
+    Policy -->|"allow"| Tools
+    Policy -->|"ask"| Approval
+    Approval -->|"you approve: run once"| Tools
+    Tools --> Shell
+    Run -->|"schedule a follow-up"| Scheduler
+    Run -->|"message or approval request"| Outbox
+    Outbox -->|"dispatcher"| Out
+
+    classDef store fill:#26301d,stroke:#8aa45f,color:#f4f6ee
+    classDef gate fill:#ddf69b,stroke:#5c7430,color:#1f2a1b
+    class Inbox,Outbox,Memory,Approval store
+    class Policy gate
 ```
 
-Events land in a durable inbox. A leased worker claims them per session and starts a bounded run. The run calls the model and tools through the operator policy, and anything that needs you is stored as an approval request and delivered through the outbox. See [Architecture](docs/architecture.md) for the full lifecycle, the module map and the trust model.
+Events land in a durable inbox. A leased worker claims them per session and starts a bounded run. Every tool call goes through the policy, and what needs you is stored with its exact arguments and runs once, after you approve. See [Architecture](docs/architecture.md) for the lifecycle, [where things run](docs/architecture.md#where-things-run), the module map and the trust model.
 
 ## Run it from source
 
@@ -211,7 +242,7 @@ Add-ons for either setup:
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): primitives, module map, event lifecycle, engines, trust and taint.
+- [Architecture](docs/architecture.md): diagrams, primitives, module map, event lifecycle, engines, trust and taint.
 - [Plugins](docs/plugins.md): follow accounts on [X](docs/setup/x.md), or write your own.
 - [Configuration](docs/configuration.md): every environment variable, `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](docs/operations.md): CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
@@ -219,6 +250,7 @@ Add-ons for either setup:
 - [Observability](docs/observability.md): OpenTelemetry, Langfuse, and the bundled Grafana and Langfuse stacks.
 - [Security model and limits](docs/security.md).
 - [Run it inside a sandbox](docs/setup/sandboxes.md): Docker Sandboxes, gVisor, Kubernetes and proxy-only networks.
+- [Webhooks](docs/setup/webhooks.md) from GitHub, GitLab, Stripe, Slack and others, and [remote access](docs/setup/remote-access.md).
 - Setup: [quick start](docs/setup/quickstart.md), [systemd](docs/setup/linux-systemd.md), [Docker](docs/setup/docker.md), [Tailscale](docs/setup/tailscale.md), [1Password](docs/setup/1password.md), [Discord](docs/setup/discord.md), [Email](docs/setup/email.md).
 - [Development](docs/development.md): scripts, typing and lint rules, tests, extending the runtime, CI.
 
