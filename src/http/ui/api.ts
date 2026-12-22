@@ -79,20 +79,19 @@ function sessionCursor(cursor: string | undefined): [string, string] | undefined
 
 export function listSessions(db: Db, limit = 100, cursor?: string): Page<SessionListRow> {
   const after = sessionCursor(cursor);
+  // updated_at sits behind the transcript in each row, so the order comes from an index (READ_INDEXES in core/db.ts).
   const rows = db.query<SessionListRow, (string | number)[]>(
-    `SELECT s.session_key AS sessionKey, s.inbox_id AS inboxId, s.status, s.tainted, s.updated_at AS updatedAt,
+    `SELECT s.session_key AS sessionKey, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
-            CASE WHEN json_valid(s.transcript_json) THEN json_array_length(s.transcript_json) ELSE 0 END AS messages,
-            (SELECT COUNT(*) FROM run_log r WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id) AS runs,
             (SELECT ROUND(COALESCE(SUM(cost_usd), 0), 4) FROM run_log r
               WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id) AS costUsd,
             (SELECT outcome FROM run_log r WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id
               ORDER BY r.id DESC LIMIT 1) AS lastOutcome,
             (SELECT COUNT(*) FROM deferred_calls d WHERE d.session_key = s.session_key AND d.status = 'pending') AS pendingApprovals
      FROM sessions s
-     ${after ? "WHERE s.updated_at < ? OR (s.updated_at = ? AND s.session_key < ?)" : ""}
+     ${after ? "WHERE (s.updated_at, s.session_key) < (?, ?)" : ""}
      ORDER BY s.updated_at DESC, s.session_key DESC LIMIT ?`,
-  ).all(...(after ? [after[0], after[0], after[1], limit + 1] : [limit + 1]));
+  ).all(...(after ?? []), limit + 1);
   return page(rows, limit, (row) => `${row.updatedAt}|${row.sessionKey}`);
 }
 
@@ -199,8 +198,8 @@ export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly =
             created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt, resolved_by AS resolvedBy,
             executed_at AS executedAt, substr(COALESCE(result_json, ''), 1, 2000) AS result
      FROM deferred_calls ${pendingOnly ? "WHERE status = 'pending'" : ""}
-     ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT ?`,
-  ).all(pendingOnly ? -1 : limit));
+     ORDER BY ${pendingOnly ? "" : "CASE status WHEN 'pending' THEN 0 ELSE 1 END,"} created_at DESC LIMIT ?`,
+  ).all(limit));
 }
 
 export function listSchedules(db: Db): SchedulesResponse {
@@ -212,8 +211,14 @@ export function listSchedules(db: Db): SchedulesResponse {
      ORDER BY t.due_at ASC LIMIT 100`,
   ).all();
   const routines = listRoutines(db).map((routine) => withLastRun(db, routine));
-  const seen = db.query<{ source: string }, []>("SELECT DISTINCT source FROM events ORDER BY source LIMIT 200").all()
-    .map((row) => row.source);
+  // Steps from one source to the next in the events index; DISTINCT would read every event.
+  const seen = db.query<{ source: string }, []>(
+    `WITH RECURSIVE seen(source) AS (
+       SELECT MIN(source) FROM events WHERE inbox_id = 'default'
+       UNION ALL
+       SELECT (SELECT MIN(source) FROM events WHERE inbox_id = 'default' AND source > seen.source) FROM seen WHERE seen.source IS NOT NULL
+     ) SELECT source FROM seen WHERE source IS NOT NULL LIMIT 200`,
+  ).all().map((row) => row.source);
   return { routines, timers, eventSources: [...new Set(["email", "plugin", ...seen])].filter(canTrigger) };
 }
 

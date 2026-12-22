@@ -51,7 +51,7 @@ Run `bun run check` and `bun run build` before opening a pull request. `bun run 
 
 ## CLI commands
 
-The command tree is [`src/cli/program.ts`](../src/cli/program.ts), built with [commander](https://github.com/tj/commander.js). Each command declares its arguments, options and parsers there, and its action lazily imports a small function that does the work: [`src/cli/runtime.ts`](../src/cli/runtime.ts) for commands that need the full runtime (each wraps `withRuntime`), [`src/cli/data.ts`](../src/cli/data.ts) for backup, restore and `db` (they must not open the database for writing first), [`src/operator/local.ts`](../src/operator/local.ts) for local database commands that work while `serve` runs, and [`src/operator/cli.ts`](../src/operator/cli.ts) for `auth`, `login` and `remote`. Add a command by writing its function in the matching module and registering it in `program.ts` under a `commandsGroup`; update the CLI reference in [Operations](operations.md#cli-reference).
+The command tree is [`src/cli/program.ts`](../src/cli/program.ts), built with [commander](https://github.com/tj/commander.js). Each command declares its arguments, options and parsers there, and its action lazily imports a small function that does the work: [`src/cli/store.ts`](../src/cli/store.ts) for commands that only need the settings and the database (each wraps `withStore`), [`src/cli/runtime.ts`](../src/cli/runtime.ts) for commands that need the full runtime (each wraps `withRuntime`; loading the model SDKs makes these start about half a second slower, so use it only when you must), [`src/cli/data.ts`](../src/cli/data.ts) for backup, restore and `db` (they must not open the database for writing first), [`src/operator/local.ts`](../src/operator/local.ts) for local database commands that work while `serve` runs, and [`src/operator/cli.ts`](../src/operator/cli.ts) for `auth`, `login` and `remote`. A list prints with `printRows` from [`src/cli/output.ts`](../src/cli/output.ts): a table on a terminal, JSON when piped or with `--json`. Add a command by writing its function in the matching module and registering it in `program.ts` under a `commandsGroup`; update the CLI reference in [Operations](operations.md#cli-reference).
 
 ## Control UI
 
@@ -166,7 +166,7 @@ An optional new part or context field keeps `PLUGIN_API_VERSION`. A change that 
 
 The whole schema is `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts), created once in an empty database. There are no migrations:
 
-1. Edit the `CREATE` statement in place.
+1. Edit the `CREATE` statement in place. An index that only makes a read faster goes in `READ_INDEXES` instead: it is added when the database opens, so skip step 2.
 2. Raise `SCHEMA_VERSION` in [`src/core/schema-version.ts`](../src/core/schema-version.ts). A build refuses a database with another version, so an existing `DATA_DIR` must be recreated; say so in the release notes.
 
 ## CI

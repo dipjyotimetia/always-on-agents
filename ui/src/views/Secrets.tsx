@@ -1,8 +1,8 @@
 import type { SecretAuditOutcome } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
-import { ago } from "../lib/format.js";
 import { bool, isRecord, str, strings } from "../lib/guards.js";
 import { useSecrets } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
@@ -85,7 +85,7 @@ export function Secrets() {
               rowKey={(row) => row.id}
               empty="No secret has been requested yet."
               columns={[
-                { header: "When", className: "nowrap muted", render: (row) => ago(row.at) },
+                { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} /> },
                 { header: "Secret", className: "mono", render: (row) => row.secret },
                 { header: "Outcome", render: (row) => <StatusBadge status={row.outcome} tone={outcomeTone(row.outcome)} /> },
                 { header: "Target", className: "mono wrap", render: (row) => row.target },

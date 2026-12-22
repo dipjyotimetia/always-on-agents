@@ -1,12 +1,13 @@
 import { useRef, useState } from "react";
 import type { UsageResponse, UsageRow, WalletView } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
+import { Ago } from "../components/Ago.js";
 import { BarChart, type Bar } from "../components/BarChart.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
-import { ago, count, tokens, usd, usdExact } from "../lib/format.js";
+import { count, tokens, usd, usdExact } from "../lib/format.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
 
 const RANGES = [7, 14, 30, 90] as const;
@@ -92,7 +93,7 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
         rowKey={(row) => row.id}
         empty="No ledger entries yet."
         columns={[
-          { header: "When", className: "nowrap muted", render: (row) => ago(row.createdAt) },
+          { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
           { header: "Kind", render: (row) => <StatusBadge status={row.kind} tone={row.kind === "fund" ? "ok" : "neutral"} /> },
           { header: "USD", num: true, render: (row) => usdExact(row.amountUsd) },
           { header: "Reason", className: "wrap", render: (row) => row.reason || "—" },

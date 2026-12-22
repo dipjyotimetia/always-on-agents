@@ -209,10 +209,12 @@ export type ToolCallFilter = { show?: "flagged" | "denied" | undefined; sessionK
 
 /** Newest first, from before `cursor` (an entry id). */
 export function listToolCalls(db: Db, limit: number, cursor?: number, filter: ToolCallFilter = {}): ToolCallEntry[] {
-  return db.query<ToolCallEntry, [number, string, string | null, number]>(
-    `SELECT * FROM tool_calls WHERE id < ?1 AND (?2 <> 'flagged' OR flags <> '') AND (?2 <> 'denied' OR outcome = 'denied')
-       AND (?3 IS NULL OR session_key = ?3) ORDER BY id DESC LIMIT ?4`,
-  ).all(cursor ?? Number.MAX_SAFE_INTEGER, filter.show ?? "", filter.sessionKey ?? null, limit);
+  // One statement per filter: a condition behind a parameter cannot use an index.
+  const show = filter.show === "flagged" ? "AND flags <> ''" : filter.show === "denied" ? "AND outcome = 'denied'" : "";
+  const session = filter.sessionKey ? "AND session_key = ?3" : "AND ?3 IS NULL";
+  return db.query<ToolCallEntry, [number, number, string | null]>(
+    `SELECT * FROM tool_calls WHERE id < ?1 ${show} ${session} ORDER BY id DESC LIMIT ?2`,
+  ).all(cursor ?? Number.MAX_SAFE_INTEGER, limit, filter.sessionKey ?? null);
 }
 
 export function verifyToolLog(db: Db, head?: string): AuditCheck {

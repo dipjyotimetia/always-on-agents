@@ -21,7 +21,6 @@ import { z } from "zod";
 
 const dashboardSchema = z.object({
   metrics: z.object({ events: z.record(z.string(), z.number()) }),
-  events: z.array(z.object({ sourceId: z.string() })),
 });
 
 let dir: string;
@@ -490,7 +489,7 @@ describe("always-on architecture acceptance", () => {
     });
     expect(dash.status).toBe(200);
     const body = dashboardSchema.parse(await dash.json());
-    expect(body.events.some((e) => e.sourceId === "dash-1")).toBe(true);
+    expect(body.metrics.events["pending"]).toBe(1);
 
     const stop = await fetch(`${base}/api/control/stop`, {
       method: "POST",

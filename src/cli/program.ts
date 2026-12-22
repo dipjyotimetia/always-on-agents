@@ -1,4 +1,5 @@
-import type { RoutineSaveOptions } from "./runtime.js";
+import type { OutputOptions } from "./output.js";
+import type { RoutineSaveOptions } from "./store.js";
 import { Argument, Command, InvalidArgumentError, Option } from "commander";
 import { RESOLVED_BRAINS } from "../core/config.js";
 import { appVersion, buildReport } from "../core/version.js";
@@ -6,11 +7,13 @@ import { loadEnvFile } from "./env-file.js";
 
 /**
  * The always-on command tree (commander). Each action loads its implementation
- * lazily, so `auth` and `login` never construct the runtime and `backup`,
- * `restore` and `db` never open the database for writing first.
+ * lazily: store.ts for commands on DATA_DIR, runtime.ts only for those that need
+ * providers or services, so the rest start fast and `backup`, `restore` and `db`
+ * never open the database for writing first.
  */
 
 const runtime = () => import("./runtime.js");
+const store = () => import("./store.js");
 const local = () => import("../operator/local.js");
 const data = () => import("./data.js");
 const operator = () => import("../operator/cli.js");
@@ -31,6 +34,11 @@ const words = (parts: string[] | undefined) => (parts ?? []).join(" ");
 
 function serverOption(command: Command): Command {
   return command.option("--server <origin>", "control API origin (default $AOA_SERVER, else http://localhost:8787)");
+}
+
+/** For commands that print a table on a terminal. */
+function jsonOption(command: Command): Command {
+  return command.option("--json", "print JSON on a terminal too (piped output always is)");
 }
 
 function passphraseOption(command: Command): Command {
@@ -187,8 +195,8 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   serverOption(remote.command("system").description("host, process, storage and remote-access posture"))
     .action(async (options: { server?: string }) => (await operator()).remoteCommand({ kind: "system" }, options));
   const remoteApproval = remote.command("approval").description("pending approvals on the server");
-  serverOption(remoteApproval.command("list").description("pending approvals"))
-    .action(async (options: { server?: string }) => (await operator()).remoteCommand({ kind: "approvals" }, options));
+  jsonOption(serverOption(remoteApproval.command("list").description("pending approvals")))
+    .action(async (options: OutputOptions & { server?: string }) => (await operator()).remoteCommand({ kind: "approvals" }, options));
   for (const [action, decision] of [["approve", "approved"], ["deny", "denied"]] as const) {
     serverOption(remoteApproval.command(action).argument("<id>", "approval id").description(`${action} a pending call`))
       .action(async (id: string, options: { server?: string }) =>
@@ -208,10 +216,11 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   program.command("ingest")
     .description("insert an inbox event: {source, sourceId|id, sessionKey, payload}")
     .argument("[json]", "event as a JSON object", "{}")
-    .action(async (json: string) => (await runtime()).ingest(json));
+    .action(async (json: string) => (await store()).ingest(json));
 
   const approval = program.command("approval").description("pending tool calls (local)");
-  approval.command("list").description("pending approvals").action(async () => (await local()).approvalListCommand());
+  jsonOption(approval.command("list")).description("pending approvals")
+    .action(async (options: OutputOptions) => (await local()).approvalListCommand(options));
   approval.command("show").argument("<id>").description("one deferred call with its arguments")
     .action(async (id: string) => (await local()).approvalShowCommand(id));
   approval.command("approve").argument("<id>").description("run the call exactly once")
@@ -230,10 +239,11 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .description("allow/ask/deny for a tool call, tainted and untainted")
     .argument("<tool>")
     .argument("[json-args]", "tool arguments as a JSON object")
-    .action(async (tool: string, json: string | undefined) => (await runtime()).policyCheck(tool, json));
+    .action(async (tool: string, json: string | undefined) => (await store()).policyCheck(tool, json));
 
   const rule = program.command("rule").description("permission rules on top of policy.json; they apply at once");
-  rule.command("list").description("rules, newest first").action(async () => (await runtime()).ruleList());
+  jsonOption(rule.command("list")).description("rules, newest first")
+    .action(async (options: OutputOptions) => (await store()).ruleList(options));
   for (const [action, decision, about] of [
     ["allow", "allow", "always allow a call the agent would ask about (never in a conversation that read untrusted content)"],
     ["ask", "ask", "ask first, even for a call the policy allows"],
@@ -247,26 +257,27 @@ Settings come from the environment (see .env.example). Values in the \`always-on
       .option("--days <n>", "days until the rule ends (allow: 90 unless set)", integer("days", 1))
       .option("--note <text>", "why, shown with the rule")
       .action(async (tool: string, options: { command?: string; cwd?: string; path?: string; host?: string; note?: string; days?: number }) =>
-        (await runtime()).ruleAdd(decision, tool, options));
+        (await store()).ruleAdd(decision, tool, options));
   }
   rule.command("remove").argument("<id>", "rule id", integer("id", 1)).description("remove a rule")
-    .action(async (id: number) => (await runtime()).ruleRemove(id));
+    .action(async (id: number) => (await store()).ruleRemove(id));
 
   const audit = program.command("audit").description("every operator decision and control change");
-  audit.command("list").argument("[limit]", "entries to show", integer("limit", 1), 50).description("newest entries")
-    .action(async (limit: number) => (await runtime()).auditList(limit));
-  audit.command("calls").argument("[limit]", "entries to show", integer("limit", 1), 50).description("the agent's tool calls, newest first")
+  jsonOption(audit.command("list")).argument("[limit]", "entries to show", integer("limit", 1), 50).description("newest entries")
+    .action(async (limit: number, options: OutputOptions) => (await store()).auditList(limit, options));
+  jsonOption(audit.command("calls")).argument("[limit]", "entries to show", integer("limit", 1), 50).description("the agent's tool calls, newest first")
     .option("--flagged", "only calls that look suspicious")
     .option("--session <key>", "only this conversation's")
-    .action(async (limit: number, options: { flagged?: boolean; session?: string }) => (await runtime()).auditCalls(limit, options));
+    .action(async (limit: number, options: OutputOptions & { flagged?: boolean; session?: string }) => (await store()).auditCalls(limit, options));
   audit.command("verify").description("check that no entry was changed or removed")
     .option("--head <hash>", "a head hash you noted earlier, to detect a rewrite of the whole log")
-    .action(async (options: { head?: string }) => (await runtime()).auditVerify(options));
+    .action(async (options: { head?: string }) => (await store()).auditVerify(options));
 
   const outbox = program.command("outbox").description("outgoing deliveries (local)");
-  outbox.command("list").description("recent deliveries").action(async () => (await local()).outboxListCommand(false));
-  outbox.command("uncertain").description("failed deliveries whose outcome is unknown")
-    .action(async () => (await local()).outboxListCommand(true));
+  jsonOption(outbox.command("list")).description("recent deliveries")
+    .action(async (options: OutputOptions) => (await local()).outboxListCommand(false, options));
+  jsonOption(outbox.command("uncertain")).description("failed deliveries whose outcome is unknown")
+    .action(async (options: OutputOptions) => (await local()).outboxListCommand(true, options));
   outbox.command("retry").argument("<id>", "outbox id", integer("id", 1)).description("queue a delivery again")
     .action(async (id: number) => (await local()).outboxResolveCommand(id, "retry"));
   outbox.command("reconcile")
@@ -277,15 +288,15 @@ Settings come from the environment (see .env.example). Values in the \`always-on
 
   program.command("offers")
     .description("recent offers and whether an offer is allowed now")
-    .action(async () => (await runtime()).offers())
+    .action(async () => (await store()).offers())
     .command("reopen")
     .description("allow offers about a declined topic again")
     .argument("<topic>")
-    .action(async (topic: string) => (await runtime()).offersReopen(topic));
+    .action(async (topic: string) => (await store()).offersReopen(topic));
 
   program.command("silences")
     .description("recent silence outcomes for eval labeling")
-    .action(async () => (await runtime()).silences());
+    .action(async () => (await store()).silences());
 
   // --- Timers, routines and goals -----------------------------------------------
   program.commandsGroup("Timers, routines and goals:");
@@ -294,12 +305,12 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .description("create a one-shot follow-up timer")
     .argument("[secs]", "seconds from now", integer("secs"), 60)
     .argument("[note...]", "note for the follow-up")
-    .action(async (secs: number, note: string[]) => (await runtime()).followup(secs, words(note) || "cli follow-up"));
+    .action(async (secs: number, note: string[]) => (await store()).followup(secs, words(note) || "cli follow-up"));
 
   program.command("schedule")
     .description("create a recurring timer")
     .argument("[secs]", "interval in seconds", integer("secs", 1), 3600)
-    .action(async (secs: number) => (await runtime()).schedule(secs));
+    .action(async (secs: number) => (await store()).schedule(secs));
 
   const routine = program.command("routine").description("named recurring instructions");
   routine.command("save")
@@ -314,65 +325,70 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .option("--agent <name>", "custom agent that runs it")
     .option("--skill <skill>", "approved skill whose instructions go in the prompt")
     .action(async (name: string, when: string | undefined, instruction: string[], options: RoutineSaveOptions) =>
-      (await runtime()).routineSave(name, when === undefined ? [] : [when, ...instruction], options));
-  routine.command("list").description("list routines").action(async () => (await runtime()).routineList());
+      (await store()).routineSave(name, when === undefined ? [] : [when, ...instruction], options));
+  jsonOption(routine.command("list")).description("list routines")
+    .action(async (options: OutputOptions) => (await store()).routineList(options));
   routine.command("pause").argument("<name>").description("pause a routine")
-    .action(async (name: string) => (await runtime()).routinePause(name, true));
+    .action(async (name: string) => (await store()).routinePause(name, true));
   routine.command("resume").argument("<name>").description("resume a routine")
-    .action(async (name: string) => (await runtime()).routinePause(name, false));
+    .action(async (name: string) => (await store()).routinePause(name, false));
   routine.command("delete").argument("<name>").description("delete a routine")
-    .action(async (name: string) => (await runtime()).routineDelete(name));
+    .action(async (name: string) => (await store()).routineDelete(name));
   routine.command("test").argument("<name>").description("queue a run now")
-    .action(async (name: string) => (await runtime()).routineTest(name));
-  routine.command("history").argument("<name>").description("recent runs")
-    .action(async (name: string) => (await runtime()).routineHistory(name));
+    .action(async (name: string) => (await store()).routineTest(name));
+  jsonOption(routine.command("history")).argument("<name>").description("recent runs")
+    .action(async (name: string, options: OutputOptions) => (await store()).routineHistory(name, options));
 
   program.command("dream")
     .description("nightly memory curation routine")
     .command("enable")
     .argument("[cron...]", "cron expression (default 30 3 * * *)")
     .description("create or update the dream routine")
-    .action(async (cron: string[]) => (await runtime()).dreamEnable(words(cron)));
+    .action(async (cron: string[]) => (await store()).dreamEnable(words(cron)));
 
   const heartbeat = program.command("heartbeat").description("routine that advances active goals");
   heartbeat.command("enable").argument("[cron...]", "cron expression (default hourly)").description("enable the heartbeat")
-    .action(async (cron: string[]) => (await runtime()).heartbeatEnable(words(cron)));
-  heartbeat.command("disable").description("pause the heartbeat").action(async () => (await runtime()).heartbeatDisable());
+    .action(async (cron: string[]) => (await store()).heartbeatEnable(words(cron)));
+  heartbeat.command("disable").description("pause the heartbeat").action(async () => (await store()).heartbeatDisable());
 
   const goal = program.command("goal").description("goals in memory");
-  goal.command("list").description("goals, one line each").action(async () => (await runtime()).goalList());
+  goal.command("list").description("goals, one line each").action(async () => (await store()).goalList());
   goal.command("show").argument("<slug>").description("print a goal file")
-    .action(async (slug: string) => (await runtime()).goalShow(slug));
+    .action(async (slug: string) => (await store()).goalShow(slug));
   for (const action of ["pause", "resume", "abandon", "complete"] as const) {
     goal.command(action).argument("<slug>").description(`${action} a goal`)
-      .action(async (slug: string) => (await runtime()).goalSet(action, slug));
+      .action(async (slug: string) => (await store()).goalSet(action, slug));
   }
 
   // --- Agents, skills and tools -------------------------------------------------
   program.commandsGroup("Agents, skills and tools:");
 
-  program.command("agents").description("custom agents from DATA_DIR/agents").action(async () => (await runtime()).agents());
+  jsonOption(program.command("agents")).description("custom agents from DATA_DIR/agents")
+    .action(async (options: OutputOptions) => (await store()).agents(options));
 
   const skill = program.command("skill").description("approved and pending skills");
-  skill.command("list").description("approved skills").action(async () => (await runtime()).skillList(false));
-  skill.command("pending").description("skills waiting for approval").action(async () => (await runtime()).skillList(true));
+  jsonOption(skill.command("list")).description("approved skills")
+    .action(async (options: OutputOptions) => (await store()).skillList(options));
+  jsonOption(skill.command("pending")).description("skills waiting for approval")
+    .action(async (options: OutputOptions) => (await store()).skillPending(options));
   skill.command("approve").argument("<name>").description("approve a pending skill")
-    .action(async (name: string) => (await runtime()).skillApprove(name));
+    .action(async (name: string) => (await store()).skillApprove(name));
   skill.command("reject").argument("<name>").description("reject a pending skill")
-    .action(async (name: string) => (await runtime()).skillReject(name));
+    .action(async (name: string) => (await store()).skillReject(name));
   skill.command("schedule")
     .description("run a skill as a routine (cron, or its schedule: frontmatter)")
     .argument("<skill>")
     .argument("[cron...]")
-    .action(async (name: string, cron: string[]) => (await runtime()).skillScheduleRoutine(name, words(cron)));
+    .action(async (name: string, cron: string[]) => (await store()).skillScheduleRoutine(name, words(cron)));
 
   const checkpoint = program.command("checkpoint").description("workspace checkpoints");
-  checkpoint.command("list").description("checkpoints").action(async () => (await runtime()).checkpointList());
+  jsonOption(checkpoint.command("list")).description("checkpoints")
+    .action(async (options: OutputOptions) => (await store()).checkpointList(options));
   checkpoint.command("diff").argument("<id>").description("changes since a checkpoint")
-    .action(async (id: string) => (await runtime()).checkpointDiff(id));
+    .action(async (id: string) => (await store()).checkpointDiff(id));
   checkpoint.command("rollback").argument("<id>").argument("[file]", "only this file")
     .description("restore a checkpoint")
-    .action(async (id: string, file: string | undefined) => (await runtime()).checkpointRollback(id, file));
+    .action(async (id: string, file: string | undefined) => (await store()).checkpointRollback(id, file));
 
   // --- Secrets and money --------------------------------------------------------
   program.commandsGroup("Secrets and money:");
@@ -386,7 +402,7 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   secrets.command("check").description("fetch every secret once, without printing values")
     .action(async () => (await runtime()).secretsCheck());
   secrets.command("audit").argument("[limit]", "entries", integer("limit", 1), 50).description("secret access log")
-    .action(async (limit: number) => (await runtime()).secretsAudit(limit));
+    .action(async (limit: number) => (await store()).secretsAudit(limit));
 
   const vault = program.command("vault").description("local sealed values, referenced as vault:<name>");
   vault.command("put")
@@ -394,28 +410,29 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .argument("<name>")
     .addArgument(new Argument("<kind>").choices(["secret", "note"]))
     .argument("[label...]")
-    .action(async (name: string, kind: string, label: string[]) => (await runtime()).vaultPut(name, kind, words(label)));
-  vault.command("list").description("entries").action(async () => (await runtime()).vaultList());
+    .action(async (name: string, kind: string, label: string[]) => (await store()).vaultPut(name, kind, words(label)));
+  jsonOption(vault.command("list")).description("entries")
+    .action(async (options: OutputOptions) => (await store()).vaultList(options));
   vault.command("retire").argument("<name>").description("retire an entry")
-    .action(async (name: string) => (await runtime()).vaultRetire(name));
+    .action(async (name: string) => (await store()).vaultRetire(name));
   vault.command("reveal").argument("<name>").description("print a value")
-    .action(async (name: string) => (await runtime()).vaultReveal(name));
+    .action(async (name: string) => (await store()).vaultReveal(name));
 
   const wallet = program.command("wallet").description("spending ledger");
   for (const view of ["balance", "ledger"] as const) {
     wallet.command(view).argument("[account]").description(`${view} of an account (default inbox)`)
-      .action(async (account: string | undefined) => (await runtime()).walletShow(account));
+      .action(async (account: string | undefined) => (await store()).walletShow(account));
   }
   wallet.command("fund")
     .description("add funds")
     .argument("<account>").argument("<usd>").argument("<idempotency-key>").argument("[note...]")
     .action(async (account: string, usd: string, key: string, note: string[]) =>
-      (await runtime()).walletFund(account, usd, key, words(note)));
+      (await store()).walletFund(account, usd, key, words(note)));
   wallet.command("transfer")
     .description("move funds between accounts")
     .argument("<from>").argument("<to>").argument("<usd>").argument("<idempotency-key>").argument("[note...]")
     .action(async (from: string, to: string, usd: string, key: string, note: string[]) =>
-      (await runtime()).walletTransfer(from, to, usd, key, words(note)));
+      (await store()).walletTransfer(from, to, usd, key, words(note)));
 
   // --- Data and observability ---------------------------------------------------
   program.commandsGroup("Data and observability:");
@@ -453,14 +470,14 @@ Settings come from the environment (see .env.example). Values in the \`always-on
   telemetry.command("test").description("send one test trace and report what each destination accepted")
     .action(async () => (await runtime()).telemetryTest());
 
-  program.command("usage")
+  jsonOption(program.command("usage"))
     .description("tokens and estimated cost by day and agent")
     .argument("[days]", "days", integer("days", 1), 7)
-    .action(async (days: number) => (await runtime()).usage(days));
+    .action(async (days: number, options: OutputOptions) => (await store()).usage(days, options));
 
   program.command("pricing")
     .description("per-model prices in use and where each came from")
-    .action(async () => (await runtime()).pricing());
+    .action(async () => (await store()).pricing());
 
   return program;
 }

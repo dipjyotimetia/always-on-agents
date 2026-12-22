@@ -15,7 +15,7 @@
   padding: 8px 12px;
   border: 1px solid var(--line-2);
   border-radius: var(--r1);
-  background: var(--panel);
+  background: var(--solid);
   transform: translateY(-200%);
 }
 
@@ -25,15 +25,19 @@
 
 .sidebar {
   position: sticky;
-  top: 0;
+  top: var(--gap);
   display: flex;
   flex-direction: column;
   gap: var(--s5);
-  height: 100vh;
-  height: 100dvh;
-  padding: var(--s5) var(--s3);
-  background: var(--sidebar);
-  border-right: 1px solid var(--line);
+  height: calc(100vh - 2 * var(--gap));
+  height: calc(100dvh - 2 * var(--gap));
+  margin: var(--gap) 0 var(--gap) var(--gap);
+  padding: var(--s5) var(--s3) var(--s4);
+  /* Nothing passes under it, so there is nothing to blur. */
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  box-shadow: var(--shadow-glass);
 }
 
 .brand {
@@ -95,6 +99,7 @@
   color: var(--soft);
   font-weight: 550;
   text-decoration: none;
+  transition: background-color var(--fade), color var(--fade);
 }
 
 .nav-link .icon {
@@ -108,8 +113,9 @@
 
 .nav-link[aria-current="page"] {
   color: var(--ink);
-  background: color-mix(in srgb, var(--accent) 9%, var(--sidebar));
-  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 0 1px 0 var(--shine);
 }
 
 .nav-link[aria-current="page"] .icon {
@@ -156,23 +162,37 @@
   min-width: 0;
   max-width: 1560px;
   width: 100%;
-  padding: 0 var(--s7) var(--s8);
+  padding: 0 var(--s6) var(--s8);
+}
+
+/* What scrolls past the floating top bar fades out behind it. */
+.workspace::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 9;
+  height: calc(var(--gap) + 20px);
+  background: linear-gradient(var(--bg) 20%, transparent);
+  pointer-events: none;
 }
 
 .topbar {
   position: sticky;
-  top: 0;
+  top: var(--gap);
   z-index: 10;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s3);
-  margin-bottom: var(--s5);
-  padding: var(--s4) 0 var(--s3);
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+  gap: var(--s2) var(--s3);
+  min-height: var(--topbar-height);
+  margin: var(--gap) 0 var(--s4);
+  padding: 8px var(--s3) 8px var(--s5);
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  box-shadow: var(--shadow-glass);
 }
 
 .topbar-title {
@@ -180,14 +200,14 @@
 }
 
 .topbar h1 {
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
 .topbar-title p {
-  margin-top: 2px;
-  font-size: 13px;
+  margin-top: 1px;
+  font-size: 12.5px;
 }
 
 .topbar-actions {
@@ -246,7 +266,7 @@
   padding: var(--s5);
   border: 1px solid var(--line);
   border-radius: var(--r3);
-  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 7%, var(--panel)), var(--panel) 55%);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 12%, var(--panel)), var(--panel) 60%);
   box-shadow: var(--shadow-panel);
 }
 
@@ -282,7 +302,7 @@
 }
 
 .summary .stat {
-  background: color-mix(in srgb, var(--inset) 60%, transparent);
+  background: var(--inset);
   box-shadow: none;
 }
 
@@ -315,6 +335,7 @@
 /* ---------- split views (conversations, memory, goals) ---------- */
 
 .split {
+  --under-topbar: calc(var(--gap) + var(--topbar-height) + var(--s4));
   display: grid;
   grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
   gap: var(--s4);
@@ -323,9 +344,9 @@
 
 .split-list {
   position: sticky;
-  top: 108px;
-  max-height: calc(100vh - 132px);
-  max-height: calc(100dvh - 132px);
+  top: var(--under-topbar);
+  max-height: calc(100vh - var(--under-topbar) - var(--gap));
+  max-height: calc(100dvh - var(--under-topbar) - var(--gap));
   overflow: auto;
 }
 
@@ -357,11 +378,11 @@
 }
 
 .list-item:hover {
-  background: var(--panel-2);
+  background: var(--hover);
 }
 
 .list-item[aria-current="true"] {
-  background: var(--panel-2);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
@@ -407,8 +428,8 @@
 .chat {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 132px);
-  height: calc(100dvh - 132px);
+  height: calc(100vh - var(--under-topbar) - var(--gap));
+  height: calc(100dvh - var(--under-topbar) - var(--gap));
   min-height: 460px;
 }
 
@@ -451,8 +472,8 @@
   max-width: min(760px, 88%);
   padding: 10px 13px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--inset);
+  border-radius: 18px;
+  background: var(--panel-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -469,8 +490,8 @@
 
 .msg-user {
   align-self: flex-end;
-  border-bottom-right-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  border-bottom-right-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
 }
 
@@ -482,7 +503,7 @@
 
 .msg-agent {
   align-self: flex-start;
-  border-bottom-left-radius: 4px;
+  border-bottom-left-radius: 6px;
 }
 
 .msg-tool {
@@ -497,6 +518,11 @@
 .msg-tool .disclosure > summary {
   color: var(--info);
   font-family: var(--mono);
+}
+
+.msgs-earlier {
+  flex: none;
+  align-self: center;
 }
 
 .msg-queued {
@@ -543,12 +569,15 @@
   min-height: 44px;
   max-height: 240px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 14px;
   resize: vertical;
+  /* Grows with what is typed, where the browser can. */
+  field-sizing: content;
 }
 
 .composer .btn {
   min-height: 44px;
+  border-radius: 14px;
 }
 
 /* ---------- goals ---------- */
@@ -660,6 +689,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r3);
   background: var(--panel);
+  box-shadow: var(--shadow-overlay);
 }
 
 .gate-card h1 {
@@ -688,7 +718,8 @@
   border: 1px solid var(--line-2);
   border-bottom: 0;
   border-radius: var(--r3) var(--r3) 0 0;
-  background: var(--panel);
+  background: var(--glass);
+  backdrop-filter: var(--blur);
   color: var(--ink);
   box-shadow: var(--shadow-overlay);
 }
@@ -744,12 +775,12 @@
   }
 
   .workspace {
-    padding: 0 max(var(--s5), env(safe-area-inset-right)) var(--s8) var(--s5);
+    padding: 0 max(var(--s4), env(safe-area-inset-right)) var(--s8) var(--s4);
   }
 
   .sidebar {
     gap: var(--s3);
-    padding: var(--s3) 6px;
+    padding: var(--s3) 5px;
   }
 
   .sidebar .brand {
@@ -879,6 +910,13 @@
 }
 
 @media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
+  :root {
+    --gap: 8px;
+    --topbar-height: 60px;
+    /* The floating tab bar and what is below it. */
+    --tabbar-space: calc(var(--tabbar-height) + max(10px, env(safe-area-inset-bottom)));
+  }
+
   .shell {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -889,13 +927,14 @@
   }
 
   .workspace {
-    padding: 0 max(14px, env(safe-area-inset-right)) calc(var(--tabbar-height) + 28px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    padding: 0 max(14px, env(safe-area-inset-right)) calc(var(--tabbar-space) + 16px) max(14px, env(safe-area-inset-left));
   }
 
   .topbar {
     gap: var(--s2);
-    margin-bottom: 14px;
-    padding: 8px 0;
+    margin: max(var(--gap), env(safe-area-inset-top)) -4px 12px;
+    padding: 6px 7px 6px 14px;
+    border-radius: 20px;
   }
 
   /* The connection is a dot here; an "offline" notice spells it out. */
@@ -962,17 +1001,20 @@
 
   .mobile-nav {
     position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: max(12px, env(safe-area-inset-left));
     z-index: 20;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    height: calc(var(--tabbar-height) + env(safe-area-inset-bottom));
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: color-mix(in srgb, var(--sidebar) 94%, transparent);
-    border-top: 1px solid var(--line);
-    backdrop-filter: blur(10px);
+    gap: 2px;
+    height: var(--tabbar-height);
+    padding: 5px;
+    background: var(--glass);
+    backdrop-filter: var(--blur);
+    border: 1px solid var(--line-2);
+    border-radius: 26px;
+    box-shadow: var(--shadow-overlay);
   }
 
   .tab {
@@ -983,8 +1025,9 @@
     gap: 3px;
     min-width: 0;
     border: 0;
+    border-radius: 20px;
     background: none;
-    color: var(--muted);
+    color: var(--soft);
     font-size: 11px;
     font-weight: 600;
     text-decoration: none;
@@ -992,6 +1035,7 @@
   }
 
   .tab[aria-current="page"] {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
     color: var(--ink);
   }
 
@@ -1018,7 +1062,7 @@
 
   .toasts {
     right: 14px;
-    bottom: calc(var(--tabbar-height) + 14px + env(safe-area-inset-bottom));
+    bottom: calc(var(--tabbar-space) + 10px);
   }
 
   .stats {
@@ -1053,7 +1097,7 @@
   }
 
   .chat {
-    height: calc(100dvh - var(--tabbar-height) - 120px - env(safe-area-inset-bottom));
+    height: calc(100dvh - var(--under-topbar) - var(--tabbar-space) - 8px);
     min-height: 380px;
   }
 
@@ -1077,8 +1121,12 @@
 
 /* A phone on its side has little height: shorter bars, and the title scrolls away. */
 @media (max-width: 1000px) and (max-height: 500px) {
-  .shell {
-    --tabbar-height: 48px;
+  :root {
+    --tabbar-height: 52px;
+  }
+
+  .mobile-nav {
+    padding: 3px;
   }
 
   .topbar {
@@ -1100,7 +1148,7 @@
   }
 
   .chat {
-    height: calc(100dvh - var(--tabbar-height) - 16px - env(safe-area-inset-bottom));
+    height: calc(100dvh - var(--tabbar-space) - 16px);
     min-height: 260px;
   }
 

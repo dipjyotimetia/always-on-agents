@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import type { LiveEvent } from "../../../src/http/ui/types.js";
 import { clock, plural, tokens } from "../lib/format.js";
 import { bool, num, str, strings } from "../lib/guards.js";
-import { findToolStart, isErrorEvent } from "../lib/live-reducer.js";
+import { isErrorEvent, toolStarts } from "../lib/live-reducer.js";
 import { sessionHref } from "../lib/route.js";
 import { Badge, Disclosure, EmptyState, JsonBlock, StatusBadge } from "./primitives.js";
 
@@ -18,7 +18,7 @@ function kindOf(event: LiveEvent): { kind: string; label: string } {
   }
 }
 
-function body(event: LiveEvent, feed: readonly LiveEvent[], showSession: boolean): ReactNode {
+function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boolean): ReactNode {
   const { data } = event;
   switch (event.type) {
     case "run.start": {
@@ -54,7 +54,6 @@ function body(event: LiveEvent, feed: readonly LiveEvent[], showSession: boolean
         </Disclosure>
       );
     case "tool.end": {
-      const start = findToolStart(feed, event);
       const deferred = bool(data, "deferred") === true;
       const ok = bool(data, "ok") === true;
       return (
@@ -77,8 +76,13 @@ function body(event: LiveEvent, feed: readonly LiveEvent[], showSession: boolean
   }
 }
 
-/** One line of the live feed. Subagent work is indented by depth and names its agent. */
-export function FeedItem({ event, feed, showSession = true }: { event: LiveEvent; feed: readonly LiveEvent[]; showSession?: boolean }) {
+/**
+ * One line of the live feed. Subagent work is indented by depth and names its
+ * agent. Events never change, so a line renders once however fast the feed grows.
+ */
+const FeedItem = memo(function FeedItem({ event, start, showSession = true }: {
+  event: LiveEvent; start: LiveEvent | undefined; showSession?: boolean;
+}) {
   const { kind, label } = kindOf(event);
   const who = event.depth > 0 ? `↳ ${event.agent ?? "subagent"}` : event.agent && event.agent !== "main" ? event.agent : "";
   const depth = Math.min(event.depth, 3);
@@ -89,20 +93,21 @@ export function FeedItem({ event, feed, showSession = true }: { event: LiveEvent
       <span className="sr-only">{label}</span>
       <div className="feed-line">
         {who ? <p className="meta">{who}</p> : null}
-        {body(event, feed, showSession)}
+        {body(event, start, showSession)}
       </div>
     </li>
   );
-}
+});
 
 export function Feed({ events, feed, showSession, empty }: {
   events: readonly LiveEvent[]; feed: readonly LiveEvent[]; showSession?: boolean; empty?: ReactNode;
 }) {
+  const startOf = useMemo(() => toolStarts(feed), [feed]);
   if (events.length === 0) return <EmptyState>{empty ?? "Live activity appears here while the agent works."}</EmptyState>;
   return (
     <ol className="feed" aria-live="off">
       {events.map((event) => (
-        <FeedItem key={event.seq} event={event} feed={feed} {...(showSession === undefined ? {} : { showSession })} />
+        <FeedItem key={event.seq} event={event} start={startOf(event)} {...(showSession === undefined ? {} : { showSession })} />
       ))}
     </ol>
   );

@@ -1,7 +1,9 @@
 import { useMemo } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api } from "../../../src/http/ui/contract.js";
-import type { ChangeTopic, ToolCallShow } from "../../../src/http/ui/types.js";
+import type {
+  AuditResponse, ChangeTopic, EventsResponse, OutboxResponse, SessionsResponse, ToolCallShow, ToolCallsResponse,
+} from "../../../src/http/ui/types.js";
 import { usePollInterval } from "./stream-status.js";
 import { useToast } from "../components/Toasts.js";
 import { call, errorText } from "./api.js";
@@ -61,13 +63,21 @@ export function useMcpNames(): ReadonlyMap<string, string> {
   return useMemo(() => new Map((servers ?? []).map((server) => [server.id, server.name])), [servers]);
 }
 
+// Kept outside the hooks: with a new function on each render, TanStack Query would join the pages every time.
+type Pages<T> = { pages: T[] };
+const allSessions = (data: Pages<SessionsResponse>) => ({ sessions: data.pages.flatMap((page) => page.sessions) });
+const allEntries = (data: Pages<AuditResponse>) => ({ entries: data.pages.flatMap((page) => page.entries) });
+const allCalls = (data: Pages<ToolCallsResponse>) => ({ calls: data.pages.flatMap((page) => page.calls) });
+const allEvents = (data: Pages<EventsResponse>) => ({ events: data.pages.flatMap((page) => page.events) });
+const allOutbox = (data: Pages<OutboxResponse>) => ({ outbox: data.pages.flatMap((page) => page.outbox) });
+
 /** Paged lists: newest first, one page fetched per "Load more". A refetch reloads every loaded page. */
 export const useSessions = () => useInfiniteQuery({
   queryKey: keys.sessions,
   queryFn: ({ signal, pageParam }) => call(api.sessions, { query: pageParam ? { cursor: pageParam } : {} }, signal),
   initialPageParam: "",
   getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: (data) => ({ sessions: data.pages.flatMap((page) => page.sessions) }),
+  select: allSessions,
 });
 
 export const useSessionDetail = (key: string | null) => useQuery({
@@ -131,7 +141,7 @@ export const useAudit = () => useInfiniteQuery({
   queryFn: ({ signal, pageParam }) => call(api.audit, { query: pageParam ? { cursor: pageParam } : {} }, signal),
   initialPageParam: "",
   getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: (data) => ({ entries: data.pages.flatMap((page) => page.entries) }),
+  select: allEntries,
 });
 
 export const useToolCalls = (show: ToolCallShow) => useInfiniteQuery({
@@ -139,7 +149,7 @@ export const useToolCalls = (show: ToolCallShow) => useInfiniteQuery({
   queryFn: ({ signal, pageParam }) => call(api.toolCalls, { query: pageParam ? { show, cursor: pageParam } : { show } }, signal),
   initialPageParam: "",
   getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: (data) => ({ calls: data.pages.flatMap((page) => page.calls) }),
+  select: allCalls,
 });
 
 export const useRoutineHistory = (name: string) => useQuery({
@@ -157,7 +167,7 @@ export const useEvents = (status: string) => useInfiniteQuery({
   queryFn: ({ signal, pageParam }) => call(api.events, { query: { status, ...(pageParam ? { cursor: pageParam } : {}) } }, signal),
   initialPageParam: "",
   getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: (data) => ({ events: data.pages.flatMap((page) => page.events) }),
+  select: allEvents,
 });
 
 export const useOutbox = () => useInfiniteQuery({
@@ -165,7 +175,7 @@ export const useOutbox = () => useInfiniteQuery({
   queryFn: ({ signal, pageParam }) => call(api.outbox, { query: pageParam ? { cursor: pageParam } : {} }, signal),
   initialPageParam: "",
   getNextPageParam: (last) => last.nextCursor ?? undefined,
-  select: (data) => ({ outbox: data.pages.flatMap((page) => page.outbox) }),
+  select: allOutbox,
 });
 
 export const useGoals = () => useQuery({

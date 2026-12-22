@@ -70,6 +70,13 @@ export function buildTranscript(entries: readonly TranscriptEntry[]): Transcript
   return out;
 }
 
+/** Whether an item shows the same as before. A refetch keeps the objects that did not change, so `===` is enough. */
+export function sameItem(a: TranscriptItem, b: TranscriptItem): boolean {
+  if (a.kind === "tool") return b.kind === "tool" && a.name === b.name && a.arguments === b.arguments && a.result === b.result;
+  if (a.kind === "compacted") return b.kind === "compacted" && a.title === b.title && a.text === b.text;
+  return a.kind === b.kind && a.who === b.who && a.text === b.text;
+}
+
 /** How many user turns hold this text. A queued message is in once the count passes what it was when sent. */
 export function countMessage(entries: readonly TranscriptEntry[], text: string): number {
   return entries.filter((entry) => entry["role"] === "user" && messageText(entry.content).includes(text)).length;

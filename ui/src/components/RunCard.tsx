@@ -1,9 +1,11 @@
+import { memo } from "react";
 import type { ActiveRun } from "../../../src/http/ui/types.js";
-import { ago, plural, tokens } from "../lib/format.js";
+import { Ago } from "./Ago.js";
+import { plural, tokens } from "../lib/format.js";
 import { sessionHref } from "../lib/route.js";
 import { EmptyState, Badge } from "./primitives.js";
 
-export function RunCard({ run }: { run: ActiveRun }) {
+const RunCard = memo(function RunCard({ run }: { run: ActiveRun }) {
   return (
     <article className="run">
       <div className="run-head">
@@ -15,7 +17,7 @@ export function RunCard({ run }: { run: ActiveRun }) {
         {run.current ? <>running <span className="mono">{run.current}</span></> : "thinking…"}
       </p>
       <p className="run-facts">
-        <span>started {ago(run.startedAt)}</span>
+        <span>started <Ago at={run.startedAt} /></span>
         <span>{plural(run.turns, "turn")}</span>
         <span>{tokens(run.tokens)} tokens</span>
         <span>{plural(run.toolCalls, "tool call")}</span>
@@ -23,7 +25,7 @@ export function RunCard({ run }: { run: ActiveRun }) {
       </p>
     </article>
   );
-}
+});
 
 export function RunList({ runs }: { runs: readonly ActiveRun[] }) {
   if (runs.length === 0) {

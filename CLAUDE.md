@@ -47,7 +47,7 @@ Key cross-cutting ideas:
 - Biome errors on `any`, non-null assertions (allowed in tests), unsafe/useless `as` casts, floating promises (await or `void`), and non-`node:` builtin imports. Parse unknown data with zod or guards in `src/util/json.ts`.
 - Contracts implemented by code/tests (`Brain`, `ChatAdapter`, `Connector`, `Config` slices) are `interface`s; unions, function types and plain data are `type`. `Config` stays flat — extend slices, don't nest.
 - Control UI CSP is `script-src 'self'; style-src 'self'`: no inline `<script>`/`<style>`, `dangerouslySetInnerHTML`, `eval`, third-party origins, or CSS-in-JS that injects `<style>` tags.
-- Schema changes: edit `SCHEMA` in `src/core/db.ts` in place and raise `SCHEMA_VERSION` in `src/core/schema-version.ts`. There are no migrations; a build refuses a database with another version.
+- Schema changes: edit `SCHEMA` in `src/core/db.ts` in place and raise `SCHEMA_VERSION` in `src/core/schema-version.ts`. There are no migrations; a build refuses a database with another version. An index that only speeds up a read goes in `READ_INDEXES` instead, with no version change.
 
 ## Extension checklists
 

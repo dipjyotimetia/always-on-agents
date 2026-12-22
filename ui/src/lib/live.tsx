@@ -1,41 +1,52 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ChangeTopic, LiveEvent } from "../../../src/http/ui/types.js";
 import { createBatcher } from "./batch.js";
-import { initialLiveState, liveReducer, type LiveState } from "./live-reducer.js";
+import type { LiveState } from "./live-reducer.js";
+import { createLiveStore, type LiveStore } from "./live-store.js";
 import { invalidate, RUN_END_KEYS, topicKeys } from "./queries.js";
 import { StreamStatusContext } from "./stream-status.js";
 import { openStream } from "./stream.js";
 
-type LiveContextValue = { state: LiveState; clear(): void };
+const LiveContext = createContext<LiveStore | null>(null);
 
-const LiveContext = createContext<LiveContextValue>({ state: initialLiveState, clear: () => {} });
-
+/** At most this often on screen: faster than anyone reads, and a busy run leaves time for clicks. */
+const SHOW_EVERY_MS = 120;
 /** Flush at least this often when animation frames do not fire (a hidden tab). */
 const FLUSH_FALLBACK_MS = 250;
 /** Flush at once past this many queued events, so the queue stays bounded. */
 const MAX_QUEUED = 1_000;
 
 /**
- * Holds the live feed for the whole shell. Events are queued and applied once
- * per animation frame (or by a timer when frames stop, as in a hidden tab), so
- * a busy run does not re-render the app per token.
+ * Connects the live feed to its store. Events are queued and applied a
+ * few times a second (by a timer when frames stop, as in a hidden tab), so a
+ * busy run does not render per token, and only what shows the feed renders.
  */
 export function LiveProvider({ children, onUnauthorized }: { children: ReactNode; onUnauthorized(): void }) {
-  const [state, dispatch] = useReducer(liveReducer, initialLiveState);
+  const [store] = useState(createLiveStore);
   const client = useQueryClient();
-  const unauthorized = useRef(onUnauthorized);
-  unauthorized.current = onUnauthorized;
+  const unauthorized = useEffectEvent(onUnauthorized);
 
   useEffect(() => {
+    const { dispatch } = store;
     let epoch = "";
     let lastSeq = 0;
+    let shownAt = 0;
     const batch = createBatcher<LiveEvent>(
       (events) => dispatch({ type: "events", events }),
       {
         frame: (callback) => {
-          const id = requestAnimationFrame(callback);
-          return () => cancelAnimationFrame(id);
+          let frame = 0;
+          const wait = setTimeout(() => {
+            frame = requestAnimationFrame(() => {
+              shownAt = performance.now();
+              callback();
+            });
+          }, Math.max(0, shownAt + SHOW_EVERY_MS - performance.now()));
+          return () => {
+            clearTimeout(wait);
+            cancelAnimationFrame(frame);
+          };
         },
         timer: (callback, ms) => {
           const id = setTimeout(callback, ms);
@@ -62,7 +73,7 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
     const stop = openStream({
       since: () => lastSeq,
       onStatus: (status) => dispatch({ type: "status", status }),
-      onUnauthorized: () => unauthorized.current(),
+      onUnauthorized: () => unauthorized(),
       onHello: (hello) => {
         batch.flush();
         if (epoch && epoch !== hello.epoch) lastSeq = 0;
@@ -91,16 +102,44 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
       batch.cancel();
       clearTimeout(refreshTimer);
     };
-  }, [client]);
+  }, [client, store]);
 
-  const value = useMemo(() => ({ state, clear: () => dispatch({ type: "clear" }) }), [state]);
+  const status = useSyncExternalStore(store.subscribe, () => store.get().status);
   return (
-    <LiveContext.Provider value={value}>
-      <StreamStatusContext.Provider value={state.status}>{children}</StreamStatusContext.Provider>
+    <LiveContext.Provider value={store}>
+      <StreamStatusContext.Provider value={status}>{children}</StreamStatusContext.Provider>
     </LiveContext.Provider>
   );
 }
 
-export function useLive(): LiveContextValue {
-  return useContext(LiveContext);
+function useStore(): LiveStore {
+  const store = useContext(LiveContext);
+  if (!store) throw new Error("The live feed is used outside LiveProvider");
+  return store;
+}
+
+/**
+ * One part of the live state. The component renders only when that part changes,
+ * so `select` must return a value or an object the state already holds, not a new one.
+ */
+export function useLiveState<T>(select: (state: LiveState) => T): T {
+  const store = useStore();
+  return useSyncExternalStore(store.subscribe, () => select(store.get()));
+}
+
+export const selectFeed = (state: LiveState) => state.feed;
+export const selectActive = (state: LiveState) => state.active;
+export const selectRunning = (state: LiveState) => state.active.size;
+
+/** Whether a run works on this conversation now. */
+export function useWorking(sessionKey: string | null): boolean {
+  return useLiveState((state) => {
+    for (const run of state.active.values()) if (run.sessionKey === sessionKey) return true;
+    return false;
+  });
+}
+
+export function useClearFeed(): () => void {
+  const store = useStore();
+  return useCallback(() => store.dispatch({ type: "clear" }), [store]);
 }

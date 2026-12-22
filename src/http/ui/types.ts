@@ -73,13 +73,9 @@ export type WhoamiResponse = {
 
 export type SessionListRow = {
   sessionKey: string;
-  inboxId: string;
-  status: string;
   tainted: number;
   updatedAt: string;
   summary: string;
-  messages: number;
-  runs: number;
   costUsd: number;
   lastOutcome: string | null;
   pendingApprovals: number;
@@ -747,52 +743,24 @@ export type BacklogMetrics = {
   suspiciousCalls: number;
 };
 
-export type SnapshotEventRow = {
-  id: number; source: string; sourceId: string; sessionKey: string | null; status: string;
-  attempts: number; lastError: string | null; createdAt: string;
-};
 export type SnapshotRunRow = {
-  id: number; sessionKey: string | null; outcome: string; silenceReason: string | null;
+  id: number; sessionKey: string | null; outcome: string;
   tokensIn: number | null; tokensOut: number | null; createdAt: string;
 };
-export type SnapshotDeferredRow = {
-  id: string; toolName: string; status: string; sessionKey: string; argumentsJson: string;
-  expiresAt: string; createdAt: string;
-} & ApprovalContext;
-export type SnapshotOutboxRow = {
-  id: number; channel: string; status: string; body: string; createdAt: string; sentAt: string | null;
-};
-export type SnapshotTimerRow = {
-  id: number; kind: string; dueAt: string; status: string; sessionKey: string | null; payload: string;
-};
 
-export type SilenceRow = { id: number; sessionKey: string | null; silenceReason: string | null; createdAt: string };
-
-export type SilenceStats = {
-  totalRuns: number;
-  silences: number;
-  notifies: number;
-  deferred: number;
-  silenceRate: number;
-};
-
+/** What the shell and the overview show. It is read again on almost every change, so it holds only that. */
 export type DashboardSnapshot = {
   at: string;
+  agentName: string;
+  engine: string;
   brain: string;
   model: string;
   metrics: BacklogMetrics;
-  silence: SilenceStats;
-  recentSilences: SilenceRow[];
-  events: SnapshotEventRow[];
+  /** Newest first. */
   runs: SnapshotRunRow[];
-  deferred: SnapshotDeferredRow[];
-  outbox: SnapshotOutboxRow[];
-  timers: SnapshotTimerRow[];
-  active: ActiveRun[];
-  usage: UsageResponse;
-  engine: string;
-  agentName: string;
-  tailscale: boolean;
+  /** The newest calls that wait for a decision; metrics.deferredPending counts them all. */
+  approvals: ApprovalRow[];
+  usage: Pick<UsageResponse, "days" | "totals">;
   mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[] };
   goals: { active: number; total: number };
   offers: { open: number };

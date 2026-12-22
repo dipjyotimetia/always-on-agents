@@ -8,7 +8,7 @@ import type { GenerateContentParameters } from "@google/genai";
 import { createAnthropicBrain } from "../src/agent/brains/anthropic.js";
 import { createGeminiBrain } from "../src/agent/brains/gemini.js";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
-import { resolveBrainKind } from "../src/agent/brains/factory.js";
+import { resolveBrainKind } from "../src/agent/brains/label.js";
 import { TOOL_DEFS } from "../src/agent/tool-registry.js";
 import type { AgentMessage } from "../src/agent/types.js";
 import { loadConfig } from "../src/core/config.js";

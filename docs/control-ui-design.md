@@ -1,6 +1,6 @@
 # Control UI design (React)
 
-Status: accepted. Where section 14 differs from an earlier section, section 14 wins. This replaces the single-file page in
+Status: accepted. Where a later section differs from an earlier one, the later one wins (section 14, then section 15). This replaces the single-file page in
 `src/http/ui/page.ts` (809 lines of string-embedded HTML, CSS and JS).
 
 ## 1. Decision: React + Vite SPA, not Next.js
@@ -321,3 +321,43 @@ Parity with the current page (all kept)
 
 Read `src/http/ui/page.ts` at the parent commit as the reference for anything
 not spelled out here.
+
+## 15. Performance and glass
+
+These replace the matching parts of sections 9 and 10.
+
+Rendering
+
+1. The live feed lives in a store outside React (`lib/live-store.ts`). A component
+   reads one part of it with `useLiveState(select)` and renders only when that
+   part changes, so a busy run renders the feed and the run cards and nothing
+   else. `select` must return a value or an object the state already holds.
+2. Events are applied about eight times a second. Lists of them go through
+   `useDeferredValue`, and `FeedItem`, `RunCard` and `Bubble` are memoized.
+3. `Disclosure` renders its content on the first opening. Do not rely on closed
+   content being in the page.
+4. A conversation opens with its last 150 messages; "Show earlier messages" adds more.
+5. Each view is its own file, loaded through `lib/views.ts` and fetched ahead
+   once the first view is up. If an update removed a file this page still wants,
+   the page reloads once. The old view stays until the next is ready.
+6. A `select` for a query is a function outside the hook, or it runs on every render.
+7. Relative times use `<Ago at={…} />`, which keeps them true while the page is open.
+8. Unsent messages are kept per conversation (`lib/drafts.ts`), in memory only,
+   and dropped at sign-out.
+
+The server compresses API answers over 1 KB with gzip and UI files with Brotli
+(`src/http/compress.ts`). The event stream is not compressed.
+
+Look
+
+- The page is glass over a fixed, soft backdrop (`body::before`). **Panels** are
+  translucent and never blurred, because a page can have dozens. **Glass**
+  (`--glass` with `--blur`) is only for what content moves under: the top bar,
+  the phone tab bar, dialogs, the sheet and toasts. Do not add blur to a panel.
+- Tokens are `light-dark(light, dark)`, so each colour is written once. This needs
+  Chrome or Edge 123, Firefox 121 or Safari 17.5 (`cssTarget` in `vite.config.ts`).
+- `--panel` is see-through. Something that text scrolls under, such as a sticky
+  table header, uses `--solid`.
+- `prefers-reduced-transparency` and `prefers-contrast: more` turn the glass and
+  the backdrop off; `prefers-contrast` also strengthens lines and muted text.
+- Text stays at 4.5:1 or better on every surface, measured on the rendered page.

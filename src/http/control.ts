@@ -85,7 +85,7 @@ type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf
 
 /** One handler per contract route; a missing route or a wrong response shape fails to compile. */
 const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
-  dashboard: (_, { db, config, deps }) => getDashboardSnapshot(db, config, deps.live),
+  dashboard: (_, { db, config }) => getDashboardSnapshot(db, config),
   sessions: ({ query }, { db }) => {
     const { rows, nextCursor } = listSessions(db, query.limit, query.cursor);
     return { sessions: rows, nextCursor };
@@ -95,7 +95,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     if (!detail) throw new HttpError(404, "unknown session");
     return detail;
   },
-  approvals: ({ query }, { db, config }) => ({ approvals: listApprovals(db, config, 100, query.pending) }),
+  approvals: ({ query }, { db, config }) => ({ approvals: listApprovals(db, config, query.pending ? -1 : 100, query.pending) }),
   schedules: (_, { db }) => listSchedules(db),
   catalog: (_, { config }) => listCatalog(config),
   memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),

@@ -84,7 +84,8 @@ export function getBacklogMetrics(
     walletAvailableUsd: microsToUsd(wallet.availableMicros),
     walletHeldUsd: microsToUsd(wallet.heldMicros),
     // Planted text on its own is common in mail and pages, so it does not count here.
-    suspiciousCalls: db.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM tool_calls WHERE flags NOT IN ('', 'planted_text') AND at > ?")
+    // Spelled as flags <> '' so SQLite can use the partial index tool_calls_flagged.
+    suspiciousCalls: db.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM tool_calls WHERE flags <> '' AND flags <> 'planted_text' AND at > ?")
       .get(new Date(Date.now() - 86_400_000).toISOString())?.c ?? 0,
   };
 }
@@ -113,6 +114,16 @@ export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[
      FROM run_log WHERE inbox_id = ? AND created_at >= ?
      GROUP BY day, agent ORDER BY day DESC, costUsd DESC`,
   ).all(inboxId, since);
+}
+
+/** The same sums over every agent and day. Reads only an index (read_run_log_day), so a dashboard can ask often. */
+export function getUsageTotals(db: Db, days = 7, inboxId = "default"): Omit<UsageRow, "day" | "agent"> {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  return db.query<Omit<UsageRow, "day" | "agent">, [string, string]>(
+    `SELECT COUNT(*) AS runs, COALESCE(SUM(tokens_in), 0) AS tokensIn, COALESCE(SUM(tokens_out), 0) AS tokensOut,
+            ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
+     FROM run_log WHERE inbox_id = ? AND created_at >= ?`,
+  ).get(inboxId, since) ?? { runs: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
 }
 
 /** Values for the OpenTelemetry observable gauges; see observeRuntime in ops/telemetry.ts. */

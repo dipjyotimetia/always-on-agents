@@ -1,11 +1,13 @@
 import type { MemoryFileRow } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
 import { IconBack, IconSearch } from "../components/icons.js";
 import { Button, EmptyState, Skeleton } from "../components/primitives.js";
-import { ago, bytes } from "../lib/format.js";
+import { bytes } from "../lib/format.js";
 import { useMemoryFile, useMemoryFiles } from "../lib/queries.js";
 import { formatRoute, type ViewProps } from "../lib/route.js";
 import { useState } from "react";
+import { useListScroll } from "../lib/use-route.js";
 
 /** Files grouped by folder, root first. */
 function groupByFolder(files: readonly MemoryFileRow[]): [string, MemoryFileRow[]][] {
@@ -39,6 +41,7 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
 
 export function Memory({ route, navigate }: ViewProps) {
   const files = useMemoryFiles();
+  useListScroll(route.param !== null);
   const [search, setSearch] = useState("");
   return (
     <QueryView query={files} skeleton={<Skeleton lines={8} />}>
@@ -70,7 +73,7 @@ export function Memory({ route, navigate }: ViewProps) {
                           aria-current={file.path === selected ? "true" : undefined}
                         >
                           <span className="list-title mono">{folder ? file.path.slice(folder.length + 1) : file.path}</span>
-                          <span className="list-meta"><span>{bytes(file.bytes)}</span><span>{ago(file.updatedAt)}</span></span>
+                          <span className="list-meta"><span>{bytes(file.bytes)}</span><span><Ago at={file.updatedAt} /></span></span>
                         </a>
                       </li>
                     ))}

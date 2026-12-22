@@ -6,17 +6,19 @@ import { getDeferredCall, submitApproval } from "../permissions/defer.js";
 import { recordAudit } from "../ops/audit.js";
 import { errorMessage } from "../util/errors.js";
 import { parseJson } from "../util/json.js";
+import { print, printRows, when, type OutputOptions } from "../cli/output.js";
 import { clearTaint, setStopped } from "./control.js";
 
 /**
  * Commands that work on DATA_DIR directly, without starting the runtime, so
- * they also work while `serve` holds the worker lease. Each prints JSON.
+ * they also work while `serve` holds the worker lease. Lists are a table on a
+ * terminal; everything else is JSON.
  */
-function withDb<T>(fn: (db: Db) => T): void {
+function withDb<T>(fn: (db: Db) => T, show: (result: T) => void = (result) => print(result, true)): void {
   const config = loadConfig();
   const db = openDb(config.dbPath);
   try {
-    console.log(JSON.stringify(fn(db), null, 2));
+    show(fn(db));
   } finally {
     db.close();
   }
@@ -51,10 +53,18 @@ export function untaintCommand(sessionKey: string): void {
   });
 }
 
-export function approvalListCommand(): void {
-  withDb((db) => db.query(
+type WaitingRow = { id: string; session_key: string; tool_name: string; created_at: string; expires_at: string };
+
+export function approvalListCommand(options: OutputOptions): void {
+  withDb((db) => db.query<WaitingRow, []>(
     "SELECT id, session_key, tool_name, created_at, expires_at FROM deferred_calls WHERE status = 'pending' ORDER BY created_at",
-  ).all());
+  ).all(), (rows) => printRows(rows, [
+    { header: "ID", value: (row) => row.id },
+    { header: "TOOL", value: (row) => row.tool_name },
+    { header: "ASKED", value: (row) => when(row.created_at) },
+    { header: "EXPIRES", value: (row) => when(row.expires_at) },
+    { header: "SESSION", value: (row) => row.session_key, fill: true },
+  ], { ...options, empty: "nothing waits for approval" }));
 }
 
 export function approvalShowCommand(id: string): void {
@@ -69,12 +79,24 @@ export function approvalDecideCommand(id: string, decision: "approved" | "denied
   withDb((db) => submitApproval(db, id, decision, "cli"));
 }
 
-export function outboxListCommand(uncertain: boolean): void {
-  withDb((db) => db.query(`SELECT id, channel, status, attempts, created_at, updated_at, json_extract(meta, '$.error') AS error,
+type DeliveryRow = {
+  id: number; channel: string; status: string; attempts: number; created_at: string; updated_at: string;
+  error: string | null; uncertain: number | null; delivery_key: string;
+};
+
+export function outboxListCommand(uncertain: boolean, options: OutputOptions): void {
+  withDb((db) => db.query<DeliveryRow, [number]>(`SELECT id, channel, status, attempts, created_at, updated_at, json_extract(meta, '$.error') AS error,
       json_extract(meta, '$.uncertain') AS uncertain,
       'aoa:' || (SELECT value FROM schema_meta WHERE key='instance_id') || ':' || id AS delivery_key
       FROM outbox ${uncertain ? "WHERE status='failed' AND json_extract(meta, '$.uncertain')=1" : ""}
-      ORDER BY id DESC LIMIT ?`).all(uncertain ? -1 : 50));
+      ORDER BY id DESC LIMIT ?`).all(uncertain ? -1 : 50), (rows) => printRows(rows, [
+    { header: "ID", value: (row) => row.id, right: true },
+    { header: "WHEN", value: (row) => when(row.created_at) },
+    { header: "CHANNEL", value: (row) => row.channel },
+    { header: "STATUS", value: (row) => (row.uncertain ? `${row.status}, may have arrived` : row.status) },
+    { header: "TRIES", value: (row) => row.attempts, right: true },
+    { header: "ERROR", value: (row) => row.error, fill: true },
+  ], { ...options, empty: uncertain ? "no uncertain deliveries" : "nothing sent yet" }));
 }
 
 export function outboxResolveCommand(id: number, decision: "retry" | "sent" | "missing"): void {

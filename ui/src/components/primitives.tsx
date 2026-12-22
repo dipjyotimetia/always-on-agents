@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { label, prettyJson, tone, type Tone } from "../lib/format.js";
 
 /** Small building blocks: Badge, Button, Panel, Stat, Tabs, EmptyState, Skeleton, KeyValue, JsonBlock, Disclosure. */
@@ -115,13 +115,19 @@ export function JsonBlock({ value, tall }: { value: unknown; tall?: boolean }) {
   return <pre className={tall ? "code code-tall" : "code"}>{prettyJson(value)}</pre>;
 }
 
+/** Its content is rendered on the first opening and kept from then on: most are never opened. */
 export function Disclosure({
   summary, children, open, className,
 }: { summary: ReactNode; children: ReactNode; open?: boolean; className?: string }) {
+  const [opened, setOpened] = useState(open === true);
   return (
-    <details className={`disclosure ${className ?? ""}`} open={open}>
+    <details
+      className={`disclosure ${className ?? ""}`}
+      open={open}
+      onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}
+    >
       <summary>{summary}</summary>
-      <div className="disclosure-body">{children}</div>
+      {opened ? <div className="disclosure-body">{children}</div> : null}
     </details>
   );
 }

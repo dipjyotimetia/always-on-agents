@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import type { Decision, StandingRuleRow } from "../../../src/http/ui/types.js";
+import { Ago } from "./Ago.js";
 import { call } from "../lib/api.js";
 import { actorName } from "../lib/audit.js";
 import { ago } from "../lib/format.js";
@@ -117,7 +118,7 @@ export function RulesPanel() {
               { header: "Decision", render: (rule) => <Badge tone={TONES[rule.decision]}>{LABELS[rule.decision]}</Badge> },
               { header: "Tool", className: "mono wrap", render: (rule) => rule.tool },
               { header: "Applies to", className: "mono small wrap", render: appliesTo },
-              { header: "Ends", className: "nowrap", render: (rule) => (rule.expiresAt === null ? "never" : Date.parse(rule.expiresAt) <= Date.now() ? "ended" : ago(rule.expiresAt)) },
+              { header: "Ends", className: "nowrap", render: (rule) => (rule.expiresAt === null ? "never" : Date.parse(rule.expiresAt) <= Date.now() ? "ended" : <Ago at={rule.expiresAt} />) },
               { header: "Used", className: "nowrap", render: (rule) => (rule.uses === 0 ? "—" : `${rule.uses}×, ${ago(rule.lastUsedAt)}`) },
               { header: "Added", className: "small wrap", render: (rule) => `${ago(rule.createdAt)} by ${actorName(rule.createdBy)}${rule.note ? `: ${rule.note}` : ""}` },
               { header: "Actions", bare: true, render: (rule) => <RemoveRule rule={rule} /> },
