@@ -1,0 +1,175 @@
+import { existsSync, statSync } from "node:fs";
+import { resolveBrainKind } from "../agent/brains/factory.js";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { isStopped } from "../core/stop.js";
+import type { ExposureReport } from "../http/ui/types.js";
+import { verifier } from "../operator/sessions.js";
+import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
+import { liveLeases } from "../ops/backup.js";
+import type { installationDoctor } from "../ops/installation.js";
+import type { ExportStatus } from "../ops/otlp.js";
+import { checkProvider } from "../ops/provider-check.js";
+import { diskUsage } from "../ops/system.js";
+import { errorMessage } from "../util/errors.js";
+import type { databaseSummary } from "./data.js";
+import { vaultKeyPath } from "../vault/store.js";
+import { envFilePath } from "./env-file.js";
+import { autoUpdateInstalled, serviceInstalled } from "./service.js";
+import { unknownSettings } from "./settings.js";
+
+/** One line of `always-on doctor`. `fail` means the agent cannot work, or is not safe, until it is fixed. */
+export type Check = { status: "ok" | "warn" | "fail"; name: string; detail: string; fix?: string };
+
+export interface DoctorFacts {
+  config: Config;
+  db: Db;
+  installation: Awaited<ReturnType<typeof installationDoctor>>;
+  database: ReturnType<typeof databaseSummary>;
+  exposure: ExposureReport;
+  pricing: { warnings: string[] };
+  sandbox: string;
+  sandboxProbe: string;
+  /** Why the runtime's services could not be built. */
+  setupProblem?: string;
+  telemetryProbe?: Record<string, ExportStatus>;
+  /** Also ask the model provider and the telemetry destinations. */
+  probe: boolean;
+}
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const duration = (ms: number) => (ms < 5_400_000 ? plural(Math.max(1, Math.round(ms / 60_000)), "minute") : plural(Math.round(ms / 3_600_000), "hour"));
+const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+
+async function modelCheck(config: Config, probe: boolean): Promise<Check> {
+  const name = "Model";
+  let kind: ReturnType<typeof resolveBrainKind>;
+  try {
+    kind = resolveBrainKind(config);
+  } catch (error) {
+    return { status: "fail", name, detail: errorMessage(error), fix: "always-on config set with the name of the missing key" };
+  }
+  if (kind === "mock") {
+    return { status: "warn", name, detail: "offline demo model: it only repeats what you send", fix: "always-on config set BRAIN=anthropic ANTHROPIC_API_KEY" };
+  }
+  if (!probe) return { status: "ok", name, detail: `${kind} (run doctor --probe to test the key)` };
+  const result = await checkProvider(config, kind);
+  if (result.ok) return { status: "ok", name, detail: `${kind} answers, model ${result.model}` };
+  return {
+    status: "fail", name, detail: result.message,
+    fix: result.reason === "key" ? `always-on config set ${kind.toUpperCase()}_API_KEY`
+      : result.reason === "model" ? `always-on config set ${kind.toUpperCase()}_MODEL=...` : "check this machine's network, then try again",
+  };
+}
+
+function settingsChecks(config: Config): Check[] {
+  const file = envFilePath();
+  if (!file || !existsSync(file)) return [{ status: "ok", name: "Settings", detail: "from the environment" }];
+  const checks: Check[] = [];
+  if ((statSync(file).mode & 0o077) !== 0) {
+    checks.push({ status: "fail", name: "Settings", detail: `other users can read ${file}, which holds your keys`, fix: `chmod 600 ${file}` });
+  }
+  for (const { name, suggestion } of unknownSettings(config)) {
+    checks.push({
+      status: "warn", name: "Settings", detail: `${name} is not a setting and does nothing${suggestion ? `; did you mean ${suggestion}?` : ""}`,
+      fix: `always-on config unset ${name}`,
+    });
+  }
+  return checks.length ? checks : [{ status: "ok", name: "Settings", detail: file }];
+}
+
+function runningCheck(config: Config): Check {
+  const name = "Agent";
+  if (isStopped(config)) return { status: "warn", name, detail: "stopped by the kill switch: it takes messages but runs nothing", fix: "always-on resume" };
+  const running = liveLeases(config.dbPath).length > 0;
+  const service = serviceInstalled();
+  if (running) {
+    return { status: "ok", name, detail: `running${service ? ` in the background${autoUpdateInstalled() ? ", updates itself every night" : ""}` : ""}` };
+  }
+  return { status: "warn", name, detail: "not running", fix: service ? "always-on service start" : "always-on service install, or always-on serve" };
+}
+
+function backupCheck(config: Config): Check {
+  const name = "Backup";
+  if (config.backupKeep === 0) return { status: "warn", name, detail: "daily backups are off (BACKUP_KEEP=0)", fix: "always-on config unset BACKUP_KEEP" };
+  if (config.backupCopyDir && !existsSync(config.backupCopyDir)) {
+    return { status: "fail", name, detail: `BACKUP_COPY_DIR ${config.backupCopyDir} does not exist, so backups fail`, fix: "mount the disk, or change BACKUP_COPY_DIR" };
+  }
+  const place = config.backupCopyDir ? `copied to ${config.backupCopyDir}` : "on this disk only; set BACKUP_COPY_DIR to also keep them elsewhere";
+  const age = latestBackupAge(config);
+  if (age === null) return { status: "ok", name, detail: `none yet; the running agent makes one every day (${place})` };
+  if (age > 2 * BACKUP_EVERY_MS) return { status: "warn", name, detail: `the last one is ${duration(age)} old`, fix: "always-on backup shows why" };
+  if (existsSync(vaultKeyPath(config)) && !process.env["BACKUP_PASSPHRASE_FILE"] && !process.env["BACKUP_PASSPHRASE"]) {
+    return {
+      status: "warn", name, detail: `${duration(age)} ago, but it leaves out the vault key because it is not encrypted`,
+      fix: "always-on config set BACKUP_PASSPHRASE_FILE=<a file with a passphrase you also keep elsewhere>",
+    };
+  }
+  return { status: "ok", name, detail: `${duration(age)} ago, ${place}` };
+}
+
+export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
+  const { config, installation, database, exposure, sandbox } = facts;
+  const checks: Check[] = [runningCheck(config), await modelCheck(config, facts.probe), ...settingsChecks(config)];
+  if (facts.setupProblem && checks[1]?.status !== "fail") checks.push({ status: "fail", name: "Setup", detail: facts.setupProblem });
+
+  const healthy = database.integrity === "ok" || database.integrity === "not checked";
+  checks.push(healthy
+    ? { status: "ok", name: "Database", detail: "intact" }
+    : { status: "fail", name: "Database", detail: database.integrity, fix: "stop the agent, then always-on restore <newest backup> --force" });
+  checks.push(backupCheck(config));
+  for (const disk of diskUsage(config)) {
+    const status = disk.freeBytes < 200e6 ? "fail" : disk.freeBytes < 2e9 ? "warn" : "ok";
+    checks.push({ status, name: "Disk", detail: `${gigabytes(disk.freeBytes)} free for ${disk.label}`, ...(status === "ok" ? {} : { fix: `free some space at ${disk.path}` }) });
+  }
+
+  if (sandbox === "none") {
+    checks.push({ status: "warn", name: "Sandbox", detail: "none, so every shell command waits for your approval", fix: "install bubblewrap (sudo apt install bubblewrap)" });
+  } else {
+    const works = /hidden|succeeded/.test(facts.sandboxProbe);
+    checks.push({ status: works ? "ok" : "fail", name: "Sandbox", detail: works ? `${sandbox}, and it hides your data` : `${sandbox}: ${facts.sandboxProbe}` });
+  }
+  if (!installation.git.ok) checks.push({ status: "warn", name: "Git", detail: "not found, so file changes cannot be undone", fix: "sudo apt install git" });
+  if (installation.browser.enabled) {
+    checks.push(installation.browser.ok
+      ? { status: "ok", name: "Browser", detail: "Chromium found" }
+      : { status: "warn", name: "Browser", detail: installation.browser.problem ?? "not available" });
+  }
+  if (config.enableUi && !passwordSet(config) && config.tailscaleUsers.length === 0) {
+    checks.push({ status: "warn", name: "Dashboard", detail: "no operator password yet", fix: "always-on auth setup" });
+  }
+  // sandbox.none is already reported above, in terms of what it means day to day.
+  const findings = exposure.findings.filter((item) => item.severity !== "info" && item.id !== "sandbox.none");
+  for (const finding of findings) {
+    checks.push({ status: finding.severity === "high" ? "fail" : "warn", name: "Access", detail: finding.message, ...(finding.fix ? { fix: finding.fix } : {}) });
+  }
+  if (findings.length === 0) checks.push({ status: "ok", name: "Access", detail: "nothing exposed beyond what you allowed" });
+  for (const warning of facts.pricing.warnings) checks.push({ status: "warn", name: "Pricing", detail: warning });
+  for (const [destination, result] of Object.entries(facts.telemetryProbe ?? {})) {
+    checks.push({ status: result.ok ? "ok" : "fail", name: "Telemetry", detail: `${destination}: ${result.ok ? "accepted" : result.error ?? "refused"}` });
+  }
+  return checks;
+}
+
+function passwordSet(config: Config): boolean {
+  try {
+    return Boolean(verifier(config));
+  } catch {
+    return false;
+  }
+}
+
+const MARK = { ok: "✓", warn: "!", fail: "✗" } as const;
+
+export function describeChecks(checks: readonly Check[]): string {
+  const width = Math.max(...checks.map((check) => check.name.length));
+  const lines = checks.flatMap(({ status, name, detail, fix }) => [
+    `${MARK[status]} ${name.padEnd(width)}  ${detail}`,
+    ...(fix ? [`  ${" ".repeat(width)}  Fix: ${fix}`] : []),
+  ]);
+  const count = (status: Check["status"]) => checks.filter((check) => check.status === status).length;
+  const [failed, warned] = [count("fail"), count("warn")];
+  lines.push("", failed ? `${plural(failed, "problem")} to fix${warned ? ` and ${plural(warned, "warning")}` : ""}.`
+    : warned ? `Works, with ${plural(warned, "warning")}.` : "Everything looks good.");
+  return lines.join("\n");
+}

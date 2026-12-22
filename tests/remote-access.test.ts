@@ -99,7 +99,7 @@ describe("bind checks", () => {
   });
 
   it("validates the Discord settings", () => {
-    expect(() => loadConfig({ ...config(), discordRateLimitPerMinute: 0 })).toThrow(/DISCORD_RATE_LIMIT/);
+    expect(() => loadConfig({ ...config(), discordRateLimitPerMinute: 0 })).toThrow(/discordRateLimit/);
   });
 });
 

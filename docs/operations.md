@@ -17,16 +17,49 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 
 A release executable (`always-on-X.Y.Z-<os>-<arch>` on the GitHub Release) contains the runtime and the dashboard; it needs no checkout, Bun or Node.js.
 
+[`scripts/install.sh`](../scripts/install.sh) downloads the newest release for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin` and starts `init`:
+
 ```bash
-always-on init     # once: settings, secrets, state directories, operator password
-always-on serve    # or just `always-on`
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/install.sh | bash
+always-on init     # setup questions; run it again to complete or change the setup
+always-on chat     # talk to the agent
 ```
+
+`AOA_VERSION=X.Y.Z` installs that version, `AOA_BIN_DIR` another folder, and `AOA_NO_INIT=1` skips the questions.
+
+On a terminal `init` asks for the model provider and tests the key with it, optionally connects Discord, creates the dashboard password, and offers to run the agent in the background with nightly updates.
 
 `init` writes `~/.config/always-on/agent.env` (mode 0600; see `AOA_ENV_FILE` in [Configuration](configuration.md#backup-and-schema)) with generated `APPROVAL_SECRET` and `WEBHOOK_SECRET`, `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`, and keeps state in `~/.local/share/always-on/{data,workspace}` (`$XDG_DATA_HOME`), whatever the current directory. `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
 
 `always-on` with no command serves when the settings file exists. On a terminal without one it runs `init` first. Without a terminal (a service manager) it never prompts: it exits with the missing file and the command to fix it.
 
-Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found under `installation.browser`. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` lists both. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
+### In the background
+
+```bash
+always-on service install [--auto-update]   # start now and at every boot, restart after a crash
+always-on service status                     # also: start, stop, restart, uninstall
+always-on service logs -f
+```
+
+This writes a systemd user service, so it needs Linux with systemd and no root. The agent runs as you. For one under its own account, follow [Linux with systemd](setup/linux-systemd.md). Services of a user stop at logout unless lingering is on; the command turns it on, or prints the one `sudo loginctl` line to do it. Settings come from the settings file, not from the shell you ran it in; the command names any that exist in the shell only.
+
+### Updates
+
+```bash
+always-on update --check      # is there a newer release?
+always-on update              # install it
+always-on update --rollback   # back to the version before
+```
+
+An update downloads the release, checks it against its published checksum, and asks it to open your settings and database before anything changes. Then it makes a verified backup, waits up to 15 minutes for running work, replaces the executable, restarts the background service and watches it. If the new version does not start, the old one is put back and started again. The previous executable stays next to the new one as `always-on.previous`; if the machine loses power halfway, `always-on.previous update --rollback` is the way back. A release that needs another database format is refused; its notes say how to move.
+
+With `--auto-update` the same happens every night around 04:00 in its own systemd unit, and the agent tells you about each update or failure. A version that failed is not tried again until you run `always-on update` yourself. Turn it off with `always-on service install --no-auto-update`. The checksum protects against a damaged download, not against a compromised repository: leave nightly updates off if you want to review each release first.
+
+Docker installations update with `./scripts/setup.sh update`; see the [quick start](setup/quickstart.md#update).
+
+### Optional programs
+
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
 
 ## Operator login
 
@@ -57,8 +90,9 @@ Review the pending arguments and choose one decision per approval. Remote comman
 
 | Command | What it does |
 | --- | --- |
-| (none) | `serve` when initialized; on a terminal, `init` first. |
-| `init [--provider P] [--port N] [--non-interactive] [--no-password] [--json]` | Create or complete the per-user settings file and state directories. See [Standalone executable](#standalone-executable). |
+| (none) | `init` the first time on a terminal, `serve` after that. On a terminal while the background service runs: `doctor`. |
+| `chat [message] [--session <name>]` | Talk to the running agent. With a message (or piped text) it prints the answer and exits; without one it is a conversation, and approvals are asked in place. |
+| `init` (or `setup`) `[--provider P] [--port N] [--non-interactive] [--no-password] [--json]` | Create or complete the per-user settings file and state directories. See [Standalone executable](#standalone-executable). |
 | `--version`, `version` | Print the version; `version` prints JSON with the source revision, packaging (`executable`, `container` or `source`), Bun version and platform. |
 | `serve` | Start HTTP, worker, scheduler, dispatcher and any chat adapters and connectors. |
 | `once` | Fire due timers, process one worker batch, drain the outbox. |
@@ -98,7 +132,10 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
-| `doctor [--probe]` | Check sandbox, workspace, connectors, Tailscale, remote-access exposure, telemetry and configuration. `--probe` also sends an empty OTLP request to each telemetry destination. |
+| `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
+| `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent as a systemd user service. See [In the background](#in-the-background). |
+| `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
+| `config list\|get\|set\|unset\|path` | Read and change the settings file. See [Change a setting](configuration.md#change-a-setting). |
 | `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.aoa`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
 | `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |
 | `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |
@@ -111,7 +148,7 @@ Review the pending arguments and choose one decision per approval. Remote comman
 | `telemetry status` | OpenTelemetry and Langfuse settings: endpoints, header names, auth mode and capture flags, never keys. |
 | `telemetry test` | Send one test trace (an agent span with a generation and a tool call), flush it, and print what each destination answered. Exits 1 when a destination refused it or none is configured. |
 | `usage [days]` | Runs, tokens and estimated cost per day and agent (default 7 days). Each model call is costed at the price of the model that answered it. |
-| `pricing` | The per-model prices in use and where each came from (`pricing.json`, the built-in table or the `COST_PER_MTOK_*` fallback), and the configured models' price sources. See [Model prices](configuration.md#model-prices). |
+| `pricing` | The per-model prices in use and where each came from (`pricing.json`, the built-in table or the fallback), and the configured models' price sources. See [Model prices](configuration.md#model-prices). |
 | `stop` | Create the STOP file: pause processing and stop active calls. |
 | `resume` | Remove the STOP file. |
 | `metrics` | Backlog, STOP state and today's budget use. |
@@ -228,7 +265,7 @@ always-on offers
 always-on offers reopen tidy-downloads
 ```
 
-The agent can schedule its own one-shot follow-ups with `set_followup`, within `MIN_FOLLOWUP_SECONDS` and `MAX_ACTIVE_FOLLOWUPS`.
+The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time.
 
 ## Webhook delivery
 
@@ -273,7 +310,7 @@ always-on usage 7
 
 `stop` and `resume` are also available as `!stop` and `!resume` in Discord and as the switch in the control UI. The agent's own tools can never create or remove the STOP file.
 
-`always-on doctor` prints the engine, sandbox mode (and whether `DATA_DIR` is hidden inside it), workspace and read roots, whether the webhook secret is set, secrets, chat adapters and connectors, custom agents and skills, whether it runs as root or in a container, the Tailscale URL and serve command, and the telemetry settings.
+`always-on doctor` lists each check with ✓, ! (works, but look at it) or ✗ (fix it) and the command that fixes it: whether the agent runs, the model and key, misspelled settings, database, last backup, disk space, sandbox, browser, dashboard password and what is reachable from outside. `--json` adds the full report: engine, sandbox probe, workspace and read roots, secrets, chat adapters and connectors, custom agents and skills, Tailscale and telemetry settings.
 
 `GET /health` answers as long as the process serves HTTP. `GET /ready` also checks the database, that the worker holds and renews its inbox lease, and that the scheduler and dispatcher loops are running; use it for container health checks and load balancers. `GET /metrics` stays a JSON snapshot; for time series and traces, export to OpenTelemetry or Langfuse as described in [Observability](observability.md).
 

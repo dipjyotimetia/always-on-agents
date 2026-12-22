@@ -9,7 +9,7 @@ import type { InboxEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
 import { getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
-import { wrapUntrusted } from "./injection.js";
+import { eventsPrompt, wrapUntrusted } from "./injection.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
   AgentMessage,
@@ -301,9 +301,9 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
        AND json_extract(meta, '$.sessionKey') = ?
      ORDER BY id DESC LIMIT 5`,
   ).all(inboxId, sessionKey).map((row) => row.body);
-  const wrapped = wrapUntrusted(approval
-    ? { type: "approval_result", ...approval }
-    : { type: "events", events: eventPayload, deliveredNotifications: reported });
+  const wrapped = approval
+    ? wrapUntrusted({ type: "approval_result", ...approval })
+    : eventsPrompt(eventPayload, reported);
   // Heartbeat data changes every run, so it goes here rather than in the cached prefix.
   const user: AgentMessage = {
     role: "user",

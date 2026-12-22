@@ -34,7 +34,7 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - On the Tailscale Serve socket, rate limits are per tailnet device (the address tailscaled forwards), not one shared bucket.
 - `GET /ready` shows loop detail only to this machine and operators.
 - `always-on doctor`, `always-on system` and the System view run an exposure check over these settings and what tailscaled reports, and the service logs any warning at startup. See [Remote access](setup/remote-access.md).
-- `/events`, `/events/approval` and failed sign-ins are rate-limited per client (`RATE_LIMIT_PER_MINUTE`).
+- `/events`, `/events/approval` and failed sign-ins are rate-limited per client (120 a minute).
 
 Password setup is local only. The service stores an Argon2id verifier in `DATA_DIR/operator.argon2` with mode 0600. SQLite holds digests of random session tokens. Dashboard cookies use HttpOnly and SameSite=Strict, with Secure on the private HTTPS Serve listener. Login, logout and session-authenticated writes require `x-aoa-csrf: 1`. Login allows at most ten attempts per client and sixty total per minute, with at most two concurrent verifications. A proxy can cause clients to share a limit.
 

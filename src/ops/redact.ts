@@ -13,7 +13,7 @@ import { errorMessage } from "../util/errors.js";
  * conservative so ordinary numbers, ids, dates and timestamps stay readable.
  *
  * Every built-in pattern has bounded quantifiers, and callers cap the text they
- * pass in (TELEMETRY_MAX_CONTENT_CHARS plus a small margin), so a scan is linear
+ * pass in (telemetryMaxContentChars plus a small margin), so a scan is linear
  * in practice. Operator patterns are compiled as given; see loadRedactPatterns.
  */
 

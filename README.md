@@ -4,7 +4,28 @@ A Bun and TypeScript runtime for a personal agent that lives on your Linux machi
 
 Showcase site: <https://dipjyotimetia.github.io/always-on-agents/>
 
-## Install with one command
+## Install
+
+### On your own machine
+
+One file, for Linux or macOS, with no root, Bun or Docker. The agent works with your machine: it reads the folders you allow and runs commands in a sandbox (install `bubblewrap` and `git` first on Linux).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/install.sh | bash
+```
+
+[The script](scripts/install.sh) checks the download against the release's checksums and starts `always-on init`, which asks for a model provider, tests the key, sets your dashboard password and offers to run the agent in the background with nightly updates. Then:
+
+```bash
+always-on chat        # talk to it
+always-on doctor      # is everything all right, and how to fix what is not
+always-on config      # change a setting, checked before it is saved
+always-on update      # newest release: backup first, and undone if it does not start
+```
+
+It needs a published [release](https://github.com/dipjyotimetia/always-on-agents/releases); until the first one is out, use Docker or [run it from source](#run-it-from-source). More in [Operating the service](docs/operations.md#standalone-executable).
+
+### With Docker
 
 You need Docker with Compose 2.24 or later. This installs into `~/always-on-agents`, asks for a model provider and key (or uses an offline mock model), and starts the agent:
 
@@ -19,7 +40,7 @@ git clone https://github.com/dipjyotimetia/always-on-agents.git && cd always-on-
 ./scripts/setup.sh
 ```
 
-Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (or builds it if that fails), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Create a password when prompted, then open <http://localhost:8787/ui>. If you skip setup, the dashboard accepts `APPROVAL_SECRET` from `.env` until you configure a password. Re-running it is safe; `./scripts/setup.sh update` upgrades and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
+Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (or builds it if that fails), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Create a password when prompted, then open <http://localhost:8787/ui>. If you skip setup, the dashboard accepts `APPROVAL_SECRET` from `.env` until you configure a password. Re-running it is safe; `./scripts/setup.sh update` upgrades (it backs up first, and returns to the old version if the new one does not start) and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
 
 ### See what it is doing
 
@@ -35,6 +56,7 @@ Langfuse is optional. Leave its keys unset to skip it. To disable an existing in
 ## Features
 
 - **Durable by design.** A SQLite inbox, timers, outbox and run log. Events are deduplicated, retried with backoff and dead-lettered; a leased worker can crash mid-run and its successor picks up the work.
+- **Looks after itself.** A verified backup every day, with an optional copy on another disk. Updates that back up first, check the release's checksum, wait for work to finish and undo themselves when the new version does not start.
 - **Bounded runs.** Per-run limits on turns, tokens and wall time, and daily run and token budgets.
 - **Spend wallet.** An optional purse. Until you fund it, the daily caps work as before. Once funded, each run reserves the per-run budget and then charges the estimated token cost. The agent can read the balance and cannot add credits.
 - **Local secret vault.** `always-on vault put` seals a value on disk. A catalog entry with `vault:name` uses it the same way as a 1Password or env secret: the agent never sees the value.
@@ -74,9 +96,9 @@ To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KE
 
 | Setup | Use it when | Guide |
 | --- | --- | --- |
-| Linux with systemd | The agent should work with your machine: read your projects, inspect the system, run sandboxed commands. | [Linux with systemd](docs/setup/linux-systemd.md) |
+| Linux with a dedicated user | As above, with the agent under its own system account and a hardened systemd unit. | [Linux with systemd](docs/setup/linux-systemd.md) |
 | Docker Compose | You want an isolated container that sees only its volume and what you mount. | [Quick start](docs/setup/quickstart.md), [Docker](docs/setup/docker.md) |
-| Standalone executable | One file from a GitHub Release for Linux or macOS: `always-on init`, then `always-on`. No Bun, Node.js or checkout. | [Standalone executable](docs/operations.md#standalone-executable), [Release and distribution](docs/release-and-distribution.md) |
+| Standalone executable | One file for Linux or macOS that runs as you, in the background if you like. The simplest for a personal machine. | [Standalone executable](docs/operations.md#standalone-executable), [Release and distribution](docs/release-and-distribution.md) |
 
 Add-ons for either setup:
 
@@ -121,7 +143,7 @@ Events land in a durable inbox. A leased worker claims them per session and star
 
 ## Contributing
 
-Run `bun run check` (typecheck, lint and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks, ShellChecks `scripts/setup.sh` and validates every Compose combination it can generate, and builds and smoke-tests the Docker image, including the bubblewrap sandbox and a one-command install with the observability profile. [`release.yml`](.github/workflows/release.yml) publishes the image. See [Development](docs/development.md).
+Run `bun run check` (typecheck, lint and tests) and `bun run build` before opening a pull request. [GitHub Actions](.github/workflows/ci.yml) runs the same checks, ShellChecks the install scripts and validates every Compose combination it can generate, and builds and smoke-tests the Docker image, including the bubblewrap sandbox and a one-command install with the observability profile. [`release.yml`](.github/workflows/release.yml) publishes the image. See [Development](docs/development.md).
 
 ## License
 

@@ -247,12 +247,11 @@
     <div class="quick">
       <div class="quick-head">
         <h3 id="quick-title">Quick start with Docker</h3>
-        <p>Needs Docker with Compose. Set <code>APPROVAL_SECRET</code> (24 or more characters), <code>WEBHOOK_SECRET</code> and a model key in <code>.env</code>, or leave the key out to use the mock model.</p>
+        <p>Needs Docker with Compose. The script asks for a model and key, creates the secrets and starts the agent.</p>
       </div>
       <pre class="code" role="region" aria-labelledby="quick-title" tabindex="0"><code>git clone https://github.com/dipjyotimetia/always-on-agents
 cd always-on-agents
-cp .env.example .env
-docker compose up -d --build
+./scripts/setup.sh
 docker compose exec agent bun dist/cli.js doctor
 # then open http://127.0.0.1:8787/ui</code></pre>
     </div>

@@ -576,7 +576,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
     }
 
     // What a backup holds, from the paths the runtime owns.
-    const files = [config.policyPath, config.secretsPath, config.mcpConfigPath];
+    const files = [config.policyPath, config.secretsPath, config.mcpConfigPath, config.pricingPath];
     const dirs = [config.memoryDir, config.transcriptsDir, config.agentsDir, config.skillsDir, config.skillsPendingDir];
     if (opts.includeWorkspace) dirs.push(config.checkpointsDir);
     const rel = (file: string) => path.relative(config.dataDir, file).split(path.sep).join("/");
@@ -593,6 +593,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
     // Everything else at the top of DATA_DIR is named in the manifest, with why it was left out.
     const covered = new Set([config.dbPath, ...files, ...dirs].map((file) => path.basename(file)));
     const reasons: Record<string, string> = {
+      "update.json": "belongs to this machine's installed version",
       [path.basename(config.stopPath)]: "kill switch; restore creates its own",
       [path.basename(config.backupsDir)]: "snapshots and backup archives",
       [path.basename(config.browserProfileDir)]: "browser profile and caches",
@@ -1008,7 +1009,7 @@ export type RestoreResult = {
 
 type LiveLease = { inbox_id: string; owner: string; expires_at: string };
 
-/** Worker leases that have not expired: the service is (or was within LEASE_TTL_MS) running on this database. */
+/** Worker leases that have not expired: the service is (or was within the 30 s lease) running on this database. */
 export function liveLeases(dbPath: string, now = new Date()): LiveLease[] {
   if (!existsSync(dbPath)) return [];
   const db = new Database(dbPath, { readonly: true, strict: true });
@@ -1030,7 +1031,7 @@ function assertNotRunning(config: Config): void {
   throw new BackupError(
     `the runtime is using ${config.dbPath} (worker lease held until ${until}). Stop it first: ` +
     "`systemctl stop always-on-agents`, or `docker compose stop agent` and run the restore with " +
-    "`docker compose run --rm -T agent restore - < backup.aoa`. A crashed process's lease expires after LEASE_TTL_MS (30 s).",
+    "`docker compose run --rm -T agent restore - < backup.aoa`. A crashed process's lease expires after 30 s.",
   );
 }
 

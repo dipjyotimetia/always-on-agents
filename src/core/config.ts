@@ -6,25 +6,46 @@ import type { BrainKind, ResolvedBrain } from "../agent/brains/factory.js";
 import { proxyList } from "../http/proxy-trust.js";
 import { nextCronTime } from "../timers/cron.js";
 
+/**
+ * Every variable the runtime has asked for, and whether it holds a secret.
+ * `always-on config` and the settings-file check use it, so a new setting needs
+ * no second list. Only the names below are read outside loadConfig.
+ */
+const SETTINGS = new Map<string, { secret: boolean }>([
+  ["TZ", { secret: false }],
+  ["PLAYWRIGHT_BROWSERS_PATH", { secret: false }],
+  ["OP_SERVICE_ACCOUNT_TOKEN", { secret: true }],
+  ["OP_SERVICE_ACCOUNT_TOKEN_FILE", { secret: false }],
+  ["BACKUP_PASSPHRASE", { secret: true }],
+  ["BACKUP_PASSPHRASE_FILE", { secret: false }],
+  ["AOA_SERVER", { secret: false }],
+  ["AOA_CREDENTIAL_STORE", { secret: false }],
+]);
+
+/** Known settings by name. Complete once loadConfig() has run without overrides. */
+export function knownSettings(): ReadonlyMap<string, { secret: boolean }> {
+  return SETTINGS;
+}
+
+/** The raw variable, recorded as a known setting. Blank counts as not set. */
 function envString(name: string): string | undefined {
-  return process.env[name];
+  if (!SETTINGS.has(name)) SETTINGS.set(name, { secret: false });
+  return process.env[name]?.trim() ? process.env[name] : undefined;
 }
 
 function resolvedPath(raw: string | undefined): string | undefined {
   return raw ? path.resolve(raw) : undefined;
 }
 
+/** A whole number of 0 or more. A typo such as 2oo stops startup instead of becoming 2. */
 function envInt(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) ? n : fallback;
+  const raw = envString(name)?.trim();
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new Error(`${name} must be a whole number, got "${raw}"`);
+  return n;
 }
 
-/**
- * A secret from NAME, or from the file named by NAME_FILE (Docker and Compose
- * secrets mount files under /run/secrets). The file wins when both are set.
- */
 function parseVaultKey(raw: string | undefined): string | undefined {
   if (!raw?.trim()) return undefined;
   const value = raw.trim().toLowerCase();
@@ -32,7 +53,13 @@ function parseVaultKey(raw: string | undefined): string | undefined {
   return value;
 }
 
+/**
+ * A secret from NAME, or from the file named by NAME_FILE (Docker and Compose
+ * secrets mount files under /run/secrets). The file wins when both are set.
+ */
 export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  SETTINGS.set(name, { secret: true });
+  if (!SETTINGS.has(`${name}_FILE`)) SETTINGS.set(`${name}_FILE`, { secret: false });
   const file = env[`${name}_FILE`];
   if (file) return readFileSync(file, "utf8").trim() || undefined;
   return env[name] || undefined;
@@ -45,15 +72,15 @@ function isOneOf<const T extends string>(values: readonly T[], value: string): v
 
 /** Parse an environment variable as one of a fixed set of lower-case values. */
 function envEnum<const T extends string>(name: string, values: readonly T[], fallback: T): T {
-  const raw = process.env[name];
+  const raw = envString(name)?.trim();
   if (!raw) return fallback;
   const value = raw.toLowerCase();
   if (isOneOf(values, value)) return value;
-  throw new Error(`Unknown ${name} value: ${raw}`);
+  throw new Error(`Unknown ${name} value: ${raw}. Use one of ${values.join(", ")}.`);
 }
 
 function envList(name: string, fallback: string[] = [], separator: RegExp = /[,:]/): string[] {
-  const raw = process.env[name];
+  const raw = envString(name);
   if (raw === undefined) return fallback;
   return raw.split(separator).map((item) => item.trim()).filter(Boolean);
 }
@@ -97,10 +124,11 @@ export function runningInContainer(): boolean {
 }
 
 function envNumber(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
+  const raw = envString(name)?.trim();
+  if (raw === undefined) return fallback;
   const n = Number(raw);
-  return Number.isFinite(n) ? n : fallback;
+  if (!Number.isFinite(n) || n < 0) throw new Error(`${name} must be a number of 0 or more, got "${raw}"`);
+  return n;
 }
 
 export function operatorConfigDir(): string {
@@ -120,10 +148,22 @@ function defaultHiddenPaths(): string[] {
     .map((item) => path.join(home, item)).concat(operatorConfigDir());
 }
 
+const TRUE_WORDS: readonly string[] = ["1", "true", "yes", "on"];
+const FALSE_WORDS: readonly string[] = ["0", "false", "no", "off"];
+
+/** true/false, yes/no, on/off or 1/0. Anything else stops startup, so a typo cannot switch a guard off. */
 function envBool(name: string, fallback: boolean): boolean {
-  const raw = process.env[name];
+  const raw = envString(name)?.trim().toLowerCase();
   if (raw === undefined) return fallback;
-  return ["1", "true", "yes", "on"].includes(raw.toLowerCase());
+  if (TRUE_WORDS.includes(raw)) return true;
+  if (FALSE_WORDS.includes(raw)) return false;
+  throw new Error(`${name} must be true or false, got "${raw}"`);
+}
+
+/** BROWSER is also a desktop convention (BROWSER=firefox); such a value means no browser tools. */
+function envBrowser(): boolean {
+  const raw = envString("BROWSER")?.trim().toLowerCase();
+  return raw === undefined || TRUE_WORDS.includes(raw);
 }
 
 /** Directories and files the runtime owns. Field access stays flat on Config. */
@@ -154,6 +194,10 @@ export interface PathsConfig {
   checkpointsDir: string;
   /** Default backup archives and the data a restore replaced (DATA_DIR/backups, mode 0700). */
   backupsDir: string;
+  /** Daily backups to keep; 0 turns the daily backup off. */
+  backupKeep: number;
+  /** Second place for the daily backup, such as another disk. Must exist; hidden from the agent. */
+  backupCopyDir: string | undefined;
   /** Chromium profile of the browser tools; never backed up. */
   browserProfileDir: string;
   /** HOME of Claude Agent SDK runs; never backed up. */
@@ -417,7 +461,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     readRoots: overrides.readRoots ?? envList("FS_READ_ROOTS").map((item) => path.resolve(item)),
     policyPath: path.join(dataDir, "policy.json"),
     secretsPath: path.join(dataDir, "secrets.json"),
-    secretsCacheSeconds: overrides.secretsCacheSeconds ?? envInt("SECRETS_CACHE_SECONDS", 300),
+    secretsCacheSeconds: overrides.secretsCacheSeconds ?? 300,
     vaultKey: parseVaultKey("vaultKey" in overrides ? overrides.vaultKey : envSecret("VAULT_KEY")),
     agentsDir: path.join(dataDir, "agents"),
     skillsDir: path.join(dataDir, "skills"),
@@ -425,6 +469,8 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     mcpConfigPath: path.join(dataDir, "mcp.json"),
     checkpointsDir: path.join(dataDir, "checkpoints"),
     backupsDir: path.join(dataDir, "backups"),
+    backupKeep: overrides.backupKeep ?? envInt("BACKUP_KEEP", 7),
+    backupCopyDir: overrides.backupCopyDir ?? resolvedPath(envString("BACKUP_COPY_DIR")),
     browserProfileDir: path.join(dataDir, "browser-profile"),
     sdkHomeDir: path.join(dataDir, "sdk-home"),
   };
@@ -446,9 +492,9 @@ function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
     engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envNumber("MAX_BUDGET_USD_PER_RUN", 2),
-    compactWithModel: overrides.compactWithModel ?? envBool("COMPACT_WITH_MODEL", true),
-    costPerMTokIn: overrides.costPerMTokIn ?? envNumber("COST_PER_MTOK_IN", 3),
-    costPerMTokOut: overrides.costPerMTokOut ?? envNumber("COST_PER_MTOK_OUT", 15),
+    compactWithModel: overrides.compactWithModel ?? true,
+    costPerMTokIn: overrides.costPerMTokIn ?? 3,
+    costPerMTokOut: overrides.costPerMTokOut ?? 15,
     pricingPath: path.join(dataDir, "pricing.json"),
   };
 }
@@ -460,17 +506,17 @@ function limitsConfig(overrides: Partial<Config>): LimitsConfig {
     maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000),
     maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200),
     maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000),
-    minFollowupSeconds: overrides.minFollowupSeconds ?? envInt("MIN_FOLLOWUP_SECONDS", 60),
-    maxActiveFollowups: overrides.maxActiveFollowups ?? envInt("MAX_ACTIVE_FOLLOWUPS", 20),
+    minFollowupSeconds: overrides.minFollowupSeconds ?? 60,
+    maxActiveFollowups: overrides.maxActiveFollowups ?? 20,
     retentionDays: overrides.retentionDays ?? envInt("RETENTION_DAYS", 0),
-    sessionMaxMessages: overrides.sessionMaxMessages ?? envInt("SESSION_MAX_MESSAGES", 40),
-    sessionKeepRecent: overrides.sessionKeepRecent ?? envInt("SESSION_KEEP_RECENT", 12),
-    eventMaxAttempts: overrides.eventMaxAttempts ?? envInt("EVENT_MAX_ATTEMPTS", 3),
+    sessionMaxMessages: overrides.sessionMaxMessages ?? 40,
+    sessionKeepRecent: overrides.sessionKeepRecent ?? 12,
+    eventMaxAttempts: overrides.eventMaxAttempts ?? 3,
     workerConcurrency: overrides.workerConcurrency ?? envInt("WORKER_CONCURRENCY", 3),
     subagentConcurrency: overrides.subagentConcurrency ?? envInt("SUBAGENT_CONCURRENCY", 5),
-    subagentMaxDepth: overrides.subagentMaxDepth ?? envInt("SUBAGENT_MAX_DEPTH", 1),
-    verifyRepairRounds: overrides.verifyRepairRounds ?? envInt("VERIFY_REPAIR_ROUNDS", 2),
-    stallRepeatLimit: overrides.stallRepeatLimit ?? envInt("STALL_REPEAT_LIMIT", 3),
+    subagentMaxDepth: overrides.subagentMaxDepth ?? 1,
+    verifyRepairRounds: overrides.verifyRepairRounds ?? 2,
+    stallRepeatLimit: overrides.stallRepeatLimit ?? 3,
   };
 }
 
@@ -479,13 +525,13 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     host: overrides.host ?? envString("HOST") ?? "127.0.0.1",
     port: overrides.port ?? envInt("PORT", 8787),
     webhookSecret: overrides.webhookSecret ?? envSecret("WEBHOOK_SECRET") ?? "",
-    requireWebhookSecret: overrides.requireWebhookSecret ?? envBool("REQUIRE_WEBHOOK_SECRET", true),
+    requireWebhookSecret: overrides.requireWebhookSecret ?? true,
     webhookRequireTimestamp: overrides.webhookRequireTimestamp ?? envBool("WEBHOOK_REQUIRE_TIMESTAMP", false),
     approvalSecret: overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
     deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? envString("DELIVERY_WEBHOOK_URL"),
-    deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? envInt("DELIVERY_TIMEOUT_MS", 10_000),
-    maxBodyBytes: overrides.maxBodyBytes ?? envInt("MAX_BODY_BYTES", 256_000),
-    rateLimitPerMinute: overrides.rateLimitPerMinute ?? envInt("RATE_LIMIT_PER_MINUTE", 120),
+    deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? 10_000,
+    maxBodyBytes: overrides.maxBodyBytes ?? 256_000,
+    rateLimitPerMinute: overrides.rateLimitPerMinute ?? 120,
     dockerLoopback: overrides.dockerLoopback ?? envBool("DOCKER_LOOPBACK", false),
     allowPublicBind: overrides.allowPublicBind ?? envBool("ALLOW_PUBLIC_BIND", false),
     allowFunnelEvents: overrides.allowFunnelEvents ?? envBool("ALLOW_FUNNEL_EVENTS", false),
@@ -506,11 +552,11 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
 
 function workerConfig(overrides: Partial<Config>): WorkerConfig {
   return {
-    schedulerIntervalMs: overrides.schedulerIntervalMs ?? envInt("SCHEDULER_INTERVAL_MS", 5_000),
-    dispatcherIntervalMs: overrides.dispatcherIntervalMs ?? envInt("DISPATCHER_INTERVAL_MS", 2_000),
-    workerIdleMs: overrides.workerIdleMs ?? envInt("WORKER_IDLE_MS", 1_500),
-    leaseTtlMs: overrides.leaseTtlMs ?? envInt("LEASE_TTL_MS", 30_000),
-    autoNotifyBareText: overrides.autoNotifyBareText ?? envBool("AUTO_NOTIFY_BARE_TEXT", false),
+    schedulerIntervalMs: overrides.schedulerIntervalMs ?? 5_000,
+    dispatcherIntervalMs: overrides.dispatcherIntervalMs ?? 2_000,
+    workerIdleMs: overrides.workerIdleMs ?? 1_500,
+    leaseTtlMs: overrides.leaseTtlMs ?? 30_000,
+    autoNotifyBareText: overrides.autoNotifyBareText ?? false,
   };
 }
 
@@ -520,13 +566,13 @@ function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
     executorSocket: overrides.executorSocket ?? envString("EXECUTOR_SOCKET") ?? "/run/aoa-executor/command.sock",
     dockerImage: overrides.dockerImage ?? envString("SANDBOX_DOCKER_IMAGE") ?? "alpine:3.22",
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
-    sandboxHidePaths: overrides.sandboxHidePaths ?? envList("SANDBOX_HIDE_PATHS", defaultHiddenPaths()),
+    sandboxHidePaths: overrides.sandboxHidePaths ?? [...defaultHiddenPaths(), ...envList("SANDBOX_HIDE_PATHS").map((item) => path.resolve(item))],
     commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000),
-    maxToolOutputBytes: overrides.maxToolOutputBytes ?? envInt("MAX_TOOL_OUTPUT_BYTES", 64_000),
-    webFetchMaxBytes: overrides.webFetchMaxBytes ?? envInt("WEB_FETCH_MAX_BYTES", 400_000),
+    maxToolOutputBytes: overrides.maxToolOutputBytes ?? 64_000,
+    webFetchMaxBytes: overrides.webFetchMaxBytes ?? 400_000,
     webFetchAllowPrivate: overrides.webFetchAllowPrivate ?? envBool("WEB_FETCH_ALLOW_PRIVATE", false),
-    checkpoints: overrides.checkpoints ?? envBool("CHECKPOINTS", true),
-    browser: overrides.browser ?? envBool("BROWSER", true),
+    checkpoints: overrides.checkpoints ?? true,
+    browser: overrides.browser ?? envBrowser(),
     browserHeadless: overrides.browserHeadless ?? envBool("BROWSER_HEADLESS", true),
     browserExecutable: overrides.browserExecutable ?? (envString("BROWSER_EXECUTABLE") || undefined),
     browserTrustedHosts: overrides.browserTrustedHosts ?? envList("BROWSER_TRUSTED_HOSTS"),
@@ -540,14 +586,14 @@ function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
     discordChannelId: overrides.discordChannelId ?? envString("DISCORD_CHANNEL_ID"),
     discordAllowedChannelIds: overrides.discordAllowedChannelIds ?? envList("DISCORD_ALLOWED_CHANNEL_IDS", [], /,/),
     discordApprovals: overrides.discordApprovals ?? envEnum("DISCORD_APPROVALS", DISCORD_APPROVAL_MODES, "on"),
-    discordRateLimitPerMinute: overrides.discordRateLimitPerMinute ?? envInt("DISCORD_RATE_LIMIT_PER_MINUTE", 20),
+    discordRateLimitPerMinute: overrides.discordRateLimitPerMinute ?? 20,
     agentmailApiKey: overrides.agentmailApiKey ?? envSecret("AGENTMAIL_API_KEY"),
     agentmailInboxId: overrides.agentmailInboxId ?? (envString("AGENTMAIL_INBOX_ID") || undefined),
     agentmailBaseUrl: overrides.agentmailBaseUrl ?? envString("AGENTMAIL_BASE_URL") ?? "https://api.agentmail.to",
     agentmailWebsocketUrl: "agentmailWebsocketUrl" in overrides ? overrides.agentmailWebsocketUrl
-      : envString("AGENTMAIL_WEBSOCKET_URL") === undefined ? "wss://ws.agentmail.to"
-      : envString("AGENTMAIL_WEBSOCKET_URL") || undefined,
-    agentmailPollSeconds: overrides.agentmailPollSeconds ?? envInt("AGENTMAIL_POLL_SECONDS", 60),
+      // Set but empty means polling only, so blank is not the same as unset here.
+      : envString("AGENTMAIL_WEBSOCKET_URL") ?? (process.env["AGENTMAIL_WEBSOCKET_URL"] === undefined ? "wss://ws.agentmail.to" : undefined),
+    agentmailPollSeconds: overrides.agentmailPollSeconds ?? 60,
     agentmailAllowedSenders: (overrides.agentmailAllowedSenders ?? envList("AGENTMAIL_ALLOWED_SENDERS", [], /,/))
       .map((sender) => sender.toLowerCase()),
   };
@@ -572,7 +618,7 @@ function proactiveConfig(overrides: Partial<Config>): ProactiveConfig {
     dreamCron: overrides.dreamCron ?? (envString("DREAM_CRON")?.trim() || undefined),
     outreachMaxPerDay: overrides.outreachMaxPerDay ?? envInt("OUTREACH_MAX_PER_DAY", 1),
     outreachHours: overrides.outreachHours ?? parseHourRange(envString("OUTREACH_HOURS") || "9-18"),
-    outreachBackoffDays: overrides.outreachBackoffDays ?? envNumber("OUTREACH_BACKOFF_DAYS", 7),
+    outreachBackoffDays: overrides.outreachBackoffDays ?? 7,
   };
 }
 
@@ -601,8 +647,8 @@ function decodeOrRaw(value: string): string {
 /** The signal URL: the per-signal variable as given, else the base endpoint plus /v1/<signal>. */
 function otlpSignalUrl(signal: "TRACES" | "METRICS"): string | undefined {
   const specific = envString(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`)?.trim();
-  if (specific) return specific;
   const base = envString("OTEL_EXPORTER_OTLP_ENDPOINT")?.trim();
+  if (specific) return specific;
   if (!base) return undefined;
   return `${base.replace(/\/+$/, "")}/v1/${signal.toLowerCase()}`;
 }
@@ -621,7 +667,7 @@ function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
     otelTracesSampler: overrides.otelTracesSampler ?? (envString("OTEL_TRACES_SAMPLER")?.trim().toLowerCase() || "parentbased_always_on"),
     otelTracesSamplerArg: "otelTracesSamplerArg" in overrides ? overrides.otelTracesSamplerArg
       : samplerArg !== undefined && samplerArg.trim() !== "" ? Number(samplerArg) : undefined,
-    otelMetricExportIntervalMs: overrides.otelMetricExportIntervalMs ?? envInt("OTEL_METRIC_EXPORT_INTERVAL", 60_000),
+    otelMetricExportIntervalMs: overrides.otelMetricExportIntervalMs ?? 60_000,
     // Keep inline keys available for redaction even when key file loading is disabled.
     langfuseEnabled,
     langfusePublicKey: "langfusePublicKey" in overrides ? overrides.langfusePublicKey
@@ -631,15 +677,13 @@ function telemetryConfig(overrides: Partial<Config>): TelemetryConfig {
     langfuseProjectId: "langfuseProjectId" in overrides ? overrides.langfuseProjectId
       : envString("LANGFUSE_PROJECT_ID")?.trim() || undefined,
     langfuseBaseUrl: overrides.langfuseBaseUrl ??
-      (envString("LANGFUSE_BASE_URL")?.trim() || envString("LANGFUSE_HOST")?.trim() || "https://cloud.langfuse.com"),
+      (envString("LANGFUSE_BASE_URL")?.trim() || "https://cloud.langfuse.com"),
     langfuseCaptureContent: overrides.langfuseCaptureContent ?? envBool("LANGFUSE_CAPTURE_CONTENT", false),
     langfuseEnvironment: "langfuseEnvironment" in overrides ? overrides.langfuseEnvironment
       : envString("LANGFUSE_ENVIRONMENT")?.trim() || undefined,
-    langfuseRelease: "langfuseRelease" in overrides ? overrides.langfuseRelease
-      : envString("LANGFUSE_RELEASE")?.trim() || undefined,
-    langfuseIngestionVersion: "langfuseIngestionVersion" in overrides ? overrides.langfuseIngestionVersion
-      : envString("LANGFUSE_INGESTION_VERSION") === undefined ? "4" : envString("LANGFUSE_INGESTION_VERSION")?.trim() || undefined,
-    telemetryMaxContentChars: overrides.telemetryMaxContentChars ?? envInt("TELEMETRY_MAX_CONTENT_CHARS", 8_000),
+    langfuseRelease: overrides.langfuseRelease,
+    langfuseIngestionVersion: "langfuseIngestionVersion" in overrides ? overrides.langfuseIngestionVersion : "4",
+    telemetryMaxContentChars: overrides.telemetryMaxContentChars ?? 8_000,
     telemetryCaptureUntrusted: overrides.telemetryCaptureUntrusted ?? envBool("TELEMETRY_CAPTURE_UNTRUSTED", false),
     telemetryRedactPii: overrides.telemetryRedactPii ?? envBool("TELEMETRY_REDACT_PII", true),
     telemetryRedactPatternsFile: "telemetryRedactPatternsFile" in overrides ? overrides.telemetryRedactPatternsFile
@@ -679,10 +723,10 @@ function assertTelemetry(config: Config): void {
   }
   if (!Number.isSafeInteger(config.telemetryMaxContentChars) || config.telemetryMaxContentChars < 100 ||
       config.telemetryMaxContentChars > 1_000_000) {
-    throw new Error("TELEMETRY_MAX_CONTENT_CHARS must be from 100 to 1000000");
+    throw new Error("telemetryMaxContentChars must be from 100 to 1000000");
   }
   if (!Number.isSafeInteger(config.otelMetricExportIntervalMs) || config.otelMetricExportIntervalMs < 1000) {
-    throw new Error("OTEL_METRIC_EXPORT_INTERVAL must be at least 1000 ms");
+    throw new Error("otelMetricExportIntervalMs must be at least 1000 ms");
   }
   const arg = config.otelTracesSamplerArg;
   if (arg !== undefined && !(arg >= 0 && arg <= 1)) throw new Error("OTEL_TRACES_SAMPLER_ARG must be from 0 to 1");
@@ -710,11 +754,15 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
       throw new Error(`FS_READ_ROOTS entry ${root} would expose DATA_DIR to the agent`);
     }
   }
+  if (config.backupCopyDir && [config.workspaceDir, config.dataDir].some((dir) => inside(config.backupCopyDir ?? "", dir) || inside(dir, config.backupCopyDir ?? ""))) {
+    throw new Error("BACKUP_COPY_DIR must be outside WORKSPACE_DIR and DATA_DIR");
+  }
+  if (!Number.isSafeInteger(config.port) || config.port < 0 || config.port > 65535) throw new Error("PORT must be from 0 to 65535");
   if (Boolean(config.agentmailApiKey) !== Boolean(config.agentmailInboxId)) {
     throw new Error("Set both AGENTMAIL_API_KEY and AGENTMAIL_INBOX_ID to use email, or neither");
   }
   if (!Number.isSafeInteger(config.agentmailPollSeconds) || config.agentmailPollSeconds < 10) {
-    throw new Error("AGENTMAIL_POLL_SECONDS must be at least 10");
+    throw new Error("agentmailPollSeconds must be at least 10");
   }
   if (config.discordBotToken && config.discordAllowedUserIds.length === 0) {
     throw new Error("DISCORD_ALLOWED_USER_IDS is required when DISCORD_BOT_TOKEN is set");
@@ -725,10 +773,10 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
     }
   }
   if (!Number.isSafeInteger(config.verifyRepairRounds) || config.verifyRepairRounds < 0 || config.verifyRepairRounds > 10) {
-    throw new Error("VERIFY_REPAIR_ROUNDS must be from 0 to 10");
+    throw new Error("verifyRepairRounds must be from 0 to 10");
   }
   if (!Number.isSafeInteger(config.stallRepeatLimit) || config.stallRepeatLimit < 0) {
-    throw new Error("STALL_REPEAT_LIMIT must be 0 or more");
+    throw new Error("stallRepeatLimit must be 0 or more");
   }
   for (const [name, cron] of [["HEARTBEAT_CRON", config.heartbeatCron], ["DREAM_CRON", config.dreamCron]] as const) {
     if (!cron) continue;
@@ -742,12 +790,12 @@ function assertConfig(config: Config, overrides: Partial<Config>): void {
     throw new Error("OUTREACH_MAX_PER_DAY must be from 0 to 24");
   }
   if (!(config.outreachBackoffDays >= 0) || config.outreachBackoffDays > 365) {
-    throw new Error("OUTREACH_BACKOFF_DAYS must be from 0 to 365");
+    throw new Error("outreachBackoffDays must be from 0 to 365");
   }
   parseHourRange(`${config.outreachHours.start}-${config.outreachHours.end}`);
   if (!config.approvalSecret.trim()) throw new Error("APPROVAL_SECRET cannot be empty");
   if (!Number.isSafeInteger(config.discordRateLimitPerMinute) || config.discordRateLimitPerMinute < 1) {
-    throw new Error("DISCORD_RATE_LIMIT_PER_MINUTE must be 1 or more");
+    throw new Error("discordRateLimitPerMinute must be 1 or more");
   }
   proxyList(config.trustedProxies);
   if (config.publicOrigin !== undefined) {
@@ -792,6 +840,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...telemetryConfig(overrides),
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);
+  // Archives hold memory and transcripts: keep them from the agent wherever they are.
+  const passphraseFile = resolvedPath(envString("BACKUP_PASSPHRASE_FILE"));
+  config.sandboxHidePaths = [...config.sandboxHidePaths, ...[config.backupCopyDir, passphraseFile].filter((item) => item !== undefined)];
   assertConfig(config, overrides);
   return config;
 }

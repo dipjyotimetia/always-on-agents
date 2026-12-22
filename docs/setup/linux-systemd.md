@@ -1,5 +1,7 @@
 # Run it on Linux with systemd
 
+> For a personal machine there is a shorter way: the [standalone executable](../operations.md#standalone-executable) with `always-on service install` runs the agent as you, needs no root or checkout, and updates itself. Use this page when the agent should have its own system account.
+
 Run the agent natively when you want it to work with your machine: read your projects, inspect system state, and run commands in a sandbox. For an isolated setup that sees only what you mount, use [Docker](docker.md) instead.
 
 Host access is safe only with the agent separated from its own runtime data. Run the service as a dedicated user, give it a workspace it may write to, and install [bubblewrap](https://github.com/containers/bubblewrap) so commands run in a sandbox.
@@ -56,7 +58,7 @@ The unit orders itself after `tailscaled.service` but does not require it.
 
 With bubblewrap, every `run_command` runs in a fresh sandbox where only system folders (read-only), your `FS_READ_ROOTS` (read-only) and the workspace (writable) exist. Home, `/run`, `/var`, `DATA_DIR` and credential folders are absent, the network is unshared unless `SANDBOX_NETWORK=true`, and the environment is scrubbed of everything but a short allowlist (no API keys).
 
-`doctor` reports the sandbox mode and runs a probe command to check that the runtime database is hidden inside it. Look for `"sandbox": "bwrap"` and `data dir hidden inside the sandbox` in its output.
+`doctor` reports the sandbox mode and runs a probe command to check that the runtime database is hidden inside it. Look for `✓ Sandbox  bwrap, and it hides your data` in its output.
 
 Sockets under `/run` (systemd, D-Bus, Docker) are never mounted, so `systemctl` and `docker` do not work inside the sandbox. To let a sysadmin agent read logs, add them to `FS_READ_ROOTS`, for example `FS_READ_ROOTS=/var/log`; for systemd or Docker control, use an MCP server or a proxied request.
 
@@ -76,5 +78,7 @@ cd /opt/always-on-agents
 sudo git pull && sudo bun install --frozen-lockfile && sudo bun run build
 sudo systemctl restart always-on-agents
 ```
+
+The agent keeps a [backup from the last day](../backup-and-restore.md#daily-backups); make a fresh one first if you want the newest state. `always-on update` does not apply to a checkout. To go back, check out the previous commit and build again.
 
 The SQLite database in `DATA_DIR` opens in place unless the new build changed the schema; then it refuses to start. See [Backup, restore and schema versions](../backup-and-restore.md#schema-versions).

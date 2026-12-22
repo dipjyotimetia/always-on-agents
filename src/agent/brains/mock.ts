@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { parseJson } from "../../util/json.js";
+import { parseJson, recordOrEmpty, stringField } from "../../util/json.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 
 /**
@@ -105,12 +105,21 @@ function tool(name: ToolCall["name"], args: Record<string, unknown>): ToolCall {
   return { id: randomUUID(), name, arguments: args };
 }
 
+function payloadOf(event: unknown): Record<string, unknown> {
+  const { payload } = recordOrEmpty(event);
+  return recordOrEmpty(payload);
+}
+
 function summarize(text: string): string {
   try {
     const parsed = parseJson(
-      text.replace(/^[\s\S]*<<<UNTRUSTED_EVENT_DATA>>>\n?/, "").replace(/\n?<<<END_UNTRUSTED_EVENT_DATA>>>[\s\S]*$/, ""),
+      text.replace(/^[\s\S]*?<<<(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)>>>\n[^\n]*\n/, "")
+        .replace(/\n?<<<END_(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)>>>[\s\S]*$/, ""),
     );
-    return JSON.stringify(parsed).slice(0, 200);
+    const { events } = recordOrEmpty(parsed);
+    const typed = (Array.isArray(events) ? events : []).map((event) => stringField(payloadOf(event), "text"));
+    const said = typed.filter((item) => item !== undefined).join(" ");
+    return (said || JSON.stringify(parsed)).slice(0, 200);
   } catch {
     return text.slice(0, 200);
   }

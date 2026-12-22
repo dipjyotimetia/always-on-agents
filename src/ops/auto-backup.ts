@@ -1,0 +1,166 @@
+import { spawn } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { selfCommand } from "../core/self.js";
+import { enqueueOutbox } from "../outbox/store.js";
+import { errorMessage } from "../util/errors.js";
+import { BackupError, createBackup, listArchives, verifyBackup } from "./backup.js";
+import { log } from "./log.js";
+
+/** A backup is due when the newest archive is older than this. */
+export const BACKUP_EVERY_MS = 24 * 3_600_000;
+const CHECK_EVERY_MS = 3_600_000;
+const FIRST_CHECK_MS = 60_000;
+const CHILD_TIMEOUT_MS = 30 * 60_000;
+const SPARE_BYTES = 64 * 1024 * 1024;
+
+export type ManagedBackup = { out: string; bytes: number; encrypted: boolean; copy: string | null; pruned: string[]; warnings: string[] };
+
+function archivesIn(dir: string): string[] {
+  return readdirSync(dir).filter((name) => /^backup-.+\.aoa$/.test(name)).sort().reverse().map((name) => path.join(dir, name));
+}
+
+function prune(archives: string[], keep: number): string[] {
+  const old = archives.slice(Math.max(1, keep));
+  for (const file of old) rmSync(file, { force: true });
+  return old;
+}
+
+/** Temporary files a killed backup left behind. Only names this module's tools create, and only old ones. */
+function sweepLeftovers(dir: string, now = Date.now()): void {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (!/^\.(snapshot|verify)-|^backup-.+\.aoa\.partial-\d+$/.test(name)) continue;
+    const file = path.join(dir, name);
+    if (now - statSync(file).mtimeMs > 2 * CHILD_TIMEOUT_MS) rmSync(file, { recursive: true, force: true });
+  }
+}
+
+/** Refuse before writing: filling the disk would stop the agent itself. The snapshot, archive and check each need a copy. */
+function assertSpace(config: Pick<Config, "dataDir" | "dbPath">): void {
+  if (!existsSync(config.dbPath)) return;
+  const stats = statfsSync(config.dataDir);
+  const free = stats.bavail * stats.bsize;
+  const need = statSync(config.dbPath).size * 3 + SPARE_BYTES;
+  if (free < need) {
+    throw new BackupError(`not enough free disk space for a backup: ${Math.floor(free / 1e6)} MB free, about ${Math.ceil(need / 1e6)} MB needed`);
+  }
+}
+
+/**
+ * Copy an archive to BACKUP_COPY_DIR/<instance>/. The folder itself must exist,
+ * so an unmounted disk is an error rather than a new folder on the system disk,
+ * and pruning stays inside this instance's own subfolder.
+ */
+function copyArchive(root: string, instanceId: string | null, archive: string, keep: number): string {
+  if (!existsSync(root) || !statSync(root).isDirectory()) {
+    throw new BackupError(`BACKUP_COPY_DIR ${root} does not exist; is the disk mounted?`);
+  }
+  const dir = path.join(root, `always-on-${(instanceId ?? "unknown").slice(0, 8)}`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const target = path.join(dir, path.basename(archive));
+  const partial = `${target}.partial`;
+  copyFileSync(archive, partial);
+  chmodSync(partial, 0o600);
+  if (statSync(partial).size !== statSync(archive).size) {
+    rmSync(partial, { force: true });
+    throw new BackupError(`the copy in ${dir} is incomplete`);
+  }
+  renameSync(partial, target);
+  prune(archivesIn(dir), keep);
+  return target;
+}
+
+/**
+ * The backup the service makes every day, and `update` makes first: write an
+ * archive, read it back in full, copy it to BACKUP_COPY_DIR, and only then drop
+ * old ones. An archive that does not verify is deleted and never replaces a good one.
+ */
+export async function managedBackup(config: Config, passphrase: string | undefined): Promise<ManagedBackup> {
+  sweepLeftovers(config.backupsDir);
+  assertSpace(config);
+  const secret = passphrase !== undefined ? { passphrase } : {};
+  const result = await createBackup({ config, ...secret });
+  try {
+    await verifyBackup({ input: result.out, tmpDir: config.backupsDir, ...secret });
+  } catch (error) {
+    rmSync(result.out, { force: true });
+    throw new BackupError(`the new backup did not verify and was deleted: ${errorMessage(error)}`);
+  }
+  const keep = Math.max(1, config.backupKeep);
+  const copy = config.backupCopyDir
+    ? copyArchive(config.backupCopyDir, result.manifest.instanceId, result.out, keep) : null;
+  return {
+    out: result.out, bytes: result.bytes, encrypted: result.manifest.encrypted, copy,
+    pruned: prune(listArchives(config), keep), warnings: result.warnings,
+  };
+}
+
+/** Age of the newest archive in milliseconds, or null without one. */
+export function latestBackupAge(config: Pick<Config, "backupsDir">, now = Date.now()): number | null {
+  const [latest] = listArchives(config);
+  if (!latest) return null;
+  try {
+    return Math.max(0, now - statSync(latest).mtimeMs);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Run the backup in a child process: snapshotting and checking a large database
+ * blocks, and the worker must keep renewing its lease meanwhile.
+ */
+export function backupInChild(signal: AbortSignal): Promise<void> {
+  const [file = process.execPath, ...args] = selfCommand();
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, [...args, "backup", "--managed"], { stdio: ["ignore", "ignore", "pipe"], signal, timeout: CHILD_TIMEOUT_MS });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-2_000); });
+    child.once("error", reject);
+    child.once("close", (code, killed) => {
+      if (code === 0) return resolve();
+      const last = stderr.trim().split("\n").at(-1)?.replace(/^error: /, "");
+      reject(new Error(last || `backup exited with ${code ?? killed ?? "no status"}`));
+    });
+  });
+}
+
+/** One check: back up when due, and tell the operator once a day when it fails. */
+export async function backupTick(opts: {
+  db: Db; config: Config; signal: AbortSignal; run?: (signal: AbortSignal) => Promise<void>;
+}): Promise<"off" | "fresh" | "done" | "failed"> {
+  const { db, config, signal } = opts;
+  if (config.backupKeep === 0) return "off";
+  const age = latestBackupAge(config);
+  if (age !== null && age < BACKUP_EVERY_MS) return "fresh";
+  try {
+    await (opts.run ?? backupInChild)(signal);
+    log.info("backup.done", { latest: listArchives(config)[0] ?? null });
+    return "done";
+  } catch (error) {
+    if (signal.aborted) return "failed";
+    const message = errorMessage(error);
+    log.error("backup.failed", { error: message });
+    enqueueOutbox(db, {
+      channel: "notification",
+      body: `The daily backup failed: ${message.slice(0, 300)}\nI try again every hour. Run \`always-on backup\` to see the full error.`,
+      idempotencyKey: `backup-failed:${new Date().toISOString().slice(0, 10)}`,
+    });
+    return "failed";
+  }
+}
+
+/** The daily backup loop of `serve`. It never throws: a failed backup must not stop the agent. */
+export async function runBackups(opts: { db: Db; config: Config; signal: AbortSignal }): Promise<void> {
+  let wait = FIRST_CHECK_MS;
+  while (!opts.signal.aborted) {
+    await delay(wait, undefined, { signal: opts.signal }).catch(() => undefined);
+    if (opts.signal.aborted) return;
+    await backupTick(opts).catch((error: unknown) => log.error("backup.failed", { error: errorMessage(error) }));
+    wait = CHECK_EVERY_MS;
+  }
+}

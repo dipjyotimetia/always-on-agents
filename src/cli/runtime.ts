@@ -26,6 +26,7 @@ import { errorMessage } from "../util/errors.js";
 import { parseJson, recordOrEmpty } from "../util/json.js";
 import { databaseSummary } from "./data.js";
 import { installationDoctor } from "../ops/installation.js";
+import { describeChecks, healthChecks } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/control.js";
 import { SystemMonitor } from "../ops/system.js";
@@ -256,13 +257,23 @@ export const telemetryTest = () => withRuntime(async (runtime) => {
   if (!ok) process.exitCode = 1;
 });
 
-export const doctor = (options: { probe?: boolean }) => withRuntime(async (runtime) => {
+function attempt(work: () => unknown): string | undefined {
+  try {
+    work();
+    return undefined;
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+
+export const doctor = (options: { probe?: boolean; json?: boolean }) => withRuntime(async (runtime) => {
   const probeExporters = options.probe === true;
   const sandbox = resolveSandbox(runtime.config);
   let probe = "skipped";
   if (sandbox === "docker") {
-    await checkDocker(runtime.config);
-    probe = `Docker command succeeded with ${runtime.config.dockerImage}`;
+    probe = await checkDocker(runtime.config).then(
+      () => `Docker command succeeded with ${runtime.config.dockerImage}`, (error: unknown) => `failed: ${errorMessage(error)}`,
+    );
   } else if (sandbox === "none") {
     const bwrap = probeBwrap();
     if (!bwrap.ok) probe = bwrap.reason;
@@ -273,9 +284,26 @@ export const doctor = (options: { probe?: boolean }) => withRuntime(async (runti
     });
     probe = `data dir ${result.stdout.trim() || result.stderr.trim()} inside the sandbox`;
   }
-  runtime.services();
+  const setupProblem = attempt(() => runtime.services());
+  const installation = await installationDoctor(runtime.config);
+  const database = databaseSummary(runtime.config);
+  const exposure = await gatherExposure(runtime.config, runtime.tailscale, { sandbox });
+  const pricing = pricingDoctor(runtime.config);
+  const telemetryProbe = probeExporters ? await probeTelemetry(runtime.config) : undefined;
+  const checks = await healthChecks({
+    config: runtime.config, db: runtime.db, installation, database, exposure, pricing, sandbox, sandboxProbe: probe,
+    ...(setupProblem ? { setupProblem } : {}), ...(telemetryProbe ? { telemetryProbe } : {}), probe: probeExporters,
+  });
+  const ok = !checks.some((check) => check.status === "fail");
+  if (!ok) process.exitCode = 1;
+  if (!options.json) {
+    console.log(describeChecks(checks));
+    return;
+  }
   console.log(JSON.stringify({
-    installation: await installationDoctor(runtime.config),
+    ok,
+    checks,
+    installation,
     engine: runtime.config.engine,
     sandbox,
     sandboxProbe: probe,
@@ -304,13 +332,13 @@ export const doctor = (options: { probe?: boolean }) => withRuntime(async (runti
     agents: [...loadAgents(runtime.config.agentsDir).keys()],
     skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
     runningAsRoot: process.getuid?.() === 0,
-    database: databaseSummary(runtime.config),
+    database,
     tailscale: await tailscaleDoctor(runtime),
-    exposure: await gatherExposure(runtime.config, runtime.tailscale, { sandbox }),
-    pricing: pricingDoctor(runtime.config),
+    exposure,
+    pricing,
     telemetry: {
       ...telemetryStatus(runtime.config),
-      ...(probeExporters ? { probe: await probeTelemetry(runtime.config) } : {}),
+      ...(telemetryProbe ? { probe: telemetryProbe } : {}),
     },
   }, null, 2));
 });

@@ -58,7 +58,7 @@ Interactive installation offers password setup after the service becomes ready. 
 | `--no-start` | Writes the files and `.env` and checks them with `docker compose config`, but starts nothing. |
 | `--yes`, `-y` | Never asks. |
 | `--show-secret` | Prints the operator secret and generated passwords at the end. By default they stay in `.env`. |
-| `update` | Refreshes the compose files (outside a clone), pulls the image and restarts. |
+| `update [--skip-backup]` | Backs up, refreshes the compose files (outside a clone), pulls the image and restarts. Returns to the previous version when the new one does not start. |
 | `uninstall [--purge]` | Removes the containers. Asks before deleting the data volumes; `--purge` deletes them without asking. |
 
 Environment variables: `AOA_REF` (Git ref the files are downloaded from, default `main`), `AOA_REPO`, `AOA_HOME`, `AOA_IMAGE`, `AOA_WAIT_SECONDS` (default 180), `GRAFANA_PORT`, `LANGFUSE_PORT`, `LANGFUSE_INIT_USER_EMAIL`, `NO_COLOR`.
@@ -103,11 +103,19 @@ docker compose exec agent bun dist/cli.js telemetry test   # send a test trace t
 docker compose exec agent bun dist/cli.js approval list
 docker compose logs -f agent
 docker compose stop                                         # docker compose up -d starts it again
-./scripts/setup.sh update                                   # new image, same settings
+./scripts/setup.sh update                                   # backup, new image, undo if it does not start
 ./scripts/setup.sh uninstall                                # asks before deleting data
 ```
 
-`update` is `docker compose pull` plus `docker compose up -d --no-build`, with the image handling above. Without the script, use the pull-only form so Compose never falls back to a source build:
+## Update
+
+`./scripts/setup.sh update` makes a verified backup in the data volume, pulls the image, restarts and waits until the agent is ready. If it is not, the previous image and compose files are put back and started, and the command fails with the log. If the backup fails, nothing is changed; `--skip-backup` goes on without one. To update every night, add it to your crontab (`crontab -e`):
+
+```cron
+0 4 * * * $HOME/always-on-agents/scripts/setup.sh update --yes >> $HOME/always-on-agents/update.log 2>&1
+```
+
+Without the script there is no backup or way back. Use the pull-only form, so Compose never falls back to a source build:
 
 ```bash
 docker compose pull agent && docker compose up -d --no-build
@@ -124,7 +132,7 @@ openssl rand -base64 32 > ~/.aoa-backup-pass && chmod 600 ~/.aoa-backup-pass   #
 ./scripts/setup.sh backup --passphrase-file ~/.aoa-backup-pass
 ```
 
-This saves an encrypted, verified archive of the database, memory, your operator files and the vault key to `backups/` in the install directory. Copy it off the machine. Take one before `update` too. An image that changed the database schema refuses to open the existing one. Restoring, scheduling and what is left out are in [Backup, restore and schema versions](../backup-and-restore.md).
+This saves an encrypted, verified archive of the database, memory, your operator files and the vault key to `backups/` in the install directory. Copy it off the machine. The agent also makes a [backup every day](../backup-and-restore.md#daily-backups) inside the data volume, and `update` makes one first. An image that changed the database schema refuses to open the existing one. Restoring, scheduling and what is left out are in [Backup, restore and schema versions](../backup-and-restore.md).
 
 ## See what it is doing
 

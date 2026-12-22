@@ -11,16 +11,15 @@ Give the agent its own email inbox with [AgentMail](https://agentmail.to). Inbou
 AGENTMAIL_API_KEY=...
 AGENTMAIL_INBOX_ID=my-agent@agentmail.to
 # AGENTMAIL_ALLOWED_SENDERS=you@example.com,@yourcompany.com
-# AGENTMAIL_POLL_SECONDS=60
 ```
 
 For the EU region, also set `AGENTMAIL_BASE_URL=https://api.agentmail.eu` and `AGENTMAIL_WEBSOCKET_URL=wss://ws.agentmail.eu`. `AGENTMAIL_API_KEY_FILE` reads the key from a file.
 
-Restart the service. `always-on doctor` shows the inbox, whether the websocket is on, the poll interval and the allowed senders.
+Restart the service. `always-on doctor --json` shows the inbox, whether the websocket is on, the poll interval and the allowed senders.
 
 ## How mail arrives
 
-The connector checks the inbox every `AGENTMAIL_POLL_SECONDS` (default 60, at least 10) and subscribes to AgentMail's websocket so new mail is picked up within seconds. Both are outbound connections, so no public endpoint is needed. Set `AGENTMAIL_WEBSOCKET_URL` empty to poll only. Mail that arrived before the first start is not replayed.
+The connector checks the inbox every minute and subscribes to AgentMail's websocket so new mail is picked up within seconds. Both are outbound connections, so no public endpoint is needed. Set `AGENTMAIL_WEBSOCKET_URL` empty to poll only. Mail that arrived before the first start is not replayed.
 
 ## Inbound mail is untrusted
 

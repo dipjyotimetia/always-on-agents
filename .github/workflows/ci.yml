@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - name: ShellCheck
-        run: shellcheck --version && shellcheck scripts/setup.sh
+        run: shellcheck --version && shellcheck scripts/setup.sh scripts/install.sh
       - name: Generate .env for each option combination and validate the Compose configuration
         run: |
           set -euo pipefail
@@ -137,7 +137,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           docker run --rm $HARDENED $RUNTIME_ENV -e SANDBOX=bwrap \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
-            always-on-agents:ci doctor | tee doctor.json
+            always-on-agents:ci doctor --json | tee doctor.json
           grep -q '"sandbox": "bwrap"' doctor.json
           grep -q 'data dir hidden inside the sandbox' doctor.json
       - name: One-command install with the observability profile (setup.sh)

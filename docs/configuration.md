@@ -7,12 +7,26 @@ Annotated templates:
 - [`.env.example`](../.env.example) for local and Docker Compose use;
 - [`deploy/env.example`](../deploy/env.example) for the systemd unit (`/etc/always-on-agents/env`).
 
+## Change a setting
+
+`always-on config` reads and changes the settings file, and saves a change only when the runtime can start with it:
+
+```bash
+always-on config list                       # what the file sets; secrets are hidden (--all: every setting)
+always-on config set MAX_RUNS_PER_DAY=100   # checked, then saved
+always-on config set ANTHROPIC_API_KEY      # a secret is asked for, never taken from the command line
+always-on config unset MAX_RUNS_PER_DAY     # back to the default
+```
+
+Restart the agent to apply it (`always-on service restart`). A misspelled name in the file is reported by `always-on doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
+
 ## Conventions
 
-- **Booleans** are true for `1`, `true`, `yes` or `on` (any case); anything else is false.
+- **Booleans** are `true`/`false`, `yes`/`no`, `on`/`off` or `1`/`0`, in any case.
+- **A blank value** (`NAME=`) counts as not set, so the default applies. The one exception is `AGENTMAIL_WEBSOCKET_URL`.
 - **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS`, `TAILSCALE_NODES`, `DISCORD_ALLOWED_CHANNEL_IDS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
 - **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set. This suits Docker and Compose secrets under `/run/secrets/`.
-- An invalid value for `BRAIN`, `ENGINE` or `SANDBOX` stops startup with an error. Unparseable numbers fall back to the default.
+- **Mistakes stop startup.** An invalid number, boolean, provider or mode is an error that names the variable. The runtime never guesses, because a typo in a limit or a guard would otherwise switch it off.
 
 ## Environment variables
 
@@ -38,13 +52,10 @@ Annotated templates:
 | `WEBHOOK_SECRET` | empty | HMAC-SHA256 key for signed `POST /events`. |
 | `WEBHOOK_REQUIRE_TIMESTAMP` | `false` | Refuse signed events without `x-timestamp`. With a timestamp, the signature covers `<timestamp>.<body>` and the request must be within five minutes of the server clock. |
 | `ALLOW_FUNNEL_EVENTS` | `false` | Accept signed, timestamped `POST /events` that arrive through Tailscale Funnel. Every other Funnel request is refused either way. |
-| `REQUIRE_WEBHOOK_SECRET` | `true` | When true and `WEBHOOK_SECRET` is empty, `/events` accepts only requests that carry `x-approval-secret`. Set false only for throwaway local tests. |
 | `APPROVAL_SECRET` | random per process | Operator secret for the control UI, `/api/*` and `/events/approval`. Set it before startup, since the random default changes on every restart. It cannot be empty. |
 | `DOCKER_LOOPBACK` | `false` | Compose enables this for its loopback-only published port so the Docker bridge can carry localhost login requests. Keep disabled on externally published ports. |
 | `ENABLE_UI` | `true` | Serve the control UI at `/` and `/ui`, and the control API under `/api/`. |
 | `UI_DIR` | `dist/ui` beside the server | Directory of the built control UI (`index.html` and `assets/`). Unset finds the build `bun run build` makes, or, in a standalone executable, the UI compiled into it. Set, it wins over both. |
-| `MAX_BODY_BYTES` | `256000` | Largest accepted request body. |
-| `RATE_LIMIT_PER_MINUTE` | `120` | Per-client limit for `/events`, `/events/approval` and failed sign-ins. |
 
 ### Tailscale
 
@@ -72,7 +83,6 @@ Annotated templates:
 | `GEMINI_API_KEY` | unset | Gemini key. Falls back to `GOOGLE_API_KEY`. |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model. |
 | `GEMINI_BASE_URL` | unset | Gemini API base URL override. |
-| `COMPACT_WITH_MODEL` | `true` | Summarize old parts of long sessions with the model when compacting. |
 
 A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<digit>*`, `chatgpt-*`, `gemini-*`). If that provider has no key, the primary provider and model are used.
 
@@ -87,32 +97,14 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
 | `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
-| `COST_PER_MTOK_IN` | `3` | Fallback USD per million input tokens, for a model with no price in the built-in table or `pricing.json`. See [Model prices](#model-prices). |
-| `COST_PER_MTOK_OUT` | `15` | Fallback USD per million output tokens, as above. |
-| `EVENT_MAX_ATTEMPTS` | `3` | Attempts before an inbox event moves to the dead-letter state. When the model provider cannot be reached, is overloaded or limits the rate, the try does not count: the event is retried for about six hours first. Errors a retry cannot fix, such as a spent token budget, are not retried. |
-| `MIN_FOLLOWUP_SECONDS` | `60` | Shortest delay for a follow-up; an earlier time is moved out to this delay. |
-| `MAX_ACTIVE_FOLLOWUPS` | `20` | Most follow-ups that may be pending at once. |
 | `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, and per-run transcript files older than this. Pending, failed, dead-lettered and uncertain rows, the run log and the secret audit are kept. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
-| `SESSION_MAX_MESSAGES` | `40` | Messages in a session before older ones are compacted. |
-| `SESSION_KEEP_RECENT` | `12` | Recent messages kept verbatim when compacting. |
-| `AUTO_NOTIFY_BARE_TEXT` | `false` | Turn a run's bare final text into a notification. Off by default: the agent must call `notify_user`. |
 
-### Concurrency and timing
+### Concurrency
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `WORKER_CONCURRENCY` | `3` | Sessions processed at once (1 to 64). |
 | `SUBAGENT_CONCURRENCY` | `5` | Subagents run in parallel by `delegate` (1 to 64). |
-| `SUBAGENT_MAX_DEPTH` | `1` | How deep subagents may nest. The default stops subagents from spawning their own. |
-| `VERIFY_REPAIR_ROUNDS` | `2` | Extra attempts a subagent gets when its agent's `verify` check fails (0 to 10). |
-| `STALL_REPEAT_LIMIT` | `3` | Identical tool calls with identical results before a run is warned; it is stopped two repeats later. `0` turns this off. Native engine only. |
-| `SCHEDULER_INTERVAL_MS` | `5000` | How often due timers are checked. |
-| `DISPATCHER_INTERVAL_MS` | `2000` | How often the outbox is drained. |
-| `WORKER_IDLE_MS` | `1500` | Worker sleep when idle (an ingest wakes it early). |
-| `LEASE_TTL_MS` | `30000` | Worker lease lifetime; the lease is renewed while a run is active. |
-| `DELIVERY_TIMEOUT_MS` | `10000` | Timeout for delivering one outbox message (webhook, chat or email). |
-
-Timeouts and intervals must be positive 32-bit integers.
 
 ### Host access and sandbox
 
@@ -122,12 +114,9 @@ Timeouts and intervals must be positive 32-bit integers.
 | `EXECUTOR_SOCKET` | `/run/aoa-executor/command.sock` | Absolute path to the [restricted Docker executor](setup/docker-commands.md) socket. |
 | `SANDBOX_DOCKER_IMAGE` | `alpine:3.22` | Preloaded local BusyBox-compatible image. Pin an approved digest for long-lived deployments. |
 | `SANDBOX_NETWORK` | `false` | Give sandboxed commands network access. |
-| `SANDBOX_HIDE_PATHS` | credential folders in `$HOME` | Paths hidden from file tools and sandboxed commands, in addition to `DATA_DIR`. The default is `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`. Setting the variable replaces this list. |
+| `SANDBOX_HIDE_PATHS` | empty | More paths to hide from file tools and sandboxed commands. Always hidden, whatever you set: `DATA_DIR`, `BACKUP_COPY_DIR`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`. |
 | `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command. |
-| `MAX_TOOL_OUTPUT_BYTES` | `64000` | Tool output returned to the model. |
-| `WEB_FETCH_MAX_BYTES` | `400000` | Largest `web_fetch` response. |
 | `WEB_FETCH_ALLOW_PRIVATE` | `false` | Let `web_fetch` and the browser reach private and loopback addresses. Cloud metadata addresses (169.254.0.0/16, `fe80::/10`, `fd00:ec2::254`) stay blocked. |
-| `CHECKPOINTS` | `true` | Snapshot the workspace before file writes and file-changing commands. |
 
 ### Browser
 
@@ -147,7 +136,6 @@ Timeouts and intervals must be positive 32-bit integers.
 | `DREAM_CRON` | unset | Cron for the `dream` routine, provisioned the same way. When the cron changes, the routine's instruction is reset to the built-in one. |
 | `OUTREACH_MAX_PER_DAY` | `1` | Offers (`offer_help`) allowed in any 24 hours, 0 to 24. `0` turns offers off. |
 | `OUTREACH_HOURS` | `9-18` | Local hours when an offer may be sent, start inclusive and end exclusive, in the process time zone (`TZ`). Wraps past midnight, such as `22-6`. `0-24` allows any hour. An invalid value stops startup. |
-| `OUTREACH_BACKOFF_DAYS` | `7` | After an offer you have not answered, days to wait before the next one. Any message from you (chat, CLI or the control UI) after the offer counts as an answer. |
 
 Both crons are checked at startup; an invalid expression stops it.
 
@@ -168,7 +156,6 @@ Both crons are checked at startup; an invalid expression stops it.
 | `DISCORD_CHANNEL_ID` | unset | Channel for notifications and server messages. Unset, the bot listens to DMs only and notifies the first allowed user by DM. |
 | `DISCORD_ALLOWED_CHANNEL_IDS` | empty | Other guild channels the bot listens in. DMs from allowed users and `DISCORD_CHANNEL_ID` are always accepted; other guild channels are ignored. |
 | `DISCORD_APPROVALS` | `on` | `on`: Approve and Deny buttons. `deny-only`: only Deny, approve in the control UI or CLI. `off`: no buttons. Anything but `on` also turns off `!untaint`. |
-| `DISCORD_RATE_LIMIT_PER_MINUTE` | `20` | Messages and button presses per allowed user per minute; extra ones are dropped. |
 
 See [Discord setup](setup/discord.md).
 
@@ -178,7 +165,6 @@ See [Discord setup](setup/discord.md).
 | --- | --- | --- |
 | `AGENTMAIL_API_KEY` | unset | AgentMail API key. Set it together with `AGENTMAIL_INBOX_ID`, or neither. |
 | `AGENTMAIL_INBOX_ID` | unset | The inbox the agent reads and sends from, such as `my-agent@agentmail.to`. |
-| `AGENTMAIL_POLL_SECONDS` | `60` | How often the inbox is checked for mail the websocket missed. At least 10. |
 | `AGENTMAIL_ALLOWED_SENDERS` | empty | Senders (`you@example.com` or `@example.com`) whose mail becomes events. Empty accepts all. |
 | `AGENTMAIL_BASE_URL` | `https://api.agentmail.to` | API base URL. EU region: `https://api.agentmail.eu`. |
 | `AGENTMAIL_WEBSOCKET_URL` | `wss://ws.agentmail.to` | Realtime websocket. Set it empty to poll only. EU region: `wss://ws.agentmail.eu`. |
@@ -191,7 +177,6 @@ See [Email setup](setup/email.md).
 | --- | --- | --- |
 | `OP_SERVICE_ACCOUNT_TOKEN` | unset | 1Password service account token. Read once at startup and removed from the environment. |
 | `OP_SERVICE_ACCOUNT_TOKEN_FILE` | unset | File holding the token, for Docker and Compose secrets. |
-| `SECRETS_CACHE_SECONDS` | `300` | How long a fetched secret value stays in memory. |
 
 Under systemd, the token is best passed as a credential named `op_service_account_token` (`LoadCredential=`), which the runtime reads from `$CREDENTIALS_DIRECTORY` before the two variables above. See [1Password setup](setup/1password.md).
 
@@ -209,19 +194,15 @@ Traces and metrics over OTLP/HTTP, and Langfuse as a second trace destination. E
 | `OTEL_RESOURCE_ATTRIBUTES` | unset | Extra resource attributes, `key=value,key=value`. |
 | `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`. |
 | `OTEL_TRACES_SAMPLER_ARG` | unset | Ratio from 0 to 1 for the `traceidratio` samplers. |
-| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports (at least 1000). |
 | `OTEL_CAPTURE_CONTENT` | `false` | Put prompts, replies, tool arguments and results on spans sent to the OTLP endpoint. |
 | `OTEL_SDK_DISABLED` | `false` | Turns every destination off, Langfuse included. |
 | `LANGFUSE_ENABLED` | `true` | Allows export only with configured credentials. Set `false` to skip Langfuse and its key files while keeping other OTLP exports active. |
 | `LANGFUSE_PUBLIC_KEY` | unset | Langfuse public key (`pk-lf-...`). Accepts `_FILE`. |
 | `LANGFUSE_SECRET_KEY` | unset | Langfuse secret key (`sk-lf-...`). Accepts `_FILE`. Langfuse export is on when the secret key and either the public key or a project id are set. |
 | `LANGFUSE_PROJECT_ID` | unset | When set, Langfuse gets `Authorization: Bearer <secret key>` and a `langfuse-project-id` header. When unset, `Basic <public:secret>`. |
-| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` | Langfuse URL; `LANGFUSE_HOST` is accepted as an alias. Spans go to `<url>/api/public/otel/v1/traces`. Use `https://us.cloud.langfuse.com` for the US region or your own host when self-hosting. |
+| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` | Langfuse URL. Spans go to `<url>/api/public/otel/v1/traces`. Use `https://us.cloud.langfuse.com` for the US region or your own host when self-hosting. |
 | `LANGFUSE_CAPTURE_CONTENT` | `false` | Put content on spans sent to Langfuse. `setup.sh --with-langfuse` writes `true`, since that Langfuse runs on the same machine. |
 | `LANGFUSE_ENVIRONMENT` | unset | `langfuse.environment` on every span, and `deployment.environment.name` on the resource. |
-| `LANGFUSE_RELEASE` | unset | `langfuse.release` on every span. |
-| `LANGFUSE_INGESTION_VERSION` | `4` | Value of the `x-langfuse-ingestion-version` header. Set it empty to send no header (older self-hosted versions). |
-| `TELEMETRY_MAX_CONTENT_CHARS` | `8000` | Captured strings longer than this are cut (100 to 1000000). |
 | `TELEMETRY_CAPTURE_UNTRUSTED` | `false` | Export content of untrusted sessions (webhook, email and other untrusted events, runs that read web pages, MCP output or untrusted browser pages) and untrusted tool results. Off: such content becomes `[withheld: untrusted content, N chars]`. |
 | `TELEMETRY_REDACT_PII` | `true` | Mask e-mail addresses, phone numbers, card numbers, IBANs, IP addresses and credential-shaped strings in exported text, after secret redaction. Best effort. |
 | `TELEMETRY_REDACT_PATTERNS_FILE` | unset | A file of extra masking patterns, one regex per line, optionally `name=regex`. Invalid lines are reported at startup and by `doctor`, not fatal. |
@@ -235,8 +216,12 @@ Read by `always-on backup`, `backup verify`, `restore` and on start. See [Backup
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `BACKUP_KEEP` | `7` | The running agent makes one verified backup a day in `DATA_DIR/backups` and keeps this many. `0` turns the daily backup off. |
+| `BACKUP_COPY_DIR` | unset | A second place for each daily backup, such as another disk. The folder must exist (an unmounted disk is reported, not filled in) and lie outside `DATA_DIR` and the workspace. Copies go to `always-on-<instance>/` inside it, and the agent cannot read them. |
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |
 | `BACKUP_PASSPHRASE` | unset | The passphrase itself, when no file is given. At least 12 characters. Pass it to `docker compose exec -e BACKUP_PASSPHRASE` by name; do not put it in `.env`, which the agent receives. |
+| `AOA_SERVER` | `http://localhost:8787` | The server that `login`, `whoami`, `logout` and `remote` talk to. |
+| `AOA_CREDENTIAL_STORE` | OS keyring | `file` keeps the CLI login in a private file instead. |
 | `AOA_VERSION` | set by the image | Build version recorded in backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
 | `AOA_COMMIT` | set by the image | Source revision reported by `always-on version` and `doctor`. |
 | `AOA_ENV_FILE` | `~/.config/always-on/agent.env` (`$XDG_CONFIG_HOME/always-on/agent.env`) | Settings file written by `always-on init`. Every command reads it on start and fills in variables that are not already set, so the environment always wins. `none` turns it off. |
@@ -271,6 +256,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `browser-profile/` | Chromium profile, so sites you sign in to stay signed in. |
 | `vault.key` | The local vault key (mode `0600`), unless `VAULT_KEY` is set. |
 | `sdk-home/` | Home directory of Claude Agent SDK runs. |
+| `update.json` | The release that did not start here, so the nightly update skips it. |
 | `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
 
 Like the rest of `DATA_DIR`, `backups/` is out of reach of the agent's file tools and hidden from sandboxed commands. Back up with `always-on backup`, not by copying `runtime.db` while the service runs: a copy without its `-wal` file can be missing recent writes. See [Backup and restore](backup-and-restore.md).
@@ -283,9 +269,9 @@ A price is found in this order:
 
 1. `DATA_DIR/pricing.json`, your overrides;
 2. the built-in table in [`src/ops/pricing.ts`](../src/ops/pricing.ts): list prices for current Anthropic, OpenAI and Gemini models, with the pages they came from and the date they were checked (the mock brain is free);
-3. `COST_PER_MTOK_IN` / `COST_PER_MTOK_OUT` for any other model.
+3. for any other model, a cautious fallback of $3 per million input tokens and $15 per million output tokens. Add the model to `pricing.json` for exact figures.
 
-A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-4-5-20251001`, `gpt-5.5-2026-04-23`), or, when the id ends in `*`, by prefix; the longest match wins. An unlisted variant does not borrow a sibling's price (`gpt-5.4-nano` is not priced as `gpt-5.4`): it uses the fallback, and `doctor` lists it under `pricing.warnings`. Cached input is priced at the cache rate when the provider reports it (Anthropic cache reads and writes, OpenAI cached input, Gemini cached content), and rows can carry a higher long-prompt tier. Batch, priority, fast-mode and data-residency surcharges are not modelled.
+A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-4-5-20251001`, `gpt-5.5-2026-04-23`), or, when the id ends in `*`, by prefix; the longest match wins. An unlisted variant does not borrow a sibling's price (`gpt-5.4-nano` is not priced as `gpt-5.4`): it uses the fallback, and `doctor` warns about it. Cached input is priced at the cache rate when the provider reports it (Anthropic cache reads and writes, OpenAI cached input, Gemini cached content), and rows can carry a higher long-prompt tier. Batch, priority, fast-mode and data-residency surcharges are not modelled.
 
 `pricing.json` is re-read whenever it changes, like `policy.json`. A broken edit is logged and the last good copy stays in use. Prices are USD per million tokens; keys are `model`, `model*`, `provider/model` or `provider/model*`:
 
@@ -305,7 +291,7 @@ A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-
 ```bash
 always-on pricing   # every row with its source (override or builtin), whether it applies now, the fallback rates,
                     # and the models this configuration calls with the source of their price
-always-on doctor    # pricing.warnings: configured models costed at the fallback rate, and pricing.json errors
+always-on doctor    # warns about configured models costed at the fallback rate, and pricing.json errors
 ```
 
 ## policy.json

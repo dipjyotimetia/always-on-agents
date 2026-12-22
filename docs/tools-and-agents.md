@@ -57,7 +57,7 @@ List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjs
 
 Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`](../examples/agents)). The frontmatter names the agent and sets its `description`, `tools` (names or globs), `model` and `max_turns`; the body is its prompt.
 
-- **In-run fan-out.** The main agent calls `delegate` with up to 10 tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval, use secrets, write memory, set goals, make offers or touch the dreaming buffer; a call that needs approval is reported back to the parent. `SUBAGENT_MAX_DEPTH` (default 1) stops subagents from spawning their own.
+- **In-run fan-out.** The main agent calls `delegate` with up to 10 tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval, use secrets, write memory, set goals, make offers or touch the dreaming buffer; a call that needs approval is reported back to the parent. Subagents cannot spawn their own.
 - **Durable fan-out.** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
 - **Parallel sessions.** The worker keeps up to `WORKER_CONCURRENCY` sessions running at once (default 3), so a long task does not block chat.
 - **Routines with agents.** `always-on routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
@@ -76,7 +76,7 @@ Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`]
 
 A subagent saying "done, tests pass" is not evidence, so `delegate` checks it outside the model:
 
-- **Verify check.** An agent with `verify: <command>` in its frontmatter has that command run in the task's `workdir` (or the workspace) before it starts and after each final reply. It runs like `run_command`: in the sandbox, with no network and a scrubbed environment. Only exit code 0 counts. A failure goes back to the subagent with the output tail as a repair list, up to `VERIFY_REPAIR_ROUNDS` times (default 2). Without either sandbox the check is skipped and the report says `unverified`, unless you set `SANDBOX=none` on purpose, as in Docker.
+- **Verify check.** An agent with `verify: <command>` in its frontmatter has that command run in the task's `workdir` (or the workspace) before it starts and after each final reply. It runs like `run_command`: in the sandbox, with no network and a scrubbed environment. Only exit code 0 counts. A failure goes back to the subagent with the output tail as a repair list, up to two times. Without either sandbox the check is skipped and the report says `unverified`, unless you set `SANDBOX=none` on purpose, as in Docker.
 - **Regression ratchet.** When the check passed before the subagent started and fails at the end, the report's `verification.regression` is true.
 - **Shortcut flags.** For agents that can write, the workspace is checkpointed before the subagent starts and its diff (limited to the `workdir`) is scanned afterwards for skipped or deleted tests, fewer assertions, new mocks and silenced type or lint checks. Flags send the report back as `needs_review` for the parent to look at; they are hints, not proof.
 
@@ -102,7 +102,7 @@ Publication compares contents and modes against the original base under the runt
 
 ### Stall guard
 
-When a run makes the same tool call with the same arguments and gets the same result `STALL_REPEAT_LIMIT` times (default 3), the result carries a warning to change approach. Two repeats later the run stops and tells you why, so an unattended routine cannot spend its budget going in circles. Subagents stop with status `error`.
+When a run makes the same tool call with the same arguments and gets the same result three times, the result carries a warning to change approach. Two repeats later the run stops and tells you why, so an unattended routine cannot spend its budget going in circles. Subagents stop with status `error`.
 
 A custom agent that narrows its tool list still keeps the core tools a main run needs (memory, notifications, approvals, follow-ups, silence, session search and skills).
 
@@ -110,10 +110,10 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 
 - **Memory.** `DATA_DIR/memory/` holds `instructions.md` (yours; the agent must not edit it), a memory index, notes and progress files. The stable part is loaded at the start of every run and cached by Anthropic models.
 - **Session search.** Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
-- **Compaction.** Long sessions are compacted with a model-written summary (`COMPACT_WITH_MODEL`), and the agent is told to save what it needs to memory first.
+- **Compaction.** Long sessions are compacted with a model-written summary, and the agent is told to save what it needs to memory first.
 - **Dreaming.** `always-on dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
 - **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`.
-- **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`. Turn this off with `CHECKPOINTS=false`.
+- **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`.
 - **Usage.** `always-on usage 7` shows runs, tokens and estimated cost per day and agent.
 
 ## Goals and the heartbeat
@@ -138,7 +138,7 @@ On each heartbeat the runtime reads, outside the cached prompt prefix, every act
 - at most `OUTREACH_MAX_PER_DAY` offers in any 24 hours (default 1; `0` turns offers off);
 - only within `OUTREACH_HOURS` local time (default `9-18`; wraparound such as `22-6` works);
 - never on a topic you declined, until you run `always-on offers reopen <topic>`;
-- not while the last offer is unanswered (still `sent`, with no chat, CLI or control UI message from you since), until `OUTREACH_BACKOFF_DAYS` have passed (default 7).
+- not while the last offer is unanswered (still `sent`, with no chat, CLI or control UI message from you since), until seven days have passed.
 
 Topics are normalised to lowercase hyphenated words. The offer row and its outbox message are written in one transaction, so nothing is sent unless the offer is recorded. `resolve_offer(topic, accepted|declined)` records your answer. Offers are refused in untrusted sessions and in background tasks, and subagents do not get the tool. `always-on offers` shows recent offers and whether one is allowed now.
 

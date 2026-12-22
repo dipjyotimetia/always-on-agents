@@ -51,7 +51,7 @@ Tagged devices are never accepted as an operator, so a tag on the box itself doe
 
 ## Check your posture
 
-`always-on doctor` prints an `exposure` section, `always-on system` prints it with host and process status, and the **System** view in the UI shows the same. Each finding has a severity and, where there is one, the fix. The service also logs `exposure.finding` lines at startup for anything above info.
+`always-on doctor` lists what is exposed under `Access` (`--json` has the full `exposure` section), `always-on system` prints it with host and process status, and the **System** view in the UI shows the same. Each finding has a severity and, where there is one, the fix. The service also logs `exposure.finding` lines at startup for anything above info.
 
 It checks:
 
