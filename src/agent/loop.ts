@@ -22,7 +22,8 @@ import type {
   ToolResult,
 } from "./types.js";
 import { asRecord, parseJson, recordOrEmpty, stringField, type JsonObject, textOf } from "../util/json.js";
-import { argText, executeTool } from "./tool-registry.js";
+import { executeTool } from "./tool-registry.js";
+import { argText } from "./catalog/define.js";
 import { StallDetector } from "./stall.js";
 import { dispatchTool } from "./dispatch.js";
 import { notCopiedNote, workspaceJob } from "./subagents.js";

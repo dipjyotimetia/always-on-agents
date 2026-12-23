@@ -32,7 +32,7 @@ import { realResolve } from "../../util/paths.js";
 import { approvalSummary } from "../approval-summary.js";
 import { ALWAYS_DEFERS, CORE_TOOLS, MEMORY_PATH_TOOLS, PARENT_ONLY } from "../tool-sets.js";
 import type { SeenLinks } from "../seen-links.js";
-import { argText } from "../tool-registry.js";
+import { argText } from "../catalog/define.js";
 import type { SdkToolLog } from "./tool-log.js";
 import { listsTool, READ_TOOLS, sdkToolName, WRITE_TOOLS } from "./tool-names.js";
 

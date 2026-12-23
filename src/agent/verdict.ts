@@ -7,7 +7,7 @@ import { errorMessage } from "../util/errors.js";
 import { stringField } from "../util/json.js";
 import { realResolve, within } from "../util/paths.js";
 import type { DispatchContext } from "./dispatch-context.js";
-import { argText } from "./tool-registry.js";
+import { argText } from "./catalog/define.js";
 import { MEMORY_PATH_TOOLS, SYSTEM_TOOLS } from "./tool-sets.js";
 import type { ToolCall } from "./types.js";
 

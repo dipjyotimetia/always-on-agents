@@ -2,7 +2,7 @@ import type { Db } from "../core/db.js";
 import { describeRoutineRequest } from "../timers/routine-request.js";
 import { BROWSER_TOOLS } from "../tools/browser.js";
 import { stringField } from "../util/json.js";
-import { argText } from "./tool-registry.js";
+import { argText } from "./catalog/define.js";
 
 /** What an approval message says about a call, with what the operator should know before deciding. */
 export function approvalSummary(db: Db, name: string, args: Record<string, unknown>, tainted: boolean): string {

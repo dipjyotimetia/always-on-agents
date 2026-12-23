@@ -6,7 +6,8 @@ import { createRuntime, provisionRoutines, type Runtime } from "../src/core/runt
 import { type Config } from "../src/core/config.js";
 import { parseHourRange } from "../src/core/env.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { executeTool, type ToolContext } from "../src/agent/tool-registry.js";
+import { executeTool } from "../src/agent/tool-registry.js";
+import { type ToolContext } from "../src/agent/catalog/define.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { listGoals, MAX_ACTIVE_GOALS, readGoal, saveGoal } from "../src/memory/goals.js";
 import { appendBufferNote, dropBufferNotes, listBufferNotes, MAX_BUFFER_NOTES } from "../src/memory/buffer.js";

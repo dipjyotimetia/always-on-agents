@@ -8,7 +8,7 @@ import type { McpManager } from "../tools/mcp.js";
 import type { BrainResolver } from "./brains/factory.js";
 import type { AgentDefinition } from "./custom-agents.js";
 import type { SeenLinks } from "./seen-links.js";
-import type { ToolContext } from "./tool-registry.js";
+import type { ToolContext } from "./catalog/define.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import type { ModelUsage, ToolCall, ToolResult } from "./types.js";
 

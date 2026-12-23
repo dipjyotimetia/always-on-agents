@@ -24,7 +24,7 @@ import {
   type DispatchContext,
   type SeenVerdict,
 } from "./dispatch-context.js";
-import { argText } from "./tool-registry.js";
+import { argText } from "./catalog/define.js";
 import type { ToolCall, ToolResult } from "./types.js";
 import { countRule } from "./verdict.js";
 
