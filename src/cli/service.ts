@@ -33,9 +33,19 @@ export function systemdQuote(value: string, command = false): string {
   return `"${command ? escaped.replaceAll("$", "$$$$") : escaped}"`;
 }
 
-/** Variables that decide where settings and state live; everything else is in the settings file. */
+/**
+ * Variables that decide where settings and state live, and the certificates that Bun reads before
+ * this program starts; everything else is in the settings file.
+ */
 function unitEnvironment(env: NodeJS.ProcessEnv): string[] {
-  return ["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "NIGHTPORTER_ENV_FILE"].flatMap((name) => {
+  return [
+    "PATH",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "NIGHTPORTER_ENV_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_USE_SYSTEM_CA",
+  ].flatMap((name) => {
     const raw = env[name];
     // systemd starts the unit in another folder than the one this command runs in.
     const value = name === "NIGHTPORTER_ENV_FILE" && raw && raw !== "none" ? path.resolve(raw) : raw;

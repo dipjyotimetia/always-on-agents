@@ -58,6 +58,19 @@ Restart the agent to apply it (`nightporter service restart`). A misspelled name
 | `ENABLE_UI` | `true` | Serve the control UI at `/` and `/ui`, and the control API under `/api/`. |
 | `UI_DIR` | `dist/ui` beside the server | Directory of the built control UI (`index.html` and `assets/`). Unset finds the build `bun run build` makes, or, in a standalone executable, the UI compiled into it. Set, it wins over both. |
 
+### Outbound proxy
+
+For a machine that reaches the internet only through a proxy. See [Behind a proxy](setup/sandboxes.md#behind-a-proxy) for what uses it and for certificates.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HTTPS_PROXY` | unset | The proxy for `https://` addresses and secure websockets, such as `http://proxy.example:3128` or `http://user:password@proxy.example:3128`. The proxy itself may be at an `http://` or `https://` address; without a scheme, `http://` is meant. SOCKS proxies stop startup. Set it with `nightporter config set HTTPS_PROXY`, which asks for it, or from a file with `HTTPS_PROXY_FILE`, because it may hold a password. |
+| `HTTP_PROXY` | unset | The same for `http://` addresses. |
+| `ALL_PROXY` | unset | Used for whichever of the two is not set. |
+| `NO_PROXY` | empty | What is reached directly, separated by commas: names (their subdomains included), addresses, CIDR ranges such as `10.0.0.0/8`, or `*`. A name or address may carry a port. This machine (`localhost`, `127.0.0.0/8`, `::1`) is always reached directly. |
+
+The lower-case names work too, and win over the upper-case ones.
+
 ### Tailscale
 
 | Variable | Default | Meaning |

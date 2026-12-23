@@ -225,12 +225,12 @@ const RESTRICTED: readonly { use: RegExp; files: readonly string[]; instead: str
   {
     use: /\bprocess\.env\b/,
     files: [
-      "src/core/{config,config-checks,env,hosts,version}.ts",
+      "src/core/{config,config-checks,env,hosts,proxy,version}.ts",
       "src/cli/*",
       "src/secrets/{broker,onepassword}.ts",
       "src/webhooks/*",
       // They choose what a child process inherits.
-      "src/tools/{checkpoint,mcp,proxy,sandbox}.ts",
+      "src/tools/{checkpoint,mcp,sandbox}.ts",
       "src/agent/sdk/process.ts",
       "src/ops/backup/crypto.ts",
       // It runs alone, under an account of its own, without the agent's settings.

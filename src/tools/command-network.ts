@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { startEgressProxy } from "./egress.js";
-import { networkEnv } from "./proxy.js";
+import { networkEnv } from "../core/proxy.js";
 
 /*
  * The network of a command held to SANDBOX_ALLOWED_HOSTS. The command keeps the empty

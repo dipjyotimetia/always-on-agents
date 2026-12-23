@@ -4,6 +4,7 @@ import path from "node:path";
 import { loadConfig, resolveDirs, type Config } from "../core/config.js";
 import { knownSettings } from "../core/env.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
+import { asGiven } from "../core/proxy.js";
 import { forgetReplacedKeys } from "../core/stored-keys.js";
 import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
@@ -75,8 +76,7 @@ function closest(name: string, names: Iterable<string>): string | undefined {
 }
 
 /** Read by the operating system, Bun or the provider SDKs rather than by this runtime. */
-const PLATFORM =
-  /^(HTTPS?_PROXY|NO_PROXY|ALL_PROXY|NODE_|BUN_|SSL_CERT_|XDG_|LANG$|LC_|PATH$|HOME$|TMPDIR$|NIGHTPORTER_)/;
+const PLATFORM = /^(NODE_|BUN_|SSL_CERT_|XDG_|LANG$|LC_|PATH$|HOME$|TMPDIR$|NIGHTPORTER_)/;
 
 export type UnknownSetting = { name: string; suggestion: string | undefined };
 
@@ -103,10 +103,7 @@ export function shellOnlySettings(): string[] {
   const values = (file ? readEnvFile(file) : undefined) ?? new Map<string, string>();
   return [...settingNames().keys()].filter(
     (name) =>
-      process.env[name] &&
-      process.env[name] !== values.get(name) &&
-      !["TZ", "BROWSER"].includes(name) &&
-      !PLATFORM.test(name),
+      asGiven(name) && asGiven(name) !== values.get(name) && !["TZ", "BROWSER"].includes(name) && !PLATFORM.test(name),
   );
 }
 
@@ -150,7 +147,7 @@ export function configListCommand(options: { all?: boolean }): void {
     const value = values.get(name);
     const info = known.get(name);
     const shown = value === undefined || value === "" ? "" : info && !info.secret ? value : "(hidden)";
-    const overridden = value !== undefined && process.env[name] !== undefined && process.env[name] !== value;
+    const overridden = value !== undefined && asGiven(name) !== undefined && asGiven(name) !== value;
     console.log(
       `${name}=${shown}${info || PLATFORM.test(name) ? "" : "   # not a setting of Nightporter"}${overridden ? "   # the environment uses another value" : ""}`,
     );
