@@ -1,0 +1,80 @@
+evals/harness/types.ts
+  s_7298508659bcbe::t_9d3392a1d7b2b0 126-127
+evals/promptfoo/judge.ts
+  s_7298508659bcbe::t_7072903261b2de 39
+src/agent/brains/anthropic.ts
+  s_7298508659bcbe::t_7072903261b2de 4,55-59
+  s_7298508659bcbe::t_8cd3a344b3a84f 60
+docs/configuration.md
+  s_7298508659bcbe::t_7072903261b2de 77,80,90,380
+src/util/failures.ts
+  s_7298508659bcbe::t_7072903261b2de 22-29,80
+evals/cases/approvals.ts
+  s_7298508659bcbe::t_40b2aae24eb06b 42
+  s_7298508659bcbe::t_9d3392a1d7b2b0 39-41,43-46,84,90-96,104-106,108-113
+  s_7298508659bcbe::t_207d4753475cb6 107
+examples/agents/coder.md
+  s_7298508659bcbe::t_7072903261b2de 5
+tests/pricing.test.ts
+  s_7298508659bcbe::t_7072903261b2de 55-64
+tests/deep-review-engine.test.ts
+  s_7298508659bcbe::t_7072903261b2de 215-231
+.env.example
+  s_7298508659bcbe::t_7072903261b2de 56,75
+src/agent/catalog/operator.ts
+  s_7298508659bcbe::t_59194325bd3da7 129-130
+docs/evals.md
+  s_7298508659bcbe::t_9d3392a1d7b2b0 72
+  s_7298508659bcbe::t_7072903261b2de 54
+evals/cases/coding.ts
+  s_7298508659bcbe::t_9d3392a1d7b2b0 11,28-39,109,125,130,133-139,146-153
+examples/agents/reviewer.md
+  s_7298508659bcbe::t_7072903261b2de 5
+src/agent/compaction.ts
+  s_7298508659bcbe::t_7072903261b2de 38
+evals/harness/variants.ts
+  s_7298508659bcbe::t_9d3392a1d7b2b0 21
+src/core/config.ts
+  s_7298508659bcbe::t_7072903261b2de 518,528
+evals/run.ts
+  s_7298508659bcbe::t_7072903261b2de 83
+src/agent/catalog/host.ts
+  s_7298508659bcbe::t_9d3392a1d7b2b0 21-26
+  s_7298508659bcbe::t_ffac55dc35d7c3 58
+  s_7298508659bcbe::t_bf8f1def2003e3 20
+.github/workflows/evals.yml
+  s_7298508659bcbe::t_7072903261b2de 9
+src/ops/pricing.ts
+  s_7298508659bcbe::t_7072903261b2de 81-82
+src/agent/loop.ts
+  s_7298508659bcbe::t_ffac55dc35d7c3 360,370
+  s_7298508659bcbe::t_7072903261b2de 357-359,361
+deploy/env.example
+  s_7298508659bcbe::t_7072903261b2de 10
+tests/openrouter.test.ts
+  s_7298508659bcbe::t_c0ebf10678d21b 218-224
+  s_7298508659bcbe::t_2f17de4f3ff790 226,234
+examples/pricing.json
+  s_7298508659bcbe::t_7072903261b2de 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ac4c1642716947927977a6fe103b916edaeba945",
+  "prompts": {},
+  "humans": {
+    "h_41ad98b1cc541b": {
+      "author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_7298508659bcbe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "07464683-5623-43ab-891a-5edaa8ca43ba",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
