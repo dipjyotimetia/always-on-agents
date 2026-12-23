@@ -215,7 +215,7 @@ export type RemoteAction =
   | { kind: "status" }
   | { kind: "system" }
   | { kind: "approvals" }
-  | { kind: "decide"; id: string; decision: "approved" | "denied" };
+  | { kind: "decide"; id: string; decision: "approved" | "denied"; reason?: string | undefined };
 
 export async function remoteCommand(action: RemoteAction, options: ServerOptions & OutputOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
@@ -241,7 +241,10 @@ export async function remoteCommand(action: RemoteAction, options: ServerOptions
     if (!/^[\w-]+$/.test(action.id)) throw new Error("Invalid approval id.");
     result = await request(
       api.decideApproval,
-      { params: { id: action.id }, body: { decision: action.decision } },
+      {
+        params: { id: action.id },
+        body: { decision: action.decision, ...(action.reason ? { reason: action.reason } : {}) },
+      },
       token,
     );
   }

@@ -18,7 +18,7 @@ import path from "node:path";
 import { recordOrEmpty, stringField, tryParseJson } from "../src/util/json.js";
 
 const ROOT = path.resolve(import.meta.dir, "..");
-const ALLOWED = new Set([".js", ".css", ".svg", ".woff2", ".map"]);
+const ALLOWED = new Set([".js", ".css", ".svg", ".png", ".webmanifest", ".woff2", ".map"]);
 const TARGETS = new Set([
   "bun-linux-x64",
   "bun-linux-x64-baseline",
@@ -67,7 +67,7 @@ function gitCommit(): string {
 /** Asset names referenced by a text file: assets/NAME (absolute or relative to the base) or ./NAME. */
 export function referencedAssets(text: string): Set<string> {
   const names = new Set<string>();
-  for (const match of text.matchAll(/(?:\bassets\/|\.\/)([\w.-]+\.(?:js|css|svg|woff2))\b/g)) {
+  for (const match of text.matchAll(/(?:\bassets\/|\.\/)([\w.-]+\.(?:js|css|svg|png|webmanifest|woff2))\b/g)) {
     if (match[1]) names.add(match[1]);
   }
   return names;

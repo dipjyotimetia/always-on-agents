@@ -188,7 +188,7 @@ export async function ingestApproval(
   }
 
   const raw = await readRawBody(req, deps.config.maxBodyBytes);
-  const { secret: bodySecret, deferredId: rawDeferredId, decision } = parseBody(raw);
+  const { secret: bodySecret, deferredId: rawDeferredId, decision, reason } = parseBody(raw);
   const secret = textOf(bodySecret ?? req.headers["x-approval-secret"]);
   if (!secretsEqual(secret, deps.config.approvalSecret)) {
     return json(res, 401, { error: "invalid approval secret" });
@@ -200,7 +200,13 @@ export async function ingestApproval(
   }
   if (!deferredId) return json(res, 400, { error: "deferredId required" });
 
-  const result = submitApproval(deps.db, deferredId, decision, "approval-secret");
+  const result = submitApproval(
+    deps.db,
+    deferredId,
+    decision,
+    "approval-secret",
+    typeof reason === "string" ? reason : undefined,
+  );
 
   deps.onEvent?.();
   return json(res, 200, {

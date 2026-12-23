@@ -38,8 +38,11 @@ export function addEventCommands(program: Command): void {
   approval
     .command("deny")
     .argument("<id>")
+    .option("--reason <text>", "what the agent is told: why not, or what to do instead")
     .description("deny the call")
-    .action(async (id: string) => (await local()).approvalDecideCommand(id, "denied"));
+    .action(async (id: string, options: { reason?: string }) =>
+      (await local()).approvalDecideCommand(id, "denied", options.reason),
+    );
 
   program
     .command("untaint")

@@ -44,14 +44,18 @@ export function addAccessCommands(program: Command): void {
     async (options: OutputOptions & { server?: string }) =>
       (await operator()).remoteCommand({ kind: "approvals" }, options),
   );
-  for (const [action, decision] of [
-    ["approve", "approved"],
-    ["deny", "denied"],
-  ] as const) {
-    serverOption(
-      remoteApproval.command(action).argument("<id>", "approval id").description(`${action} a pending call`),
-    ).action(async (id: string, options: { server?: string }) =>
-      (await operator()).remoteCommand({ kind: "decide", id, decision }, options),
-    );
-  }
+  serverOption(
+    remoteApproval.command("approve").argument("<id>", "approval id").description("approve a pending call"),
+  ).action(async (id: string, options: { server?: string }) =>
+    (await operator()).remoteCommand({ kind: "decide", id, decision: "approved" }, options),
+  );
+  serverOption(
+    remoteApproval
+      .command("deny")
+      .argument("<id>", "approval id")
+      .option("--reason <text>", "what the agent is told: why not, or what to do instead")
+      .description("deny a pending call"),
+  ).action(async (id: string, options: { server?: string; reason?: string }) =>
+    (await operator()).remoteCommand({ kind: "decide", id, decision: "denied", reason: options.reason }, options),
+  );
 }

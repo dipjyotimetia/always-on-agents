@@ -1,6 +1,7 @@
 import { activeSession } from "./operator.js";
 import { HttpError } from "./errors.js";
 import type { Reply } from "./respond.js";
+import { systemStatus } from "./system-status.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -51,11 +52,11 @@ import type { SecretBroker } from "../secrets/broker.js";
 import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
 import type { TailscaleClient } from "../ops/tailscale.js";
 import type { Health } from "../ops/health.js";
-import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
-import { latestBackupAge } from "../ops/auto-backup.js";
+import type { SystemMonitor } from "../ops/system.js";
 import { gatherExposure } from "../ops/exposure.js";
-import type { ModelAccess, ModelKeyKind, ModelProviderId, StreamChanged, SystemStatus } from "./ui/types.js";
+import type { ModelAccess, ModelKeyKind, ModelProviderId, StreamChanged } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
+import type { PushAlerts } from "../ops/push.js";
 import * as z from "zod/mini";
 import {
   controlRoutes,
@@ -113,6 +114,7 @@ export type ControlDeps = {
   plugins?: PluginHost | undefined;
   browser?: BrowserManager | undefined;
   signIns?: ModelSignIns | undefined;
+  push?: PushAlerts | undefined;
 };
 
 type Ctx = {
@@ -129,7 +131,7 @@ type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf
 const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   dashboard: (_, { db, config, deps }) => getDashboardSnapshot(db, config, deps.plugins?.notWorking()),
   sessions: ({ query }, { db }) => {
-    const { rows, nextCursor } = listSessions(db, query.limit, query.cursor);
+    const { rows, nextCursor } = listSessions(db, query.limit, query.cursor, query.q);
     return { sessions: rows, nextCursor };
   },
   session: ({ query }, { db, config }) => {
@@ -140,6 +142,23 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   approvals: ({ query }, { db, config }) => ({
     approvals: listApprovals(db, config, query.pending ? -1 : 100, query.pending),
   }),
+  alerts: (_, { deps }) => alertsOf(deps).view(),
+  addAlertDevice: ({ body }, { db, deps, actor }) => {
+    const alerts = alertsOf(deps);
+    alerts.add(body.endpoint, body.label);
+    recordAudit(db, { actor, action: "alerts.on", target: body.label });
+    return alerts.view();
+  },
+  removeAlertDevice: ({ params }, { db, deps, actor }) => {
+    const alerts = alertsOf(deps);
+    recordAudit(db, { actor, action: "alerts.off", target: alerts.remove(params.id) });
+    return alerts.view();
+  },
+  testAlert: async ({ params }, { deps }) => {
+    const alerts = alertsOf(deps);
+    const result = await alerts.test(params.id);
+    return { ...alerts.view(), ...result };
+  },
   tasks: (_, { db }) => ({ tasks: listTasks(db, "default") }),
   stopTask: ({ params }, { db, deps }) => {
     stopTask(db, { inboxId: "default", taskId: params.id, by: "the operator" });
@@ -190,11 +209,11 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   system: (_, { deps }) => systemStatus(deps),
   security: (_, { config, deps }) => gatherExposure(config, deps.tailscale),
   events: ({ query }, { db }) => {
-    const { rows, nextCursor } = listEvents(db, query.status, query.limit, query.cursor);
+    const { rows, nextCursor } = listEvents(db, query, query.limit, query.cursor);
     return { events: rows, nextCursor };
   },
   outbox: ({ query }, { db, deps }) => {
-    const { rows, nextCursor } = listOutbox(db, query.limit, query.cursor);
+    const { rows, nextCursor } = listOutbox(db, query.limit, query.cursor, query.q);
     return { outbox: rows, nextCursor, receiver: deps.health?.idleReason("dispatcher") === undefined };
   },
   goals: (_, { db, config }) => getGoalsView(db, config),
@@ -414,7 +433,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     try {
       result = withTransaction(db, () => {
         if (body.remember && body.decision === "approved") rememberApproval(db, config, params.id, actor);
-        return submitApproval(db, params.id, body.decision, actor);
+        return submitApproval(db, params.id, body.decision, actor, body.reason);
       });
     } catch (error) {
       if (error instanceof ApprovalConflict) {
@@ -573,10 +592,13 @@ const AUDITED: Changes = {
   addRule: null,
   removeRule: null,
   deleteMcpServer: null,
+  addAlertDevice: null,
+  removeAlertDevice: null,
   startModelSignIn: null,
   startMcpOauth: null, // These write their own entry.
   sendMessage: null,
   checkPlugin: null,
+  testAlert: null,
   checkModel: null,
   useModel: null,
   saveModelKey: null,
@@ -650,6 +672,11 @@ const webhookList = ({ config, db, deps }: Ctx) =>
     { config, db },
     { tailscale: deps.tailscale, ...(deps.secrets ? { onePassword: deps.secrets.onePassword } : {}) },
   );
+
+function alertsOf(deps: ControlDeps): PushAlerts {
+  if (!deps.push) throw new HttpError(409, "alerts are not available here");
+  return deps.push;
+}
 
 function signInsOf(deps: ControlDeps): ModelSignIns {
   if (!deps.signIns) throw new HttpError(409, "signing in is not available here");
@@ -940,33 +967,4 @@ function changeWatcher(deps: ControlDeps): ChangeWatcher {
     fallbackWatchers.set(deps.db, watcher);
   }
   return watcher;
-}
-
-/** Shared by requests when the runtime did not pass a monitor (tests, `once`). */
-let fallbackMonitor: SystemMonitor | undefined;
-
-/** GET /api/system: host, process, storage, loops, queue and remote-access posture. Operator only. */
-function backupStatus(config: Config): SystemStatus["backup"] {
-  const age = latestBackupAge(config);
-  return { keep: config.backupKeep, latestAt: age === null ? null : new Date(Date.now() - age).toISOString() };
-}
-
-export async function systemStatus(deps: ControlDeps): Promise<SystemStatus> {
-  const { db, config } = deps;
-  let monitor = deps.system;
-  if (!monitor) {
-    fallbackMonitor ??= new SystemMonitor();
-    monitor = fallbackMonitor;
-  }
-  return {
-    at: new Date().toISOString(),
-    host: monitor.host(),
-    process: monitor.process(),
-    storage: diskUsage(config),
-    database: databaseSize(config),
-    backup: backupStatus(config),
-    loops: loopStatus(deps.health, db, config),
-    queue: queueStatus(db, config, deps.live?.active().length ?? 0),
-    exposure: await gatherExposure(config, deps.tailscale),
-  };
 }

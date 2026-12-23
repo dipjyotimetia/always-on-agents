@@ -265,6 +265,7 @@ function collectContents(opts: BackupOptions, snapshot: string): Contents {
     [path.basename(config.chatgptAuthPath)]: "ChatGPT sign-in; sign in again on a new machine",
     [path.basename(config.modelKeysPath)]:
       "provider keys entered on the Models screen; enter them again on a new machine",
+    [path.basename(config.pushPath)]: "devices that get alerts; turn alerts on again on a new machine",
     [path.basename(config.openrouterAuthPath)]: "OpenRouter sign-in; sign in again on a new machine",
     [path.basename(config.checkpointsDir)]: "workspace checkpoints; use --include-workspace",
     [path.basename(vaultFile)]: "vault key: only in encrypted archives, or with --include-vault-key",

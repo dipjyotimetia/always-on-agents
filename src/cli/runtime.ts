@@ -15,7 +15,7 @@ import { databaseSummary } from "./data.js";
 import { installationDoctor } from "./installation.js";
 import { describeChecks, healthChecks } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
-import { systemStatus } from "../http/control.js";
+import { systemStatus } from "../http/system-status.js";
 import { SystemMonitor } from "../ops/system.js";
 import { loadWebhooks } from "../webhooks/config.js";
 

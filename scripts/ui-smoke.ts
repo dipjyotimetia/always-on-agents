@@ -542,9 +542,29 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
     args: { command: "df -h /mnt/smoke" },
   });
   const last = page.locator(".approval-pending", { hasText: "df -h /mnt/smoke" });
-  await last.getByRole("button", { name: "Deny" }).press("Enter");
+  await last.getByRole("button", { name: "Deny", exact: true }).press("Enter");
   await last.waitFor({ state: "detached", timeout: 8_000 });
   if (!(await page.locator(".approval h3:focus").count())) fail("approvals: a decision lost the focus");
+
+  // A denial can say why, and the history keeps the reason.
+  createDeferredCall(runtime.db, { sessionKey: "ui:disk", toolName: "run_command", args: { command: "rm smoke.log" } });
+  const refused = page.locator(".approval-pending", { hasText: "rm smoke.log" });
+  await refused.getByRole("button", { name: "Deny and say why" }).click();
+  await page.keyboard.type("Keep the log until Friday.");
+  await shot(page, "action-deny-reason", false);
+  await refused.getByRole("button", { name: "Deny and tell the agent" }).click();
+  await page.getByText("Keep the log until Friday.").first().waitFor({ timeout: 8_000 });
+
+  // Search reaches what was said, and Jump to opens a file by its name.
+  await page.goto(`${base}/ui#/sessions`);
+  await settle(page);
+  await page.getByRole("searchbox").fill("invoice");
+  await page.locator(".split-list mark").first().waitFor({ timeout: 8_000 });
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: /^Jump to/ }).fill("vendors.md");
+  await page.getByRole("option", { name: /vendors\.md/ }).waitFor({ timeout: 8_000 });
+  await page.keyboard.press("Enter");
+  await page.waitForURL(/#\/memory\/notes\/vendors\.md$/, { timeout: 4_000 });
 
   // Send a message in a new conversation; the mock brain answers with notify_user.
   await page.goto(`${base}/ui#/sessions`);

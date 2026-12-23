@@ -39,6 +39,7 @@ import { observeRuntime } from "../ops/telemetry/metrics.js";
 import { configureTelemetry } from "../ops/telemetry/state.js";
 import { Health } from "../ops/health.js";
 import { SystemMonitor } from "../ops/system.js";
+import { PushAlerts } from "../ops/push.js";
 import { runBackups } from "../ops/auto-backup.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
 import { log } from "../ops/log.js";
@@ -89,6 +90,8 @@ export function createRuntime(
     tailscale?: TailscaleClient;
     /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
     resolveSecret?: SecretResolver;
+    /** Reaches the push services of browsers, in place of the network. */
+    pushFetch?: typeof fetch;
   } = {},
 ): Runtime {
   const config = loadConfig(opts.config ?? {});
@@ -144,6 +147,7 @@ export function createRuntime(
   const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
   const system = new SystemMonitor();
   const signIns = new ModelSignIns(config);
+  const push = new PushAlerts(config, opts.pushFetch);
   const ingress = (serveListener = false) =>
     createIngressServer({
       db,
@@ -157,6 +161,7 @@ export function createRuntime(
       system,
       plugins,
       signIns,
+      push,
       ...(browser ? { browser } : {}),
       ...(tailscale ? { tailscale } : {}),
     });
@@ -242,6 +247,7 @@ export function createRuntime(
         runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),
         runDispatcher({ db, config, deliver, signal: serviceSignal, health }),
         keepHouse(db, config, serviceSignal),
+        push.watch(db, serviceSignal),
         runBackups({ db, config, signal: serviceSignal }),
       ];
       try {

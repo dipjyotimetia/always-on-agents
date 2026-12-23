@@ -73,7 +73,7 @@ always-on whoami
 always-on remote status
 always-on remote approval list
 always-on remote approval approve <id>
-always-on remote approval deny <id>
+always-on remote approval deny <id> --reason "Ask Priya first"
 always-on logout
 ```
 
@@ -119,7 +119,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `skill schedule <skill> [cron]` | Create or update a routine named after the skill that runs it on the given cron, or on the skill's `schedule:` frontmatter when no cron is given. |
 | `approval list` | List pending approvals. |
 | `approval show <id>` | Show one approval with its full stored arguments. |
-| `approval approve\|deny <id>` | Decide an approval. |
+| `approval approve\|deny <id>` | Decide an approval. `deny` takes `--reason <text>`, which the agent reads. |
 | `untaint <session-key>` | Clear a session's untrusted-content mark. |
 | `checkpoint list` | List workspace snapshots. |
 | `checkpoint diff <id>` | Show what changed since a snapshot. |
@@ -178,7 +178,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `GET /metrics` | operator | The same backlog metrics as `always-on metrics`. |
 | `POST /events` | `x-signature` (optionally with `x-timestamp`) or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
 | `POST /hooks/<name>` | the service's own signature | Ingest an event from [another service](setup/webhooks.md) in `webhooks.json`. |
-| `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. |
+| `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. A denial can carry a `reason`. |
 | `GET /` and `GET /ui` | page is public, data needs sign-in | Control UI. Disabled with `ENABLE_UI=false`. |
 | `GET /ui/assets/<file>` | none | The UI's built scripts and styles (no data). |
 | `GET /api/auth/status` | none | Password and Tailscale availability. |
@@ -241,7 +241,7 @@ When a run asks for approval, it stores the exact action and arguments, queues a
 
 - the control UI, under **Approvals**;
 - Discord, with **Approve** and **Deny** buttons (see [Discord](setup/discord.md));
-- the CLI: `always-on approval list`, `approval show <id>`, `approval approve|deny <id>`;
+- the CLI: `always-on approval list`, `approval show <id>`, `approval approve|deny <id>`, with `--reason <text>` to tell the agent why not;
 - HTTP:
 
 ```bash

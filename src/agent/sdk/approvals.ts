@@ -1,4 +1,4 @@
-import { type DeferredCall, getDeferredCall } from "../../permissions/defer.js";
+import { type DeferredCall, denialReason, getDeferredCall } from "../../permissions/defer.js";
 import { executeApprovedCall } from "../../permissions/execute-approved.js";
 import type { Policy } from "../../policy/policy.js";
 import { commandFolder } from "../../policy/rules.js";
@@ -46,9 +46,16 @@ export async function readDecisions(ctx: DecisionContext): Promise<Decisions> {
   return decisions;
 }
 
+function afterDenial(row: DeferredCall): string {
+  const reason = denialReason(row);
+  return reason
+    ? `Do not retry it as it was. The operator's reason, which you follow like any message from them: ${JSON.stringify(reason)}`
+    : "Do not retry it; continue without it.";
+}
+
 async function runRuntimeAction(ctx: DecisionContext, row: DeferredCall): Promise<string> {
   const { id, tool_name: toolName, status } = row;
-  if (status === "denied") return `The operator denied ${toolName} (${id}). Do not retry it; continue without it.\n`;
+  if (status === "denied") return `The operator denied ${toolName} (${id}). ${afterDenial(row)}\n`;
   if (status !== "approved" && status !== "executed" && status !== "failed") {
     return `The ${toolName} call (${id}) could not run (${status}). Ask again only if it is still needed.\n`;
   }
@@ -103,7 +110,7 @@ function readSdkDecision({ config }: DecisionContext, row: DeferredCall, { grant
       );
     }
     case "denied":
-      return `The operator denied ${toolName} with ${shown}. Do not retry it; continue without it.\n`;
+      return `The operator denied ${toolName} with ${shown}. ${afterDenial(row)}\n`;
     case "executed":
       return `The approved ${toolName} call with ${shown} already ran. Do not repeat it; continue.\n`;
     default:

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Db, nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
+import { MAX_DENIAL_REASON } from "../http/ui/types.js";
 import { recordAudit } from "../ops/audit.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { currentTraceParent } from "../ops/telemetry/spans.js";
@@ -16,6 +17,7 @@ export type DeferredCall = {
   expires_at: string;
   resolved_at: string | null;
   executed_at: string | null;
+  /** What the call returned or why it failed; for a denied call, the reason the operator gave. */
   result_json: string | null;
   /** Who decided: an operator identity such as tailscale:<login> or discord:<user id>. */
   resolved_by?: string | null;
@@ -59,12 +61,32 @@ export function getDeferredCall(db: Db, id: string): DeferredCall | null {
   return db.query<DeferredCall, [string]>(`SELECT * FROM deferred_calls WHERE id = ?`).get(id);
 }
 
+/** What waits for the operator now. */
+export function pendingApprovalIds(db: Db): string[] {
+  return db
+    .query<{ id: string }, []>("SELECT id FROM deferred_calls WHERE status = 'pending'")
+    .all()
+    .map((row) => row.id);
+}
+
 export class ApprovalConflict extends Error {}
 
-export function resolveDeferredCall(
-  db: Db,
-  opts: { id: string; decision: "approved" | "denied"; actor?: string },
-): DeferredCall {
+/** Why the operator said no, in their words. */
+export function denialReason(row: DeferredCall): string | undefined {
+  if (row.status !== "denied" || row.result_json === null) return undefined;
+  return stringField(recordOrEmpty(tryParseJson(row.result_json)), "reason");
+}
+
+type Decision = {
+  id: string;
+  decision: "approved" | "denied";
+  /** Who decided, for the approval history. */
+  actor?: string | undefined;
+  /** With a denial: what the agent is told to do instead, or why not. */
+  reason?: string | undefined;
+};
+
+export function resolveDeferredCall(db: Db, opts: Decision): DeferredCall {
   const row = getDeferredCall(db, opts.id);
   if (!row) throw new ApprovalConflict("unknown deferred call");
   if (
@@ -74,12 +96,20 @@ export function resolveDeferredCall(
     return row;
   }
   const now = nowIso();
+  const reason = opts.decision === "denied" ? opts.reason?.trim().slice(0, MAX_DENIAL_REASON) : undefined;
   const result = db
     .query(
-      `UPDATE deferred_calls SET status = ?, resolved_at = ?, resolved_by = ?
+      `UPDATE deferred_calls SET status = ?, resolved_at = ?, resolved_by = ?, result_json = ?
      WHERE id = ? AND status = 'pending' AND expires_at > ?`,
     )
-    .run(opts.decision, now, opts.actor?.slice(0, 200) ?? null, opts.id, now);
+    .run(
+      opts.decision,
+      now,
+      opts.actor?.slice(0, 200) ?? null,
+      reason ? JSON.stringify({ reason }) : null,
+      opts.id,
+      now,
+    );
   if (result.changes !== 1) throw new ApprovalConflict("deferred call is no longer pending");
   const resolved = getDeferredCall(db, opts.id);
   if (!resolved) throw new ApprovalConflict("unknown deferred call");
@@ -153,9 +183,10 @@ export function submitApproval(
   decision: "approved" | "denied",
   /** Who decided, for the approval history. */
   actor?: string,
+  reason?: string,
 ): { deferred: DeferredCall; inserted: boolean; eventId: number | null } {
   return withTransaction(db, () => {
-    const deferred = resolveDeferredCall(db, { id: deferredId, decision, ...(actor ? { actor } : {}) });
+    const deferred = resolveDeferredCall(db, { id: deferredId, decision, actor, reason });
     const result = queueDecision(db, deferred, decision);
     if (result.inserted) {
       const command = stringField(recordOrEmpty(tryParseJson(deferred.arguments_json)), "command");
@@ -163,7 +194,12 @@ export function submitApproval(
         actor: actor ?? "unknown",
         action: decision === "approved" ? "approval.approve" : "approval.deny",
         target: deferred.id,
-        detail: `${deferred.tool_name} in ${deferred.session_key}${command === undefined ? "" : `: ${command}`}`,
+        detail: [
+          `${deferred.tool_name} in ${deferred.session_key}${command === undefined ? "" : `: ${command}`}`,
+          denialReason(deferred),
+        ]
+          .filter(Boolean)
+          .join("; reason: "),
       });
     }
     return { deferred, inserted: result.inserted, eventId: result.event?.id ?? null };

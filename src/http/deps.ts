@@ -4,6 +4,7 @@ import type { Db } from "../core/db.js";
 import type { ChangeWatcher } from "../ops/changes.js";
 import type { Health } from "../ops/health.js";
 import type { LiveBus } from "../ops/live.js";
+import type { PushAlerts } from "../ops/push.js";
 import type { SystemMonitor } from "../ops/system.js";
 import type { TailscaleClient } from "../ops/tailscale.js";
 import type { PluginHost } from "../plugins/host.js";
@@ -31,6 +32,8 @@ export type HandlerDeps = {
   browser?: BrowserManager;
   /** Sign-ins to model providers, for the Models view. */
   signIns?: ModelSignIns;
+  /** Alerts on the operator's devices. */
+  push?: PushAlerts;
   /** Loop heartbeats for GET /ready; without it /ready checks only the database. */
   health?: Health;
   /** Host and process sampler for GET /api/system; without it each request samples afresh. */

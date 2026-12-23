@@ -3,6 +3,7 @@ import { api } from "../../../src/http/ui/contract.js";
 import { call } from "../lib/api.js";
 import { plural } from "../lib/format.js";
 import { blockers, deadEvents, streamNotice } from "../lib/attention.js";
+import { clearAlerts, onAlertTapped } from "../lib/alerts.js";
 import { useSession } from "../lib/auth.js";
 import { hasUnsaved } from "../lib/drafts.js";
 import { selectRunning, useLiveState } from "../lib/live.js";
@@ -17,11 +18,13 @@ import {
   IconMore,
   IconPause,
   IconPlay,
+  IconSearch,
   IconSignOut,
   IconSun,
   IconSystem,
   VIEW_ICONS,
 } from "./icons.js";
+import { JumpBox } from "./JumpBox.js";
 import { NoticeList } from "./Notices.js";
 import { Button } from "./primitives.js";
 
@@ -151,7 +154,7 @@ function ThemeButton() {
   );
 }
 
-function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
+function TopBar({ view, onHelp, onJump }: { view: ViewId; onHelp(): void; onJump(): void }) {
   const meta = viewMeta(view);
   const status = useStreamStatus();
   const running = useLiveState(selectRunning);
@@ -207,6 +210,15 @@ function TopBar({ view, onHelp }: { view: ViewId; onHelp(): void }) {
           <span className="hide-narrow">{stopped ? "Resume agent" : "Pause agent"}</span>
           <span className="show-narrow">{stopped ? "Resume" : "Pause"}</span>
         </Button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Jump to"
+          title="Jump to a screen, conversation or file (Ctrl+K)"
+          onClick={onJump}
+        >
+          <IconSearch />
+        </button>
         <ThemeButton />
         <button
           type="button"
@@ -326,6 +338,12 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
               </tr>
             ))}
             <tr>
+              <td>Jump to anything</td>
+              <td>
+                <kbd>Ctrl</kbd> or <kbd>⌘</kbd> <kbd>k</kbd>
+              </td>
+            </tr>
+            <tr>
               <td>Focus search</td>
               <td>
                 <kbd>/</kbd>
@@ -367,11 +385,16 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
-/** Digits jump to the first ten views, `g` then a letter to any, `/` to search, `?` to help. */
-function useShortcuts(navigate: (route: Route) => void, onHelp: () => void) {
+/** Ctrl or Command with K opens the jump box, also while typing. Digits jump to the first ten views, `g` then a letter to any, `/` to search, `?` to help. */
+function useShortcuts(navigate: (route: Route) => void, onHelp: () => void, onJump: () => void) {
   useEffect(() => {
     let leader = 0;
     const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (!document.querySelector("dialog[open]")) onJump();
+        return;
+      }
       if (event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
       if (document.querySelector("dialog[open]")) return;
       const now = Date.now();
@@ -407,7 +430,7 @@ function useShortcuts(navigate: (route: Route) => void, onHelp: () => void) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [navigate, onHelp]);
+  }, [navigate, onHelp, onJump]);
 }
 
 export function Shell({
@@ -425,6 +448,8 @@ export function Shell({
   const dashboard = useDashboard();
   const [help, setHelp] = useState(false);
   const openHelp = useCallback(() => setHelp(true), []);
+  const [jump, setJump] = useState(false);
+  const openJump = useCallback(() => setJump(true), []);
   const status = useStreamStatus();
   const data = dashboard.data;
   const pending = data?.metrics.deferredPending ?? 0;
@@ -442,7 +467,13 @@ export function Shell({
   const stream = streamNotice(status, dashboard.dataUpdatedAt);
   const notices = [...(data ? blockers(data) : []), ...(stream ? [stream] : [])];
   const name = dashboard.data?.agentName ?? whoami.agentName;
-  useShortcuts(navigate, openHelp);
+  useShortcuts(navigate, openHelp, openJump);
+
+  useEffect(() => onAlertTapped(() => navigate({ view: "approvals", param: null })), [navigate]);
+  const settled = data !== undefined && pending === 0;
+  useEffect(() => {
+    if (settled) void clearAlerts();
+  }, [settled]);
 
   useEffect(() => {
     document.title = `${pending ? `(${pending}) ` : ""}${viewMeta(route.view).label} · ${name}`;
@@ -473,7 +504,7 @@ export function Shell({
       </button>
       <Sidebar view={route.view} waiting={waiting} name={name} />
       <div className="workspace">
-        <TopBar view={route.view} onHelp={openHelp} />
+        <TopBar view={route.view} onHelp={openHelp} onJump={openJump} />
         <NoticeList label="Status" items={notices} />
         <p className="sr-only" role="status">
           {[
@@ -486,6 +517,7 @@ export function Shell({
         </main>
       </div>
       <MobileNav view={route.view} waiting={waiting} />
+      <JumpBox open={jump} onClose={() => setJump(false)} navigate={navigate} />
       <HelpDialog open={help} onClose={() => setHelp(false)} />
     </div>
   );
