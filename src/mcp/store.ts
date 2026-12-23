@@ -167,6 +167,22 @@ export function sameSignIn(a: SignInSettings, b: SignInSettings): boolean {
 
 type SignInSettings = Pick<PublicMcpServer, "url" | "authType" | "issuer" | "clientId">;
 
+/** The settings an operator gives, checked and in the form they are stored in. */
+type ServerSettings = {
+  name: string;
+  url: URL;
+  authType: PublicMcpServer["authType"];
+  clientId: string;
+  scopes: string;
+  issuer: string;
+  algorithm: PublicMcpServer["algorithm"];
+  approval: PublicMcpServer["approval"];
+  logLevel: PublicMcpServer["logLevel"];
+  features: PublicMcpServer["features"];
+  capabilities: PublicMcpServer["capabilities"];
+  roots: PublicMcpServer["roots"];
+};
+
 export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServer {
   const existing = typeof input.id === "string" && input.id ? loadMcpRuntime(db, input.id) : null;
   if (input.id !== undefined && input.id !== "" && !existing) throw new McpConfigError("MCP server was not found");
@@ -174,16 +190,29 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
     const count = db.query<{ n: number }, []>("SELECT count(*) AS n FROM mcp_servers").get();
     if ((count?.n ?? 0) >= MAX_SERVERS) throw new McpConfigError(`MCP server limit is ${MAX_SERVERS}`);
   }
+  const name = checkName(db, input.name, existing?.id);
+  const settings = checkSettings(input, name, existing);
+  const secrets = checkSecrets(input, settings, existing);
+  const id = existing?.id ?? randomUUID();
+  writeServer(db, id, { ...settings, enabled: input.enabled !== false }, secrets, existing);
+  const saved = loadMcpRuntime(db, id);
+  if (!saved) throw new McpConfigError("MCP server was not saved");
+  return toPublicFromRuntime(saved);
+}
 
-  const name = requiredString(input.name, "name", 32);
+function checkName(db: Db, input: unknown, id: string | undefined): string {
+  const name = requiredString(input, "name", 32);
   if (!/^[A-Za-z][A-Za-z0-9-]{0,31}$/.test(name)) {
     throw new McpConfigError("name must start with a letter and use letters, numbers, or hyphens");
   }
   const duplicate = db
     .query<{ id: string }, [string, string]>("SELECT id FROM mcp_servers WHERE name = ? AND id != ?")
-    .get(name, existing?.id ?? "");
+    .get(name, id ?? "");
   if (duplicate) throw new McpConfigError("an MCP server with that name already exists");
+  return name;
+}
 
+function checkSettings(input: SaveMcpServerInput, name: string, existing: RuntimeMcpServer | null): ServerSettings {
   const url = assertFetchableUrl(requiredString(input.url, "url", 2000));
   if (url.search) throw new McpConfigError("Address: leave out the part after ?");
   const authType = oneOf(input.authType, AUTH_TYPES, "auth type");
@@ -208,7 +237,28 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
   if ((authType === "client_credentials" || authType === "private_key_jwt") && !issuer) {
     throw new McpConfigError("issuer is required for this auth type");
   }
+  return {
+    name,
+    url,
+    authType,
+    clientId,
+    scopes,
+    issuer,
+    algorithm,
+    approval,
+    logLevel,
+    features,
+    capabilities,
+    roots,
+  };
+}
 
+/** The credentials for the chosen auth type: new ones, or the stored ones where they still belong to this server. */
+function checkSecrets(
+  input: SaveMcpServerInput,
+  { url, authType, issuer }: ServerSettings,
+  existing: RuntimeMcpServer | null,
+): McpSecrets {
   const prior = existing?.secretsMaterial ?? { token: "", clientSecret: "", privateKeyPem: "" };
   const secrets: McpSecrets = {
     token: secretValue(input.token, prior.token, 8192),
@@ -232,10 +282,18 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
     if (!secrets.privateKeyPem.includes("PRIVATE KEY")) throw new McpConfigError("private key PEM is required");
   }
   if (secrets.token && /[\r\n]/.test(secrets.token)) throw new McpConfigError("bearer token is invalid");
+  return secrets;
+}
 
-  const id = existing?.id ?? randomUUID();
+function writeServer(
+  db: Db,
+  id: string,
+  server: ServerSettings & { enabled: boolean },
+  secrets: McpSecrets,
+  existing: RuntimeMcpServer | null,
+): void {
   const now = nowIso();
-  const identityChanged = !existing || !sameSignIn(existing, { url: url.href, authType, issuer, clientId });
+  const identityChanged = !existing || !sameSignIn(existing, { ...server, url: server.url.href });
   db.query(
     `INSERT INTO mcp_servers
       (id, name, url, enabled, auth_type, client_id, scopes, issuer, algorithm, approval, log_level,
@@ -250,19 +308,19 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
        last_checked_at = excluded.last_checked_at, updated_at = excluded.updated_at`,
   ).run(
     id,
-    name,
-    url.href,
-    input.enabled === false ? 0 : 1,
-    authType,
-    clientId,
-    scopes,
-    issuer,
-    algorithm,
-    approval,
-    logLevel,
-    JSON.stringify(features),
-    JSON.stringify(capabilities),
-    JSON.stringify(roots),
+    server.name,
+    server.url.href,
+    server.enabled ? 1 : 0,
+    server.authType,
+    server.clientId,
+    server.scopes,
+    server.issuer,
+    server.algorithm,
+    server.approval,
+    server.logLevel,
+    JSON.stringify(server.features),
+    JSON.stringify(server.capabilities),
+    JSON.stringify(server.roots),
     // What the last check found holds only for the settings it was made with.
     existing?.discovered && !identityChanged ? JSON.stringify(existing.discovered) : null,
     identityChanged ? null : existing.lastError,
@@ -278,9 +336,6 @@ export function saveMcpServer(db: Db, input: SaveMcpServerInput): PublicMcpServe
     db.query("DELETE FROM mcp_tokens WHERE server_id = ?").run(id);
     db.query("DELETE FROM mcp_auth_state WHERE server_id = ?").run(id);
   }
-  const saved = loadMcpRuntime(db, id);
-  if (!saved) throw new McpConfigError("MCP server was not saved");
-  return toPublicFromRuntime(saved);
 }
 
 export function deleteMcpServer(db: Db, id: string): void {

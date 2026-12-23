@@ -1,7 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { knownSettings, loadConfig, resolveDirs, type Config } from "../core/config.js";
+import { loadConfig, resolveDirs, type Config } from "../core/config.js";
+import { knownSettings } from "../core/env.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
 import { forgetReplacedKeys } from "../core/stored-keys.js";
 import { prompt } from "./remote.js";

@@ -291,15 +291,10 @@ type RuleText = { tool: string; decision: Decision } & {
 
 type Checked = Pick<StandingRule, "tool" | "decision" | "command" | "cwd" | "path" | "host" | "note" | "expires_at">;
 
-/** Check a rule and put it in the form it is matched in. Throws InputError on one that could not work as written. */
-function checkRule(draft: RuleDraft, workspaceDir: string): Checked {
-  const { decision } = draft;
-  const text = (value: string | undefined) => value?.trim() || null;
-  const tool = canonicalTool(draft.tool.trim());
-  const command = text(draft.command);
-  const folder = text(draft.cwd);
-  const target = text(draft.path);
-  const host = text(draft.host)?.toLowerCase() ?? null;
+/** What a rule matches on, trimmed. Null where the rule does not say. */
+type RuleTerms = Pick<Checked, "tool" | "decision" | "command" | "path" | "host"> & { folder: string | null };
+
+function assertTool({ tool, path: target, host }: RuleTerms): void {
   const glob = tool.includes("*");
   if (!/^[A-Za-z0-9_.*-]{1,200}$/.test(tool))
     throw new InputError("name one tool, such as run_command or mcp__github__*");
@@ -315,7 +310,11 @@ function checkRule(draft: RuleDraft, workspaceDir: string): Checked {
   ) {
     throw new InputError(`unknown tool: ${tool}`);
   }
-  if ([command, folder, target, host, text(draft.note)].some((value) => value !== null && value.length > 2_000))
+}
+
+/** Each term only means something for some tools; elsewhere the rule would never match. */
+function assertTerms({ tool, decision, command, folder, path: target, host }: RuleTerms, note: string | null): void {
+  if ([command, folder, target, host, note].some((value) => value !== null && value.length > 2_000))
     throw new InputError("that is too long for a rule");
   if (command !== null && !COMMAND_TOOLS.has(tool))
     throw new InputError("command only applies to run_command and run_with_secret");
@@ -326,23 +325,43 @@ function checkRule(draft: RuleDraft, workspaceDir: string): Checked {
     throw new InputError("a folder only applies to a command you always allow");
   if (host !== null && !/^[a-z0-9.*:[\]-]+$/.test(host))
     throw new InputError("host must be a name such as example.com or *.example.com");
+}
+
+function assertAskable(tool: string): void {
+  const glob = tool.includes("*");
   if (
-    decision === "ask" &&
     !(glob
       ? tool === "*" || /^(mcp|plugin_|browser_)/.test(tool)
       : ASKABLE.has(tool) || /^(mcp_|plugin_|browser_)/.test(tool))
   ) {
     throw new InputError(`${tool} cannot wait for approval; choose never instead`);
   }
-  if (decision === "allow") {
-    if (glob) throw new InputError("an always-allow rule names one tool, without *");
-    if (NEVER_STANDING.has(tool)) throw new InputError(`${tool} needs your decision every time`);
-    if (isDashboardMcp(tool))
-      throw new InputError("set the approval mode of this server on the MCP servers page instead");
-    if (tool === "run_command" && command === null) throw new InputError("give the exact command to allow");
-    const hard = command === null ? undefined : hardlineViolation(command);
-    if (hard) throw new InputError(`this command is always refused: ${hard}`);
-  }
+}
+
+function assertAllowable({ tool, command }: RuleTerms): void {
+  if (tool.includes("*")) throw new InputError("an always-allow rule names one tool, without *");
+  if (NEVER_STANDING.has(tool)) throw new InputError(`${tool} needs your decision every time`);
+  if (isDashboardMcp(tool))
+    throw new InputError("set the approval mode of this server on the MCP servers page instead");
+  if (tool === "run_command" && command === null) throw new InputError("give the exact command to allow");
+  const hard = command === null ? undefined : hardlineViolation(command);
+  if (hard) throw new InputError(`this command is always refused: ${hard}`);
+}
+
+/** Check a rule and put it in the form it is matched in. Throws InputError on one that could not work as written. */
+function checkRule(draft: RuleDraft, workspaceDir: string): Checked {
+  const { decision } = draft;
+  const text = (value: string | undefined) => value?.trim() || null;
+  const tool = canonicalTool(draft.tool.trim());
+  const command = text(draft.command);
+  const folder = text(draft.cwd);
+  const target = text(draft.path);
+  const host = text(draft.host)?.toLowerCase() ?? null;
+  const terms: RuleTerms = { tool, decision, command, folder, path: target, host };
+  assertTool(terms);
+  assertTerms(terms, text(draft.note));
+  if (decision === "ask") assertAskable(tool);
+  if (decision === "allow") assertAllowable(terms);
   const { days } = draft;
   if (days !== undefined && (!Number.isSafeInteger(days) || days < 1 || days > MAX_DAYS)) {
     throw new InputError(`a rule can last from 1 to ${MAX_DAYS} days`);

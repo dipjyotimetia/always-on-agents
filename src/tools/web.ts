@@ -29,21 +29,8 @@ export function isPrivateAddress(address: string): boolean {
     // IPv4-compatible (::/96), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) can all reach IPv4 space.
     if (/^::[0-9a-f]{0,4}(:|\.|$)/.test(lower) && lower !== "::") return true;
     if (lower.startsWith("64:ff9b:") || lower.startsWith("2002:")) return true;
-    return (
-      lower === "::" ||
-      lower === "::1" ||
-      lower.startsWith("fc") ||
-      lower.startsWith("fd") ||
-      lower.startsWith("fe8") ||
-      lower.startsWith("fe9") ||
-      lower.startsWith("fea") ||
-      lower.startsWith("feb") ||
-      lower.startsWith("fec") ||
-      lower.startsWith("fed") ||
-      lower.startsWith("fee") ||
-      lower.startsWith("fef") ||
-      lower.startsWith("ff")
-    );
+    // Unspecified, loopback, unique local (fc, fd), link- and site-local (fe8 to fef) and multicast (ff).
+    return lower === "::" || lower === "::1" || /^(f[cdf]|fe[89a-f])/.test(lower);
   }
   return true;
 }

@@ -1,4 +1,5 @@
-import { isLoopbackHost, isWildcardHost, runningInContainer, type Config } from "../core/config.js";
+import { type Config } from "../core/config.js";
+import { isLoopbackHost, isWildcardHost, runningInContainer } from "../core/hosts.js";
 import { isTailnetAddress, type TailnetSelf, type TailnetServe, type TailscaleClient } from "./tailscale.js";
 import type { ExposureFinding, ExposureReport, ListenerView } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
@@ -18,19 +19,10 @@ export type ExposureContext = {
 
 const ORDER = { high: 0, warn: 1, info: 2 } as const;
 
-/**
- * Remote-access posture from configuration and what tailscaled reports. Pure:
- * it reads nothing itself, so `doctor`, startup and GET /api/system agree.
- */
-export function assessExposure(config: Config, context: ExposureContext = {}): ExposureReport {
-  const findings: ExposureFinding[] = [];
-  const add = (id: string, severity: ExposureFinding["severity"], message: string, fix: string | null = null) => {
-    findings.push({ id, severity, message, fix });
-  };
-  const inContainer = context.inContainer ?? false;
-  const listeners = listenerViews(config);
-  const tcp = listeners.find((listener) => listener.kind === "tcp");
+type Severity = ExposureFinding["severity"];
+type Add = (id: string, severity: Severity, message: string, fix?: string) => void;
 
+function bindFindings(config: Config, tcp: ListenerView | undefined, inContainer: boolean, add: Add): void {
   if (tcp?.scope === "all") {
     if (config.dockerLoopback) {
       add(
@@ -67,7 +59,10 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
       `Listening on the tailnet address ${tcp.address}. Traffic is WireGuard-encrypted; browser sign-in uses Tailscale identity.`,
     );
   }
+}
 
+/** Who else can reach the listener or post events to it. */
+function ingressFindings(config: Config, add: Add): void {
   if (config.publicOrigin) {
     add(
       "proxy.public_origin",
@@ -93,8 +88,10 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
       "Send x-timestamp from your webhook senders, then set WEBHOOK_REQUIRE_TIMESTAMP=true.",
     );
   }
+}
 
-  const ts = context.tailscale;
+/** Whether Tailscale sign-in works, and for whom. */
+function tailscaleFindings(config: Config, ts: ExposureContext["tailscale"], add: Add): void {
   if (config.tailscaleUsers.length > 0) {
     if (ts && !ts.reachable) {
       add(
@@ -140,6 +137,9 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
       );
     }
   }
+}
+
+function funnelFindings(config: Config, ts: ExposureContext["tailscale"], add: Add): void {
   const funnel = ts?.serve?.funnel ?? [];
   if (funnel.length > 0) {
     add(
@@ -150,11 +150,14 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
           ? " Only signed webhooks (POST /events and /hooks/<name>) are accepted from it."
           : " This server refuses every Funnel request, but other services there are exposed."),
       config.allowFunnelEvents
-        ? null
+        ? undefined
         : "Turn it off with `sudo tailscale funnel reset`, or set ALLOW_FUNNEL_EVENTS=true for webhooks.",
     );
   }
+}
 
+/** Who can talk to the agent, and what they can do from there. */
+function chatFindings(config: Config, add: Add): void {
   if (config.discordBotToken) {
     if (config.discordApprovals === "on") {
       add(
@@ -176,6 +179,10 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
       "List the senders or domains you expect in AGENTMAIL_ALLOWED_SENDERS.",
     );
   }
+}
+
+/** What the agent itself can reach from this machine. */
+function processFindings(config: Config, context: ExposureContext, inContainer: boolean, add: Add): void {
   if (config.webFetchAllowPrivate) {
     add(
       "web.private",
@@ -207,37 +214,62 @@ export function assessExposure(config: Config, context: ExposureContext = {}): E
       "Run it as an unprivileged user (see deploy/always-on-agents.service).",
     );
   }
+}
+
+function postureOf(findings: ExposureFinding[]): ExposureReport["posture"] {
+  if (findings.some((item) => item.severity === "high")) return "exposed";
+  return findings.some((item) => item.severity === "warn") ? "review" : "ok";
+}
+
+/**
+ * Remote-access posture from configuration and what tailscaled reports. Pure:
+ * it reads nothing itself, so `doctor`, startup and GET /api/system agree.
+ */
+export function assessExposure(config: Config, context: ExposureContext = {}): ExposureReport {
+  const findings: ExposureFinding[] = [];
+  const add: Add = (id, severity, message, fix) => {
+    findings.push({ id, severity, message, fix: fix ?? null });
+  };
+  const inContainer = context.inContainer ?? false;
+  const ts = context.tailscale;
+  const listeners = listenerViews(config);
+  const tcp = listeners.find((listener) => listener.kind === "tcp");
+
+  bindFindings(config, tcp, inContainer, add);
+  ingressFindings(config, add);
+  tailscaleFindings(config, ts, add);
+  funnelFindings(config, ts, add);
+  chatFindings(config, add);
+  processFindings(config, context, inContainer, add);
 
   findings.sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
-  const posture = findings.some((item) => item.severity === "high")
-    ? "exposed"
-    : findings.some((item) => item.severity === "warn")
-      ? "review"
-      : "ok";
   return {
-    posture,
+    posture: postureOf(findings),
     listeners,
     operatorAuth: [
       "operator secret (x-approval-secret)",
       ...(passwordConfigured(config) ? ["password (this machine or Tailscale Serve)"] : []),
       ...(config.tailscaleUsers.length > 0 ? [`Tailscale identity: ${config.tailscaleUsers.join(", ")}`] : []),
     ],
-    tailscale: {
-      configured:
-        config.tailscaleUsers.length > 0 || Boolean(config.tailscaleServeSocket) || config.host === "tailscale",
-      reachable: ts ? ts.reachable : null,
-      node: ts?.self?.dnsName || null,
-      users: config.tailscaleUsers,
-      nodes: config.tailscaleNodes,
-      funnel: ts?.serve ? ts.serve.funnel : null,
-      serveTargets: ts?.serve ? ts.serve.targets : null,
-    },
+    tailscale: tailscaleReport(config, ts),
     chat: {
       discord: Boolean(config.discordBotToken),
       discordApprovals: config.discordApprovals,
       email: Boolean(config.agentmailApiKey),
     },
     findings,
+  };
+}
+
+function tailscaleReport(config: Config, ts: ExposureContext["tailscale"]): ExposureReport["tailscale"] {
+  return {
+    configured: config.tailscaleUsers.length > 0 || Boolean(config.tailscaleServeSocket) || config.host === "tailscale",
+    reachable: ts ? ts.reachable : null,
+    node: ts?.self?.dnsName || null,
+    users: config.tailscaleUsers,
+    nodes: config.tailscaleNodes,
+    funnel: ts?.serve ? ts.serve.funnel : null,
+    serveTargets: ts?.serve ? ts.serve.targets : null,
   };
 }
 
