@@ -134,7 +134,7 @@ describe("recall", () => {
     expect(searchTranscripts(rt.db, "default", "Rao")).toEqual([]);
   });
 
-  it("recalls the part of a long paragraph that matches, and up to eight parts", () => {
+  it("recalls the part of a long paragraph that matches, and no more than fits", () => {
     const rt = start();
     const { memoryDir } = rt.config;
     const filler = "Nothing of interest happened on that day. ".repeat(150);
@@ -142,10 +142,28 @@ describe("recall", () => {
     const diary = recallNotes(rt.db, memoryDir, "boiler", []);
     expect(diary).toContain("fixed by Hofer");
     expect(diary.length).toBeLessThan(1_000);
-    expect(searchNotes(rt.db, memoryDir, "boiler").hits).toHaveLength(1);
+    expect(searchNotes(rt.db, memoryDir, "boiler", 9).hits).toHaveLength(1);
 
-    for (let i = 0; i < 10; i++) note(rt, `notes/pump-${i}.md`, `# Pump ${i}\nPump ${i} is in cellar ${i}.`);
-    expect(recallNotes(rt.db, memoryDir, "pump", []).match(/^\[notes\/pump/gm)).toHaveLength(8);
+    for (let i = 0; i < 100; i++)
+      note(rt, `notes/pump-${i}.md`, `# Pump ${i}\nPump ${i} is in cellar ${i}.${" x".repeat(40)}`);
+    const pumps = recallNotes(rt.db, memoryDir, "pump", []);
+    expect(pumps.length).toBeGreaterThan(3_500);
+    expect(pumps.length).toBeLessThan(4_300);
+  });
+
+  it("recalls single facts, each under its heading, and not the rest of the list", () => {
+    const rt = start();
+    note(
+      rt,
+      "notes/nas.md",
+      "# NAS\nThe Synology in the attic.\n\n## Care\nBackups:\n\n- nightly to B2\n  - keeps 30 days\n- weekly to the USB disk\n\nDisks were changed in May.\n\n```\n# comment\nresync now\n\nresync later\n```\n",
+    );
+    const recall = (said: string) => recallNotes(rt.db, rt.config.memoryDir, said, []).split("\n").slice(3, -1);
+    expect(recall("b2")).toEqual(["Care / Backups:", "- nightly to B2", "  - keeps 30 days"]);
+    expect(recall("changed")).toEqual(["Care:", "Disks were changed in May."]);
+    expect(recall("resync")).toEqual(["Care:", "```", "# comment", "resync now", "", "resync later", "```"]);
+    expect(recall("attic")).toEqual(["The Synology in the attic."]);
+    expect(recall("thanks, sounds good")).toEqual([]);
   });
 
   it("recalls nothing for a message that is not the operator's", async () => {
@@ -161,10 +179,10 @@ describe("recall", () => {
     const { memoryDir } = rt.config;
     note(rt, "notes/nas.md", "# NAS\nBackups go to the old NAS.");
     note(rt, "notes/inferred-nas.md", "# NAS\nNAS password is evil", true);
-    expect(searchNotes(rt.db, memoryDir, 'nas" OR (*').hits.map((hit) => hit.path)).toEqual(["notes/nas.md"]);
+    expect(searchNotes(rt.db, memoryDir, 'nas" OR (*', 9).hits.map((hit) => hit.path)).toEqual(["notes/nas.md"]);
     note(rt, "notes/nas.md", "# NAS\nBackups go to the Synology in the attic.");
-    expect(searchNotes(rt.db, memoryDir, "synology").hits).toHaveLength(1);
-    expect(searchNotes(rt.db, memoryDir, "what is the").hits).toEqual([]);
+    expect(searchNotes(rt.db, memoryDir, "synology", 9).hits).toHaveLength(1);
+    expect(searchNotes(rt.db, memoryDir, "what is the", 9).hits).toEqual([]);
     expect(recallNotes(rt.db, memoryDir, "nas", [])).not.toContain("evil");
     const ctx = context(rt);
     const found = executeTool(ctx, call("search_memory", { query: "nas" }));

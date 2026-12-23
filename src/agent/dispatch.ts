@@ -25,7 +25,7 @@ import { dispatchSecretFill, dispatchSecretUse } from "./dispatch-secrets.js";
 import { contextNote } from "./plugin-hooks.js";
 import { runDelegation } from "./subagents.js";
 import { executeSystemTool, returnsUntrusted } from "./system-tools.js";
-import { argumentProblem, executeTool } from "./tool-registry.js";
+import { argumentProblem, executeTool, withMeaning } from "./tool-registry.js";
 import { ALWAYS_DEFERS, SECRET_TOOLS, SYSTEM_TOOLS, WEB_RESULT_TOOLS } from "./tool-sets.js";
 import { tracedTool } from "./traced.js";
 import type { ToolCall, ToolResult } from "./types.js";
@@ -270,5 +270,6 @@ async function runAllowed(ctx: DispatchContext, call: ToolCall): Promise<ToolRes
     return succeedUntrusted(ctx, call, content);
   }
   if (name === "delegate") return await runDelegation(ctx, call, dispatchTool);
-  return ctx.guard(() => executeTool(ctx, call));
+  const ready = await withMeaning(ctx, call, ctx.signal);
+  return ctx.guard(() => executeTool(ready, call));
 }

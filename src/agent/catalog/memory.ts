@@ -19,7 +19,7 @@ import {
   saveGoal,
 } from "../../memory/goals.js";
 import { isMemorySession } from "../../memory/learning.js";
-import { searchNotes } from "../../memory/notes.js";
+import { searchNotes, shownHits } from "../../memory/notes.js";
 import { messagesAround, searchTranscripts } from "../../memory/search.js";
 import { loadSkill } from "../skills.js";
 import { proposeSkill } from "../../memory/skills.js";
@@ -36,6 +36,9 @@ import { verifyProgressFile } from "../../memory/verify.js";
 import { wrapUntrusted } from "../../policy/untrusted.js";
 import { isStringArray, stringField } from "../../util/json.js";
 import { type CatalogEntry, argText, defineTool, fail, ok, provenanceOf } from "./define.js";
+
+/** Facts one search returns at most. */
+const FOUND_NOTES = 20;
 
 /** The runs that maintain memory stay clean: once one is marked, everything it writes would be untrusted. */
 const UNTRUSTED_HERE = "this was written after untrusted content, so memory maintenance cannot read it; leave it alone";
@@ -253,15 +256,16 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "search_memory",
-    "Search your own notes, goals and progress files. Returns the matching parts with their file. Try other words when nothing fits: it matches words, not meaning. Use it before you say you do not know something about the operator, and before you write a new note.",
+    "Search your own notes, goals and progress files. Returns the matching facts with their file. Try other words when nothing fits: a note may use a different one. Use it before you say you do not know something about the operator, and before you write a new note.",
     { query: { type: "string", description: "Words the note may use." } },
     ["query"],
     (ctx, call) => {
-      const { hits, untrusted } = searchNotes(ctx.db, ctx.config.memoryDir, argText(call.arguments, "query"));
+      const query = argText(call.arguments, "query");
+      const { hits, untrusted } = searchNotes(ctx.db, ctx.config.memoryDir, query, FOUND_NOTES, ctx.meaning);
       const left = untrusted.length
         ? `\nAlso matching, but written from untrusted content (read_memory opens one and marks this session untrusted): ${untrusted.join(", ")}`
         : "";
-      return ok(call.id, `${hits.length ? JSON.stringify(hits, null, 1) : "no matches"}${left}`);
+      return ok(call.id, `${shownHits(hits) || "no matches"}${left}`);
     },
   ),
   defineTool(

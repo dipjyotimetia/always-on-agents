@@ -4,6 +4,7 @@ import type { InboxEvent } from "../inbox/store.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 import { roundUsd } from "../ops/pricing.js";
 import { currentTraceId, type SpanHandle } from "../ops/telemetry/spans.js";
+import type { NoteMeanings } from "../tools/embeddings.js";
 import type { PluginHost } from "../plugins/host.js";
 import type { HookContext } from "../plugins/bundle/run-hooks.js";
 import type { Policy } from "../policy/policy.js";
@@ -30,6 +31,8 @@ export interface RunServices {
   live?: LiveBus;
   /** Secrets the agent may use without seeing them. */
   secrets?: SecretBroker;
+  /** Search by meaning in the notes, when an embeddings service is set. */
+  meanings?: NoteMeanings;
   /** Fetches attachments of received email. */
   readAttachment?: AttachmentReader;
 }

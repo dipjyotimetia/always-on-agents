@@ -42,6 +42,7 @@ import { SystemMonitor } from "../ops/system.js";
 import { PushAlerts } from "../ops/push.js";
 import { runBackups } from "../ops/auto-backup.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
+import { NoteMeanings } from "../tools/embeddings.js";
 import { log } from "../ops/log.js";
 
 import { keepHouse } from "./housekeeping.js";
@@ -167,6 +168,7 @@ export function createRuntime(
       ...(browser ? { browser } : {}),
       ...(tailscale ? { tailscale } : {}),
     });
+  const meanings = config.embeddingsUrl ? new NoteMeanings(db, config, (text) => secrets.redact(text)) : undefined;
   const { services, requirePolicy, warmSecrets } = createServiceLoader(config, {
     brainFor,
     live,
@@ -174,6 +176,7 @@ export function createRuntime(
     ...(mcp ? { mcp } : {}),
     ...(plugins.size > 0 ? { plugins } : {}),
     ...(browser ? { browser } : {}),
+    ...(meanings ? { meanings } : {}),
     ...(email?.readAttachment ? { readAttachment: email.readAttachment } : {}),
   });
   // Asked for each run: the operator can change the engine while the agent runs.
@@ -263,6 +266,7 @@ export function createRuntime(
       system.close();
       signIns.close();
       changes.close();
+      meanings?.close();
       dbOpen = false;
       db.close();
       await Promise.allSettled([mcp?.close(), browser?.close(), telemetry.shutdown(5_000)]);

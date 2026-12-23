@@ -377,6 +377,14 @@ export interface ProactiveConfig {
   outreachBackoffDays: number;
 }
 
+/** Search by meaning in the notes, through an OpenAI-compatible embeddings service. Off unless URL and model are set. */
+export interface EmbeddingsConfig {
+  /** Up to and including the version, such as http://127.0.0.1:11434/v1. */
+  embeddingsUrl: string | undefined;
+  embeddingsModel: string | undefined;
+  embeddingsApiKey: string | undefined;
+}
+
 /** OpenTelemetry and Langfuse export. Both are off unless an endpoint or keys are set. */
 export interface TelemetryConfig {
   /** OTEL_SDK_DISABLED: turns every telemetry destination off, Langfuse included. */
@@ -433,6 +441,7 @@ export interface Config
     SandboxConfig,
     GatewayConfig,
     ProactiveConfig,
+    EmbeddingsConfig,
     TelemetryConfig {}
 
 /** DATA_DIR holds conversations and the database: other accounts on this machine must not read it. */
@@ -717,6 +726,14 @@ function given<K extends keyof Config>(
   return key in overrides ? overrides[key] : fallback();
 }
 
+function embeddingsConfig(overrides: Partial<Config>): EmbeddingsConfig {
+  return {
+    embeddingsUrl: overrides.embeddingsUrl ?? (envString("EMBEDDINGS_URL")?.trim() || undefined),
+    embeddingsModel: overrides.embeddingsModel ?? (envString("EMBEDDINGS_MODEL")?.trim() || undefined),
+    embeddingsApiKey: overrides.embeddingsApiKey ?? envSecret("EMBEDDINGS_API_KEY"),
+  };
+}
+
 type ContentKey = Extract<keyof TelemetryConfig, `telemetry${string}` | "traceUrlTemplate">;
 type LangfuseKey = Extract<keyof TelemetryConfig, `langfuse${string}`>;
 
@@ -788,6 +805,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...sandboxConfig(overrides),
     ...gatewayConfig(overrides),
     ...proactiveConfig(overrides),
+    ...embeddingsConfig(overrides),
     ...telemetryConfig(overrides),
   };
   if (!config.readRoots.includes(config.workspaceDir)) config.readRoots.unshift(config.workspaceDir);

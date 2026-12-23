@@ -3,7 +3,7 @@ import { fairShare } from "./context-size.js";
 import type { Db } from "../core/db.js";
 import { OPERATOR_SOURCES as OPERATOR_SPEAKS } from "../inbox/store.js";
 import { saidIn } from "../memory/learning.js";
-import { recallNotes } from "../memory/notes.js";
+import { type Meaning, recallNotes } from "../memory/notes.js";
 import { withoutFences, wrapUntrusted } from "../policy/untrusted.js";
 
 /**
@@ -108,20 +108,26 @@ export function runtimeNotes(notes: readonly string[]): string {
   ].join("\n");
 }
 
+/** What the operator wrote in these events, as far as notes are looked up for it. */
+export function spokenIn(events: readonly { source: string; payload: string }[]): string {
+  const said = events.filter((event) => SPOKEN.includes(event.source)).map((event) => saidIn(event.payload));
+  return said.join("\n").slice(0, 4_000);
+}
+
 /** The agent's notes that match what the operator wrote in these events. Nothing else can choose what is recalled. */
 export function recalledFor(
   db: Db,
   memoryDir: string,
   events: readonly { source: string; payload: string }[],
   prior: readonly { content: string }[],
+  meaning?: Meaning,
 ): string {
-  const said = events.filter((event) => SPOKEN.includes(event.source)).map((event) => saidIn(event.payload));
-  if (said.length === 0) return "";
   return recallNotes(
     db,
     memoryDir,
-    said.join("\n").slice(0, 4_000),
+    spokenIn(events),
     prior.map((message) => message.content),
+    meaning,
   );
 }
 
