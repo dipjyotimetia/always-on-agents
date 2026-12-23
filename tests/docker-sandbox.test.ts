@@ -110,6 +110,9 @@ it("caps output by bytes on both streams", async () => {
   expect(result.stderr).toBe("1234");
 });
 
+const containers = () =>
+  execFileSync("docker", ["ps", "-q", "--filter", "label=always-on-agents.sandbox=true"], { encoding: "utf8" }).trim();
+
 const { TEST_DOCKER_SANDBOX } = process.env;
 it.skipIf(TEST_DOCKER_SANDBOX !== "1")(
   "isolates a real command and removes timed-out containers",
@@ -144,19 +147,20 @@ it.skipIf(TEST_DOCKER_SANDBOX !== "1")(
       expect(readFileSync(path.join(config.workspaceDir, "sub dir/result"), "utf8").trim()).toBe("/workspace/sub dir");
       const timeout = await runCommand(config, { command: "sleep 30", timeoutMs: 1500 });
       expect(timeout.timedOut).toBe(true);
+      // A timeout is reported once its container is gone.
+      expect(containers()).toBe("");
       await expect(runCommand(config, { command: "sleep 30", signal: AbortSignal.timeout(1500) })).rejects.toThrow();
-      await Bun.sleep(1000);
-      expect(
-        execFileSync("docker", ["ps", "-q", "--filter", "label=always-on-agents.sandbox=true"], {
-          encoding: "utf8",
-        }).trim(),
-      ).toBe("");
+      // An abort returns at once, and Docker removes the container behind it: up to 5 seconds on a busy machine.
+      // The container's own time limit is far later, so only the removal can end it here.
+      const deadline = Date.now() + 8_000;
+      while (containers() !== "" && Date.now() < deadline) await Bun.sleep(200);
+      expect(containers()).toBe("");
       await expect(checkDocker({ ...config, dockerImage: "aoa-missing:never" })).rejects.toThrow("image mismatch");
     } finally {
       await server.stop(true);
     }
   },
-  30000,
+  45_000,
 );
 
 it("only sends job data to the executor and rejects caller-selected host options", async () => {

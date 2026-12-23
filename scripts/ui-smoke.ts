@@ -738,6 +738,22 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast("Back to the settings");
   if (runtime.brain.label?.provider !== "mock") fail("models: the settings did not come back");
 
+  // Enter a key: the provider cannot be asked, so nothing is kept until it is forced. Then replace and remove it.
+  const gemini = page.getByRole("region", { name: /^Google Gemini/ });
+  await gemini.getByRole("button", { name: "Replace API key" }).click();
+  await gemini.getByLabel("Google Gemini API key").fill("smoke-gemini-key");
+  await gemini.getByRole("button", { name: "Save", exact: true }).click();
+  await gemini.getByText("could not reach 127.0.0.1:9").waitFor({ timeout: 8_000 });
+  if (runtime.config.geminiApiKey !== "made-up") fail("models: kept a key that was not checked");
+  await shot(page, "action-model-key", true);
+  await gemini.getByRole("button", { name: "Save anyway" }).click();
+  await toast("Key saved");
+  await gemini.getByText("entered here").waitFor({ timeout: 4_000 });
+  if (runtime.config.geminiApiKey !== "smoke-gemini-key") fail("models: the key is not in use");
+  await gemini.getByRole("button", { name: "Remove key" }).click();
+  await toast("Key removed");
+  if (runtime.config.geminiApiKey !== "made-up") fail("models: the key in the settings did not come back");
+
   // Restore one file, then everything.
   const files = (name: string) => path.join(runtime.config.workspaceDir, name);
   await page.goto(`${base}/ui#/checkpoints/${ids.checkpointId}`);

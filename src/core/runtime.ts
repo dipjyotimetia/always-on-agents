@@ -15,6 +15,7 @@ import { bindSealing } from "../vault/seal.js";
 import { expireDeferredCalls, hasPendingHandover } from "../permissions/defer.js";
 import { WakeBus } from "../worker/wake.js";
 import type { RunServices } from "../agent/loop.js";
+import { runAgent } from "../agent/loop.js";
 import { runSdkAgent, sdkSandboxProblem } from "../agent/sdk-engine.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { pruneHistory } from "../ops/retention.js";
@@ -247,7 +248,8 @@ export function createRuntime(
       );
     }
   };
-  const runner = config.engine === "claude-agent-sdk" ? runSdkAgent : undefined;
+  // Asked for each run: the operator can change the engine while the agent runs.
+  const runner: typeof runAgent = (run) => (config.engine === "claude-agent-sdk" ? runSdkAgent(run) : runAgent(run));
 
   const label = brainLabel(config);
 
@@ -274,7 +276,7 @@ export function createRuntime(
       expireDeferredCalls(db);
       releaseExpiredHolds(db);
       await runScheduler({ db, config, once: true });
-      await runWorker({ db, config, brain, once: true, wake, services, ...(runner ? { runner } : {}) });
+      await runWorker({ db, config, brain, once: true, wake, services, runner });
       await runDispatcher({ db, config, deliver, once: true });
     },
     async startAll(signal) {
@@ -382,7 +384,7 @@ export function createRuntime(
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
       health.expect("worker", "scheduler", "dispatcher");
       const jobs = [
-        runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, ...(runner ? { runner } : {}) }),
+        runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, runner }),
         ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
         plugins.start(serviceSignal),
         runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),

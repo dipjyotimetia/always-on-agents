@@ -2,12 +2,12 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { MODEL_ACCESS, MODEL_PROVIDERS, type ModelAccess, type ModelProviderId } from "../http/ui/types.js";
+import { MODEL_ACCESS, MODEL_ENGINES, MODEL_PROVIDERS, type ModelProviderId, type ModelWay } from "../http/ui/types.js";
 import { tryParseJson } from "../util/json.js";
 import type { Config } from "./config.js";
 
 /**
- * The provider and model chosen in the control UI, kept in DATA_DIR/model.json: the settings themselves
+ * The provider, engine and model chosen in the control UI, kept in DATA_DIR/model.json: the settings themselves
  * come from the environment or a file the service may not write. The later change wins, so the choice also
  * records the settings it was made over, and is dropped once those are different.
  */
@@ -27,6 +27,7 @@ type ModelSettings = Pick<
 const choiceSchema = z.object({
   provider: z.enum(MODEL_PROVIDERS),
   access: z.enum(MODEL_ACCESS),
+  engine: z.enum(MODEL_ENGINES),
   model: z.string().trim().min(1).max(200),
 });
 export type ModelChoice = z.infer<typeof choiceSchema>;
@@ -56,34 +57,37 @@ export const modelFingerprint = (config: Config): string => JSON.stringify(Objec
 /** What the environment says, for each config that a choice was applied to. */
 const originals = new WeakMap<Config, ModelSettings>();
 
-/** The ways PROVIDER can be paid for right now. A sign-in counts while signed out: it can be made later. */
-export function accessWays(config: Config, provider: ModelProviderId): ModelAccess[] {
-  if (config.engine === "claude-agent-sdk") {
-    if (provider !== "anthropic") return [];
-    return config.claudeOauthToken ? ["plan"] : config.anthropicApiKey ? ["api-key"] : [];
-  }
+/** The ways the agent could use a provider now. Only Claude runs in the Agent SDK, whose token wins over a key there. */
+export function accessWays(config: Config, provider: ModelProviderId): ModelWay[] {
+  const key: ModelWay = { access: "api-key", engine: "native" };
   switch (provider) {
-    case "anthropic":
-      return config.anthropicApiKey ? ["api-key"] : [];
+    case "anthropic": {
+      const sdk: ModelWay = { access: config.claudeOauthToken ? "plan" : "api-key", engine: "claude-agent-sdk" };
+      const paid = Boolean(config.claudeOauthToken ?? config.anthropicApiKey);
+      return [...(config.anthropicApiKey ? [key] : []), ...(paid && config.sandbox !== "docker" ? [sdk] : [])];
+    }
     case "openai":
-      return [...(config.openaiApiKey ? (["api-key"] as const) : []), "sign-in"];
+      return [...(config.openaiApiKey ? [key] : []), { access: "sign-in", engine: "native" }];
     case "gemini":
-      return config.geminiApiKey ? ["api-key"] : [];
+      return config.geminiApiKey ? [key] : [];
     case "openrouter":
-      return [config.openrouterApiKey ? "api-key" : "sign-in"];
+      return [config.openrouterApiKey ? key : { access: "sign-in", engine: "native" }];
   }
 }
 
-function patch({ provider, access, model }: ModelChoice): Partial<ModelSettings> {
+export const offersWay = (config: Config, provider: ModelProviderId, { access, engine }: ModelWay): boolean =>
+  accessWays(config, provider).some((way) => way.access === access && way.engine === engine);
+
+function patch({ provider, access, engine, model }: ModelChoice): Partial<ModelSettings> {
   switch (provider) {
     case "anthropic":
-      return { brain: provider, anthropicModel: model };
+      return { engine, brain: provider, anthropicModel: model };
     case "openai":
-      return { brain: provider, openaiModel: model, openaiAuth: access === "sign-in" ? "chatgpt" : "api-key" };
+      return { engine, brain: provider, openaiModel: model, openaiAuth: access === "sign-in" ? "chatgpt" : "api-key" };
     case "gemini":
-      return { brain: provider, geminiModel: model };
+      return { engine, brain: provider, geminiModel: model };
     case "openrouter":
-      return { brain: provider, openrouterModel: model };
+      return { engine, brain: provider, openrouterModel: model };
   }
 }
 
@@ -96,7 +100,7 @@ export function applyStoredChoice(config: Config): void {
   if (!existsSync(file)) return;
   const stored = fileSchema.safeParse(tryParseJson(readFileSync(file, "utf8")));
   if (!stored.success || stored.data.over !== modelFingerprint(config)) return;
-  if (!accessWays(config, stored.data.provider).includes(stored.data.access)) return;
+  if (!offersWay(config, stored.data.provider, stored.data)) return;
   originals.set(config, settingsOf(config));
   Object.assign(config, patch(stored.data));
 }
@@ -114,6 +118,9 @@ export function chooseModel(config: Config, choice: ModelChoice): void {
   // From the settings, not from the last choice: only one provider's model is ever replaced.
   Object.assign(config, original, patch(choice));
 }
+
+/** CONFIG as the settings have it, without the choice. */
+export const withoutChoice = (config: Config): Config => ({ ...config, ...originals.get(config) });
 
 export const modelChosen = (config: Config): boolean => originals.has(config);
 

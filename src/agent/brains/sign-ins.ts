@@ -1,17 +1,19 @@
 import { mkdirSync } from "node:fs";
 import type { Config } from "../../core/config.js";
-import type {
-  ModelProviderId,
-  ModelProvidersResponse,
-  ModelProviderStatus,
-  SignInProviderId,
+import {
+  MODEL_KEY_KINDS,
+  type ModelProviderId,
+  type ModelProvidersResponse,
+  type ModelProviderStatus,
+  type SignInProviderId,
 } from "../../http/ui/types.js";
 import { accessWays, modelChosen } from "../../core/model-choice.js";
+import { keyField, keySource } from "../../core/stored-keys.js";
 import { errorMessage, InputError } from "../../util/errors.js";
 import { log } from "../../ops/log.js";
 import { listenForCallback, SIGN_IN_MS } from "./chatgpt-callback.js";
 import { chatGptAccount, chatGptSignOut, startSignIn, type Fetcher } from "./chatgpt-auth.js";
-import { defaultModel, resolveBrainKind, usesClaudeSubscription, type ResolvedBrain } from "./label.js";
+import { defaultModel, resolveBrainKind, type ResolvedBrain } from "./label.js";
 import {
   OPENROUTER_KEYS_PAGE,
   openRouterSignedIn,
@@ -55,7 +57,8 @@ function stored(config: Config, id: SignInProviderId): Stored {
   }
 }
 
-function inUse(config: Config): ResolvedBrain | undefined {
+/** The provider that answers now, or undefined when the settings name one without a key. */
+export function inUse(config: Config): ResolvedBrain | undefined {
   if (config.engine === "claude-agent-sdk") return "anthropic";
   try {
     return resolveBrainKind(config);
@@ -68,7 +71,9 @@ function access(config: Config, id: ModelProviderId): ModelProviderStatus["acces
   const key = (value: string | undefined) => (value ? "api-key" : "none");
   switch (id) {
     case "anthropic":
-      return usesClaudeSubscription(config) ? "plan" : key(config.anthropicApiKey);
+      if (config.engine === "claude-agent-sdk" || !config.anthropicApiKey)
+        return accessWays(config, id).find((way) => way.engine === "claude-agent-sdk")?.access ?? "none";
+      return "api-key";
     case "openai":
       return config.openaiAuth === "chatgpt" ? "sign-in" : key(config.openaiApiKey);
     case "gemini":
@@ -110,7 +115,7 @@ export class ModelSignIns {
   }
 
   view(): ModelProvidersResponse {
-    return { providers: this.list(), chosen: modelChosen(this.#config) };
+    return { providers: this.list(), chosen: modelChosen(this.#config), engine: this.#config.engine };
   }
 
   list(): ModelProviderStatus[] {
@@ -123,8 +128,13 @@ export class ModelSignIns {
       fallback: main !== id && config.engine === "native" && config.brainFallback.includes(id),
       model: defaultModel(config, id),
       access: access(config, id),
-      ways: accessWays(config, id).filter((way) => way !== "sign-in" || (isSignIn(id) && stored(config, id).signedIn)),
-      needsNative: config.engine === "claude-agent-sdk" && id !== "anthropic",
+      ways: accessWays(config, id).filter(
+        ({ access: way }) => way !== "sign-in" || (isSignIn(id) && stored(config, id).signedIn),
+      ),
+      keys: MODEL_KEY_KINDS.flatMap((kind) => {
+        const field = keyField(id, kind);
+        return field ? [{ kind, from: keySource(config, field) }] : [];
+      }),
       signIn: isSignIn(id) ? this.#signIn(id) : null,
     });
     const rows = [status("anthropic"), status("openai"), status("gemini"), status("openrouter")];
@@ -141,8 +151,6 @@ export class ModelSignIns {
       account,
       problem: problem ?? this.#problems.get(id) ?? null,
       pending: pending ? { url: pending.url, expiresAt: new Date(pending.expiresAt).toISOString() } : null,
-      settings: SIGN_IN_SETTINGS[id].map(([name, value]) => `${name}=${value}`),
-      modelSetting: id === "openai" ? "OPENAI_MODEL" : "OPENROUTER_MODEL",
     };
   }
 

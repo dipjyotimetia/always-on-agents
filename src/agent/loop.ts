@@ -701,6 +701,8 @@ function saveSession(db: Db, inboxId: string, sessionKey: string, transcript: Ag
      ON CONFLICT(session_key) DO UPDATE SET
        transcript_json = excluded.transcript_json,
        compact_summary = excluded.compact_summary,
+       -- The Agent SDK has not seen this run: its next one starts from the transcript.
+       sdk_session_id = NULL,
        updated_at = excluded.updated_at
      WHERE sessions.inbox_id = excluded.inbox_id`,
     // The conversation list shows this line, next to what the operator wrote: only the agent's side goes in.

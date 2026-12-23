@@ -103,13 +103,20 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 
 Sign in on the control UI's [Models screen](control-ui.md#models), from any device, or in the terminal. If the agent's main provider is signed out, new work waits instead of failing, and the overview says so. Signing in needs no restart.
 
+API keys and the Claude plan's token can be entered on the Models screen too, or set in the terminal with `always-on config set`. A key entered on the screen:
+
+- is checked with the provider, then used at once and after a restart. A Claude plan's token cannot be checked: the first run shows whether it works.
+- is stored in `DATA_DIR/model-keys.json` (mode `0600`), is never shown again, and is left out of backups.
+- replaces the same key in the settings until you change that setting or remove the key on the screen: the last change counts.
+- never moves the agent to another provider by itself. To remove the key that the agent uses now, switch to another provider first, or enter a new key in its place.
+
 ### Switching while it runs
 
-The Models screen can change the provider and model without a restart. A run that has started keeps its model. The model is checked with the provider first, and you can switch anyway if the provider has no list to check against.
+The Models screen can change the provider, the model and the engine without a restart. A run that has started keeps its model and engine. The model is checked with the provider first, and you can switch anyway if the provider has no list to check against.
 
-- The choice is kept in `DATA_DIR/model.json` and wins over `BRAIN`, `OPENAI_AUTH` and the `*_MODEL` settings, also after a restart. It ends when you change one of those settings, or `ENGINE`, later: the last change counts.
-- `ENGINE=claude-agent-sdk` runs Claude only, so there only the Claude model can be changed. Set `ENGINE=native` and restart to use another provider.
-- API keys are still set in the terminal.
+- The choice is kept in `DATA_DIR/model.json` and wins over `ENGINE`, `BRAIN`, `OPENAI_AUTH` and the `*_MODEL` settings, also after a restart. It ends when you change one of those settings later: the last change counts.
+- For Claude you also choose the engine: this repository's loop, or the Claude Agent SDK. The other providers use the first. The SDK is not offered with `SANDBOX=docker`, and refuses to start without `socat` where bubblewrap is used.
+- A conversation goes on after a change of engine: the other engine gets the messages so far, long ones shortened. An approval that waits for one of the SDK's own tools, such as `Bash`, does not carry over; the agent asks again.
 
 The agent never moves from a subscription to an API key by itself. `BRAIN_FALLBACK` does so only if you list another provider.
 
@@ -145,6 +152,8 @@ always-on openrouter logout
 ```bash
 always-on config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN
 ```
+
+Or paste it on the Models screen, under Anthropic, and choose **Use**.
 
 - Use only your own token, on your own agent. Anthropic [does not allow](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) an app to offer Claude sign-in or to run other people's requests on a plan, and says that developers building products should use an API key. It also [says](https://support.claude.com/en/articles/15036540) that Agent SDK use counts against your plan's limits for now, a rule it has changed before. An API key avoids the question.
 - The [differences between the engines](architecture.md#engines) apply. For example, only the native engine offers secret tools, plugin tools and remote MCP servers.
@@ -341,7 +350,8 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `sdk-home/` | Home directory of Claude Agent SDK runs. |
 | `chatgpt.json` | Your ChatGPT sign-in. See [API key or subscription](#api-key-or-subscription). |
 | `openrouter.json` | The key from your OpenRouter sign-in. See [API key or subscription](#api-key-or-subscription). |
-| `model.json` | The provider and model chosen on the Models screen. See [Switching while it runs](#switching-while-it-runs). |
+| `model-keys.json` | Provider keys entered on the Models screen. See [API key or subscription](#api-key-or-subscription). |
+| `model.json` | The provider, engine and model chosen on the Models screen. See [Switching while it runs](#switching-while-it-runs). |
 | `update.json` | The release that did not start here, so the nightly update skips it. |
 | `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
 
