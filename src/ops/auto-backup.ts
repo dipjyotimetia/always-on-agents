@@ -17,7 +17,10 @@ import type { Db } from "../core/db.js";
 import { selfCommand } from "../core/self.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { errorMessage } from "../util/errors.js";
-import { BackupError, createBackup, listArchives, verifyBackup } from "./backup.js";
+import { verifyBackup } from "./backup/read.js";
+import { listArchives } from "./backup/files.js";
+import { BackupError } from "./backup/format.js";
+import { createBackup } from "./backup/create.js";
 import { log } from "./log.js";
 
 /** A backup is due when the newest archive is older than this. */

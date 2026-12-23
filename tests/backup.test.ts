@@ -19,15 +19,12 @@ import { openDb } from "../src/core/db.js";
 import { inspectSchema, SCHEMA_VERSION, SchemaMismatchError, storedSchemaVersion } from "../src/core/schema-version.js";
 import { createRuntime } from "../src/core/runtime.js";
 import { claimPendingBatch, insertEvent } from "../src/inbox/store.js";
-import {
-  assertSafeEntryPath,
-  BackupError,
-  createBackup,
-  listArchives,
-  readPassphrase,
-  restoreBackup,
-  verifyBackup,
-} from "../src/ops/backup.js";
+import { readPassphrase } from "../src/ops/backup/crypto.js";
+import { restoreBackup } from "../src/ops/backup/restore.js";
+import { verifyBackup } from "../src/ops/backup/read.js";
+import { listArchives } from "../src/ops/backup/files.js";
+import { assertSafeEntryPath, BackupError } from "../src/ops/backup/format.js";
+import { createBackup } from "../src/ops/backup/create.js";
 import { claimPendingOutbox, enqueueOutbox, resolveDelivery, retryOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
 import { createFollowup } from "../src/timers/store.js";
