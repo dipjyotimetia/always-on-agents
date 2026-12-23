@@ -171,7 +171,7 @@ say what would make the list non-empty.
 | Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
 | Schedules | Routines table (when it runs, in words; status, next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, Save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
 | Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
-| Memory | File tree with sizes; file content as monospace text | none (read only) |
+| Memory | File tree with sizes; file content as monospace text | Edit, Delete (with the version that was read; refused when it changed) |
 | Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (form and idempotency key kept until success, also when you leave the page) |
 | Policy | Permission rules with use counts and end dates; policy path, custom or default, rules rendered as key/value and JSON | Add rule, Remove |
 | Audit log | Decisions in words with who and when, newest first; tool calls (all, suspicious, refused) with outcome and flags; whether both chains are intact | Check the log (optionally against a noted hash) |

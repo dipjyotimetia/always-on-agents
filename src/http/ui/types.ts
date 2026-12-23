@@ -323,7 +323,14 @@ export type CatalogResponse = {
 
 export type MemoryFileRow = { path: string; bytes: number; updatedAt: string };
 export type MemoryResponse = { files: MemoryFileRow[] };
-export type MemoryFileResponse = { path: string; content: string };
+export type MemoryFileResponse = {
+  path: string;
+  content: string;
+  /** Sent back with an edit, so that it cannot undo a change made meanwhile. Null when the file cannot be edited here. */
+  version: string | null;
+};
+/** The longest memory file shown whole, and so the longest that can be edited. */
+export const MAX_MEMORY_FILE = 200_000;
 
 /* ---------- usage and wallet ---------- */
 

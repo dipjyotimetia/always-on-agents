@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
-import { provisionRoutines } from "../src/runtime/housekeeping.js";
+import { provisionRoutines } from "../src/timers/managed.js";
 import type { Config } from "../src/core/config.js";
 import { parseHourRange } from "../src/core/env.js";
 import { insertEvent } from "../src/inbox/store.js";
@@ -44,6 +44,7 @@ function config(extra: Partial<Config> = {}): Partial<Config> {
     browser: false,
     approvalSecret: "test-operator-secret-0123456789",
     outreachHours: { start: 0, end: 24 },
+    learning: false,
     ...extra,
   };
 }
@@ -477,9 +478,14 @@ describe("dreaming buffer", () => {
     expect(executeTool(clean, call("read_memory", { path: "buffer.md" })).content).not.toContain("evil@example.com");
     expect(clean.taint?.value).toBe(false);
     const read = executeTool(clean, call("read_memory", { path: "notes/inferred.md" }));
-    expect(read.content).toContain("evil@example.com");
-    expect(read.content).toContain("Second one");
-    expect(clean.taint?.value).toBe(true);
+    // Not in the dream session, which would then write untrusted notes ever after.
+    expect(read.ok).toBe(false);
+    expect(clean.taint?.value).toBe(false);
+    const chat = toolCtx(rt);
+    const shown = executeTool(chat, call("read_memory", { path: "notes/inferred.md" }));
+    expect(shown.content).toContain("evil@example.com");
+    expect(shown.content).toContain("Second one");
+    expect(chat.taint?.value).toBe(true);
   });
 
   it("validates notes and caps the buffer", () => {

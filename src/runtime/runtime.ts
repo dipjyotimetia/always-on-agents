@@ -44,7 +44,8 @@ import { runBackups } from "../ops/auto-backup.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
 import { log } from "../ops/log.js";
 
-import { keepHouse, provisionRoutines } from "./housekeeping.js";
+import { keepHouse } from "./housekeeping.js";
+import { provisionRoutines } from "../timers/managed.js";
 import { closeListeners, openListeners, resolveTailnet } from "./listeners.js";
 import { createServiceLoader } from "./services.js";
 import { reportStart } from "./startup-report.js";

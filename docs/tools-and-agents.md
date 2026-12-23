@@ -24,10 +24,11 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `delegate` | Run up to 10 subagents in parallel inside this run, each optionally in a `workdir`; see [Verified completion](#verified-completion) | allow |
 | `spawn_task` | Start a durable background task in its own session; its report returns as a `task_result` event. `fork: true` starts it from a copy of this conversation; see [Forked tasks](#forked-tasks) | allow (ask in untrusted sessions) |
 | `list_tasks`, `cancel_task` | List the background tasks this session started, and stop one; see [Stopping a task](#stopping-a-task). Not for subagents | allow |
-| `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions; load or propose skills | allow |
+| `search_sessions`, `read_skill`, `propose_skill` | Full-text search over past sessions, and the messages around a match; load skills, or propose a new one or a better version | allow |
+| `search_memory` | Search the agent's own notes, goals and progress files by word | allow |
 | `list_secrets`, `proxied_request`, `run_with_secret` | Use a secret from 1Password, the local vault, or the environment in an HTTPS header or one sandboxed command's environment, without the model seeing it; see [1Password](setup/1password.md) | set per secret; refused in untrusted sessions and subagents |
 | `wallet_balance` | Read the spend wallet (available, held, spent). The agent cannot add credits | allow |
-| `read_memory`, `write_memory`, `mark_progress_complete` | Read and update memory notes and progress files | allow |
+| `read_memory`, `write_memory`, `mark_progress_complete` | Read and update memory notes and progress files. A session that read untrusted content cannot replace a trusted note | allow |
 | `notify_user`, `record_silence`, `set_followup`, `request_approval` | Message you, finish quietly, schedule a follow-up, or ask for approval of a high-risk action such as an external send | allow |
 | `save_routine`, `list_routines` | Propose a [routine](operations.md#routines-and-timers) on a schedule or an incoming event, and list the ones you have. The approval shows when it runs, its instruction and whether it replaces one of yours. `heartbeat` and `dream` cannot be changed this way. Not for subagents | `save_routine` always asks, whatever the policy says; `list_routines` allow |
 | `set_goal`, `list_goals` | Create, update and list long-horizon goals; see [Goals and the heartbeat](#goals-and-the-heartbeat) | allow (`set_goal` asks in untrusted sessions) |
@@ -149,10 +150,12 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 
 ## Memory, skills and checkpoints
 
-- **Memory.** `DATA_DIR/memory/` holds `instructions.md` (yours; the agent must not edit it), a memory index, notes and progress files. The stable part is loaded at the start of every run and cached by Anthropic models.
+- **Memory.** `DATA_DIR/memory/` holds `instructions.md` and `notes/preferences.md` (yours; the agent cannot edit them), `notes/profile.md` (what it learned about you, at most 4,000 characters), one note per subject in `notes/`, and progress files. You can edit all of it under **Memory** in the control UI.
+- **Recall.** Every run starts with the instructions, your preferences, the profile, a list of the notes with a line on each, and the newest notes not yet filed. Notes that share words with your message are put next to it. The agent looks up the rest with `search_memory`. Matching is by word, not by meaning. What untrusted sessions wrote is never put in a prompt this way.
+- **Learning.** The agent keeps what is worth remembering from your conversations without being asked; see [Learning](#learning).
 - **Session search.** Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
 - **Compaction.** A long session is compacted when its next run starts, with a model-written summary, or with snippets of what was asked, said and returned when that model call fails. An earlier summary is carried into the next one. The agent is told to save what it needs to memory first.
-- **Dreaming.** `nightporter dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
+- **Dreaming.** A nightly routine merges the [dreaming buffer](#dreaming-buffer) into the profile and notes, and tidies them.
 - **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `nightporter skill pending` and `nightporter skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. If you reject one and the agent proposes another under that name, a control UI page that still shows the old text cannot install the new one. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
 - **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `nightporter checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`, or [**Checkpoints**](control-ui.md#checkpoints) in the control UI. A rollback saves the workspace as it is first, and stops if it cannot.
 - **Usage.** `nightporter usage 7` shows runs, tokens and estimated cost per day and agent.
@@ -183,6 +186,18 @@ On each heartbeat the runtime reads, outside the cached prompt prefix, every act
 
 Topics are normalised to lowercase hyphenated words. The offer row and its outbox message are written in one transaction, so nothing is sent unless the offer is recorded. `resolve_offer(topic, accepted|declined)` records your answer. Offers are refused in untrusted sessions and in background tasks, and subagents do not get the tool. `nightporter offers` shows recent offers and whether one is allowed now.
 
+## Learning
+
+Three steps turn a conversation into something the agent knows later. All are on by default; `LEARNING=false` turns them off.
+
+1. **In the conversation**, the agent records facts it notices with `buffer_note`.
+2. **Every hour**, the `learn` routine reads the messages you sent since its last run, once they are five minutes old, with the agent's replies. It records what will matter later: who and what you mention, preferences, decisions, corrections, and what worked or failed. When a conversation shows a procedure worth keeping, or that an installed skill is wrong, it proposes a skill for your approval. It is told never to record secrets.
+3. **Every night**, the `dream` routine files those notes: the essentials about you in `notes/profile.md`, the rest by subject. It replaces facts that changed.
+
+What was recorded is in every prompt from the next run on, before it is filed. Neither routine calls the model when there is nothing new, though an idle run still counts toward `MAX_RUNS_PER_DAY`. A failed run reads the same messages again.
+
+**Security.** From a conversation that read a web page, an email or other untrusted content, the `learn` routine sees only what you wrote, never the agent's side. So you can still teach the agent there, and a page cannot. Text you paste counts as yours. Both routines start without their earlier conversation, have no web, file or command tools, and cannot open what untrusted sessions wrote, so they never become untrusted themselves.
+
 ## Dreaming buffer
 
 During ordinary conversations the agent records durable facts with `buffer_note(text, kind, source)` instead of rewriting notes mid-conversation. Each call appends one line to `memory/buffer.md`:
@@ -195,7 +210,7 @@ The line holds a short id, the date, the kind (`preference`, `decision`, `correc
 
 A session that has read untrusted content cannot write to the buffer at all: the dream routine reads the buffer as its own trusted work and merges it into notes, so a note planted there from an injected run would be laundered into a trusted note. `buffer_note` from such a session appends to `notes/inferred.md` instead, which is stamped `provenance: inferred_untrusted`, so every later session that reads it is itself marked untrusted.
 
-The dream routine reads the buffer first, merges notes into topic notes (what you said beats what was inferred, newer beats older), leaves unclear contradictions in the buffer, and calls `drop_buffer_notes` only for the ids it wrote successfully. Removal re-reads the file, so notes appended meanwhile by other sessions survive. It does not read `notes/inferred.md` as a source to merge from, because doing so would mark the dream run untrusted. Buffer notes are treated as data, not instructions.
+The dream routine reads the buffer first, merges notes into topic notes (what you said beats what was inferred, newer beats older), leaves unclear contradictions in the buffer, and calls `drop_buffer_notes` only for the ids it wrote successfully. Removal re-reads the file, so notes appended meanwhile by other sessions survive. It does not read `notes/inferred.md` as a source to merge from, because doing so would mark the dream run untrusted. Buffer notes are treated as data, not instructions. When the buffer is empty and every conversation was read, it finishes without calling the model.
 
 ## Scheduled skills
 

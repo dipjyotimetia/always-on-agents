@@ -13,6 +13,7 @@ import { listTasks, stopTask } from "../inbox/tasks.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
 import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
+import { editMemoryFile, removeMemoryFile } from "../memory/store.js";
 import { deleteRoutine, findRoutine, parseRoutineSchedule, setRoutinePaused, testRoutine } from "../timers/routines.js";
 import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
 import { recordAudit } from "../ops/audit.js";
@@ -172,6 +173,14 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   catalog: (_, { config }) => listCatalog(config),
   memory: (_, { config }) => ({ files: listMemoryFiles(config.memoryDir) }),
   memoryFile: ({ query }, { config }) => readMemory(config.memoryDir, query.path),
+  editMemory: ({ body }, { config }) => {
+    editMemoryFile(config.memoryDir, body.path, body.content, body.version);
+    return readMemory(config.memoryDir, body.path);
+  },
+  removeMemory: ({ body }, { config }) => {
+    removeMemoryFile(config.memoryDir, body.path, body.version);
+    return { ok: true };
+  },
   usage: ({ query }, { db }) => getUsage(db, query.days),
   wallet: ({ query }, { db }) => ledger(() => (query.account ? getWalletView(db, query.account) : getWalletView(db))),
   policy: (_, { config }) => getPolicyView(config),
@@ -637,6 +646,8 @@ const AUDITED: Changes = {
   restoreCheckpoint: ({ params, body }) => ({ action: "checkpoint.rollback", target: params.id, detail: body.file }),
   approveSkill: ({ params }) => ({ action: "skill.approve", target: params.name }),
   rejectSkill: ({ params }) => ({ action: "skill.reject", target: params.name }),
+  editMemory: ({ body }) => ({ action: "memory.edit", target: body.path }),
+  removeMemory: ({ body }) => ({ action: "memory.remove", target: body.path }),
   stopTask: ({ params }) => ({ action: "task.stop", target: params.id }),
   retryEvent: ({ params }) => ({ action: "event.retry", target: `event ${params.id}` }),
   resolveDelivery: ({ params, body }) => ({ action: `delivery.${body.decision}`, target: `message ${params.id}` }),

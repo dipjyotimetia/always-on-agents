@@ -1,10 +1,15 @@
+import type { Db } from "../core/db.js";
+import { OPERATOR_SOURCES as OPERATOR_SPEAKS } from "../inbox/store.js";
+import { saidIn } from "../memory/learning.js";
+import { recallNotes } from "../memory/notes.js";
 import { withoutFences, wrapUntrusted } from "../policy/untrusted.js";
 
 /**
  * Sources only the operator can write: the server refuses them from webhooks,
  * and Discord accepts them from allow-listed users alone.
  */
-const OPERATOR_SOURCES: readonly string[] = ["operator", "chat", "cli", "routine"];
+const OPERATOR_SOURCES: readonly string[] = [...OPERATOR_SPEAKS, "routine"];
+const SPOKEN: readonly string[] = OPERATOR_SPEAKS;
 
 export type PromptEvent = { id: number; source: string; sourceId: string; payload: unknown };
 
@@ -37,6 +42,23 @@ export function eventsPrompt(events: readonly PromptEvent[], deliveredNotificati
     );
   }
   return blocks.join("\n\n");
+}
+
+/** The agent's notes that match what the operator wrote in these events. Nothing else can choose what is recalled. */
+export function recalledFor(
+  db: Db,
+  memoryDir: string,
+  events: readonly { source: string; payload: string }[],
+  prior: readonly { content: string }[],
+): string {
+  const said = events.filter((event) => SPOKEN.includes(event.source)).map((event) => saidIn(event.payload));
+  if (said.length === 0) return "";
+  return recallNotes(
+    db,
+    memoryDir,
+    said.join("\n").slice(0, 4_000),
+    prior.map((message) => message.content),
+  );
 }
 
 /** Starts the error kept for an attempt in which no model answered, so nothing was done. */

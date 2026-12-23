@@ -47,10 +47,21 @@ const CORE: readonly RuntimeTool[] = [
   { name: "read_skill", description: "Load the full instructions of an installed skill.", shape: { name: z.string() } },
   {
     name: "write_memory",
-    description: "Write an agent memory note.",
+    description:
+      "Write an agent memory note, replacing the file. Start it with a # title and one line that says what it covers. notes/profile.md holds what you know about the operator and is part of every prompt.",
     shape: { path: z.string(), content: z.string() },
   },
-  { name: "search_sessions", description: "Full-text search over past sessions.", shape: { query: z.string() } },
+  {
+    name: "search_sessions",
+    description:
+      "Full-text search over past sessions. Each match has an id; pass it as around to read that part of the conversation.",
+    shape: { query: z.string().optional(), around: z.number().optional() },
+  },
+  {
+    name: "search_memory",
+    description: "Search your own notes by word. Use it before you say you do not know something about the operator.",
+    shape: { query: z.string() },
+  },
   { name: "wallet_balance", description: "Read the spend wallet. You cannot add credits.", shape: {} },
   {
     name: "mark_progress_complete",
@@ -78,7 +89,7 @@ const CORE: readonly RuntimeTool[] = [
   },
   {
     name: "propose_skill",
-    description: "Propose a SKILL.md for operator review.",
+    description: "Propose a SKILL.md, new or a better version of an installed one, for operator review.",
     shape: { name: z.string(), content: z.string() },
   },
   {

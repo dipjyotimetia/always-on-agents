@@ -249,6 +249,7 @@ describe("schedules", () => {
   it("turn on the routines the agent brings", async () => {
     expect((await get<SchedulesResponse>("/api/schedules")).managed.map((item) => [item.name, item.setBy])).toEqual([
       ["heartbeat", null],
+      ["learn", null],
       ["dream", null],
     ]);
     expect((await post("/api/routines/heartbeat/enable")).status).toBe(200);

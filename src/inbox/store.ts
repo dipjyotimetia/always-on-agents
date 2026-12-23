@@ -8,6 +8,9 @@ import { currentTraceParent } from "../ops/telemetry/spans.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 
+/** Event sources that carry the operator's own words. */
+export const OPERATOR_SOURCES = ["chat", "cli", "operator"] as const;
+
 export type InboxEvent = {
   id: number;
   inbox_id: string;

@@ -217,6 +217,7 @@ const enableManaged = (name: string, cron: string) =>
     print(routine);
     audit(store, "routine.save", name, routine.cron ?? undefined);
   });
+export const learnEnable = (cron: string) => enableManaged("learn", cron);
 export const dreamEnable = (cron: string) => enableManaged("dream", cron);
 export const heartbeatEnable = (cron: string) => enableManaged(HEARTBEAT_ROUTINE, cron);
 

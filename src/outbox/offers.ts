@@ -1,6 +1,7 @@
 import type { Config, HourRange } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
 import type { Offer, OfferStatus, OutreachState } from "../http/ui/types.js";
+import { OPERATOR_SOURCES } from "../inbox/store.js";
 import { enqueueOutbox } from "./store.js";
 import { InputError } from "../util/errors.js";
 
@@ -13,9 +14,6 @@ export type { Offer, OfferStatus, OutreachState };
  * an offer the operator has not answered.
  */
 export type OutreachConfig = Pick<Config, "outreachMaxPerDay" | "outreachHours" | "outreachBackoffDays">;
-
-/** Event sources that mean the operator spoke; one after an offer counts as an answer. */
-const OPERATOR_SOURCES = ["chat", "cli", "operator"] as const;
 
 export const MAX_OFFER_MESSAGE = 1_500;
 

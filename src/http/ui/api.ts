@@ -6,7 +6,7 @@ import type { Db } from "../../core/db.js";
 import { loadAgents } from "../../agent/custom-agents.js";
 import { listSkills, readSkill, skillExists, skillFromUntrusted } from "../../memory/skills.js";
 import { conversationsSaying, matchingPart } from "../../memory/search.js";
-import { readMemoryFile } from "../../memory/store.js";
+import { memoryVersion, readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
 import { loadPolicy, type Policy } from "../../policy/policy.js";
 import { describeRule, standingRuleFor, type RuleDraft, type StandingRule } from "../../policy/rules.js";
@@ -21,6 +21,7 @@ import {
   type CatalogResponse,
   type EventRow,
   type GoalsResponse,
+  MAX_MEMORY_FILE,
   type MemoryFileResponse,
   type MemoryFileRow,
   type OutboxRow,
@@ -481,7 +482,13 @@ export function listMemoryFiles(memoryDir: string): MemoryFileRow[] {
 
 export function readMemory(memoryDir: string, relPath: string): MemoryFileResponse {
   try {
-    return { path: relPath, content: clip(readMemoryFile(memoryDir, relPath), 200_000) };
+    const content = readMemoryFile(memoryDir, relPath);
+    const editable = content.length <= MAX_MEMORY_FILE && !/^goals\//i.test(path.posix.normalize(relPath));
+    return {
+      path: relPath,
+      content: clip(content, MAX_MEMORY_FILE),
+      version: editable ? memoryVersion(content) : null,
+    };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EISDIR")
       throw new InputError(`not a memory file: ${relPath}`);

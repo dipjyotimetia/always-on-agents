@@ -8,27 +8,7 @@ import { sweepAbandonedJobs } from "../tools/workspace.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { releaseExpiredHolds } from "../wallet/ledger.js";
 import { errorMessage } from "../util/errors.js";
-import { ensureRoutine } from "../timers/routines.js";
-import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../timers/heartbeat.js";
-import { DREAM_INSTRUCTION } from "../memory/dream.js";
 import { log } from "../ops/log.js";
-
-/**
- * Create or update the routines that code owns from HEARTBEAT_CRON and
- * DREAM_CRON. An unset variable leaves an existing routine alone, since the
- * operator may have enabled it with the CLI. Safe to call on every start.
- */
-export function provisionRoutines(db: Db, config: Config): Array<{ name: string; cron: string; change: string }> {
-  const wanted = [
-    { name: HEARTBEAT_ROUTINE, cron: config.heartbeatCron, instruction: HEARTBEAT_INSTRUCTION },
-    { name: "dream", cron: config.dreamCron, instruction: DREAM_INSTRUCTION },
-  ];
-  return wanted.flatMap(({ name, cron, instruction }) => {
-    if (!cron) return [];
-    const { change } = ensureRoutine(db, { name, cron, instruction });
-    return [{ name, cron, change }];
-  });
-}
 
 function reportAbandonedJobs(db: Db, config: Config): void {
   try {

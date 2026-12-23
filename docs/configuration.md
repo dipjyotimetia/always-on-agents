@@ -217,16 +217,18 @@ Set one to offer `web_search` in the native engine. With both, SearXNG is used.
 | `BROWSER_TRUSTED_HOSTS` | empty | Host globs (such as `*.mycompany.com`) whose page content does not mark the session untrusted. Every frame in the page must match too. |
 | `PLAYWRIGHT_BROWSERS_PATH` | Playwright default | Read by Playwright: where its Chromium download lives. |
 
-### Heartbeat, dreaming and outreach
+### Heartbeat, learning and outreach
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `HEARTBEAT_CRON` | unset | Cron for the `heartbeat` routine that advances active goals, such as `0 * * * *`. On start the runtime creates the routine, or gives it the new cron (and resumes it) when the value changed. With the same cron an existing routine is left alone, so a pause from `nightporter heartbeat disable` survives restarts. Unset leaves an existing routine as it is. |
-| `DREAM_CRON` | unset | Cron for the `dream` routine, provisioned the same way. When the cron changes, the routine's instruction is reset to the built-in one. |
+| `LEARNING` | `true` | [Learn from conversations](tools-and-agents.md#learning). The first start creates the `learn` and `dream` routines at their usual times; pausing one keeps it off. `false` creates neither, and a `learn` run then does nothing. |
+| `LEARN_CRON` | unset | Cron for the `learn` routine, provisioned like the heartbeat. Its usual time is `20 * * * *`. |
+| `DREAM_CRON` | unset | Cron for the `dream` routine, provisioned the same way. Its usual time is `30 3 * * *`. When the cron changes, the routine's instruction is reset to the built-in one. |
 | `OUTREACH_MAX_PER_DAY` | `1` | Offers (`offer_help`) allowed in any 24 hours, 0 to 24. `0` turns offers off. |
 | `OUTREACH_HOURS` | `9-18` | Local hours when an offer may be sent, start inclusive and end exclusive, in the process time zone (`TZ`). Wraps past midnight, such as `22-6`. `0-24` allows any hour. An invalid value stops startup. |
 
-Both crons are checked at startup; an invalid expression stops it.
+The crons are checked at startup; an invalid expression stops it.
 
 ### Delivery and identity
 

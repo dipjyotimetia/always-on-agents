@@ -74,9 +74,9 @@ In the terminal: `nightporter goal list`, `nightporter offers`.
 
 ### Schedules
 
-Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it, and its times are in the agent's time zone (`TZ`), which the page names. The heartbeat and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on here; when `HEARTBEAT_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers and follow-ups are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
+Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it, and its times are in the agent's time zone (`TZ`), which the page names. The heartbeat, [learning](tools-and-agents.md#learning) and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on, paused or moved here; when `HEARTBEAT_CRON`, `LEARN_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers and follow-ups are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
 
-In the terminal: `nightporter routine list`, `nightporter heartbeat enable`, `nightporter dream enable`.
+In the terminal: `nightporter routine list`, `nightporter heartbeat enable`, `nightporter learn enable`, `nightporter dream enable`.
 
 <img src="assets/schedules-dark.webp" alt="Routines and timers" width="100%">
 
@@ -92,7 +92,7 @@ In the terminal: `nightporter skill pending`.
 
 ### Memory
 
-What the agent remembers, file by file. It is read-only: the agent edits its memory, so ask it to correct something.
+What the agent remembers, file by file. **Edit** corrects a file and **Delete** makes the agent forget it; both apply from its next run, and are refused when the agent changed the file after you opened it. `notes/profile.md` is what it learned about you, and `buffer.md` holds what it noted since the last nightly tidy. Goals are changed under [Goals](#goals--outreach). See [how it learns](tools-and-agents.md#learning).
 
 <img src="assets/memory-dark.webp" alt="A memory file" width="100%">
 

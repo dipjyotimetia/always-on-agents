@@ -20,7 +20,7 @@ import { describeTrigger, parseTrigger } from "./triggers.js";
  */
 
 /** Routines the runtime provisions, with instructions of their own. */
-const MANAGED: ReadonlySet<string> = new Set(["heartbeat", "dream"]);
+const MANAGED: ReadonlySet<string> = new Set(["heartbeat", "learn", "dream"]);
 
 export function assertNotManaged(name: string): void {
   if (MANAGED.has(name)) {

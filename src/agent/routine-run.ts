@@ -1,6 +1,7 @@
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import type { InboxEvent } from "../inbox/store.js";
+import { DREAM_ROUTINE, dreamIdleReason, LEARN_INSTRUCTION, LEARN_ROUTINE, learningBatch } from "../memory/learning.js";
 import { readSkill, skillExists } from "../memory/skills.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { getDeferredCall } from "../permissions/defer.js";
@@ -20,6 +21,10 @@ export type RoutineContext = {
   /** The operator's instruction, or the fixed heartbeat instruction. */
   instruction: string | undefined;
   heartbeat: boolean;
+  /** Learning or dreaming: it runs as MEMORY_AGENT and starts without the conversation of its earlier runs. */
+  memory?: true;
+  /** Runs in the transaction that commits the finished run. */
+  onDone?: () => void;
   /** The custom agent that runs it. */
   agent?: string;
   /** An untrusted event started it, so the event in the prompt is only data. */
@@ -59,6 +64,32 @@ export function prepareRoutine(
     const idle = heartbeatIdleReason(db, config, inboxId, now);
     if (idle) return { kind: "skip", outcome: { type: "silence", reason: idle } };
   }
+  if (onlyRoutine && event.source === "routine" && name === LEARN_ROUTINE) {
+    const batch = config.learning
+      ? learningBatch(db, inboxId, { now, immediately: stringField(payload, "trigger") === "test" })
+      : undefined;
+    if (!batch) {
+      const reason = config.learning ? "learn: nothing new was said" : "learn: turned off with LEARNING=false";
+      return { kind: "skip", outcome: { type: "silence", reason } };
+    }
+    const { context, done } = batch;
+    return {
+      kind: "run",
+      routine: {
+        name,
+        instruction: LEARN_INSTRUCTION,
+        heartbeat: false,
+        memory: true,
+        dynamicContext: context,
+        onDone: done,
+      },
+    };
+  }
+  const dream = onlyRoutine && event.source === "routine" && name === DREAM_ROUTINE;
+  if (dream) {
+    const idle = dreamIdleReason(db, config.memoryDir, inboxId);
+    if (idle) return { kind: "skip", outcome: { type: "silence", reason: idle } };
+  }
   const skillName = stringField(payload, "skill");
   const agent = stringField(payload, "agent");
   let skill: RoutineContext["skill"];
@@ -90,6 +121,7 @@ export function prepareRoutine(
       name,
       instruction: heartbeat ? HEARTBEAT_INSTRUCTION : stringField(payload, "instruction"),
       heartbeat,
+      ...(dream ? { memory: true as const } : {}),
       ...(agent ? { agent } : {}),
       ...(event.source === "routine" ? {} : { onEvent: true as const }),
       ...(skill ? { skill } : {}),

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { InputError } from "../util/errors.js";
@@ -16,7 +16,8 @@ const DEFAULT_INSTRUCTIONS = `# Agent instructions (user-owned — agent must no
 
 const DEFAULT_INDEX = `# Memory index
 
-- notes/preferences.md — user preferences and corrections
+- notes/preferences.md — preferences you wrote yourself (loaded in every run)
+- notes/profile.md — what the agent learned about you (loaded in every run)
 - notes/inferred.md — agent-inferred notes (lower trust)
 - progress/ — per-task progress files
 - goals/ — long-horizon goals (managed by set_goal)
@@ -41,6 +42,10 @@ provenance: inferred_untrusted
 `;
 
 export const BUFFER_FILE = "buffer.md";
+export const PREFERENCES_FILE = "notes/preferences.md";
+/** What the agent has learned about the operator. It is part of every prompt, so it has a size limit. */
+export const PROFILE_FILE = "notes/profile.md";
+export const PROFILE_LIMIT = 4_000;
 export const GOALS_DIR = "goals";
 
 const DEFAULT_BUFFER = `# Dreaming buffer
@@ -122,7 +127,7 @@ export function writeMemoryFile(
     .join("/");
   if (
     !opts.allowInstructions &&
-    ["instructions.md", "index.md", "reported.md", "notes/preferences.md"].includes(normalized)
+    ["instructions.md", "index.md", "reported.md", PREFERENCES_FILE].includes(normalized)
   ) {
     throw new Error("operator-owned memory cannot be modified by the agent");
   }
@@ -134,21 +139,32 @@ export function writeMemoryFile(
     );
   }
   const resolved = resolveSafe(memoryDir, requested);
+  if (normalized.toLowerCase() === PROFILE_FILE && content.length > PROFILE_LIMIT) {
+    throw new Error(
+      `${PROFILE_FILE} is part of every prompt and is limited to ${PROFILE_LIMIT} characters (this is ${content.length}); keep the essentials and move the rest to topic notes`,
+    );
+  }
   const provenance = opts.provenance ?? "agent";
   // notes/ always carry a header. Elsewhere only untrusted writes are stamped, so
   // a later reader of the file learns it came from a tainted session.
   const stamp = normalized.startsWith("notes/") || provenance === "inferred_untrusted";
   const body = stamp
-    ? `provenance: ${provenance}\nupdated: ${new Date().toISOString()}\n\n${content.replace(/^provenance:.*$/gm, "")}`
+    ? `provenance: ${provenance}\nupdated: ${new Date().toISOString()}\n\n${withoutHeader(content)}`
     : content;
   mkdirSync(path.dirname(resolved), { recursive: true });
-  const temp = path.join(path.dirname(resolved), `.memory-${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temp, body, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temp, resolved);
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  replaceFile(resolved, body);
+}
+
+/** A model that rewrites a note sends the header it read back; code writes a new one. */
+function withoutHeader(content: string): string {
+  return content.replace(/^(\s*(provenance|updated):.*\n)+\s*/, "").replace(/^provenance:.*$/gm, "");
+}
+
+/** True when writing here from an untrusted session would push out what the agent trusts, or what every prompt shows. */
+export function replacesTrustedNote(memoryDir: string, relPath: string): boolean {
+  const file = resolveSafe(memoryDir, relPath);
+  if (path.relative(path.resolve(memoryDir), file).toLowerCase() === path.normalize(PROFILE_FILE)) return true;
+  return existsSync(file) && readProvenance(readFileSync(file, "utf8")) !== "inferred_untrusted";
 }
 
 /** Files whose format code owns: goals/ (set_goal) and buffer.md (buffer_note). */
@@ -179,4 +195,38 @@ function resolveSafe(root: string, relPath: string): string {
     throw new InputError("memory paths cannot contain symlinks");
   }
   return resolved;
+}
+
+/** Names one version of a file's text, so that a save can tell whether it changed since it was read. */
+export function memoryVersion(content: string): string {
+  return createHash("sha256").update(content).digest("hex").slice(0, 16);
+}
+
+function assertUnchanged(memoryDir: string, relPath: string, version: string): string {
+  const file = path.relative(path.resolve(memoryDir), path.resolve(memoryDir, relPath)).split(path.sep).join("/");
+  if (file.toLowerCase().startsWith(`${GOALS_DIR}/`)) throw new InputError("change a goal under Goals", 409);
+  if (memoryVersion(readMemoryFile(memoryDir, relPath)) !== version)
+    throw new InputError("this file changed since you opened it; reload it and make your change again", 409);
+  return resolveSafe(memoryDir, relPath);
+}
+
+/** The operator's own edit of a memory file, kept exactly as written. */
+export function editMemoryFile(memoryDir: string, relPath: string, content: string, version: string): void {
+  replaceFile(assertUnchanged(memoryDir, relPath, version), content);
+}
+
+/** The operator's removal of a memory file. A file the runtime needs comes back empty on the next run. */
+export function removeMemoryFile(memoryDir: string, relPath: string, version: string): void {
+  rmSync(assertUnchanged(memoryDir, relPath, version));
+}
+
+/** Written beside the file and moved over it, so that a reader never sees half of it. */
+function replaceFile(resolved: string, body: string): void {
+  const temp = path.join(path.dirname(resolved), `.memory-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, body, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(temp, resolved);
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }

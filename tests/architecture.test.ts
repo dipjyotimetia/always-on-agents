@@ -304,7 +304,7 @@ const TABLE_WRITERS: Record<string, readonly string[]> = {
   rate_limits: ["src/core/ratelimit.ts"],
   routines: ["src/timers/routines.ts"],
   run_log: ["src/agent/run.ts"],
-  schema_meta: ["src/core/db.ts", "src/gateway/agentmail/state.ts"],
+  schema_meta: ["src/core/db.ts", "src/gateway/agentmail/state.ts", "src/memory/learning.ts"],
   secret_access: ["src/secrets/broker.ts"],
   // Each engine keeps its own columns; a forked task starts from its parent's transcript.
   sessions: [

@@ -354,6 +354,10 @@ export type HourRange = { start: number; end: number };
 export interface ProactiveConfig {
   /** Cron for the heartbeat routine that advances goals; unset leaves the routine as it is. */
   heartbeatCron: string | undefined;
+  /** Learn from conversations: the learn and dream routines are there from the first start. */
+  learning: boolean;
+  /** Cron for the routine that learns from recent conversations; unset leaves the routine as it is. */
+  learnCron: string | undefined;
   /** Cron for the dream routine that curates memory; unset leaves the routine as it is. */
   dreamCron: string | undefined;
   /** Offers allowed per rolling 24 hours. 0 turns offer_help off. */
@@ -665,6 +669,8 @@ function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
 function proactiveConfig(overrides: Partial<Config>): ProactiveConfig {
   return {
     heartbeatCron: overrides.heartbeatCron ?? (envString("HEARTBEAT_CRON")?.trim() || undefined),
+    learning: overrides.learning ?? envBool("LEARNING", true),
+    learnCron: overrides.learnCron ?? (envString("LEARN_CRON")?.trim() || undefined),
     dreamCron: overrides.dreamCron ?? (envString("DREAM_CRON")?.trim() || undefined),
     outreachMaxPerDay: overrides.outreachMaxPerDay ?? envInt("OUTREACH_MAX_PER_DAY", 1),
     outreachHours: overrides.outreachHours ?? parseHourRange(envString("OUTREACH_HOURS") || "9-18"),

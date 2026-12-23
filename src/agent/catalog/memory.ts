@@ -18,13 +18,26 @@ import {
   readGoalText,
   saveGoal,
 } from "../../memory/goals.js";
-import { searchTranscripts } from "../../memory/search.js";
+import { isMemorySession } from "../../memory/learning.js";
+import { searchNotes } from "../../memory/notes.js";
+import { messagesAround, searchTranscripts } from "../../memory/search.js";
 import { proposeSkill, readSkill } from "../../memory/skills.js";
-import { type MemoryProvenance, readMemoryFile, readProvenance, writeMemoryFile } from "../../memory/store.js";
+import {
+  type MemoryProvenance,
+  PROFILE_FILE,
+  PROFILE_LIMIT,
+  readMemoryFile,
+  readProvenance,
+  replacesTrustedNote,
+  writeMemoryFile,
+} from "../../memory/store.js";
 import { verifyProgressFile } from "../../memory/verify.js";
 import { wrapUntrusted } from "../../policy/untrusted.js";
 import { isStringArray, stringField } from "../../util/json.js";
 import { type CatalogEntry, argText, defineTool, fail, ok, provenanceOf } from "./define.js";
+
+/** The runs that maintain memory stay clean: once one is marked, everything it writes would be untrusted. */
+const UNTRUSTED_HERE = "this was written after untrusted content, so memory maintenance cannot read it; leave it alone";
 
 export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   defineTool(
@@ -41,13 +54,14 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
       const content = readMemoryFile(ctx.config.memoryDir, argText(call.arguments, "path"));
       // A file written by a tainted session carries attacker-shaped text: reading it taints this one.
       if (readProvenance(content) !== "inferred_untrusted") return ok(call.id, content);
+      if (isMemorySession(ctx.sessionKey)) return fail(call.id, UNTRUSTED_HERE);
       if (ctx.taint) ctx.taint.value = true;
       return ok(call.id, wrapUntrusted(content));
     },
   ),
   defineTool(
     "write_memory",
-    "Write a memory file (not instructions.md). Set provenance: user|agent|inferred_untrusted|verified.",
+    `Write a memory file (not instructions.md), replacing what it held. Start a note with a # title and one line that says what it covers. ${PROFILE_FILE} holds what you know about the operator and is part of every prompt (max ${PROFILE_LIMIT} characters).`,
     {
       path: { type: "string", description: "Path relative to the memory directory." },
       content: { type: "string", description: "Full file contents to write." },
@@ -68,6 +82,12 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
         return fail(call.id, "tool may only write agent or inferred_untrusted provenance");
       }
       const provenance: MemoryProvenance = requested;
+      if (provenance === "inferred_untrusted" && replacesTrustedNote(ctx.config.memoryDir, rel)) {
+        return fail(
+          call.id,
+          `${rel} is part of trusted memory, and this session read untrusted content; use buffer_note, or write a new file`,
+        );
+      }
       writeMemoryFile(ctx.config.memoryDir, rel, content, { provenance });
       return ok(call.id, `wrote ${rel} (provenance=${provenance})`);
     },
@@ -197,25 +217,50 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "search_sessions",
-    "Full-text search over past conversations and tool results from every session. Returns matching snippets.",
+    "Full-text search over past conversations and tool results from every session. Returns matching snippets, each with an id. Call it again with around set to an id to read the messages before and after that one.",
     {
-      query: { type: "string", description: "Words to search for." },
+      query: { type: "string", description: "Words to search for. Not needed with around." },
+      around: { type: "number", description: "Id of a match: returns that part of its conversation." },
       limit: { type: "number", description: "Maximum results, up to 20." },
     },
-    ["query"],
+    undefined,
     (ctx, call) => {
-      const query = argText(call.arguments, "query").trim();
+      const own = isMemorySession(ctx.sessionKey);
+      const { around } = call.arguments;
+      if (around !== undefined) {
+        const part = messagesAround(ctx.db, ctx.inboxId, Number(around));
+        if (!part) return fail(call.id, "no message has that id; use the id of a match");
+        const shown = JSON.stringify({ sessionKey: part.sessionKey, messages: part.messages }, null, 1);
+        if (!part.tainted) return ok(call.id, shown);
+        if (own) return fail(call.id, UNTRUSTED_HERE);
+        if (ctx.taint) ctx.taint.value = true;
+        return ok(call.id, wrapUntrusted(shown));
+      }
+      const query = (stringField(call.arguments, "query") ?? "").trim();
       if (!query) return fail(call.id, "query is required");
       const { limit: rawLimit } = call.arguments;
       const requestedLimit = Number(rawLimit ?? 10);
       const limit = Number.isFinite(requestedLimit) ? Math.min(20, Math.max(1, Math.floor(requestedLimit))) : 10;
-      const hits = searchTranscripts(ctx.db, ctx.inboxId, query, limit);
+      const hits = searchTranscripts(ctx.db, ctx.inboxId, query, limit, own);
       if (hits.length === 0) return ok(call.id, "no matches");
       const text = JSON.stringify(hits, null, 1);
       // Snippets from sessions that read untrusted content are untrusted here too.
       if (!hits.some((hit) => hit.tainted)) return ok(call.id, text);
       if (ctx.taint) ctx.taint.value = true;
       return ok(call.id, wrapUntrusted(text));
+    },
+  ),
+  defineTool(
+    "search_memory",
+    "Search your own notes, goals and progress files. Returns the matching parts with their file. Try other words when nothing fits: it matches words, not meaning. Use it before you say you do not know something about the operator, and before you write a new note.",
+    { query: { type: "string", description: "Words the note may use." } },
+    ["query"],
+    (ctx, call) => {
+      const { hits, untrusted } = searchNotes(ctx.db, ctx.config.memoryDir, argText(call.arguments, "query"));
+      const left = untrusted.length
+        ? `\nAlso matching, but written from untrusted content (read_memory opens one and marks this session untrusted): ${untrusted.join(", ")}`
+        : "";
+      return ok(call.id, `${hits.length ? JSON.stringify(hits, null, 1) : "no matches"}${left}`);
     },
   ),
   defineTool(
@@ -227,7 +272,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "propose_skill",
-    "Propose a reusable skill (a SKILL.md with name and description frontmatter). An operator reviews it before it is installed.",
+    "Propose a reusable skill (a SKILL.md with name and description frontmatter). An operator reviews it before it is installed. Use the name of an installed skill to propose a better version of it.",
     {
       name: { type: "string", description: "Lowercase skill name with hyphens." },
       content: { type: "string", description: "Full SKILL.md contents, starting with --- frontmatter." },

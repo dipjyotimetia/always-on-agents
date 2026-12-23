@@ -198,6 +198,7 @@ export const DEFAULT_POLICY: Policy = {
     buffer_note: "allow",
     drop_buffer_notes: "allow",
     search_sessions: "allow",
+    search_memory: "allow",
     read_skill: "allow",
     propose_skill: "allow",
     // Only loads tool definitions; each tool it names is still checked when called.

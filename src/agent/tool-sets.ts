@@ -85,6 +85,7 @@ export const CORE_TOOLS = new Set([
   "record_silence",
   "mark_progress_complete",
   "search_sessions",
+  "search_memory",
   "read_skill",
   "wallet_balance",
   "set_goal",

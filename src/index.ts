@@ -64,7 +64,7 @@ export {
   type StandingRule,
 } from "./policy/rules.js";
 export { auditHead, listAudit, recordAudit, verifyAudit, type AuditEntry } from "./ops/audit.js";
-export { provisionRoutines } from "./runtime/housekeeping.js";
+export { provisionRoutines } from "./timers/managed.js";
 export { listGoals, readGoal, saveGoal, setGoalStatus, type Goal, type GoalStatus } from "./memory/goals.js";
 export { appendBufferNote, dropBufferNotes, listBufferNotes } from "./memory/buffer.js";
 export {
