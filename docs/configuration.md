@@ -171,7 +171,8 @@ The per-run and per-day limits must be above 0: `0` stops startup, since it woul
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MAX_TURNS_PER_RUN` | `40` | Model turns per run. |
-| `MAX_TOKENS_PER_RUN` | `400000` | Tokens per run. |
+| `MAX_TOKENS_PER_RUN` | `400000` | Tokens per run. Every model call sends the conversation again, and each time counts. |
+| `CONTEXT_MAX_TOKENS` | `80000` | About how many tokens of conversation one model call may carry, at least 4000, counted as four characters each. The instructions and tools come on top, and code or languages other than English take more tokens than counted, so keep it near half of what the model can read. Lower it for a small local model. Native engine only; see [Compaction](tools-and-agents.md#memory-skills-and-checkpoints). |
 | `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds, at least 1000. |
 | `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. When this or the token limit is used up, queued work waits until midnight UTC; you get one message about it and the control UI shows it. |
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |

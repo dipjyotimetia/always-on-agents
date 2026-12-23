@@ -89,7 +89,10 @@ export function memoryPrefix(memoryDir: string): string {
   const always = files.filter((file) => ALWAYS_SHOWN.has(file.path)).map(readNote);
   const known = always
     .filter((note) => note.trusted && note.about)
-    .map((note) => `### ${note.path}\n${note.body.slice(0, PROFILE_LIMIT)}`);
+    .map((note) => {
+      const rest = note.body.length > PROFILE_LIMIT ? "\n[cut: read_memory opens the whole file]" : "";
+      return `### ${note.path}\n${note.body.slice(0, PROFILE_LIMIT)}${rest}`;
+    });
   const listed = files
     .filter((file) => file.path.startsWith("notes/") && !ALWAYS_SHOWN.has(file.path))
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
