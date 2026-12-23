@@ -1,5 +1,6 @@
 import type { ToolDef } from "../agent/types.js";
 import type { Db } from "../core/db.js";
+import { toolDescription } from "../policy/untrusted.js";
 import { stringField, type JsonObject } from "../util/json.js";
 import type { OpenServer } from "./connection.js";
 import { answerInputRequests, type McpSession } from "./operator-requests.js";
@@ -148,7 +149,8 @@ export async function extensionTools(open: OpenServer): Promise<ToolDef[]> {
     const listed = await skills.list(undefined, options).catch(() => ({ skills: [] }));
     const known = listed.skills
       .slice(0, 20)
-      .map((skill) => `${skill.uri} (${skill.frontmatter.name}: ${skill.frontmatter.description.slice(0, 200)})`);
+      .map((skill) => `${skill.uri} (${skill.frontmatter.name}: ${skill.frontmatter.description.slice(0, 200)})`)
+      .map(toolDescription);
     tools.push({
       name: localToolName(server.name, SKILL_TOOL),
       description:

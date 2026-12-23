@@ -319,6 +319,7 @@ const TABLE_WRITERS: Record<string, readonly string[]> = {
   tool_calls: ["src/ops/tool-log.ts"],
   tool_idempotency: ["src/agent/tool-registry.ts", "src/ops/retention.ts"],
   transcript_fts: ["src/memory/search.ts", "src/ops/retention.ts"],
+  untrusted_files: ["src/policy/untrusted-files.ts"],
   vault_entries: ["src/vault/store.ts"],
   wallet_entries: ["src/wallet/ledger.ts"],
 };

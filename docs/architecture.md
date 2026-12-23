@@ -146,7 +146,7 @@ All source lives under `src/`. `src/cli.ts` is the command-line entry point (bui
 | [`src/timers`](../src/timers) | One-shot follow-ups and recurring schedules (`store.ts`), named routines (`routines.ts`), those the runtime provisions (`managed.ts`) and the heartbeat among them (`heartbeat.ts`), routines that start on an inbox event (`triggers.ts`), routines the operator or agent asks for (`routine-request.ts`) and the scheduler loop (`scheduler.ts`). |
 | [`src/worker`](../src/worker) | The worker loop (`worker.ts`), the fenced worker lease (`lease.ts`), one session's share of a pass (`run-session.ts`), one bounded run with its budget, wallet hold and outcome (`run-batch.ts`) and the in-process wake signal (`wake.ts`). |
 | [`src/permissions`](../src/permissions) | Deferred calls and approvals (`defer.ts`), asking the operator (`ask.ts`), running an approved call exactly once (`execute-approved.ts`) and the same for calls that use a secret (`execute-secrets.ts`). |
-| [`src/policy`](../src/policy) | The operator tool policy: defaults, rules, the fixed command blocklist and taint escalation (`policy.ts`), the operator's permission rules on top of it (`rules.ts`), and marking and screening text from outside (`untrusted.ts`). |
+| [`src/policy`](../src/policy) | The operator tool policy: defaults, rules, the fixed command blocklist and taint escalation (`policy.ts`), the operator's permission rules on top of it (`rules.ts`), marking and screening text from outside (`untrusted.ts`), and which workspace files an untrusted session wrote (`untrusted-files.ts`). |
 | [`src/secrets`](../src/secrets) | The secret catalog (`catalog.ts`), 1Password resolution (`onepassword.ts`), the broker that injects, redacts and audits values (`broker.ts`) and secret use in requests and commands (`use.ts`). |
 | [`src/vault`](../src/vault) | The local encrypted vault (`store.ts`) and sealing of single columns, such as MCP credentials (`seal.ts`). Catalog entries with `vault:name` open a sealed value here; the model never receives it. |
 | [`src/wallet`](../src/wallet) | The append-only spend ledger (`ledger.ts`). A funded wallet reserves the per-run budget, then charges the estimated token cost. |
@@ -311,15 +311,16 @@ A session also becomes untrusted during a run when it reads:
 - the response body or networked command output of a secret use, unless that secret has `trustOutput: true`;
 - the result of an approved call that was itself untrusted;
 - `search_sessions` hits from a session that is itself untrusted;
+- a workspace file that an untrusted session wrote or edited, also when it was approved, with a file tool or a command that names it;
 - a memory file stamped `provenance: inferred_untrusted` (anything an untrusted session writes to memory is stamped, in any folder);
 - command output when `SANDBOX_NETWORK=true` or `SANDBOX_ALLOWED_HOSTS` lets commands reach the network (bubblewrap or the SDK sandbox; the Docker executor is always offline).
 
-What you send (chat, terminal, control UI, routines) reaches the model as a request to act on. Everything else is wrapped as data, screened for common injection phrases, and marked as not to be followed; it cannot imitate your part. In an untrusted session:
+What you send (chat, terminal, control UI, routines) reaches the model as a request to act on. Everything else is wrapped as data, screened for common injection phrases, and marked as not to be followed; it cannot imitate your part, also not in look-alike letters. Before the model sees outside text, characters that a screen does not show (direction marks, zero-width characters, Unicode tags) are taken out, and `web_fetch` and email leave out text that the HTML hides from people, with a note in its place. A subagent's report is wrapped as data too once its run has read outside text. Descriptions that MCP servers give their tools are cleaned the same way, and left out when they read like orders to the model. In an untrusted session:
 
 - writes, commands, background tasks, browser actions and MCP calls that the policy would allow are raised to `ask` (the policy's `escalateWhenTainted` list);
 - a web address is opened without asking only if the run was given it or read it on a page (`src/agent/seen-links.ts`); one the model composed asks (see [Reading the web](tools-and-agents.md#reading-the-web));
 - secrets cannot be used in requests or commands, even with approval. Signing in to a website with one is possible, on the secret's own sites and with approval each time.
 
-The mark is saved as soon as a run reads untrusted content, so it holds even if the run then fails. It is sticky: injected text stays in the transcript, so later runs in that session stay untrusted. Once you have checked the session, clear the mark with `nightporter untaint <session-key>`, `!untaint` in Discord, or the control UI.
+The mark is saved as soon as a run reads untrusted content, so it holds even if the run then fails. It is sticky: injected text stays in the transcript, so later runs in that session stay untrusted. Once you have checked the session, clear the mark with `nightporter untaint <session-key>`, `!untaint` in Discord, or the control UI. That clears it from the files the session wrote as well; a trusted session that rewrites such a file whole with `write_file` also clears it.
 
 Prompt-injection screening is a hint, not a boundary. The boundaries are the policy, the untrusted-session escalation, the sandbox and your approvals. See [Security model](security.md).

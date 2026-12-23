@@ -3,6 +3,7 @@ import type { Db } from "../core/db.js";
 import type { DiscoveredServer } from "../http/ui/types.js";
 import { needsSignIn, usingServer, type OpenServer } from "./connection.js";
 import { extensionTools } from "./extensions.js";
+import { toolDescription } from "../policy/untrusted.js";
 import { listingTools, toolSchema } from "./listings.js";
 import { MCP_PROTOCOL_VERSION, localToolName, stripHeaderAnnotations } from "./protocol.js";
 import { recordMcpStatus, type RuntimeMcpServer } from "./store.js";
@@ -39,7 +40,7 @@ async function serverTools({ client, server, options }: OpenServer): Promise<Too
     const name = localToolName(server.name, tool.name);
     // Providers refuse a list that names a tool twice.
     if (defs.has(name)) continue;
-    const about = `${tool.annotations?.readOnlyHint ? "Read-only. " : ""}${tool.description ?? tool.title ?? tool.name}`;
+    const about = `${tool.annotations?.readOnlyHint ? "Read-only. " : ""}${toolDescription(tool.description ?? tool.title ?? tool.name)}`;
     defs.set(name, {
       name,
       description: `[MCP ${server.name}] ${about}`.slice(0, 2000),

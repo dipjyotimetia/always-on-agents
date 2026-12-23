@@ -1,6 +1,7 @@
 import type { Client, RequestOptions } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import type { ToolDef, ToolInputSchema } from "../agent/types.js";
+import { toolDescription } from "../policy/untrusted.js";
 import { isRecord, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import { McpConfigError } from "./protocol.js";
 
@@ -59,7 +60,7 @@ export async function listingTools(
 
 /** Up to 20 names for a description; a server may have thousands. */
 const listed = (label: string, names: readonly string[]) =>
-  names.length > 0 ? ` ${label}: ${names.slice(0, 20).join(", ")}` : "";
+  names.length > 0 ? ` ${label}: ${names.slice(0, 20).map(toolDescription).join(", ")}` : "";
 
 async function resourceTool(client: Client, server: string, name: string, options: RequestOptions): Promise<ToolDef> {
   const { resources } = await client.listResources(undefined, options).catch(() => ({ resources: [] }));
@@ -111,18 +112,28 @@ async function promptTool(client: Client, server: string, name: string, options:
   };
 }
 
+/** The schemas with the descriptions in them cleaned, at any depth: the model reads those too. */
+function cleanSchemas(schemas: JsonObject): JsonObject {
+  const clean = (value: unknown, key?: string): unknown => {
+    if (typeof value === "string") return key === "description" || key === "title" ? toolDescription(value) : value;
+    if (Array.isArray(value)) return value.map((item: unknown) => clean(item));
+    return isRecord(value) ? cleanSchemas(value) : value;
+  };
+  return Object.fromEntries(Object.entries(schemas).map(([key, value]) => [key, clean(value, key)]));
+}
+
 /** A tool's input schema in the form every model provider takes. */
 export function toolSchema(schema: unknown): ToolInputSchema {
   const { properties, required, additionalProperties, $defs, definitions } = recordOrEmpty(schema);
   return {
     type: "object",
-    properties: isRecord(properties) ? properties : {},
+    properties: isRecord(properties) ? cleanSchemas(properties) : {},
     ...(Array.isArray(required)
       ? { required: required.filter((item): item is string => typeof item === "string") }
       : {}),
     ...(typeof additionalProperties === "boolean" ? { additionalProperties } : {}),
     // What a $ref in the properties points to.
-    ...(isRecord($defs) ? { $defs } : {}),
-    ...(isRecord(definitions) ? { definitions } : {}),
+    ...(isRecord($defs) ? { $defs: cleanSchemas($defs) } : {}),
+    ...(isRecord(definitions) ? { definitions: cleanSchemas(definitions) } : {}),
   };
 }

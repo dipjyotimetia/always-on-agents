@@ -17,6 +17,7 @@ import {
 import { CLIENT_NAME, CLIENT_VERSION, McpConfigError } from "../mcp/protocol.js";
 import { resultText } from "../mcp/render.js";
 import { quiet, uncheckedOutput } from "../mcp/sdk-options.js";
+import { toolDescription } from "../policy/untrusted.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { isRecord, parseJson, problemsOf, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
@@ -233,7 +234,7 @@ export class McpManager {
         remote.set(offered, tool.name);
         tools.push({
           name: offered,
-          description: `[MCP ${name}] ${tool.description ?? tool.name}`.slice(0, 1024),
+          description: `[MCP ${name}] ${toolDescription(tool.description ?? tool.name)}`.slice(0, 1024),
           inputSchema: toolSchema(tool.inputSchema),
         });
       }
