@@ -41,7 +41,7 @@ export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type Semver = [number, number, number];
 
 /** A stable X.Y.Z version; anything else, prereleases included, is undefined. */
-export function parseVersion(text: string): Semver | undefined {
+function parseVersion(text: string): Semver | undefined {
   const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(text.trim());
   if (!match) return undefined;
   return [Number(match[1]), Number(match[2]), Number(match[3])];

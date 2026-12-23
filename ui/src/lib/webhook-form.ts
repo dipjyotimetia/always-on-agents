@@ -42,7 +42,7 @@ export const SETUP_HINTS: Partial<Record<WebhookType, string>> = {
   slack: "In your Slack app, turn on Event Subscriptions and give it this address as the request URL.",
 };
 
-export const SECRET_WAYS = ["keep", "make", "paste", "reference"] as const;
+const SECRET_WAYS = ["keep", "make", "paste", "reference"] as const;
 export type SecretWay = (typeof SECRET_WAYS)[number];
 export const SECRET_LABELS: Record<SecretWay, string> = {
   keep: "Keep the secret it has",

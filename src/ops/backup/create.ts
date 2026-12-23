@@ -40,7 +40,7 @@ import { readExactly, throughTransform } from "./streams.js";
 const MIN_PASSPHRASE = 12;
 
 /** scrypt cost: N = 2^17, r = 8, p = 1 needs 128 MiB and takes about half a second. */
-export const DEFAULT_SCRYPT_N = 2 ** 17;
+const DEFAULT_SCRYPT_N = 2 ** 17;
 
 const SCRYPT_R = 8;
 

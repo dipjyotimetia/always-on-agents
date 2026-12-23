@@ -12,7 +12,6 @@ import { isVaultRef, loadSecretCatalog } from "../src/secrets/catalog.js";
 import { getSecretsView } from "../src/http/ui/api.js";
 import { createIngressServer } from "../src/http/server.js";
 import {
-  debitAccount,
   fundAccount,
   inboxAccount,
   LedgerError,
@@ -99,12 +98,13 @@ describe("spend wallet", () => {
     expect(walletTotals(runtime.db, account).availableMicros).toBe(1_500_000);
   });
 
-  it("rejects a debit that the balance cannot cover, and rolls back a failed fund", () => {
+  it("rejects a hold that the balance cannot cover, and rolls back a failed fund", () => {
     expect(() =>
-      debitAccount(runtime.db, {
+      placeHold(runtime.db, {
         accountId: account,
+        ttlMs: 60_000,
         amount: 1,
-        idempotencyKey: "spend-1",
+        idempotencyKey: "hold-1",
         reason: "no funds",
         actor: "runtime",
       }),

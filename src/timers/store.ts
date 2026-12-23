@@ -21,7 +21,7 @@ export type TimerRow = {
   updated_at: string;
 };
 
-export function countActiveFollowups(db: Db, inboxId: string): number {
+function countActiveFollowups(db: Db, inboxId: string): number {
   const row = db
     .query<{ c: number }, [string]>(
       `SELECT COUNT(*) AS c FROM timers

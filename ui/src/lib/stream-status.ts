@@ -12,7 +12,7 @@ export function useStreamStatus(): LiveStatus {
  * While the live feed is connected, "changed" frames drive refetches and a
  * query polls only as a slow safety net. Without the feed it polls at `ms`.
  */
-export const SAFETY_POLL_MS = 60_000;
+const SAFETY_POLL_MS = 60_000;
 
 export function usePollInterval(ms: number): number {
   return useStreamStatus() === "live" ? Math.max(ms, SAFETY_POLL_MS) : ms;

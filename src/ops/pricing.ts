@@ -75,7 +75,7 @@ export type ResolvedPrice = Rates & {
  */
 const OPENAI_LONG = 272_000;
 
-export const BUILTIN_PRICES: readonly PriceRow[] = [
+const BUILTIN_PRICES: readonly PriceRow[] = [
   // Anthropic
   { provider: "anthropic", model: "claude-fable-5-2", input: 8, output: 40, cacheWrite: 10, cacheRead: 0.2 },
   { provider: "anthropic", model: "claude-opus-5-5", input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
@@ -210,7 +210,7 @@ type Cached = { key: string; rows: PriceRow[]; error: string | null; present: bo
 const overrideCache = new Map<string, Cached>();
 
 /** Parse pricing.json text. Throws with a message naming the problem. */
-export function parsePricingFile(text: string): PriceRow[] {
+function parsePricingFile(text: string): PriceRow[] {
   const parsed = overrideFile.safeParse(parseJson(text));
   if (!parsed.success) {
     const issue = parsed.error.issues[0];

@@ -152,7 +152,7 @@ export function writeMemoryFile(
 }
 
 /** Files whose format code owns: goals/ (set_goal) and buffer.md (buffer_note). */
-export function isManagedMemoryPath(normalized: string): boolean {
+function isManagedMemoryPath(normalized: string): boolean {
   const lower = normalized.toLowerCase();
   return lower === BUFFER_FILE || lower === GOALS_DIR || lower.startsWith(`${GOALS_DIR}/`);
 }

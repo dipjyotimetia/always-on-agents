@@ -95,11 +95,6 @@ const LIST_TIMEOUT_MS = 20_000;
 
 const waiters = new Map<string, Waiter>();
 
-export function clearMcpCache(): void {
-  for (const waiter of waiters.values()) waiter.reject(new Error("MCP client cache was cleared"));
-  waiters.clear();
-}
-
 export async function mcpToolDefinitions(db: Db, signal: AbortSignal): Promise<ToolDef[]> {
   const lists = await Promise.all(
     listEnabledRuntime(db).map(async (server) => {

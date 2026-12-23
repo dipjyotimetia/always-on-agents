@@ -34,7 +34,7 @@ export function appVersion(): string {
 }
 
 /** Source revision: stamped into an executable, or AOA_COMMIT from the image. */
-export function appCommit(): string | undefined {
+function appCommit(): string | undefined {
   return buildInfo()?.commit ?? (process.env["AOA_COMMIT"]?.trim() || undefined);
 }
 

@@ -11,7 +11,7 @@ import { withTransaction, type Db } from "../core/db.js";
 export const PRUNE_BATCH = 1_000;
 
 /** How long a tool replay entry is kept: long enough for any retry of the same run. */
-export const TOOL_REPLAY_TTL_DAYS = 7;
+const TOOL_REPLAY_TTL_DAYS = 7;
 
 export type PruneResult = {
   toolReplays: number;

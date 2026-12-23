@@ -149,7 +149,7 @@ function skipUsedOutboxIds(db: Database, now = Date.now()): void {
  * Make restored state safe to resume: nothing was running when the restored
  * process starts, but rows say otherwise.
  */
-export function reconcileAfterRestore(db: Database): ReconcileReport {
+function reconcileAfterRestore(db: Database): ReconcileReport {
   db.run("DELETE FROM operator_sessions");
   skipUsedOutboxIds(db);
   const inboxes = db

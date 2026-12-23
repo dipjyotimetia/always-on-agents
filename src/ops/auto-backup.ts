@@ -162,7 +162,7 @@ export function latestBackupAge(config: Pick<Config, "backupsDir">, now = Date.n
  * Run the backup in a child process: snapshotting and checking a large database
  * blocks, and the worker must keep renewing its lease meanwhile.
  */
-export function backupInChild(signal: AbortSignal): Promise<void> {
+function backupInChild(signal: AbortSignal): Promise<void> {
   const [file = process.execPath, ...args] = selfCommand();
   return new Promise((resolve, reject) => {
     const child = spawn(file, [...args, "backup", "--managed"], {

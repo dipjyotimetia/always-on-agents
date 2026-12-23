@@ -197,7 +197,7 @@ export function getSessionDetail(db: Db, sessionKey: string, traceUrlTemplate?: 
 type PendingCall = { status: string; sessionKey: string; toolName: string; arguments: string };
 
 /** Adds what the operator should know before deciding to each row; decided calls only keep the origin. */
-export function withApprovalContext<T extends PendingCall>(db: Db, config: Config, rows: T[]): (T & ApprovalContext)[] {
+function withApprovalContext<T extends PendingCall>(db: Db, config: Config, rows: T[]): (T & ApprovalContext)[] {
   const policy = rows.some((row) => row.status === "pending") ? getPolicyView(config).policy : null;
   const taintOf = db.query<{ tainted: number }, [string]>("SELECT tainted FROM sessions WHERE session_key = ?");
   return rows.map((row) => {

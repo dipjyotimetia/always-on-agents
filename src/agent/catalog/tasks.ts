@@ -7,7 +7,7 @@ import type { AgentMessage } from "../types.js";
 import { type CatalogEntry, argText, defineSchema, defineTool, fail, ok } from "./define.js";
 
 /** Largest parent transcript, in JSON characters, that spawn_task copies into a fork. */
-export const MAX_FORK_CHARS = 200_000;
+const MAX_FORK_CHARS = 200_000;
 
 export const TASK_TOOLS: readonly CatalogEntry[] = [
   defineSchema(

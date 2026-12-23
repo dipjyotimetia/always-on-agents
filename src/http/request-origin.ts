@@ -5,7 +5,7 @@ import type { HandlerDeps } from "./deps.js";
 import { HttpError } from "./errors.js";
 import { fromTrustedProxy, publicHost, viaPublicOrigin } from "./proxy-trust.js";
 
-export function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {
+function allowedHostValues(config: Config, port: number | undefined = config.port): Set<string> {
   const hosts = new Set<string>(["localhost", "127.0.0.1", "[::1]"].flatMap((host) => [host, `${host}:${port}`]));
   for (const host of config.allowedHosts) hosts.add(host.toLowerCase());
   const proxied = publicHost(config);

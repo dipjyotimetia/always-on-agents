@@ -6,7 +6,7 @@ import { priceFor, priceTable, pricingFileStatus, type PricingFileStatus } from 
 export type ConfiguredModel = { use: string; provider: string; model: string; source: string };
 
 /** Every model this configuration can call: primary, BRAIN_FALLBACK, and custom agents' models. */
-export function configuredModels(config: Config): ConfiguredModel[] {
+function configuredModels(config: Config): ConfiguredModel[] {
   const { brain: primary } = brainLabel(config);
   const wanted: Array<{ use: string; provider: string; model: string }> = [
     { use: "primary", provider: primary, model: defaultModel(config, primary) },

@@ -11,7 +11,6 @@ import {
   finishOutboxAttempt,
   reclaimStaleSending,
   resolveDelivery,
-  retryOutbox,
 } from "../src/outbox/store.js";
 import { captureWorkspace, stageWorkspace } from "../src/tools/workspace.js";
 
@@ -36,7 +35,7 @@ it("holds stale sends for reconciliation without reclaiming a healthy job or acc
   db.run("UPDATE outbox SET updated_at='2000-01-01' WHERE id=?", [row.id]);
   expect(reclaimStaleSending(db)).toBe(1);
   expect(claimPendingOutbox(db)).toHaveLength(0);
-  expect(retryOutbox(db, row.id)).toBe(false);
+  expect(resolveDelivery(db, row.id, "retry")).toBe(false);
   expect(resolveDelivery(db, row.id, "sent")).toBe(true);
   expect(resolveDelivery(db, row.id, "missing")).toBe(false);
   expect(finishOutboxAttempt(db, previous, { type: "failed", reason: "late", retry: true, refusals: 1 })).toBe(false);

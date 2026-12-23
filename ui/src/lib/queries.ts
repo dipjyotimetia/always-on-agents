@@ -28,16 +28,16 @@ export { keys };
  * frames refetch what changed and these drop to a slow safety net
  * (usePollInterval). The system view always polls: host metrics have no events.
  */
-export const DASHBOARD_POLL_MS = 6_000;
-export const APPROVALS_POLL_MS = 10_000;
-export const SYSTEM_POLL_MS = 10_000;
-export const SESSION_POLL_MS = 6_000;
+const DASHBOARD_POLL_MS = 6_000;
+const APPROVALS_POLL_MS = 10_000;
+const SYSTEM_POLL_MS = 10_000;
+const SESSION_POLL_MS = 6_000;
 
 /** Pages and plugins change outside the database, so these have no change topic either. */
-export const PLUGINS_POLL_MS = 15_000;
+const PLUGINS_POLL_MS = 15_000;
 const SIGN_IN_POLL_MS = 3_000;
-export const BROWSER_TABS_POLL_MS = 4_000;
-export const BROWSER_HELD_POLL_MS = 1_500;
+const BROWSER_TABS_POLL_MS = 4_000;
+const BROWSER_HELD_POLL_MS = 1_500;
 
 export const useDashboard = () =>
   useQuery({

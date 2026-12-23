@@ -134,7 +134,7 @@ function route(spec: RouteSpec): Route {
 
 /* ---------- shared field schemas ---------- */
 
-export const MAX_MESSAGE_CHARS = 20_000;
+const MAX_MESSAGE_CHARS = 20_000;
 
 /** A query integer, clamped into range; anything unparsable is the fallback. */
 function int(min: number, max: number, fallback: number) {

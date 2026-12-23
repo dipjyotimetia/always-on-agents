@@ -10,7 +10,7 @@ import { loadPolicy } from "../src/policy/policy.js";
 import { loadSecretCatalog } from "../src/secrets/catalog.js";
 import { expandEnv, loadMcpConfig } from "../src/tools/mcp.js";
 import { readFileTool } from "../src/tools/fs.js";
-import { bwrapArgs, hasBwrap, runCommand } from "../src/tools/sandbox.js";
+import { bwrapArgs, probeBwrap, runCommand } from "../src/tools/sandbox.js";
 
 let root: string;
 let before: NodeJS.ProcessEnv;
@@ -160,7 +160,7 @@ describe("folders that overlap", () => {
     expect(() => loadConfig()).toThrow("take the path out of SANDBOX_HIDE_PATHS");
   });
 
-  it.if(hasBwrap())("hides a folder also where a linked read root shows it", async () => {
+  it.if(probeBwrap().ok)("hides a folder also where a linked read root shows it", async () => {
     file("home/.ssh/id", "PRIVATE-KEY");
     file("home/notes", "plain");
     symlinkSync(path.join(root, "home"), path.join(root, "home-link"));

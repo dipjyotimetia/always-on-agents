@@ -8,7 +8,7 @@ import { APPROVABLE_RUNTIME_TOOLS, TOOL_DEFS } from "../src/agent/tool-registry.
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { DeliveryRejected, DeliveryUnreachable, runDispatcher } from "../src/outbox/dispatcher.js";
-import { enqueueOutbox, retryOutbox } from "../src/outbox/store.js";
+import { enqueueOutbox, resolveDelivery } from "../src/outbox/store.js";
 import { PluginHost } from "../src/plugins/host.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { BROWSER_TOOLS } from "../src/tools/browser.js";
@@ -254,7 +254,7 @@ describe("plugin delivery", () => {
     for (let at = 0; at < 4; at++) expect(await attempt(new DeliveryRejected("no"))).toBe("pending");
     expect(await attempt(new DeliveryRejected("no"))).toBe("failed");
     // The operator's retry starts over.
-    expect(retryOutbox(runtime.db, row.id)).toBe(true);
+    expect(resolveDelivery(runtime.db, row.id, "retry")).toBe(true);
     expect(await attempt(new DeliveryRejected("no"))).toBe("pending");
   });
 });

@@ -41,7 +41,7 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
 }
 
 /** A brain for one provider, with an optional model override. */
-export function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
+function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
   return labeled(createUnlabeledBrain(config, kind, model), kind, model ?? defaultModel(config, kind));
 }
 

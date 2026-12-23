@@ -118,7 +118,7 @@ export function openStream(handlers: StreamHandlers): () => void {
 }
 
 /** The known topics of a "changed" frame; unknown ones are dropped. */
-export function parseChanged(data: unknown): ChangeTopic[] {
+function parseChanged(data: unknown): ChangeTopic[] {
   if (!isRecord(data)) return [];
   const { topics } = data;
   if (!Array.isArray(topics)) return [];

@@ -61,10 +61,6 @@ export function probeBwrap(): BwrapProbe {
   return probe;
 }
 
-export function hasBwrap(): boolean {
-  return probeBwrap().ok;
-}
-
 /** Variables a sandboxed command may inherit. Everything else, including API keys, is dropped. */
 const ENV_ALLOWLIST: readonly string[] = ["PATH", "LANG", "LC_ALL", "TZ", "TERM", "USER", "LOGNAME", "SHELL"];
 

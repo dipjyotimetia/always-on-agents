@@ -1,6 +1,6 @@
 import type { Db } from "./db.js";
 
-export function dayKey(d = new Date()): string {
+function dayKey(d = new Date()): string {
   return d.toISOString().slice(0, 10);
 }
 

@@ -132,7 +132,7 @@ const GIT_ARG =
 const GIT_REFUSED = "(?![\\s\\S]*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
 
 /** One read-only program and plain arguments, matched against the whole command. */
-export const READ_ONLY_COMMAND =
+const READ_ONLY_COMMAND =
   `^(?:(?:ls|pwd|cat|head|tail|wc|grep)(?: ${PLAIN}*)?` +
   `|${GIT_REFUSED}git (?:status|log|diff|show)(?: +${GIT_ARG})* *` +
   // Only flags that list: a name after `git branch` creates a branch, and -D, -f or -m change one.

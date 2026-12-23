@@ -6,7 +6,7 @@ import { span, type SpanHandle } from "../ops/telemetry/spans.js";
 import type { Brain, BrainInput, BrainOutput, ModelUsage, TokenUsage, ToolCall, ToolResult } from "./types.js";
 
 /** Usage a provider reported, or the runtime's estimate when it reported none. */
-export function usageOrEstimate(
+function usageOrEstimate(
   output: BrainOutput,
   messages: BrainInput["messages"],
 ): { usage: TokenUsage; estimated: boolean } {

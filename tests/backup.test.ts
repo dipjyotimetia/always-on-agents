@@ -25,7 +25,7 @@ import { verifyBackup } from "../src/ops/backup/read.js";
 import { listArchives } from "../src/ops/backup/files.js";
 import { assertSafeEntryPath, BackupError } from "../src/ops/backup/format.js";
 import { createBackup } from "../src/ops/backup/create.js";
-import { claimPendingOutbox, enqueueOutbox, resolveDelivery, retryOutbox } from "../src/outbox/store.js";
+import { claimPendingOutbox, enqueueOutbox, resolveDelivery } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
 import { createFollowup } from "../src/timers/store.js";
 import { resolveForRead } from "../src/tools/fs.js";
@@ -229,7 +229,7 @@ describe("backup and restore", () => {
       expect(uncertain?.status).toBe("failed");
       expect(uncertain?.meta).toContain('"uncertain":true');
       // ...until the operator queues it again.
-      expect(retryOutbox(runtime.db, ids.sending)).toBe(false);
+      expect(resolveDelivery(runtime.db, ids.sending, "retry")).toBe(false);
       expect(resolveDelivery(runtime.db, ids.sending, "missing")).toBe(true);
       expect(claimPendingOutbox(runtime.db).map((row) => row.id)).toEqual([ids.sending]);
       const lease = runtime.db

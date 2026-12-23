@@ -47,7 +47,7 @@ export const CONNECT_FIRST = "Connect this server from the control UI";
 
 const quiet = { debug() {}, warn() {}, error() {} };
 
-export function advertisedCapabilities(
+function advertisedCapabilities(
   capabilities: McpCapabilityConfig,
   authType: RuntimeMcpServer["authType"],
 ): ClientCapabilities {

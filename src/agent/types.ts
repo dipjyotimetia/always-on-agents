@@ -1,6 +1,3 @@
-/** Built-in tool names, plus mcp__<server>__<tool> names from configured MCP servers. */
-export type ToolName = string;
-
 export interface ToolCall {
   id: string;
   name: string;

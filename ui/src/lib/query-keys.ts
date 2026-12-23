@@ -39,7 +39,7 @@ export const keys = {
 } as const;
 
 /** What each "changed" topic of the live feed can change. */
-export const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
+const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
   // A conversation shows which of its messages wait or failed.
   events: [keys.dashboard, ["events"], ["session"], keys.tasks, keys.webhooks, keys.schedules],
   outbox: [keys.dashboard, keys.outbox],

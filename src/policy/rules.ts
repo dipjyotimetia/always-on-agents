@@ -60,7 +60,7 @@ export type RuleDraft = {
   days?: number | undefined;
 };
 
-export const DEFAULT_ALLOW_DAYS = 90;
+const DEFAULT_ALLOW_DAYS = 90;
 const MAX_DAYS = 365;
 const MAX_RULES = 100;
 

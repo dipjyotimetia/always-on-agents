@@ -50,7 +50,7 @@ export function isGoalStatus(value: unknown): value is GoalStatus {
   return GOAL_STATUSES.some((status) => status === value);
 }
 
-export function goalPath(slug: string): string {
+function goalPath(slug: string): string {
   return `${GOALS_DIR}/${slug}.md`;
 }
 
@@ -59,7 +59,7 @@ function assertSlug(slug: string): void {
     throw new Error("goal slug must be 1-64 lowercase letters, digits and hyphens, starting with a letter or digit");
 }
 
-export function renderGoal(goal: Goal): string {
+function renderGoal(goal: Goal): string {
   const sections = SECTIONS.map(([key, title]) => `## ${title}\n${goal[key].trim() || "(none)"}`);
   return [
     "---",
@@ -75,7 +75,7 @@ export function renderGoal(goal: Goal): string {
   ].join("\n");
 }
 
-export function parseGoal(slug: string, text: string): Goal {
+function parseGoal(slug: string, text: string): Goal {
   const { meta, body } = parseFrontmatter(text);
   const { status, created, updated, provenance } = meta;
   const fields: Record<(typeof SECTIONS)[number][0], string> = { outcome: "", doneWhen: "", state: "", nextStep: "" };
