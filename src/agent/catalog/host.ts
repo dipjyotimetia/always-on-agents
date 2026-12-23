@@ -17,9 +17,13 @@ export const HOST_TOOLS: readonly CatalogEntry[] = [
     { path: { type: "string", description: "Absolute path, or relative to the workspace." } },
     ["path"],
   ),
-  defineSchema("list_dir", "List a directory in the workspace or another readable root.", {
-    path: { type: "string", description: "Directory path; defaults to the workspace." },
-  }),
+  defineSchema(
+    "list_dir",
+    "List a directory in the workspace or another readable root. Each line is a type (d folder, f file, l link), a space and the name.",
+    {
+      path: { type: "string", description: "Directory path; defaults to the workspace." },
+    },
+  ),
   defineSchema(
     "search_files",
     "Search file contents with a regular expression (ripgrep).",
@@ -51,7 +55,7 @@ export const HOST_TOOLS: readonly CatalogEntry[] = [
   ),
   defineSchema(
     "run_command",
-    "Run a shell command in the workspace inside the sandbox (no network unless enabled, no access to runtime data or credentials). The operator policy may require approval.",
+    "Run a shell command in the workspace inside the sandbox (no network unless enabled, no access to runtime data or credentials). Unless the operator has allowed the command, it waits for their approval, and that ends the run before you can answer. So find and read files with read_file, list_dir and search_files, and read their results before you turn to a command. After you write or change code, do run it or its tests with this, even when that has to wait.",
     {
       command: { type: "string", description: "Shell command for /bin/sh -c." },
       cwd: { type: "string", description: "Working directory inside the workspace." },

@@ -354,8 +354,11 @@ function systemPrompt(
     task
       ? "Work inside the task snapshot using relative paths."
       : `Workspace (writable): ${config.workspaceDir}. Readable roots: ${config.readRoots.join(", ")}.`,
-    "Use tools. Do not claim work is done without evidence — use mark_progress_complete.",
-    "For independent subtasks, use delegate to run subagents in parallel; use spawn_task for long jobs that should continue in the background, and list_tasks and cancel_task to check on or stop them.",
+    task || config.autoNotifyBareText
+      ? ""
+      : "End a run with notify_user when the operator should know something, such as the answer to what they asked, or with record_silence when nothing is worth sending. Plain text at the end of a run is not sent to them.",
+    "Say that work is done only when a tool result shows it; code you wrote or changed needs a run of it or its tests. mark_progress_complete closes a progress file once its evidence is verified.",
+    "Use delegate when a job splits into independent parts that are each large enough for a subagent, which starts without your context; do small parts yourself. Use spawn_task for long jobs that should continue in the background, and list_tasks and cancel_task to check on or stop them.",
     "Before an old part of a long session is compacted, save anything you will need later with write_memory. Use search_memory for your notes and search_sessions for earlier conversations; do that before you ask the operator something they may have told you.",
     "When a durable preference, decision, correction or lesson comes up, record it with buffer_note rather than rewriting notes mid-conversation; the dream routine merges the buffer into notes.",
     pendingNotes(config.memoryDir),
@@ -364,7 +367,7 @@ function systemPrompt(
     events.some((event) => event.source === "email") ? EMAIL_GUIDANCE : "",
     services?.plugins?.guidance(events) ?? "",
     interruptedNote(events),
-    "High-risk actions must use request_approval or proxied_request. A tool result starting with deferred: means an operator must approve it; end the run.",
+    "High-risk actions must use request_approval or proxied_request. A tool result starting with deferred: means an operator must approve it, and the run ends there: before a call that may wait for approval, do what you can without it, and when you already have the answer to a question, send that instead.",
     "wallet_balance shows the spend purse when one has been funded. You cannot add credits.",
   ]
     .filter(Boolean)

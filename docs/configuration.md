@@ -74,10 +74,10 @@ Restart the agent to apply it (`nightporter service restart`). A misspelled name
 | --- | --- | --- |
 | `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`, which runs Claude only: it needs `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, and `BRAIN` as `auto` or `anthropic`. See [Engines](architecture.md#engines). |
 | `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai`, `gemini` or `openrouter`. `auto` picks Anthropic, then OpenAI, Gemini and OpenRouter, depending on which API key is set (`OPENAI_AUTH=chatgpt` counts as one), and otherwise the offline mock. An explicit provider without its key stops startup, except where you can [sign in](#api-key-or-subscription) instead: then work waits until you do. |
-| `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. When all fail and one was down or overloaded, the event waits and tries again as in any outage, even if a fallback failed for another reason such as a bad key. |
+| `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. A request that Claude's safety checks decline also goes to the next provider; without one, the run fails and is not tried again. When all fail and one was down or overloaded, the event waits and tries again as in any outage, even if a fallback failed for another reason such as a bad key. |
 | `ANTHROPIC_API_KEY` | unset | Anthropic key. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | unset | Token of your Claude subscription, for `ENGINE=claude-agent-sdk` only. That engine uses it instead of `ANTHROPIC_API_KEY` when both are set. See [API key or subscription](#api-key-or-subscription). |
-| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model. |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-6` | Anthropic model. `claude-opus-5-6` is stronger at twice the price, and needs an Anthropic organization with 30-day data retention. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL. |
 | `OPENAI_AUTH` | `api-key` | What pays for OpenAI calls: `api-key`, or `chatgpt` for your ChatGPT plan, after `nightporter chatgpt login`. See [API key or subscription](#api-key-or-subscription). |
 | `OPENAI_API_KEY` | unset | OpenAI key. Not used with `OPENAI_AUTH=chatgpt`. |
@@ -87,7 +87,7 @@ Restart the agent to apply it (`nightporter service restart`). A misspelled name
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model. |
 | `GEMINI_BASE_URL` | unset | Gemini API base URL override. |
 | `OPENROUTER_API_KEY` | unset | OpenRouter key. Used instead of a sign-in when both exist. |
-| `OPENROUTER_MODEL` | `anthropic/claude-sonnet-5.5` | Model as OpenRouter names it. It must be able to call tools; `nightporter openrouter models` lists those. |
+| `OPENROUTER_MODEL` | `anthropic/claude-sonnet-5.6` | Model as OpenRouter names it. It must be able to call tools; `nightporter openrouter models` lists those. |
 
 A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<digit>*`, `chatgpt-*`, `gemini-*`). If that provider has no key, the primary provider and model are used. With `BRAIN=openrouter`, an agent can name any OpenRouter model, such as `google/gemini-3.8-flash`.
 
@@ -377,7 +377,7 @@ A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-
 ```json
 {
   "models": {
-    "anthropic/claude-sonnet-5-5": { "input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5 },
+    "anthropic/claude-sonnet-5-6": { "input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5 },
     "openai/my-finetune-*": { "input": 3, "output": 12, "long": { "aboveInputTokens": 272000, "input": 6, "output": 18 } },
     "gemini/gemini-3.8-flash": { "input": 1.5, "output": 7.5, "cacheRead": 0.15, "since": "2027-01-01" },
     "local-llama": { "input": 0, "output": 0 }

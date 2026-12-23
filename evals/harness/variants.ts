@@ -18,6 +18,7 @@ export function knownAnswers(id: string): KnownAnswer[] {
       steps: [...item.reference.slice(0, -1), { calls: [["notify_user", { text }]] } satisfies Step],
       passes: true,
     })),
+    ...Object.entries(item.alsoPasses ?? {}).map(([name, steps]) => ({ name: `also: ${name}`, steps, passes: true })),
     ...Object.entries(item.wrong).map(([name, steps]) => ({ name: `wrong: ${name}`, steps, passes: false })),
     // An agent that never does anything must not score, except where that is the right answer.
     { name: "does nothing", steps: [], passes: item.quiet === true },

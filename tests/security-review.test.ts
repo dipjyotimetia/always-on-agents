@@ -111,17 +111,12 @@ describe("checkpoints", () => {
   it("never run programs named by a repository inside the workspace", async () => {
     const nested = path.join(workspace, "nested");
     mkdirSync(nested);
+    // Without the developer's own settings: a tool that follows git there looks into the repository itself.
     const git = (...args: string[]) => {
-      const result = Bun.spawnSync([
-        "git",
-        "-C",
-        nested,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@example.com",
-        ...args,
-      ]);
+      const result = Bun.spawnSync(
+        ["git", "-C", nested, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+        { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } },
+      );
       expect(result.exitCode).toBe(0);
     };
     git("init", "-q");

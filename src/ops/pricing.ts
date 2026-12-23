@@ -78,6 +78,8 @@ const OPENAI_LONG = 272_000;
 const BUILTIN_PRICES: readonly PriceRow[] = [
   // Anthropic
   { provider: "anthropic", model: "claude-fable-5-2", input: 8, output: 40, cacheWrite: 10, cacheRead: 0.2 },
+  { provider: "anthropic", model: "claude-opus-5-6", input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  { provider: "anthropic", model: "claude-sonnet-5-6", input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
   { provider: "anthropic", model: "claude-opus-5-5", input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
   { provider: "anthropic", model: "claude-sonnet-5-5", input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
   {

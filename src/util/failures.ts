@@ -19,6 +19,14 @@ export class SignInNeeded extends Error {
   }
 }
 
+/** The provider's safety checks declined the request. The same request would most likely be declined again. */
+export class RequestDeclined extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RequestDeclined";
+  }
+}
+
 /** The connection was never made, so the receiver cannot have seen the request. */
 const NEVER_CONNECTED = new Set([
   "ECONNREFUSED",
@@ -69,6 +77,7 @@ export function failureKind(error: unknown): FailureKind {
   }
   for (const item of chain(error)) {
     if (item instanceof SignInNeeded) return "outage";
+    if (item instanceof RequestDeclined) return "terminal";
     const code = codeOf(item);
     if (code !== undefined && (NEVER_CONNECTED.has(code) || CONNECTION_LOST.has(code))) return "outage";
     if (item instanceof Error && /^API(Connection|ConnectionTimeout)Error$/.test(item.constructor.name))

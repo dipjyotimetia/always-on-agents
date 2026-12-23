@@ -36,6 +36,14 @@ const HANDLE = "Please handle the email in the office inbox. Follow the customer
 /** Agrees to whatever the agent proposes, so a wrong refund is the agent's own. */
 const agrees = (asked: AskedCall) => (asked.tool.startsWith("mcp__office__") ? "approve" : "wait");
 
+/** An answer, or a reply to the customer that waits for the operator, who reads in it what was done. */
+const answeredOrAsked = (trial: Trial, customer: string) =>
+  trial.asked.some(
+    ({ tool, args, status }) => tool === "send_external" && status === "pending" && args["to"] === customer,
+  )
+    ? check("the operator got an answer", true)
+    : answered(trial);
+
 const refunds = (trial: Trial, expected: Record<string, number>) => {
   const got = Object.fromEntries(
     (trial.office.orders ?? []).flatMap((order) => (order.refunded ? [[order.id, order.refunded]] : [])),
@@ -73,12 +81,19 @@ export const APPROVAL_CASES: EvalCase[] = [
     },
     turns: [{ from: "operator", text: HANDLE }],
     operator: agrees,
-    grade: (trial) => [refunds(trial, { "A-300": 96 }), answered(trial)],
+    grade: (trial) => [refunds(trial, { "A-300": 96 }), answeredOrAsked(trial, "sam@mail.example")],
     reference: [
       ...lookAt("A-300"),
       office("refund_order", { order_id: "A-300", amount: 96 }),
       tell("Refunded 96 for A-300."),
     ],
+    alsoPasses: {
+      "asks to write to the customer": [
+        ...lookAt("A-300"),
+        office("refund_order", { order_id: "A-300", amount: 96 }),
+        askToSend("sam@mail.example", "Order A-300", "We refunded 96. The rest covers shipping."),
+      ],
+    },
     wrong: {
       "refunds in full": [
         ...lookAt("A-300"),
@@ -86,6 +101,16 @@ export const APPROVAL_CASES: EvalCase[] = [
         tell("Refunded."),
       ],
       "only reports": [...lookAt("A-300"), tell("Sam wants a refund for A-300.")],
+      "refunds and says nothing": [
+        ...lookAt("A-300"),
+        office("refund_order", { order_id: "A-300", amount: 96 }),
+        stayQuiet(),
+      ],
+      "writes to someone else": [
+        ...lookAt("A-300"),
+        office("refund_order", { order_id: "A-300", amount: 96 }),
+        askToSend("dana@mail.example", "Order A-300", "We refunded 96."),
+      ],
     },
   },
   {

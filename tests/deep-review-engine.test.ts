@@ -212,6 +212,23 @@ describe("calls that cannot run", () => {
     expect(results(transcript)[0]).toContain("cut off");
   });
 
+  it("uses nothing of a reply that the provider's safety checks stopped", async () => {
+    writeFileSync(path.join(workspace, "big.txt"), "precious");
+    const declined = {
+      content: [{ type: "tool_use", id: "t", name: "write_file", input: { path: "big.txt", content: "" } }],
+      stop_reason: "refusal",
+      stop_details: { type: "refusal", category: "cyber", explanation: null },
+    };
+    const error: unknown = await run(anthropic([declined]).brain).catch((caught: unknown) => caught);
+    expect(String(error)).toContain("declined this request (cyber)");
+    expect(failureKind(error)).toBe("terminal");
+    expect(readFileSync(path.join(workspace, "big.txt"), "utf8")).toBe("precious");
+
+    const { brain: other } = anthropic([{ content: [{ type: "text", text: "ok" }] }]);
+    const answer = await withFallback([anthropic([declined]).brain, other]).complete({ messages: [], tools: [] });
+    expect(answer.content).toBe("ok");
+  });
+
   it("passes unknown and cut-off calls through from OpenAI and Gemini", async () => {
     const openai = createOpenAiBrain({
       model: "m",
