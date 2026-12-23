@@ -771,6 +771,10 @@ export type ElicitationField = {
   required: boolean;
   title?: string;
   enumValues?: string[];
+  /** What to show for each of `enumValues`, when the server named them. */
+  enumTitles?: string[];
+  /** Several of `enumValues` may be chosen. */
+  multiple?: boolean;
 };
 
 export type ElicitationRequestView = {

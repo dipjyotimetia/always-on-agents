@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
+import { tracedComplete } from "../src/agent/traced.js";
 import { chatGptToken } from "../src/agent/brains/chatgpt-auth.js";
 import { waitForReply, whyBlocked } from "../src/cli/chat.js";
 import { loadConfig, type Config } from "../src/core/config.js";
@@ -12,7 +13,7 @@ import { createDiscordAdapter, type DiscordOptions } from "../src/gateway/discor
 import { claimSessionBatch, insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { listTasks, stopTask } from "../src/inbox/tasks.js";
 import { assertFetchableUrl } from "../src/mcp/protocol.js";
-import { buildInputResponses } from "../src/mcp/store.js";
+import { buildInputResponses, viewsFor } from "../src/mcp/store.js";
 import {
   createWebhookDelivery,
   DeliveryRejected,
@@ -347,6 +348,36 @@ describe("model providers", () => {
     }
   });
 
+  it("says when an answer was cut off at the output limit", async () => {
+    const client = {
+      chat: {
+        completions: {
+          create: () =>
+            Promise.resolve({
+              id: "1",
+              created: 0,
+              model: "m",
+              object: "chat.completion" as const,
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: "length" as const,
+                  logprobs: null,
+                  message: { role: "assistant" as const, content: "Half an ans", refusal: null },
+                },
+              ],
+            }),
+        },
+      },
+    };
+    const brain = createOpenAiBrain({ model: "m", client });
+    const input = { messages: [{ role: "user" as const, content: "x" }], tools: [] };
+    const say = async (purpose: "turn" | "compaction") =>
+      (await tracedComplete(brain, input, { config, agent: "main", purpose })).output.content;
+    expect(await say("turn")).toBe("Half an ans\n\n[This answer was cut off at the model's output limit.]");
+    expect(await say("compaction")).toBe("Half an ans");
+  });
+
   it("uses a ChatGPT token that is still good while its renewal fails, unless it was refused", async () => {
     const file = path.join(root, "chatgpt.json");
     const tokens = { access: "good", refresh: "r", expiresAt: Date.now() + 60_000 };
@@ -373,6 +404,32 @@ describe("MCP servers", () => {
     const manual = { ask: { method: "elicitation/create", params: { message: "?", requestedSchema } } };
     expect(buildInputResponses(manual, { ask: { action: "cancel" } })).toEqual({ ask: { action: "cancel" } });
     expect(buildInputResponses(manual, { ask: {} })).toEqual({ ask: { action: "accept", content: { must: false } } });
+  });
+
+  it("may offer choices with names, and several at once", () => {
+    const requestedSchema = {
+      type: "object",
+      properties: {
+        size: { type: "string", oneOf: [{ const: "s", title: "Small" }] },
+        old: { type: "string", enum: ["a"], enumNames: ["First"] },
+        tags: { type: "array", items: { type: "string", enum: ["x", "y"] } },
+        named: { type: "array", items: { anyOf: [{ const: "z", title: "Last" }] } },
+      },
+      required: ["tags"],
+    };
+    const manual = { ask: { method: "elicitation/create", params: { message: "?", requestedSchema } } };
+    expect(viewsFor(manual)[0]?.fields).toMatchObject([
+      { enumValues: ["s"], enumTitles: ["Small"] },
+      { enumValues: ["a"], enumTitles: ["First"] },
+      { enumValues: ["x", "y"], multiple: true },
+      { enumValues: ["z"], enumTitles: ["Last"], multiple: true },
+    ]);
+    const answer = (ask: unknown) => buildInputResponses(manual, { ask });
+    expect(answer({ size: "s", tags: ["y"], named: [] })).toEqual({
+      ask: { action: "accept", content: { size: "s", tags: ["y"] } },
+    });
+    expect(() => answer({ tags: ["q"] })).toThrow("not allowed");
+    expect(() => answer({ tags: [] })).toThrow("required");
   });
 
   it("may be on this machine's IPv6 address", () => {

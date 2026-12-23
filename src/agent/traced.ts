@@ -20,6 +20,13 @@ export function usageOrEstimate(
   return { usage: { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: 200 }, estimated: true };
 }
 
+/** An answer that hit the output limit reads as complete unless it says so. A summary is for the agent only. */
+function withCutOffNote(output: BrainOutput, purpose: ModelCallMeta["purpose"]): BrainOutput {
+  if (output.type !== "message" || !output.truncated || purpose === "compaction") return output;
+  const note = "[This answer was cut off at the model's output limit.]";
+  return { ...output, content: [output.content.trimEnd(), note].filter(Boolean).join("\n\n") };
+}
+
 export type ModelCallMeta = {
   config: Pick<Config, "costPerMTokIn" | "costPerMTokOut" | "pricingPath">;
   /** gen_ai.agent.name of the loop making the call. */
@@ -72,7 +79,7 @@ export async function tracedComplete(
       }
       let output: BrainOutput;
       try {
-        output = await brain.complete(input);
+        output = withCutOffNote(await brain.complete(input), meta.purpose);
       } catch (error) {
         const errorType = error instanceof Error ? error.name : "error";
         recordModelMetric(

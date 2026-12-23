@@ -68,7 +68,13 @@ export interface BrainServed {
 }
 
 export type BrainOutput =
-  | ({ type: "message"; content: string; usage?: TokenUsage } & BrainServed)
+  | ({
+      type: "message";
+      content: string;
+      usage?: TokenUsage;
+      /** The reply hit its length limit, so its end is missing. */
+      truncated?: boolean;
+    } & BrainServed)
   | ({
       type: "tool_calls";
       content?: string;

@@ -85,16 +85,17 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
         };
       });
       const content = geminiText(response);
+      const truncated = response.candidates?.[0]?.finishReason === FinishReason.MAX_TOKENS ? { truncated: true } : {};
       if (toolCalls.length > 0) {
         return {
           type: "tool_calls",
           ...(content ? { content } : {}),
           toolCalls,
           usage,
-          ...(response.candidates?.[0]?.finishReason === FinishReason.MAX_TOKENS ? { truncated: true } : {}),
+          ...truncated,
         };
       }
-      return { type: "message", content, usage };
+      return { type: "message", content, usage, ...truncated };
     },
   };
 }

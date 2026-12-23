@@ -105,7 +105,7 @@ const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
 const MAX_TEXT = 20_000;
 const REQUEST_TIMEOUT_MS = 30_000;
-/** Polls that may fail on one message before it is skipped. */
+/** Polls that may fail on one message before the later ones go first. */
 const MAX_FETCH_FAILURES = 5;
 /**
  * How far before the cursor each check looks again. AgentMail does not say who sets
@@ -271,8 +271,13 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         throw error;
       }
       fetchFailures.delete(messageId);
-      skip(messageId);
-      log.error("agentmail.message_skipped", { messageId, error: errorMessage(error) });
+      if (gone) skip(messageId);
+      // Tried again with the held mail, so an outage does not lose it.
+      else hold(messageId);
+      log.error(gone ? "agentmail.message_skipped" : "agentmail.message_postponed", {
+        messageId,
+        error: errorMessage(error),
+      });
       return false;
     }
     let full: AgentMailMessage;
@@ -298,7 +303,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     if (!held.includes(messageId)) writeState(heldKey, JSON.stringify([...held, messageId].slice(-MAX_HELD)));
   }
 
-  /** Take held mail that a person has released since. */
+  /** Take held mail that a person has released since, and mail that could not be downloaded before. */
   async function takeReleased(signal: AbortSignal | undefined): Promise<number> {
     const held = readHeld();
     if (held.length === 0 || Date.now() < nextHeldCheck) return 0;
@@ -311,7 +316,8 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         if (await take(messageId, signal)) added++;
       } catch (error) {
         hold(messageId);
-        throw error;
+        if (signal?.aborted) throw error;
+        log.warn("agentmail.held_check_failed", { messageId, error: errorMessage(error) });
       }
     }
     return added;

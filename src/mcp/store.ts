@@ -13,6 +13,7 @@ import { openText, sealText } from "../vault/seal.js";
 import {
   asRecord,
   isRecord,
+  isStringArray,
   parseJsonObject,
   recordOrEmpty,
   stringField,
@@ -525,7 +526,7 @@ export function buildInputResponses(manual: JsonObject, answers: unknown): JsonO
       const content: JsonObject = {};
       for (const field of fieldsFor(requestedSchema)) {
         const fieldValue = answerRecord[field.name];
-        if (fieldValue === undefined || fieldValue === "") {
+        if (fieldValue === undefined || fieldValue === "" || (Array.isArray(fieldValue) && fieldValue.length === 0)) {
           if (field.required && field.type !== "boolean") throw new McpConfigError(`${field.name} is required`);
           // An unticked box that the server did not require is no answer, not "no".
           if (!field.required) continue;
@@ -558,6 +559,12 @@ function coerceField(field: ElicitationField, value: unknown): unknown {
     if (field.type === "integer" && !Number.isInteger(number))
       throw new McpConfigError(`${field.name} must be an integer`);
     return number;
+  }
+  if (field.multiple) {
+    if (!isStringArray(value)) throw new McpConfigError(`${field.name} must be a list`);
+    if (field.enumValues && !value.every((item) => field.enumValues?.includes(item)))
+      throw new McpConfigError(`${field.name} has a value that is not allowed`);
+    return value;
   }
   if (typeof value !== "string") throw new McpConfigError(`${field.name} must be a string`);
   if (field.enumValues && !field.enumValues.includes(value))
@@ -677,7 +684,7 @@ function readToken(db: Db, id: string): StoredToken | null {
   };
 }
 
-function viewsFor(manual: JsonObject): ElicitationRequestView[] {
+export function viewsFor(manual: JsonObject): ElicitationRequestView[] {
   const views: ElicitationRequestView[] = [];
   for (const [key, request] of Object.entries(manual)) {
     if (!isRecord(request)) continue;
@@ -699,6 +706,31 @@ function viewsFor(manual: JsonObject): ElicitationRequestView[] {
   return views;
 }
 
+const MAX_CHOICES = 40;
+
+/** The values a field allows: a plain `enum`, perhaps with `enumNames`, or titled `oneOf` / `anyOf` entries. */
+function choicesOf(schema: JsonObject): Pick<ElicitationField, "enumValues" | "enumTitles"> {
+  const { enum: allowed, enumNames: names, oneOf: single, anyOf: several } = schema;
+  const titled = Array.isArray(single) ? single : several;
+  const all = Array.isArray(allowed)
+    ? allowed.map((value: unknown, at) => ({ value, title: Array.isArray(names) ? (names[at] as unknown) : undefined }))
+    : Array.isArray(titled)
+      ? titled.map((item) => ({ value: recordOrEmpty(item)["const"], title: recordOrEmpty(item)["title"] }))
+      : undefined;
+  if (!all) return {};
+  const choices = all
+    .flatMap(({ value, title }) =>
+      typeof value === "string" ? [{ value, title: typeof title === "string" ? title.slice(0, 120) : value }] : [],
+    )
+    .slice(0, MAX_CHOICES);
+  return {
+    enumValues: choices.map((choice) => choice.value),
+    ...(choices.some((choice) => choice.title !== choice.value)
+      ? { enumTitles: choices.map((choice) => choice.title) }
+      : {}),
+  };
+}
+
 function fieldsFor(schema: unknown): ElicitationField[] {
   const { properties, required: requiredNames } = recordOrEmpty(schema);
   if (!isRecord(properties)) return [];
@@ -709,15 +741,15 @@ function fieldsFor(schema: unknown): ElicitationField[] {
   for (const [name, property] of Object.entries(properties)) {
     if (!isRecord(property)) continue;
     const title = stringField(property, "title");
-    const { enum: allowed } = property;
+    const multiple = stringField(property, "type") === "array";
+    const choices = choicesOf(multiple ? recordOrEmpty(property["items"]) : property);
     fields.push({
       name,
       type: stringField(property, "type") ?? "string",
       required: required.has(name),
       ...(title !== undefined ? { title: title.slice(0, 120) } : {}),
-      ...(Array.isArray(allowed)
-        ? { enumValues: allowed.filter((item): item is string => typeof item === "string").slice(0, 40) }
-        : {}),
+      ...choices,
+      ...(multiple ? { multiple } : {}),
     });
   }
   return fields;

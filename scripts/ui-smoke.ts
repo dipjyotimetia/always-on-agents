@@ -403,6 +403,16 @@ function seedMcp({ db }: Runtime): void {
             properties: {
               project: { type: "string", title: "Project", enum: ["Billing", "Platform"] },
               urgent: { type: "boolean", title: "Mark as urgent" },
+              labels: {
+                type: "array",
+                title: "Labels",
+                items: {
+                  anyOf: [
+                    { const: "bug", title: "Bug" },
+                    { const: "ops", title: "Operations" },
+                  ],
+                },
+              },
             },
           },
         },
@@ -585,6 +595,15 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
     .query<{ c: number }, []>("SELECT COUNT(*) AS c FROM outbox WHERE status = 'failed'")
     .get()?.c;
   if (failed !== 0) fail(`deliveries: ${failed} still failed`);
+
+  // Fill in an MCP server's question, choosing several of one field. No run waits here for the answer.
+  await page.goto(`${base}/ui#/mcp`);
+  await settle(page);
+  await page.getByLabel("Project").selectOption("Billing");
+  await page.getByLabel("Bug").check();
+  await page.getByLabel("Operations").check();
+  if (!(await page.getByLabel("Bug").isChecked())) fail("mcp: a second choice replaced the first");
+  await shot(page, "action-mcp-question", true);
 
   // Add, edit and remove an MCP server.
   await page.goto(`${base}/ui#/mcp/new`);
