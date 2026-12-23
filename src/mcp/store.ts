@@ -518,8 +518,8 @@ export function buildInputResponses(manual: JsonObject, answers: unknown): JsonO
       continue;
     }
     if (method === "elicitation/create") {
-      if (action === "decline") {
-        responses[key] = { action: "decline" };
+      if (action === "decline" || action === "cancel") {
+        responses[key] = { action };
         continue;
       }
       const content: JsonObject = {};
@@ -527,7 +527,8 @@ export function buildInputResponses(manual: JsonObject, answers: unknown): JsonO
         const fieldValue = answerRecord[field.name];
         if (fieldValue === undefined || fieldValue === "") {
           if (field.required && field.type !== "boolean") throw new McpConfigError(`${field.name} is required`);
-          if (field.type !== "boolean") continue;
+          // An unticked box that the server did not require is no answer, not "no".
+          if (!field.required) continue;
         }
         content[field.name] = coerceField(field, fieldValue);
       }

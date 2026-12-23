@@ -22,8 +22,11 @@ export type Delivery = {
 /** Adapters may opt into automatic retry only when the receiver rejected the send. */
 export class DeliveryRejected extends Error {}
 
-/** The receiver could not be reached at all, so nothing was sent. Retried for longer than a refusal. */
+/** The receiver could not be reached or could not take the message now, so nothing was delivered. Retried for longer than a refusal. */
 export class DeliveryUnreachable extends DeliveryRejected {}
+
+/** Answers that say "try again later", such as from a proxy whose receiver restarts. */
+const TRY_LATER = new Set([408, 425, 429, 502, 503, 504]);
 
 /** Rethrow an error that proves no connection was made as DeliveryUnreachable. */
 export function throwIfUnreachable(error: unknown): void {
@@ -64,7 +67,10 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
       throw error;
     });
     await response.body?.cancel();
-    if (!response.ok) throw new DeliveryRejected(`delivery returned HTTP ${response.status}`);
+    if (response.ok) return;
+    const reason = `delivery returned HTTP ${response.status}`;
+    // The idempotency key makes a retry safe if the message had passed a proxy after all.
+    throw TRY_LATER.has(response.status) ? new DeliveryUnreachable(reason) : new DeliveryRejected(reason);
   };
 }
 

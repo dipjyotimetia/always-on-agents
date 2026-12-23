@@ -367,9 +367,8 @@ export function findTaskEvent(db: Db, inboxId: string, sessionKey: string): Inbo
 }
 
 /**
- * Claim the ready events of one session that no worker slot is running. A
- * session with an event waiting out a retry backoff is skipped, so its later
- * events never overtake the failed one.
+ * Claim the ready events of one session that no worker slot is running, up to the
+ * first one that waits out a retry backoff, so later events never overtake it.
  */
 export function claimSessionBatch(
   db: Db,
@@ -382,7 +381,7 @@ export function claimSessionBatch(
     // Busy sessions are excluded in SQL: filtering them after the LIMIT let one
     // session with a long backlog hide every other session from the claim.
     const candidates = db
-      .query<InboxEvent, [string, string, string]>(
+      .query<InboxEvent & { held_id: number | null }, [string, string, string]>(
         // Each session's first event in backoff is found once, not again for every event after it.
         `WITH held AS MATERIALIZED (
          SELECT session_key AS held_key, MIN(id) AS held_id FROM events
@@ -390,7 +389,7 @@ export function claimSessionBatch(
            -- An event held back by its routine's hourly limit has not failed; the rest need not wait.
            AND NOT (routine IS NOT NULL AND attempts = 0 AND outage_attempts = 0)
          GROUP BY session_key)
-       SELECT e.* FROM events e LEFT JOIN held ON held_key = e.session_key
+       SELECT e.*, held_id FROM events e LEFT JOIN held ON held_key = e.session_key
        WHERE e.inbox_id = ?1 AND e.status = 'pending'
          AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= ?2)
          AND (e.session_key IS NULL OR e.session_key NOT IN (SELECT value FROM json_each(?3)))
@@ -405,12 +404,12 @@ export function claimSessionBatch(
       first.session_key === null
         ? [first]
         : db
-            .query<InboxEvent, [string, string, string, number]>(
-              `SELECT * FROM events WHERE inbox_id = ? AND session_key = ? AND status = 'pending'
-         AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-       ORDER BY created_at ASC, id ASC LIMIT ?`,
+            .query<InboxEvent, [string, string, string, number | null, number]>(
+              `SELECT * FROM events WHERE inbox_id = ?1 AND session_key = ?2 AND status = 'pending'
+         AND (next_attempt_at IS NULL OR next_attempt_at <= ?3) AND (?4 IS NULL OR id < ?4)
+       ORDER BY created_at ASC, id ASC LIMIT ?5`,
             )
-            .all(inboxId, first.session_key, now, limit);
+            .all(inboxId, first.session_key, now, first.held_id, limit);
     const mark = db.query("UPDATE events SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?");
     for (const event of events) mark.run(now, event.id);
     return {

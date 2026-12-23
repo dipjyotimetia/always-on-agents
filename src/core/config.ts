@@ -758,7 +758,8 @@ function gatewayConfig(overrides: Partial<Config>): GatewayConfig {
     discordBotToken: overrides.discordBotToken ?? envSecret("DISCORD_BOT_TOKEN"),
     discordAllowedUserIds:
       overrides.discordAllowedUserIds ?? envMatching("DISCORD_ALLOWED_USER_IDS", DISCORD_ID, DISCORD_ID_HELP),
-    discordChannelId: overrides.discordChannelId ?? envString("DISCORD_CHANNEL_ID"),
+    discordChannelId:
+      overrides.discordChannelId ?? envMatching("DISCORD_CHANNEL_ID", DISCORD_ID, DISCORD_ID_HELP, /\n/)[0],
     discordAllowedChannelIds:
       overrides.discordAllowedChannelIds ??
       envMatching("DISCORD_ALLOWED_CHANNEL_IDS", DISCORD_ID, DISCORD_ID_HELP, /,/),

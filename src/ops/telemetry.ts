@@ -1,3 +1,4 @@
+import { appVersion } from "../core/version.js";
 import {
   context,
   createContextKey,
@@ -379,7 +380,7 @@ function startState(
   const resource = resourceFromAttributes({
     ...config.otelResourceAttributes,
     "service.name": config.otelServiceName,
-    "service.version": SERVICE_VERSION,
+    "service.version": appVersion(),
     "telemetry.sdk.language": "nodejs",
     ...(config.langfuseEnvironment ? { "deployment.environment.name": config.langfuseEnvironment } : {}),
   });
@@ -426,11 +427,11 @@ function startState(
   };
   return {
     settings: config,
-    tracer: provider?.getTracer("always-on-agents", SERVICE_VERSION),
+    tracer: provider?.getTracer("always-on-agents", appVersion()),
     provider,
     meterProvider,
     instruments: meterProvider
-      ? createInstruments(meterProvider.getMeter("always-on-agents", SERVICE_VERSION))
+      ? createInstruments(meterProvider.getMeter("always-on-agents", appVersion()))
       : undefined,
     traceTransports,
     metricTransport,
@@ -448,8 +449,6 @@ function startState(
     },
   };
 }
-
-const SERVICE_VERSION = "0.1.0";
 
 /**
  * Which destinations get prompts and tool output, and under which rules: one line

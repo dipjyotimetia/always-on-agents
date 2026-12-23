@@ -193,11 +193,15 @@ export function editFileTool(
   return writeFileTool(config, requested, next).replace(/^wrote/, "edited");
 }
 
+const MAX_LISTED = 500;
+
 export function listDirTool(config: Config, requested: string): string {
   const dir = resolveForRead(config, requested || ".");
-  const entries = readdirSync(dir, { withFileTypes: true })
-    .slice(0, 500)
+  const all = readdirSync(dir, { withFileTypes: true });
+  const entries = all
+    .slice(0, MAX_LISTED)
     .map((entry) => `${entry.isDirectory() ? "d" : entry.isSymbolicLink() ? "l" : "f"} ${entry.name}`);
+  if (all.length > MAX_LISTED) entries.push(`[${all.length - MAX_LISTED} more entries]`);
   return entries.join("\n") || "(empty)";
 }
 

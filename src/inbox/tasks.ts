@@ -120,24 +120,22 @@ export function stopTask(db: Db, request: StopRequest): TaskRow {
     const task = findTask(db, inboxId, taskId);
     if (!task || (from !== undefined && task.parentSessionKey !== from)) throw new InputError("unknown task", 404);
     if (!task.open) throw new InputError(`this task is already over (${task.state})`, 409);
-    const sessions = [task.sessionKey];
-    // The list grows while it is walked, so tasks of tasks are stopped too.
-    for (const sessionKey of sessions) {
-      for (const child of listOpenChildren(db, inboxId, sessionKey)) sessions.push(child);
-      closeSession(db, inboxId, sessionKey, by);
+    const tasks = [task];
+    // The list grows while it is walked, so tasks of tasks are stopped too, also those of a task that is over.
+    for (const { sessionKey, open } of tasks) {
+      tasks.push(...listChildren(db, inboxId, sessionKey));
+      if (open) closeSession(db, inboxId, sessionKey, by);
     }
     if (from === undefined && task.parentSessionKey !== null) reportStop(db, inboxId, task);
     return { ...task, state: "stopped", open: false, dueAt: null };
   });
 }
 
-function listOpenChildren(db: Db, inboxId: string, sessionKey: string): string[] {
+function listChildren(db: Db, inboxId: string, sessionKey: string): TaskRow[] {
   return db
     .query<Row, [string, string]>(`${SELECT_TASKS} AND json_extract(t.payload, '$.parentSessionKey') = ?2`)
     .all(inboxId, sessionKey)
-    .map(taskRow)
-    .filter((task) => task.open)
-    .map((task) => task.sessionKey);
+    .map(taskRow);
 }
 
 function closeSession(db: Db, inboxId: string, sessionKey: string, by: string): void {

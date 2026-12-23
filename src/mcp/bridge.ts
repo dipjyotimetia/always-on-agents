@@ -506,6 +506,7 @@ function waitForOperator(
       } else resolve(value);
     };
     const onAbort = () => finish(signal.reason ?? new Error("MCP request was cancelled"));
+    if (signal.aborted) return onAbort();
     signal.addEventListener("abort", onAbort, { once: true });
     waiters.set(id, {
       resolve: (value) => finish(undefined, value),

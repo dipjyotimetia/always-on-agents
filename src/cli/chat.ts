@@ -9,6 +9,7 @@ import { parseTranscript } from "../agent/transcript.js";
 import { insertEvent } from "../inbox/store.js";
 import { SESSION_KEY } from "../http/ui/contract.js";
 import { liveLeases } from "../ops/backup.js";
+import { getBacklogMetrics } from "../ops/metrics.js";
 import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
 import { parseJson } from "../util/json.js";
 import { interactiveTerminal } from "./terminal.js";
@@ -30,6 +31,10 @@ export interface ChatTurn {
 export interface ChatHooks {
   /** A wait worth mentioning, once per message: the provider is down, or a run failed and is retried. */
   onRetry?: (reason: string) => void;
+  /** Why no run starts now, if so. */
+  blocked?: () => string | undefined;
+  /** Told once per message what `blocked` says. */
+  onBlocked?: (reason: string) => void;
   signal?: AbortSignal;
   pollMs?: number;
 }
@@ -61,6 +66,7 @@ export async function waitForReply(
   hooks: ChatHooks = {},
 ): Promise<ChatTurn> {
   let warned = false;
+  let explained = false;
   for (;;) {
     hooks.signal?.throwIfAborted();
     const open = db
@@ -73,6 +79,11 @@ export async function waitForReply(
     if (failing?.last_error && !warned) {
       warned = true;
       hooks.onRetry?.(failing.last_error);
+    }
+    const blocked = explained ? undefined : hooks.blocked?.();
+    if (blocked !== undefined) {
+      explained = true;
+      hooks.onBlocked?.(blocked);
     }
     await delay(hooks.pollMs ?? 300, undefined, hooks.signal ? { signal: hooks.signal } : {});
   }
@@ -150,6 +161,16 @@ function assertRunning(config: Config): void {
   }
 }
 
+/** What keeps the agent from starting work, in words; undefined when nothing does. */
+export function whyBlocked(db: Db, config: Config): string | undefined {
+  if (isStopped(config)) return "the agent is paused; `always-on resume` lets it go on";
+  const { budgetReached, walletOpen, walletAvailableUsd } = getBacklogMetrics(db, config);
+  if (budgetReached)
+    return "today's run or token limit is used up; work goes on at midnight UTC, or after you raise MAX_RUNS_PER_DAY or MAX_TOKENS_PER_DAY";
+  if (walletOpen && walletAvailableUsd <= 0) return "the spend wallet is empty; work goes on once you add funds";
+  return undefined;
+}
+
 function show(turn: ChatTurn): void {
   for (const reply of turn.replies) console.log(printable(reply));
   if (turn.error) console.error(`The agent gave up on this message: ${printable(turn.error)}`);
@@ -170,6 +191,9 @@ export async function chatCommand(message: string, options: { session: string })
   const hooks: ChatHooks = {
     signal: abort.signal,
     onRetry: (reason) => console.error(`Trying again after: ${printable(reason)}`),
+    blocked: () => whyBlocked(db, config),
+    onBlocked: (reason) =>
+      console.error(`Your message is queued, but ${reason}. Ctrl-C leaves; the message stays queued.`),
   };
   const interrupt = () => abort.abort();
   try {

@@ -268,7 +268,15 @@ function Switch({ provider, onDone }: { provider: ModelProviderStatus; onDone():
     >
       {provider.ways.length > 1 ? (
         <Field label="Pay with">
-          <Select<ModelAccess> value={access} options={provider.ways} labels={WAY_LABELS} onChange={setAccess} />
+          <Select<ModelAccess>
+            value={access}
+            options={provider.ways}
+            labels={WAY_LABELS}
+            onChange={(next) => {
+              setAccess(next);
+              use.reset();
+            }}
+          />
         </Field>
       ) : null}
       <Field
@@ -284,7 +292,11 @@ function Switch({ provider, onDone }: { provider: ModelProviderStatus; onDone():
         <input
           list={list}
           value={model}
-          onChange={(event) => setModel(event.target.value)}
+          onChange={(event) => {
+            setModel(event.target.value);
+            // What was refused was the model before.
+            use.reset();
+          }}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}

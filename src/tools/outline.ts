@@ -69,6 +69,7 @@ export function outlineText(fileName: string, text: string): string {
     );
   }
   const entries: string[] = [];
+  let stopped = false;
   let inBlockComment = false;
   for (const [index, full] of lines.entries()) {
     const line = full.slice(0, MAX_LINE);
@@ -99,12 +100,15 @@ export function outlineText(fileName: string, text: string): string {
         .slice(0, 200)}`,
     );
     if (entries.length >= MAX_ENTRIES) {
-      entries.push(`[outline stopped at ${MAX_ENTRIES} entries]`);
+      stopped = true;
       break;
     }
   }
   const header = `${fileName}: ${lines.length} lines, ${language.name}, ${entries.length} declarations`;
-  return entries.length ? `${header}\n${entries.join("\n")}` : `${header}\n(no declarations found; use read_file)`;
+  const note = stopped ? `\n[outline stopped at ${MAX_ENTRIES} entries]` : "";
+  return entries.length
+    ? `${header}\n${entries.join("\n")}${note}`
+    : `${header}\n(no declarations found; use read_file)`;
 }
 
 export function outlineFileTool(config: Config, requested: string): string {

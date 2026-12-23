@@ -75,7 +75,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           },
         ];
       });
-      const content = choice?.content ?? "";
+      const content = choice?.content || choice?.refusal || "";
       if (toolCalls.length > 0) {
         return {
           type: "tool_calls",

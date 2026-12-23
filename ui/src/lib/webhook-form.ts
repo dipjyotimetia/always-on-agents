@@ -3,6 +3,7 @@ import {
   OWN_SECRET_TYPES,
   type WebhookEncoding,
   type WebhookRow,
+  type WebhookSavedResponse,
   type WebhookType,
 } from "../../../src/http/ui/types.js";
 
@@ -127,4 +128,17 @@ export function webhookBody(draft: WebhookDraft, create: boolean): WebhookBody {
           ? { secretRef: draft.secretRef.trim() }
           : {}),
   };
+}
+
+/** A secret made here, shown once for the service. */
+export type MadeSecret = { name: string; secret: string };
+
+/** The one to show after a save: another secret for the same webhook makes the one on screen wrong. */
+export function madeSecret(
+  current: MadeSecret | null,
+  { webhook, secret }: WebhookSavedResponse,
+  way: SecretWay,
+): MadeSecret | null {
+  if (secret) return { name: webhook.name, secret };
+  return way !== "keep" && current?.name === webhook.name ? null : current;
 }
