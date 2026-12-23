@@ -169,7 +169,8 @@ describe("a network whose only way out is a proxy", () => {
         await expect(webFetch(config(), url)).rejects.toThrow(/refusing|blocked|ENOTFOUND|EAI_AGAIN/);
       expect(seen).toEqual([]);
     });
-  });
+    // macOS takes five seconds to give up on a .local name.
+  }, 20_000);
 
   it("fails as before when there is no proxy to resolve the name", async () => {
     await expect(assertPublicUrl(new URL("http://no-such-name.invalid/"), false)).rejects.toThrow();

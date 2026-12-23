@@ -65,7 +65,7 @@ bun install --frozen-lockfile
 bun run typecheck    # bun check over src and tests (tsconfig.test.json), then over the UI (ui/tsconfig.json)
 bun run lint         # bun lint; the rules are in bunfig.toml
 bun run fmt          # format the code with bun fmt; fmt:check only reports
-bun run test         # bun test --parallel: files run at once, each in its own global object
+bun run test         # bun test --parallel, without your .env: files run at once, each in its own global object
 bun run check        # typecheck, lint, fmt:check and test, in that order
 bun run build        # build:server (tsc to dist/) and build:ui (Vite to dist/ui)
 bun run dev <cmd>    # run src/cli.ts directly, without building
