@@ -1,5 +1,5 @@
 import type { RunServices } from "../agent/run.js";
-import { type InboxEvent, markEventsDone } from "../inbox/store.js";
+import { type InboxEvent, markEventsDone, releaseEvent } from "../inbox/store.js";
 import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
 import { PLUGIN_SOURCE } from "../plugins/host.js";
@@ -79,10 +79,7 @@ export async function runSession(
       fenced(() => {
         // Whatever reached a stopped task in the meantime is dropped, not queued again.
         if (checkTask()) return markEventsDone(db, [...unprocessed]);
-        const reset = db.query(
-          "UPDATE events SET status = 'pending', attempts = attempts - 1, last_error = COALESCE(?, last_error) WHERE id = ? AND status = 'running'",
-        );
-        for (const id of unprocessed) reset.run(begun.has(id) ? "stopped before the run finished" : null, id);
+        for (const id of unprocessed) releaseEvent(db, id, begun.has(id) ? "stopped before the run finished" : null);
       });
     }
   }

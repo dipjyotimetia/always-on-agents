@@ -6,8 +6,9 @@
 src/
   cli.ts            CLI entry point (built to dist/cli.js, the `always-on` binary)
   index.ts          library exports
-  core/             config, SQLite schema, runtime wiring, STOP switch, budgets
-  agent/            native loop, Agent SDK engine, dispatch, tool registry, custom agents, brains/
+  core/             config, SQLite schema, STOP switch, budgets
+  runtime/          builds and connects every service
+  agent/            native loop, Agent SDK engine (sdk/), dispatch, the tool catalog (catalog/), brains/
   cli/              the command tree and each command's work
   inbox/ outbox/ timers/ worker/      durable events, delivery, schedules, the leased worker
   permissions/ policy/ operator/      approvals, rules, operator sessions
@@ -18,9 +19,9 @@ src/
   executor.ts       the separate Docker command service
   gateway/          Discord adapter and AgentMail connector
   plugins/          plugin interface, host and built-in plugins
-  http/             server, control API, auth, rate limits, tailscaled client, ui/
+  http/             server, control API, auth, ui/
   tools/            files, bubblewrap sandbox, web fetch, browser, checkpoints, MCP
-  util/             error, JSON type guard, lock and abort helpers
+  util/             error, JSON type guard, cron, lock and abort helpers
 ui/                 the control UI: React + Vite single-page app, built to dist/ui
   src/lib/          API client, auth, live stream, pure reducer/parser/routes/formatters, query hooks
   src/components/   shell, navigation and shared components
@@ -33,6 +34,28 @@ docs/               this documentation; assets/ holds the README media
 ```
 
 One line per module is in the [module map](architecture.md#module-map).
+
+## Structure rules
+
+[`tests/architecture.test.ts`](../tests/architecture.test.ts) checks the structure, so that code written by a person or an agent ends up in the right place. It reads the source, needs nothing running and takes under a second:
+
+```bash
+bun test tests/architecture.test.ts
+```
+
+| Rule | When it fails |
+| --- | --- |
+| A file imports only from its own [layer](architecture.md#layers) or a lower one, types included | Move the shared part down, or pass it in from above as an argument |
+| Every file under `src/` has a layer and a phrase in the [module map](architecture.md#module-map) | Put it in the folder it belongs to and say there what it is for |
+| The UI shares only `contract.ts`, `types.ts` and `text.ts` with the server; views use components, and components use `lib` | Move what both need to `types.ts`, or down to `components` or `lib` |
+| Outside packages, `bun:sqlite`, child processes, `process.env` and `console` are used only in their own files | Call the module that wraps them; the message names it |
+| A table is written only by its owner | Add a function to the owner |
+| Every export is used by another file, no code is used only by tests, and no file is left over | Remove the `export`, or the code |
+| No lint or type rule is silenced in `src/`; elsewhere a comment gives the reason | Fix what the rule points at |
+| Dependencies in `package.json` match what `src/` imports | Add or remove the package |
+| Documents link to files that exist, and documents and comments name files that exist | Say where the code is now |
+
+When the structure itself has to change, change the rule in the same pull request, with `docs/architecture.md`, and say why. An exception for one file is usually a sign that the file is in the wrong place.
 
 ## Scripts
 
@@ -62,7 +85,7 @@ Run `bun run check` and `bun run build` before opening a pull request. `bun run 
 
 ## CLI commands
 
-The command tree is [`src/cli/program.ts`](../src/cli/program.ts), built with [commander](https://github.com/tj/commander.js). Each command declares its arguments, options and parsers there, and its action lazily imports a small function that does the work: [`src/cli/store.ts`](../src/cli/store.ts) for commands that only need the settings and the database (each wraps `withStore`), [`src/cli/runtime.ts`](../src/cli/runtime.ts) for commands that need the full runtime (each wraps `withRuntime`; loading the model SDKs makes these start about half a second slower, so use it only when you must), [`src/cli/data.ts`](../src/cli/data.ts) for backup, restore and `db` (they must not open the database for writing first), [`src/operator/local.ts`](../src/operator/local.ts) for local database commands that work while `serve` runs, and [`src/operator/cli.ts`](../src/operator/cli.ts) for `auth`, `login` and `remote`. A list prints with `printRows` from [`src/cli/output.ts`](../src/cli/output.ts): a table on a terminal, JSON when piped or with `--json`. Add a command by writing its function in the matching module and registering it in `program.ts` under a `commandsGroup`; update the CLI reference in [Operations](operations.md#cli-reference).
+The command tree is [`src/cli/program.ts`](../src/cli/program.ts), built with [commander](https://github.com/tj/commander.js). It puts together one file for each group of commands in [`src/cli/commands/`](../src/cli/commands). Each command declares its arguments, options and parsers there, and its action lazily imports a small function that does the work: [`src/cli/store.ts`](../src/cli/store.ts) for commands that only need the settings and the database (each wraps `withStore`), [`src/cli/runtime.ts`](../src/cli/runtime.ts) for commands that need the full runtime (each wraps `withRuntime`; loading the model SDKs makes these start about half a second slower, so use it only when you must), [`src/cli/data.ts`](../src/cli/data.ts) for backup, restore and `db` (they must not open the database for writing first), [`src/cli/local.ts`](../src/cli/local.ts) for local database commands that work while `serve` runs, and [`src/cli/remote.ts`](../src/cli/remote.ts) for `auth`, `login` and `remote`. A list prints with `printRows` from [`src/cli/output.ts`](../src/cli/output.ts): a table on a terminal, JSON when piped or with `--json`. Add a command by writing its function in the matching module and registering it in the matching file of `commands/`; update the CLI reference in [Operations](operations.md#cli-reference).
 
 ## Control UI
 
@@ -125,7 +148,9 @@ Imports use `.js` extensions (`NodeNext` resolution).
 - the `bun:test/*` rules: every test asserts something, and none is focused or commented out;
 - the `react-hooks` and `jsx-a11y` rules, for the control UI.
 
-Silence a rule for one line with `// eslint-disable-next-line <rule> -- <reason>`. A comment that silences nothing fails the run.
+The size rules stop code that does too much: a function at a complexity of 30, 200 lines, 6 parameters, 4 levels of blocks or 4 nested callbacks, and a file at 900 lines, blank lines and comments not counted. Split it by what it does, and give more than 6 arguments as one options object. Tests and the two scripts that walk through the UI are exempt.
+
+Outside `src/`, silence a rule for one line with `// eslint-disable-next-line <rule> -- <reason>`. A comment that silences nothing fails the run.
 
 Read the diff after `bun lint --fix`. Its fixes can change what the code does: on this code it has turned a value import into a type-only import and removed a `return` that ended a `switch` case.
 
@@ -144,7 +169,8 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 
 | File | Covers |
 | --- | --- |
-| `architecture.test.ts` | Inbox deduplication and retries, timers, batching, leases, approvals, outbox claims, compaction, silence, STOP, HMAC ingest, injection screening, progress verification, the UI routes |
+| `architecture.test.ts` | The [structure rules](#structure-rules): layers, reserved packages, table owners, dead code, documentation |
+| `runtime-core.test.ts` | Inbox deduplication and retries, timers, batching, leases, approvals, outbox claims, compaction, silence, STOP, HMAC ingest, injection screening, progress verification, the UI routes |
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |
 | `sandboxes.test.ts` | Running inside someone else's sandbox: container detection, published ports, proxy-only networks and `NO_PROXY`, volumes that cannot be written |
@@ -164,18 +190,18 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 
 ## Add a tool
 
-1. Add it to `CATALOG` in [`src/agent/tool-registry.ts`](../src/agent/tool-registry.ts): `defineTool` takes the name, description, properties, required names and a synchronous implementation that works on the database. A host tool that reads, runs or fetches things is a `defineSchema` there, a name in `SYSTEM_TOOL_NAMES` and a case in `runSystemTool` in [`src/agent/dispatch.ts`](../src/agent/dispatch.ts), with the implementation under `src/tools/`.
+1. Add it to the matching file in [`src/agent/catalog/`](../src/agent/catalog): `defineTool` takes the name, description, properties, required names and a synchronous implementation that works on the database. A host tool that reads, runs or fetches things is a `defineSchema` there, a name in `SYSTEM_TOOL_NAMES` in [`src/agent/tool-sets.ts`](../src/agent/tool-sets.ts) and a case in `runSystemTool` in [`src/agent/system-tools.ts`](../src/agent/system-tools.ts), with the implementation under `src/tools/`.
 2. Give it a default in `DEFAULT_POLICY` in [`src/policy/policy.ts`](../src/policy/policy.ts); a test fails without one. If untrusted sessions should need approval, add it to `escalateWhenTainted`.
-3. If its output comes from outside (the web, a third party), it must mark the run untrusted and be wrapped. For a host tool, add it to `returnsUntrusted` in `dispatch.ts`, which does both, also after an approval. A `defineTool` tool sets `ctx.taint` and calls `wrapUntrusted` itself, as `search_sessions` does. If the result holds links the agent may follow, add the tool to `WEB_RESULT_TOOLS`; never add one whose result repeats what the model wrote. Telemetry then withholds that result and the rest of the run's content by itself.
+3. If its output comes from outside (the web, a third party), it must mark the run untrusted and be wrapped. For a host tool, add it to `returnsUntrusted` in `system-tools.ts`, which does both, also after an approval. A `defineTool` tool sets `ctx.taint` and calls `wrapUntrusted` itself, as `search_sessions` does. If the result holds links the agent may follow, add the tool to `WEB_RESULT_TOOLS` in `tool-sets.ts`; never add one whose result repeats what the model wrote. Telemetry then withholds that result and the rest of the run's content by itself.
 4. If an "ask first" rule should work for it, its stored call must be able to run after approval; then add it to `ASKABLE` in [`src/policy/rules.ts`](../src/policy/rules.ts). If rules should match its `path` or `url`, add it to `FILE_TOOLS` or `HOST_TOOLS` there. If each use needs its own decision, add it to `NEVER_STANDING` there.
-5. If subagents must not have it, add it to `PARENT_ONLY` in `dispatch.ts`. If a custom agent keeps it whatever its `tools` list says, add it to `CORE_TOOLS`.
-6. To offer it under the Claude Agent SDK engine, add it to the in-process `runtime` MCP server in [`src/agent/sdk-engine.ts`](../src/agent/sdk-engine.ts).
+5. If subagents must not have it, add it to `PARENT_ONLY` in `tool-sets.ts`. If a custom agent keeps it whatever its `tools` list says, add it to `CORE_TOOLS`.
+6. To offer it under the Claude Agent SDK engine, add it to the in-process `runtime` MCP server in [`src/agent/sdk/runtime-tools.ts`](../src/agent/sdk/runtime-tools.ts).
 7. Add tests and document it in [Tools, agents and skills](tools-and-agents.md).
 
 ## Add a model provider
 
 1. Implement the `Brain` interface from [`src/agent/types.ts`](../src/agent/types.ts) (`complete(input): Promise<BrainOutput>`) in `src/agent/brains/<provider>.ts`, using the provider's official SDK. [`anthropic.ts`](../src/agent/brains/anthropic.ts) is a good reference.
-2. Add the kind to `BrainKind` in [`label.ts`](../src/agent/brains/label.ts) and wire it into `resolveBrainKind`, `defaultModel` and `providerForModel` there, and into `createUnlabeledBrain` in [`factory.ts`](../src/agent/brains/factory.ts).
+2. Add the kind to `BrainKind` in `types.ts` and wire it into `resolveBrainKind`, `defaultModel` and `providerForModel` in [`label.ts`](../src/agent/brains/label.ts), and into `createUnlabeledBrain` in [`factory.ts`](../src/agent/brains/factory.ts).
 3. Add its key, model and base URL to `Config` and `loadConfig` in [`src/core/config.ts`](../src/core/config.ts), and the kind to the `BRAINS`, `RESOLVED_BRAINS` and `PROVIDER_KEY_ENV` lists. Name the key `<kind>ApiKey` and read it with `envSecret` as `<KIND>_API_KEY`: setup relies on that, and telemetry masks settings whose name ends in `Key`, `Secret` or `Token`. Add the variable to `RUNTIME_SECRET_ENV` in [`src/tools/sandbox.ts`](../src/tools/sandbox.ts).
 4. Add the request that checks a key to [`src/ops/provider-check.ts`](../src/ops/provider-check.ts) and a name to `PROVIDER_NAMES` in [`src/cli/init.ts`](../src/cli/init.ts) (the compiler asks for both), and the provider to [`scripts/setup.sh`](../scripts/setup.sh).
 5. Document the variables in [Configuration](configuration.md) and `.env.example`, and add mapping tests to `tests/brains.test.ts`.
@@ -186,20 +212,20 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 - A **chat adapter** talks to you: inbound messages become trusted `chat` events, and it delivers notifications and approval requests. Implement the `ChatAdapter` interface from [`src/gateway/types.ts`](../src/gateway/types.ts).
 - A **connector** talks to third parties: what it receives becomes untrusted, tainted events, and it delivers only approved `send_external` messages (it decides which with `accepts`). Implement the `Connector` interface.
 
-1. Add its settings to `src/core/config.ts`. Read a credential with `envSecret`, end its field name in `Key`, `Secret` or `Token` so that telemetry masks it, and add the variable to `RUNTIME_SECRET_ENV` in `src/tools/sandbox.ts`.
+1. Add its settings to `src/core/config.ts`, and what makes them invalid to `src/core/config-checks.ts`. Read a credential with `envSecret`, end its field name in `Key`, `Secret` or `Token` so that telemetry masks it, and add the variable to `RUNTIME_SECRET_ENV` in `src/tools/sandbox.ts`.
 2. Register it in `createChatAdapters` or `createConnectors` in [`src/gateway/index.ts`](../src/gateway/index.ts), gated on those settings. Only the first chat adapter in the list delivers notifications and approval requests; the others only receive.
-3. Queue what arrives with `insertEvent`, then call `onEvent` to wake the worker. A chat adapter uses `source: "chat"` and a session key `chat:<name>:<channel>`, and must drop every sender the operator did not list, because a `chat` event counts as the operator's own words. A connector uses a source of its own, never one of `TRUSTED_SOURCES` in `src/agent/loop.ts`; add it to `RESERVED_SOURCES` in [`src/webhooks/config.ts`](../src/webhooks/config.ts), so that no webhook can take the name.
+3. Queue what arrives with `insertEvent`, then call `onEvent` to wake the worker. A chat adapter uses `source: "chat"` and a session key `chat:<name>:<channel>`, and must drop every sender the operator did not list, because a `chat` event counts as the operator's own words. A connector uses a source of its own, never one of `TRUSTED_SOURCES` in `src/agent/event-trust.ts`; add it to `RESERVED_SOURCES` in [`src/webhooks/config.ts`](../src/webhooks/config.ts), so that no webhook can take the name.
 4. Reconnect inside `start`: an error that leaves it stops the whole service.
 5. In `deliver`, throw `DeliveryRejected` when the service refused the message and nothing went out, `DeliveryUnreachable` when it only cannot take it now, such as on HTTP 429, and pass a failed connection to `throwIfUnreachable`; those are tried again, the last two for longer. Any other error leaves the message for the operator to check, because it may have been sent.
 6. Add tests, a page in `docs/setup/`, and the variables to [Configuration](configuration.md) and `.env.example`.
 
-Use outbound connections where you can, so no public endpoint is needed. [`discord.ts`](../src/gateway/discord.ts) and [`agentmail.ts`](../src/gateway/agentmail.ts) are the references, and both accept a fake socket for tests.
+Use outbound connections where you can, so no public endpoint is needed. [`discord/`](../src/gateway/discord) and [`agentmail/`](../src/gateway/agentmail) are the references, and both accept a fake socket for tests.
 
 ## Add a plugin
 
 Prefer a plugin to a connector for anything that watches or reads a service. The interface is [`src/plugins/types.ts`](../src/plugins/types.ts) and is described in [Plugins](plugins.md).
 
-1. Write it in `src/plugins/builtin/<name>.ts` with `definePlugin`. Check `settings` with a strict zod schema that takes secret references, not values. Take `fetch` and the clock as arguments, so tests need no network.
+1. Write it in `src/plugins/builtin/<name>/plugin.ts` with `definePlugin`. Check `settings` with a strict zod schema that takes secret references, not values. Take `fetch` and the clock as arguments, so tests need no network.
 2. Move its cursor and `emit` in one `transaction`, count what a service bills before anything else can fail, and throw `RetryLater` for limits.
 3. Add it to `builtinPlugins` in [`builtin/index.ts`](../src/plugins/builtin/index.ts). It stays off until `plugins.json` names it.
 4. Add tests (see `tests/x-plugin.test.ts`), a page in `docs/setup/` and an entry in `examples/plugins.json`.

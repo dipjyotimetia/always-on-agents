@@ -18,7 +18,7 @@ import type {
 } from "../../../src/http/ui/types.js";
 import { keys } from "./query-keys.js";
 import { usePollInterval } from "./stream-status.js";
-import { useToast } from "../components/Toasts.js";
+import { useToast } from "./toast.js";
 import { call, errorText } from "./api.js";
 
 export { keys };

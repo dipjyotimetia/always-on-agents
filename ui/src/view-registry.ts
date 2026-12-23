@@ -1,30 +1,30 @@
 import { lazy, type ComponentType } from "react";
-import type { ViewId, ViewProps } from "./route.js";
+import type { ViewId, ViewProps } from "./lib/route.js";
 
 type ViewModule = { default: ComponentType<ViewProps> };
 
 /** Each view is its own file, so opening the page loads only the one it shows. */
 const LOADERS: Record<ViewId, () => Promise<ViewModule>> = {
-  overview: () => import("../views/Overview.js").then((module) => ({ default: module.Overview })),
-  live: () => import("../views/Live.js").then((module) => ({ default: module.Live })),
-  sessions: () => import("../views/Conversations.js").then((module) => ({ default: module.Conversations })),
-  approvals: () => import("../views/Approvals.js").then((module) => ({ default: module.Approvals })),
-  browser: () => import("../views/Browser.js").then((module) => ({ default: module.Browser })),
-  goals: () => import("../views/Goals.js").then((module) => ({ default: module.Goals })),
-  schedules: () => import("../views/Schedules.js").then((module) => ({ default: module.Schedules })),
-  agents: () => import("../views/Agents.js").then((module) => ({ default: module.Agents })),
-  memory: () => import("../views/Memory.js").then((module) => ({ default: module.Memory })),
-  mcp: () => import("../views/McpServers.js").then((module) => ({ default: module.McpServers })),
-  models: () => import("../views/Models.js").then((module) => ({ default: module.Models })),
-  plugins: () => import("../views/Plugins.js").then((module) => ({ default: module.Plugins })),
-  webhooks: () => import("../views/Webhooks.js").then((module) => ({ default: module.Webhooks })),
-  usage: () => import("../views/Usage.js").then((module) => ({ default: module.Usage })),
-  policy: () => import("../views/Policy.js").then((module) => ({ default: module.Policy })),
-  secrets: () => import("../views/Secrets.js").then((module) => ({ default: module.Secrets })),
-  audit: () => import("../views/Audit.js").then((module) => ({ default: module.Audit })),
-  logs: () => import("../views/Logs.js").then((module) => ({ default: module.Logs })),
-  checkpoints: () => import("../views/Checkpoints.js").then((module) => ({ default: module.Checkpoints })),
-  system: () => import("../views/System.js").then((module) => ({ default: module.System })),
+  overview: () => import("./views/Overview.js").then((module) => ({ default: module.Overview })),
+  live: () => import("./views/Live.js").then((module) => ({ default: module.Live })),
+  sessions: () => import("./views/Conversations.js").then((module) => ({ default: module.Conversations })),
+  approvals: () => import("./views/Approvals.js").then((module) => ({ default: module.Approvals })),
+  browser: () => import("./views/Browser.js").then((module) => ({ default: module.Browser })),
+  goals: () => import("./views/Goals.js").then((module) => ({ default: module.Goals })),
+  schedules: () => import("./views/Schedules.js").then((module) => ({ default: module.Schedules })),
+  agents: () => import("./views/Agents.js").then((module) => ({ default: module.Agents })),
+  memory: () => import("./views/Memory.js").then((module) => ({ default: module.Memory })),
+  mcp: () => import("./views/McpServers.js").then((module) => ({ default: module.McpServers })),
+  models: () => import("./views/Models.js").then((module) => ({ default: module.Models })),
+  plugins: () => import("./views/Plugins.js").then((module) => ({ default: module.Plugins })),
+  webhooks: () => import("./views/Webhooks.js").then((module) => ({ default: module.Webhooks })),
+  usage: () => import("./views/Usage.js").then((module) => ({ default: module.Usage })),
+  policy: () => import("./views/Policy.js").then((module) => ({ default: module.Policy })),
+  secrets: () => import("./views/Secrets.js").then((module) => ({ default: module.Secrets })),
+  audit: () => import("./views/Audit.js").then((module) => ({ default: module.Audit })),
+  logs: () => import("./views/Logs.js").then((module) => ({ default: module.Logs })),
+  checkpoints: () => import("./views/Checkpoints.js").then((module) => ({ default: module.Checkpoints })),
+  system: () => import("./views/System.js").then((module) => ({ default: module.System })),
 };
 
 const RELOADED_KEY = "aoa-reloaded-at";

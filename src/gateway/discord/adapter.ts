@@ -1,5 +1,5 @@
+import { clearTaint, setStopped } from "../../operator/control.js";
 import { recordAudit } from "../../ops/audit.js";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config, DiscordApprovalMode } from "../../core/config.js";
 import { checkRateLimit } from "../../core/ratelimit.js";
 import type { Db } from "../../core/db.js";
@@ -126,12 +126,12 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (command) log.info("discord.command", { command, user: userId, channel: channelId });
     switch (command) {
       case "stop":
-        writeFileSync(opts.config.stopPath, `stopped via discord at ${new Date().toISOString()}\n`);
+        setStopped(opts.config, true, "discord");
         audit("agent.stop");
         await client.send(channelId, "Stopped. Send !resume to continue.");
         return true;
       case "resume":
-        if (existsSync(opts.config.stopPath)) unlinkSync(opts.config.stopPath);
+        setStopped(opts.config, false, "discord");
         audit("agent.resume");
         opts.onEvent?.();
         await client.send(channelId, "Resumed.");
@@ -146,7 +146,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
           return true;
         }
         // Clears the untrusted-content mark on this chat's session once you have checked it.
-        opts.db.query("UPDATE sessions SET tainted = 0 WHERE session_key = ?").run(`chat:discord:${channelId}`);
+        clearTaint(opts.db, `chat:discord:${channelId}`);
         audit("session.untaint", `chat:discord:${channelId}`);
         await client.send(channelId, "Cleared the untrusted-content mark for this conversation.");
         return true;

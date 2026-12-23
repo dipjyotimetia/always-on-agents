@@ -1,10 +1,8 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { ToastContext, type ToastFn } from "../lib/toast.js";
 import { IconCheck, IconClose, IconAlert } from "./icons.js";
 
 type Toast = { id: number; text: string; bad: boolean };
-type ToastFn = (text: string, bad?: boolean) => void;
-
-const ToastContext = createContext<ToastFn>(() => {});
 
 const TOAST_MS = 4_000;
 
@@ -43,8 +41,4 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       </div>
     </ToastContext.Provider>
   );
-}
-
-export function useToast(): ToastFn {
-  return useContext(ToastContext);
 }

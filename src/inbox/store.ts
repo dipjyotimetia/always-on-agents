@@ -184,6 +184,13 @@ export function claimPendingBatch(db: Db, inboxId: string, limit = 50): InboxEve
   });
 }
 
+/** Put a claimed event back in the queue as if this attempt had not been made. */
+export function releaseEvent(db: Db, id: number, reason: string | null): void {
+  db.query(
+    "UPDATE events SET status = 'pending', attempts = attempts - 1, last_error = COALESCE(?, last_error) WHERE id = ? AND status = 'running'",
+  ).run(reason, id);
+}
+
 export function markEventsDone(db: Db, ids: number[]): void {
   if (ids.length === 0) return;
   const placeholders = ids.map(() => "?").join(",");
