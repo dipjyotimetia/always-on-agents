@@ -117,6 +117,7 @@ function writeUiFixture(): string {
   );
   writeFileSync(path.join(dir, "assets", "index-a1b2c3.js"), "console.log('ui');");
   writeFileSync(path.join(dir, "assets", "style-d4e5f6.css"), "body{margin:0}");
+  writeFileSync(path.join(dir, "assets", "sw.js"), "");
   writeFileSync(path.join(dir, "assets", "notes.txt"), "not a served type");
   writeFileSync(path.join(dir, "assets", "nested", "x.js"), "nested");
   return dir;
@@ -161,6 +162,10 @@ describe("control API", () => {
       expect(asset.headers.get("content-type")).toMatch(/^text\/javascript/);
       expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
       expect(await asset.text()).toBe("console.log('ui');");
+      // The service worker keeps its name, so a browser has to ask again to get a new one.
+      const worker = await fetch(`${base}/ui/assets/sw.js`);
+      expect(worker.headers.get("cache-control")).toBe("no-cache");
+      expect(worker.headers.get("service-worker-allowed")).toBe("/");
       const css = await fetch(`${base}/ui/assets/style-d4e5f6.css`);
       expect(css.headers.get("content-type")).toMatch(/^text\/css/);
 

@@ -24,6 +24,11 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     sourcemap: false,
     reportCompressedSize: false,
+    rolldownOptions: {
+      input: { index: here("index.html"), sw: here("src/sw.ts") },
+      // The service worker keeps its name: a browser looks for the next version where it found this one.
+      output: { entryFileNames: ({ name }) => (name === "sw" ? "assets/sw.js" : "assets/[name]-[hash].js") },
+    },
   },
   server: {
     port: 5173,

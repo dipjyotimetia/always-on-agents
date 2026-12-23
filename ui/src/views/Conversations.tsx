@@ -1,15 +1,11 @@
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  memo,
-  useDeferredValue,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
-import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../../src/http/ui/types.js";
+  MATCH_END,
+  MATCH_START,
+  type SendMessageResponse,
+  type SessionDetail,
+  type SessionListRow,
+} from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
@@ -17,7 +13,8 @@ import { CopyButton } from "../components/Copy.js";
 import { DataTable } from "../components/DataTable.js";
 import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
 import { Markdown } from "../components/Markdown.js";
-import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
+import { SearchBox } from "../components/SearchBox.js";
+import { IconBack, IconPlus, IconSend, IconTool } from "../components/icons.js";
 import {
   Badge,
   Button,
@@ -44,6 +41,7 @@ import { useWorking } from "../lib/live.js";
 import { keys, useAction, useApprovals, useSessionDetail, useSessions } from "../lib/queries.js";
 import { formatRoute, NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
 import { useScrollFocus } from "../lib/scroll-focus.js";
+import { useDebounced } from "../lib/use-debounced.js";
 import { useListScroll } from "../lib/use-route.js";
 import {
   addQueued,
@@ -57,79 +55,76 @@ import {
 
 type DetailTab = "transcript" | "runs" | "events";
 
-function SessionList({
-  sessions,
-  current,
-  onNew,
-  more,
-}: {
-  sessions: readonly SessionListRow[];
-  current: string | null;
-  onNew(): void;
-  more: ReactNode;
-}) {
+const FOUND = new RegExp(`${MATCH_START}([^${MATCH_END}]*)${MATCH_END}([^${MATCH_START}]*)`, "g");
+
+/** The words that were found, marked in the sentence around them. */
+function Match({ text }: { text: string }) {
+  const line = text.replace(/\s+/g, " ");
+  return (
+    <span className="list-summary">
+      {line.split(MATCH_START, 1)[0]}
+      {[...line.matchAll(FOUND)].map((found) => (
+        <Fragment key={found.index}>
+          <mark>{found[1]}</mark>
+          {found[2]}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+function SessionRow({ row, current }: { row: SessionListRow; current: boolean }) {
+  const summary = summaryText(row.summary);
+  return (
+    <li>
+      <a href={sessionHref(row.sessionKey)} className="list-item" aria-current={current ? "true" : undefined}>
+        <span className="list-title wrap">{row.title ?? row.sessionKey}</span>
+        {row.match ? <Match text={row.match} /> : summary ? <span className="list-summary">{summary}</span> : null}
+        <span className="list-meta">
+          {row.title ? <span className="mono wrap">{row.sessionKey}</span> : null}
+          {row.lastOutcome ? <StatusBadge status={row.lastOutcome} /> : null}
+          {row.pendingApprovals ? (
+            <Badge tone="warn">
+              {row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}
+            </Badge>
+          ) : null}
+          {row.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
+          <span>
+            <Ago at={row.updatedAt} />
+          </span>
+          {row.costUsd ? <span>{usd(row.costUsd)}</span> : null}
+        </span>
+      </a>
+    </li>
+  );
+}
+
+function SessionList({ current, onNew }: { current: string | null; onNew(): void }) {
   const [search, setSearch] = useState("");
-  const needle = useDeferredValue(search).trim().toLowerCase();
-  const shown = needle
-    ? sessions.filter((row) =>
-        [row.sessionKey, row.title ?? "", row.summary].some((text) => text.toLowerCase().includes(needle)),
-      )
-    : sessions;
+  const q = useDebounced(search.trim());
+  const sessions = useSessions(q);
   return (
     <section className="panel split-list" aria-label="Conversations">
       <header className="panel-head">
-        <label className="search">
-          <IconSearch />
-          <span className="sr-only">Search conversations</span>
-          <input
-            type="search"
-            placeholder="Search"
-            value={search}
-            data-search
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
+        <SearchBox label="Search all conversations" value={search} onChange={setSearch} />
         <Button size="small" icon={<IconPlus />} onClick={onNew}>
           New
         </Button>
       </header>
-      {shown.length === 0 ? (
-        <EmptyState>
-          {sessions.length
-            ? "No loaded conversation matches. Load more below to search older ones."
-            : "No conversations yet. Start one with New."}
-        </EmptyState>
-      ) : (
-        <ul className="list">
-          {shown.map((row) => (
-            <li key={row.sessionKey}>
-              <a
-                href={sessionHref(row.sessionKey)}
-                className="list-item"
-                aria-current={row.sessionKey === current ? "true" : undefined}
-              >
-                <span className="list-title wrap">{row.title ?? row.sessionKey}</span>
-                {summaryText(row.summary) ? <span className="list-summary">{summaryText(row.summary)}</span> : null}
-                <span className="list-meta">
-                  {row.title ? <span className="mono wrap">{row.sessionKey}</span> : null}
-                  {row.lastOutcome ? <StatusBadge status={row.lastOutcome} /> : null}
-                  {row.pendingApprovals ? (
-                    <Badge tone="warn">
-                      {row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}
-                    </Badge>
-                  ) : null}
-                  {row.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-                  <span>
-                    <Ago at={row.updatedAt} />
-                  </span>
-                  {row.costUsd ? <span>{usd(row.costUsd)}</span> : null}
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-      {more}
+      <QueryView query={sessions} skeleton={<Skeleton lines={6} />}>
+        {(data) =>
+          data.sessions.length ? (
+            <ul className="list">
+              {data.sessions.map((row) => (
+                <SessionRow key={row.sessionKey} row={row} current={row.sessionKey === current} />
+              ))}
+            </ul>
+          ) : (
+            <EmptyState>{q ? `No conversation says “${q}”.` : "No conversations yet. Start one with New."}</EmptyState>
+          )
+        }
+      </QueryView>
+      <LoadMore query={sessions} />
     </section>
   );
 }
@@ -652,7 +647,6 @@ function Detail({
 }
 
 export function Conversations({ route, navigate }: ViewProps) {
-  const sessions = useSessions();
   const composing = route.param === NEW_SESSION;
   const key = composing ? null : route.param;
   const showDetail = route.param !== null;
@@ -661,23 +655,7 @@ export function Conversations({ route, navigate }: ViewProps) {
   useListScroll(showDetail);
   return (
     <div className="split" data-detail={showDetail ? "true" : "false"}>
-      <QueryView
-        query={sessions}
-        skeleton={
-          <section className="panel split-list">
-            <Skeleton lines={6} />
-          </section>
-        }
-      >
-        {(data) => (
-          <SessionList
-            sessions={data.sessions}
-            current={key}
-            more={<LoadMore query={sessions} />}
-            onNew={() => navigate({ view: "sessions", param: NEW_SESSION })}
-          />
-        )}
-      </QueryView>
+      <SessionList current={key} onNew={() => navigate({ view: "sessions", param: NEW_SESSION })} />
       <Detail
         key={key ?? ""}
         sessionKey={key}

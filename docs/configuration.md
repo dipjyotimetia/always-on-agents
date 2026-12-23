@@ -351,6 +351,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `chatgpt.json` | Your ChatGPT sign-in. See [API key or subscription](#api-key-or-subscription). |
 | `openrouter.json` | The key from your OpenRouter sign-in. See [API key or subscription](#api-key-or-subscription). |
 | `model-keys.json` | Provider keys entered on the Models screen. See [API key or subscription](#api-key-or-subscription). |
+| `push.json` | The devices that get [approval alerts](control-ui.md#approvals) and the key that signs them (mode `0600`). Never in a backup. |
 | `model.json` | The provider, engine and model chosen on the Models screen. See [Switching while it runs](#switching-while-it-runs). |
 | `update.json` | The release that did not start here, so the nightly update skips it. |
 | `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |

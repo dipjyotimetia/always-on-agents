@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -16,6 +17,7 @@ import type {
   ToolCallShow,
   ToolCallsResponse,
 } from "../../../src/http/ui/types.js";
+import { thisDevice } from "./alerts.js";
 import { keys } from "./query-keys.js";
 import { usePollInterval } from "./stream-status.js";
 import { useToast } from "./toast.js";
@@ -63,11 +65,16 @@ const allOutbox = (data: Pages<OutboxResponse>) => ({
   receiver: data.pages[0]?.receiver ?? true,
 });
 
-/** Paged lists: newest first, one page fetched per "Load more". A refetch reloads every loaded page. */
-export const useSessions = () =>
+/**
+ * Paged lists: newest first, one page fetched per "Load more". A refetch reloads every loaded page. With Q, the
+ * server looks through everything it has; the rows from before stay on screen until it has answered.
+ */
+export const useSessions = (q = "") =>
   useInfiniteQuery({
-    queryKey: keys.sessions,
-    queryFn: ({ signal, pageParam }) => call(api.sessions, { query: pageParam ? { cursor: pageParam } : {} }, signal),
+    queryKey: keys.sessionSearch(q),
+    queryFn: ({ signal, pageParam }) =>
+      call(api.sessions, { query: { q, ...(pageParam ? { cursor: pageParam } : {}) } }, signal),
+    placeholderData: keepPreviousData,
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     select: allSessions,
@@ -88,6 +95,15 @@ export const useApprovals = () =>
     queryFn: ({ signal }) => call(api.approvals, {}, signal),
     refetchInterval: usePollInterval(APPROVALS_POLL_MS),
   });
+
+export const useAlerts = () =>
+  useQuery({
+    queryKey: keys.alerts,
+    queryFn: ({ signal }) => call(api.alerts, {}, signal),
+  });
+
+/** The id the agent knows this device by, or null while it gets no alerts. */
+export const useThisDevice = () => useQuery({ queryKey: [...keys.alerts, "here"], queryFn: () => thisDevice() });
 
 export const useTasks = () =>
   useQuery({
@@ -177,20 +193,23 @@ export const useSecrets = () =>
     queryFn: ({ signal }) => call(api.secrets, {}, signal),
   });
 
-export const useEvents = (status: string) =>
+export const useEvents = (status: string, q: string) =>
   useInfiniteQuery({
-    queryKey: keys.events(status),
+    queryKey: keys.events(status, q),
+    placeholderData: keepPreviousData,
     queryFn: ({ signal, pageParam }) =>
-      call(api.events, { query: { status, ...(pageParam ? { cursor: pageParam } : {}) } }, signal),
+      call(api.events, { query: { status, q, ...(pageParam ? { cursor: pageParam } : {}) } }, signal),
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     select: allEvents,
   });
 
-export const useOutbox = () =>
+export const useOutbox = (q: string) =>
   useInfiniteQuery({
-    queryKey: keys.outbox,
-    queryFn: ({ signal, pageParam }) => call(api.outbox, { query: pageParam ? { cursor: pageParam } : {} }, signal),
+    queryKey: keys.outboxSearch(q),
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal, pageParam }) =>
+      call(api.outbox, { query: { q, ...(pageParam ? { cursor: pageParam } : {}) } }, signal),
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     select: allOutbox,

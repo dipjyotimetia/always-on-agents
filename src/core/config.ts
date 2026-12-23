@@ -150,6 +150,8 @@ export interface PathsConfig {
   modelChoicePath: string;
   /** Provider keys entered in the control UI (src/core/stored-keys.ts); never backed up. */
   modelKeysPath: string;
+  /** The devices to alert and the key they know this agent by (src/ops/push.ts); never backed up. */
+  pushPath: string;
 }
 
 /** Model provider, engine, and spend estimates. */
@@ -499,6 +501,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     openrouterAuthPath: path.join(dataDir, "openrouter.json"),
     modelChoicePath: path.join(dataDir, "model.json"),
     modelKeysPath: path.join(dataDir, "model-keys.json"),
+    pushPath: path.join(dataDir, "push.json"),
   };
 }
 

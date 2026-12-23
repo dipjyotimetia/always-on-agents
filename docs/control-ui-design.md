@@ -406,4 +406,7 @@ These rules cover the control UI, the project site (`site/`) and the README bann
 3. An action whose answer can be a no passes `refused` to `useAction`, so the message is not a green tick.
 4. A confirmation with `tone: "danger"` starts on Cancel. Anything that deletes a credential asks first.
 5. Say "conversation", not "session", and "read untrusted content", not "tainted".
-6. A box that scrolls calls `useScrollFocus`, so that the keyboard can reach it in every browser.
+6. A list the server pages is searched on the server (`SearchBox`, `useDebounced`), never by filtering the loaded rows.
+7. A new screen gets a line in `SCREENS` (`lib/jump.ts`), so that Jump to finds it.
+8. A notification on a device says how many wait and never what. The lock screen is not private.
+9. A box that scrolls calls `useScrollFocus`, so that the keyboard can reach it in every browser.

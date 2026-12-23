@@ -389,7 +389,15 @@ describe("tidiness", () => {
   });
 
   it("has no file that nothing imports", () => {
-    const ENTRY = ["src/cli.ts", "src/index.ts", "src/executor.ts", "ui/src/main.tsx", "ui/src/theme-boot.ts"];
+    const ENTRY = [
+      "src/cli.ts",
+      "src/index.ts",
+      "src/executor.ts",
+      "ui/src/main.tsx",
+      "ui/src/theme-boot.ts",
+      // The service worker, an input of its own in ui/vite.config.ts.
+      "ui/src/sw.ts",
+    ];
     const used = new Set(PRODUCT.flatMap(importsOf).map(({ target }) => target));
     const orphans = [...SRC, ...UI].filter(
       (file) => !used.has(file) && !ENTRY.includes(file) && !file.endsWith(".d.ts"),

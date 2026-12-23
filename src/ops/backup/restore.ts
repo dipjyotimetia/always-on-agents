@@ -241,6 +241,7 @@ function swapIn(config: Config, staging: Staging, withWorkspace: boolean, now: D
     path.basename(config.chatgptAuthPath),
     path.basename(config.openrouterAuthPath),
     path.basename(config.modelKeysPath),
+    path.basename(config.pushPath),
     "update.json",
   ]);
   keep.add(path.basename(config.checkpointsDir));

@@ -14,6 +14,7 @@ import {
   DELIVERY_DECISIONS,
   GOAL_SLUG,
   GOAL_STATUSES,
+  MAX_DENIAL_REASON,
   MAX_PRESS_MS,
   MODEL_ACCESS,
   MODEL_ENGINES,
@@ -23,6 +24,8 @@ import {
   SIGN_IN_PROVIDERS,
   WEBHOOK_ENCODINGS,
   WEBHOOK_TYPES,
+  type AlertsView,
+  type AlertTestResponse,
   type ApprovalDecisionResponse,
   type ApprovalsResponse,
   TOOL_CALL_FILTERS,
@@ -166,6 +169,12 @@ const paging = {
   limit: int(1, 200, 50),
 };
 
+/** Words to look for; the lists that take it search everything stored, not only the page. */
+const q = z.pipe(
+  z.optional(z.string().check(z.maxLength(200, "search text too long"))),
+  z.transform((raw) => raw?.trim() || undefined),
+);
+
 const segment = (error: string) => z.string().check(z.minLength(1, error), z.maxLength(200, error));
 const name = z.object({ name: segment("invalid name") });
 const modelProvider = z.object({ id: z.enum(MODEL_PROVIDERS, "unknown provider") });
@@ -178,6 +187,7 @@ const rowId = (error: string) =>
     ),
   });
 const checkpointId = z.object({ id: z.string().check(z.regex(/^[0-9a-f]{4,40}$/, "invalid checkpoint id")) });
+const alertDevice = z.object({ id: z.string().check(z.regex(/^[0-9a-f]{16}$/, "invalid device id")) });
 const tabKey = segment("key required");
 /** The operator's screen, within what a page can sensibly be laid out for. */
 const viewport = { width: int(320, 1_600, 1_280), height: int(400, 1_200, 900) };
@@ -195,7 +205,7 @@ export const controlRoutes = {
   sessions: route({
     method: "GET",
     path: "/api/sessions",
-    query: z.object(paging),
+    query: z.object({ q, ...paging }),
     returns: returns<SessionsResponse>(),
   }),
   session: route({
@@ -209,6 +219,29 @@ export const controlRoutes = {
     path: "/api/approvals",
     query: z.object({ pending: flag }),
     returns: returns<ApprovalsResponse>(),
+  }),
+  /** The devices that are told when an approval waits (src/ops/push.ts). */
+  alerts: route({ method: "GET", path: "/api/alerts", returns: returns<AlertsView>() }),
+  addAlertDevice: route({
+    method: "POST",
+    path: "/api/alerts/devices",
+    body: z.object({
+      endpoint: z.string().check(z.minLength(1, "endpoint required"), z.maxLength(2_000, "endpoint too long")),
+      label: z.string().check(z.trim(), z.minLength(1, "label required"), z.maxLength(80, "label too long")),
+    }),
+    returns: returns<AlertsView>(),
+  }),
+  removeAlertDevice: route({
+    method: "POST",
+    path: "/api/alerts/devices/:id/remove",
+    params: alertDevice,
+    returns: returns<AlertsView>(),
+  }),
+  testAlert: route({
+    method: "POST",
+    path: "/api/alerts/devices/:id/test",
+    params: alertDevice,
+    returns: returns<AlertTestResponse>(),
   }),
   tasks: route({ method: "GET", path: "/api/tasks", returns: returns<TasksResponse>() }),
   stopTask: route({
@@ -287,13 +320,13 @@ export const controlRoutes = {
   events: route({
     method: "GET",
     path: "/api/events",
-    query: z.object({ status: optionalText, ...paging }),
+    query: z.object({ status: optionalText, q, ...paging }),
     returns: returns<EventsResponse>(),
   }),
   outbox: route({
     method: "GET",
     path: "/api/outbox",
-    query: z.object(paging),
+    query: z.object({ q, ...paging }),
     returns: returns<OutboxResponse>(),
   }),
   goals: route({ method: "GET", path: "/api/goals", returns: returns<GoalsResponse>() }),
@@ -548,6 +581,8 @@ export const controlRoutes = {
       decision: z.enum(["approved", "denied"], { error: "decision must be approved or denied" }),
       /** With an approval: also add the rule the approval offers as `remember`. */
       remember: z._default(z.boolean({ error: "remember must be true or false" }), false),
+      /** With a denial: why, or what to do instead. The agent reads it as the operator's words. */
+      reason: z.optional(z.string().check(z.trim(), z.maxLength(MAX_DENIAL_REASON, "reason too long"))),
     }),
     returns: returns<ApprovalDecisionResponse>(),
   }),

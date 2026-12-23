@@ -1,4 +1,5 @@
 import { Ago } from "../components/Ago.js";
+import { AlertsPanel } from "../components/AlertsPanel.js";
 import { ApprovalCard } from "../components/ApprovalCard.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
@@ -36,6 +37,7 @@ export function Approvals() {
                 <EmptyState>Nothing needs your decision. Tool calls the policy marks “ask” wait here.</EmptyState>
               )}
             </Panel>
+            <AlertsPanel />
             <Panel
               title="History"
               flush
@@ -59,6 +61,7 @@ export function Approvals() {
                           Arguments for <span className="mono">{row.toolName}</span>
                         </p>
                         <JsonBlock value={row.arguments} />
+                        {row.reason ? <p className="wrap">You said: {row.reason}</p> : null}
                         {row.result ? (
                           <>
                             <p className="meta">Result</p>

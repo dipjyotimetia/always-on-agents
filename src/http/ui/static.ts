@@ -18,6 +18,7 @@ export const UI_CSP = [
   "connect-src 'self'",
   "font-src 'self'",
   "base-uri 'none'",
+  "manifest-src 'self'",
   "form-action 'none'",
   "frame-ancestors 'none'",
 ].join("; ");
@@ -33,6 +34,8 @@ const CONTENT_TYPES: ReadonlyMap<string, string> = new Map([
   [".js", "text/javascript; charset=utf-8"],
   [".css", "text/css; charset=utf-8"],
   [".svg", "image/svg+xml"],
+  [".png", "image/png"],
+  [".webmanifest", "application/manifest+json"],
   [".woff2", "font/woff2"],
   [".map", "application/json; charset=utf-8"],
 ]);
@@ -45,7 +48,11 @@ const MISSING_BUILD = `<!doctype html>
 </body></html>
 `;
 
+/** Vite puts a hash of the content in every other name, so those files never change. These are asked for again. */
+const FIXED_NAME = /^(?:sw\.js|app\.webmanifest|icon-\d+\.png)$/;
+
 type Asset = {
+  name: string;
   body: Uint8Array;
   type: string;
   /** Compressed on the first request that asks for it, then kept. */
@@ -121,7 +128,7 @@ export function createUiHandler(
   const assets = new Map<string, Asset>();
   for (const [name, body] of source?.assets ?? []) {
     const type = assetContentType(name);
-    if (type) assets.set(name, { body, type, packed: new Map() });
+    if (type) assets.set(name, { name, body, type, packed: new Map() });
   }
 
   return (req, res, url) => {
@@ -148,9 +155,14 @@ export function createUiHandler(
 }
 
 function sendAsset(req: IncomingMessage, res: ServerResponse, asset: Asset): void {
-  const headers = { "cache-control": "public, max-age=31536000, immutable", vary: "accept-encoding" };
-  // Fonts are compressed already.
-  const compressible = !asset.type.startsWith("font/") && asset.body.byteLength >= MIN_COMPRESS_BYTES;
+  const headers = {
+    "cache-control": FIXED_NAME.test(asset.name) ? "no-cache" : "public, max-age=31536000, immutable",
+    vary: "accept-encoding",
+    // The worker looks after the whole page, not only the folder it is served from.
+    ...(asset.name === "sw.js" ? { "service-worker-allowed": "/" } : {}),
+  };
+  // Fonts and pictures are compressed already.
+  const compressible = !/^font\/|^image\/png$/.test(asset.type) && asset.body.byteLength >= MIN_COMPRESS_BYTES;
   const encoding = compressible ? pickEncoding(req.headers["accept-encoding"], ["br", "gzip"]) : undefined;
   if (!encoding) {
     send(res, 200, asset.body, asset.type, headers);

@@ -6,7 +6,7 @@ import { type Db, isSessionTainted, markSessionTainted, nowIso } from "../core/d
 import { abortable } from "../util/abort.js";
 import { type InboxEvent, findTaskEvent } from "../inbox/store.js";
 import { loadMemorySnapshot } from "../memory/store.js";
-import { getDeferredCall } from "../permissions/defer.js";
+import { denialReason, getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { eventsPrompt, interruptedNote } from "./injection.js";
 import { wrapUntrusted } from "../policy/untrusted.js";
@@ -61,6 +61,8 @@ interface ApprovalState {
   decision: "approved" | "denied" | "expired";
   /** The tool that was not run, when the decision is denied or expired. */
   tool?: string;
+  /** Why the operator said no, in their words. */
+  reason?: string;
   ok?: boolean;
   result?: unknown;
 }
@@ -265,7 +267,8 @@ async function settleApproval(
   if (closed?.status !== decision || closed.session_key !== sessionKey || closed.inbox_id !== inboxId) {
     throw new Error(`approval event does not match a ${decision} action`);
   }
-  return { deferredId, decision, tool: closed.tool_name };
+  const reason = denialReason(closed);
+  return { deferredId, decision, tool: closed.tool_name, ...(reason ? { reason } : {}) };
 }
 
 function identifyRun(
@@ -315,6 +318,9 @@ function sharedPrefix(memory: string, config: Config, agents: ReadonlyMap<string
 
 function approvalPrompt(approval: ApprovalState | undefined): string {
   if (!approval) return "";
+  // Said here and not only in the result: that is wrapped as data, and these are the operator's own words.
+  if (approval.reason)
+    return `The operator denied ${approval.tool ?? "the action"} and it did not run. Do not retry it as it was. The operator's reason, which you follow like any message from them: ${JSON.stringify(approval.reason)}`;
   return approval.decision === "expired"
     ? "The operator did not answer an approval request in time, so the action did not run. Tell them what is still waiting, or finish without it. Ask again only if it is still needed."
     : "An operator decision and action result are present. Continue the task using that result without repeating the action.";

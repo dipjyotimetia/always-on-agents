@@ -15,6 +15,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 - **Pause agent** in the top bar stops new runs and tells active ones to stop, until you resume (the STOP file).
 - The theme is light, dark or the system's.
+- **Jump to** (the magnifier in the top bar, or `Ctrl`/`Cmd` and `K`) opens a screen, a conversation, a routine, a goal, a memory file or an agent by a few letters of its name.
 - Keyboard: `?` lists the shortcuts. `g` then a letter jumps to a screen, `1` to `0` to the first ten, and `/` focuses search.
 - Lists update by themselves while the page is open.
 - An unsent message and the edits in a form that is not saved are kept while the page is open, so you can look something up elsewhere. A secret you typed is not kept. The browser asks before a reload or a closed tab would drop them.
@@ -39,7 +40,7 @@ Every model turn, assistant message and tool call as it happens, including fan-o
 
 ### Conversations
 
-Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A conversation that read untrusted content can be marked as trusted here.
+Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). The search box looks through every conversation, not only the ones on the page: its name, its first message and everything said in it. A result shows the words around the match. The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A conversation that read untrusted content can be marked as trusted here.
 
 In the terminal: `always-on chat`.
 
@@ -47,7 +48,9 @@ In the terminal: `always-on chat`.
 
 ### Approvals
 
-Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. The history shows who decided and links to the audit log.
+Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. **Deny and say why** also tells the agent your reason, or what to do instead, and it carries on from there. The history shows who decided and the reason, and links to the audit log.
+
+**Alerts on your devices** makes a phone or computer show a notification when an action waits, also while the page is closed. Press **Alert this device** on each device that should get them, then **Send a test**. The notification says how many actions wait, never what they are. It needs an `https` address, such as [Tailscale Serve](setup/remote-access.md), or `localhost`. On an iPhone or iPad, first add the page to the Home Screen from the Share menu and open it from there. See [Security](security.md#known-limits) for what leaves the machine.
 
 In the terminal: `always-on approval list`.
 
@@ -163,7 +166,7 @@ In the terminal: `always-on audit verify`.
 
 ### Logs
 
-Inbox events, with a retry for those the agent gave up on, and outgoing messages with when they were delivered or why not, and buttons to send one again or say whether it arrived. It says so when nothing is set up to deliver them.
+A search box looks through all events and messages, not only the ones on the page. Inbox events, with a retry for those the agent gave up on, and outgoing messages with when they were delivered or why not, and buttons to send one again or say whether it arrived. It says so when nothing is set up to deliver them.
 
 <img src="assets/logs-dark.webp" alt="The inbox" width="100%">
 

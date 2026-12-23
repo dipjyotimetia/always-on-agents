@@ -1,5 +1,6 @@
 import { type Db, nowIso } from "../core/db.js";
 import type { AgentMessage } from "../agent/types.js";
+import { MATCH_END, MATCH_START } from "../http/ui/types.js";
 
 /**
  * Full-text index over transcripts (SQLite FTS5), so the agent can look up
@@ -19,17 +20,51 @@ export function indexMessages(db: Db, inboxId: string, sessionKey: string, messa
   }
 }
 
+const KEY_PREFIX = (inboxId: string) => `${inboxId}/`;
+const quoted = (term: string) => `"${term.replaceAll('"', '""')}"`;
+
+/** Every word of QUERY, the last one as the start of a word, since the operator may still be typing it. */
+function allWords(query: string): string | undefined {
+  const terms = query.split(/\s+/).filter((term) => /[\p{L}\p{N}]/u.test(term));
+  return terms.length ? `${terms.slice(0, 12).map(quoted).join(" AND ")}*` : undefined;
+}
+
+/** The conversations with a message that has every word of QUERY, each with its newest such message. */
+export function conversationsSaying(db: Db, inboxId: string, query: string): Map<string, number> {
+  const words = allWords(query);
+  if (words === undefined) return new Map();
+  const prefix = KEY_PREFIX(inboxId);
+  return new Map(
+    db
+      .query<{ key: string; message: number }, [string, string]>(
+        `SELECT session_key AS key, MAX(rowid) AS message FROM transcript_fts
+       WHERE transcript_fts MATCH ?1 AND substr(session_key, 1, length(?2)) = ?2 GROUP BY session_key`,
+      )
+      .all(words, prefix)
+      .map((row) => [row.key.slice(prefix.length), row.message]),
+  );
+}
+
+/** The part of a message found by conversationsSaying that has the words, each between MATCH_START and MATCH_END. */
+export function matchingPart(db: Db, query: string, message: number): string | null {
+  const words = allWords(query);
+  if (words === undefined) return null;
+  return (
+    db
+      .query<{ part: string }, [string, string, string, number]>(
+        "SELECT snippet(transcript_fts, 2, ?, ?, '…', 14) AS part FROM transcript_fts WHERE transcript_fts MATCH ? AND rowid = ?",
+      )
+      .get(MATCH_START, MATCH_END, words, message)?.part ?? null
+  );
+}
+
 /** A match; `tainted` is set when its session has read untrusted content. */
 export type SearchHit = { sessionKey: string; role: string; at: string; snippet: string; tainted: boolean };
 
 export function searchTranscripts(db: Db, inboxId: string, query: string, limit = 10): SearchHit[] {
-  const terms = query
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 12)
-    .map((term) => `"${term.replaceAll('"', '""')}"`);
+  const terms = query.split(/\s+/).filter(Boolean).slice(0, 12).map(quoted);
   if (terms.length === 0) return [];
-  const prefix = `${inboxId}/`;
+  const prefix = KEY_PREFIX(inboxId);
   const isTainted = db.query<{ tainted: number }, [string, string]>(
     "SELECT tainted FROM sessions WHERE session_key = ? AND inbox_id = ?",
   );

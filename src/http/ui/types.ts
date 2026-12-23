@@ -86,6 +86,10 @@ export type WhoamiResponse = {
 
 /* ---------- sessions ---------- */
 
+/** Control characters, because a message may hold any visible mark itself. */
+export const MATCH_START = "\u0002";
+export const MATCH_END = "\u0003";
+
 export type SessionListRow = {
   sessionKey: string;
   /** What started it, in a few words; null when its first event says nothing or is gone. */
@@ -96,6 +100,8 @@ export type SessionListRow = {
   costUsd: number;
   lastOutcome: string | null;
   pendingApprovals: number;
+  /** In a search: where its messages say it, with the words between MATCH_START and MATCH_END. */
+  match: string | null;
 };
 
 export type SessionRunRow = {
@@ -159,7 +165,12 @@ export type ApprovalRow = {
   resolvedBy: string | null;
   executedAt: string | null;
   result: string;
+  /** Why it was denied, when the operator said so. */
+  reason: string | null;
 } & ApprovalContext;
+
+/** Longest reason that can go with a denial. */
+export const MAX_DENIAL_REASON = 1_000;
 
 /** What the operator should know before deciding, besides the call itself. */
 export type ApprovalContext = {
@@ -172,6 +183,19 @@ export type ApprovalContext = {
 };
 
 export type ApprovalsResponse = { approvals: ApprovalRow[] };
+
+/* ---------- alerts ---------- */
+
+/** A phone or computer that is told when an approval waits. */
+export type AlertDevice = { id: string; label: string; addedAt: string; problem: string | null };
+
+export type AlertsView = {
+  /** What a browser subscribes with (the applicationServerKey). */
+  publicKey: string;
+  devices: AlertDevice[];
+};
+
+export type AlertTestResponse = AlertsView & { ok: boolean; message: string };
 
 /* ---------- schedules ---------- */
 

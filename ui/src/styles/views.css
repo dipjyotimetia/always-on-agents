@@ -319,6 +319,125 @@
 
 .view-tabs {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+
+.view-tabs .search {
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+
+/* ---------- alerts ---------- */
+
+.alert-devices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alert-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) 0;
+}
+
+.alert-device + .alert-device {
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- jump box ---------- */
+
+.jump-dialog {
+  width: min(600px, calc(100vw - 24px));
+  /* Near the top, so that it stays put as the list changes and clears a phone's keyboard. */
+  margin-top: min(12vh, 96px);
+}
+
+.jump {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+}
+
+.jump-head {
+  display: flex;
+  gap: var(--s2);
+}
+
+.jump-head .search input {
+  min-height: 40px;
+}
+
+.jump-list {
+  display: grid;
+  max-height: min(420px, 50dvh);
+  overflow-y: auto;
+}
+
+.jump-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 11px;
+  border: 0;
+  border-radius: var(--r1);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jump-item:hover {
+  background: var(--hover);
+}
+
+.jump-item[aria-selected="true"] {
+  background: var(--inset);
+}
+
+.jump-text {
+  display: grid;
+  min-width: 0;
+}
+
+.jump-label,
+.jump-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jump-detail,
+.jump-kind,
+.jump-foot {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.jump-kind {
+  flex: none;
+}
+
+.jump-foot {
+  min-height: 1.5em;
+  margin: 0;
+  padding: 0 11px;
+}
+
+mark {
+  background: transparent;
+  color: var(--ink);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ---------- overview ---------- */
@@ -1219,6 +1338,10 @@
 
   .topbar-actions {
     gap: 6px;
+  }
+
+  .view-tabs .search {
+    max-width: none;
   }
 
   .hide-narrow {

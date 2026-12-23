@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { DeliveryDecision, EventRow, OutboxRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
@@ -5,11 +6,13 @@ import { useConfirm, type ConfirmOptions } from "../components/ConfirmDialog.js"
 import { DataTable } from "../components/DataTable.js";
 import { LoadMore, QueryView } from "../components/ErrorState.js";
 import { Badge, Button, Disclosure, JsonBlock, Panel, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
+import { SearchBox } from "../components/SearchBox.js";
 import { call } from "../lib/api.js";
 import { eventSummary } from "../lib/describe-call.js";
 import { eventStatus, tone } from "../lib/format.js";
 import { keys, useAction, useEvents, useOutbox } from "../lib/queries.js";
 import { sessionHref, type ViewProps } from "../lib/route.js";
+import { useDebounced } from "../lib/use-debounced.js";
 
 const STATUSES = ["", "pending", "running", "failed", "dead", "done"] as const;
 type StatusFilter = (typeof STATUSES)[number];
@@ -36,8 +39,8 @@ function RetryButton({ event }: { event: EventRow }) {
   );
 }
 
-function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: StatusFilter): void }) {
-  const events = useEvents(status);
+function Inbox({ status, setStatus, q }: { status: StatusFilter; setStatus(status: StatusFilter): void; q: string }) {
+  const events = useEvents(status, q);
   return (
     <Panel
       title="Inbox events"
@@ -58,9 +61,11 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
             wide
             rowKey={(row) => row.id}
             empty={
-              status
-                ? `No events are in “${STATUS_LABELS[status]}”.`
-                : "No events yet. Webhooks, messages, timers and approvals all arrive here."
+              q
+                ? `No ${status ? `event in “${STATUS_LABELS[status]}”` : "event"} says “${q}”.`
+                : status
+                  ? `No events are in “${STATUS_LABELS[status]}”.`
+                  : "No events yet. Webhooks, messages, timers and approvals all arrive here."
             }
             columns={[
               { header: "#", num: true, render: (row) => row.id },
@@ -165,8 +170,8 @@ function Message({ text }: { text: string }) {
   );
 }
 
-function Outbox() {
-  const outbox = useOutbox();
+function Outbox({ q }: { q: string }) {
+  const outbox = useOutbox(q);
   return (
     <Panel title="Outgoing messages" flush>
       <QueryView query={outbox} skeleton={<Skeleton lines={6} />}>
@@ -182,7 +187,9 @@ function Outbox() {
               rows={data.outbox}
               wide
               rowKey={(row) => row.id}
-              empty="Nothing sent yet. Notifications and approved messages are queued here."
+              empty={
+                q ? `No message says “${q}”.` : "Nothing sent yet. Notifications and approved messages are queued here."
+              }
               columns={[
                 { header: "#", num: true, render: (row) => row.id },
                 { header: "Message", className: "cell-message", render: (row) => <Message text={row.body} /> },
@@ -219,6 +226,9 @@ function Outbox() {
 export function Logs({ route, navigate }: ViewProps) {
   const box = route.param === "outbox" ? "outbox" : "inbox";
   const status = STATUSES.find((value) => value === route.param) ?? "";
+  // Kept when switching between the two, to look for the same thing in both.
+  const [search, setSearch] = useState("");
+  const q = useDebounced(search.trim());
   return (
     <div className="grid">
       <div className="view-tabs">
@@ -231,11 +241,16 @@ export function Logs({ route, navigate }: ViewProps) {
             { value: "outbox", label: "Outbox" },
           ]}
         />
+        <SearchBox
+          label={box === "outbox" ? "Search all messages" : "Search all events"}
+          value={search}
+          onChange={setSearch}
+        />
       </div>
       {box === "outbox" ? (
-        <Outbox />
+        <Outbox q={q} />
       ) : (
-        <Inbox status={status} setStatus={(next) => navigate({ view: "logs", param: next || null })} />
+        <Inbox q={q} status={status} setStatus={(next) => navigate({ view: "logs", param: next || null })} />
       )}
     </div>
   );

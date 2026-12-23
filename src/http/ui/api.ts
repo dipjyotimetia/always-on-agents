@@ -5,6 +5,7 @@ import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { loadAgents } from "../../agent/custom-agents.js";
 import { listSkills, readSkill, skillExists, skillFromUntrusted } from "../../memory/skills.js";
+import { conversationsSaying, matchingPart } from "../../memory/search.js";
 import { readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
 import { loadPolicy, type Policy } from "../../policy/policy.js";
@@ -110,11 +111,35 @@ function sessionCursor(cursor: string | undefined): [string, string] | undefined
   return at > 0 ? [cursor.slice(0, at), cursor.slice(at + 1)] : undefined;
 }
 
-export function listSessions(db: Db, limit = 100, cursor?: string): Page<SessionListRow> {
+/** TEXT as a LIKE pattern that finds it anywhere, with its own % and _ taken literally (ESCAPE '\'). */
+const anywhere = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+/** The same for text inside a JSON column, where quotes and line breaks are written as escapes. */
+const anywhereInJson = (text: string) => anywhere(JSON.stringify(text).slice(1, -1));
+
+/** The conversations whose messages, first request, summary or key have QUERY, with the message that has it. */
+function sessionsMatching(db: Db, query: string): Map<string, number | null> {
+  const found = new Map<string, number | null>(conversationsSaying(db, "default", query));
+  const named = db
+    .query<{ key: string }, [string, string]>(
+      `SELECT session_key AS key FROM sessions WHERE session_key LIKE ?1 ESCAPE '\\' OR compact_summary LIKE ?1 ESCAPE '\\'
+     UNION SELECT session_key FROM events WHERE session_key IS NOT NULL AND payload LIKE ?2 ESCAPE '\\'`,
+    )
+    .all(anywhere(query), anywhereInJson(query));
+  for (const { key } of named) if (!found.has(key)) found.set(key, null);
+  return found;
+}
+
+/** Conversations, newest first. With SEARCH, only those that say it, looked for in all of them. */
+export function listSessions(db: Db, limit = 100, cursor?: string, search?: string): Page<SessionListRow> {
   const after = sessionCursor(cursor);
+  const found = search === undefined ? undefined : sessionsMatching(db, search);
+  const where = [
+    ...(after ? ["(s.updated_at, s.session_key) < (?, ?)"] : []),
+    ...(found ? ["s.session_key IN (SELECT value FROM json_each(?))"] : []),
+  ];
   // updated_at sits behind the transcript in each row, so the order comes from an index (READ_INDEXES in core/db.ts).
   const rows = db
-    .query<Omit<SessionListRow, "title">, (string | number)[]>(
+    .query<Omit<SessionListRow, "title" | "match">, (string | number)[]>(
       `SELECT s.session_key AS sessionKey, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
             (SELECT ROUND(COALESCE(SUM(cost_usd), 0), 4) FROM run_log r
@@ -123,12 +148,22 @@ export function listSessions(db: Db, limit = 100, cursor?: string): Page<Session
               ORDER BY r.id DESC LIMIT 1) AS lastOutcome,
             (SELECT COUNT(*) FROM deferred_calls d WHERE d.session_key = s.session_key AND d.status = 'pending') AS pendingApprovals
      FROM sessions s
-     ${after ? "WHERE (s.updated_at, s.session_key) < (?, ?)" : ""}
+     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
      ORDER BY s.updated_at DESC, s.session_key DESC LIMIT ?`,
     )
-    .all(...(after ?? []), limit + 1);
+    .all(...(after ?? []), ...(found ? [JSON.stringify([...found.keys()])] : []), limit + 1);
   const { rows: kept, nextCursor } = page(rows, limit, (row) => `${row.updatedAt}|${row.sessionKey}`);
-  return { rows: kept.map((row) => ({ ...row, title: sessionTitle(db, row.sessionKey) })), nextCursor };
+  return {
+    rows: kept.map((row) => {
+      const message = found?.get(row.sessionKey) ?? null;
+      return {
+        ...row,
+        title: sessionTitle(db, row.sessionKey),
+        match: message === null || search === undefined ? null : matchingPart(db, search, message),
+      };
+    }),
+    nextCursor,
+  };
 }
 
 const TITLE_CHARS = 100;
@@ -292,7 +327,8 @@ export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly =
       .query<Omit<ApprovalRow, keyof ApprovalContext>, [number]>(
         `SELECT id, session_key AS sessionKey, tool_name AS toolName, arguments_json AS arguments, status,
             created_at AS createdAt, expires_at AS expiresAt, resolved_at AS resolvedAt, resolved_by AS resolvedBy,
-            executed_at AS executedAt, substr(COALESCE(result_json, ''), 1, 2000) AS result
+            executed_at AS executedAt, CASE WHEN status = 'denied' THEN '' ELSE substr(COALESCE(result_json, ''), 1, 2000) END AS result,
+            CASE WHEN status = 'denied' THEN result_json ->> '$.reason' END AS reason
      FROM deferred_calls ${pendingOnly ? "WHERE status = 'pending'" : ""}
      ORDER BY ${pendingOnly ? "" : "CASE status WHEN 'pending' THEN 0 ELSE 1 END,"} created_at DESC LIMIT ?`,
       )
@@ -524,11 +560,25 @@ export function getWalletView(db: Db, account = inboxAccount("default")): Wallet
   return walletView(db, account);
 }
 
-export function listEvents(db: Db, status: string | undefined, limit = 100, cursor?: string): Page<EventRow> {
+export function listEvents(
+  db: Db,
+  { status, q }: { status?: string | undefined; q?: string | undefined },
+  limit = 100,
+  cursor?: string,
+): Page<EventRow> {
   const statuses: readonly string[] = ["pending", "running", "done", "failed", "dead"];
   const filter = status && statuses.includes(status) ? status : undefined;
   const before = idCursor(cursor);
-  const where = [...(filter ? ["status = ?"] : []), ...(before !== undefined ? ["id < ?"] : [])];
+  const text = q === undefined ? undefined : anywhere(q);
+  const where = [
+    ...(filter ? ["status = ?"] : []),
+    ...(before !== undefined ? ["id < ?"] : []),
+    ...(text !== undefined
+      ? [
+          `(${["payload", "source", "session_key", "last_error"].map((column) => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`,
+        ]
+      : []),
+  ];
   const rows = db
     .query<EventRow, (string | number)[]>(
       `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts,
@@ -536,20 +586,32 @@ export function listEvents(db: Db, status: string | undefined, limit = 100, curs
             updated_at AS updatedAt, substr(payload, 1, 1200) AS payload
      FROM events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,
     )
-    .all(...(filter ? [filter] : []), ...(before !== undefined ? [before] : []), limit + 1);
+    .all(
+      ...(filter ? [filter] : []),
+      ...(before !== undefined ? [before] : []),
+      ...(q !== undefined && text !== undefined ? [anywhereInJson(q), text, text, text] : []),
+      limit + 1,
+    );
   return page(rows, limit, (row) => String(row.id));
 }
 
-export function listOutbox(db: Db, limit = 100, cursor?: string): Page<OutboxRow> {
+export function listOutbox(db: Db, limit = 100, cursor?: string, search?: string): Page<OutboxRow> {
   const before = idCursor(cursor);
+  const text = search === undefined ? undefined : anywhere(search);
+  const where = [
+    ...(before !== undefined ? ["id < ?"] : []),
+    ...(text !== undefined
+      ? ["(body LIKE ? ESCAPE '\\' OR channel LIKE ? ESCAPE '\\' OR json_extract(meta, '$.error') LIKE ? ESCAPE '\\')"]
+      : []),
+  ];
   const rows = db
-    .query<OutboxRow, number[]>(
+    .query<OutboxRow, (string | number)[]>(
       `SELECT id, channel, CASE WHEN json_extract(meta, '$.uncertain') THEN 'uncertain' ELSE status END AS status,
             attempts, substr(body, 1, 2000) AS body,
             CASE WHEN status = 'sent' THEN NULL ELSE substr(json_extract(meta, '$.error'), 1, 500) END AS error, created_at AS createdAt, sent_at AS sentAt
-     FROM outbox ${before !== undefined ? "WHERE id < ?" : ""} ORDER BY id DESC LIMIT ?`,
+     FROM outbox ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,
     )
-    .all(...(before !== undefined ? [before] : []), limit + 1);
+    .all(...(before !== undefined ? [before] : []), ...(text !== undefined ? [text, text, text] : []), limit + 1);
   return page(rows, limit, (row) => String(row.id));
 }
 
