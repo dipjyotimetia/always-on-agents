@@ -3,8 +3,10 @@ import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, 
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/label.js";
+import { MODEL_ENGINES } from "../http/ui/types.js";
 import { proxyList } from "../http/proxy-trust.js";
 import { applyStoredChoice } from "./model-choice.js";
+import { applyStoredKeys } from "./stored-keys.js";
 import { nextCronTime } from "../timers/cron.js";
 
 /**
@@ -147,7 +149,7 @@ export const PROVIDER_KEY_ENV = {
 const ANTHROPIC_API = "https://api.anthropic.com";
 const OPENAI_API = "https://api.openai.com/v1";
 const OPENAI_AUTHS = ["api-key", "chatgpt"] as const;
-const ENGINES = ["native", "claude-agent-sdk"] as const;
+const ENGINES = MODEL_ENGINES;
 const SANDBOX_MODES = ["auto", "bwrap", "docker", "none"] as const;
 const DISCORD_APPROVAL_MODES = ["on", "deny-only", "off"] as const;
 
@@ -297,6 +299,8 @@ export interface PathsConfig {
   openrouterAuthPath: string;
   /** The provider and model chosen in the control UI (src/core/model-choice.ts). */
   modelChoicePath: string;
+  /** Provider keys entered in the control UI (src/core/stored-keys.ts); never backed up. */
+  modelKeysPath: string;
 }
 
 /** Model provider, engine, and spend estimates. */
@@ -633,6 +637,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     chatgptAuthPath: path.join(dataDir, "chatgpt.json"),
     openrouterAuthPath: path.join(dataDir, "openrouter.json"),
     modelChoicePath: path.join(dataDir, "model.json"),
+    modelKeysPath: path.join(dataDir, "model-keys.json"),
   };
 }
 
@@ -985,13 +990,21 @@ function assertEngine(config: Config, overrides: Partial<Config>): void {
     assertOwnHost("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", config.anthropicBaseUrl, ANTHROPIC_API);
 }
 
-/** A subscription's token opens the whole plan, so it goes to the provider that issued it and to no gateway. */
+/** Why these settings cannot run together, for a provider chosen while the agent runs. */
+export function assertRunnable(config: Config): void {
+  assertEngine(config, {});
+  assertPlanHost(config);
+  if (config.sandbox === "docker" && config.engine !== "native")
+    throw new Error("SANDBOX=docker requires ENGINE=native");
+}
+
 /** A plan's tokens go to OpenAI and nowhere else. */
-export function assertPlanHost(config: Pick<Config, "openaiAuth" | "openaiBaseUrl">): void {
+function assertPlanHost(config: Pick<Config, "openaiAuth" | "openaiBaseUrl">): void {
   if (config.openaiAuth === "chatgpt")
     assertOwnHost("OPENAI_AUTH=chatgpt", "OPENAI_BASE_URL", config.openaiBaseUrl, OPENAI_API);
 }
 
+/** A subscription's token opens the whole plan, so it goes to the provider that issued it and to no gateway. */
 function assertOwnHost(credential: string, name: string, value: string, own: string): void {
   if (value.replace(/\/+$/, "") === own) return;
   throw new Error(`${credential} works only with ${own}, and ${name} is ${value}. Remove ${name}, or use an API key`);
@@ -1213,6 +1226,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...(config.backupCopyDir ? [config.backupCopyDir] : []),
     ...secretFiles().values(),
   ];
+  applyStoredKeys(config);
   // A caller that names the provider means it.
   if (overrides.brain === undefined && overrides.engine === undefined) applyStoredChoice(config);
   assertConfig(config, overrides);

@@ -1,14 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
-import type { ModelAccess, ModelProviderStatus, SignInProviderId } from "../../../src/http/ui/types.js";
-import { Copy } from "../components/Copy.js";
+import type { ModelEngine, ModelKeyKind, ModelProviderStatus, SignInProviderId } from "../../../src/http/ui/types.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Field, Select } from "../components/form.js";
 import { Badge, Button, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { webUrl } from "../lib/mcp-form.js";
-import { providerState, switchCommand } from "../lib/models.js";
+import { providerState, wayId, wayLabel } from "../lib/models.js";
 import { keys, useAction, useModelProviders } from "../lib/queries.js";
 
 export function Models() {
@@ -19,12 +18,8 @@ export function Models() {
         <div className="grid">
           {view.chosen ? <Chosen /> : null}
           {view.providers.map((provider) => (
-            <ProviderPanel key={provider.id} provider={provider} />
+            <ProviderPanel key={provider.id} provider={provider} engine={view.engine} />
           ))}
-          <p className="hint wrap">
-            API keys are set in the terminal, with <span className="mono">always-on config set</span>, and are never
-            shown here.
-          </p>
         </div>
       )}
     </QueryView>
@@ -53,7 +48,7 @@ const PAID_BY: Record<Exclude<ModelProviderStatus["access"], "none">, string> = 
   "sign-in": "your sign-in",
 };
 
-function ProviderPanel({ provider }: { provider: ModelProviderStatus }) {
+function ProviderPanel({ provider, engine }: { provider: ModelProviderStatus; engine: ModelEngine }) {
   const [switching, setSwitching] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const check = useAction({
@@ -66,6 +61,7 @@ function ProviderPanel({ provider }: { provider: ModelProviderStatus }) {
   const usable = provider.access === "sign-in" ? provider.signIn?.signedIn === true : provider.access === "api-key";
   return (
     <Panel
+      id={`provider-${provider.id}`}
       title={
         <>
           {provider.name}
@@ -91,6 +87,10 @@ function ProviderPanel({ provider }: { provider: ModelProviderStatus }) {
           items={[
             ...(provider.access === "none" ? [] : [{ term: "Paid by", value: PAID_BY[provider.access] }]),
             { term: "Model", value: provider.model, mono: true },
+            ...(provider.inUse && engine === "claude-agent-sdk" ? [{ term: "Engine", value: "Claude Agent SDK" }] : []),
+            ...provider.keys.flatMap(({ kind, from }) =>
+              from ? [{ term: KEY_NAMES[kind], value: from === "here" ? "entered here" : "from the settings" }] : [],
+            ),
             ...(provider.signIn?.account ? [{ term: "Account", value: provider.signIn.account }] : []),
           ]}
         />
@@ -99,7 +99,8 @@ function ProviderPanel({ provider }: { provider: ModelProviderStatus }) {
             {result.message}
           </p>
         ) : null}
-        {switching ? <Switch provider={provider} onDone={() => setSwitching(false)} /> : null}
+        {switching ? <Switch provider={provider} engine={engine} onDone={() => setSwitching(false)} /> : null}
+        <Keys provider={provider} />
         {provider.signIn ? <SignIn id={provider.signIn.id} signIn={provider.signIn} provider={provider} /> : null}
       </div>
     </Panel>
@@ -137,21 +138,11 @@ function SignIn({
       {signIn.pending ? (
         <Finish id={id} url={signIn.pending.url} />
       ) : signIn.signedIn ? (
-        <>
-          {provider.needsNative ? (
-            <>
-              <p>
-                The Claude Agent SDK engine runs Claude only. To use this, run on the agent's machine, then restart it:
-              </p>
-              <Copy label="the command" value={switchCommand(signIn, provider.model)} />
-            </>
-          ) : null}
-          <div className="actions">
-            <Button disabled={signOut.isPending} onClick={() => signOut.mutate(undefined)}>
-              Sign out
-            </Button>
-          </div>
-        </>
+        <div className="actions">
+          <Button disabled={signOut.isPending} onClick={() => signOut.mutate(undefined)}>
+            Sign out
+          </Button>
+        </div>
       ) : (
         <>
           <p>{INTRO[id]}</p>
@@ -228,16 +219,94 @@ function Finish({ id, url }: { id: SignInProviderId; url: string }) {
   );
 }
 
-const WAY_LABELS: Record<ModelAccess, string> = {
-  "api-key": "API key",
-  plan: "Claude subscription",
-  "sign-in": "Your sign-in",
+const KEY_NAMES: Record<ModelKeyKind, string> = { "api-key": "API key", plan: "Subscription token" };
+const KEY_HINTS: Record<ModelKeyKind, string> = {
+  "api-key": "Checked with the provider, then kept on the agent's machine. It is never shown again.",
+  plan: "Run claude setup-token on a computer with Claude Code, and paste the token it prints. It is kept on the agent's machine and never shown again.",
 };
 
+/** Enter, replace or remove the keys of one provider. */
+function Keys({ provider }: { provider: ModelProviderStatus }) {
+  const [entering, setEntering] = useState<ModelKeyKind | null>(null);
+  const remove = useAction({
+    run: (kind: ModelKeyKind) => call(api.removeModelKey, { params: { id: provider.id }, body: { kind } }),
+    success: "Key removed",
+    invalidates: [keys.models],
+  });
+  if (entering) return <KeyForm provider={provider} kind={entering} onDone={() => setEntering(null)} />;
+  return (
+    <div className="actions">
+      {provider.keys.map(({ kind, from }) => (
+        <Button key={kind} onClick={() => setEntering(kind)}>
+          {`${from ? "Replace" : "Enter"} ${kind === "plan" ? "subscription token" : "API key"}`}
+        </Button>
+      ))}
+      {provider.keys
+        .filter(({ from }) => from === "here")
+        .map(({ kind }) => (
+          <Button key={kind} disabled={remove.isPending} onClick={() => remove.mutate(kind)}>
+            {`Remove ${kind === "plan" ? "token" : "key"}`}
+          </Button>
+        ))}
+    </div>
+  );
+}
+
+function KeyForm({ provider, kind, onDone }: { provider: ModelProviderStatus; kind: ModelKeyKind; onDone(): void }) {
+  const [key, setKey] = useState("");
+  const save = useAction({
+    run: (unchecked: boolean) =>
+      call(api.saveModelKey, { params: { id: provider.id }, body: { kind, key, unchecked } }),
+    success: (answer) => (answer.ok ? answer.message : "Not saved"),
+    invalidates: [keys.models],
+    onSuccess: (answer) => {
+      if (answer.ok) onDone();
+    },
+  });
+  const refused = save.data?.ok === false ? save.data.message : null;
+  return (
+    <form
+      className="signin"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate(false);
+      }}
+    >
+      <Field label={`${provider.name} ${kind === "plan" ? "subscription token" : "API key"}`} hint={KEY_HINTS[kind]}>
+        <input
+          type="password"
+          value={key}
+          onChange={(event) => setKey(event.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </Field>
+      {refused ? (
+        <p className="banner banner-bad wrap" role="status">
+          {refused}
+        </p>
+      ) : null}
+      <div className="actions">
+        <Button type="submit" variant="primary" disabled={save.isPending || !key.trim()}>
+          {save.isPending ? "Checking…" : "Save"}
+        </Button>
+        {save.data?.ok === false && save.data.canForce ? (
+          <Button disabled={save.isPending || !key.trim()} onClick={() => save.mutate(true)}>
+            Save anyway
+          </Button>
+        ) : null}
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
 /** Choose the model, and with it the provider that answers from the next run on. */
-function Switch({ provider, onDone }: { provider: ModelProviderStatus; onDone(): void }) {
-  const current = provider.ways.find((way) => way === provider.access) ?? provider.ways[0] ?? "api-key";
-  const [access, setAccess] = useState<ModelAccess>(current);
+function Switch({ provider, engine, onDone }: { provider: ModelProviderStatus; engine: ModelEngine; onDone(): void }) {
+  const current = provider.ways.find((way) => way.access === provider.access && way.engine === engine);
+  const [chosen, setChosen] = useState(() => wayId(current ?? provider.ways[0] ?? { access: "api-key", engine }));
+  const way = provider.ways.find((item) => wayId(item) === chosen) ?? { access: "api-key", engine };
+  const { access } = way;
   const [model, setModel] = useState(provider.model);
   const offered = useQuery({
     queryKey: keys.offeredModels(provider.id, access),
@@ -248,7 +317,7 @@ function Switch({ provider, onDone }: { provider: ModelProviderStatus; onDone():
   });
   const use = useAction({
     run: (unchecked: boolean) =>
-      call(api.useModel, { params: { id: provider.id }, body: { access, model, unchecked } }),
+      call(api.useModel, { params: { id: provider.id }, body: { ...way, model, unchecked } }),
     success: (answer) => (answer.ok ? answer.message : "Not switched"),
     invalidates: [keys.models],
     onSuccess: (answer) => {
@@ -268,12 +337,12 @@ function Switch({ provider, onDone }: { provider: ModelProviderStatus; onDone():
     >
       {provider.ways.length > 1 ? (
         <Field label="Pay with">
-          <Select<ModelAccess>
-            value={access}
-            options={provider.ways}
-            labels={WAY_LABELS}
+          <Select
+            value={chosen}
+            options={provider.ways.map(wayId)}
+            labels={Object.fromEntries(provider.ways.map((item) => [wayId(item), wayLabel(item)]))}
             onChange={(next) => {
-              setAccess(next);
+              setChosen(next);
               use.reset();
             }}
           />

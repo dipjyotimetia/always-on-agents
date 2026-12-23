@@ -99,9 +99,9 @@ Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.m
 
 ### Models
 
-The model providers, how each is paid, and which one the agent uses. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. **Use** and **Change model** switch provider and model: pick one of the models your key or sign-in offers, and new work uses it at once. **Use the settings** goes back. See [Switching while it runs](configuration.md#switching-while-it-runs).
+The model providers, how each is paid, and which one the agent uses. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Enter API key** saves a key for a provider: it is checked, used at once, and never shown again. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. **Use** and **Change model** switch provider and model: pick one of the models your key or sign-in offers, and new work uses it at once. Claude can run on this repository's loop or on the Claude Agent SDK. **Use the settings** goes back. See [Switching while it runs](configuration.md#switching-while-it-runs).
 
-When the browser runs on another machine than the agent, the last page of the ChatGPT sign-in does not load: paste its address into the form. Anthropic and Google do not let apps offer a sign-in for their plans; see [API key or subscription](configuration.md#api-key-or-subscription).
+When the browser runs on another machine than the agent, the last page of the ChatGPT sign-in does not load: paste its address into the form. Anthropic and Google do not let apps offer a sign-in for their plans, but you can enter the token of your own Claude plan; see [API key or subscription](configuration.md#api-key-or-subscription).
 
 In the terminal: `always-on chatgpt` and `always-on openrouter`.
 

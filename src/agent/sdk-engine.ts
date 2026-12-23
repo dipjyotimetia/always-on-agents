@@ -59,6 +59,7 @@ import {
   type RunServices,
   type RunUsage,
 } from "./loop.js";
+import { compactMessages, conversationText, parseTranscript } from "./transcript.js";
 import { prepareRoutine, routinePrompt } from "./routine-run.js";
 import { BUFFER_KINDS, BUFFER_SOURCES } from "../memory/buffer.js";
 import { GOAL_STATUSES } from "../memory/goals.js";
@@ -179,6 +180,9 @@ export function sdkSandboxProblem(config: Config, sandbox: string): string | und
   if (Bun.which("socat", { PATH: process.env["PATH"] ?? "" })) return undefined;
   return "ENGINE=claude-agent-sdk needs socat as well as bubblewrap, and socat is not installed";
 }
+
+/** Messages of a conversation kept next to the SDK's own transcript, for the other engine and the control UI. */
+const KEPT_MESSAGES = 60;
 
 export type SdkRunOptions = {
   db: Db;
@@ -588,8 +592,11 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   opts.runSpan?.trackTaint(taint);
 
   const sessionRow = db
-    .query<{ sdk_session_id: string | null; sdk_cost_total: number; sdk_tokens_total: string }, [string, string]>(
-      "SELECT sdk_session_id, sdk_cost_total, sdk_tokens_total FROM sessions WHERE session_key = ? AND inbox_id = ?",
+    .query<
+      { sdk_session_id: string | null; sdk_cost_total: number; sdk_tokens_total: string; transcript_json: string },
+      [string, string]
+    >(
+      "SELECT sdk_session_id, sdk_cost_total, sdk_tokens_total, transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?",
     )
     .get(sessionKey, inboxId);
 
@@ -1182,6 +1189,12 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   };
 
   let resume = freshSession ? undefined : (sessionRow?.sdk_session_id ?? undefined);
+  // The conversation so far, whichever engine ran it. The SDK is told it when it has no transcript of its own.
+  const earlier = freshSession ? [] : parseTranscript(sessionRow?.transcript_json ?? "[]");
+  const told = conversationText(earlier);
+  const retold = told
+    ? `Earlier in this conversation, for context. What was asked there is already handled:\n${wrapUntrusted(told)}\n\n${prompt}`
+    : prompt;
   let stored = { id: sessionRow?.sdk_session_id ?? null, total: storedTotal(sessionRow) };
   /** What the SDK's running totals hold that has been charged, by earlier runs and by this one. */
   let charged = resume === undefined ? NOTHING : stored.total;
@@ -1210,7 +1223,10 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       mcpServers: { runtime: runtimeServer(), ...mcpServers },
       ...(resume === undefined ? {} : { resume }),
     };
-    for await (const message of (opts.queryImpl ?? query)({ prompt, options: attempt })) {
+    for await (const message of (opts.queryImpl ?? query)({
+      prompt: resume === undefined ? retold : prompt,
+      options: attempt,
+    })) {
       if (message.type === "result" && message.subtype !== "success" && !answered) {
         const lost = message.errors?.find((item) => NO_TRANSCRIPT.test(item));
         if (lost !== undefined) throw new Error(lost);
@@ -1303,17 +1319,30 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     { role: "user", content: prompt.slice(0, 20_000) },
     ...(finalText ? [{ role: "assistant" as const, content: finalText }] : []),
   ];
+  const said = [...new Set([notified, finalText])].filter(Boolean).join("\n\n");
+  const kept = answered
+    ? compactMessages(
+        [
+          ...earlier,
+          { role: "user", content: prompt.slice(0, 20_000) },
+          ...(said ? [{ role: "assistant" as const, content: said }] : []),
+        ],
+        KEPT_MESSAGES,
+        KEPT_MESSAGES / 2,
+      )
+    : earlier;
   const total = answered ? charged : stored.total;
   guard(() => {
     db.query(
       `INSERT INTO sessions (session_key, inbox_id, transcript_json, sdk_session_id, sdk_cost_total, sdk_tokens_total, updated_at)
-       VALUES (?, ?, '[]', ?, ?, ?, ?)
-       ON CONFLICT(session_key) DO UPDATE SET sdk_session_id = excluded.sdk_session_id,
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(session_key) DO UPDATE SET transcript_json = excluded.transcript_json, sdk_session_id = excluded.sdk_session_id,
          sdk_cost_total = excluded.sdk_cost_total, sdk_tokens_total = excluded.sdk_tokens_total, updated_at = excluded.updated_at
        WHERE sessions.inbox_id = excluded.inbox_id`,
     ).run(
       sessionKey,
       inboxId,
+      JSON.stringify(kept),
       answered ? (sdkSessionId ?? stored.id) : stored.id,
       total.costUsd,
       tokensJson(total),

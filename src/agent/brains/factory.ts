@@ -18,6 +18,7 @@ import {
 } from "./label.js";
 import type { Brain } from "../types.js";
 import { modelFingerprint } from "../../core/model-choice.js";
+import { KEY_FIELDS } from "../../core/stored-keys.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind, SignInNeeded } from "../../util/failures.js";
 import { isRecord } from "../../util/json.js";
@@ -189,8 +190,8 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
   let settings = "";
   return (model) => {
     if (injected) return injected;
-    // The operator can choose another provider or model while the agent runs.
-    const current = modelFingerprint(config);
+    // The operator can choose another provider or model, or enter a key, while the agent runs.
+    const current = JSON.stringify([modelFingerprint(config), KEY_FIELDS.map((field) => config[field] ?? null)]);
     if (current !== settings) cache.clear();
     settings = current;
     const key = model ?? "";

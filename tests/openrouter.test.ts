@@ -221,9 +221,9 @@ describe("signing in while the agent runs", () => {
     const main = currentBrain(brainFor);
     expect(main.label).toEqual({ provider: "gemini", model: running.geminiModel });
 
-    chooseModel(running, { provider: "openrouter", access: "sign-in", model: "openai/gpt-5.5" });
+    chooseModel(running, { provider: "openrouter", access: "sign-in", engine: "native", model: "openai/gpt-5.5" });
     expect(main.label).toEqual({ provider: "openrouter", model: "openai/gpt-5.5" });
-    chooseModel(running, { provider: "gemini", access: "api-key", model: "gemini-x" });
+    chooseModel(running, { provider: "gemini", access: "api-key", engine: "native", model: "gemini-x" });
     expect(running.openrouterModel).toBe("anthropic/claude-sonnet-5.5");
 
     expect(load()).toMatchObject({ brain: "gemini", geminiModel: "gemini-x" });
@@ -280,10 +280,17 @@ describe("signing in while the agent runs", () => {
 
       const use = (id: string, body: unknown) =>
         ask<{ ok: boolean; chosen: boolean; error?: string }>(`models/${id}/use`, body);
-      expect((await use("gemini", { access: "api-key", model: "x" })).status).toBe(409);
-      expect((await use("openrouter", { access: "sign-in", model: "no/model" })).body).toMatchObject({ ok: false });
+      expect((await use("gemini", { access: "api-key", engine: "native", model: "x" })).status).toBe(409);
+      expect((await use("openrouter", { access: "sign-in", engine: "native", model: "no/model" })).body).toMatchObject({
+        ok: false,
+      });
       expect((await row())?.model).toBe("anthropic/claude-sonnet-5.5");
-      const forced = await use("openrouter", { access: "sign-in", model: "no/model", unchecked: true });
+      const forced = await use("openrouter", {
+        access: "sign-in",
+        engine: "native",
+        model: "no/model",
+        unchecked: true,
+      });
       expect(forced.body).toMatchObject({ ok: true, chosen: true });
       expect((await ask<DashboardSnapshot>("dashboard")).body.model).toBe("no/model");
       expect((await ask<{ chosen: boolean }>("models/reset", {})).body.chosen).toBe(false);

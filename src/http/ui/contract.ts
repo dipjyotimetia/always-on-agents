@@ -16,6 +16,8 @@ import {
   GOAL_STATUSES,
   MAX_PRESS_MS,
   MODEL_ACCESS,
+  MODEL_ENGINES,
+  MODEL_KEY_KINDS,
   MODEL_PROVIDERS,
   SIGN_IN_PROVIDERS,
   WEBHOOK_ENCODINGS,
@@ -72,6 +74,7 @@ import {
   type SystemStatus,
   type TasksResponse,
   type UsageResponse,
+  type SaveModelKeyResponse,
   type UseModelResponse,
   type WalletView,
   type WebhookSavedResponse,
@@ -318,6 +321,7 @@ export const controlRoutes = {
     params: modelProvider,
     body: z.object({
       access: z.enum(MODEL_ACCESS, "unknown way to pay"),
+      engine: z.enum(MODEL_ENGINES, "unknown engine"),
       model: z.string().check(z.trim(), z.minLength(1, "name a model"), z.maxLength(200, "that name is too long")),
       /** Switch even if the provider does not confirm the model, as for a server without a model list. */
       unchecked: z.optional(z.boolean()),
@@ -325,6 +329,33 @@ export const controlRoutes = {
     returns: returns<UseModelResponse>(),
   }),
   resetModel: route({ method: "POST", path: "/api/models/reset", returns: returns<ModelProvidersResponse>() }),
+  /** Stored on the agent's machine, and never sent back. */
+  saveModelKey: route({
+    method: "POST",
+    path: "/api/models/:id/key",
+    params: modelProvider,
+    body: z.object({
+      kind: z.enum(MODEL_KEY_KINDS, "unknown kind of key"),
+      key: z
+        .string()
+        .check(
+          z.trim(),
+          z.minLength(8, "that is too short for a key"),
+          z.maxLength(1_000, "that is too long for a key"),
+          z.regex(/^[\x21-\x7e]+$/, "a key has no spaces or line breaks"),
+        ),
+      /** Keep it although the provider could not be asked about it. */
+      unchecked: z.optional(z.boolean()),
+    }),
+    returns: returns<SaveModelKeyResponse>(),
+  }),
+  removeModelKey: route({
+    method: "POST",
+    path: "/api/models/:id/key/remove",
+    params: modelProvider,
+    body: z.object({ kind: z.enum(MODEL_KEY_KINDS, "unknown kind of key") }),
+    returns: returns<ModelProvidersResponse>(),
+  }),
   /** Asks the provider, so it is read only when the operator chooses a model. */
   offeredModels: route({
     method: "GET",
