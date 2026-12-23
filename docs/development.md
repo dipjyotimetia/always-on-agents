@@ -207,7 +207,8 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 3. Add its key, model and base URL to `Config` and `loadConfig` in [`src/core/config.ts`](../src/core/config.ts), and the kind to the `BRAINS`, `RESOLVED_BRAINS` and `PROVIDER_KEY_ENV` lists. Name the key `<kind>ApiKey` and read it with `envSecret` as `<KIND>_API_KEY`: setup relies on that, and telemetry masks settings whose name ends in `Key`, `Secret` or `Token`. Add the variable to `RUNTIME_SECRET_ENV` in [`src/tools/sandbox.ts`](../src/tools/sandbox.ts).
 4. Add the request that checks a key to [`src/ops/provider-check.ts`](../src/ops/provider-check.ts) and a name to `PROVIDER_NAMES` in [`src/cli/init.ts`](../src/cli/init.ts) (the compiler asks for both), and the provider to [`scripts/setup.sh`](../scripts/setup.sh).
 5. Document the variables in [Configuration](configuration.md) and `.env.example`, and add mapping tests to `tests/brains.test.ts`.
-6. Report usage in `TokenUsage`, including cached input (`cacheReadTokens`, `cacheWriteTokens`) when the provider returns it, and add its models' list prices to `BUILTIN_PRICES` in [`src/ops/pricing.ts`](../src/ops/pricing.ts) with the source page and the date checked.
+6. If the provider caches prompts only when asked, ask for it, and skip it for calls with `resent: "never"` in `BrainInput`. See [Prompt caching](configuration.md#prompt-caching).
+7. Report usage in `TokenUsage`, including cached input (`cacheReadTokens`, `cacheWriteTokens`) when the provider returns it, and add its models' list prices to `BUILTIN_PRICES` in [`src/ops/pricing.ts`](../src/ops/pricing.ts) with the source page and the date checked.
 
 ## Add a chat adapter or connector
 

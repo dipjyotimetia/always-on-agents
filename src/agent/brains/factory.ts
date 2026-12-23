@@ -17,6 +17,7 @@ import {
 } from "./label.js";
 import type { ResolvedBrain, Brain } from "../types.js";
 import { modelFingerprint } from "../../core/model-choice.js";
+import { OPENAI_API } from "../../core/config-checks.js";
 import { KEY_FIELDS } from "../../core/stored-keys.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind, SignInNeeded } from "../../util/failures.js";
@@ -62,6 +63,7 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
         apiKey: config.anthropicApiKey,
         model: model ?? config.anthropicModel,
         baseUrl: config.anthropicBaseUrl,
+        cacheTtl: config.promptCacheTtl,
       });
     case "openai":
       if (config.openaiAuth === "chatgpt") {
@@ -75,6 +77,7 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
         apiKey: config.openaiApiKey,
         model: model ?? config.openaiModel,
         baseUrl: config.openaiBaseUrl,
+        ...(config.openaiBaseUrl === OPENAI_API ? { caching: { style: "openai" } } : {}),
       });
     case "gemini":
       requireKey(config.geminiApiKey, "GEMINI_API_KEY", "gemini");

@@ -52,10 +52,15 @@ export interface BrainInput {
   tools: ToolDef[];
   signal?: AbortSignal;
   /**
-   * Instructions and memory index loaded on every run.
-   * Anthropic caches this block; other providers keep it at the front of the prompt.
+   * Instructions and memory index loaded on every run, sent before everything else but the tools.
+   * Providers cache a prompt from its start up to the first change, so nothing that differs per run may be in it.
    */
   cacheableSystemPrefix?: string;
+  /**
+   * What will send these messages again: `never` nothing, so writing them to a cache would only cost;
+   * `run` only the next turns of this run. Unset: later runs of the session too, perhaps after a pause.
+   */
+  resent?: "never" | "run";
 }
 
 /** Which provider and model actually answered; set by the brain factory, also after a fallback. */
@@ -93,8 +98,10 @@ export interface TokenUsage {
   outputTokens: number;
   /** Of inputTokens: read from the provider's prompt cache, when it reports them. */
   cacheReadTokens?: number;
-  /** Of inputTokens: written to the provider's prompt cache (Anthropic), when it reports them. */
+  /** Of inputTokens: written to the provider's prompt cache, when it reports them. */
   cacheWriteTokens?: number;
+  /** Of cacheWriteTokens: kept for an hour, which Anthropic bills at twice the input price. */
+  cacheWriteHourTokens?: number;
   /** What the provider says it charged, in USD, when it says so. Otherwise the price list decides. */
   costUsd?: number;
 }

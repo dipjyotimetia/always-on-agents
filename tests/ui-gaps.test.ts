@@ -80,9 +80,10 @@ describe("a reason with a denial", () => {
         },
       },
     });
-    const system = requests[0]?.messages.find((message) => message.role === "system")?.content ?? "";
-    expect(system).toContain("The operator denied send_external");
-    expect(system).toContain("Use the billing address instead.");
+    const [, notes = ""] =
+      requests[0]?.messages.find((message) => message.role === "user")?.content.split("<<<RUNTIME_NOTES>>>") ?? [];
+    expect(notes).toContain("The operator denied send_external");
+    expect(notes).toContain("Use the billing address instead.");
   });
 
   it("reaches a run of the Claude Agent SDK, for its own tools and the runtime's", async () => {

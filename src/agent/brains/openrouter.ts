@@ -23,7 +23,7 @@ function failure(reply: unknown): OpenRouterError | undefined {
 
 /** Models of many providers behind OpenRouter's version of the Chat Completions API. */
 export function createOpenRouterBrain(
-  config: Pick<Config, "openrouterApiKey" | "openrouterAuthPath">,
+  config: Pick<Config, "openrouterApiKey" | "openrouterAuthPath" | "promptCacheTtl">,
   model: string,
   fetcher?: Fetcher,
 ): Brain {
@@ -49,5 +49,8 @@ export function createOpenRouterBrain(
       },
     },
   };
-  return createOpenAiBrain({ client, model, billsUsage: true, markPrefix: model.startsWith("anthropic/") });
+  const caching = model.startsWith("anthropic/")
+    ? { style: "openrouter-claude" as const, ttl: config.promptCacheTtl }
+    : { style: "openrouter" as const };
+  return createOpenAiBrain({ client, model, billsUsage: true, caching });
 }

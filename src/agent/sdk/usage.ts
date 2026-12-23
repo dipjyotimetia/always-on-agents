@@ -13,6 +13,7 @@ export function replyUsage(config: Config, reply: Extract<SDKMessage, { type: "a
     outputTokens: reply.usage.output_tokens ?? 0,
     cacheReadTokens,
     cacheWriteTokens,
+    cacheWriteHourTokens: reply.usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
   };
   return {
     ...tokens,

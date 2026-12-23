@@ -447,6 +447,9 @@ const systemText = (input: BrainInput | undefined) =>
     .map((message) => message.content)
     .join("\n") ?? "";
 
+const newest = (input: BrainInput | undefined) =>
+  input?.messages.findLast((message) => message.role === "user")?.content ?? "";
+
 function arrive(sourceId: string, payload: Record<string, unknown>, source = "email", sessionKey = "mail"): InboxEvent {
   const { event } = insertEvent(runtime.db, { source, sourceId, sessionKey, payload });
   if (!event) throw new Error("the event was not saved");
@@ -600,7 +603,7 @@ describe("routines that start on an event", () => {
       "---\nname: clerk\ndescription: files things\ntools: set_goal, record_silence\n---\nYou are the clerk.\n",
     );
     const brain = scripted((input) =>
-      systemText(input).includes("An operator decision")
+      newest(input).includes("An operator decision")
         ? silence()
         : { type: "tool_calls", toolCalls: [call("set_goal", { slug: "g", outcome: "o", done_when: "d" })] },
     );
@@ -612,7 +615,7 @@ describe("routines that start on an event", () => {
     await rt.runOnce();
     const last = brain.inputs.at(-1);
     expect(brain.inputs.length).toBeGreaterThan(1);
-    expect(systemText(last)).toContain("An operator decision");
+    expect(newest(last)).toContain("An operator decision");
     expect(systemText(last)).toContain("File the invoice.");
     expect(systemText(last)).toContain("You are the clerk.");
     expect(last?.tools.map((tool) => tool.name)).not.toContain("run_command");
@@ -673,7 +676,7 @@ describe("the agent proposing a routine", () => {
 
   it("is saved once approved", async () => {
     const brain = scripted((input) =>
-      systemText(input).includes("An operator decision")
+      newest(input).includes("An operator decision")
         ? silence()
         : { type: "tool_calls", toolCalls: [call("save_routine", proposal)] },
     );

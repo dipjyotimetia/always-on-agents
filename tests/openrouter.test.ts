@@ -159,9 +159,14 @@ describe("OpenRouter brain", () => {
     const { usage: spent } = await tracedComplete(brain, input, { config, agent: "main", purpose: "turn" });
     expect(spent).toMatchObject({ inputTokens: 9, outputTokens: 2, costUsd: 0.25 });
     expect(router.bodies[0]?.["messages"]).toEqual([
-      { role: "system", content: [{ type: "text", text: "rules", cache_control: { type: "ephemeral" } }] },
+      { role: "system", content: [{ type: "text", text: "rules", cache_control: { type: "ephemeral", ttl: "1h" } }] },
       { role: "user", content: "hi" },
     ]);
+    // The end of the conversation, which OpenRouter marks itself.
+    expect(router.bodies[0]).toMatchObject({
+      cache_control: { type: "ephemeral", ttl: "1h" },
+      prompt_cache_key: "nightporter",
+    });
     expect((await brain.complete(input)).usage?.costUsd).toBe(1.25);
   });
 
