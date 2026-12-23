@@ -254,3 +254,21 @@ The whole schema is `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts), created o
 
 - **Bun checks:** install with the lockfile, then typecheck, lint, build (server and UI) and test, with `BRAIN=mock`.
 - **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check `/ui` serves the built UI, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.
+
+## Claude on GitHub
+
+Two workflows use [Claude Code's GitHub Action](https://github.com/anthropics/claude-code-action), pinned to a commit:
+
+- **[Claude review](../.github/workflows/claude-review.yml)** posts a code review and a separate security review on a pull request to `main` when it is opened, reopened or marked ready. A push does not start another one. Add the label `claude-review` to review the latest commit, and remove it and add it again for the next time. The security review works from [Security model and limits](security.md). Neither one blocks a merge.
+- **[Claude](../.github/workflows/claude.yml)** answers `@claude` in a comment, a review or a new issue, from people with write access. It can commit to the pull request's branch, or to a new branch from an issue. It cannot run commands such as the tests; CI does that on what it pushes.
+
+What an admin of the repository sets up once:
+
+1. One Actions secret. `ANTHROPIC_API_KEY` bills the Claude API, and the [Evals](evals.md) workflow uses it too. `CLAUDE_CODE_OAUTH_TOKEN`, printed by `claude setup-token`, uses a Claude subscription instead. With both, expect the API key to be used. Without either, both workflows only leave a warning.
+2. The [Claude GitHub App](https://github.com/apps/claude) on the repository, for `@claude` only. The reviews post with the workflow's own token, as `github-actions`.
+
+The repository is public, so what strangers write is kept away from the secrets:
+
+- Pull requests from forks and bots are not reviewed. Do not change the trigger to `pull_request_target` to get around that. To review a fork's change, read it yourself first, then push it to a branch here.
+- A review has a read-only checkout, and a token that can comment and not push. It may only read files, read the pull request and comment on it.
+- `@claude` ignores comments by anyone but the repository owner and the two bots, but it reads the description of the issue or pull request you mention it on. Read that text first when a stranger wrote it.
