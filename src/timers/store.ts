@@ -3,7 +3,7 @@ import { insertEvent } from "../inbox/store.js";
 import { InputError } from "../util/errors.js";
 import { parseJson } from "../util/json.js";
 import { nextCronTime } from "../util/cron.js";
-import { setActiveAttributes, spanSync } from "../ops/telemetry.js";
+import { setActiveAttributes, spanSync } from "../ops/telemetry/spans.js";
 
 export type TimerKind = "followup" | "schedule";
 

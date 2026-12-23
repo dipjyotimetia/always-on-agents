@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { login, revoke, session, SESSION_SECONDS, verifier } from "../operator/sessions.js";
 import { recordAudit } from "../ops/audit.js";
 import { log } from "../ops/log.js";
-import { countIncident } from "../ops/telemetry.js";
+import { countIncident } from "../ops/telemetry/metrics.js";
 import { tailnetOperator, type Operator } from "./auth.js";
 import { secretsEqual } from "../util/secrets-equal.js";
 import { HttpError } from "./errors.js";

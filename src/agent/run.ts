@@ -3,7 +3,7 @@ import type { Db } from "../core/db.js";
 import type { InboxEvent } from "../inbox/store.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 import { roundUsd } from "../ops/pricing.js";
-import { currentTraceId, type SpanHandle } from "../ops/telemetry.js";
+import { currentTraceId, type SpanHandle } from "../ops/telemetry/spans.js";
 import type { PluginHost } from "../plugins/host.js";
 import type { Policy } from "../policy/policy.js";
 import type { SecretBroker } from "../secrets/broker.js";

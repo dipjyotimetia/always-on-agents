@@ -1,7 +1,7 @@
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "../../core/config.js";
 import type { LiveRun } from "../../ops/live.js";
-import type { SpanHandle } from "../../ops/telemetry.js";
+import type { SpanHandle } from "../../ops/telemetry/spans.js";
 import { errorMessage } from "../../util/errors.js";
 import { addUsage as addToRun, noUsage } from "../run.js";
 import type { ModelUsage, ToolCall } from "../types.js";

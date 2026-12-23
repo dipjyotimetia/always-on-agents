@@ -1,5 +1,5 @@
 import type { Config } from "../core/config.js";
-import { span } from "../ops/telemetry.js";
+import { span } from "../ops/telemetry/spans.js";
 import { abortable } from "../util/abort.js";
 import { tracedComplete } from "./traced.js";
 import { buildSummary, earlierSummary, planCompaction, withSummary } from "./transcript.js";

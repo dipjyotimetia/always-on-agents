@@ -3,7 +3,7 @@ import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
 import { isStopped } from "../core/stop.js";
 import { inboxAccount, microsToUsd, walletTotals } from "../wallet/ledger.js";
-import type { RuntimeGauges } from "./telemetry.js";
+import type { RuntimeGauges } from "./telemetry/metrics.js";
 
 export type BacklogMetrics = {
   stopped: boolean;

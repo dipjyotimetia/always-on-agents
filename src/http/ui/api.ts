@@ -50,7 +50,7 @@ import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../../timers/routines.js";
 import { errorMessage, InputError } from "../../util/errors.js";
-import { traceUrl } from "../../ops/telemetry.js";
+import { traceUrl } from "../../ops/telemetry/spans.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
 import { HEARTBEAT_ROUTINE } from "../../timers/heartbeat.js";
 import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";

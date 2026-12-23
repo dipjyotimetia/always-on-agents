@@ -1,6 +1,6 @@
 import { executeMcpTool } from "../mcp/bridge.js";
 import type { ToolCallOutcome } from "../http/ui/types.js";
-import type { SpanHandle } from "../ops/telemetry.js";
+import type { SpanHandle } from "../ops/telemetry/spans.js";
 import { recordToolCall } from "../ops/tool-log.js";
 import { askOperator } from "../permissions/ask.js";
 import { PLUGIN_TOOL_PREFIX } from "../plugins/host.js";

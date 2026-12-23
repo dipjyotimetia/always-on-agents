@@ -3,7 +3,8 @@ import { enqueueOutbox } from "../outbox/store.js";
 import type { FailureKind } from "../util/failures.js";
 import { asRecord, stringField, tryParseJson, textOf } from "../util/json.js";
 import { routineForEvent, type TriggeredRun } from "../timers/triggers.js";
-import { countIncident, currentTraceParent } from "../ops/telemetry.js";
+import { countIncident } from "../ops/telemetry/metrics.js";
+import { currentTraceParent } from "../ops/telemetry/spans.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 

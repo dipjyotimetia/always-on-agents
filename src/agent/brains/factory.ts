@@ -22,7 +22,8 @@ import { errorMessage } from "../../util/errors.js";
 import { failureKind, SignInNeeded } from "../../util/failures.js";
 import { isRecord } from "../../util/json.js";
 import { log } from "../../ops/log.js";
-import { countIncident, spanEvent } from "../../ops/telemetry.js";
+import { countIncident } from "../../ops/telemetry/metrics.js";
+import { spanEvent } from "../../ops/telemetry/spans.js";
 
 export function createBrain(config: Config): Brain {
   return createBrainResolver(config)();

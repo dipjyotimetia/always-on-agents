@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { checkRateLimit } from "../core/ratelimit.js";
 import { handleMcpOauthCallback } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
-import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
+import { countIncident } from "../ops/telemetry/metrics.js";
+import { parseTraceParent, span } from "../ops/telemetry/spans.js";
 import { verifier } from "../operator/sessions.js";
 import { ApprovalConflict } from "../permissions/defer.js";
 import { errorMessage } from "../util/errors.js";

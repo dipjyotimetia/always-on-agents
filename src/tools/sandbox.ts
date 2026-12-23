@@ -6,7 +6,7 @@ import { executeRemote } from "./executor-client.js";
 import { runProcess } from "./process.js";
 import { networkEnv } from "./proxy.js";
 import { realResolve, within } from "../util/paths.js";
-import { span } from "../ops/telemetry.js";
+import { span } from "../ops/telemetry/spans.js";
 
 export type CommandResult = {
   exitCode: number | null;

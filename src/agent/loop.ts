@@ -41,7 +41,7 @@ import { searchConfigured } from "../tools/search.js";
 import type { SeenLinks } from "./seen-links.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
 import { buildSummary, completeExchanges, cutOffResult, parseTranscript } from "./transcript.js";
-import { countIncident } from "../ops/telemetry.js";
+import { countIncident } from "../ops/telemetry/metrics.js";
 import { tracedComplete } from "./traced.js";
 import { compactWithSummary } from "./compaction.js";
 import { eventLinks, eventsTainted } from "./event-trust.js";

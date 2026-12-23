@@ -4,7 +4,7 @@ import { DeliveryRejected, type DeliverFn } from "../outbox/dispatcher.js";
 import { createAgentMailConnector } from "./agentmail.js";
 import { createDiscordAdapter } from "./discord.js";
 import type { ChatAdapter, Connector } from "./types.js";
-import { setActiveAttributes } from "../ops/telemetry.js";
+import { setActiveAttributes } from "../ops/telemetry/spans.js";
 
 export type { ChatAdapter, Connector } from "./types.js";
 

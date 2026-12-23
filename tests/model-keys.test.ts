@@ -17,7 +17,8 @@ import { forgetReplacedKeys, storeKey } from "../src/core/stored-keys.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { ModelProvidersResponse, SaveModelKeyResponse } from "../src/http/ui/types.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { configureTelemetry, spanSync } from "../src/ops/telemetry.js";
+import { configureTelemetry } from "../src/ops/telemetry/state.js";
+import { spanSync } from "../src/ops/telemetry/spans.js";
 
 const SECRET = "test-operator-secret-0123456789";
 const NAMES = [

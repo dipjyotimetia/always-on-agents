@@ -3,7 +3,7 @@ import { type Db, nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { recordAudit } from "../ops/audit.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { currentTraceParent } from "../ops/telemetry.js";
+import { currentTraceParent } from "../ops/telemetry/spans.js";
 
 export type DeferredCall = {
   id: string;

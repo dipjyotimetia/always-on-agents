@@ -4,7 +4,7 @@ import type { Config } from "../core/config.js";
 import { checkRateLimit } from "../core/ratelimit.js";
 import { insertEvent } from "../inbox/store.js";
 import { log } from "../ops/log.js";
-import { countIncident } from "../ops/telemetry.js";
+import { countIncident } from "../ops/telemetry/metrics.js";
 import { submitApproval } from "../permissions/defer.js";
 import { isOpRef } from "../secrets/catalog.js";
 import { errorMessage } from "../util/errors.js";

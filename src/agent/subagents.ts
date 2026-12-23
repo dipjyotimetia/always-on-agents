@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { countIncident, span } from "../ops/telemetry.js";
+import { countIncident } from "../ops/telemetry/metrics.js";
+import { span } from "../ops/telemetry/spans.js";
 import { runCommand, workspaceCwd } from "../tools/sandbox.js";
 import { lockWorkspace } from "../tools/fs.js";
 import { stageWorkspace } from "../tools/workspace.js";
