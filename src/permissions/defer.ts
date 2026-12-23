@@ -86,6 +86,11 @@ export function resolveDeferredCall(
   return resolved;
 }
 
+/** Side effects run at most once: false when an attempt was made before, whose outcome nobody knows. */
+export function claimExecution(db: Db, id: string): boolean {
+  return db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(id).changes > 0;
+}
+
 export function markDeferredExecuted(db: Db, id: string, result: unknown): void {
   db.query(
     `UPDATE deferred_calls

@@ -9,8 +9,8 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
-import { enqueueOutbox } from "../../outbox/store.js";
-import { createDeferredCall, markDeferredExecuted } from "../../permissions/defer.js";
+import { askOperator } from "../../permissions/ask.js";
+import { markDeferredExecuted } from "../../permissions/defer.js";
 import {
   allowsUntrustedRead,
   evaluatePolicy,
@@ -401,27 +401,20 @@ export function createPermissionGate(opts: {
         return refuse(errorMessage(error));
       }
       const shown = target ? { ...input, ...target } : placed;
-      const deferred = opts.guard(() => {
-        const row = createDeferredCall(opts.db, {
-          inboxId: opts.inboxId,
-          sessionKey: opts.sessionKey,
-          toolName: `sdk:${name}`,
-          args: shown,
-        });
-        enqueueOutbox(opts.db, {
-          inboxId: opts.inboxId,
-          channel: "approval",
-          body: `Approval required for ${name} (${row.id}): ${verdict.reason}\n${approvalSummary(opts.db, name === "Bash" ? "run_command" : name, shown, opts.taint.value)}`,
-          meta: { deferredId: row.id, toolName: name, arguments: shown, sessionKey: opts.sessionKey },
-          idempotencyKey: `approval:${row.id}`,
-        });
-        return row;
-      });
-      opts.onDeferred(deferred.id);
+      const summary = approvalSummary(opts.db, name === "Bash" ? "run_command" : name, shown, opts.taint.value);
+      const deferredId = opts.guard(() =>
+        askOperator(
+          opts.db,
+          { inboxId: opts.inboxId, sessionKey: opts.sessionKey, toolName: `sdk:${name}`, args: shown },
+          (id) => `Approval required for ${name} (${id}): ${verdict.reason}\n${summary}`,
+          { toolName: name, arguments: shown },
+        ),
+      );
+      opts.onDeferred(deferredId);
       opts.calls?.end(options.toolUseID, "waiting", verdict.reason);
       return {
         behavior: "deny",
-        message: `Deferred for operator approval (${deferred.id}). Stop now; you will be resumed with the decision.`,
+        message: `Deferred for operator approval (${deferredId}). Stop now; you will be resumed with the decision.`,
         interrupt: true,
       };
     }

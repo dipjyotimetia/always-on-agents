@@ -8,7 +8,7 @@ import { withTransaction, type Db } from "../core/db.js";
 import { readMemoryFile, readProvenance, writeMemoryFile, type MemoryProvenance } from "../memory/store.js";
 import { verifyProgressFile } from "../memory/verify.js";
 import { enqueueOutbox } from "../outbox/store.js";
-import { createDeferredCall } from "../permissions/defer.js";
+import { askOperator } from "../permissions/ask.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { createFollowup } from "../timers/store.js";
 import { insertEvent } from "../inbox/store.js";
@@ -129,29 +129,17 @@ function deferApproval(ctx: ToolContext, call: ToolCall): ToolResult {
   if (!args) return fail(call.id, "approval arguments must be an object");
   const message = parseExternalArgs(args);
   if (typeof message === "string") return fail(call.id, message);
-  const deferred = createDeferredCall(ctx.db, {
-    inboxId: ctx.inboxId,
-    sessionKey: ctx.sessionKey,
-    toolName: action,
-    args,
-  });
-  enqueueOutbox(ctx.db, {
-    inboxId: ctx.inboxId,
-    channel: "approval",
-    // Who it goes to comes from the stored call; the reason is only the agent's word.
-    body:
-      `Approval required for ${action} (${deferred.id}): ${oneLine(`to ${[...message.to, ...message.cc].join(", ")}, subject "${message.subject}"`)}. ` +
-      `${ctx.taint?.value ? "Careful: this conversation has read untrusted content. " : ""}The agent's reason: ${oneLine(argText(call.arguments, "reason"))}`,
-    meta: { deferredId: deferred.id, toolName: action, arguments: args, sessionKey: ctx.sessionKey },
-    idempotencyKey: `approval:${deferred.id}`,
-  });
-  return {
-    toolCallId: call.id,
-    ok: true,
-    content: `deferred:${deferred.id}`,
-    deferred: true,
-    deferredId: deferred.id,
-  };
+  // Who it goes to comes from the stored call; the reason is only the agent's word.
+  const target = oneLine(`to ${[...message.to, ...message.cc].join(", ")}, subject "${message.subject}"`);
+  const warning = ctx.taint?.value ? "Careful: this conversation has read untrusted content. " : "";
+  const id = askOperator(
+    ctx.db,
+    { inboxId: ctx.inboxId, sessionKey: ctx.sessionKey, toolName: action, args },
+    (deferredId) =>
+      `Approval required for ${action} (${deferredId}): ${target}. ` +
+      `${warning}The agent's reason: ${oneLine(argText(call.arguments, "reason"))}`,
+  );
+  return { toolCallId: call.id, ok: true, content: `deferred:${id}`, deferred: true, deferredId: id };
 }
 
 const CATALOG: readonly CatalogEntry[] = [
