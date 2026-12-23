@@ -75,6 +75,8 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   catalog: {},
   memory: {},
   memoryFile: { query: { path: "index.md" } },
+  editMemory: { body: { path: "index.md", version: "old", content: "x" } },
+  removeMemory: { body: { path: "index.md", version: "old" } },
   usage: { query: { days: 7 } },
   wallet: {},
   policy: {},

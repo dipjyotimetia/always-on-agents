@@ -105,6 +105,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `routine list` | List routines. |
 | `routine pause\|resume\|test\|history <name>` | Pause, resume, queue a run now, or show recent runs. |
 | `routine delete <name>` | Delete a routine. Runs already queued still finish. |
+| `learn enable [cron]` | Set when the agent [learns from recent conversations](tools-and-agents.md#learning) (default `20 * * * *`). It is on unless `LEARNING=false`. |
 | `dream enable [cron]` | Add the nightly memory curation routine (default `30 3 * * *`). Run it again after an upgrade to pick up a newer dream instruction. |
 | `heartbeat enable [cron]` | Create or resume the heartbeat routine that advances active goals (default `0 * * * *`, hourly). |
 | `heartbeat disable` | Pause the heartbeat routine. |

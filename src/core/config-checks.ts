@@ -239,6 +239,7 @@ function assertLimits(config: Config): void {
 function assertProactive(config: Config): void {
   for (const [name, cron] of [
     ["HEARTBEAT_CRON", config.heartbeatCron],
+    ["LEARN_CRON", config.learnCron],
     ["DREAM_CRON", config.dreamCron],
   ] as const) {
     if (!cron) continue;

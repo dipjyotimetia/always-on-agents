@@ -71,6 +71,14 @@ export function addRoutineCommands(program: Command): void {
     .action(async (name: string, options: OutputOptions) => (await store()).routineHistory(name, options));
 
   program
+    .command("learn")
+    .description("routine that learns from recent conversations")
+    .command("enable")
+    .argument("[cron...]", "cron expression (default hourly)")
+    .description("create or update the learn routine")
+    .action(async (cron: string[]) => (await store()).learnEnable(words(cron)));
+
+  program
     .command("dream")
     .description("nightly memory curation routine")
     .command("enable")

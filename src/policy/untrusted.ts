@@ -48,7 +48,7 @@ export function screenForInjection(text: string): InjectionFinding[] {
 /** A payload must not be able to close a fence early, or open a trusted one. */
 export function withoutFences(payload: unknown): string {
   return (typeof payload === "string" ? payload : JSON.stringify(payload)).replace(
-    /<<<\s*(END_)?(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST)\s*>>>/gi,
+    /<<<\s*(END_)?(UNTRUSTED_EVENT_DATA|OPERATOR_REQUEST|RECALLED_NOTES|CONVERSATIONS)\s*>>>/gi,
     "[fence marker removed]",
   );
 }

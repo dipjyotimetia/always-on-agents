@@ -1,13 +1,23 @@
-import type { MemoryFileRow } from "../../../src/http/ui/types.js";
+import { useQueryClient } from "@tanstack/react-query";
+import { api } from "../../../src/http/ui/contract.js";
+import { MAX_MEMORY_FILE, type MemoryFileResponse, type MemoryFileRow } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
+import { useConfirm } from "../components/ConfirmDialog.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
+import { Field, Unsaved } from "../components/form.js";
+import { FormProblem } from "../components/FormProblem.js";
 import { IconBack, IconSearch } from "../components/icons.js";
 import { Button, EmptyState, Skeleton } from "../components/primitives.js";
+import { call } from "../lib/api.js";
+import { readForm } from "../lib/drafts.js";
 import { bytes } from "../lib/format.js";
-import { useMemoryFile, useMemoryFiles } from "../lib/queries.js";
+import { keys, useAction, useMemoryFile, useMemoryFiles } from "../lib/queries.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import { formatRoute, type ViewProps } from "../lib/route.js";
 import { useState } from "react";
 import { useListScroll } from "../lib/use-route.js";
+
+const memoryForm = (path: string) => `memory:${path}`;
 
 /** Files grouped by folder, root first. */
 function groupByFolder(files: readonly MemoryFileRow[]): [string, MemoryFileRow[]][] {
@@ -20,8 +30,74 @@ function groupByFolder(files: readonly MemoryFileRow[]): [string, MemoryFileRow[
   return [...groups.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
 }
 
+function Editor({ file, version, onClose }: { file: MemoryFileResponse; version: string; onClose(): void }) {
+  const client = useQueryClient();
+  // One field: text that was edited keeps the version it was read at, so the server can refuse it when the file has changed.
+  const form = useRecordDraft(memoryForm(file.path), { file: { content: file.content, version } });
+  const { draft, setDraft } = form;
+  const save = useAction({
+    run: () => call(api.editMemory, { body: { path: file.path, ...draft.file } }),
+    success: `Saved ${file.path}`,
+    invalidates: [keys.memory],
+    onSuccess: (saved) => {
+      client.setQueryData(keys.memoryFile(file.path), saved);
+      form.settle({ file: { content: saved.content, version: saved.version ?? "" } });
+    },
+    next: onClose,
+  });
+  return (
+    <form
+      className="form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!save.isPending) save.mutate(undefined);
+      }}
+    >
+      <Field label="Contents" hint="Saved exactly as written. The agent reads it from its next run on.">
+        <textarea
+          className="mono"
+          rows={18}
+          maxLength={MAX_MEMORY_FILE}
+          spellCheck={false}
+          value={draft.file.content}
+          onChange={(event) => {
+            const content = event.target.value;
+            setDraft((current) => ({ file: { ...current.file, content } }));
+          }}
+        />
+      </Field>
+      <FormProblem action={save} />
+      <div className="actions">
+        <Button type="submit" variant="primary" disabled={save.isPending || !form.changed}>
+          Save
+        </Button>
+        {form.changed ? <Unsaved form={form} /> : <Button onClick={onClose}>Cancel</Button>}
+      </div>
+    </form>
+  );
+}
+
 function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
   const file = useMemoryFile(path);
+  const confirm = useConfirm();
+  const [editing, setEditing] = useState(() => path !== null && readForm(memoryForm(path)) !== undefined);
+  const version = file.data?.version ?? null;
+  const remove = useAction({
+    run: (body: { path: string; version: string }) => call(api.removeMemory, { body }),
+    success: (_, body) => `Deleted ${body.path}`,
+    invalidates: [keys.memory],
+    next: onBack,
+  });
+  const askRemove = async () => {
+    if (path === null || version === null) return;
+    const ok = await confirm({
+      title: `Delete ${path}?`,
+      body: "The agent forgets what is in it. Past conversations stay, and it can still search those.",
+      confirm: "Delete",
+      tone: "danger",
+    });
+    if (ok) remove.mutate({ path, version });
+  };
   return (
     <section className="panel split-detail" aria-label={path ?? "Memory"}>
       <header className="panel-head">
@@ -29,13 +105,26 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
           Back
         </Button>
         <h2 className="mono wrap">{path ?? "Memory"}</h2>
-        <span className="hint hide-mobile">Read-only here; the agent edits memory with its tools.</span>
+        {version !== null && !editing ? (
+          <div className="actions">
+            <Button size="small" onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+            <Button size="small" variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>
+              Delete
+            </Button>
+          </div>
+        ) : null}
+        {path?.startsWith("goals/") ? <span className="hint hide-mobile">Change its status under Goals.</span> : null}
       </header>
       <div className="panel-body">
         {path === null ? <EmptyState>No memory files yet.</EmptyState> : null}
         {path !== null && file.isPending ? <Skeleton lines={10} /> : null}
         {file.isError ? <ErrorState error={file.error} onRetry={() => void file.refetch()} /> : null}
-        {file.data ? <pre className="code code-tall">{file.data.content}</pre> : null}
+        {file.data && editing && version !== null ? (
+          <Editor file={file.data} version={version} onClose={() => setEditing(false)} />
+        ) : null}
+        {file.data && !(editing && version !== null) ? <pre className="code code-tall">{file.data.content}</pre> : null}
       </div>
     </section>
   );

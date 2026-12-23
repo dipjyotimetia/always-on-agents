@@ -15,6 +15,7 @@ import {
   GOAL_SLUG,
   GOAL_STATUSES,
   MAX_DENIAL_REASON,
+  MAX_MEMORY_FILE,
   MAX_PRESS_MS,
   MODEL_ACCESS,
   MODEL_ENGINES,
@@ -95,6 +96,8 @@ const returns = <T>(): Returns<T> => ({});
 type Schema = z.ZodMiniType;
 type Method = "GET" | "POST";
 type ApiPath = `/api/${string}`;
+
+const memoryPath = z.string().check(z.minLength(1, "path required"), z.maxLength(1_000, "path too long"));
 
 /** No input: parses any object to {}. */
 const NONE = z.object({});
@@ -256,8 +259,24 @@ export const controlRoutes = {
   memoryFile: route({
     method: "GET",
     path: "/api/memory/file",
-    query: z.object({ path: z.string().check(z.minLength(1, "path required"), z.maxLength(1_000, "path too long")) }),
+    query: z.object({ path: memoryPath }),
     returns: returns<MemoryFileResponse>(),
+  }),
+  editMemory: route({
+    method: "POST",
+    path: "/api/memory/file",
+    body: z.object({
+      path: memoryPath,
+      version: z.string(),
+      content: z.string().check(z.maxLength(MAX_MEMORY_FILE, "content too long")),
+    }),
+    returns: returns<MemoryFileResponse>(),
+  }),
+  removeMemory: route({
+    method: "POST",
+    path: "/api/memory/file/remove",
+    body: z.object({ path: memoryPath, version: z.string() }),
+    returns: returns<OkResponse>(),
   }),
   usage: route({
     method: "GET",

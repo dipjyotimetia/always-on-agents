@@ -104,6 +104,14 @@ export function loadAgents(
   return agents;
 }
 
+/** Runs the learning and dreaming routines: the core tools and skills, nothing that reaches outside. */
+export const MEMORY_AGENT: AgentDefinition = {
+  name: "memory",
+  description: "Maintains the agent's own memory.",
+  prompt: "You maintain your own memory between conversations. Work only with the memory, search and skill tools.",
+  tools: ["propose_skill"],
+};
+
 export const GENERAL_AGENT: AgentDefinition = {
   name: "general",
   description: "General-purpose worker for a focused, self-contained subtask.",

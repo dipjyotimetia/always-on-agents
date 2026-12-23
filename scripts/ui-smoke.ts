@@ -14,7 +14,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { setPassword } from "../src/operator/sessions.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { readGoal, saveGoal } from "../src/memory/goals.js";
-import { writeMemoryFile } from "../src/memory/store.js";
+import { readMemoryFile, writeMemoryFile } from "../src/memory/store.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { isTaskStopped } from "../src/inbox/tasks.js";
 import { loadMcpRuntimeByName, recordMcpStatus, saveMcpServer } from "../src/mcp/store.js";
@@ -566,6 +566,21 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.keyboard.press("Enter");
   await page.waitForURL(/#\/memory\/notes\/vendors\.md$/, { timeout: 4_000 });
 
+  // Correct what the agent remembers, then make it forget a file.
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Contents").fill("# Vendors\n\nAcme bills on the 3rd.\n");
+  await page.getByRole("button", { name: "Save" }).click();
+  await toast("Saved notes/vendors.md");
+  if (readMemoryFile(runtime.config.memoryDir, "notes/vendors.md") !== "# Vendors\n\nAcme bills on the 3rd.\n")
+    fail("memory: the edit was not saved");
+  await page.getByText("Acme bills on the 3rd.").waitFor({ timeout: 4_000 });
+  writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
+  await page.goto(`${base}/ui#/memory/notes/old.md`);
+  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await toast("Deleted notes/old.md");
+  if (existsSync(path.join(runtime.config.memoryDir, "notes/old.md"))) fail("memory: the file is still there");
+
   // Send a message in a new conversation; the mock brain answers with notify_user.
   await page.goto(`${base}/ui#/sessions`);
   await settle(page);
@@ -708,7 +723,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   if (findRoutine(runtime.db, "build-watch")) fail("routines: still there");
 
   // Turn on a routine the agent brings, at another time, and cancel a timer.
-  await page.getByRole("link", { name: "Set up" }).click();
+  await page.getByRole("link", { name: "Set up dream" }).click();
   await page.getByLabel("Times").fill("0 4 * * 1-5");
   await page.getByText("Weekdays at 04:00.").waitFor({ timeout: 4_000 });
   await page.getByRole("button", { name: "Turn on" }).click();
@@ -1071,6 +1086,8 @@ async function main(): Promise<number> {
       webFetchAllowPrivate: true,
       ...(executable ? { browserExecutable: executable } : {}),
       heartbeatCron: "0 * * * *",
+      // The dream routine is turned on by hand below.
+      learning: false,
       agentName: "Atlas",
       outreachHours: { start: 0, end: 24 },
     },
