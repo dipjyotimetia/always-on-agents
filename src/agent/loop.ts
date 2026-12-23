@@ -10,7 +10,7 @@ import { memoryPrefix } from "../memory/notes.js";
 import { denialReason, getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes } from "./injection.js";
-import { wrapUntrusted } from "../policy/untrusted.js";
+import { withoutFences, wrapUntrusted } from "../policy/untrusted.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
   AgentMessage,
@@ -47,6 +47,7 @@ import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-ru
 import { buildSummary, completeExchanges, cutOffResult, parseTranscript, toolText } from "./transcript.js";
 import { countIncident } from "../ops/telemetry/metrics.js";
 import { tracedComplete } from "./traced.js";
+import { type Originals, sendFitting } from "./context-size.js";
 import { compactWithSummary } from "./compaction.js";
 import { eventLinks, eventsTainted } from "./event-trust.js";
 import {
@@ -100,6 +101,8 @@ interface PreparedRun {
   tools: ToolDef[];
   cacheablePrefix: string;
   transcript: AgentMessage[];
+  /** Tool results as they were before they were shortened to fit, for the search index. */
+  originals: Originals;
   runStart: number;
   toolCtx: DispatchContext;
   runBrain: Brain;
@@ -240,6 +243,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     tools,
     cacheablePrefix,
     transcript,
+    originals: new Map(),
     runStart: transcript.length - 1,
     toolCtx,
     runBrain: brainFor(agent?.model),
@@ -408,7 +412,7 @@ function requestText(
           sourceId: event.source_id,
           payload: safeJson(event.payload),
         })),
-        recentNotifications(db, inboxId, sessionKey),
+        newNotifications(recentNotifications(db, inboxId, sessionKey), prior),
       );
   // What changes every run goes here rather than in the system prompt.
   const notes = runtimeNotes([
@@ -423,6 +427,15 @@ function requestText(
   return [currentTime(), wrapped, routine?.dynamicContext, notes, pending, recalled, added]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** Those that no earlier message of the conversation has listed as delivered: each run would add them all again. */
+function newNotifications(bodies: readonly string[], prior: readonly AgentMessage[]): string[] {
+  const told = prior.filter((message) => message.role === "user").map((message) => message.content);
+  return bodies.filter((body) => {
+    const listed = withoutFences(JSON.stringify(body));
+    return !told.some((content) => content.includes('"deliveredNotifications":[') && content.includes(listed));
+  });
 }
 
 function recentNotifications(db: Db, inboxId: string, sessionKey: string): string[] {
@@ -522,20 +535,22 @@ function taintSaver(run: PreparedRun): () => void {
 
 async function completeTurn(run: PreparedRun, turn: number): Promise<BrainOutput> {
   const { config, signal, opts } = run;
-  const { output, usage } = await abortable(signal, () =>
-    tracedComplete(
-      run.runBrain,
-      {
-        messages: run.transcript,
-        tools: run.tools,
-        cacheableSystemPrefix: run.cacheablePrefix,
-        signal,
-        // A task has one run, and a memory routine starts without its earlier conversation.
-        ...(run.task || run.agent === MEMORY_AGENT ? { resent: "run" as const } : {}),
-      },
-      { config, agent: run.agent?.name ?? "main", purpose: "turn", turn, depth: 0 },
-    ),
-  );
+  const send = () =>
+    abortable(signal, () =>
+      tracedComplete(
+        run.runBrain,
+        {
+          messages: run.transcript,
+          tools: run.tools,
+          cacheableSystemPrefix: run.cacheablePrefix,
+          signal,
+          // A task has one run, and a memory routine starts without its earlier conversation.
+          ...(run.task || run.agent === MEMORY_AGENT ? { resent: "run" as const } : {}),
+        },
+        { config, agent: run.agent?.name ?? "main", purpose: "turn", turn, depth: 0 },
+      ),
+    );
+  const { output, usage } = await sendFitting(run.transcript, config.contextMaxTokens, send, run.originals);
   run.addUsage(usage);
   opts.liveRun?.turn(usage);
   if (output.content) opts.liveRun?.text(output.content);
@@ -641,7 +656,13 @@ function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | un
     saveSession(db, inboxId, sessionKey, kept);
     if (outcome.type !== "error") run.onDone?.();
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
-    indexMessages(db, inboxId, sessionKey, transcript.slice(Math.max(1, run.runStart)));
+    const said = transcript.slice(Math.max(1, run.runStart));
+    indexMessages(
+      db,
+      inboxId,
+      sessionKey,
+      said.map((message) => run.originals.get(message) ?? message),
+    );
     persistTranscriptFile(config, sessionKey, events, kept, outcome);
     logRun(db, { inboxId, sessionKey, events, outcome, usage, agent: agent?.name });
     if (task)

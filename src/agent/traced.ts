@@ -8,10 +8,11 @@ import type { Brain, BrainInput, BrainOutput, ModelUsage, TokenUsage, ToolCall, 
 /** Usage a provider reported, or the runtime's estimate when it reported none. */
 function usageOrEstimate(
   output: BrainOutput,
-  messages: BrainInput["messages"],
+  { cacheableSystemPrefix = "", messages, tools }: BrainInput,
 ): { usage: TokenUsage; estimated: boolean } {
   if (output.usage) return { usage: output.usage, estimated: false };
-  return { usage: { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: 200 }, estimated: true };
+  const sent = cacheableSystemPrefix.length + JSON.stringify(messages).length + JSON.stringify(tools).length;
+  return { usage: { inputTokens: Math.ceil(sent / 4), outputTokens: 200 }, estimated: true };
 }
 
 /** An answer that hit the output limit reads as complete unless it says so. A summary is for the agent only. */
@@ -83,7 +84,7 @@ export async function tracedComplete(
         );
         throw error;
       }
-      const { usage, estimated } = usageOrEstimate(output, input.messages);
+      const { usage, estimated } = usageOrEstimate(output, input);
       const provider = output.provider ? genAiProvider(output.provider) : requestProvider;
       const model = output.model ?? requestModel;
       const servedProvider = output.provider ?? brain.label?.provider;

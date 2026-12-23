@@ -26,6 +26,7 @@ import {
 import { SeenLinks } from "./seen-links.js";
 import { StallDetector } from "./stall.js";
 import { subagentToolDefs } from "./tool-sets.js";
+import { sendFitting } from "./context-size.js";
 import { tracedComplete } from "./traced.js";
 import { cutOffResult, toolText } from "./transcript.js";
 import type { AgentMessage, Brain, BrainOutput, ToolCall, ToolDef, ToolResult } from "./types.js";
@@ -330,11 +331,13 @@ async function runSubagentTurns(attempt: Attempt): Promise<SubagentReport> {
 
 async function completeSubagentTurn(attempt: Attempt, turn: number): Promise<BrainOutput> {
   const { parent, child, def, brain, messages, tools } = attempt;
-  const { output, usage } = await abortable(parent.signal, () =>
-    tracedComplete(
-      brain,
-      { messages, tools, signal: parent.signal, resent: "run" },
-      { config: parent.config, agent: def.name, purpose: "subagent", turn, depth: child.depth },
+  const { output, usage } = await sendFitting(messages, parent.config.contextMaxTokens, () =>
+    abortable(parent.signal, () =>
+      tracedComplete(
+        brain,
+        { messages, tools, signal: parent.signal, resent: "run" },
+        { config: parent.config, agent: def.name, purpose: "subagent", turn, depth: child.depth },
+      ),
     ),
   );
   // Providers that omit usage still count against the run's budget. The cost is this

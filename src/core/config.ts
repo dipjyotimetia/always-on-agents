@@ -205,6 +205,8 @@ export interface LimitsConfig {
   maxActiveFollowups: number;
   /** Days of finished history to keep; 0 keeps everything. See src/ops/retention.ts. */
   retentionDays: number;
+  /** About the most tokens of conversation in one model call. See src/agent/context-size.ts. */
+  contextMaxTokens: number;
   sessionMaxMessages: number;
   sessionKeepRecent: number;
   eventMaxAttempts: number;
@@ -562,6 +564,9 @@ function limitsConfig(overrides: Partial<Config>): LimitsConfig {
     minFollowupSeconds: overrides.minFollowupSeconds ?? 60,
     maxActiveFollowups: overrides.maxActiveFollowups ?? 20,
     retentionDays: overrides.retentionDays ?? envInt("RETENTION_DAYS", 0),
+    contextMaxTokens:
+      overrides.contextMaxTokens ??
+      envInt("CONTEXT_MAX_TOKENS", 80_000, 4_000, "; for a model that reads less, use a larger one"),
     sessionMaxMessages: overrides.sessionMaxMessages ?? 40,
     sessionKeepRecent: overrides.sessionKeepRecent ?? 12,
     eventMaxAttempts: overrides.eventMaxAttempts ?? 3,

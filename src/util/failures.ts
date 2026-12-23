@@ -27,6 +27,17 @@ export class RequestDeclined extends Error {
   }
 }
 
+/** The conversation does not fit the model, also after shortening it. It would not fit the next time either. */
+export class ContextTooLong extends Error {
+  constructor(cause: unknown) {
+    super(
+      "the conversation is too long for the model; set CONTEXT_MAX_TOKENS to about half of what the model can read, or start a new conversation",
+      { cause },
+    );
+    this.name = "ContextTooLong";
+  }
+}
+
 /** The connection was never made, so the receiver cannot have seen the request. */
 const NEVER_CONNECTED = new Set([
   "ECONNREFUSED",
@@ -77,7 +88,7 @@ export function failureKind(error: unknown): FailureKind {
   }
   for (const item of chain(error)) {
     if (item instanceof SignInNeeded) return "outage";
-    if (item instanceof RequestDeclined) return "terminal";
+    if (item instanceof RequestDeclined || item instanceof ContextTooLong) return "terminal";
     const code = codeOf(item);
     if (code !== undefined && (NEVER_CONNECTED.has(code) || CONNECTION_LOST.has(code))) return "outage";
     if (item instanceof Error && /^API(Connection|ConnectionTimeout)Error$/.test(item.constructor.name))
@@ -88,4 +99,16 @@ export function failureKind(error: unknown): FailureKind {
     }
   }
   return "error";
+}
+
+/** How Anthropic, OpenAI, Gemini and the servers that copy them say that a prompt is over the model's limit. */
+const TOO_LONG =
+  /prompt is too long|context[ _]length|maximum context|exceeds? the (available )?context|input token count.*exceeds|request_too_large/i;
+
+/** Whether a provider refused a request because the conversation is too long for the model. */
+export function saysTooLong(error: unknown): boolean {
+  if (failureKind(error) === "outage") return false;
+  return chain(error).some(
+    (item) => TOO_LONG.test(item instanceof Error ? item.message : "") || codeOf(item) === "context_length_exceeded",
+  );
 }
