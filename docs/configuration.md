@@ -342,10 +342,11 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `mcp.json` | MCP servers to connect (optional). |
 | `webhooks.json` | Services that may [send events](setup/webhooks.md) (optional). |
 | `plugins.json` | Which [plugins](plugins.md) run, with their settings (optional). |
-| `plugins/` | Your own plugins, one `<name>.ts` or `<name>/index.ts` each. Their code runs inside the agent's process. |
+| `plugins/` | Your own plugins: `<name>.ts` or `<name>/index.ts`, whose code runs inside the agent's process, or an [Agent Plugin](plugins.md#agent-plugins) with a `<name>/plugin.json`. |
+| `plugin-data/` | What Agent Plugins keep, a folder each. |
 | `pricing.json` | Per-model price overrides (optional). See [Model prices](#model-prices). |
 | `agents/` | Custom agent definitions, one `<name>.md` each. |
-| `skills/` | Approved skills, one `<name>/SKILL.md` each. |
+| `skills/` | Approved skills, one `<name>/SKILL.md` each, with any files it refers to. |
 | `skills-pending/` | Skills the agent proposed, waiting for review. |
 | `checkpoints/` | Shadow git store of workspace snapshots. |
 | `browser-profile/` | Chromium profile, so sites you sign in to stay signed in. |
@@ -521,9 +522,9 @@ The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `
 
 ## skills/
 
-A skill is a folder holding a `SKILL.md` with `name` and `description` frontmatter and instructions in the body. See [`examples/skills/daily-brief`](../examples/skills/daily-brief/SKILL.md). Folder names are lowercase letters, digits and hyphens.
+A skill is a folder holding a `SKILL.md` in the [Agent Skills](https://agentskills.io/specification) format: YAML frontmatter with `name` and `description`, and instructions in the body. See [`examples/skills/daily-brief`](../examples/skills/daily-brief/SKILL.md). `name` is the folder's name: 1 to 64 lowercase letters, digits and single hyphens. `license`, `compatibility`, `metadata` and `allowed-tools` are optional; `allowed-tools` allows nothing here, because [`policy.json`](#policyjson) decides. Other files in the folder, such as `references/` and `scripts/`, are loaded one at a time when the instructions refer to them. A skill that breaks the format is not used, and `nightporter skill list` and `doctor` say why.
 
-An optional `schedule:` field holds a five-field cron expression (for example `schedule: 30 7 * * 1-5`). `nightporter skill schedule <name>` uses it as the default schedule; see [Scheduled skills](tools-and-agents.md#scheduled-skills).
+`schedule` under `metadata` holds an optional five-field cron expression, such as `schedule: "30 7 * * 1-5"`. A `schedule:` line at the top level works too. `nightporter skill schedule <name>` uses it as the default schedule; see [Scheduled skills](tools-and-agents.md#scheduled-skills).
 
 Approved skills live in `DATA_DIR/skills/`; their names and descriptions are listed in the agent's system prompt and it loads one with `read_skill`. The agent can only propose skills, into `DATA_DIR/skills-pending/`. Review them with `nightporter skill pending`, then `nightporter skill approve <name>` or `nightporter skill reject <name>`, or from the control UI.
 

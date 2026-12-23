@@ -5,6 +5,7 @@ import type { LiveBus, LiveRun } from "../ops/live.js";
 import { roundUsd } from "../ops/pricing.js";
 import { currentTraceId, type SpanHandle } from "../ops/telemetry/spans.js";
 import type { PluginHost } from "../plugins/host.js";
+import type { HookContext } from "../plugins/bundle/run-hooks.js";
 import type { Policy } from "../policy/policy.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import type { AttachmentReader } from "../tools/attachments.js";
@@ -62,6 +63,8 @@ export interface RunAgentOptions {
   liveRun?: LiveRun;
   /** The run's root span, opened by the worker; the engine adds what only it knows. */
   runSpan?: SpanHandle;
+  /** What plugins add to the request; set by withPromptHooks. */
+  hookContext?: readonly HookContext[];
   /** Called once the run knows which custom agent it runs as. */
   onAgent?: (name: string) => void;
 }

@@ -21,7 +21,8 @@ import {
 import { isMemorySession } from "../../memory/learning.js";
 import { searchNotes } from "../../memory/notes.js";
 import { messagesAround, searchTranscripts } from "../../memory/search.js";
-import { proposeSkill, readSkill } from "../../memory/skills.js";
+import { loadSkill } from "../skills.js";
+import { proposeSkill } from "../../memory/skills.js";
 import {
   type MemoryProvenance,
   PROFILE_FILE,
@@ -265,10 +266,17 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "read_skill",
-    "Load the full instructions of an installed skill listed in the system prompt.",
-    { name: { type: "string", description: "Skill name." } },
+    "Load the full instructions of an installed skill listed in the system prompt, or one of the files it refers to.",
+    {
+      name: { type: "string", description: "Skill name." },
+      file: {
+        type: "string",
+        description: "A file of the skill, by its path from the skill's folder. Leave it out for the instructions.",
+      },
+    },
     ["name"],
-    (ctx, call) => ok(call.id, readSkill(ctx.config.skillsDir, argText(call.arguments, "name"))),
+    (ctx, call) =>
+      ok(call.id, loadSkill(ctx.config, ctx.plugins, argText(call.arguments, "name"), argText(call.arguments, "file"))),
   ),
   defineTool(
     "propose_skill",

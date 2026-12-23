@@ -12,7 +12,7 @@ The database also records its schema version. A build opens only a database with
 | --- | --- |
 | `runtime.db` | A `VACUUM INTO` snapshot: consistent while the service runs and writes, with nothing left in a `-wal` file. Events, timers, routines, sessions, approvals, outbox, run history, the wallet ledger, sealed vault entries, MCP servers and tokens. |
 | `memory/`, `transcripts/` | Copied file by file. They are not written in one transaction with the database, so a file the agent writes during the backup may be a moment newer or older than the database. Run `nightporter stop` first for an exact point in time. |
-| `policy.json`, `secrets.json`, `mcp.json`, `plugins.json`, `webhooks.json`, `pricing.json`, `model.json`, `plugins/`, `agents/`, `skills/`, `skills-pending/` | Operator files, when present. `secrets.json` is the catalog of names and targets; it holds no values. |
+| `policy.json`, `secrets.json`, `mcp.json`, `plugins.json`, `webhooks.json`, `pricing.json`, `model.json`, `plugins/`, `plugin-data/`, `agents/`, `skills/`, `skills-pending/` | Operator files, when present. `secrets.json` is the catalog of names and targets; it holds no values. |
 | `vault.key` | Only in an encrypted archive, or with `--include-vault-key`. See [the vault key](#the-vault-key). |
 | `checkpoints/` and the workspace | Only with `--include-workspace`. |
 | `manifest.json` | Format version, time, app version, schema version, instance id, the size and SHA-256 of every file, whether it is encrypted, what was left out and why, and counts of pending events, approvals, queued messages and timers. |

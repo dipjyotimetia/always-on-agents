@@ -1,49 +1,102 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
-import { parseFrontmatter } from "../util/frontmatter.js";
-import { InputError } from "../util/errors.js";
+import { errorMessage, InputError } from "../util/errors.js";
+import { isSkillName, parseSkill, type SkillDocument } from "./skill-format.js";
 
 /**
- * Skills are folders holding a SKILL.md with name and description frontmatter.
- * Approved skills live in DATA_DIR/skills. The agent can only propose new ones
- * into DATA_DIR/skills-pending; an operator approves them with the CLI.
+ * Skills are folders holding a SKILL.md in the Agent Skills format, and any other files
+ * it refers to. Approved skills live in DATA_DIR/skills. The agent can only propose new
+ * ones into DATA_DIR/skills-pending; an operator approves them with the CLI.
  */
-export type Skill = { name: string; description: string; dir: string };
+export type Skill = Omit<SkillDocument, "body"> & { dir: string };
 
-const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export type SkillProblem = { name: string; problem: string };
 
-export function listSkills(dir: string): Skill[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && NAME.test(entry.name))
-    .flatMap((entry) => {
-      const file = path.join(dir, entry.name, "SKILL.md");
-      if (!existsSync(file)) return [];
-      const {
-        meta: { description },
-      } = parseFrontmatter(readFileSync(file, "utf8"));
-      return [{ name: entry.name, description: description ?? "", dir: path.join(dir, entry.name) }];
-    });
+/** The skills in a folder, and the folders in it whose SKILL.md is not used because it breaks the format. */
+export function scanSkills(dir: string): { skills: Skill[]; problems: SkillProblem[] } {
+  const skills: Skill[] = [];
+  const problems: SkillProblem[] = [];
+  if (!existsSync(dir)) return { skills, problems };
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const at = path.join(dir, entry.name);
+    if (!entry.isDirectory() || !existsSync(path.join(at, "SKILL.md"))) continue;
+    try {
+      const { body: _body, ...skill } = parseSkill(readFileSync(within(at, "SKILL.md"), "utf8"), entry.name);
+      skills.push({ ...skill, dir: at });
+    } catch (error) {
+      problems.push({ name: entry.name, problem: errorMessage(error) });
+    }
+  }
+  return { skills, problems };
+}
+
+export const listSkills = (dir: string): Skill[] => scanSkills(dir).skills;
+
+/** The text of the SKILL.md in a skill's own folder. */
+export function readSkillAt(skillDir: string): string {
+  return readFileSync(within(skillDir, "SKILL.md"), "utf8");
 }
 
 export function readSkill(dir: string, name: string): string {
-  if (!NAME.test(name)) throw new InputError("invalid skill name");
-  const file = path.join(dir, name, "SKILL.md");
-  if (!existsSync(file)) throw new InputError(`unknown skill: ${name}`);
-  return readFileSync(file, "utf8");
+  if (!isSkillName(name)) throw new InputError("invalid skill name");
+  if (!skillExists(dir, name)) throw new InputError(`unknown skill: ${name}`);
+  return readSkillAt(path.join(dir, name));
+}
+
+/** The real path of a file in a skill's folder. A link or a `..` that leaves the folder is refused. */
+function within(skillDir: string, file: string): string {
+  const target = path.resolve(skillDir, file);
+  if (!existsSync(target)) throw new InputError(`the skill has no file ${file}`);
+  const relative = path.relative(realpathSync(skillDir), realpathSync(target));
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative))
+    throw new InputError(`${file} is outside the skill's folder`);
+  return realpathSync(target);
+}
+
+const MAX_FILE_BYTES = 100_000;
+const MAX_LISTED = 100;
+
+/** One of the files a skill refers to, by its path from the skill's folder. */
+export function readSkillFile(skillDir: string, file: string): string {
+  const target = within(skillDir, file);
+  const stat = statSync(target);
+  if (!stat.isFile()) throw new InputError(`${file} is not a file`);
+  if (stat.size > MAX_FILE_BYTES) throw new InputError(`${file} is larger than ${MAX_FILE_BYTES} bytes`);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(target));
+  } catch {
+    throw new InputError(`${file} is not a text file`);
+  }
+}
+
+/** The files next to SKILL.md, by their paths from the skill's folder. */
+export function listSkillFiles(skillDir: string): string[] {
+  return readdirSync(skillDir, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(skillDir, path.join(entry.parentPath, entry.name)))
+    .filter((file) => file !== "SKILL.md" && file !== UNTRUSTED_MARK)
+    .sort()
+    .slice(0, MAX_LISTED);
 }
 
 /** True when an approved skill with this name is installed. */
 export function skillExists(dir: string, name: string): boolean {
-  return NAME.test(name) && existsSync(path.join(dir, name, "SKILL.md"));
+  return isSkillName(name) && existsSync(path.join(dir, name, "SKILL.md"));
 }
 
-/** The optional `schedule:` cron in a skill's frontmatter, used by `nightporter skill schedule`. */
+/** The optional cron in a skill's frontmatter, used by `nightporter skill schedule`. */
 export function skillSchedule(dir: string, name: string): string | undefined {
-  const {
-    meta: { schedule },
-  } = parseFrontmatter(readSkill(dir, name));
-  return schedule?.trim() || undefined;
+  return parseSkill(readSkill(dir, name), name).schedule;
 }
 
 /** In a pending skill's folder: the session that proposed it had read untrusted content. */
@@ -64,12 +117,9 @@ export function proposeSkill(
   content: string,
   opts: { untrusted?: boolean } = {},
 ): string {
-  if (!NAME.test(name)) throw new Error("skill name must be lowercase letters, digits and hyphens");
+  if (!isSkillName(name)) throw new Error("skill name must be lowercase letters, digits and hyphens");
   if (content.length > 40_000) throw new Error("skill is larger than 40,000 characters");
-  const {
-    meta: { description },
-  } = parseFrontmatter(content);
-  if (!description) throw new Error("SKILL.md needs frontmatter with a description");
+  parseSkill(content, name);
   const dir = path.join(pendingDir, name);
   const file = path.join(dir, "SKILL.md");
   if (existsSync(file) && readFileSync(file, "utf8") !== content) {
@@ -84,7 +134,7 @@ export function proposeSkill(
 }
 
 export function approveSkill(skillsDir: string, pendingDir: string, name: string): void {
-  if (!NAME.test(name)) throw new InputError("invalid skill name");
+  if (!isSkillName(name)) throw new InputError("invalid skill name");
   const from = path.join(pendingDir, name);
   if (!existsSync(from)) throw new InputError(`no pending skill named ${name}`);
   mkdirSync(skillsDir, { recursive: true });
@@ -95,6 +145,6 @@ export function approveSkill(skillsDir: string, pendingDir: string, name: string
 }
 
 export function rejectSkill(pendingDir: string, name: string): void {
-  if (!NAME.test(name)) throw new InputError("invalid skill name");
+  if (!isSkillName(name)) throw new InputError("invalid skill name");
   rmSync(path.join(pendingDir, name), { recursive: true, force: true });
 }

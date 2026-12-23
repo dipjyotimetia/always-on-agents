@@ -230,16 +230,16 @@ describe("errors written by a remote server", () => {
 });
 
 describe("skill proposals", () => {
-  const skill = (body: string) => `---\ndescription: Demo\n---\n${body}`;
+  const skill = (name: string, body: string) => `---\nname: ${name}\ndescription: Demo\n---\n${body}`;
 
   it("never replaces a proposal that is waiting for review, and says where it came from", () => {
     const { skillsDir, skillsPendingDir } = runtime.config;
-    proposeSkill(skillsPendingDir, "demo", skill("safe"));
-    proposeSkill(skillsPendingDir, "demo", skill("safe"));
-    expect(() => proposeSkill(skillsPendingDir, "demo", skill("harmful"))).toThrow(/waiting for review/);
+    proposeSkill(skillsPendingDir, "demo", skill("demo", "safe"));
+    proposeSkill(skillsPendingDir, "demo", skill("demo", "safe"));
+    expect(() => proposeSkill(skillsPendingDir, "demo", skill("demo", "harmful"))).toThrow(/waiting for review/);
     expect(skillFromUntrusted(path.join(skillsPendingDir, "demo"))).toBe(false);
 
-    proposeSkill(skillsPendingDir, "web", skill("from a page"), { untrusted: true });
+    proposeSkill(skillsPendingDir, "web", skill("web", "from a page"), { untrusted: true });
     expect(skillFromUntrusted(path.join(skillsPendingDir, "web"))).toBe(true);
     approveSkill(skillsDir, skillsPendingDir, "web");
     expect(existsSync(path.join(skillsDir, "web", "SKILL.md"))).toBe(true);

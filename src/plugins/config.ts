@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { z } from "zod";
@@ -6,10 +6,13 @@ import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord, parseJson, problemsOf } from "../util/json.js";
 import { builtinPlugins } from "./builtin/index.js";
+import { loadBundle, type Bundle } from "./bundle/load.js";
+import { isPluginName } from "./bundle/manifest.js";
 import { PLUGIN_API_VERSION, type Plugin } from "./types.js";
 
 /** DATA_DIR/plugins.json: which plugins run, with their settings. Read at startup. */
 
+/** Of a plugin in code. An Agent Plugin has the longer names of its own standard. */
 const NAME = /^[a-z][a-z0-9-]{0,29}$/;
 
 const entrySchema = z.strictObject({
@@ -36,7 +39,8 @@ export function loadPluginConfig(file: string): PluginConfig {
   if (!isRecord(plugins)) throw new Error(`${file} must have a "plugins" object`);
   for (const [name, value] of Object.entries(plugins)) {
     const parsed = entrySchema.safeParse(value);
-    if (!NAME.test(name)) problems.set(name, "a plugin name is lowercase letters, digits and hyphens");
+    if (!NAME.test(name) && !isPluginName(name))
+      problems.set(name, "a plugin name is lowercase letters, digits and hyphens");
     else if (parsed.success) entries.set(name, parsed.data);
     else problems.set(name, settingsProblem(parsed.error));
   }
@@ -49,6 +53,24 @@ export function settingsProblem(error: unknown): string {
   return problemsOf(error);
 }
 
+function codeFile(config: Config, name: string): string | undefined {
+  return [`${name}.ts`, `${name}.js`, path.join(name, "index.ts"), path.join(name, "index.js")]
+    .map((item) => path.join(config.pluginsDir, item))
+    .find((item) => existsSync(item));
+}
+
+/** The Agent Plugin in DATA_DIR/plugins/<name>, when there is one and no plugin in code has the name. */
+export function findBundle(config: Config, name: string): Bundle | undefined {
+  const folder = path.join(config.pluginsDir, name);
+  const manifest = path.join(folder, "plugin.json");
+  if (!isPluginName(name) || codeFile(config, name) !== undefined || !existsSync(manifest)) return undefined;
+  assertOwnFile(config, manifest);
+  for (const entry of readdirSync(folder, { withFileTypes: true, recursive: true })) {
+    if (entry.isFile() || entry.isDirectory()) assertOnlyOwner(path.join(entry.parentPath, entry.name));
+  }
+  return loadBundle(folder, path.join(config.pluginDataDir, name), name);
+}
+
 const requireFile = createRequire(import.meta.url);
 
 /**
@@ -56,15 +78,14 @@ const requireFile = createRequire(import.meta.url);
  * Their own comes first, so a plugin that a later release adds never takes the place of a file with its name.
  */
 export function findPlugin(config: Config, name: string): { plugin: Plugin; builtIn: boolean } {
-  const file = [`${name}.ts`, `${name}.js`, path.join(name, "index.ts"), path.join(name, "index.js")]
-    .map((item) => path.join(config.pluginsDir, item))
-    .find((item) => existsSync(item));
+  const file = codeFile(config, name);
   const known = builtinPlugins.find((item) => item.name === name);
   if (!file && known) return { plugin: known, builtIn: true };
   if (!file)
     throw new Error(
       `there is no plugin named ${name}: it is not built in, and ${config.pluginsDir} has no ${name}.ts or ${name}.js`,
     );
+  if (!NAME.test(name)) throw new Error(`${name} is too long for a plugin in code, or has a dot in it`);
   assertOwnFile(config, file);
   const loaded: unknown = requireFile(file);
   const exported = isRecord(loaded) && "default" in loaded ? loaded["default"] : loaded;
@@ -88,10 +109,12 @@ function assertOwnFile(config: Config, file: string): void {
       `${file} points into the agent's workspace, which the agent can change; keep the file itself in ${config.pluginsDir}`,
     );
   }
-  for (const item of [real, path.dirname(real)]) {
-    if ((statSync(item).mode & 0o022) !== 0)
-      throw new Error(`${item} can be changed by other users; run chmod go-w on it`);
-  }
+  for (const item of [real, path.dirname(real)]) assertOnlyOwner(item);
+}
+
+function assertOnlyOwner(file: string): void {
+  if ((statSync(file).mode & 0o022) !== 0)
+    throw new Error(`${file} can be changed by other users; run chmod go-w on it`);
 }
 
 function isPlugin(value: unknown): value is Plugin {

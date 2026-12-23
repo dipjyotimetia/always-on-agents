@@ -18,7 +18,7 @@ src/
   webhooks/         signed events from outside services
   executor.ts       the separate Docker command service
   gateway/          Discord adapter and AgentMail connector
-  plugins/          plugin interface, host and built-in plugins
+  plugins/          plugin interface, host, built-in plugins and Agent Plugins
   http/             server, control API, auth, ui/
   tools/            files, bubblewrap sandbox, web fetch, browser, checkpoints, MCP
   util/             error, JSON type guard, cron, lock and abort helpers
@@ -175,6 +175,11 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |
 | `sandboxes.test.ts` | Running inside someone else's sandbox: container detection, published ports, proxy-only networks and `NO_PROXY`, volumes that cannot be written |
+| `mcp-conformance.test.ts` | MCP with remote servers: every protocol revision, transports, results, questions to the operator, the tasks and skills extensions |
+| `mcp-auth.test.ts` | Every way to sign in to an MCP server, against a stand-in authorization server |
+| `mcp-local.test.ts` | MCP over stdio, with current and older servers |
+| `skills-spec.test.ts` | The Agent Skills format |
+| `agent-plugins.test.ts` | The Agent Plugins format, and its hooks in both engines |
 | `system-agent.test.ts` | Policy, hardened ingest, file tools, checkpoints, sandbox, web fetch, cron, Discord, SDK permission gate, agents and skills |
 | `control-rules.test.ts` | Permission rules in both engines and what they cannot lift, always allow on an approval, the audit log's chain, routines that start on an event, routines the agent proposes |
 | `tool-log.test.ts` | What is logged of a tool call in both engines, suspicion flags and their messages, the log's chain and retention |

@@ -253,7 +253,8 @@ Add-ons for either setup:
 ## Documentation
 
 - [Architecture](docs/architecture.md): diagrams, primitives, module map, event lifecycle, engines, trust and taint.
-- [Plugins](docs/plugins.md): follow accounts on [X](docs/setup/x.md), or write your own.
+- [Plugins](docs/plugins.md): follow accounts on [X](docs/setup/x.md), add [Agent Plugins](https://agent-plugins.org/), or write your own.
+- [Supported standards](docs/standards.md): MCP with every sign-in type, Agent Skills and Agent Plugins.
 - [Configuration](docs/configuration.md): every environment variable, `DATA_DIR` layout, `policy.json`, `mcp.json`, agents and skills.
 - [Operating the service](docs/operations.md): CLI, HTTP endpoints, approvals, routines, delivery and the control UI.
 - [Control UI, screen by screen](docs/control-ui.md): every screen with a picture.

@@ -27,7 +27,7 @@ import { SeenLinks } from "./seen-links.js";
 import { StallDetector } from "./stall.js";
 import { subagentToolDefs } from "./tool-sets.js";
 import { tracedComplete } from "./traced.js";
-import { cutOffResult } from "./transcript.js";
+import { cutOffResult, toolText } from "./transcript.js";
 import type { AgentMessage, Brain, BrainOutput, ToolCall, ToolDef, ToolResult } from "./types.js";
 
 type DelegateTask = { agent?: string; goal: string; context?: string; workdir?: string; trustedGoal?: boolean };
@@ -356,7 +356,7 @@ async function runSubagentCalls(attempt: Attempt, calls: ToolCall[], truncated: 
     messages.push({
       role: "tool",
       toolCallId: result.toolCallId,
-      content: verdict.kind === "warn" ? `${result.content}\n\n${verdict.note}` : result.content,
+      content: toolText(result, verdict.kind === "warn" ? verdict.note : undefined),
     });
   }
   return stalled;

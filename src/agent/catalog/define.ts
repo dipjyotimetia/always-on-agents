@@ -1,6 +1,7 @@
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import type { MemoryProvenance } from "../../memory/store.js";
+import type { PluginHost } from "../../plugins/host.js";
 import type { SecretBroker } from "../../secrets/broker.js";
 import { textOf } from "../../util/json.js";
 import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../types.js";
@@ -12,6 +13,8 @@ export interface ToolContext {
   sessionKey: string;
   /** Secrets from DATA_DIR/secrets.json (1Password or env); values never reach the model. */
   secrets?: SecretBroker;
+  /** Plugins from plugins.json, for the tools, skills and hooks they add. */
+  plugins?: PluginHost | undefined;
   /** Shared by a run and its subagents; set once untrusted content enters the context. */
   taint?: { value: boolean };
   /** Ids of the events this run handles; keeps spawn_task ids stable across retries. */

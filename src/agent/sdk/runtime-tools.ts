@@ -44,7 +44,12 @@ const CORE: readonly RuntimeTool[] = [
     shape: { inSeconds: z.number(), note: z.string() },
   },
   { name: "read_memory", description: "Read a memory file.", shape: { path: z.string() } },
-  { name: "read_skill", description: "Load the full instructions of an installed skill.", shape: { name: z.string() } },
+  {
+    name: "read_skill",
+    description:
+      "Load the full instructions of an installed skill, or one of the files it refers to by its path as file.",
+    shape: { name: z.string(), file: z.string().optional() },
+  },
   {
     name: "write_memory",
     description:

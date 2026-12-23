@@ -1,5 +1,6 @@
 import { activeSession } from "./operator.js";
 import { HttpError } from "./errors.js";
+import { mcp } from "./mcp-errors.js";
 import type { Reply } from "./respond.js";
 import { systemStatus } from "./system-status.js";
 import { randomUUID } from "node:crypto";
@@ -77,9 +78,9 @@ import { cancelTimer } from "../timers/store.js";
 import { enableManagedRoutine } from "../timers/managed.js";
 import { describeCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
 import { listWebhooks, removeWebhook, saveWebhook } from "../webhooks/manage.js";
-import { beginOauth, submitElicitation, testMcpServer } from "../mcp/bridge.js";
-import { McpConfigError } from "../mcp/protocol.js";
-import { safeMcpMessage } from "../mcp/sdk.js";
+import { testMcpServer } from "../mcp/bridge.js";
+import { submitElicitation } from "../mcp/operator-requests.js";
+import { beginOauth } from "../mcp/sign-in.js";
 import type { BrowserManager } from "../tools/browser.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
 import { inUse, type ModelSignIns } from "../agent/brains/sign-ins.js";
@@ -752,17 +753,6 @@ function browserOf(deps: ControlDeps): BrowserManager {
 const mcpName = (db: Db, id: string): string => listMcpServers(db).find((server) => server.id === id)?.name ?? id;
 
 const MCP_CALL_TIMEOUT_MS = 20_000;
-
-/** MCP settings errors are the operator's (400); anything else came from the server (502, message made safe). */
-async function mcp<T>(run: () => T | Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    if (error instanceof McpConfigError) throw new HttpError(400, error.message);
-    if (error instanceof HttpError || error instanceof InputError) throw error;
-    throw new HttpError(502, safeMcpMessage(error));
-  }
-}
 
 function ledger<T>(run: () => T): T {
   try {

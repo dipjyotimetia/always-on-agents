@@ -5,10 +5,10 @@ import { isSessionTainted, markSessionTainted, nowIso, type Db } from "../core/d
 import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import { reportTask } from "../inbox/tasks.js";
 import { indexMessages } from "../memory/search.js";
-import { listSkills } from "../memory/skills.js";
 import { pendingNotes } from "../memory/buffer.js";
 import { memoryPrefix } from "../memory/notes.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
+import type { PluginHost } from "../plugins/host.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
 import { wrapUntrusted } from "../policy/untrusted.js";
 import { readsAttachments } from "../tools/attachments.js";
@@ -19,11 +19,13 @@ import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted } from "./event-trust.js";
 import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes } from "./injection.js";
+import { contextNote, withPromptHooks } from "./plugin-hooks.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
 import { finishWithoutModel, logRun, type RunAgentOptions, type RunResult, type RunServices } from "./run.js";
 import { readDecisions, type Decisions } from "./sdk/approvals.js";
 import { SdkConversation, type QueryImpl, type SavedSession } from "./sdk/conversation.js";
 import { createPermissionGate, createPolicyHook, readsUntrusted } from "./sdk/gate.js";
+import { pluginHooks } from "./sdk/plugin-hooks.js";
 import { sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
 import { runRuntimeTool, type RunEffects } from "./sdk/run-tool.js";
 import { runtimeToolset, type RuntimeToolset } from "./sdk/runtime-tools.js";
@@ -31,6 +33,7 @@ import { SdkToolLog } from "./sdk/tool-log.js";
 import { listsTool, READ_TOOLS, sdkTools } from "./sdk/tool-names.js";
 import { storedTotal, tokensJson } from "./sdk/usage.js";
 import type { SeenLinks } from "./seen-links.js";
+import { installedSkills } from "./skills.js";
 import { compactMessages, conversationText, parseTranscript } from "./transcript.js";
 import type { AgentMessage, RunOutcome } from "./types.js";
 
@@ -112,10 +115,12 @@ async function openRun(opts: SdkRunOptions, routine: SdkRun["routine"]): Promise
   };
 }
 
-export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
-  const { db, config, inboxId, sessionKey, events } = opts;
-  const preflight = prepareRoutine(db, config, inboxId, events);
-  if (preflight.kind === "skip") return finishWithoutModel(opts, preflight.outcome, preflight.effect);
+export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
+  const { db, config, inboxId, sessionKey } = given;
+  const preflight = prepareRoutine(db, config, inboxId, given.events);
+  if (preflight.kind === "skip") return finishWithoutModel(given, preflight.outcome, preflight.effect);
+  const { opts, refused } = await withPromptHooks(given, preflight.kind === "run" && preflight.routine.memory === true);
+  if (refused) return finishWithoutModel(opts, refused);
   const session = loadSdkSession(db, inboxId, sessionKey);
   const run = await openRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
   const { agent, fresh } = run;
@@ -135,7 +140,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     model,
     systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(run, memoryPrefix(config.memoryDir)) },
   };
-  const mcpServers = configuredMcpServers(config.mcpConfigPath);
+  const mcpServers = configuredMcpServers(config.mcpConfigPath, opts.services?.plugins);
   const prompt = requestText(run, fresh ? [] : session.messages);
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
@@ -210,6 +215,7 @@ function offeredTools(run: SdkRun, signal: AbortSignal): RuntimeToolset {
       sessionKey: opts.sessionKey,
       taint: run.taint,
       eventIds: opts.events.map((event) => event.id),
+      plugins: services.plugins,
     },
     services,
     agents: run.agents,
@@ -236,9 +242,10 @@ function toolLog({ opts, agent, services: { secrets } }: SdkRun): SdkToolLog {
   });
 }
 
-function configuredMcpServers(configPath: string): Record<string, McpServerConfig> {
+function configuredMcpServers(configPath: string, plugins: PluginHost | undefined): Record<string, McpServerConfig> {
+  const { servers: own } = loadMcpConfig(configPath);
   const servers: Record<string, McpServerConfig> = {};
-  for (const [name, spec] of Object.entries(loadMcpConfig(configPath).servers)) {
+  for (const [name, spec] of Object.entries(plugins?.bundles.withServers(own) ?? own)) {
     if (name === "runtime") continue; // reserved for the runtime's own tools
     servers[name] = sdkMcpServer(spec);
   }
@@ -268,6 +275,14 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     (name) => readsUntrusted(name, config) || BROWSER_TOOLS.has(name) || name === "read_email_attachment",
   );
   const noteAttachments = attachmentHook(run);
+  const plugged = pluginHooks({
+    hooks: services.plugins?.bundles.hooks,
+    sessionKey,
+    taint,
+    isTask: run.isTask,
+    isDeferred: () => effects.deferredId !== undefined,
+    ...(services.secrets ? { redact: (value: unknown) => services.secrets?.redactValue(value) } : {}),
+  });
   const sdkHome = path.join(config.dataDir, "sdk-home");
   mkdirSync(sdkHome, { recursive: true });
   return {
@@ -275,9 +290,13 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     settingSources: [],
     permissionMode: "default",
     hooks: {
-      PreToolUse: [{ hooks: [createPolicyHook(checks)] }],
-      PostToolUse: [{ matcher: "WebSearch", hooks: [searchLinksHook(links)] }, { hooks: [logResult, noteAttachments] }],
-      PostToolUseFailure: [{ hooks: [logResult, noteAttachments] }],
+      PreToolUse: [{ hooks: [createPolicyHook({ ...checks, askPlugins: plugged.askPlugins })] }],
+      PostToolUse: [
+        { matcher: "WebSearch", hooks: [searchLinksHook(links)] },
+        { hooks: [logResult, noteAttachments, plugged.afterTool] },
+      ],
+      PostToolUseFailure: [{ hooks: [logResult, noteAttachments, plugged.afterTool] }],
+      Stop: [{ hooks: [plugged.stop] }],
     },
     canUseTool: createPermissionGate({
       ...checks,
@@ -340,9 +359,9 @@ function searchHits(response: unknown): string {
 }
 
 /** The SDK keeps the prompt a session began with, so what only this run should know goes in requestText. */
-function systemPrompt({ opts: { config }, agent, routine, isTask }: SdkRun, memory: string): string {
-  const skills = listSkills(config.skillsDir)
-    .map((item) => `- ${item.name}: ${item.description} (read ${path.join(item.dir, "SKILL.md")})`)
+function systemPrompt({ opts: { config }, services, agent, routine, isTask }: SdkRun, memory: string): string {
+  const skills = installedSkills(config, services.plugins)
+    .map((item) => `- ${item.name}: ${item.description}`)
     .join("\n");
   return [
     `You are ${config.agentName}, an always-on agent on the operator's Linux machine. Work briefly and prefer silence.`,
@@ -358,7 +377,7 @@ function systemPrompt({ opts: { config }, agent, routine, isTask }: SdkRun, memo
     isTask
       ? "You are running a background task. Finish with a final report as plain text; it goes to the parent session."
       : "",
-    skills ? `Installed skills:\n${skills}` : "",
+    skills ? `Installed skills (load one with mcp__runtime__read_skill before using it):\n${skills}` : "",
     `---\n${memory}`,
   ]
     .filter(Boolean)
@@ -366,7 +385,7 @@ function systemPrompt({ opts: { config }, agent, routine, isTask }: SdkRun, memo
 }
 
 /** What the run is asked: the operator's decisions when it resumes after them, or else its events. */
-function requestText({ opts, services, decisions, routine }: SdkRun, prior: readonly AgentMessage[]): string {
+function requestText({ opts, services, decisions, routine, taint }: SdkRun, prior: readonly AgentMessage[]): string {
   const request =
     decisions.note ||
     eventsPrompt(
@@ -389,7 +408,10 @@ function requestText({ opts, services, decisions, routine }: SdkRun, prior: read
   ]);
   const pending = pendingNotes(opts.config.memoryDir, prior);
   const recalled = recalledFor(opts.db, opts.config.memoryDir, opts.events, prior);
-  return [currentTime(), request, routine?.dynamicContext, notes, pending, recalled].filter(Boolean).join("\n\n");
+  const added = contextNote([...(opts.hookContext ?? []), ...decisions.context], taint.value);
+  return [currentTime(), request, routine?.dynamicContext, notes, pending, recalled, added]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** A stopped run saves nothing else, but the SDK's totals hold what it used, so the next run must not pay it again. */

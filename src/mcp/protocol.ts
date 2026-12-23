@@ -7,6 +7,7 @@ export const MCP_PROTOCOL_VERSION = "2026-07-28";
 export const CLIENT_NAME = "nightporter";
 export const CLIENT_VERSION = "0.1.0";
 export const OAUTH_CLIENT_CREDENTIALS = "io.modelcontextprotocol/oauth-client-credentials";
+export const ENTERPRISE_AUTHORIZATION = "io.modelcontextprotocol/enterprise-managed-authorization";
 
 /** The settings unions are wire types too; they live with the control UI's types. */
 export {
@@ -26,7 +27,7 @@ export {
 export class McpConfigError extends Error {}
 
 export function defaultFeatures(): McpFeatures {
-  return { tools: true, resources: false, prompts: false };
+  return { tools: true, resources: false, prompts: false, skills: false };
 }
 
 export function defaultCapabilities(): McpCapabilityConfig {

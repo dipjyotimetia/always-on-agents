@@ -12,6 +12,10 @@ export interface ToolResult {
   content: string;
   deferred?: boolean;
   deferredId?: string;
+  /** What plugins add for the model to read after the result. */
+  note?: string;
+  /** What plugins are told instead of the content: an MCP server's own answer. */
+  raw?: unknown;
 }
 
 export type AgentMessage =

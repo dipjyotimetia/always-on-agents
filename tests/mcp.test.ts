@@ -402,7 +402,7 @@ describe("MCP servers", () => {
     expect(JSON.stringify(snapshot)).not.toContain("oauth-access-token-xyz");
   });
 
-  it("does not follow a redirect or hide an unsupported protocol version", async () => {
+  it("does not follow a redirect, and says which versions a server supports", async () => {
     let stolen = 0;
     const sink = await fakeMcp(async (_req, res) => {
       stolen += 1;
@@ -414,7 +414,7 @@ describe("MCP servers", () => {
       res.end();
     });
     const server = saveMcpServer(runtime.db, { name: "redir", url: `${redirecting.url}/mcp`, authType: "none" });
-    await expect(testServer(server.id)).rejects.toThrow(/2026-07-28/);
+    await expect(testServer(server.id)).rejects.toThrow(/not followed/);
     expect(stolen).toBe(0);
 
     const old = await fakeMcp(async (_req, res, raw) => {

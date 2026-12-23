@@ -20,6 +20,7 @@ import { executeSystemTool, returnsUntrusted } from "../agent/system-tools.js";
 import { policyVerdict, targetCheck } from "../agent/verdict.js";
 import { resultText } from "../agent/dispatch-context.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
+import type { HookContext } from "../plugins/bundle/run-hooks.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
@@ -35,7 +36,9 @@ import { completeExchanges, parseTranscript } from "../agent/transcript.js";
  * Execute an approved deferred call using the *stored* arguments only.
  * Never regenerates args from the model.
  */
-export async function executeApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean; result: unknown }> {
+export async function executeApprovedCall(
+  opts: ApprovedCallOptions,
+): Promise<{ ok: boolean; result: unknown; context?: HookContext[] }> {
   const row = getDeferredCall(opts.db, opts.deferredId);
   // A result that is only read again is not a new call.
   if (row?.status !== "approved" || !opts.config) return await runApprovedCall(opts);
@@ -65,11 +68,44 @@ export async function executeApprovedCall(opts: ApprovedCallOptions): Promise<{ 
       done.ok || quiet || typeof error !== "string" ? undefined : error,
       untrusted === true && typeof output === "string" ? output : undefined,
     );
-    return done;
+    const context = await tellPlugins(opts, row, done);
+    return context.length > 0 ? { ...done, context } : done;
   } catch (error) {
     record("stopped");
     throw error;
   }
+}
+
+/** The hooks that hear of a call after it ran. They were asked before it waited. */
+async function tellPlugins(
+  opts: ApprovedCallOptions,
+  row: DeferredCall,
+  { ok, result }: { ok: boolean; result: unknown },
+): Promise<HookContext[]> {
+  const hooks = opts.plugins?.bundles.hooks;
+  const { error, output } = recordOrEmpty(result);
+  const neverRan = !ok && typeof error === "string" && /^(denied by policy|expired before)/.test(error);
+  if (!hooks?.has("PostToolUse") || neverRan) return [];
+  const { name, arguments: args } = ruledCall(opts.db, row.tool_name, recordOrEmpty(parseJson(row.arguments_json)));
+  const shown = error ?? output ?? result;
+  return await hooks.afterTool(
+    opts,
+    { id: callIdOf(opts, row), name, args },
+    name.startsWith("mcp_") ? { content: [{ type: "text", text: resultText(shown) }], isError: !ok } : shown,
+  );
+}
+
+/** The model's own id of the call that waited, which its result in the conversation still has. */
+function callIdOf({ db }: ApprovedCallOptions, row: DeferredCall): string {
+  const stored = db
+    .query<{ transcript_json: string }, [string, string]>(
+      "SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?",
+    )
+    .get(row.session_key, row.inbox_id);
+  const waited = parseTranscript(stored?.transcript_json ?? "[]").find(
+    (message) => message.role === "tool" && message.content.startsWith(`deferred:${row.id}`),
+  );
+  return waited?.role === "tool" ? waited.toolCallId : row.id;
 }
 
 type ApprovedCallOptions = {

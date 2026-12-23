@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { checkRateLimit } from "../core/ratelimit.js";
-import { handleMcpOauthCallback } from "../mcp/http.js";
+import { handleMcpOauthCallback, sendMcpClientDocument } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
 import { countIncident } from "../ops/telemetry/metrics.js";
 import { parseTraceParent, span } from "../ops/telemetry/spans.js";
@@ -18,6 +18,7 @@ import { createUiHandler, type UiHandler } from "./ui/static.js";
 import type { Operator, WhoamiResponse } from "./ui/types.js";
 
 const OAUTH_CALLBACK = "/mcp/oauth/callback";
+const OAUTH_CLIENT = "/mcp/oauth/client.json";
 
 /** One request on its way through the routes. */
 type Exchange = {
@@ -64,6 +65,8 @@ async function route(exchange: Exchange, serveUi: UiHandler | undefined): Promis
   if (get && url.pathname === "/health") return json(res, 200, { ok: true });
   if (get && url.pathname === "/ready") return await readiness(exchange);
   if (deps.config.enableUi && oauthCallback) return await handleMcpOauthCallback({ deps, res, url, client });
+  if (deps.config.enableUi && get && url.pathname === OAUTH_CLIENT)
+    return sendMcpClientDocument({ deps, res, url, client, origin: requestOrigin(deps, req) });
   if (serveUi?.(req, res, url)) return;
   if (deps.config.enableUi && url.pathname.startsWith("/api/")) return await controlApi(exchange);
   if (get && url.pathname === "/metrics") return await metrics(exchange);

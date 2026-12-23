@@ -1,6 +1,6 @@
 import type { McpServerConfig, Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "../../core/config.js";
-import { expandEnv, type McpServerSpec } from "../../tools/mcp.js";
+import { serverEnv, type McpServerSpec } from "../../tools/mcp.js";
 import { networkEnv } from "../../tools/proxy.js";
 import { resolveSandbox, scrubbedEnv } from "../../tools/sandbox.js";
 
@@ -15,12 +15,13 @@ export function sdkSandboxProblem(config: Config, sandbox: string): string | und
 }
 
 /**
- * A server from mcp.json, as the SDK starts it: with the SDK's own environment underneath, so the model
+ * A server from mcp.json or a plugin, as the SDK starts it: with the SDK's own environment underneath, so the model
  * key is blanked unless the server lists it, and in the SDK's folder, so a shell moves to the server's.
  */
 export function sdkMcpServer(spec: McpServerSpec): McpServerConfig {
+  if (!("command" in spec)) return spec;
   const args = spec.args ?? [];
-  const env = { ...Object.fromEntries(SDK_CREDENTIALS.map((name) => [name, ""])), ...expandEnv(spec.env) };
+  const env = { ...Object.fromEntries(SDK_CREDENTIALS.map((name) => [name, ""])), ...serverEnv(spec) };
   if (spec.cwd === undefined) return { type: "stdio", command: spec.command, args, env };
   return {
     type: "stdio",

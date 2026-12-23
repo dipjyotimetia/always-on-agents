@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, type InboxEvent } from "../inbox/store.js";
+import { isSkillName } from "../memory/skill-format.js";
 import { createSchedule } from "./store.js";
 import { nextCronTime } from "../util/cron.js";
 import { errorMessage, InputError } from "../util/errors.js";
@@ -70,7 +71,7 @@ export function checkRoutine(opts: RoutineInput): {
   const { name, everySeconds, cron, trigger } = opts;
   const agent = opts.agent?.trim() || null;
   const skill = opts.skill?.trim() || null;
-  if (skill && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(skill)) throw new InputError("invalid skill name");
+  if (skill && !isSkillName(skill)) throw new InputError("invalid skill name");
   const instruction = opts.instruction.trim() || (skill ? `Follow the ${skill} skill.` : "");
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) {
     throw new InputError("Routine name must contain 1–64 letters, digits, underscores or hyphens");
