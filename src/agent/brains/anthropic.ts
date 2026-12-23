@@ -66,18 +66,20 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
       }
 
       const content = texts.join("\n");
+      const truncated =
+        response.stop_reason === "max_tokens" || response.stop_reason === "model_context_window_exceeded"
+          ? { truncated: true }
+          : {};
       if (toolCalls.length > 0) {
         return {
           type: "tool_calls",
           ...(content ? { content } : {}),
           toolCalls,
           usage,
-          ...(response.stop_reason === "max_tokens" || response.stop_reason === "model_context_window_exceeded"
-            ? { truncated: true }
-            : {}),
+          ...truncated,
         };
       }
-      return { type: "message", content, usage };
+      return { type: "message", content, usage, ...truncated };
     },
   };
 }

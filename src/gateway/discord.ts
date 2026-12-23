@@ -9,7 +9,7 @@ import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
-import { DeliveryRejected, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
+import { DeliveryRejected, DeliveryUnreachable, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
 import { z } from "zod";
 import type { ChatAdapter, GatewaySocketFactory } from "./types.js";
 import { errorMessage } from "../util/errors.js";
@@ -37,6 +37,14 @@ const FATAL_CLOSE = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 const RESET_CLOSE = new Set([4007, 4009]);
 /** Approval requests whose full arguments do not fit in one message cannot be approved from Discord. */
 const APPROVAL_DETAIL_LIMIT = 1600;
+/** Discord refuses a message over 2,000 characters. */
+const MESSAGE_LENGTH = 1990;
+/** The most of one text that is posted. */
+const MAX_POSTED = 20_000;
+/** How long a new gateway connection may take to say hello. */
+const HELLO_TIMEOUT_MS = 30_000;
+/** Resume attempts without a hello before a new session is tried. */
+const MAX_RESUME_MISSES = 3;
 
 /** The fields of Discord payloads this adapter reads; everything else is dropped. */
 const discordUserSchema = z.object({
@@ -93,6 +101,8 @@ export type DiscordOptions = {
   apiBase?: string;
   fetchImpl?: typeof fetch;
   webSocketImpl?: GatewaySocketFactory;
+  /** The first wait before connecting again; it doubles up to a minute. */
+  retryMs?: number;
 };
 
 export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
@@ -149,7 +159,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       "POST",
       `/channels/${channelId}/messages`,
       {
-        content: content.slice(0, 1990),
+        content: content.slice(0, MESSAGE_LENGTH),
         allowed_mentions: { parse: [] },
         // SUPPRESS_EMBEDS: Discord would otherwise fetch every link in the text for a preview,
         // which lets an injected run send data out in a URL without anyone opening it.
@@ -229,7 +239,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (!channelAllowed(message.channel_id, message.guild_id)) return;
     const text = message.content ?? "";
     if (!text.trim()) return;
-    if (!withinRate(message.author.id)) return;
+    // Stopping the agent always works, above all when it is flooded.
+    if (!withinRate(message.author.id) && !/^[!/]stop\b/i.test(text.trim())) return;
     if (
       /^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) &&
       (await handleCommand(message.channel_id, text, message.author.id))
@@ -311,14 +322,15 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
 
   /** One gateway connection; resolves when it closes. Resumes when it can. */
   async function connect(signal: AbortSignal, state: GatewayState): Promise<number | undefined> {
-    const url =
-      state.resumeUrl && state.sessionId
-        ? state.resumeUrl
-        : expectShape(
-            gatewayBotSchema,
-            await rest("GET", "/gateway/bot", undefined, signal),
-            "discord gateway response",
-          ).url;
+    let url = state.sessionId && (state.misses ?? 0) < MAX_RESUME_MISSES ? state.resumeUrl : undefined;
+    if (!url) {
+      // Fails while the network is down, which keeps the session: resuming it later replays what was missed.
+      const found = await rest("GET", "/gateway/bot", undefined, signal);
+      ({ url } = expectShape(gatewayBotSchema, found, "discord gateway response"));
+      state.sessionId = undefined;
+      state.resumeUrl = undefined;
+    }
+    state.misses = (state.misses ?? 0) + 1;
     const Socket: GatewaySocketFactory = opts.webSocketImpl ?? WebSocket;
     const ws = new Socket(`${url}/?v=10&encoding=json`, webSocketProxy(url));
     let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -330,6 +342,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       const close = (code = 4000) => {
         if (heartbeat) clearInterval(heartbeat);
         if (firstBeat) clearTimeout(firstBeat);
+        clearTimeout(helloTimeout);
         try {
           ws.close(code);
         } catch {
@@ -337,6 +350,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         }
         resolve(closeCode);
       };
+      const helloTimeout = setTimeout(close, HELLO_TIMEOUT_MS);
       const onAbort = () => close(1000);
       signal.addEventListener("abort", onAbort, { once: true });
       ws.addEventListener("close", (event: CloseEvent) => {
@@ -358,6 +372,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
               close();
               break;
             }
+            clearTimeout(helloTimeout);
+            state.misses = 0;
             const interval = hello.data.heartbeat_interval;
             const beat = () => {
               if (!acked) return close(); // zombie connection: reconnect
@@ -380,7 +396,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
                   op: 2,
                   d: {
                     token: opts.token,
-                    intents: opts.defaultChannelId ? GUILD_INTENTS : DIRECT_MESSAGES,
+                    intents: channels.size > 0 ? GUILD_INTENTS : DIRECT_MESSAGES,
                     properties: { os: "linux", browser: "always-on-agents", device: "always-on-agents" },
                   },
                 }),
@@ -462,10 +478,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       message.channel === "external"
         ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n"
         : "";
-    const text = `${prefix}${message.body}`;
-    // Discord caps messages at 2,000 characters; split long reports.
-    for (let start = 0; start < Math.min(text.length, 20_000); start += 1990) {
-      await send(channelId, text.slice(start, start + 1990), {}, signal);
+    for (const part of splitText(`${prefix}${message.body}`)) {
+      await send(channelId, part, {}, signal);
       onPosted();
     }
   }
@@ -475,7 +489,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     handleDispatch,
     async start(signal) {
       const state: GatewayState = {};
-      let backoff = 1_000;
+      const shortest = opts.retryMs ?? 1_000;
+      let backoff = shortest;
       while (!signal.aborted) {
         const started = Date.now();
         try {
@@ -499,7 +514,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
           log.error("discord.gateway_failed", { error: errorMessage(error) });
         }
         if (signal.aborted) break;
-        backoff = Date.now() - started > 60_000 ? 1_000 : Math.min(backoff * 2, 60_000);
+        backoff = Date.now() - started > 60_000 ? shortest : Math.min(backoff * 2, 60_000);
         const wait = Math.max(backoff, state.delayMs ?? 0);
         state.delayMs = undefined;
         await delay(wait, undefined, { signal }).catch(() => undefined);
@@ -514,12 +529,33 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
           posted = true;
         });
       } catch (error) {
+        // Slow down: nothing was posted, and it works again later.
+        if (!posted && error instanceof DiscordHttpError && error.status === 429)
+          throw new DeliveryUnreachable(errorMessage(error));
         if (!posted && definitelyRefused(error)) throw new DeliveryRejected(errorMessage(error));
         if (!posted) throwIfUnreachable(error);
         throw error;
       }
     },
   };
+}
+
+/** A long text as several messages, with a note when its end is left out. */
+function splitText(text: string): string[] {
+  const parts: string[] = [];
+  let at = 0;
+  while (at < Math.min(text.length, MAX_POSTED)) {
+    let end = at + MESSAGE_LENGTH;
+    // Not between the two halves of an emoji.
+    if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
+    parts.push(text.slice(at, end));
+    at = end;
+  }
+  if (at < text.length)
+    parts.push(
+      `[cut: ${text.length - at} more characters. The full text is in Logs, under Outbox, in the control UI.]`,
+    );
+  return parts;
 }
 
 /** A non-2xx answer from the Discord REST API. */
@@ -541,4 +577,6 @@ type GatewayState = {
   sessionId?: string | undefined;
   resumeUrl?: string | undefined;
   delayMs?: number | undefined;
+  /** Connections in a row that ended before a hello. */
+  misses?: number;
 };

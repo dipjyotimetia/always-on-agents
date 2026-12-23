@@ -164,6 +164,10 @@ describe("agentmail connector", () => {
     api.broken.set("<flaky@mail.example.com>", 500);
     for (let i = 0; i < 4; i++) await expect(connector.poll()).rejects.toThrow("500");
     expect(await connector.poll()).toBe(1);
+    // The download works again: the mail is not lost, also after a restart.
+    api.broken.delete("<flaky@mail.example.com>");
+    expect(await connect(api).poll()).toBe(1);
+    expect(ingested()).toContain("flaky");
   });
 
   it("starts from now, then turns new received mail into tainted email events once", async () => {

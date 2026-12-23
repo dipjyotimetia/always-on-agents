@@ -107,7 +107,7 @@ export function saveBody(draft: McpDraft): Record<string, unknown> {
   };
 }
 
-export type ElicitationAnswer = Record<string, string | boolean>;
+export type ElicitationAnswer = Record<string, string | boolean | string[]>;
 
 /** Every request answered the same way for a decline; otherwise the typed values, plus the action a link needs. */
 export function elicitationAnswers(

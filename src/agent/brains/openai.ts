@@ -75,17 +75,18 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           },
         ];
       });
-      const content = choice?.content ?? "";
+      const content = choice?.content || choice?.refusal || "";
+      const truncated = response.choices[0]?.finish_reason === "length" ? { truncated: true } : {};
       if (toolCalls.length > 0) {
         return {
           type: "tool_calls",
           ...(content ? { content } : {}),
           toolCalls,
           usage,
-          ...(response.choices[0]?.finish_reason === "length" ? { truncated: true } : {}),
+          ...truncated,
         };
       }
-      return { type: "message", content, usage };
+      return { type: "message", content, usage, ...truncated };
     },
   };
 }

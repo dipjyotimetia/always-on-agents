@@ -151,7 +151,7 @@ function toOutput(
         ]
       : [],
   );
-  if (toolCalls.length === 0) return { type: "message", content, usage };
+  if (toolCalls.length === 0) return { type: "message", content, usage, ...(truncated ? { truncated } : {}) };
   return {
     type: "tool_calls",
     ...(content ? { content } : {}),

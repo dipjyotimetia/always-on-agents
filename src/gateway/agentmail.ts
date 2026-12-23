@@ -3,7 +3,7 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { enqueueOutbox } from "../outbox/store.js";
-import { DeliveryRejected, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
+import { DeliveryRejected, DeliveryUnreachable, throwIfUnreachable, type Delivery } from "../outbox/dispatcher.js";
 import { externalFromDelivery, isEmailAddress, type ExternalMessage } from "../outbox/external.js";
 import { errorMessage } from "../util/errors.js";
 import { emailAddress, fromMatches } from "../util/email.js";
@@ -105,7 +105,7 @@ const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
 const MAX_TEXT = 20_000;
 const REQUEST_TIMEOUT_MS = 30_000;
-/** Polls that may fail on one message before it is skipped. */
+/** Polls that may fail on one message before the later ones go first. */
 const MAX_FETCH_FAILURES = 5;
 /**
  * How far before the cursor each check looks again. AgentMail does not say who sets
@@ -133,6 +133,8 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
   const startKey = `agentmail_start:${inboxId}`;
   const heldKey = `agentmail_held:${inboxId}`;
   const noticeKey = `agentmail_withheld:${inboxId}`;
+  /** Mail before this was already checked for being withheld. */
+  const scanKey = `agentmail_withheld_scan:${inboxId}`;
   const ownAddress = inboxId.toLowerCase();
   // Set by the websocket when mail arrives; the poll loop checks it before sleeping.
   let nudged = false;
@@ -269,8 +271,13 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         throw error;
       }
       fetchFailures.delete(messageId);
-      skip(messageId);
-      log.error("agentmail.message_skipped", { messageId, error: errorMessage(error) });
+      if (gone) skip(messageId);
+      // Tried again with the held mail, so an outage does not lose it.
+      else hold(messageId);
+      log.error(gone ? "agentmail.message_skipped" : "agentmail.message_postponed", {
+        messageId,
+        error: errorMessage(error),
+      });
       return false;
     }
     let full: AgentMailMessage;
@@ -296,7 +303,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     if (!held.includes(messageId)) writeState(heldKey, JSON.stringify([...held, messageId].slice(-MAX_HELD)));
   }
 
-  /** Take held mail that a person has released since. */
+  /** Take held mail that a person has released since, and mail that could not be downloaded before. */
   async function takeReleased(signal: AbortSignal | undefined): Promise<number> {
     const held = readHeld();
     if (held.length === 0 || Date.now() < nextHeldCheck) return 0;
@@ -309,7 +316,8 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         if (await take(messageId, signal)) added++;
       } catch (error) {
         hold(messageId);
-        throw error;
+        if (signal?.aborted) throw error;
+        log.warn("agentmail.held_check_failed", { messageId, error: errorMessage(error) });
       }
     }
     return added;
@@ -319,27 +327,37 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
   async function reportWithheld(signal: AbortSignal | undefined): Promise<void> {
     if (Date.now() < nextWithheldCheck) return;
     nextWithheldCheck = Date.now() + WITHHELD_CHECK_MS;
-    const since = readState(noticeKey) ?? readState(startKey) ?? new Date().toISOString();
-    if (readState(noticeKey) !== undefined && Date.now() - Date.parse(since) < WITHHELD_NOTICE_MS) return;
+    const noticed = readState(noticeKey);
+    if (noticed !== undefined && Date.now() - Date.parse(noticed) < WITHHELD_NOTICE_MS) return;
     const now = new Date().toISOString();
-    const list = expectShape(
-      listMessagesResponseSchema,
-      await api("GET", `${inboxPath}/messages`, {
-        query: {
-          after: since,
-          ascending: "true",
-          limit: "100",
-          include_spam: "true",
-          include_blocked: "true",
-          include_unauthenticated: "true",
-        },
-        signal,
-      }),
-      "agentmail message list",
-    );
+    const start = readState(startKey) ?? now;
+    const since = readState(scanKey) ?? noticed ?? start;
+    const items: NonNullable<z.infer<typeof listMessagesResponseSchema>["messages"]> = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const list = expectShape(
+        listMessagesResponseSchema,
+        await api("GET", `${inboxPath}/messages`, {
+          query: {
+            after: since,
+            ascending: "true",
+            limit: "100",
+            include_spam: "true",
+            include_blocked: "true",
+            include_unauthenticated: "true",
+            page_token: pageToken,
+          },
+          signal,
+        }),
+        "agentmail message list",
+      );
+      items.push(...(list.messages ?? []));
+      pageToken = list.next_page_token ?? undefined;
+      if (!pageToken) break;
+    }
     const counts = new Map<string, number>();
     const senders = new Set<string>();
-    for (const item of list.messages ?? []) {
+    for (const item of items) {
       const reason = item.labels?.includes(HELD_LABEL)
         ? "held by Agent Armor"
         : WITHHELD_LABELS.find((label) => item.labels?.includes(label));
@@ -350,12 +368,17 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       if (isEmailAddress(sender)) senders.add(sender);
     }
     const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
-    if (total === 0) return;
+    if (total === 0) {
+      // Go on from here next time. Mail can arrive with a time a little in the past, so look back a bit.
+      const last = pageToken ? Date.parse(items.at(-1)?.timestamp ?? "") : Date.parse(now) - OVERLAP_MS;
+      if (last > Date.parse(since)) writeState(scanKey, new Date(Math.min(last, Date.parse(now))).toISOString());
+      return;
+    }
     const reasons = [...counts].map(([reason, count]) => `${count} ${reason}`).join(", ");
     enqueueOutbox(db, {
       channel: "notification",
       body:
-        `${total}${list.next_page_token ? " or more" : ""} email${total === 1 ? "" : "s"} to ${inboxId} did not reach the agent: ${reasons}.` +
+        `${total}${pageToken ? " or more" : ""} email${total === 1 ? "" : "s"} to ${inboxId} did not reach the agent: ${reasons}.` +
         (senders.size
           ? ` Claimed senders: ${[...senders].slice(0, 5).join(", ")}${senders.size > 5 ? " and others" : ""}.`
           : "") +
@@ -363,6 +386,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       idempotencyKey: `agentmail-withheld:${inboxId}:${since}`,
     });
     writeState(noticeKey, now);
+    writeState(scanKey, now);
   }
 
   async function poll(signal?: AbortSignal): Promise<number> {
@@ -537,7 +561,10 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     } catch (error) {
       // AgentMail answered, and the idempotency key makes a retry safe even after a 5xx.
       // A connection lost midway or a timeout stays uncertain.
-      if (error instanceof AgentMailHttpError) throw new DeliveryRejected(error.message);
+      if (error instanceof AgentMailHttpError) {
+        const later = error.status === 429 || error.status >= 500;
+        throw later ? new DeliveryUnreachable(error.message) : new DeliveryRejected(error.message);
+      }
       throwIfUnreachable(error);
       throw error;
     }

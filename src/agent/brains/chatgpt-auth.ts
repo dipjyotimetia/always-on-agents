@@ -157,17 +157,24 @@ export async function chatGptToken(file: string, fetcher: Fetcher = fetch, rejec
     // Another process may have refreshed while this one waited.
     const { saved, account, tokens, fresh } = usable(read(file));
     if (fresh) return tokens.access;
+    // It is renewed early, so a renewal that fails for now can be tried again with the next call.
+    const stillGood = tokens.access !== rejected && tokens.expiresAt > Date.now();
     const result = await tokenRequest(fetcher, {
       grant_type: "refresh_token",
       client_id: account.clientId,
       refresh_token: tokens.refresh,
+    }).catch((error: unknown) => {
+      if (stillGood) return undefined;
+      throw error;
     });
+    if (!result) return tokens.access;
     if (ENDED.has(result.code)) {
       write(file, { hostId: saved.hostId, account });
       throw signInAgain("the ChatGPT sign-in has ended");
     }
     const access = stringField(result.body, "access_token");
     if (!result.ok || !access) {
+      if (stillGood) return tokens.access;
       throw new ChatGptAuthError(
         `OpenAI did not renew the ChatGPT sign-in (HTTP ${result.status}${result.code ? ` ${result.code}` : ""})`,
         result.status,

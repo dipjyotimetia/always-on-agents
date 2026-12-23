@@ -287,7 +287,15 @@ export function loadPolicy(policyPath: string): Policy {
   };
 }
 
+/**
+ * Programs that only read their arguments or store them as text, with plain arguments and joined
+ * by &&. Nothing named in them runs, so a commit message or a search may mention a refused command.
+ */
+const INERT_PART = new RegExp(`${READ_ONLY_COMMAND}|^git (?:add|commit)(?: ${PLAIN}*)?$|^cd ${PLAIN}+$`);
+const isInert = (command: string) => command.split("&&").every((part) => INERT_PART.test(part.trim()));
+
 export function hardlineViolation(command: string): string | undefined {
+  if (isInert(command)) return undefined;
   const plain = command.replace(/\\\n|["'\\]/g, "");
   return HARDLINE.find((item) => item.re.test(command) || (plain !== command && item.re.test(plain)))?.label;
 }

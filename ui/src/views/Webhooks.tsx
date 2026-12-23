@@ -24,6 +24,7 @@ import { useListScroll } from "../lib/use-route.js";
 import { useRecordDraft } from "../lib/record-draft.js";
 import {
   EVENT_EXAMPLES,
+  madeSecret,
   SECRET_LABELS,
   secretWays,
   SETUP_HINTS,
@@ -33,6 +34,8 @@ import {
   webhookDraft,
   withType,
   withWebhook,
+  type MadeSecret,
+  type SecretWay,
   type WebhookDraft,
 } from "../lib/webhook-form.js";
 
@@ -106,23 +109,23 @@ function WebhookForm({
   onOpen,
 }: {
   hook: WebhookRow | undefined;
-  onSaved(result: WebhookSavedResponse): void;
+  onSaved(result: WebhookSavedResponse, way: SecretWay): void;
   onOpen?(name: string): void;
 }) {
   const client = useQueryClient();
   const [draft, setDraft] = useRecordDraft<WebhookDraft>(webhookDraft(hook));
   const change = (patch: Partial<WebhookDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const save = useAction({
-    run: () => call(api.saveWebhook, { body: webhookBody(draft, hook === undefined) }),
+    run: (_way: SecretWay) => call(api.saveWebhook, { body: webhookBody(draft, hook === undefined) }),
     success: (result) => `Saved ${result.webhook.name}`,
     invalidates: [keys.webhooks, keys.schedules, keys.secrets],
-    onSuccess: (result) => {
+    onSuccess: (result, way) => {
       client.setQueryData<WebhooksResponse>(
         keys.webhooks,
         (data) => data && { ...data, webhooks: withWebhook(data.webhooks, result.webhook) },
       );
       setDraft(webhookDraft(result.webhook));
-      onSaved(result);
+      onSaved(result, way);
     },
     next: (result) => onOpen?.(result.webhook.name),
   });
@@ -131,7 +134,7 @@ function WebhookForm({
       className="form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!save.isPending) save.mutate(undefined);
+        if (!save.isPending) save.mutate(draft.way);
       }}
     >
       {hook ? null : (
@@ -306,7 +309,7 @@ function WebhookDetail({
   hook: WebhookRow;
   funnel: boolean;
   secret: string | null;
-  onSaved(result: WebhookSavedResponse): void;
+  onSaved(result: WebhookSavedResponse, way: SecretWay): void;
   onBack(): void;
 }) {
   const confirm = useConfirm();
@@ -453,12 +456,11 @@ function Problems({ data }: { data: WebhooksResponse }) {
 
 export function Webhooks({ route, navigate }: ViewProps) {
   const webhooks = useWebhooks();
-  const [made, setMade] = useState<{ name: string; secret: string } | null>(null);
+  const [made, setMade] = useState<MadeSecret | null>(null);
   useListScroll(route.param !== null);
   const go = (param: string | null) => navigate({ view: "webhooks", param });
-  const saved = ({ webhook, secret }: WebhookSavedResponse) => {
-    if (secret) setMade({ name: webhook.name, secret });
-  };
+  const saved = (result: WebhookSavedResponse, way: SecretWay) =>
+    setMade((current) => madeSecret(current, result, way));
   return (
     <QueryView query={webhooks} skeleton={<Skeleton lines={8} block />}>
       {(data) => {

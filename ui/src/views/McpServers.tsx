@@ -461,7 +461,7 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
 
 function Elicitation({ item }: { item: PublicElicitation }) {
   const [values, setValues] = useState<Record<string, ElicitationAnswer>>({});
-  const set = (request: string, field: string, value: string | boolean) =>
+  const set = (request: string, field: string, value: string | boolean | string[]) =>
     setValues((current) => ({ ...current, [request]: { ...current[request], [field]: value } }));
   const answer = useAction({
     run: (action: "accept" | "decline") =>
@@ -530,15 +530,38 @@ function Elicitation({ item }: { item: PublicElicitation }) {
                   />
                 );
               }
+              if (field.multiple && field.enumValues) {
+                const now = values[request.key]?.[field.name];
+                const chosen = Array.isArray(now) ? now : [];
+                return (
+                  <fieldset key={field.name} className="checks">
+                    <legend>{field.required ? label : `${label} (optional)`}</legend>
+                    {field.enumValues.map((value, at) => (
+                      <Check
+                        key={value}
+                        label={field.enumTitles?.[at] ?? value}
+                        checked={chosen.includes(value)}
+                        onChange={(on) =>
+                          set(
+                            request.key,
+                            field.name,
+                            on ? [...chosen, value] : chosen.filter((other) => other !== value),
+                          )
+                        }
+                      />
+                    ))}
+                  </fieldset>
+                );
+              }
               const change = (event: { target: { value: string } }) => set(request.key, field.name, event.target.value);
               return (
                 <Field key={field.name} label={field.required ? label : `${label} (optional)`}>
                   {field.enumValues ? (
                     <select required={field.required} defaultValue="" onChange={change}>
                       <option value="">Choose…</option>
-                      {field.enumValues.map((value) => (
+                      {field.enumValues.map((value, at) => (
                         <option key={value} value={value}>
-                          {value}
+                          {field.enumTitles?.[at] ?? value}
                         </option>
                       ))}
                     </select>

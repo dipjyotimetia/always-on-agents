@@ -56,6 +56,7 @@ describe("settings that would start and then not work, or not protect", () => {
     [{ SOCKET_PATH: "/run/a.sock", TAILSCALE_SERVE_SOCKET: "/run/a.sock", APPROVAL_SECRET: SECRET }, "different files"],
     [{ OPENAI_BASE_URL: "localhost:11434/v1" }, "OPENAI_BASE_URL must be an http(s) URL"],
     [{ DISCORD_ALLOWED_USER_IDS: "alice" }, "can never match"],
+    [{ DISCORD_CHANNEL_ID: "#general" }, "can never match"],
     [{ AGENTMAIL_ALLOWED_SENDERS: "example.com" }, "@example.com for a whole domain"],
     [{ ALLOWED_HOSTS: "https://agent.example.com" }, "can never match"],
     [{ TAILSCALE_USERS: "alice" }, "full login"],

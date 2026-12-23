@@ -145,9 +145,10 @@ function decodeEntities(text: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#(\d{1,7});/g, (whole, code: string) =>
-      Number(code) > 0 && Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : whole,
-    )
+    .replace(/&#(x[\da-f]{1,6}|\d{1,7});/gi, (whole, code: string) => {
+      const point = Number(/^x/i.test(code) ? `0${code}` : code);
+      return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : whole;
+    })
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&");
 }
@@ -208,14 +209,14 @@ export function htmlToText(html: string, base?: string): string {
     if (close === 0) break;
     at = close;
     const tag = hidden === undefined ? html.slice(open, close) : "";
-    if (/^<(br\s*\/?|\/(p|div|li|h[1-6]|tr|section|article))>$/i.test(tag)) {
+    if (/^<(br\b[^>]*|\/(p|div|li|h[1-6]|tr|section|article)\s*)>$/i.test(tag)) {
       out += "\n";
     } else if (link !== undefined && /^<\/a\s*>$/i.test(tag)) {
       endLink();
     } else if (/^<a\s/i.test(tag)) {
       endLink();
-      const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-      link = href ? linkTarget(href[1] ?? href[2] ?? "", base) : undefined;
+      const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+      link = href ? linkTarget(href[1] ?? href[2] ?? href[3] ?? "", base) : undefined;
     } else {
       out += " ";
     }

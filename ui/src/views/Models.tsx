@@ -341,7 +341,10 @@ function Switch({ provider, engine, onDone }: { provider: ModelProviderStatus; e
             value={chosen}
             options={provider.ways.map(wayId)}
             labels={Object.fromEntries(provider.ways.map((item) => [wayId(item), wayLabel(item)]))}
-            onChange={setChosen}
+            onChange={(next) => {
+              setChosen(next);
+              use.reset();
+            }}
           />
         </Field>
       ) : null}
@@ -358,7 +361,11 @@ function Switch({ provider, engine, onDone }: { provider: ModelProviderStatus; e
         <input
           list={list}
           value={model}
-          onChange={(event) => setModel(event.target.value)}
+          onChange={(event) => {
+            setModel(event.target.value);
+            // What was refused was the model before.
+            use.reset();
+          }}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}

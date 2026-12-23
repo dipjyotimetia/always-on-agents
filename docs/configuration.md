@@ -417,7 +417,7 @@ Path and host rules also hold for what a call comes upon: `search_files` leaves 
 
 In globs, `*` matches anything except `/`, `**` matches anything, and `?` matches one character.
 
-A fixed blocklist is refused whatever the policy says: recursive delete of `/` or home, `mkfs`, raw disk writes, fork bombs, power control (`shutdown`, `reboot`, `halt`, `poweroff`), `chmod 777 /`, piping a download into a shell, and `sudo`.
+A fixed blocklist is refused whatever the policy says: recursive delete of `/` or home, `mkfs`, raw disk writes, fork bombs, power control (`shutdown`, `reboot`, `halt`, `poweroff`), `chmod 777 /`, piping a download into a shell, and `sudo`. Commands that only read or store text, such as `grep`, `cat` or `git commit -m`, alone or joined by `&&`, may mention these words.
 
 Allow rules for commands should match the whole command and refuse shell operators, as the default rule and the example do. A rule like `^ls` also matches `ls && curl ...`.
 
