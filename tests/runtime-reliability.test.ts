@@ -132,7 +132,8 @@ describe("runtime reliability", () => {
         return { type: "message", content: "" };
       },
     };
-    runtime = createRuntime({ config: { ...config(), agentName: "Operations" }, brain });
+    // Without the learn routine, which comes due at 20 past each hour and would be counted below.
+    runtime = createRuntime({ config: { ...config(), agentName: "Operations", learning: false }, brain });
     const routine = saveRoutine(runtime.db, { name: "digest", everySeconds: 60, instruction: "Check release status" });
     setRoutinePaused(runtime.db, "digest", true);
     expect(fireDueTimers(runtime.db, new Date(Date.now() + 120_000))).toBe(0);
