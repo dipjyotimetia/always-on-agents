@@ -167,3 +167,24 @@ export function cutOffResult(call: ToolCall): ToolResult {
       "not run: your reply was cut off at the output limit, so the arguments may be incomplete. Send the call again in smaller steps.",
   };
 }
+
+/** Most characters of one message, and of all of them, when a conversation is told to another engine. */
+const TOLD_MESSAGE = 2_000;
+const TOLD_TOTAL = 16_000;
+
+/** A conversation as text, newest kept, for an engine that cannot take over the messages themselves. */
+export function conversationText(messages: AgentMessage[]): string {
+  const lines: string[] = [];
+  let left = TOLD_TOTAL;
+  for (const message of messages.toReversed()) {
+    if (message.role === "system") continue;
+    const content = message.content.trim();
+    if (!content) continue;
+    const who = message.role === "assistant" ? "You" : message.role === "tool" ? "Tool result" : "Received";
+    const line = `${who}: ${content.length > TOLD_MESSAGE ? `${content.slice(0, TOLD_MESSAGE)} [cut]` : content}`;
+    if (line.length > left) break;
+    left -= line.length;
+    lines.push(line);
+  }
+  return lines.toReversed().join("\n\n");
+}

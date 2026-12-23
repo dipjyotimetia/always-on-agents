@@ -1,4 +1,4 @@
-import type { ModelProviderStatus } from "../../../src/http/ui/types.js";
+import type { ModelProviderStatus, ModelWay } from "../../../src/http/ui/types.js";
 import type { Tone } from "./format.js";
 
 /** Whether a provider can answer, as a word and its tone. Pure. */
@@ -9,11 +9,11 @@ export function providerState({ access, inUse, signIn }: ModelProviderStatus): {
   return inUse ? { label: "sign in needed", tone: "bad" } : { label: "signed out", tone: "neutral" };
 }
 
-/** The command that makes the agent use a sign-in. A model id with anything unusual is quoted for the shell. */
-export function switchCommand(
-  signIn: Pick<NonNullable<ModelProviderStatus["signIn"]>, "settings" | "modelSetting">,
-  model: string,
-): string {
-  const value = /^[\w./:@-]+$/.test(model) ? model : `'${model.replaceAll("'", `'\\''`)}'`;
-  return ["always-on config set", ...signIn.settings, `${signIn.modelSetting}=${value}`].join(" ");
+/** One way to use a provider, as the value of a select. */
+export const wayId = ({ access, engine }: ModelWay): string => `${access} ${engine}`;
+
+/** A way to use a provider, in words. */
+export function wayLabel({ access, engine }: ModelWay): string {
+  const paid = { "api-key": "API key", plan: "Claude subscription", "sign-in": "Your sign-in" }[access];
+  return engine === "claude-agent-sdk" ? `${paid}, with the Claude Agent SDK` : paid;
 }

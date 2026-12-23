@@ -32,6 +32,7 @@ import {
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
 import type { Config, TelemetryConfig } from "../core/config.js";
+import { KEY_FIELDS } from "../core/stored-keys.js";
 import type { AgentMessage, ToolCall } from "../agent/types.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord } from "../util/json.js";
@@ -416,10 +417,19 @@ function startState(
         ],
       })
     : undefined;
-  const secrets = runtimeSecretValues(config).sort((a, b) => b.length - a.length);
+  let secrets = runtimeSecretValues(config).sort((a, b) => b.length - a.length);
+  // The operator can enter a provider key while the agent runs. An older one stays masked.
+  const addNewKeys = () => {
+    for (const field of KEY_FIELDS) {
+      const { [field]: key } = config;
+      if (key && key.length >= 6 && !secrets.includes(key))
+        secrets = [...secrets, key].sort((a, b) => b.length - a.length);
+    }
+  };
   const patterns = loadRedactPatterns(config.telemetryRedactPatternsFile);
   for (const problem of patterns.errors) log.warn("telemetry.redact_pattern_invalid", { error: problem.slice(0, 300) });
   const redact = (text: string): string => {
+    addNewKeys();
     let out = redactSecrets ? redactSecrets(text) : text;
     for (const secret of secrets) if (out.includes(secret)) out = out.split(secret).join("[redacted]");
     return out;

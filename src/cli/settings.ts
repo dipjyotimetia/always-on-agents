@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { knownSettings, loadConfig, resolveDirs, type Config } from "../core/config.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
+import { forgetReplacedKeys } from "../core/stored-keys.js";
 import { prompt } from "../operator/cli.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath, readEnvFile, updateEnvFile } from "./env-file.js";
@@ -167,8 +168,10 @@ function loadError(changes: ReadonlyMap<string, string | undefined>): string | u
   });
 }
 
-/** The later change wins: a provider or model chosen in the control UI ends when its settings are set here. */
+/** The later change wins: a key, provider or model set in the control UI ends when its settings are set here. */
 function dropOlderChoice(changes: ReadonlyMap<string, string | undefined>): void {
+  if (forgetReplacedKeys(path.join(resolveDirs({}).dataDir, "model-keys.json"), changes.keys()))
+    console.log("This replaces the key entered on the control UI's Models screen.");
   if (![...changes.keys()].some((name) => CHOICE_SETTINGS.has(name))) return;
   const file = path.join(resolveDirs({}).dataDir, "model.json");
   if (!existsSync(file)) return;

@@ -24,7 +24,7 @@ args:
     buildArg: AOA_TAG
   provider:
     default: anthropic
-    enum: [anthropic, openai, gemini, mock]
+    enum: [anthropic, openai, gemini, openrouter, mock]
     description: Model provider. mock needs no key and only repeats what you send
     env: BRAIN
 
@@ -60,6 +60,7 @@ capabilities:
           - api.anthropic.com:443
           - api.openai.com:443
           - generativelanguage.googleapis.com:443
+          - openrouter.ai:443
 
   # The keys stay on your machine. Inside, each variable holds a placeholder that
   # the sandbox's proxy swaps for the key on requests to that provider.
@@ -96,6 +97,17 @@ capabilities:
         proxyManaged: true
         inject:
           - {domain: generativelanguage.googleapis.com, header: x-goog-api-key, format: "%s"}
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: OpenRouter API key
+    config:
+      service: openrouter
+      phase: runtime
+      apiKey:
+        name: OPENROUTER_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: openrouter.ai, header: Authorization, format: "Bearer %s"}
 
   - type: com.docker.sandbox/lifecycle@1
     config:
@@ -114,6 +126,7 @@ capabilities:
             - ANTHROPIC_API_KEY
             - OPENAI_API_KEY
             - GEMINI_API_KEY
+            - OPENROUTER_API_KEY
             - HTTP_PROXY
             - HTTPS_PROXY
             - NO_PROXY

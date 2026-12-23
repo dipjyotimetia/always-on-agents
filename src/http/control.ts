@@ -52,7 +52,7 @@ import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
 import { latestBackupAge } from "../ops/auto-backup.js";
 import { gatherExposure } from "../ops/exposure.js";
-import type { ModelAccess, ModelProviderId, StreamChanged, SystemStatus } from "./ui/types.js";
+import type { ModelAccess, ModelKeyKind, ModelProviderId, StreamChanged, SystemStatus } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import * as z from "zod/mini";
 import {
@@ -78,10 +78,21 @@ import { McpConfigError } from "../mcp/protocol.js";
 import { safeMcpMessage } from "../mcp/sdk.js";
 import type { BrowserManager } from "../tools/browser.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
-import type { ModelSignIns } from "../agent/brains/sign-ins.js";
+import { inUse, type ModelSignIns } from "../agent/brains/sign-ins.js";
+import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
+import { sdkSandboxProblem } from "../agent/sdk-engine.js";
+import { resolveSandbox } from "../tools/sandbox.js";
 import { defaultModel } from "../agent/brains/label.js";
-import { assertPlanHost } from "../core/config.js";
-import { chooseModel, dropModelChoice, withChoice, type ModelChoice } from "../core/model-choice.js";
+import { assertRunnable } from "../core/config.js";
+import {
+  chooseModel,
+  dropModelChoice,
+  offersWay,
+  withChoice,
+  withoutChoice,
+  type ModelChoice,
+} from "../core/model-choice.js";
+import { dropKey, keyField, keySource, storeKey, withoutStoredKey, type KeyField } from "../core/stored-keys.js";
 import { checkProvider, listModels } from "../ops/provider-check.js";
 import { failureKind, SignInNeeded } from "../util/failures.js";
 import type { PluginHost } from "../plugins/host.js";
@@ -201,35 +212,76 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   modelProviders: (_, { deps }) => signInsOf(deps).view(),
   useModel: async ({ params, body }, { db, config, deps, actor }) => {
     const signIns = signInsOf(deps);
-    const { access, model } = body;
+    const { access, engine, model } = body;
     if (
       signIns
         .list()
         .find((row) => row.id === params.id)
-        ?.ways.includes(access) !== true
+        ?.ways.some((way) => way.access === access && way.engine === engine) !== true
     )
       throw new HttpError(409, "the agent cannot use this provider that way; set its key or sign in first");
-    const choice: ModelChoice = { provider: params.id, access, model };
+    const choice: ModelChoice = { provider: params.id, access, engine, model };
     const candidate = withChoice(config, choice);
-    try {
-      assertPlanHost(candidate);
-    } catch (error) {
-      throw new HttpError(409, errorMessage(error));
-    }
+    runnable(candidate);
     // A Claude subscription's token cannot ask for the model list.
     if (body.unchecked !== true && access !== "plan") {
       const result = await checkProvider(candidate, params.id, signIns.fetcher);
       if (!result.ok) return { ...signIns.view(), ok: false, message: result.message };
     }
     chooseModel(config, choice);
-    recordAudit(db, { actor, action: "model.use", target: params.id, detail: `${model}, ${access}` });
+    recordAudit(db, { actor, action: "model.use", target: params.id, detail: `${model}, ${access}, ${engine}` });
     deps.onEvent?.();
     return { ...signIns.view(), ok: true, message: `New work uses ${model}` };
   },
   resetModel: (_, { config, deps }) => {
+    const settings = withoutChoice(config);
+    runnable(settings);
+    if (inUse(settings) === undefined) throw new HttpError(409, "the provider in the settings has no key any more");
     dropModelChoice(config);
     deps.onEvent?.();
     return signInsOf(deps).view();
+  },
+  saveModelKey: async ({ params, body }, { db, config, deps, actor }) => {
+    const signIns = signInsOf(deps);
+    const field = fieldOf(params.id, body.kind);
+    const problem = wrongKey(params.id, body.kind, body.key);
+    if (problem) throw new HttpError(400, problem);
+    if (body.kind === "api-key") {
+      const candidate = { ...withAccess(config, params.id, "api-key"), [field]: body.key };
+      const result = await checkProvider(candidate, params.id, signIns.fetcher);
+      // A key that works without the current model is still good: the model is chosen next.
+      if (!result.ok && (result.reason === "key" || (result.reason === "unreachable" && body.unchecked !== true)))
+        return {
+          ...signIns.view(),
+          ok: false,
+          message: result.message,
+          canForce: result.reason === "unreachable",
+        };
+    }
+    const main = inUse(config);
+    const before = main && main !== "mock" ? currentChoice(config, main, signIns) : undefined;
+    storeKey(config, field, body.key);
+    // BRAIN=auto takes the first provider with a key. Entering one must not move the agent to it.
+    if (before && inUse(config) !== before.provider) chooseModel(config, before);
+    recordAudit(db, { actor, action: "model.key_set", target: params.id, detail: body.kind });
+    deps.onEvent?.();
+    return { ...signIns.view(), ok: true, message: "Key saved", canForce: false };
+  },
+  removeModelKey: ({ params, body }, { db, config, deps, actor }) => {
+    const signIns = signInsOf(deps);
+    const field = fieldOf(params.id, body.kind);
+    if (keySource(config, field) !== "here") throw new HttpError(409, "this key was not entered here");
+    if (inUse(config) === params.id) {
+      const now = currentChoice(config, params.id, signIns);
+      const without = withoutStoredKey(config, field);
+      const signedIn = params.id === "openrouter" && openRouterSignedIn(config);
+      if (!signedIn && now && (inUse(without) !== params.id || !offersWay(without, params.id, now)))
+        throw new HttpError(409, "the agent uses this key; switch to another provider first, or enter a new key");
+    }
+    dropKey(config, field);
+    recordAudit(db, { actor, action: "model.key_remove", target: params.id, detail: body.kind });
+    deps.onEvent?.();
+    return signIns.view();
   },
   offeredModels: async ({ params, query }, { config, deps }) => ({
     models: await provider(() =>
@@ -528,6 +580,8 @@ const AUDITED: Changes = {
   checkPlugin: null,
   checkModel: null,
   useModel: null,
+  saveModelKey: null,
+  removeModelKey: null,
   finishModelSignIn: null,
   cancelModelSignIn: null,
   browserInput: null,
@@ -618,7 +672,40 @@ async function provider<T>(run: () => Promise<T>): Promise<T> {
 
 /** CONFIG as if the agent paid that way, whatever it uses now. */
 const withAccess = (config: Config, id: ModelProviderId, access: ModelAccess): Config =>
-  withChoice(config, { provider: id, access, model: defaultModel(config, id) });
+  withChoice(config, { provider: id, access, engine: "native", model: defaultModel(config, id) });
+
+/** The main provider as it is used now, in the form of a choice. */
+function currentChoice(config: Config, id: ModelProviderId, signIns: ModelSignIns): ModelChoice | undefined {
+  const access = signIns.list().find((row) => row.id === id)?.access;
+  if (!access || access === "none") return undefined;
+  return { provider: id, access, engine: config.engine, model: defaultModel(config, id) };
+}
+
+/** Refuse settings the agent could not run with, as it would at its start. */
+function runnable(config: Config): void {
+  try {
+    assertRunnable(config);
+    const problem = sdkSandboxProblem(config, resolveSandbox(config));
+    if (problem) throw new Error(problem);
+  } catch (error) {
+    throw new HttpError(409, errorMessage(error));
+  }
+}
+
+function fieldOf(id: ModelProviderId, kind: ModelKeyKind): KeyField {
+  const field = keyField(id, kind);
+  if (!field) throw new HttpError(400, "only Claude has a subscription token to enter");
+  return field;
+}
+
+/** Claude's two kinds of key look alike and are not interchangeable. */
+function wrongKey(id: ModelProviderId, kind: ModelKeyKind, key: string): string | undefined {
+  if (id !== "anthropic") return undefined;
+  if (kind === "api-key" && key.startsWith("sk-ant-oat")) return "this is a subscription token, not an API key";
+  if (kind === "plan" && key.startsWith("sk-ant-api"))
+    return "this is an API key, not a subscription token; run `claude setup-token` to get one";
+  return undefined;
+}
 
 function browserOf(deps: ControlDeps): BrowserManager {
   if (!deps.browser) throw new HttpError(409, "browser control is turned off (BROWSER=false)");

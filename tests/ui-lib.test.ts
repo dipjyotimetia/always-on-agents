@@ -40,7 +40,7 @@ import {
   type LiveState,
 } from "../ui/src/lib/live-reducer.js";
 import { formatRoute, parseHash, sessionHref, VIEWS, type Route } from "../ui/src/lib/route.js";
-import { providerState, switchCommand } from "../ui/src/lib/models.js";
+import { providerState, wayLabel } from "../ui/src/lib/models.js";
 import { createSseParser, parseSseFrame } from "../ui/src/lib/sse.js";
 import { clearDrafts, readDraft, writeDraft } from "../ui/src/lib/drafts.js";
 import { createLiveStore } from "../ui/src/lib/live-store.js";
@@ -560,15 +560,13 @@ describe("notices", () => {
     expect(attention({ ...snapshot(), signInTo: "OpenAI" })[0]).toMatchObject({ id: "sign-in", href: "#/models" });
   });
 
-  it("tells whether a model provider can answer, and how to use a sign-in", () => {
+  it("tells whether a model provider can answer, and names the ways to use it", () => {
     const signIn = {
       id: "openrouter",
       signedIn: false,
       account: null,
       problem: null,
       pending: null,
-      settings: ["BRAIN=openrouter", "ENGINE=native"],
-      modelSetting: "OPENROUTER_MODEL",
     } as const satisfies ModelProviderStatus["signIn"];
     const row: ModelProviderStatus = {
       id: "openrouter",
@@ -578,18 +576,18 @@ describe("notices", () => {
       model: "a/b",
       access: "none",
       ways: [],
-      needsNative: false,
-      signIn: { ...signIn, settings: [...signIn.settings] },
+      keys: [{ kind: "api-key", from: null }],
+      signIn,
     };
-    const on = { ...signIn, settings: [...signIn.settings], signedIn: true };
+    const on = { ...signIn, signedIn: true };
     expect(providerState(row).label).toBe("not set up");
     expect(providerState({ ...row, access: "sign-in", inUse: true })).toEqual({ label: "sign in needed", tone: "bad" });
     expect(providerState({ ...row, access: "sign-in", signIn: on }).label).toBe("signed in");
     expect(providerState({ ...row, access: "api-key" }).label).toBe("ready");
-    expect(switchCommand(on, "openai/gpt-5.5:nitro")).toBe(
-      "always-on config set BRAIN=openrouter ENGINE=native OPENROUTER_MODEL=openai/gpt-5.5:nitro",
+    expect(wayLabel({ access: "sign-in", engine: "native" })).toBe("Your sign-in");
+    expect(wayLabel({ access: "plan", engine: "claude-agent-sdk" })).toBe(
+      "Claude subscription, with the Claude Agent SDK",
     );
-    expect(switchCommand(on, "a; rm -rf /")).toEndWith("OPENROUTER_MODEL='a; rm -rf /'");
   });
 
   it("says why nothing runs", () => {

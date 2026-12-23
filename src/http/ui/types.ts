@@ -869,6 +869,15 @@ export type SignInProviderId = (typeof SIGN_IN_PROVIDERS)[number];
 export const MODEL_ACCESS = ["api-key", "plan", "sign-in"] as const;
 export type ModelAccess = (typeof MODEL_ACCESS)[number];
 
+/** What runs the agent's turns: this repo's own loop, or the Claude Agent SDK, which runs Claude only. */
+export const MODEL_ENGINES = ["native", "claude-agent-sdk"] as const;
+export type ModelEngine = (typeof MODEL_ENGINES)[number];
+export type ModelWay = { access: ModelAccess; engine: ModelEngine };
+
+/** A key an operator can enter. plan: the token of a Claude subscription. */
+export const MODEL_KEY_KINDS = ["api-key", "plan"] as const satisfies readonly ModelAccess[];
+export type ModelKeyKind = (typeof MODEL_KEY_KINDS)[number];
+
 export type ModelProviderStatus = {
   id: ModelProviderId;
   name: string;
@@ -879,9 +888,9 @@ export type ModelProviderStatus = {
   model: string;
   access: ModelAccess | "none";
   /** The ways the agent could use it now. */
-  ways: ModelAccess[];
-  /** Only ENGINE=native runs this provider, and changing the engine takes a restart. */
-  needsNative: boolean;
+  ways: ModelWay[];
+  /** The keys it takes, and where each one set now comes from: entered here, or the agent's settings. */
+  keys: { kind: ModelKeyKind; from: "here" | "settings" | null }[];
   signIn: {
     id: SignInProviderId;
     signedIn: boolean;
@@ -889,9 +898,6 @@ export type ModelProviderStatus = {
     /** Why the last attempt failed, or the stored sign-in cannot be read. */
     problem: string | null;
     pending: { url: string; expiresAt: string } | null;
-    /** NAME=VALUE settings that make the agent use the sign-in, besides the model's. */
-    settings: string[];
-    modelSetting: string;
   } | null;
 };
 
@@ -899,9 +905,12 @@ export type ModelProvidersResponse = {
   providers: ModelProviderStatus[];
   /** The provider and model were chosen here, in place of the settings. */
   chosen: boolean;
+  engine: ModelEngine;
 };
-/** ok is false when the provider refused the model; nothing changed then. */
+/** ok is false when the provider refused the model or the key; nothing changed then. */
 export type UseModelResponse = ModelProvidersResponse & { ok: boolean; message: string };
+/** canForce: the provider could not be asked, so the operator may save the key anyway. */
+export type SaveModelKeyResponse = UseModelResponse & { canForce: boolean };
 export type OfferedModelsResponse = { models: { id: string; name: string }[] };
 export type ModelCheckResponse = { ok: boolean; message: string };
 export type ModelSignOutResponse = { ok: true; note: string | null };
