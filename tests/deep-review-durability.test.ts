@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, utimesSync, w
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { dispatchTool, executeSystemTool } from "../src/agent/dispatch.js";
+import { dispatchTool } from "../src/agent/dispatch.js";
+import { executeSystemTool } from "../src/agent/system-tools.js";
 import type { Brain } from "../src/agent/types.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { markSessionTainted, openDb, type Db } from "../src/core/db.js";

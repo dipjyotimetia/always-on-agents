@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { z } from "zod";
-import { SECRET_TOOLS, SYSTEM_TOOLS } from "../src/agent/dispatch.js";
+import { SECRET_TOOLS, SYSTEM_TOOLS } from "../src/agent/tool-sets.js";
 import { APPROVABLE_RUNTIME_TOOLS, TOOL_DEFS } from "../src/agent/tool-registry.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { routeDelivery } from "../src/gateway/index.js";

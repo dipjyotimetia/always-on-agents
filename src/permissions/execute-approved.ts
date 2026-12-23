@@ -8,15 +8,10 @@ import type { ToolCallOutcome } from "../http/ui/types.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
-import {
-  executeSystemTool,
-  policyVerdict,
-  resultText,
-  returnsUntrusted,
-  SECRET_TOOLS,
-  SYSTEM_TOOLS,
-  targetCheck,
-} from "../agent/dispatch.js";
+import { SECRET_TOOLS, SYSTEM_TOOLS } from "../agent/tool-sets.js";
+import { executeSystemTool, returnsUntrusted } from "../agent/system-tools.js";
+import { policyVerdict, targetCheck } from "../agent/verdict.js";
+import { resultText } from "../agent/dispatch-context.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
 import {
   describeUse,

@@ -33,7 +33,7 @@ import { putVault } from "../src/vault/store.js";
 import { loadWebhooks } from "../src/webhooks/config.js";
 import { saveWebhook } from "../src/webhooks/manage.js";
 import { loadAgents } from "../src/agent/custom-agents.js";
-import { mapWithConcurrency } from "../src/agent/dispatch.js";
+import { mapWithConcurrency } from "../src/util/concurrency.js";
 import { fundAccount, inboxAccount } from "../src/wallet/ledger.js";
 import { VIEWS } from "../ui/src/lib/route.js";
 

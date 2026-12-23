@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
 import { eventLinks } from "../src/agent/event-trust.js";
-import { policyVerdict } from "../src/agent/dispatch.js";
+import { policyVerdict } from "../src/agent/verdict.js";
 import { SeenLinks } from "../src/agent/seen-links.js";
 import { createPermissionGate } from "../src/agent/sdk/gate.js";
 import type { Config } from "../src/core/config.js";

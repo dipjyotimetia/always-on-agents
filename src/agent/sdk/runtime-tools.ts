@@ -3,7 +3,7 @@ import { z } from "zod";
 import { BUFFER_KINDS, BUFFER_SOURCES } from "../../memory/buffer.js";
 import { GOAL_STATUSES } from "../../memory/goals.js";
 import { recordOrEmpty, type JsonObject } from "../../util/json.js";
-import { NOT_IN_TASKS, PARENT_ONLY } from "../dispatch.js";
+import { NOT_IN_TASKS, PARENT_ONLY } from "../tool-sets.js";
 
 /** One of the runtime's own tools as the SDK offers it to the model, in its `runtime` MCP server. */
 type RuntimeTool = {

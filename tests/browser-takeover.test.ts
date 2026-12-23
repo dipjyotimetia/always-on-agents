@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { AgentMessage, Brain, BrainOutput, ToolCall } from "../src/agent/types.js";
-import { subagentToolDefs } from "../src/agent/dispatch.js";
+import { subagentToolDefs } from "../src/agent/tool-sets.js";
 import { GENERAL_AGENT } from "../src/agent/custom-agents.js";
 import { createPermissionGate } from "../src/agent/sdk/gate.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";

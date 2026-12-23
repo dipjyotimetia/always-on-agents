@@ -24,15 +24,10 @@ import type {
 import { asRecord, parseJson, recordOrEmpty, stringField, type JsonObject, textOf } from "../util/json.js";
 import { argText, executeTool } from "./tool-registry.js";
 import { StallDetector } from "./stall.js";
-import {
-  agentToolDefs,
-  dispatchTool,
-  NOT_IN_TASKS,
-  notCopiedNote,
-  WEB_RESULT_TOOLS,
-  workspaceJob,
-  type DispatchContext,
-} from "./dispatch.js";
+import { dispatchTool } from "./dispatch.js";
+import { notCopiedNote, workspaceJob } from "./subagents.js";
+import { agentToolDefs, NOT_IN_TASKS, WEB_RESULT_TOOLS } from "./tool-sets.js";
+import { type DispatchContext } from "./dispatch-context.js";
 import { canWrite } from "./gates.js";
 import { DEFAULT_POLICY } from "../policy/policy.js";
 import { mcpToolDefinitions } from "../mcp/bridge.js";

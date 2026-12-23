@@ -22,7 +22,7 @@ import { createWebhookDelivery, runDispatcher } from "../src/outbox/dispatcher.j
 import { claimPendingOutbox, enqueueOutbox } from "../src/outbox/store.js";
 import { createDeferredCall, expireDeferredCalls, getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
-import { policyVerdict } from "../src/agent/dispatch.js";
+import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { fetchChecked } from "../src/tools/web.js";

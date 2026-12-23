@@ -1,0 +1,99 @@
+import type { Config } from "../core/config.js";
+import { readsAttachments } from "../tools/attachments.js";
+import { checkpoint } from "../tools/checkpoint.js";
+import { editFileTool, listDirTool, lockWorkspace, readFileTool, searchFilesTool, writeFileTool } from "../tools/fs.js";
+import { outlineFileTool } from "../tools/outline.js";
+import { commandsReachNetwork, formatCommandResult, runCommand } from "../tools/sandbox.js";
+import { webSearch } from "../tools/search.js";
+import { webFetch } from "../tools/web.js";
+import { numberField, stringField } from "../util/json.js";
+import { isSystemTool, type SystemToolName } from "./tool-sets.js";
+import type { TargetCheck } from "./verdict.js";
+
+/*
+ * The host tools: files, commands and the web. They run outside the database guard.
+ */
+
+/** Whether a system tool's result holds text from outside. */
+export function returnsUntrusted(config: Config, name: string, args: Record<string, unknown>, output: string): boolean {
+  if (name === "web_fetch" || name === "web_search") return true;
+  if (name === "write_file" || name === "edit_file") return false;
+  return (name === "run_command" && commandsReachNetwork(config)) || readsAttachments(config, args, output);
+}
+
+/** Execute a system tool with the given arguments. Also used to run approved deferred calls. */
+export async function executeSystemTool(
+  config: Config,
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+  refused?: TargetCheck,
+): Promise<string> {
+  if (!isSystemTool(name)) throw new Error(`not a system tool: ${name}`);
+  if (name === "web_fetch" || name === "web_search") return runSystemTool(config, name, args, signal, refused);
+  return lockWorkspace(config, () => {
+    // A stop may have come while this call waited its turn.
+    signal?.throwIfAborted();
+    return runSystemTool(config, name, args, signal, refused);
+  });
+}
+
+async function runSystemTool(
+  config: Config,
+  name: SystemToolName,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+  refused?: TargetCheck,
+): Promise<string> {
+  const str = (key: string) => stringField(args, key) ?? "";
+  switch (name) {
+    case "read_file": {
+      const offset = numberField(args, "offset");
+      const limit = numberField(args, "limit");
+      return readFileTool(config, str("path"), {
+        ...(offset !== undefined ? { offset } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+    }
+    case "outline_file":
+      return outlineFileTool(config, str("path"));
+    case "list_dir":
+      return listDirTool(config, str("path") || ".");
+    case "search_files":
+      return await searchFilesTool(
+        config,
+        str("pattern"),
+        str("path") || ".",
+        (file) => refused?.({ path: file }) !== undefined,
+      );
+    case "write_file": {
+      const id = await checkpoint(config, `before write_file ${str("path")}`);
+      return `${writeFileTool(config, str("path"), str("content"))}${id ? ` (checkpoint ${id})` : ""}`;
+    }
+    case "edit_file": {
+      const { replace_all: replaceAll } = args;
+      const id = await checkpoint(config, `before edit_file ${str("path")}`);
+      return `${editFileTool(config, str("path"), str("old_text"), str("new_text"), replaceAll === true)}${id ? ` (checkpoint ${id})` : ""}`;
+    }
+    case "run_command": {
+      const command = str("command");
+      if (!command.trim()) throw new Error("command is required");
+      const writes = /(^|[;&|]\s*)(rm|mv|cp|git\s+(checkout|reset|clean|restore)|sed\s+-i)\b|>/.test(command);
+      const id = writes ? await checkpoint(config, `before run_command ${command.slice(0, 120)}`) : undefined;
+      const timeoutSeconds = numberField(args, "timeout_seconds");
+      const result = await runCommand(config, {
+        command,
+        ...(str("cwd") ? { cwd: str("cwd") } : {}),
+        ...(timeoutSeconds !== undefined ? { timeoutMs: timeoutSeconds * 1000 } : {}),
+        ...(signal ? { signal } : {}),
+      });
+      return `${formatCommandResult(result)}${id ? `\n(checkpoint ${id})` : ""}`;
+    }
+    case "web_fetch": {
+      const page = await webFetch(config, str("url"), signal, numberField(args, "offset"), (url) => refused?.({ url }));
+      return JSON.stringify({ url: page.url, status: page.status, contentType: page.contentType, text: page.text });
+    }
+    case "web_search":
+      return await webSearch(config, str("query"), numberField(args, "count"), signal);
+  }
+}
