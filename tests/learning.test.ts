@@ -134,6 +134,20 @@ describe("recall", () => {
     expect(searchTranscripts(rt.db, "default", "Rao")).toEqual([]);
   });
 
+  it("recalls the part of a long paragraph that matches, and up to eight parts", () => {
+    const rt = start();
+    const { memoryDir } = rt.config;
+    const filler = "Nothing of interest happened on that day. ".repeat(150);
+    note(rt, "notes/diary.md", `# Diary\n${filler}The boiler was fixed by Hofer. ${filler}`);
+    const diary = recallNotes(rt.db, memoryDir, "boiler", []);
+    expect(diary).toContain("fixed by Hofer");
+    expect(diary.length).toBeLessThan(1_000);
+    expect(searchNotes(rt.db, memoryDir, "boiler").hits).toHaveLength(1);
+
+    for (let i = 0; i < 10; i++) note(rt, `notes/pump-${i}.md`, `# Pump ${i}\nPump ${i} is in cellar ${i}.`);
+    expect(recallNotes(rt.db, memoryDir, "pump", []).match(/^\[notes\/pump/gm)).toHaveLength(8);
+  });
+
   it("recalls nothing for a message that is not the operator's", async () => {
     const rt = start();
     note(rt, "notes/health.md", "# Health\nDentist: Dr Rao.");
