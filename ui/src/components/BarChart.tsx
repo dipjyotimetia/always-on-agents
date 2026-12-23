@@ -6,7 +6,7 @@ export type Bar = { key: string; label: string; value: number; title: string };
  */
 export function BarChart({ bars, label }: { bars: readonly Bar[]; label: string }) {
   const max = Math.max(0.000_1, ...bars.map((bar) => bar.value));
-  const every = bars.length > 31 ? 7 : bars.length > 14 ? 2 : 1;
+  const every = bars.length > 31 ? 14 : bars.length > 14 ? 5 : 1;
   return (
     <div className="bars" role="img" aria-label={label}>
       {bars.map((bar, index) => (

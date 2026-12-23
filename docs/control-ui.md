@@ -17,13 +17,15 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 - The theme is light, dark or the system's.
 - Keyboard: `?` lists the shortcuts. `g` then a letter jumps to a screen, `1` to `0` to the first ten, and `/` focuses search.
 - Lists update by themselves while the page is open.
+- An unsent message and the edits in a form that is not saved are kept while the page is open, so you can look something up elsewhere. A secret you typed is not kept. The browser asks before a reload or a closed tab would drop them.
+- A message about something that failed stays longer than one about something that worked, and any message waits while you point at it.
 - On a tablet the sidebar shrinks to a rail of icons with short labels. In portrait, lists open their detail as a separate screen with Back; in landscape the list and the detail sit side by side. On a phone, upright or on its side, the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More). A table turns into stacked cards when its panel is too narrow for the columns, and controls are larger on any touch screen.
 
 ## Operate
 
 ### Overview
 
-What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
+What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
 In the terminal: `always-on metrics`.
 
@@ -37,7 +39,7 @@ Every model turn, assistant message and tool call as it happens, including fan-o
 
 ### Conversations
 
-Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. Untrusted sessions can be cleared here.
+Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A conversation that read untrusted content can be marked as trusted here.
 
 In the terminal: `always-on chat`.
 
@@ -99,7 +101,7 @@ Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.m
 
 ### Models
 
-The model providers, how each is paid, and which one the agent uses. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Enter API key** saves a key for a provider: it is checked, used at once, and never shown again. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. **Use** and **Change model** switch provider and model: pick one of the models your key or sign-in offers, and new work uses it at once. Claude can run on this repository's loop or on the Claude Agent SDK. **Use the settings** goes back. See [Switching while it runs](configuration.md#switching-while-it-runs).
+Which provider and model answer now, then every provider and how it is paid. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Enter API key** saves a key for a provider: it is checked, used at once, and never shown again. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. **Use** and **Change model** switch provider and model: pick one of the models your key or sign-in offers, and new work uses it at once. Claude can run on this repository's loop or on the Claude Agent SDK. **Use the settings** goes back. See [Switching while it runs](configuration.md#switching-while-it-runs).
 
 When the browser runs on another machine than the agent, the last page of the ChatGPT sign-in does not load: paste its address into the form. Anthropic and Google do not let apps offer a sign-in for their plans, but you can enter the token of your own Claude plan; see [API key or subscription](configuration.md#api-key-or-subscription).
 
@@ -131,7 +133,7 @@ Connecting a service takes a minute:
 
 ### Usage
 
-Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet.
+Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it.
 
 In the terminal: `always-on usage 7`.
 
@@ -153,7 +155,7 @@ In the terminal: `always-on vault put`.
 
 ### Audit log
 
-Who changed what, [every tool call](operations.md#tool-calls-and-suspicious-activity) with the suspicious ones marked, and whether the logs are intact.
+Who changed what, [every tool call](operations.md#tool-calls-and-suspicious-activity) with the suspicious ones marked, and whether the logs are intact, with a Copy button for the latest seal.
 
 In the terminal: `always-on audit verify`.
 

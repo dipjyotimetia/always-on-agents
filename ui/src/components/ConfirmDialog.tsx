@@ -21,6 +21,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
 
   const ask = useCallback<ConfirmFn>(
     (options) =>
@@ -34,7 +35,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     const el = dialog.current;
     if (pending && el && !el.open) {
       el.showModal();
-      confirmButton.current?.focus();
+      // Enter pressed out of habit must not delete anything.
+      (pending.tone === "danger" ? cancelButton : confirmButton).current?.focus();
     }
   }, [pending]);
 
@@ -51,6 +53,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         ref={dialog}
         className="dialog"
         aria-labelledby="confirm-title"
+        aria-describedby={pending?.body ? "confirm-body" : undefined}
         onCancel={(event) => {
           event.preventDefault();
           finish(false);
@@ -66,9 +69,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             }}
           >
             <h2 id="confirm-title">{pending.title}</h2>
-            {pending.body ? <p className="muted">{pending.body}</p> : null}
+            {pending.body ? (
+              <p id="confirm-body" className="muted">
+                {pending.body}
+              </p>
+            ) : null}
             <div className="dialog-actions">
-              <button type="button" className="btn" onClick={() => finish(false)}>
+              <button type="button" ref={cancelButton} className="btn" onClick={() => finish(false)}>
                 Cancel
               </button>
               <button type="submit" ref={confirmButton} className={`btn btn-${pending.tone ?? "primary"}`}>

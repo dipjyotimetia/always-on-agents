@@ -166,7 +166,7 @@ say what would make the list non-empty.
 | --- | --- | --- |
 | Overview | Summary (state, daily run and token limits as meters, inbox, goals, spend, wallet); what waits for the operator (`lib/attention.ts`); Needs your decision and Running now when there is something; Live activity (last 40 feed items); Goals strip; Recent runs | Approve/Deny, open what a notice points to |
 | Live runs | Active run cards with turns, tokens, tool calls, current step; full feed with filters (all, tools, text, errors), pause-scroll toggle, subagent items indented by depth | Clear feed, open session |
-| Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Clear taint (confirm dialog) |
+| Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Mark as trusted (confirm dialog) |
 | Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command, message or new text of an edit open (and what it replaces under a label) and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
 | Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
 | Schedules | Routines table (when it runs, in words; status, next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, Save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
@@ -394,3 +394,16 @@ These rules cover the control UI, the project site (`site/`) and the README bann
    are in sentence case, never spaced capitals.
 6. **One edge.** A panel's title, text and first table column start at `--pad`.
 7. The Overview shows the first three approvals and four notices, with a way to the rest.
+
+## 17. Text from the agent, forms and messages
+
+1. Only replies in a conversation are drawn as Markdown (`lib/markdown.ts`, `components/Markdown.tsx`), as React
+   elements. There is no HTML, no picture and no link other than http(s), and a link whose words do not name its site
+   shows it. What the operator decides on (an approval, a proposed skill, a memory file, an outgoing message) is
+   always shown exactly as stored.
+2. A form that saves a whole record uses `useRecordDraft(name, record, secrets)`: edits outlive the view, `Unsaved`
+   offers to discard them, and `settle` is called once saved. Name every secret field, so it is not kept.
+3. An action whose answer can be a no passes `refused` to `useAction`, so the message is not a green tick.
+4. A confirmation with `tone: "danger"` starts on Cancel. Anything that deletes a credential asks first.
+5. Say "conversation", not "session", and "read untrusted content", not "tainted".
+6. A box that scrolls calls `useScrollFocus`, so that the keyboard can reach it in every browser.

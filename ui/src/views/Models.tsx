@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
-import type { ModelEngine, ModelKeyKind, ModelProviderStatus, SignInProviderId } from "../../../src/http/ui/types.js";
+import type {
+  ModelEngine,
+  ModelKeyKind,
+  ModelProvidersResponse,
+  ModelProviderStatus,
+  SignInProviderId,
+} from "../../../src/http/ui/types.js";
+import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Field, Select } from "../components/form.js";
 import { Badge, Button, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
@@ -16,7 +23,7 @@ export function Models() {
     <QueryView query={providers} skeleton={<Skeleton lines={8} />}>
       {(view) => (
         <div className="grid">
-          {view.chosen ? <Chosen /> : null}
+          <Answering view={view} />
           {view.providers.map((provider) => (
             <ProviderPanel key={provider.id} provider={provider} engine={view.engine} />
           ))}
@@ -26,19 +33,41 @@ export function Models() {
   );
 }
 
-function Chosen() {
+/** Which model new work goes to, before the list of all of them. */
+function Answering({ view: { chosen, providers } }: { view: ModelProvidersResponse }) {
+  const provider = providers.find((item) => item.inUse);
   const reset = useAction({
     run: () => call(api.resetModel, {}),
     success: "Back to the settings",
     invalidates: [keys.models],
   });
   return (
-    <div className="actions">
-      <p className="hint wrap">The model was chosen here, in place of the one in the agent's settings.</p>
-      <Button size="small" disabled={reset.isPending} onClick={() => reset.mutate(undefined)}>
-        Use the settings
-      </Button>
-    </div>
+    <Panel
+      title="Answering now"
+      actions={
+        chosen ? (
+          <Button size="small" disabled={reset.isPending} onClick={() => reset.mutate(undefined)}>
+            Use the settings
+          </Button>
+        ) : null
+      }
+    >
+      <div className="stack">
+        {provider ? (
+          <p className="wrap">
+            {provider.name} with <span className="mono">{provider.model}</span>
+          </p>
+        ) : (
+          <p className="wrap">
+            <Badge tone="warn">no provider</Badge> A stand-in for tests answers with fixed text. Set up a provider
+            below, then press Use.
+          </p>
+        )}
+        {chosen ? (
+          <p className="hint wrap">The model was chosen here, in place of the one in the agent's settings.</p>
+        ) : null}
+      </div>
+    </Panel>
   );
 }
 
@@ -54,6 +83,7 @@ function ProviderPanel({ provider, engine }: { provider: ModelProviderStatus; en
   const check = useAction({
     run: () => call(api.checkModel, { params: { id: provider.id } }),
     success: (answer) => (answer.ok ? `${provider.name} works` : `${provider.name} does not work yet`),
+    refused: (answer) => !answer.ok,
     invalidates: [],
     onSuccess: setResult,
   });
@@ -131,6 +161,18 @@ function SignIn({
     success: "Signed out",
     invalidates: [keys.models],
   });
+  const confirm = useConfirm();
+  const askSignOut = async () => {
+    const ok = await confirm({
+      title: `Sign out of ${provider.name}?`,
+      body: provider.inUse
+        ? "The agent uses this sign-in. New work waits until you sign in again or choose another provider."
+        : "The saved sign-in is deleted from the agent's machine. You can sign in again.",
+      confirm: "Sign out",
+      tone: "danger",
+    });
+    if (ok) signOut.mutate(undefined);
+  };
   return (
     <div className="signin">
       {signIn.problem ? <p className="banner banner-bad wrap">{signIn.problem}</p> : null}
@@ -139,7 +181,7 @@ function SignIn({
         <Finish id={id} url={signIn.pending.url} />
       ) : signIn.signedIn ? (
         <div className="actions">
-          <Button disabled={signOut.isPending} onClick={() => signOut.mutate(undefined)}>
+          <Button disabled={signOut.isPending} onClick={() => void askSignOut()}>
             Sign out
           </Button>
         </div>
@@ -233,6 +275,17 @@ function Keys({ provider }: { provider: ModelProviderStatus }) {
     success: "Key removed",
     invalidates: [keys.models],
   });
+  const confirm = useConfirm();
+  const askRemove = async (kind: ModelKeyKind) => {
+    const word = kind === "plan" ? "token" : "key";
+    const ok = await confirm({
+      title: `Remove the ${provider.name} ${word}?`,
+      body: `It is deleted from the agent's machine and cannot be shown again, so keep a copy if you still need it. One in the agent's settings is used again.`,
+      confirm: `Remove ${word}`,
+      tone: "danger",
+    });
+    if (ok) remove.mutate(kind);
+  };
   if (entering) return <KeyForm provider={provider} kind={entering} onDone={() => setEntering(null)} />;
   return (
     <div className="actions">
@@ -244,7 +297,7 @@ function Keys({ provider }: { provider: ModelProviderStatus }) {
       {provider.keys
         .filter(({ from }) => from === "here")
         .map(({ kind }) => (
-          <Button key={kind} disabled={remove.isPending} onClick={() => remove.mutate(kind)}>
+          <Button key={kind} disabled={remove.isPending} onClick={() => void askRemove(kind)}>
             {`Remove ${kind === "plan" ? "token" : "key"}`}
           </Button>
         ))}
@@ -258,6 +311,7 @@ function KeyForm({ provider, kind, onDone }: { provider: ModelProviderStatus; ki
     run: (unchecked: boolean) =>
       call(api.saveModelKey, { params: { id: provider.id }, body: { kind, key, unchecked } }),
     success: (answer) => (answer.ok ? answer.message : "Not saved"),
+    refused: (answer) => !answer.ok,
     invalidates: [keys.models],
     onSuccess: (answer) => {
       if (answer.ok) onDone();
@@ -319,6 +373,7 @@ function Switch({ provider, engine, onDone }: { provider: ModelProviderStatus; e
     run: (unchecked: boolean) =>
       call(api.useModel, { params: { id: provider.id }, body: { ...way, model, unchecked } }),
     success: (answer) => (answer.ok ? answer.message : "Not switched"),
+    refused: (answer) => !answer.ok,
     invalidates: [keys.models],
     onSuccess: (answer) => {
       if (answer.ok) onDone();

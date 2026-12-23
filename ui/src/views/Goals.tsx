@@ -176,7 +176,7 @@ function GoalDetail({
         </div>
         <p className="hint-block">
           The agent owns the goal text. To change the outcome or next step,{" "}
-          <a href={formatRoute({ view: "sessions", param: null })}>ask it in a conversation</a>.
+          <a href={formatRoute({ view: "sessions", param: NEW_SESSION })}>ask it in a conversation</a>.
         </p>
       </div>
     </section>
@@ -224,7 +224,10 @@ function HeartbeatCard({ data }: { data: GoalsResponse }) {
                 "never"
               ),
             },
-            { term: "Session", value: <a href={sessionHref(`routine:${routine.name}`)}>routine:{routine.name}</a> },
+            {
+              term: "Conversation",
+              value: <a href={sessionHref(`routine:${routine.name}`)}>routine:{routine.name}</a>,
+            },
           ]}
         />
       ) : (

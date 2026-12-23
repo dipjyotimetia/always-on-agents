@@ -905,7 +905,9 @@ async function main(): Promise<void> {
     config: {
       dataDir: path.join(root, "data"),
       workspaceDir: path.join(root, "workspace"),
-      brain: "mock",
+      // Named as in use, but the scripted model above answers: nothing is sent to it.
+      brain: "anthropic",
+      anthropicApiKey: "demo",
       approvalSecret: SECRET,
       webhookSecret: "demo",
       port,

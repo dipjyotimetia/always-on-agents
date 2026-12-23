@@ -16,10 +16,11 @@ import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { FormProblem } from "../components/FormProblem.js";
-import { Check, Field, Select } from "../components/form.js";
+import { Check, Field, Select, Unsaved } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Count, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
+import { forgetForm } from "../lib/drafts.js";
 import { plural, type Tone } from "../lib/format.js";
 import {
   APPROVAL_LABELS,
@@ -41,6 +42,8 @@ import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 
 const NEW = "new";
+/** What an edited server is kept under. */
+const serverForm = (id: string | undefined) => (id === undefined ? "new server" : `server:${id}`);
 
 function serverState(server: PublicMcpServer): { tone: Tone; text: string } {
   if (!server.enabled) return { tone: "neutral", text: "off" };
@@ -267,7 +270,12 @@ function MoreOptions({ draft, set }: { draft: McpDraft; set: SetField }) {
 }
 
 function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSaved(server: PublicMcpServer): void }) {
-  const [draft, setDraft] = useRecordDraft<McpDraft>(draftFrom(server));
+  const form = useRecordDraft<McpDraft>(serverForm(server?.id), draftFrom(server), [
+    "token",
+    "clientSecret",
+    "privateKeyPem",
+  ]);
+  const { draft, setDraft } = form;
   const set: SetField = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
   const client = useQueryClient();
   const save = useAction({
@@ -279,7 +287,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
         keys.dashboard,
         (data) => data && { ...data, mcp: { ...data.mcp, servers: withServer(data.mcp.servers, result.server) } },
       );
-      setDraft(draftFrom(result.server));
+      form.settle(server ? draftFrom(result.server) : undefined);
     },
     next: (result) => onSaved(result.server),
   });
@@ -351,6 +359,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
         <Button type="submit" variant="primary" disabled={save.isPending}>
           {server ? "Save changes" : "Add server"}
         </Button>
+        <Unsaved form={form} />
       </div>
     </form>
   );
@@ -406,6 +415,7 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
     run: () => call(api.deleteMcpServer, { body: { id: server.id } }),
     success: `Removed ${server.name}`,
     invalidates: [],
+    onSuccess: () => forgetForm(serverForm(server.id)),
     next: onDeleted,
   });
   const state = serverState(server);

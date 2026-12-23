@@ -247,7 +247,7 @@ export function Overview() {
                     empty="No runs yet."
                     columns={[
                       {
-                        header: "Session",
+                        header: "Conversation",
                         className: "wrap",
                         render: (row) =>
                           row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—",

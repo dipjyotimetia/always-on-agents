@@ -131,7 +131,7 @@ export function Secrets() {
                 },
                 { header: "Target", className: "mono wrap", render: (row) => row.target },
                 {
-                  header: "Session",
+                  header: "Conversation",
                   className: "wrap",
                   render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a>,
                 },

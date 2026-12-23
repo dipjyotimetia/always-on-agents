@@ -95,20 +95,23 @@ function firstDay(days: number): string {
   return `${new Date(Date.now() - (days - 1) * 86_400_000).toISOString().slice(0, 10)}T00:00:00.000Z`;
 }
 
-/** Tokens and estimated cost per day and agent (routines count under routine:<name>). */
+/**
+ * Tokens and estimated cost per day and agent (routines count under routine:<name>).
+ * Grouped by position: the name `agent` would mean the column, and put every run without one in a single row.
+ */
 export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[] {
   return db
     .query<UsageRow, [string, string]>(
       `SELECT substr(created_at, 1, 10) AS day,
             COALESCE(agent, CASE WHEN session_key LIKE 'routine:%' THEN session_key
                                  WHEN session_key LIKE 'task:%' THEN 'task'
-                                 WHEN session_key LIKE 'chat:%' THEN 'chat' ELSE 'default' END) AS agent,
+                                 WHEN session_key LIKE 'chat:%' THEN 'chat' ELSE 'main' END) AS agent,
             COUNT(*) AS runs,
             COALESCE(SUM(tokens_in), 0) AS tokensIn,
             COALESCE(SUM(tokens_out), 0) AS tokensOut,
             ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
      FROM run_log WHERE inbox_id = ? AND created_at >= ?
-     GROUP BY day, agent ORDER BY day DESC, costUsd DESC`,
+     GROUP BY 1, 2 ORDER BY day DESC, costUsd DESC`,
     )
     .all(inboxId, firstDay(days));
 }

@@ -75,7 +75,7 @@ function Inbox({ status, setStatus }: { status: StatusFilter; setStatus(status: 
               },
               { header: "Source", render: (row) => <Badge>{row.source}</Badge> },
               {
-                header: "Session",
+                header: "Conversation",
                 className: "wrap",
                 render: (row) => (row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—"),
               },

@@ -7,10 +7,11 @@ import { useConfirm } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { FormProblem } from "../components/FormProblem.js";
-import { Field, Select } from "../components/form.js";
+import { Field, Select, Unsaved } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
+import { forgetForm } from "../lib/drafts.js";
 import { cronWords, schedule } from "../lib/format.js";
 import { eventSummary } from "../lib/describe-call.js";
 import { keys, useAction, useCatalog, useRoutineHistory, useSchedules } from "../lib/queries.js";
@@ -27,6 +28,10 @@ import {
   type RoutineDraft,
 } from "../lib/routine-form.js";
 import { formatRoute, NEW_ROUTINE, sessionHref, type ViewProps } from "../lib/route.js";
+
+/** What an edited routine is kept under; a new one by what it starts on. */
+const routineForm = (name: string | undefined, source?: string) =>
+  name === undefined ? `new routine:${source ?? ""}` : `routine:${name}`;
 
 const routineHref = (name: string) => formatRoute({ view: "schedules", param: name });
 
@@ -209,7 +214,8 @@ function RoutineForm({
   timeZone: string;
   onSaved(name: string): void;
 }) {
-  const [draft, setDraft] = useRecordDraft(routineDraft(routine, source));
+  const form = useRecordDraft(routineForm(routine?.name, source), routineDraft(routine, source));
+  const { draft, setDraft } = form;
   const change = (patch: Partial<RoutineDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const client = useQueryClient();
   const catalog = useCatalog().data;
@@ -227,6 +233,7 @@ function RoutineForm({
     invalidates: [keys.schedules],
     onSuccess: ({ routine: saved }) => {
       client.setQueryData<SchedulesView>(keys.schedules, (data) => data && { ...data, ...withRoutine(data, saved) });
+      form.settle(routine ? routineDraft(saved) : undefined);
     },
     next: ({ routine: saved }) => onSaved(saved.name),
   });
@@ -306,6 +313,7 @@ function RoutineForm({
         <Button type="submit" variant="primary" disabled={save.isPending}>
           Save
         </Button>
+        <Unsaved form={form} />
       </div>
     </form>
   );
@@ -396,6 +404,7 @@ function RoutineDetail({
     run: () => call(api.deleteRoutine, { params: { name } }),
     success: `Deleted ${name}`,
     invalidates: [keys.schedules],
+    onSuccess: () => forgetForm(routineForm(name)),
     next: list,
   });
   const managed = data.managed.find((item) => item.name === name);
@@ -595,7 +604,7 @@ export function Schedules({ route, navigate }: ViewProps) {
                   { header: "Due", className: "nowrap", render: (row) => <Ago at={row.dueAt} /> },
                   { header: "Repeats", render: (row) => schedule(row.cron, row.everySeconds) },
                   {
-                    header: "Session",
+                    header: "Conversation",
                     className: "wrap",
                     render: (row) =>
                       row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—",

@@ -9,7 +9,7 @@ import { FormProblem } from "../components/FormProblem.js";
 import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { clearDeposit, depositKey, readDeposit, subscribeDrafts, writeDeposit } from "../lib/drafts.js";
-import { count, tokens, usd, usdExact } from "../lib/format.js";
+import { count, ledgerWord, tokens, usd, usdExact } from "../lib/format.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
 
 const RANGES = [7, 14, 30, 90] as const;
@@ -23,12 +23,21 @@ function lastDays(days: number, now = Date.now()): string[] {
   );
 }
 
+/** "Dec 9" for a UTC day. */
+const shortDay = (day: string) =>
+  new Date(day).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
+
 function spendBars(rows: readonly UsageRow[], days: number): Bar[] {
   const byDay = new Map<string, number>();
   for (const row of rows) byDay.set(row.day, (byDay.get(row.day) ?? 0) + row.costUsd);
   return lastDays(days).map((day) => {
     const value = byDay.get(day) ?? 0;
-    return { key: day, label: day.slice(8), value, title: `${day}: ${usd(value)}` };
+    return {
+      key: day,
+      label: days > 14 ? shortDay(day) : day.slice(8),
+      value,
+      title: `${usd(value)} on ${shortDay(day)}`,
+    };
   });
 }
 
@@ -110,8 +119,10 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
         columns={[
           { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
           {
-            header: "Kind",
-            render: (row) => <StatusBadge status={row.kind} tone={row.kind === "fund" ? "ok" : "neutral"} />,
+            header: "What",
+            render: (row) => (
+              <StatusBadge status={ledgerWord(row.kind)} tone={row.kind === "fund" ? "ok" : "neutral"} />
+            ),
           },
           { header: "USD", num: true, render: (row) => usdExact(row.amountUsd) },
           { header: "Reason", className: "wrap", render: (row) => row.reason || "—" },
@@ -131,6 +142,8 @@ function UsageBody({
   days: Range;
 }) {
   const view = wallet.data;
+  const bars = spendBars(usage.rows, days);
+  const peak = bars.reduce<Bar | undefined>((top, bar) => (bar.value > (top?.value ?? 0) ? bar : top), undefined);
   return (
     <>
       <Stats>
@@ -144,8 +157,8 @@ function UsageBody({
         />
         <Stat label="Wallet held" value={view?.open ? usdExact(view.heldUsd) : "—"} />
       </Stats>
-      <Panel title="Spend per day">
-        <BarChart bars={spendBars(usage.rows, days)} label={`Estimated spend per day, last ${days} days`} />
+      <Panel title="Spend per day" actions={peak ? <span className="hint">Most: {peak.title}</span> : null}>
+        <BarChart bars={bars} label={`Estimated spend per day, last ${days} days`} />
         <p className="hint-block">
           Days start at midnight UTC. Estimates use each model’s list price, which DATA_DIR/pricing.json can override,
           or the cost the Agent SDK reports.

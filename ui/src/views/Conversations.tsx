@@ -13,8 +13,10 @@ import type { SendMessageResponse, SessionDetail, SessionListRow } from "../../.
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
+import { CopyButton } from "../components/Copy.js";
 import { DataTable } from "../components/DataTable.js";
 import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
+import { Markdown } from "../components/Markdown.js";
 import { IconBack, IconPlus, IconSearch, IconSend, IconTool } from "../components/icons.js";
 import {
   Badge,
@@ -41,6 +43,7 @@ import {
 import { useWorking } from "../lib/live.js";
 import { keys, useAction, useApprovals, useSessionDetail, useSessions } from "../lib/queries.js";
 import { formatRoute, NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
+import { useScrollFocus } from "../lib/scroll-focus.js";
 import { useListScroll } from "../lib/use-route.js";
 import {
   addQueued,
@@ -144,8 +147,11 @@ const Bubble = memo(
       case "assistant":
         return (
           <div className="msg msg-agent">
-            <span className="msg-who">{item.who}</span>
-            {item.text}
+            <span className="msg-who msg-head">
+              {item.who}
+              <CopyButton label="this message" value={item.text} />
+            </span>
+            <Markdown text={item.text} />
           </div>
         );
       case "compacted":
@@ -211,6 +217,8 @@ function Transcript({
   const size = items.length + queued.length + (working ? 1 : 0);
   const sessionKey = detail?.sessionKey ?? "";
 
+  useScrollFocus(scroller, size);
+
   // A conversation opens at its newest message, and follows new ones while scrolled to the end.
   // Re-run when the session or message count changes.
   useLayoutEffect(() => {
@@ -235,9 +243,13 @@ function Transcript({
     <div
       className="msgs"
       ref={scroller}
+      // New messages are read out; earlier ones, added while scrolled up, are not.
+      role="log"
+      aria-label="Messages"
       onScroll={(event) => {
         const el = event.currentTarget;
         pinned.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 32;
+        el.ariaLive = pinned.current ? "polite" : "off";
       }}
     >
       {items.length === 0 && queued.length === 0 ? (
@@ -255,6 +267,7 @@ function Transcript({
             const el = scroller.current;
             fromEnd.current = el ? el.scrollHeight - el.scrollTop : null;
             pinned.current = false;
+            if (el) el.ariaLive = "off";
             setFrom(Math.max(0, first - MESSAGE_PAGE));
           }}
         >
@@ -487,25 +500,25 @@ function ClearTaint({ sessionKey }: { sessionKey: string }) {
   const confirm = useConfirm();
   const untaint = useAction({
     run: () => call(api.untaintSession, { body: { sessionKey } }),
-    success: "Session marked as trusted",
+    success: "Conversation marked as trusted",
     invalidates: [keys.sessions, ["session"]],
   });
   return (
     <Button
       size="small"
-      title="Clear the untrusted-content flag so normal tools stop asking for approval"
+      title="Tools that are normally allowed stop asking for approval here"
       disabled={untaint.isPending}
       onClick={async () => {
         const ok = await confirm({
-          title: "Mark this session as trusted again?",
-          body: "Tools that are normally allowed stop asking for approval in this session. Do this only after you have checked what it read.",
-          confirm: "Clear taint",
+          title: "Mark this conversation as trusted again?",
+          body: "Tools that are normally allowed stop asking for approval in this conversation. Do this only after you have checked what it read.",
+          confirm: "Mark as trusted",
           tone: "danger",
         });
         if (ok) untaint.mutate(undefined);
       }}
     >
-      Clear taint
+      Mark as trusted
     </Button>
   );
 }
@@ -533,8 +546,8 @@ function DetailHead({
       </header>
       {detail?.tainted ? (
         <p className="banner banner-warn" role="note">
-          This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for
-          your approval here.
+          This conversation read untrusted content (a webhook, email or web page). Tools that are normally allowed ask
+          for your approval here.
         </p>
       ) : null}
     </>

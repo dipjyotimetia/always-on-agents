@@ -13,10 +13,11 @@ import { useConfirm } from "../components/ConfirmDialog.js";
 import { Copy } from "../components/Copy.js";
 import { QueryView } from "../components/ErrorState.js";
 import { FormProblem } from "../components/FormProblem.js";
-import { Check, Field, Select } from "../components/form.js";
+import { Check, Field, Select, Unsaved } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { Badge, Button, Count, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
+import { forgetForm } from "../lib/drafts.js";
 import type { Tone } from "../lib/format.js";
 import { keys, useAction, useSchedules, useWebhooks } from "../lib/queries.js";
 import { formatRoute, newRoutineHref, type ViewProps } from "../lib/route.js";
@@ -40,6 +41,8 @@ import {
 } from "../lib/webhook-form.js";
 
 const NEW = "new webhook";
+/** What an edited webhook is kept under. */
+const webhookForm = (name: string | undefined) => (name === undefined ? NEW : `webhook:${name}`);
 const GUIDE =
   "https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/webhooks.md#let-services-on-the-internet-reach-it";
 
@@ -113,7 +116,8 @@ function WebhookForm({
   onOpen?(name: string): void;
 }) {
   const client = useQueryClient();
-  const [draft, setDraft] = useRecordDraft<WebhookDraft>(webhookDraft(hook));
+  const form = useRecordDraft<WebhookDraft>(webhookForm(hook?.name), webhookDraft(hook), ["secret"]);
+  const { draft, setDraft } = form;
   const change = (patch: Partial<WebhookDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const save = useAction({
     run: (_way: SecretWay) => call(api.saveWebhook, { body: webhookBody(draft, hook === undefined) }),
@@ -124,7 +128,7 @@ function WebhookForm({
         keys.webhooks,
         (data) => data && { ...data, webhooks: withWebhook(data.webhooks, result.webhook) },
       );
-      setDraft(webhookDraft(result.webhook));
+      form.settle(hook ? webhookDraft(result.webhook) : undefined);
       onSaved(result, way);
     },
     next: (result) => onOpen?.(result.webhook.name),
@@ -262,6 +266,7 @@ function WebhookForm({
         <Button type="submit" variant="primary" disabled={save.isPending}>
           {hook ? "Save changes" : "Add webhook"}
         </Button>
+        <Unsaved form={form} />
       </div>
     </form>
   );
@@ -317,6 +322,7 @@ function WebhookDetail({
     run: () => call(api.removeWebhook, { params: { name: hook.name } }),
     success: `Removed ${hook.name}`,
     invalidates: [keys.webhooks, keys.secrets],
+    onSuccess: () => forgetForm(webhookForm(hook.name)),
     next: onBack,
   });
   const started = useStartedBy(hook).map((routine) => routine.name);
