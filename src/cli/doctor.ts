@@ -5,6 +5,7 @@ import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.
 import { sdkSandboxProblem } from "../agent/sdk/process.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
+import { checkSealedFiles, vaultKeyPath } from "../core/sealed-file.js";
 import { describeProxy, proxyHasPassword } from "../core/proxy.js";
 import { isStopped } from "../core/stop.js";
 import type { ExposureReport } from "../http/ui/types.js";
@@ -18,10 +19,10 @@ import { diskUsage } from "../ops/system.js";
 import { errorMessage } from "../util/errors.js";
 import type { databaseSummary } from "./data.js";
 import { allowedHostsProblem } from "../tools/sandbox.js";
-import { vaultKeyPath } from "../vault/store.js";
+import { hasSealedRecords } from "../vault/store.js";
 import { envFilePath } from "./env-file.js";
 import { autoUpdateInstalled, serviceInstalled } from "./service-state.js";
-import { unknownSettings } from "./settings.js";
+import { plainSecrets, unknownSettings } from "./settings.js";
 
 /** One line of `nightporter doctor`. `fail` means the agent cannot work, or is not safe, until it is fixed. */
 export type Check = { status: "ok" | "warn" | "fail"; name: string; detail: string; fix?: string };
@@ -58,7 +59,7 @@ const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 function signInProblem(config: Config): string | undefined {
   try {
-    return chatGptAccount(config.chatgptAuthPath)?.signedIn ? undefined : "not signed in with ChatGPT";
+    return chatGptAccount(config)?.signedIn ? undefined : "not signed in with ChatGPT";
   } catch (error) {
     return errorMessage(error);
   }
@@ -136,7 +137,7 @@ function settingsChecks(config: Config): Check[] {
     checks.push({
       status: "fail",
       name: "Settings",
-      detail: `other users can read ${file}, which holds your keys`,
+      detail: `other users can read ${file}, which holds your settings`,
       fix: `chmod 600 ${file}`,
     });
   }
@@ -149,6 +150,29 @@ function settingsChecks(config: Config): Check[] {
     });
   }
   return checks.length ? checks : [{ status: "ok", name: "Settings", detail: file }];
+}
+
+/** Are the keys and sign-ins encrypted, and can they be opened? */
+function secretChecks(config: Config): Check[] {
+  const name = "Secrets";
+  const { count, problems } = checkSealedFiles(config);
+  const checks: Check[] = problems.map((detail) => ({
+    status: "fail",
+    name,
+    detail,
+    fix: "put back the vault key it was saved with, or delete that file and enter its secrets again",
+  }));
+  const plain = [...plainSecrets().keys()];
+  if (plain.length > 0) {
+    checks.push({
+      status: "warn",
+      name,
+      detail: `not encrypted in the settings file: ${plain.join(", ")}`,
+      fix: "nightporter config seal",
+    });
+  }
+  if (checks.length > 0 || count === 0) return checks;
+  return [{ status: "ok", name, detail: `encrypted in ${config.secretsDir}` }];
 }
 
 /** Which proxy the agent goes out through, and whether commands can use it. */
@@ -207,7 +231,7 @@ function runningCheck(config: Config): Check {
   };
 }
 
-function backupCheck(config: Config): Check {
+function backupCheck({ config, db }: DoctorFacts): Check {
   const name = "Backup";
   if (config.backupKeep === 0)
     return {
@@ -236,7 +260,12 @@ function backupCheck(config: Config): Check {
       detail: `the last one is ${duration(age)} old`,
       fix: "nightporter backup shows why",
     };
-  if (existsSync(vaultKeyPath(config)) && !process.env["BACKUP_PASSPHRASE_FILE"] && !process.env["BACKUP_PASSPHRASE"]) {
+  if (
+    existsSync(vaultKeyPath(config)) &&
+    hasSealedRecords(db) &&
+    !process.env["BACKUP_PASSPHRASE_FILE"] &&
+    !process.env["BACKUP_PASSPHRASE"]
+  ) {
     return {
       status: "warn",
       name,
@@ -254,13 +283,14 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
     runningCheck(config),
     model,
     ...settingsChecks(config),
+    ...secretChecks(config),
     ...proxyChecks(config),
     ...dataDirChecks(config),
     ...(facts.setupProblem && model.status !== "fail"
       ? [{ status: "fail", name: "Setup", detail: facts.setupProblem } as const]
       : []),
     databaseCheck(facts.database.integrity),
-    backupCheck(config),
+    backupCheck(facts),
     ...diskChecks(config),
     ...sandboxChecks(facts),
     ...toolChecks(facts.installation),

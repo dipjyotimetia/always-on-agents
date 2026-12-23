@@ -128,6 +128,7 @@ describe("entering a key while the agent runs", () => {
     expect(provider(set.body, "gemini")).toMatchObject({ inUse: true, keys: [{ kind: "api-key", from: "here" }] });
     expect(brain.label?.provider).toBe("gemini");
     expect(statSync(config.modelKeysPath).mode & 0o777).toBe(0o600);
+    expect(readFileSync(config.modelKeysPath, "utf8")).not.toContain("gemini-real-key");
     expect(load().geminiApiKey).toBe("gemini-real-key");
 
     const log = runtime.db.query<{ action: string; detail: string }, []>("SELECT action, detail FROM audit_log").all();
@@ -207,7 +208,7 @@ describe("a stored key and the settings", () => {
     expect(load({ openaiApiKey: "from-settings" }).openaiApiKey).toBe("entered-here");
     expect(load({ openaiApiKey: "a-newer-setting" }).openaiApiKey).toBe("a-newer-setting");
     expect(readFileSync(runtime.config.modelKeysPath, "utf8")).not.toContain("from-settings");
-    expect(forgetReplacedKeys(runtime.config.modelKeysPath, ["OPENAI_API_KEY_FILE"])).toBe(true);
+    expect(forgetReplacedKeys(runtime.config, ["OPENAI_API_KEY_FILE"])).toBe(true);
     expect(existsSync(runtime.config.modelKeysPath)).toBe(false);
   });
 

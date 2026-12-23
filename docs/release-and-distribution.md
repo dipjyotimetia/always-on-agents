@@ -60,12 +60,12 @@ Create a private environment file once. Keep it outside source control. The subs
 (
   set -eu
   umask 077
-  mkdir -p "$HOME/.config/nightporter"
+  mkdir -p "$HOME/.nightporter"
   set -C
   approval=$(openssl rand -hex 32)
   webhook=$(openssl rand -hex 32)
   printf 'APPROVAL_SECRET=%s\nWEBHOOK_SECRET=%s\nBRAIN=mock\n' \
-    "$approval" "$webhook" > "$HOME/.config/nightporter/docker.env"
+    "$approval" "$webhook" > "$HOME/.nightporter/docker.env"
 )
 ```
 
@@ -83,7 +83,7 @@ docker run -d --name nightporter \
   --shm-size 1g --pids-limit 512 --memory 4g \
   -p 127.0.0.1:8787:8787 \
   -v nightporter-data:/var/lib/nightporter \
-  --env-file "$HOME/.config/nightporter/docker.env" \
+  --env-file "$HOME/.nightporter/docker.env" \
   -e DOCKER_LOOPBACK=true "$image"
 ```
 

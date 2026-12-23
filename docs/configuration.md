@@ -16,9 +16,60 @@ nightporter config list                       # what the file sets; secrets are 
 nightporter config set MAX_RUNS_PER_DAY=100   # checked, then saved
 nightporter config set ANTHROPIC_API_KEY      # a secret is asked for, never taken from the command line
 nightporter config unset MAX_RUNS_PER_DAY     # back to the default
+nightporter config get WEBHOOK_SECRET --reveal   # print a secret, for example to paste it into another service
+nightporter config seal                       # encrypt secrets that were typed into the file by hand
 ```
 
 Restart the agent to apply it (`nightporter service restart`). A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
+
+## Where files are kept
+
+A native installation keeps everything in one folder, `~/.nightporter` (`NIGHTPORTER_HOME` moves it):
+
+| Path | Holds |
+| --- | --- |
+| `config/agent.env` | Plain settings, written by `init` and `nightporter config`. No secrets. |
+| `data/` | [`DATA_DIR`](#data_dir-layout). |
+| `data/secrets/` | [Every secret the app stores](#stored-secrets), encrypted or hashed. |
+| `workspace/` | The only folder the agent may write to. |
+
+Docker and the system-wide systemd unit choose their own `DATA_DIR`, and the `secrets/` folder in it works the same way.
+
+## Stored secrets
+
+`DATA_DIR/secrets/` has mode `0700` and its files `0600`. The agent's file tools and sandboxed commands cannot reach it.
+
+| File | Holds | How |
+| --- | --- | --- |
+| `settings.sealed` | Secrets saved by `init` and `nightporter config set`, such as `APPROVAL_SECRET` and API keys | Encrypted |
+| `model-keys.sealed` | Provider keys entered on the Models screen | Encrypted |
+| `chatgpt.sealed`, `openrouter.sealed` | Sign-ins to model providers | Encrypted |
+| `push.sealed` | The devices that get [approval alerts](control-ui.md#approvals), and the key that signs them | Encrypted |
+| `operator.argon2` | The dashboard password | Argon2id hash, which cannot be turned back into the password |
+| `vault.key` | The key that opens the encrypted files and the [local vault](setup/1password.md) | Plain, unless you [keep it elsewhere](#keep-the-key-elsewhere) |
+
+The encrypted files use AES-256-GCM. They cannot be hashes, because the agent must send the real key to the provider.
+
+**What this protects.** With the key in its default place, a copied settings file, a screen share, a synced dotfile or an encrypted file taken on its own gives nothing away. It does not stop a program that runs as your user, or someone who copies the whole folder: they have the key too.
+
+### Keep the key elsewhere
+
+Move the key off the disk that holds the data, and a copy of `DATA_DIR` alone opens nothing:
+
+```bash
+cp ~/.nightporter/data/secrets/vault.key /media/key/nightporter.key
+nightporter config set VAULT_KEY_FILE=/media/key/nightporter.key
+nightporter service restart && nightporter doctor
+rm ~/.nightporter/data/secrets/vault.key
+```
+
+With systemd, use [a credential sealed to the machine](setup/linux-systemd.md#encrypt-the-vault-key). The key must be the same one: `serve` refuses to start with another key, or without one, and says which file it could not open. There is no way back from a lost key except to delete the `.sealed` files and enter the secrets again.
+
+### Secrets that stay in plain text
+
+- A line you type into `agent.env` yourself. It works and wins over the encrypted value; `doctor` points it out, and `nightporter config seal` encrypts it.
+- `.env` for Docker Compose and `/etc/nightporter/env` for the systemd unit, because Compose and systemd read those files. Enter provider keys on the [Models screen](control-ui.md#models) instead, and they are encrypted.
+- The login of the remote CLI on a machine without an OS keyring: a file in `config/`, valid for a day.
 
 ## Conventions
 
@@ -120,7 +171,7 @@ Sign in on the control UI's [Models screen](control-ui.md#models), from any devi
 API keys and the Claude plan's token can be entered on the Models screen too, or set in the terminal with `nightporter config set`. A key entered on the screen:
 
 - is checked with the provider, then used at once and after a restart. A Claude plan's token cannot be checked: the first run shows whether it works.
-- is stored in `DATA_DIR/model-keys.json` (mode `0600`), is never shown again, and is left out of backups.
+- is stored encrypted in [`DATA_DIR/secrets`](#stored-secrets), is never shown again, and is left out of backups.
 - replaces the same key in the settings until you change that setting or remove the key on the screen: the last change counts.
 - never moves the agent to another provider by itself. To remove the key that the agent uses now, switch to another provider first, or enter a new key in its place.
 
@@ -144,7 +195,7 @@ nightporter chatgpt logout
 
 - The browser may be on another machine. Its last page then does not load: paste that page's address into the terminal. An SSH tunnel (`ssh -L 1455:127.0.0.1:1455 your-server`) works too.
 - In Docker, run `docker compose run --rm agent chatgpt login`, then add the settings it prints to `.env`.
-- The sign-in is stored in `DATA_DIR/chatgpt.json` (mode `0600`). Backups leave it out, so sign in again on a new machine. The agent renews it. It ends after 30 days without use.
+- The sign-in is stored encrypted in [`DATA_DIR/secrets`](#stored-secrets). Backups leave it out, so sign in again on a new machine. The agent renews it. It ends after 30 days without use.
 - The model must be one that your plan offers; `chatgpt login` picks one if `OPENAI_MODEL` is not.
 - `OPENAI_BASE_URL` must stay at its default.
 
@@ -157,7 +208,7 @@ nightporter openrouter models    # the models that can call tools
 nightporter openrouter logout
 ```
 
-- The key is stored in `DATA_DIR/openrouter.json` (mode `0600`), and backups leave it out. Signing out forgets it here; delete it in [OpenRouter's settings](https://openrouter.ai/settings/keys) too.
+- The key is stored encrypted in [`DATA_DIR/secrets`](#stored-secrets), and backups leave it out. Signing out forgets it here; delete it in [OpenRouter's settings](https://openrouter.ai/settings/keys) too.
 - Costs are what OpenRouter reports for each call, not the price list.
 - Your prompts pass through OpenRouter to the provider it picks. Choose which providers may see them in its privacy settings.
 
@@ -190,7 +241,7 @@ The per-run and per-day limits must be above 0: `0` stops startup, since it woul
 | `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. When this or the token limit is used up, queued work waits until midnight UTC; you get one message about it and the control UI shows it. |
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `MAX_BUDGET_USD_PER_RUN` | `2` | Spend cap per run, including subagents, for the Claude Agent SDK engine. Also the amount a funded spend wallet reserves before each run. |
-| `VAULT_KEY` | unset | 64 hex characters that seal the local vault. When unset, the first `vault put` writes `DATA_DIR/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
+| `VAULT_KEY` | unset | 64 hex characters that encrypt [the stored secrets](#stored-secrets) and the local vault. When unset, the first secret saved creates `DATA_DIR/secrets/vault.key` (mode `0600`). `VAULT_KEY_FILE` works too. |
 | `RETENTION_DAYS` | `0` | Days of finished history to keep. When set, an hourly sweep deletes done inbox events, sent or suppressed outbox rows, session-search index rows, settled approvals, sessions of background tasks and one-off events, logged tool calls, and per-run transcript files older than this. The event that started a background task is kept while the task still waits for a follow-up, an approval or a retry. Pending, failed, dead-lettered and uncertain rows, the run log, the secret audit and the audit log are kept. A long history goes in batches, so after you first set this it can take an hour or so to catch up. `0` keeps everything. Tool replay entries (`idempotencyKey`) always expire after 7 days. |
 
 ### Concurrency
@@ -373,7 +424,8 @@ Read by `nightporter backup`, `backup verify`, `restore` and on start. See [Back
 | `NIGHTPORTER_CREDENTIAL_STORE` | OS keyring | `file` keeps the CLI login in a private file instead. |
 | `NIGHTPORTER_VERSION` | set by the image | Build version recorded in backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
 | `NIGHTPORTER_COMMIT` | set by the image | Source revision reported by `nightporter version` and `doctor`. |
-| `NIGHTPORTER_ENV_FILE` | `~/.config/nightporter/agent.env` (`$XDG_CONFIG_HOME/nightporter/agent.env`) | Settings file written by `nightporter init`. Every command reads it on start and fills in variables that are not already set, so the environment always wins. `none` turns it off. |
+| `NIGHTPORTER_HOME` | `~/.nightporter` | The [folder](#where-files-are-kept) of a native installation. A full path. `scripts/setup.sh` uses the same name for the folder of a Docker installation. |
+| `NIGHTPORTER_ENV_FILE` | `~/.nightporter/config/agent.env` | Settings file written by `nightporter init`. Every command reads it on start, with the secrets saved for it, and fills in variables that are not already set, so the environment always wins. `none` turns it off. |
 
 ### Docker Compose only
 
@@ -407,12 +459,8 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `skills-pending/` | Skills the agent proposed, waiting for review. |
 | `checkpoints/` | Shadow git store of workspace snapshots. |
 | `browser-profile/` | Chromium profile, so sites you sign in to stay signed in. |
-| `vault.key` | The local vault key (mode `0600`), unless `VAULT_KEY` is set. |
+| `secrets/` | Keys, sign-ins and the password hash. See [Stored secrets](#stored-secrets). |
 | `sdk-home/` | Home directory of Claude Agent SDK runs. |
-| `chatgpt.json` | Your ChatGPT sign-in. See [API key or subscription](#api-key-or-subscription). |
-| `openrouter.json` | The key from your OpenRouter sign-in. See [API key or subscription](#api-key-or-subscription). |
-| `model-keys.json` | Provider keys entered on the Models screen. See [API key or subscription](#api-key-or-subscription). |
-| `push.json` | The devices that get [approval alerts](control-ui.md#approvals) and the key that signs them (mode `0600`). Never in a backup. |
 | `model.json` | The provider, engine and model chosen on the Models screen. See [Switching while it runs](#switching-while-it-runs). |
 | `update.json` | The release that did not start here, so the nightly update skips it. |
 | `backups/` | Mode `0700`. Default backup archives (`backup-<time>.npbak`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |

@@ -67,10 +67,10 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
       });
     case "openai":
       if (config.openaiAuth === "chatgpt") {
-        if (!isPrimary(config, kind) && !chatGptAccount(config.chatgptAuthPath)?.signedIn) {
+        if (!isPrimary(config, kind) && !chatGptAccount(config)?.signedIn) {
           throw new SignInNeeded("OPENAI_AUTH=chatgpt needs a ChatGPT sign-in");
         }
-        return createChatGptBrain({ authPath: config.chatgptAuthPath, model: model ?? config.openaiModel });
+        return createChatGptBrain({ auth: config, model: model ?? config.openaiModel });
       }
       requireKey(config.openaiApiKey, "OPENAI_API_KEY", "openai");
       return createOpenAiBrain({

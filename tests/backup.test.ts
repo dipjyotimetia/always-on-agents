@@ -171,7 +171,7 @@ describe("backup and restore", () => {
     expect(paths).toEqual(
       expect.arrayContaining([
         "data/runtime.db",
-        "data/vault.key",
+        "data/secrets/vault.key",
         "data/memory/notes.md",
         "data/policy.json",
         "data/agents/helper.md",
@@ -213,9 +213,9 @@ describe("backup and restore", () => {
       uncertainOutbox: 1,
       activeTimers: 1,
     });
-    expect(restored.vault).toMatchObject({ source: "DATA_DIR/vault.key", active: 1, openable: 1 });
+    expect(restored.vault).toMatchObject({ source: "DATA_DIR/secrets/vault.key", active: 1, openable: 1 });
     expect(readFileSync(path.join(target.memoryDir, "notes.md"), "utf8")).toBe("remember the milk\n");
-    expect(statSync(path.join(target.dataDir, "vault.key")).mode & 0o777).toBe(0o600);
+    expect(statSync(path.join(target.secretsDir, "vault.key")).mode & 0o777).toBe(0o600);
 
     const runtime = createRuntime({ config: target });
     try {
@@ -302,10 +302,10 @@ describe("backup and restore", () => {
     const { config } = await seed();
     const plain = await createBackup({ config, out: path.join(root, "plain.npbak") });
     expect(plain.manifest.vaultKey).toBe("excluded");
-    expect(plain.manifest.files.some((file) => file.path === "data/vault.key")).toBe(false);
+    expect(plain.manifest.files.some((file) => file.path === "data/secrets/vault.key")).toBe(false);
     expect(plain.warnings.join()).toContain("vault key is not in this unencrypted archive");
-    expect(plain.manifest.excluded.map((item) => item.path)).toContain("data/vault.key");
-    const key = readFileSync(path.join(config.dataDir, "vault.key"), "utf8").trim();
+    expect(plain.manifest.excluded.map((item) => item.path)).toContain("data/secrets/vault.key");
+    const key = readFileSync(path.join(config.secretsDir, "vault.key"), "utf8").trim();
     expect(readFileSync(path.join(root, "plain.npbak")).includes(Buffer.from(key))).toBe(false);
 
     const forced = await createBackup({ config, out: path.join(root, "forced.npbak"), includeVaultKey: true });
@@ -319,7 +319,7 @@ describe("backup and restore", () => {
       scryptN: FAST,
     });
     expect(fromEnv.manifest.vaultKey).toBe("env");
-    expect(fromEnv.manifest.files.some((file) => file.path === "data/vault.key")).toBe(false);
+    expect(fromEnv.manifest.files.some((file) => file.path === "data/secrets/vault.key")).toBe(false);
   });
 
   it("includes the workspace only when asked and restores it", async () => {

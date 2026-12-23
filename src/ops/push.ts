@@ -1,14 +1,13 @@
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
+import { existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
+import { readSealedFile, writeSealedFile, type SecretStore } from "../core/sealed-file.js";
 import type { AlertsView } from "../http/ui/types.js";
 import { pendingApprovalIds } from "../permissions/defer.js";
 import { errorMessage, InputError } from "../util/errors.js";
-import { tryParseJson } from "../util/json.js";
 import { log } from "./log.js";
 
 /**
@@ -54,11 +53,13 @@ const base64url = (value: unknown): string => Buffer.from(JSON.stringify(value))
 
 export class PushAlerts {
   private readonly file: string;
+  private readonly store: SecretStore;
   private readonly fetcher: typeof fetch;
   private readonly tokens = new Map<string, { value: string; expires: number }>();
 
-  constructor(config: Pick<Config, "pushPath">, fetcher: typeof fetch = fetch) {
+  constructor(config: SecretStore & Pick<Config, "pushPath">, fetcher: typeof fetch = fetch) {
     this.file = config.pushPath;
+    this.store = config;
     this.fetcher = fetcher;
   }
 
@@ -214,9 +215,11 @@ export class PushAlerts {
   /** The key pair is made on first use. Browsers tie a device to it, so losing it means turning alerts on again. */
   private load(): Stored {
     if (existsSync(this.file)) {
-      const parsed = fileSchema.safeParse(tryParseJson(readFileSync(this.file, "utf8")));
-      if (parsed.success) return parsed.data;
-      log.warn("push.file_unreadable", { file: this.file });
+      try {
+        return fileSchema.parse(readSealedFile(this.store, this.file));
+      } catch (error) {
+        log.warn("push.file_unreadable", { file: this.file, error: errorMessage(error) });
+      }
     }
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const stored = fileSchema.parse({ key: privateKey.export({ format: "jwk" }), devices: [] });
@@ -225,10 +228,7 @@ export class PushAlerts {
   }
 
   private save(stored: Stored): void {
-    mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temp = `${this.file}.${randomBytes(6).toString("hex")}`;
-    writeFileSync(temp, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temp, this.file);
+    writeSealedFile(this.store, this.file, stored);
   }
 }
 

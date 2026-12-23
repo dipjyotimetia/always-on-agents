@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readSealedFile } from "../src/core/sealed-file.js";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -280,7 +281,10 @@ describe("alerts", () => {
     await Bun.write(runtime.config.pushPath, "{");
     const { push } = alerts(() => 201);
     expect(push.view().devices).toEqual([]);
-    expect(readFileSync(runtime.config.pushPath, "utf8")).toContain('"P-256"');
+    expect(readSealedFile(runtime.config, runtime.config.pushPath)).toMatchObject({
+      key: { crv: "P-256" },
+      devices: [],
+    });
   });
 
   it("says what a browser needs, and names the device", () => {

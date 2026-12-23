@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { type Config, defaultStateDir, loadConfig, PROVIDER_KEY_ENV, RESOLVED_BRAINS } from "../core/config.js";
+import { type Config, homeDir, loadConfig, PROVIDER_KEY_ENV, RESOLVED_BRAINS } from "../core/config.js";
 import { openDb } from "../core/db.js";
 import { buildInfo } from "../core/build-info.js";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
@@ -10,7 +10,7 @@ import { passwords, prompt } from "./remote.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { envFilePath, loadEnvFile, readEnvFile, updateEnvFile } from "./env-file.js";
+import { envFilePath, isSecretName, loadEnvFile, readSettings, saveSettings } from "./env-file.js";
 import { chooseChatGptModel, signInWithChatGpt } from "./chatgpt.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { signInWithOpenRouter } from "./openrouter.js";
@@ -161,6 +161,8 @@ export interface InitResult {
   added: string[];
   dataDir: string;
   workspaceDir: string;
+  /** Where keys, tokens and sign-ins are kept, encrypted. */
+  secretsDir: string;
   existingState: boolean;
   provider: string;
   missing: string[];
@@ -236,7 +238,7 @@ function setBasics(draft: SettingsDraft, port: string | undefined): StateDirs {
   const { env } = process;
   const boolLiteral = (raw: string | undefined) =>
     raw !== undefined && /^(1|0|true|false|yes|no|on|off)$/i.test(raw) ? raw.toLowerCase() : undefined;
-  const stateDir = defaultStateDir();
+  const stateDir = homeDir();
   draft.setDefault("DATA_DIR", path.resolve(env["DATA_DIR"] ?? path.join(stateDir, "data")));
   draft.setDefault("WORKSPACE_DIR", path.resolve(env["WORKSPACE_DIR"] ?? path.join(stateDir, "workspace")));
   draft.setDefault("HOST", env["HOST"] ?? "127.0.0.1");
@@ -272,7 +274,7 @@ async function setUpAccess(
 ): Promise<string | undefined> {
   if (!isProvider(provider) || provider === "mock") return undefined;
   if (provider === "openai" && (await usesChatGptPlan(draft, dirs, interactive))) {
-    return chatGptAccount(loadConfig(dirs).chatgptAuthPath)?.signedIn ? undefined : CHATGPT_SIGN_IN;
+    return chatGptAccount(loadConfig(dirs))?.signedIn ? undefined : CHATGPT_SIGN_IN;
   }
   if (provider === "openrouter" && !draft.has("OPENROUTER_API_KEY")) {
     if (openRouterSignedIn(loadConfig(dirs)) || (interactive && (await offerOpenRouterSignIn(dirs)))) return undefined;
@@ -287,7 +289,7 @@ async function setUpAccess(
   const { [variable]: exported } = process.env;
   if (interactive && exported && !draft.saved(variable) && !draft.saved(`${variable}_FILE`)) {
     // A key exported in this shell is gone at the next login, and a background service never sees it.
-    if (await confirm(`${variable} is set in this shell. Save it to the settings file too?`, true))
+    if (await confirm(`${variable} is set in this shell. Save it, encrypted, for the agent too?`, true))
       draft.replace(variable, exported);
   }
   return undefined;
@@ -340,8 +342,9 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   const interactive = options.interactive !== false && interactiveTerminal();
   const file = envFilePath();
   if (!file) throw new Error("NIGHTPORTER_ENV_FILE=none: there is no settings file to initialize.");
-  const existing = readEnvFile(file);
-  const draft = new SettingsDraft(existing);
+  const existing = existsSync(file) ? readSettings(file) : undefined;
+  if (existing?.problem) throw new Error(existing.problem);
+  const draft = new SettingsDraft(existing?.all);
 
   const dirs = setBasics(draft, flags.port);
   const provider = await chooseProvider(draft, flags.provider, interactive);
@@ -351,7 +354,7 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   }
 
   const { updates } = draft;
-  if (updates.size) updateEnvFile(file, updates);
+  if (updates.size) saveSettings(file, updates);
   // The file was already applied before this command ran, so overwrite with what
   // changed. Each update came from the environment or an explicit flag, so this
   // never replaces a value the caller set.
@@ -372,6 +375,7 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
     added: [...updates.keys()],
     dataDir: config.dataDir,
     workspaceDir: config.workspaceDir,
+    secretsDir: config.secretsDir,
     existingState,
     provider,
     missing: missing === undefined ? [] : [missing],
@@ -387,12 +391,13 @@ export function describeInit(result: InitResult): string {
     `${result.created ? "Created" : result.added.length ? "Updated" : "Kept"} ${result.file}` +
       (result.added.length
         ? ` (added ${result.added
-            .filter((key) => !/SECRET|KEY/.test(key))
-            .concat(result.added.some((key) => /SECRET|KEY/.test(key)) ? ["generated secrets"] : [])
+            .filter((key) => !isSecretName(key))
+            .concat(result.added.some(isSecretName) ? ["encrypted secrets"] : [])
             .join(", ")})`
         : ""),
     `Data:      ${result.dataDir}${result.existingState ? " (existing instance reused)" : ""}`,
     `Workspace: ${result.workspaceDir}`,
+    `Secrets:   ${result.secretsDir} (encrypted)`,
     `Provider:  ${result.provider}`,
   ];
   for (const key of result.missing) {
@@ -401,7 +406,7 @@ export function describeInit(result: InitResult): string {
         ? `Missing:   ${key}. Run \`nightporter chatgpt login\` before serving.`
         : key === OPENROUTER_SIGN_IN
           ? `Missing:   ${key}. Sign in on the dashboard's Models screen, or run \`nightporter openrouter login\`.`
-          : `Missing:   ${key}. Add it to ${result.file} or the environment before serving.`,
+          : `Missing:   ${key}. Add it with \`nightporter config set ${key}\` before serving.`,
     );
   }
   lines.push(

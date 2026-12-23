@@ -43,6 +43,27 @@ Point `ExecStart` in the unit at your `bun` binary if it is not `/usr/local/bin/
 
 To let the agent read your projects, add them to `FS_READ_ROOTS` (colon- or comma-separated, never including `DATA_DIR`). To let it change one, clone it into the workspace. Every variable is described in [Configuration](../configuration.md).
 
+This file is plain text, because systemd reads it. Provider keys entered on the [Models screen](../control-ui.md#models) are [stored encrypted](../configuration.md#stored-secrets) instead.
+
+### Encrypt the vault key
+
+The key that opens the stored secrets is in `DATA_DIR/secrets/vault.key`. systemd (250 or later) can keep it encrypted to this machine, so a copy of the disk's files opens nothing. The commands reuse the key you have:
+
+```bash
+sudo systemctl stop nightporter
+sudo mkdir -p /etc/credstore.encrypted
+sudo systemd-creds encrypt --name=vault_key /var/lib/nightporter/data/secrets/vault.key /etc/credstore.encrypted/nightporter.vault_key
+sudo systemctl edit nightporter
+```
+
+```ini
+[Service]
+LoadCredentialEncrypted=vault_key:/etc/credstore.encrypted/nightporter.vault_key
+Environment=VAULT_KEY_FILE=%d/vault_key
+```
+
+Start the service, check in `journalctl -u nightporter` that it runs, keep a copy of `vault.key` somewhere safe off this machine, then delete it from `secrets/`. `doctor` and other commands you run by hand then need `VAULT_KEY_FILE` pointing at a copy.
+
 ## What the unit does
 
 [`deploy/nightporter.service`](../../deploy/nightporter.service) runs `bun dist/cli.js serve` as `nightporter` from `/opt/nightporter`, reading `/etc/nightporter/env`. It restarts on failure and applies:

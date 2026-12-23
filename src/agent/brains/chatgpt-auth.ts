@@ -1,6 +1,8 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, rmSync, statSync } from "node:fs";
 import { z } from "zod";
+import type { Config } from "../../core/config.js";
+import { makeSecretsDir, readSealedFile, writeSealedFile, type SecretStore } from "../../core/sealed-file.js";
 import { errorMessage } from "../../util/errors.js";
 import { SignInNeeded } from "../../util/failures.js";
 import { isRecord, recordOrEmpty, stringField, tryParseJson } from "../../util/json.js";
@@ -56,32 +58,39 @@ export class ChatGptAuthError extends Error {
 const signInAgain = (why: string) =>
   new SignInNeeded(`${why}. Sign in on the Models screen or with \`nightporter chatgpt login\``);
 
-function read(file: string): AuthFile | undefined {
-  if (!existsSync(file)) return undefined;
-  const parsed = fileSchema.safeParse(tryParseJson(readFileSync(file, "utf8")));
+/** The sealed file of the sign-in, and the key to it. */
+export type ChatGptStore = SecretStore & Pick<Config, "chatgptAuthPath">;
+
+function read(store: ChatGptStore): AuthFile | undefined {
+  const file = store.chatgptAuthPath;
+  let value: unknown;
+  try {
+    value = readSealedFile(store, file);
+  } catch (error) {
+    throw signInAgain(`${errorMessage(error)}. Put the vault key back, or remove the file`);
+  }
+  if (value === undefined) return undefined;
+  const parsed = fileSchema.safeParse(value);
   if (!parsed.success) throw signInAgain(`${file} is damaged; remove it`);
   return parsed.data;
 }
 
-function write(file: string, value: AuthFile): void {
-  const temp = `${file}.${randomBytes(6).toString("hex")}`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temp, file);
-}
+const write = (store: ChatGptStore, value: AuthFile): void => writeSealedFile(store, store.chatgptAuthPath, value);
 
 export type ChatGptAccount = { signedIn: boolean; email?: string };
 
 /** What is stored, without asking OpenAI. Undefined before the first sign-in. */
-export function chatGptAccount(file: string): ChatGptAccount | undefined {
-  const saved = read(file);
+export function chatGptAccount(store: ChatGptStore): ChatGptAccount | undefined {
+  const saved = read(store);
   if (!saved?.account) return undefined;
   const { email } = saved.account;
   return { signedIn: saved.tokens !== undefined, ...(email === undefined ? {} : { email }) };
 }
 
 /** Run WORK while no other process or call reads and replaces the tokens. */
-async function locked<T>(file: string, work: () => Promise<T>): Promise<T> {
-  const lock = `${file}.lock`;
+async function locked<T>(store: ChatGptStore, work: () => Promise<T>): Promise<T> {
+  makeSecretsDir(store);
+  const lock = `${store.chatgptAuthPath}.lock`;
   const deadline = Date.now() + LOCK_STALE_MS + REQUEST_MS;
   for (;;) {
     try {
@@ -144,18 +153,18 @@ function lifetimeMs(body: Record<string, unknown>): number {
  * An access token that is good for the next minutes. REJECTED is one that OpenAI just refused:
  * it is replaced even if it should still work.
  */
-export async function chatGptToken(file: string, fetcher: Fetcher = fetch, rejected?: string): Promise<string> {
+export async function chatGptToken(store: ChatGptStore, fetcher: Fetcher = fetch, rejected?: string): Promise<string> {
   const usable = (saved: AuthFile | undefined) => {
     if (!saved?.account || !saved.tokens) throw signInAgain("not signed in with ChatGPT");
     const { account, tokens } = saved;
     const fresh = tokens.access !== rejected && tokens.expiresAt - Date.now() > REFRESH_EARLY_MS;
     return { saved, account, tokens, fresh };
   };
-  const now = usable(read(file));
+  const now = usable(read(store));
   if (now.fresh) return now.tokens.access;
-  return await locked(file, async () => {
+  return await locked(store, async () => {
     // Another process may have refreshed while this one waited.
-    const { saved, account, tokens, fresh } = usable(read(file));
+    const { saved, account, tokens, fresh } = usable(read(store));
     if (fresh) return tokens.access;
     // It is renewed early, so a renewal that fails for now can be tried again with the next call.
     const stillGood = tokens.access !== rejected && tokens.expiresAt > Date.now();
@@ -169,7 +178,7 @@ export async function chatGptToken(file: string, fetcher: Fetcher = fetch, rejec
     });
     if (!result) return tokens.access;
     if (ENDED.has(result.code)) {
-      write(file, { hostId: saved.hostId, account });
+      write(store, { hostId: saved.hostId, account });
       throw signInAgain("the ChatGPT sign-in has ended");
     }
     const access = stringField(result.body, "access_token");
@@ -185,7 +194,7 @@ export async function chatGptToken(file: string, fetcher: Fetcher = fetch, rejec
       refresh: stringField(result.body, "refresh_token") ?? tokens.refresh,
       expiresAt: Date.now() + lifetimeMs(result.body),
     };
-    write(file, { ...saved, tokens: next });
+    write(store, { ...saved, tokens: next });
     return access;
   });
 }
@@ -203,15 +212,15 @@ const base64url = (bytes: number) => randomBytes(bytes).toString("base64url");
 
 /** Start a sign-in. REDIRECTURI must be a listener on 127.0.0.1 that is already up. */
 export function startSignIn(
-  file: string,
+  store: ChatGptStore,
   redirectUri: string,
   opts: { newAccount?: boolean; fetcher?: Fetcher } = {},
 ): SignInAttempt {
   const fetcher = opts.fetcher ?? fetch;
-  let saved = read(file);
+  let saved = read(store);
   if (!saved) {
     saved = { hostId: `urn:uuid:${randomUUID()}` };
-    write(file, saved);
+    write(store, saved);
   }
   const { hostId } = saved;
   const known = opts.newAccount ? undefined : saved.account;
@@ -278,7 +287,7 @@ export function startSignIn(
       }
       const account = { clientId: issued, subject, ...(email === undefined ? {} : { email }) };
       const tokens = { access, refresh, expiresAt: Date.now() + lifetimeMs(result.body) };
-      await locked(file, () => Promise.resolve(write(file, { hostId, account, tokens })));
+      await locked(store, () => Promise.resolve(write(store, { hostId, account, tokens })));
       return { signedIn: true, ...(email === undefined ? {} : { email }) };
     },
   };
@@ -334,9 +343,9 @@ async function verifyIdToken(
  * Forget the tokens and tell OpenAI to end them. Returns why OpenAI could not be told:
  * the operator then has to disconnect the app in ChatGPT's settings.
  */
-export async function chatGptSignOut(file: string, fetcher: Fetcher = fetch): Promise<string | undefined> {
-  return await locked(file, async () => {
-    const saved = read(file);
+export async function chatGptSignOut(store: ChatGptStore, fetcher: Fetcher = fetch): Promise<string | undefined> {
+  return await locked(store, async () => {
+    const saved = read(store);
     if (!saved?.account || !saved.tokens) return undefined;
     let problem: string | undefined;
     try {
@@ -349,7 +358,7 @@ export async function chatGptSignOut(file: string, fetcher: Fetcher = fetch): Pr
     } catch (error) {
       problem = errorMessage(error);
     }
-    write(file, { hostId: saved.hostId, account: saved.account });
+    write(store, { hostId: saved.hostId, account: saved.account });
     return problem;
   });
 }
@@ -357,7 +366,7 @@ export async function chatGptSignOut(file: string, fetcher: Fetcher = fetch): Pr
 export type ChatGptModel = { id: string; name: string };
 
 /** The models this account's plan offers, in OpenAI's order. */
-export async function chatGptModels(file: string, fetcher: Fetcher = fetch): Promise<ChatGptModel[]> {
+export async function chatGptModels(store: ChatGptStore, fetcher: Fetcher = fetch): Promise<ChatGptModel[]> {
   const ask = async (token: string) => {
     try {
       return await fetcher(`${CHATGPT_API}/models`, {
@@ -369,9 +378,9 @@ export async function chatGptModels(file: string, fetcher: Fetcher = fetch): Pro
       throw new ChatGptAuthError(`could not reach ${new URL(CHATGPT_API).host}`, 503, error);
     }
   };
-  const token = await chatGptToken(file, fetcher);
+  const token = await chatGptToken(store, fetcher);
   let response = await ask(token);
-  if (response.status === 401) response = await ask(await chatGptToken(file, fetcher, token));
+  if (response.status === 401) response = await ask(await chatGptToken(store, fetcher, token));
   const { models } = recordOrEmpty(tryParseJson(await response.text().catch(() => "")));
   if (!response.ok || !Array.isArray(models)) {
     throw new ChatGptAuthError(`OpenAI did not list your plan's models (HTTP ${response.status})`, response.status);

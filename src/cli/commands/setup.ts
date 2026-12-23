@@ -111,7 +111,8 @@ export function addSetupCommands(program: Command): void {
     .command("get")
     .argument("<name>")
     .description("the value in effect; secrets are hidden")
-    .action(async (name: string) => (await settings()).configGetCommand(name));
+    .option("--reveal", "print a secret, such as WEBHOOK_SECRET for a sender")
+    .action(async (name: string, options: { reveal?: boolean }) => (await settings()).configGetCommand(name, options));
   config
     .command("set")
     .description("check and save settings; asks for the value when only a name is given")
@@ -125,6 +126,10 @@ export function addSetupCommands(program: Command): void {
     .argument("<name...>")
     .description("remove settings, back to the default")
     .action(async (names: string[]) => (await settings()).configUnsetCommand(names));
+  config
+    .command("seal")
+    .description("encrypt secrets that were written into the settings file by hand")
+    .action(async () => (await settings()).configSealCommand());
   config
     .command("path")
     .description("where the settings file is")

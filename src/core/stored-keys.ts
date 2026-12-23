@@ -1,14 +1,16 @@
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { ModelKeyKind, ModelProviderId } from "../http/ui/types.js";
-import { tryParseJson } from "../util/json.js";
+import { log } from "../ops/log.js";
+import { errorMessage } from "../util/errors.js";
 import type { Config } from "./config.js";
+import { readSealedFile, writeSealedFile, type SecretStore } from "./sealed-file.js";
 
 /**
- * Provider keys entered in the control UI, kept in DATA_DIR/model-keys.json (mode 0600), next to the
- * sign-ins: the settings themselves come from the environment or a file the service may not write.
+ * Provider keys entered in the control UI, kept sealed in DATA_DIR/secrets/model-keys.sealed, next to
+ * the sign-ins: the settings themselves come from the environment or a file the service may not write.
  * As with the model choice, the later change wins. A key records which setting it was entered over, as a
  * hash, and is dropped once that setting is different.
  */
@@ -43,21 +45,18 @@ const setting = (config: Config, field: KeyField): string | undefined => {
   return replaced?.has(field) ? replaced.get(field) : config[field];
 };
 
-function read(file: string): Stored {
-  if (!existsSync(file)) return {};
-  const parsed = fileSchema.safeParse(tryParseJson(readFileSync(file, "utf8")));
+export const MODEL_KEYS_FILE = "model-keys.sealed";
+const fileOf = (store: SecretStore): string => path.join(store.secretsDir, MODEL_KEYS_FILE);
+
+/** Throws when the file cannot be opened, so that a change never writes over keys it could not read. */
+function read(store: SecretStore): Stored {
+  const parsed = fileSchema.safeParse(readSealedFile(store, fileOf(store)));
   return parsed.success ? parsed.data : {};
 }
 
-function write(file: string, stored: Stored): void {
-  if (Object.keys(stored).length === 0) {
-    rmSync(file, { force: true });
-    return;
-  }
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${randomBytes(6).toString("hex")}`;
-  writeFileSync(temp, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temp, file);
+function write(store: SecretStore, stored: Stored): void {
+  if (Object.keys(stored).length === 0) rmSync(fileOf(store), { force: true });
+  else writeSealedFile(store, fileOf(store), stored);
 }
 
 function apply(config: Config, field: KeyField, key: string): void {
@@ -69,7 +68,13 @@ function apply(config: Config, field: KeyField, key: string): void {
 
 /** At the start: use the stored keys, except where the setting changed since. */
 export function applyStoredKeys(config: Config): void {
-  const stored = read(config.modelKeysPath);
+  let stored: Stored;
+  try {
+    stored = read(config);
+  } catch (error) {
+    log.warn("model.keys_unreadable", { error: errorMessage(error) });
+    return;
+  }
   for (const field of KEY_FIELDS) {
     const entry = stored[field];
     if (entry && entry.over === digest(config[field])) apply(config, field, entry.key);
@@ -78,8 +83,8 @@ export function applyStoredKeys(config: Config): void {
 
 /** Use a key from the next model call on, in this process and the next ones. */
 export function storeKey(config: Config, field: KeyField, key: string): void {
-  write(config.modelKeysPath, {
-    ...read(config.modelKeysPath),
+  write(config, {
+    ...read(config),
     [field]: { key, over: digest(setting(config, field)) },
   });
   apply(config, field, key);
@@ -87,8 +92,8 @@ export function storeKey(config: Config, field: KeyField, key: string): void {
 
 /** Forget a key entered here. The setting, if there is one, is used again. */
 export function dropKey(config: Config, field: KeyField): void {
-  const { [field]: _dropped, ...rest } = read(config.modelKeysPath);
-  write(config.modelKeysPath, rest);
+  const { [field]: _dropped, ...rest } = read(config);
+  write(config, rest);
   config[field] = setting(config, field);
   originals.get(config)?.delete(field);
 }
@@ -103,13 +108,13 @@ const SETTING_FIELDS: Record<string, KeyField> = {
 };
 
 /** For `config set`: forget the keys that these settings replace. Returns whether there were any. */
-export function forgetReplacedKeys(file: string, settings: Iterable<string>): boolean {
-  const stored = read(file);
+export function forgetReplacedKeys(store: SecretStore, settings: Iterable<string>): boolean {
+  const stored = read(store);
   const fields = [...settings].flatMap((name) => SETTING_FIELDS[name.replace(/_FILE$/, "")] ?? []);
   const gone = fields.filter((field) => stored[field] !== undefined);
   if (gone.length === 0) return false;
   for (const field of gone) delete stored[field];
-  write(file, stored);
+  write(store, stored);
   return true;
 }
 

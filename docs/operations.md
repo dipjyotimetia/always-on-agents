@@ -29,7 +29,7 @@ nightporter chat     # talk to the agent
 
 On a terminal `init` asks for the model provider and tests the key with it, optionally connects Discord, creates the dashboard password, and offers to run the agent in the background with nightly updates.
 
-`init` writes `~/.config/nightporter/agent.env` (mode 0600; see `NIGHTPORTER_ENV_FILE` in [Configuration](configuration.md#backup-and-schema)) with generated `APPROVAL_SECRET` and `WEBHOOK_SECRET`, `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`, and keeps state in `~/.local/share/nightporter/{data,workspace}` (`$XDG_DATA_HOME`), whatever the current directory. `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
+`init` writes the plain settings to `~/.nightporter/config/agent.env` (see `NIGHTPORTER_ENV_FILE` in [Configuration](configuration.md#backup-and-schema)): `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`. It generates `APPROVAL_SECRET` and `WEBHOOK_SECRET` and keeps them, with your provider key, [encrypted in `DATA_DIR/secrets`](configuration.md#stored-secrets). State is in `~/.nightporter/{data,workspace}`, whatever the current directory; `NIGHTPORTER_HOME` moves the whole folder. `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
 
 `nightporter` with no command serves when the settings file exists. On a terminal without one it runs `init` first. Without a terminal (a service manager) it never prompts: it exits with the missing file and the command to fix it.
 
@@ -82,7 +82,7 @@ Review the pending arguments and choose one decision per approval. Remote comman
 - `auth status` reports whether a password is configured. `auth change-password` verifies the current password. For recovery run `auth reset-password` locally as the service owner.
 - Password changes and `auth revoke-all` end all browser and CLI sessions. Each session expires after 24 hours. Logout ends the current session. If the server is unreachable during CLI logout, the client forgets its token and you can revoke it on the server.
 - For automation pipe one password line from a secret manager into `login --password-stdin`, `auth setup --password-stdin` or `auth reset-password --password-stdin`. For `auth change-password --password-stdin`, supply the current and new passwords on separate lines. Keep credentials out of arguments and shell history.
-- The client stores a separate token per origin in the OS credential store. When unavailable, or when `NIGHTPORTER_CREDENTIAL_STORE=file`, it uses a mode 0600 file in `$XDG_CONFIG_HOME/nightporter` (default `~/.config/nightporter`). Keep that directory outside the agent workspace and read roots.
+- The client stores a separate token per origin in the OS credential store. When unavailable, or when `NIGHTPORTER_CREDENTIAL_STORE=file`, it uses a mode 0600 file in `~/.nightporter/config`. Keep that directory outside the agent workspace and read roots.
 
 ## CLI reference
 
@@ -148,7 +148,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
 | `openrouter login\|status\|models\|logout` | Sign in to OpenRouter, for models of many providers. See [API key or subscription](configuration.md#api-key-or-subscription). |
-| `config list\|get\|set\|unset\|path` | Read and change the settings file. See [Change a setting](configuration.md#change-a-setting). |
+| `config list\|get\|set\|unset\|seal\|path` | Read and change the settings, and encrypt secrets typed into the file. See [Change a setting](configuration.md#change-a-setting). |
 | `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.npbak`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
 | `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |
 | `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |

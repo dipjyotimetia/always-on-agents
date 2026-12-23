@@ -7,9 +7,10 @@ import {
   openRouterSignOut,
   startOpenRouterSignIn,
   type Fetcher,
+  type OpenRouterStore,
 } from "../agent/brains/openrouter-auth.js";
 import { SIGN_IN_SETTINGS } from "../agent/brains/sign-ins.js";
-import { loadConfig, type Config } from "../core/config.js";
+import { loadConfig } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath } from "./env-file.js";
 import { applySettings } from "./settings.js";
@@ -17,10 +18,10 @@ import { ask, confirm, interactiveTerminal } from "./terminal.js";
 
 /** Sign in with OpenRouter: the operator opens an address on any device and pastes back the code it ends with. */
 export async function signInWithOpenRouter(
-  config: Pick<Config, "openrouterAuthPath">,
+  config: OpenRouterStore,
   options: { fetcher?: Fetcher; code?: (url: string) => Promise<string> } = {},
 ): Promise<void> {
-  const { url, finish } = startOpenRouterSignIn(config.openrouterAuthPath, options.fetcher);
+  const { url, finish } = startOpenRouterSignIn(config, options.fetcher);
   const askCode = async (address: string) => {
     console.error(`\nOpen this address in a browser, on any device, and sign in:\n\n${address}\n`);
     return await ask("Code from the last page: ");
@@ -85,6 +86,6 @@ export async function openRouterModelsCommand(): Promise<void> {
 
 /** `nightporter openrouter logout` */
 export function openRouterLogoutCommand(): void {
-  openRouterSignOut(loadConfig().openrouterAuthPath);
+  openRouterSignOut(loadConfig());
   console.log(`Signed out here. Delete the key at OpenRouter too: ${OPENROUTER_KEYS_PAGE}`);
 }

@@ -115,7 +115,7 @@ it("rotates credentials, expires sessions, and restores without rolling back the
   await expect(setPassword(db, config, "setup", "short")).rejects.toThrow();
   await setPassword(db, config, "setup", password);
   await expect(setPassword(db, config, "setup", password)).rejects.toThrow();
-  expect(statSync(path.join(config.dataDir, PASSWORD_FILE)).mode & 0o777).toBe(0o600);
+  expect(statSync(path.join(config.secretsDir, PASSWORD_FILE)).mode & 0o777).toBe(0o600);
   expect(verifier(config)).toStartWith("$argon2id$");
   const first = await login(db, config, password, true);
   if (!first) throw new Error("login failed");
@@ -127,7 +127,7 @@ it("rotates credentials, expires sessions, and restores without rolling back the
   if (!second) throw new Error("login failed");
   const out = path.join(root, "snapshot.npbak");
   await createBackup({ config, out });
-  expect(() => assertSafeEntryPath("data/operator.argon2")).toThrow();
+  expect(() => assertSafeEntryPath("data/secrets/operator.argon2")).toThrow();
   expect(session(db, config, second.token, true)).toBeDefined();
   await expect(setPassword(db, config, "change-password", password, "wrong")).rejects.toThrow();
   await setPassword(db, config, "change-password", password + " updated", password);
@@ -159,7 +159,7 @@ it("runs CLI setup and remote approvals without a local runtime, then revokes se
           DATA_DIR: local ? config.dataDir : localData,
           WORKSPACE_DIR: config.workspaceDir,
           BRAIN: "mock",
-          XDG_CONFIG_HOME: root,
+          NIGHTPORTER_HOME: root,
           NIGHTPORTER_CREDENTIAL_STORE: "file",
         },
         stdin: input ? new Blob([input + "\n"]) : "ignore",

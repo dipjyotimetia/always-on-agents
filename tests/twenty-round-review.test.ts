@@ -8,6 +8,7 @@ import { chatGptToken } from "../src/agent/brains/chatgpt-auth.js";
 import { waitForReply, whyBlocked } from "../src/cli/chat.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb, type Db } from "../src/core/db.js";
+import { writeSealedFile } from "../src/core/sealed-file.js";
 import { createAgentMailConnector } from "../src/gateway/agentmail/connector.js";
 import { createDiscordAdapter, type DiscordOptions } from "../src/gateway/discord/adapter.js";
 import { claimSessionBatch, insertEvent, markEventsFailed } from "../src/inbox/store.js";
@@ -379,16 +380,16 @@ describe("model providers", () => {
   });
 
   it("uses a ChatGPT token that is still good while its renewal fails, unless it was refused", async () => {
-    const file = path.join(root, "chatgpt.json");
+    const store = loadConfig({ dataDir: path.join(root, "plan"), workspaceDir: path.join(root, "workspace") });
     const tokens = { access: "good", refresh: "r", expiresAt: Date.now() + 60_000 };
-    writeFileSync(file, JSON.stringify({ hostId: "h", account: { clientId: "c", subject: "a" }, tokens }));
+    writeSealedFile(store, store.chatgptAuthPath, { hostId: "h", account: { clientId: "c", subject: "a" }, tokens });
     const down = fetchOf(() => new Response("down", { status: 503 }));
     const offline = fetchOf(() => Promise.reject(new Error("offline")));
-    expect(await chatGptToken(file, down)).toBe("good");
-    expect(await chatGptToken(file, offline)).toBe("good");
+    expect(await chatGptToken(store, down)).toBe("good");
+    expect(await chatGptToken(store, offline)).toBe("good");
     expect(
       await failure(async () => {
-        await chatGptToken(file, down, "good");
+        await chatGptToken(store, down, "good");
       }),
     ).toBeInstanceOf(Error);
   });

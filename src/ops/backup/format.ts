@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { PASSWORD_FILE } from "../../operator/sessions.js";
 import { type JsonObject, isRecord, numberField, parseJson, stringField } from "../../util/json.js";
 
 /*
@@ -73,7 +72,7 @@ export type Manifest = {
   schemaVersion: number;
   instanceId: string | null;
   encrypted: boolean;
-  /** included: DATA_DIR/vault.key is in the archive. env: the key came from VAULT_KEY and must be supplied on restore. */
+  /** included: DATA_DIR/secrets/vault.key is in the archive. env: the key came from VAULT_KEY and must be supplied on restore. */
   vaultKey: "included" | "excluded" | "env" | "none";
   workspace: boolean;
   files: ManifestFile[];
@@ -141,6 +140,9 @@ export function entryHead(type: "F", entryPath: string, mode: number, size: numb
   return head;
 }
 
+/** The only entry an archive may have under secrets/: what else is there belongs to one installation. */
+export const VAULT_KEY_ENTRY = "data/secrets/vault.key";
+
 /**
  * Reject anything that is not a plain relative path inside data/ or workspace/
  * (or the manifest): absolute paths, backslashes, NUL, empty, "." and ".."
@@ -157,7 +159,7 @@ export function assertSafeEntryPath(entryPath: string): void {
   if (parts.length < 2 || (root !== "data" && root !== "workspace")) throw bad("outside data/ and workspace/");
   if (
     root === "data" &&
-    (first?.toLowerCase().startsWith(PASSWORD_FILE) ||
+    ((first?.toLowerCase() === "secrets" && entryPath !== VAULT_KEY_ENTRY) ||
       first === "backups" ||
       first === "STOP" ||
       first?.startsWith(".restore-"))
