@@ -25,9 +25,7 @@ describe("deployment files", () => {
   });
 
   it("give the runtime longer to stop than it gives itself", () => {
-    const limit = Number(
-      /STOP_LIMIT_MS = ([\d_]+)/.exec(read("src/util/service-process.ts"))?.[1]?.replaceAll("_", ""),
-    );
+    const limit = Number(/STOP_LIMIT_MS = ([\d_]+)/.exec(read("src/ops/service-process.ts"))?.[1]?.replaceAll("_", ""));
     const grace = Number(/stop_grace_period: (\d+)s/.exec(read("compose.yaml"))?.[1]) * 1000;
     expect(grace).toBeGreaterThan(limit);
   });

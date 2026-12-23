@@ -1,11 +1,11 @@
+import { sleep } from "../util/sleep.js";
 import { createHash } from "node:crypto";
 import type { ToolDef } from "../agent/types.js";
 import type { Config } from "../core/config.js";
 import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
 import type { Connector } from "../gateway/types.js";
-import { SESSION_KEY } from "../http/ui/contract.js";
-import type { PluginProblem, PluginStatus } from "../http/ui/types.js";
+import { SESSION_KEY, type PluginProblem, type PluginStatus } from "../http/ui/types.js";
 import { insertEvent } from "../inbox/store.js";
 import { log } from "../ops/log.js";
 import { DeliveryRejected, type Delivery } from "../outbox/dispatcher.js";
@@ -618,17 +618,4 @@ function pluginState(db: Db, plugin: string): PluginState {
       db.query("DELETE FROM plugin_state WHERE plugin = ? AND key = ?").run(plugin, key);
     },
   };
-}
-
-/** Wait for ms, or until the signal aborts. */
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
 }

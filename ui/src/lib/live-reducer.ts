@@ -74,7 +74,7 @@ export function parseHello(value: unknown): StreamHello | undefined {
 }
 
 /** Fold one event into the active run it belongs to. Returns the new run, or undefined when it ended. */
-export function applyToRun(run: ActiveRun | undefined, event: LiveEvent): ActiveRun | undefined {
+function applyToRun(run: ActiveRun | undefined, event: LiveEvent): ActiveRun | undefined {
   if (event.type === "run.end") return undefined;
   const { data } = event;
   const base: ActiveRun = run ?? {

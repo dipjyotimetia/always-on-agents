@@ -6,7 +6,7 @@ import type { Db } from "../core/db.js";
 import { CHANGE_TOPICS, type ChangeTopic } from "../http/ui/types.js";
 
 /** How often the counters are read while a control UI is connected. */
-export const CHANGE_POLL_MS = 1_000;
+const CHANGE_POLL_MS = 1_000;
 
 type Listener = (topics: ChangeTopic[]) => void;
 

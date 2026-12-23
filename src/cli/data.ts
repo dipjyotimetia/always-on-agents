@@ -1,7 +1,11 @@
 import { loadConfig, type Config } from "../core/config.js";
 import { inspectSchema } from "../core/schema-version.js";
 import { managedBackup } from "../ops/auto-backup.js";
-import { createBackup, listArchives, readPassphrase, restoreBackup, verifyBackup } from "../ops/backup.js";
+import { readPassphrase } from "../ops/backup/crypto.js";
+import { restoreBackup } from "../ops/backup/restore.js";
+import { verifyBackup } from "../ops/backup/read.js";
+import { listArchives } from "../ops/backup/files.js";
+import { createBackup } from "../ops/backup/create.js";
 
 /** Schema and backup state for `doctor` and `db status`. */
 export function databaseSummary(config: Config) {

@@ -5,11 +5,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { resolveDeferredCall } from "../src/permissions/defer.js";
-import { clearMcpCache, executeMcpTool, mcpToolDefinitions } from "../src/mcp/bridge.js";
+import { executeMcpTool, mcpToolDefinitions } from "../src/mcp/bridge.js";
 import { saveMcpServer } from "../src/mcp/store.js";
 
 type RpcParams = {
@@ -28,7 +28,6 @@ const closers: Array<() => Promise<void>> = [];
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "aoa-mcp-"));
-  clearMcpCache();
   runtime = createRuntime({
     config: { dataDir: dir, brain: "mock", enableUi: true },
   });

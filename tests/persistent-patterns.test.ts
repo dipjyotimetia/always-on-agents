@@ -2,10 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, provisionRoutines, type Runtime } from "../src/core/runtime.js";
-import { parseHourRange, type Config } from "../src/core/config.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
+import { provisionRoutines } from "../src/runtime/housekeeping.js";
+import type { Config } from "../src/core/config.js";
+import { parseHourRange } from "../src/core/env.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { executeTool, type ToolContext } from "../src/agent/tool-registry.js";
+import { executeTool } from "../src/agent/tool-registry.js";
+import type { ToolContext } from "../src/agent/catalog/define.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { listGoals, MAX_ACTIVE_GOALS, readGoal, saveGoal } from "../src/memory/goals.js";
 import { appendBufferNote, dropBufferNotes, listBufferNotes, MAX_BUFFER_NOTES } from "../src/memory/buffer.js";
@@ -22,7 +25,7 @@ import { findRoutine, saveRoutine, setRoutinePaused, testRoutine } from "../src/
 import { skillSchedule } from "../src/memory/skills.js";
 import { resolveDeferredCall } from "../src/permissions/defer.js";
 import { completeExchanges, parseTranscript } from "../src/agent/transcript.js";
-import { HEARTBEAT_ROUTINE } from "../src/agent/heartbeat.js";
+import { HEARTBEAT_ROUTINE } from "../src/timers/heartbeat.js";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
 
 let root: string;

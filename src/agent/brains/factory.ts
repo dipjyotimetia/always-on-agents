@@ -14,16 +14,16 @@ import {
   requireKey,
   resolveBrainKind,
   usesClaudeSubscription,
-  type ResolvedBrain,
 } from "./label.js";
-import type { Brain } from "../types.js";
+import type { ResolvedBrain, Brain } from "../types.js";
 import { modelFingerprint } from "../../core/model-choice.js";
 import { KEY_FIELDS } from "../../core/stored-keys.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind, SignInNeeded } from "../../util/failures.js";
 import { isRecord } from "../../util/json.js";
 import { log } from "../../ops/log.js";
-import { countIncident, spanEvent } from "../../ops/telemetry.js";
+import { countIncident } from "../../ops/telemetry/metrics.js";
+import { spanEvent } from "../../ops/telemetry/spans.js";
 
 export function createBrain(config: Config): Brain {
   return createBrainResolver(config)();
@@ -41,7 +41,7 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
 }
 
 /** A brain for one provider, with an optional model override. */
-export function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
+function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: string): Brain {
   return labeled(createUnlabeledBrain(config, kind, model), kind, model ?? defaultModel(config, kind));
 }
 

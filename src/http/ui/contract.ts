@@ -19,6 +19,7 @@ import {
   MODEL_ENGINES,
   MODEL_KEY_KINDS,
   MODEL_PROVIDERS,
+  SESSION_KEY,
   SIGN_IN_PROVIDERS,
   WEBHOOK_ENCODINGS,
   WEBHOOK_TYPES,
@@ -133,9 +134,7 @@ function route(spec: RouteSpec): Route {
 
 /* ---------- shared field schemas ---------- */
 
-/** Session keys the operator may write to. Task and ephemeral sessions belong to the runtime. */
-export const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.#@/-]{0,199}$/;
-export const MAX_MESSAGE_CHARS = 20_000;
+const MAX_MESSAGE_CHARS = 20_000;
 
 /** A query integer, clamped into range; anything unparsable is the fallback. */
 function int(min: number, max: number, fallback: number) {

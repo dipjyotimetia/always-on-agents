@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { getRunsToday } from "../src/core/budgets.js";
 import type { Config } from "../src/core/config.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { insertEvent, markEventsFailed, reopenDead } from "../src/inbox/store.js";
 import { loadMcpRuntime, saveMcpServer, saveMcpToken } from "../src/mcp/store.js";
 import { getBacklogMetrics } from "../src/ops/metrics.js";
@@ -22,7 +22,7 @@ import { createWebhookDelivery, runDispatcher } from "../src/outbox/dispatcher.j
 import { claimPendingOutbox, enqueueOutbox } from "../src/outbox/store.js";
 import { createDeferredCall, expireDeferredCalls, getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
-import { policyVerdict } from "../src/agent/dispatch.js";
+import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { fetchChecked } from "../src/tools/web.js";

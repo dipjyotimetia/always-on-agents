@@ -24,12 +24,13 @@ import { applySettings, configSetCommand, settingNames, unknownSettings } from "
 import { updateCommand, type UpdateDeps } from "../src/cli/update.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb } from "../src/core/db.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { appVersion } from "../src/core/version.js";
 import { BACKUP_EVERY_MS, backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
-import { listArchives, verifyBackup } from "../src/ops/backup.js";
+import { verifyBackup } from "../src/ops/backup/read.js";
+import { listArchives } from "../src/ops/backup/files.js";
 import { assessExposure } from "../src/ops/exposure.js";
-import { installationDoctor } from "../src/ops/installation.js";
+import { installationDoctor } from "../src/cli/installation.js";
 import { checkProvider } from "../src/ops/provider-check.js";
 import {
   assetName,

@@ -209,7 +209,7 @@ export const VIEWS: readonly ViewMeta[] = [
 
 export const VIEW_GROUPS: readonly ViewGroup[] = ["Operate", "Plan", "Capabilities", "Govern"];
 
-export function isViewId(value: string): value is ViewId {
+function isViewId(value: string): value is ViewId {
   return VIEW_IDS.some((id) => id === value);
 }
 

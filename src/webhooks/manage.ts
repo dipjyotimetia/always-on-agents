@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
-import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.js";
+import { createTailscaleClient, type TailscaleClient } from "../ops/tailscale.js";
 import {
   OWN_SECRET_TYPES,
   type WebhookEncoding,
@@ -48,35 +48,46 @@ function checked<T>(run: () => T): T {
   }
 }
 
-/** Save one webhook. Returns the secret when it was made here, which is the only time it is shown. */
-export function saveWebhook({ config, db }: Store, input: WebhookInput): { secret: string | null } {
-  const { name, type, header, prefix, encoding } = input;
-  const file = config.webhooksConfigPath;
-  const entries = checked(() => readEntries(file));
-  const existing = Object.hasOwn(entries, name) ? entries[name] : undefined;
-  if (input.create && existing !== undefined) throw new InputError(`there is already a webhook named ${name}`, 409);
+/** The secret given for a webhook, if any. Refuses an unusable one, and more than one source for it. */
+function givenSecret(input: WebhookInput): string | undefined {
   const given = input.secret?.trim();
   if (input.secret !== undefined && !given) throw new InputError("the secret is empty");
-  if (given && !usableSecret(type, given))
+  if (given && !usableSecret(input.type, given))
     throw new InputError("the secret has no key in it: copy the whole signing secret");
   if ([given, input.secretRef, input.newSecret].filter(Boolean).length > 1)
     throw new InputError("give the secret or where it is kept, not both");
-  const stored = isRecord(existing) ? stringField(existing, "secret") : undefined;
-  const kept = given || input.secretRef || input.newSecret ? undefined : stored;
-  const made = !given && !input.secretRef && !kept;
-  if (made && !OWN_SECRET_TYPES.has(type)) {
-    throw new InputError(`${type} shows you the signing secret when you add the webhook there: give that one here`);
-  }
+  return given;
+}
+
+/** The webhook as it is written to the file. */
+function fileEntry({ type, header, prefix, encoding, ...input }: WebhookInput, secret: string) {
   const events = input.events.map((event) => event.trim()).filter(Boolean);
-  const entry = {
+  return {
     type,
-    secret: input.secretRef?.trim() ?? kept ?? sealedRef(name),
+    secret,
     ...(input.enabled === false ? { enabled: false } : {}),
     ...(events.length ? { events } : {}),
     ...(header ? { header } : {}),
     ...(prefix ? { prefix } : {}),
     ...(encoding ? { encoding } : {}),
   };
+}
+
+/** Save one webhook. Returns the secret when it was made here, which is the only time it is shown. */
+export function saveWebhook({ config, db }: Store, input: WebhookInput): { secret: string | null } {
+  const { name, type } = input;
+  const file = config.webhooksConfigPath;
+  const entries = checked(() => readEntries(file));
+  const existing = Object.hasOwn(entries, name) ? entries[name] : undefined;
+  if (input.create && existing !== undefined) throw new InputError(`there is already a webhook named ${name}`, 409);
+  const given = givenSecret(input);
+  const stored = isRecord(existing) ? stringField(existing, "secret") : undefined;
+  const kept = given || input.secretRef || input.newSecret ? undefined : stored;
+  const made = !given && !input.secretRef && !kept;
+  if (made && !OWN_SECRET_TYPES.has(type)) {
+    throw new InputError(`${type} shows you the signing secret when you add the webhook there: give that one here`);
+  }
+  const entry = fileEntry(input, input.secretRef?.trim() ?? kept ?? sealedRef(name));
   // Checked before anything is sealed.
   checked(() => parseWebhook(name, entry));
   const secret = made ? randomBytes(32).toString("hex") : given;

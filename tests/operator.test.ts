@@ -5,10 +5,12 @@ import path from "node:path";
 import { loadConfig, operatorConfigDir, type Config } from "../src/core/config.js";
 import { openDb, type Db } from "../src/core/db.js";
 import { createIngressServer } from "../src/http/server.js";
-import { serverOrigin } from "../src/operator/cli.js";
+import { serverOrigin } from "../src/cli/remote.js";
 import { login, PASSWORD_FILE, session, setPassword, verifier } from "../src/operator/sessions.js";
 import { LiveBus } from "../src/ops/live.js";
-import { assertSafeEntryPath, createBackup, restoreBackup } from "../src/ops/backup.js";
+import { restoreBackup } from "../src/ops/backup/restore.js";
+import { assertSafeEntryPath } from "../src/ops/backup/format.js";
+import { createBackup } from "../src/ops/backup/create.js";
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { parseJsonObject } from "../src/util/json.js";
 

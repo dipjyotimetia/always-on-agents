@@ -1,5 +1,12 @@
-import type { Db } from "../core/db.js";
-import { type DeferredCall, getDeferredCall, markDeferredExecuted, markDeferredFailed } from "./defer.js";
+import { type Db, isSessionTainted } from "../core/db.js";
+import {
+  claimExecution,
+  type DeferredCall,
+  getDeferredCall,
+  markDeferredExecuted,
+  markDeferredFailed,
+} from "./defer.js";
+import { executeSecretFill, executeSecretUse } from "./execute-secrets.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
 import { loadPolicy, type Policy } from "../policy/policy.js";
@@ -8,31 +15,18 @@ import type { ToolCallOutcome } from "../http/ui/types.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
-import {
-  executeSystemTool,
-  policyVerdict,
-  resultText,
-  returnsUntrusted,
-  SECRET_TOOLS,
-  SYSTEM_TOOLS,
-  targetCheck,
-} from "../agent/dispatch.js";
+import { SECRET_TOOLS, SYSTEM_TOOLS } from "../agent/tool-sets.js";
+import { executeSystemTool, returnsUntrusted } from "../agent/system-tools.js";
+import { policyVerdict, targetCheck } from "../agent/verdict.js";
+import { resultText } from "../agent/dispatch-context.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
-import {
-  describeUse,
-  parseSecretFill,
-  parseSecretUse,
-  recordSecretAccess,
-  type SecretBroker,
-} from "../secrets/broker.js";
-import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
-import { isSessionTainted } from "../core/db.js";
+import type { SecretBroker } from "../secrets/broker.js";
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";
 import { localToolName } from "../mcp/protocol.js";
 import { loadMcpRuntime } from "../mcp/store.js";
-import { isStringArray, parseJson, recordOrEmpty, stringField } from "../util/json.js";
+import { parseJson, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import { saveAttachment, type AttachmentReader } from "../tools/attachments.js";
 import { APPROVABLE_RUNTIME_TOOLS, executeTool } from "../agent/tool-registry.js";
 import { completeExchanges, parseTranscript } from "../agent/transcript.js";
@@ -151,164 +145,26 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
   }
 
   const args = recordOrEmpty(parseJson(row.arguments_json));
-  const idemKey = createHash("sha256")
-    .update(`${row.id}:${row.tool_name}:${row.arguments_json}`)
-    .digest("hex")
-    .slice(0, 24);
-
-  const secrets = opts.secrets;
+  const { secrets } = opts;
   const denied = deniedNow(opts, row.tool_name, args);
+  const failWith = (error: string) => {
+    opts.guard(() => markDeferredFailed(opts.db, row.id, error));
+    return { ok: false, result: { error } };
+  };
   if (SECRET_TOOLS.has(row.tool_name)) {
-    if (secrets) return await executeSecretUse({ ...opts, secrets, row, args, idemKey, denied });
-    opts.guard(() => markDeferredFailed(opts.db, row.id, "no secrets are configured"));
-    return { ok: false, result: { error: "no secrets are configured" } };
+    if (!secrets) return failWith("no secrets are configured");
+    return await executeSecretUse({ ...opts, secrets, row, args, idemKey: idempotencyKey(row), denied });
   }
-
   if (row.tool_name === "browser_fill_secrets") return await executeSecretFill({ ...opts, row, args, denied });
-
-  if (denied !== undefined) {
-    opts.guard(() => markDeferredFailed(opts.db, row.id, denied));
-    return { ok: false, result: { error: denied } };
-  }
+  if (denied !== undefined) return failWith(denied);
 
   try {
-    let result: unknown;
-    switch (row.tool_name) {
-      case "send_external": {
-        const message = parseExternalArgs(args);
-        if (typeof message === "string") throw new Error(message);
-        const to = message.to.join(", ");
-        // The outbox routes it: an email connector, the delivery webhook, or the chat.
-        result = { queued: true, to, subject: message.subject };
-        opts.guard(() => {
-          enqueueOutbox(opts.db, {
-            inboxId: row.inbox_id,
-            channel: "external",
-            body: formatExternal(message),
-            meta: { deferredId: row.id, to, subject: message.subject, external: message },
-            idempotencyKey: `exec:${idemKey}`,
-          });
-          markDeferredExecuted(opts.db, row.id, result);
-        });
-        return { ok: true, result };
-      }
-      case "mcp_tool": {
-        const claim = opts.guard(
-          () =>
-            opts.db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id)
-              .changes,
-        );
-        if (!claim) throw new Error("previous request outcome unknown; verify at the service");
-        result = await executeApprovedMcp({
-          db: opts.db,
-          args,
-          inboxId: row.inbox_id,
-          sessionKey: row.session_key,
-          signal: opts.signal,
-        });
-        break;
-      }
-      default: {
-        if (APPROVABLE_RUNTIME_TOOLS.has(row.tool_name)) {
-          if (!opts.config) throw new Error("runtime config unavailable for approved tool");
-          const config = opts.config;
-          // The same handler as an allowed call, so an untrusted session still stamps
-          // inferred_untrusted provenance and a fork inherits the taint. The call and
-          // its executed mark commit together, so a crash cannot run it twice.
-          result = opts.guard(() => {
-            const stored = opts.db
-              .query<{ transcript_json: string }, [string, string]>(
-                "SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?",
-              )
-              .get(row.session_key, row.inbox_id);
-            const before = isSessionTainted(opts.db, row.inbox_id, row.session_key);
-            const taint = { value: before };
-            const output = executeTool(
-              {
-                db: opts.db,
-                config,
-                inboxId: row.inbox_id,
-                sessionKey: row.session_key,
-                taint,
-                ...(secrets ? { secrets } : {}),
-                eventIds: [],
-                // A fork approved later copies the session as it was saved when the call was deferred.
-                forkSnapshot: () => completeExchanges(parseTranscript(stored?.transcript_json ?? "[]")),
-              },
-              { id: `approved-${row.id}`, name: row.tool_name, arguments: args },
-            );
-            if (!output.ok) throw new Error(output.content);
-            // Set when the tool returned what an untrusted session wrote, such as a memory file.
-            const value = {
-              tool: row.tool_name,
-              output: secrets ? secrets.redact(output.content) : output.content,
-              ...(taint.value && !before ? { untrusted: true } : {}),
-            };
-            markDeferredExecuted(opts.db, row.id, value);
-            return value;
-          });
-          return { ok: true, result };
-        }
-        const isMcp = row.tool_name.startsWith("mcp__");
-        const isBrowser = BROWSER_TOOLS.has(row.tool_name);
-        const isPlugin = row.tool_name.startsWith(PLUGIN_TOOL_PREFIX);
-        const isAttachment = row.tool_name === "read_email_attachment";
-        if (!SYSTEM_TOOLS.has(row.tool_name) && !isMcp && !isBrowser && !isPlugin && !isAttachment)
-          throw new Error("unsupported approved action");
-        if (!opts.config) throw new Error("runtime config unavailable for approved tool");
-        // Side effects run at most once: a crash mid-call needs a fresh decision.
-        const claim = opts.guard(
-          () =>
-            opts.db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id)
-              .changes,
-        );
-        if (!claim) throw new Error("previous attempt outcome unknown; check the workspace before approving again");
-        if (isMcp) {
-          if (!opts.mcp) throw new Error("no MCP servers are configured");
-          const output = await opts.mcp.callTool(row.tool_name, args, opts.signal);
-          if (!output.ok) throw new UntrustedError(output.content.slice(0, 2000));
-          result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: true };
-        } else if (isBrowser) {
-          if (!opts.browser) throw new Error("browser control is turned off");
-          const output = await runBrowserTool(
-            opts.config,
-            opts.browser,
-            row.session_key,
-            row.tool_name,
-            args,
-            storedTarget(row.tool_name, args),
-          );
-          result = { tool: row.tool_name, output: output.content.slice(0, 20_000), untrusted: output.untrusted };
-        } else if (isPlugin) {
-          if (!opts.plugins) throw new Error("no plugins are running");
-          const { idempotencyKey: _ignored, ...input } = args;
-          const output = resultText(await opts.plugins.callTool(row.tool_name, input, opts.signal));
-          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
-        } else if (isAttachment) {
-          if (!opts.readAttachment) throw new Error("email is not configured");
-          const output = await saveAttachment(opts.config, opts.readAttachment, args, opts.signal);
-          result = { tool: row.tool_name, output: output.slice(0, 20_000), untrusted: true };
-        } else {
-          const { config } = opts;
-          const refused =
-            row.tool_name === "search_files" || row.tool_name === "web_fetch"
-              ? targetCheck(
-                  { db: opts.db, config, policy: opts.policy ?? loadPolicy(config.policyPath) },
-                  row.tool_name,
-                  true,
-                )
-              : undefined;
-          const output = await executeSystemTool(config, row.tool_name, args, opts.signal, refused);
-          result = {
-            tool: row.tool_name,
-            output: output.slice(0, 20_000),
-            untrusted: returnsUntrusted(config, row.tool_name, args, output),
-          };
-        }
-        break;
-      }
-    }
-    if (secrets) result = secrets.redactValue(result);
+    // These two commit what they do together with the call's executed mark.
+    if (row.tool_name === "send_external") return { ok: true, result: queueExternal(opts, row, args) };
+    if (APPROVABLE_RUNTIME_TOOLS.has(row.tool_name)) return { ok: true, result: runRuntimeTool(opts, row, args) };
+    const raw =
+      row.tool_name === "mcp_tool" ? await callDashboardMcp(opts, row, args) : await runHostTool(opts, row, args);
+    const result = secrets ? secrets.redactValue(raw) : raw;
     opts.guard(() => markDeferredExecuted(opts.db, row.id, result));
     return { ok: true, result };
   } catch (err) {
@@ -320,144 +176,141 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
   }
 }
 
-/**
- * Run an approved secret use. The catalog is checked again, since it may have changed
- * since the request, and the session must still be free of untrusted content.
- */
-async function executeSecretUse(opts: {
-  db: Db;
-  signal: AbortSignal;
-  guard: <T>(work: () => T) => T;
-  config?: Config;
-  secrets: SecretBroker;
-  row: DeferredCall;
-  args: Record<string, unknown>;
-  idemKey: string;
-  denied: string | undefined;
-}): Promise<{ ok: boolean; result: unknown }> {
-  const { db, row, secrets } = opts;
-  const use = parseSecretUse(row.tool_name, opts.args);
-  const audit = (outcome: "used" | "failed" | "denied", detail?: string) => {
-    if (typeof use === "string") return;
-    opts.guard(() =>
-      recordSecretAccess(db, {
-        secret: use.secret,
-        inboxId: row.inbox_id,
-        sessionKey: row.session_key,
-        tool: row.tool_name,
-        target: describeUse(use),
-        outcome,
-        deferredId: row.id,
-        ...(detail ? { detail } : {}),
-      }),
-    );
-  };
-  const failWith = (message: string, outcome: "failed" | "denied" = "failed") => {
-    audit(outcome, message);
-    opts.guard(() => markDeferredFailed(db, row.id, message));
-    return { ok: false, result: { error: message } };
-  };
-  if (typeof use === "string") return failWith(use);
-  if (opts.denied !== undefined) return failWith(opts.denied, "denied");
-  if (!opts.config) return failWith("runtime config unavailable for approved tool");
-  if (isSessionTainted(db, row.inbox_id, row.session_key)) {
-    return failWith("secrets are off for this session because it has read untrusted content", "denied");
-  }
-  const problem = secrets.check(use);
-  if (problem) return failWith(problem, "denied");
-  // Side effects run at most once: a crash mid-call needs a fresh decision.
-  const claim = opts.guard(
-    () => db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id).changes,
-  );
-  if (!claim)
-    return failWith("previous attempt outcome unknown; check the service or workspace before approving again");
-  try {
-    const out = await performSecretUse({
-      config: opts.config,
-      broker: secrets,
-      use,
-      signal: opts.signal,
-      idempotencyKey: opts.idemKey,
+/** The same for every attempt at a stored call, so a receiver can drop a repeat. */
+function idempotencyKey(row: DeferredCall): string {
+  return createHash("sha256").update(`${row.id}:${row.tool_name}:${row.arguments_json}`).digest("hex").slice(0, 24);
+}
+
+/** Hand an approved message to the outbox, which routes it: an email connector, the delivery webhook, or the chat. */
+function queueExternal(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): JsonObject {
+  const message = parseExternalArgs(args);
+  if (typeof message === "string") throw new Error(message);
+  const to = message.to.join(", ");
+  const result = { queued: true, to, subject: message.subject };
+  opts.guard(() => {
+    enqueueOutbox(opts.db, {
+      inboxId: row.inbox_id,
+      channel: "external",
+      body: formatExternal(message),
+      meta: { deferredId: row.id, to, subject: message.subject, external: message },
+      idempotencyKey: `exec:${idempotencyKey(row)}`,
     });
-    const result = {
-      tool: row.tool_name,
-      secret: use.secret,
-      output: out.content.slice(0, 20_000),
-      untrusted: out.untrusted,
-    };
-    audit("used", out.status !== undefined ? `HTTP ${out.status}` : undefined);
-    opts.guard(() => markDeferredExecuted(db, row.id, result));
-    return { ok: true, result };
-  } catch (err) {
-    return failWith(secrets.redact(errorMessage(err)));
-  }
+    markDeferredExecuted(opts.db, row.id, result);
+  });
+  return result;
 }
 
 /**
- * Fill secrets into the page the operator approved. The tab must still show that
- * page and those fields, and the catalog must still allow it.
+ * Run one of the runtime's own tools with the same handler as an allowed call, so an untrusted
+ * session still stamps inferred_untrusted provenance and a fork inherits the taint. The call and
+ * its executed mark commit together, so a crash cannot run it twice.
  */
-async function executeSecretFill(opts: {
-  db: Db;
-  signal: AbortSignal;
-  guard: <T>(work: () => T) => T;
-  config?: Config;
-  secrets?: SecretBroker;
-  browser?: BrowserManager;
-  row: DeferredCall;
-  args: Record<string, unknown>;
-  denied: string | undefined;
-}): Promise<{ ok: boolean; result: unknown }> {
-  const { db, row, args, secrets, browser, config } = opts;
-  const fill = parseSecretFill(args);
-  const page = stringField(args, "page") ?? "";
-  const { elements } = args;
-  const audit = (outcome: "used" | "failed" | "denied", detail?: string) => {
-    if (typeof fill === "string") return;
-    opts.guard(() => {
-      for (const { secret } of fill.fields) {
-        recordSecretAccess(db, {
-          secret,
-          inboxId: row.inbox_id,
-          sessionKey: row.session_key,
-          tool: row.tool_name,
-          target: `fill a field on ${page}`,
-          outcome,
-          deferredId: row.id,
-          ...(detail ? { detail } : {}),
-        });
-      }
-    });
-  };
-  const failWith = (message: string, outcome: "failed" | "denied" = "failed", untrusted = false) => {
-    audit(outcome, message);
-    opts.guard(() => markDeferredFailed(db, row.id, message, untrusted));
-    return { ok: false, result: untrusted ? { error: message, untrusted } : { error: message } };
-  };
-  if (typeof fill === "string") return failWith(fill);
-  if (opts.denied !== undefined) return failWith(opts.denied, "denied");
-  if (!config || !secrets || !browser) return failWith("secrets or browser control are turned off");
-  if (!isStringArray(elements)) return failWith("the stored request does not name its fields");
-  const problem = checkSecretFill(secrets, fill, page);
-  if (problem) return failWith(problem, "denied");
-  const claim = opts.guard(
-    () => db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(row.id).changes,
-  );
-  if (!claim) return failWith("previous attempt outcome unknown; look at the page before asking again");
-  try {
-    const out = await performSecretFill({
-      config,
-      broker: secrets,
-      browser,
-      key: row.session_key,
-      fill,
-      expected: { page, elements },
-    });
-    const result = { tool: row.tool_name, output: out.content.slice(0, 20_000), untrusted: out.untrusted };
-    audit("used");
-    opts.guard(() => markDeferredExecuted(db, row.id, result));
-    return { ok: true, result };
-  } catch (error) {
-    return failWith(secrets.redact(errorMessage(error)), "failed", error instanceof UntrustedError);
+function runRuntimeTool(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): JsonObject {
+  const { db, config, secrets } = opts;
+  if (!config) throw new Error("runtime config unavailable for approved tool");
+  return opts.guard(() => {
+    const stored = db
+      .query<{ transcript_json: string }, [string, string]>(
+        "SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?",
+      )
+      .get(row.session_key, row.inbox_id);
+    const before = isSessionTainted(db, row.inbox_id, row.session_key);
+    const taint = { value: before };
+    const output = executeTool(
+      {
+        db,
+        config,
+        inboxId: row.inbox_id,
+        sessionKey: row.session_key,
+        taint,
+        ...(secrets ? { secrets } : {}),
+        eventIds: [],
+        // A fork approved later copies the session as it was saved when the call was deferred.
+        forkSnapshot: () => completeExchanges(parseTranscript(stored?.transcript_json ?? "[]")),
+      },
+      { id: `approved-${row.id}`, name: row.tool_name, arguments: args },
+    );
+    if (!output.ok) throw new Error(output.content);
+    // Set when the tool returned what an untrusted session wrote, such as a memory file.
+    const value = {
+      tool: row.tool_name,
+      output: secrets ? secrets.redact(output.content) : output.content,
+      ...(taint.value && !before ? { untrusted: true } : {}),
+    };
+    markDeferredExecuted(db, row.id, value);
+    return value;
+  });
+}
+
+async function callDashboardMcp(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): Promise<unknown> {
+  if (!opts.guard(() => claimExecution(opts.db, row.id)))
+    throw new Error("previous request outcome unknown; verify at the service");
+  return await executeApprovedMcp({
+    db: opts.db,
+    args,
+    inboxId: row.inbox_id,
+    sessionKey: row.session_key,
+    signal: opts.signal,
+  });
+}
+
+/** Run a tool that reaches outside the database: files, commands, the web, the browser, MCP servers and plugins. */
+async function runHostTool(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): Promise<JsonObject> {
+  const { config } = opts;
+  const tool = row.tool_name;
+  const run = hostToolRunner(opts, row, args);
+  if (!run) throw new Error("unsupported approved action");
+  if (!config) throw new Error("runtime config unavailable for approved tool");
+  // A crash mid-call needs a fresh decision.
+  if (!opts.guard(() => claimExecution(opts.db, row.id)))
+    throw new Error("previous attempt outcome unknown; check the workspace before approving again");
+  const { output, untrusted } = await run(config);
+  return { tool, output: output.slice(0, 20_000), untrusted };
+}
+
+type HostToolRunner = (config: Config) => Promise<{ output: string; untrusted: boolean }>;
+
+/** How to run a stored call, by the kind of tool it names; undefined for a tool that approval cannot run. */
+function hostToolRunner(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): HostToolRunner | undefined {
+  const { mcp, browser, plugins, readAttachment, signal } = opts;
+  const tool = row.tool_name;
+  if (tool.startsWith("mcp__")) {
+    return async () => {
+      if (!mcp) throw new Error("no MCP servers are configured");
+      const result = await mcp.callTool(tool, args, signal);
+      if (!result.ok) throw new UntrustedError(result.content.slice(0, 2000));
+      return { output: result.content, untrusted: true };
+    };
   }
+  if (BROWSER_TOOLS.has(tool)) {
+    return async (config) => {
+      if (!browser) throw new Error("browser control is turned off");
+      const target = storedTarget(tool, args);
+      const result = await runBrowserTool(config, browser, row.session_key, tool, args, target);
+      return { output: result.content, untrusted: result.untrusted };
+    };
+  }
+  if (tool.startsWith(PLUGIN_TOOL_PREFIX)) {
+    return async () => {
+      if (!plugins) throw new Error("no plugins are running");
+      const { idempotencyKey: _ignored, ...input } = args;
+      return { output: resultText(await plugins.callTool(tool, input, signal)), untrusted: true };
+    };
+  }
+  if (tool === "read_email_attachment") {
+    return async (config) => {
+      if (!readAttachment) throw new Error("email is not configured");
+      return { output: await saveAttachment(config, readAttachment, args, signal), untrusted: true };
+    };
+  }
+  if (!SYSTEM_TOOLS.has(tool)) return undefined;
+  return async (config) => {
+    const policy = opts.policy ?? loadPolicy(config.policyPath);
+    const refused =
+      tool === "search_files" || tool === "web_fetch"
+        ? targetCheck({ db: opts.db, config, policy }, tool, true)
+        : undefined;
+    const output = await executeSystemTool(config, tool, args, signal, refused);
+    return { output, untrusted: returnsUntrusted(config, tool, args, output) };
+  };
 }

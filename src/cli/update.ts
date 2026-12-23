@@ -7,7 +7,8 @@ import { openDb } from "../core/db.js";
 import { appVersion, packaging } from "../core/version.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { managedBackup } from "../ops/auto-backup.js";
-import { liveLeases, readPassphrase } from "../ops/backup.js";
+import { readPassphrase } from "../ops/backup/crypto.js";
+import { liveLeases } from "../ops/backup/restore.js";
 import {
   checkCandidate,
   downloadRelease,

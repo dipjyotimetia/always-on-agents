@@ -1,6 +1,3 @@
-/** Built-in tool names, plus mcp__<server>__<tool> names from configured MCP servers. */
-export type ToolName = string;
-
 export interface ToolCall {
   id: string;
   name: string;
@@ -111,3 +108,7 @@ export interface ModelUsage extends TokenUsage {
   /** True when the provider reported no usage and the runtime estimated it. */
   estimated?: boolean;
 }
+
+/** Which provider answers. `auto` picks one from the keys that are set. */
+export type BrainKind = "auto" | "mock" | "anthropic" | "openai" | "gemini" | "openrouter";
+export type ResolvedBrain = Exclude<BrainKind, "auto">;

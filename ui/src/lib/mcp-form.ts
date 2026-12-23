@@ -82,7 +82,7 @@ export function draftFrom(server: PublicMcpServer | null): McpDraft {
   };
 }
 
-export function parseRootLines(text: string): McpRoot[] {
+function parseRootLines(text: string): McpRoot[] {
   return text
     .split("\n")
     .map((line) => line.trim())

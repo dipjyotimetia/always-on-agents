@@ -1,10 +1,10 @@
-import type { Db } from "../core/db.js";
-import { isSessionTainted, nowIso, withTransaction } from "../core/db.js";
+import { type Db, isSessionTainted, nowIso, withTransaction } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import type { FailureKind } from "../util/failures.js";
 import { asRecord, stringField, tryParseJson, textOf } from "../util/json.js";
 import { routineForEvent, type TriggeredRun } from "../timers/triggers.js";
-import { countIncident, currentTraceParent } from "../ops/telemetry.js";
+import { countIncident } from "../ops/telemetry/metrics.js";
+import { currentTraceParent } from "../ops/telemetry/spans.js";
 
 export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 
@@ -182,6 +182,13 @@ export function claimPendingBatch(db: Db, inboxId: string, limit = 50): InboxEve
       .query<InboxEvent, number[]>(`SELECT * FROM events WHERE id IN (${placeholders}) ORDER BY created_at ASC, id ASC`)
       .all(...ids);
   });
+}
+
+/** Put a claimed event back in the queue as if this attempt had not been made. */
+export function releaseEvent(db: Db, id: number, reason: string | null): void {
+  db.query(
+    "UPDATE events SET status = 'pending', attempts = attempts - 1, last_error = COALESCE(?, last_error) WHERE id = ? AND status = 'running'",
+  ).run(reason, id);
 }
 
 export function markEventsDone(db: Db, ids: number[]): void {

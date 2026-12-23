@@ -1,5 +1,4 @@
-import type { Db } from "../core/db.js";
-import { nowIso, withTransaction } from "../core/db.js";
+import { type Db, nowIso, withTransaction } from "../core/db.js";
 import { recordOrEmpty, tryParseJson } from "../util/json.js";
 
 export type OutboxMessage = {
@@ -129,11 +128,7 @@ export function markSendingUncertain(db: Db, reason: string, cutoff?: string): n
   });
 }
 
-/** A normal retry cannot override an unknown delivery outcome. */
-export function retryOutbox(db: Db, id: number): boolean {
-  return resolveDelivery(db, id, "retry");
-}
-
+/** Settle a failed message. A plain retry cannot override an unknown delivery outcome. */
 export function resolveDelivery(db: Db, id: number, decision: "retry" | "sent" | "missing"): boolean {
   return withTransaction(db, () => {
     const row = db

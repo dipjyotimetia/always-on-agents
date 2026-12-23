@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { BlockList, isIP } from "node:net";
+import { type BlockList, isIP } from "node:net";
 import type { Config } from "../core/config.js";
+import { proxyList } from "../util/ip.js";
 
 /**
  * Requests that a reverse proxy the operator runs (Caddy, nginx, cloudflared)
@@ -10,27 +11,6 @@ import type { Config } from "../core/config.js";
  */
 type ProxyConfig = Pick<Config, "trustedProxies" | "publicOrigin">;
 type ProxiedRequest = { headers: IncomingHttpHeaders; socket: { remoteAddress?: string | undefined } };
-
-/** Parse TRUSTED_PROXIES entries: addresses or CIDR ranges. Throws on anything else. */
-export function proxyList(entries: readonly string[]): BlockList {
-  const list = new BlockList();
-  for (const entry of entries) {
-    const [address = "", bits, ...rest] = entry.split("/");
-    const version = isIP(address);
-    const prefix = bits === undefined ? undefined : Number(bits);
-    if (
-      !version ||
-      rest.length > 0 ||
-      (prefix !== undefined && (!/^\d+$/.test(bits ?? "") || prefix < 1 || prefix > (version === 4 ? 32 : 128)))
-    ) {
-      throw new Error(`TRUSTED_PROXIES: ${entry} is not an IP address or CIDR range`);
-    }
-    const family = version === 4 ? "ipv4" : "ipv6";
-    if (prefix === undefined) list.addAddress(address, family);
-    else list.addSubnet(address, prefix, family);
-  }
-  return list;
-}
 
 const lists = new WeakMap<readonly string[], BlockList>();
 

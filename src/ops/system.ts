@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from "nod
 import os from "node:os";
 import { monitorEventLoopDelay, type ELDHistogram } from "node:perf_hooks";
 import type { Config } from "../core/config.js";
-import { runningInContainer } from "../core/config.js";
+import { runningInContainer } from "../core/hosts.js";
 import type { Db } from "../core/db.js";
 import { appVersion } from "../core/version.js";
 import type { DiskUsage, HostStatus, LoopStatus, ProcessStatus, QueueStatus } from "../http/ui/types.js";

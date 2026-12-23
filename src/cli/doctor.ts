@@ -2,15 +2,15 @@ import { existsSync, statSync } from "node:fs";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.js";
-import { sdkSandboxProblem } from "../agent/sdk-engine.js";
+import { sdkSandboxProblem } from "../agent/sdk/process.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
 import type { ExposureReport } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
-import { liveLeases } from "../ops/backup.js";
-import type { installationDoctor } from "../ops/installation.js";
+import { liveLeases } from "../ops/backup/restore.js";
+import type { installationDoctor } from "./installation.js";
 import type { ExportStatus } from "../ops/otlp.js";
 import { checkProvider } from "../ops/provider-check.js";
 import { diskUsage } from "../ops/system.js";
@@ -223,28 +223,41 @@ function backupCheck(config: Config): Check {
 }
 
 export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
-  const { config, installation, database, exposure, sandbox } = facts;
-  const checks: Check[] = [
+  const { config } = facts;
+  const model = await modelCheck(config, facts.probe);
+  return [
     runningCheck(config),
-    await modelCheck(config, facts.probe),
+    model,
     ...settingsChecks(config),
     ...dataDirChecks(config),
+    ...(facts.setupProblem && model.status !== "fail"
+      ? [{ status: "fail", name: "Setup", detail: facts.setupProblem } as const]
+      : []),
+    databaseCheck(facts.database.integrity),
+    backupCheck(config),
+    ...diskChecks(config),
+    ...sandboxChecks(facts),
+    ...toolChecks(facts.installation),
+    ...fileChecks(facts),
+    ...accessChecks(facts),
+    ...reportingChecks(facts),
   ];
-  if (facts.setupProblem && checks[1]?.status !== "fail")
-    checks.push({ status: "fail", name: "Setup", detail: facts.setupProblem });
+}
 
-  const healthy = database.integrity === "ok" || database.integrity === "not checked";
-  checks.push(
-    healthy
-      ? { status: "ok", name: "Database", detail: "intact" }
-      : {
-          status: "fail",
-          name: "Database",
-          detail: database.integrity,
-          fix: "stop the agent, then always-on restore <newest backup> --force",
-        },
-  );
-  checks.push(backupCheck(config));
+function databaseCheck(integrity: string): Check {
+  const healthy = integrity === "ok" || integrity === "not checked";
+  return healthy
+    ? { status: "ok", name: "Database", detail: "intact" }
+    : {
+        status: "fail",
+        name: "Database",
+        detail: integrity,
+        fix: "stop the agent, then always-on restore <newest backup> --force",
+      };
+}
+
+function diskChecks(config: Config): Check[] {
+  const checks: Check[] = [];
   for (const disk of diskUsage(config)) {
     const status = disk.freeBytes < 200e6 ? "fail" : disk.freeBytes < 2e9 ? "warn" : "ok";
     checks.push({
@@ -254,7 +267,11 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
       ...(status === "ok" ? {} : { fix: `free some space at ${disk.path}` }),
     });
   }
+  return checks;
+}
 
+function sandboxChecks({ config, installation, sandbox, sandboxProbe }: DoctorFacts): Check[] {
+  const checks: Check[] = [];
   if (sandbox === "none") {
     // Installed but refused is the usual case inside a container, where installing it again changes nothing.
     const refused = installation.bubblewrap !== null && config.sandbox !== "none";
@@ -271,11 +288,11 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
           : "install bubblewrap (sudo apt install bubblewrap)",
     });
   } else {
-    const works = /hidden|succeeded/.test(facts.sandboxProbe);
+    const works = /hidden|succeeded/.test(sandboxProbe);
     checks.push({
       status: works ? "ok" : "fail",
       name: "Sandbox",
-      detail: works ? `${sandbox}, and it hides your data` : `${sandbox}: ${facts.sandboxProbe}`,
+      detail: works ? `${sandbox}, and it hides your data` : `${sandbox}: ${sandboxProbe}`,
     });
   }
   const sdkProblem = sdkSandboxProblem(config, sandbox);
@@ -286,6 +303,12 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
       detail: `${sdkProblem}, so every run fails`,
       fix: "sudo apt install socat",
     });
+  return checks;
+}
+
+/** The programs the agent's tools need. */
+function toolChecks(installation: DoctorFacts["installation"]): Check[] {
+  const checks: Check[] = [];
   if (!installation.git.ok)
     checks.push({
       status: "warn",
@@ -307,6 +330,13 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
         : { status: "warn", name: "Browser", detail: installation.browser.problem ?? "not available" },
     );
   }
+  return checks;
+}
+
+/** What is wrong in the files the operator writes. */
+function fileChecks(facts: DoctorFacts): Check[] {
+  const { config } = facts;
+  const checks: Check[] = [];
   for (const problem of facts.agentProblems ?? [])
     checks.push({ status: "fail", name: "Agents", detail: problem, fix: `edit it in ${config.agentsDir}` });
   for (const problem of facts.secretProblems ?? [])
@@ -325,6 +355,11 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
     });
   for (const problem of facts.webhookProblems ?? [])
     checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });
+  return checks;
+}
+
+function accessChecks({ config, exposure }: DoctorFacts): Check[] {
+  const checks: Check[] = [];
   if (config.enableUi && !passwordSet(config) && config.tailscaleUsers.length === 0) {
     checks.push({ status: "warn", name: "Dashboard", detail: "no operator password yet", fix: "always-on auth setup" });
   }
@@ -340,8 +375,13 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   }
   if (findings.length === 0)
     checks.push({ status: "ok", name: "Access", detail: "nothing exposed beyond what you allowed" });
-  for (const warning of facts.pricing.warnings) checks.push({ status: "warn", name: "Pricing", detail: warning });
-  for (const [destination, result] of Object.entries(facts.telemetryProbe ?? {})) {
+  return checks;
+}
+
+function reportingChecks({ pricing, telemetryProbe }: DoctorFacts): Check[] {
+  const checks: Check[] = [];
+  for (const warning of pricing.warnings) checks.push({ status: "warn", name: "Pricing", detail: warning });
+  for (const [destination, result] of Object.entries(telemetryProbe ?? {})) {
     checks.push({
       status: result.ok ? "ok" : "fail",
       name: "Telemetry",

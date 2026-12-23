@@ -1,20 +1,10 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Config } from "../core/config.js";
-import { isTailnetAddress, type TailnetIdentity, type TailscaleClient } from "./tailscale.js";
+import { isTailnetAddress, type TailnetIdentity, type TailscaleClient } from "../ops/tailscale.js";
 
 import type { Operator } from "./ui/types.js";
 
 export type { Operator };
-
-/**
- * Compare two secrets in constant time. Both sides are hashed first, so the
- * comparison takes the same time whatever their lengths and never throws.
- */
-export function secretsEqual(a: string, b: string): boolean {
-  const digest = (value: string) => createHash("sha256").update(value, "utf8").digest();
-  return timingSafeEqual(digest(a), digest(b));
-}
 
 /**
  * Identity headers from `tailscale serve` are believed only on the private serve

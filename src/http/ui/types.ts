@@ -644,8 +644,7 @@ export type GoalStatus = (typeof GOAL_STATUSES)[number];
 /** A goal's file name under memory/goals/, without the .md. */
 export const GOAL_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-export const MEMORY_PROVENANCES = ["user", "agent", "inferred_untrusted", "verified"] as const;
-export type MemoryProvenance = (typeof MEMORY_PROVENANCES)[number];
+export type MemoryProvenance = "user" | "agent" | "inferred_untrusted" | "verified";
 
 export type Goal = {
   slug: string;
@@ -1119,4 +1118,6 @@ export type ErrorCode =
   | "internal"
   | "bad_gateway"
   | "error";
-export type ErrorResponse = { error: string; code?: ErrorCode };
+
+/** Session keys the operator may write to. Task and ephemeral sessions belong to the runtime. */
+export const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.#@/-]{0,199}$/;

@@ -8,12 +8,11 @@ import { z } from "zod";
 import { decide } from "../src/cli/chat.js";
 import { print } from "../src/cli/output.js";
 import type { Config } from "../src/core/config.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
-import type { TailscaleClient } from "../src/http/tailscale.js";
+import type { TailscaleClient } from "../src/ops/tailscale.js";
 import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
 import {
-  listPendingElicitations,
   loadMcpRuntime,
   readPersistedAuth,
   recordMcpStatus,
@@ -21,7 +20,8 @@ import {
   saveMcpToken,
   writePersistedAuth,
 } from "../src/mcp/store.js";
-import { createDiscordAdapter } from "../src/gateway/discord.js";
+import { listPendingElicitations } from "../src/mcp/elicitations.js";
+import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
 import { createDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { proposeSkill, rejectSkill, skillExists } from "../src/memory/skills.js";
 import { mcpFetch } from "../src/mcp/sdk.js";

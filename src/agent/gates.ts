@@ -1,7 +1,6 @@
 import type { Config } from "../core/config.js";
 import { checkpoint, diffPatch } from "../tools/checkpoint.js";
-import type { CommandResult } from "../tools/sandbox.js";
-import { resolveSandbox, workspaceCwd } from "../tools/sandbox.js";
+import { type CommandResult, resolveSandbox, workspaceCwd } from "../tools/sandbox.js";
 import type { AgentDefinition } from "./custom-agents.js";
 
 /**

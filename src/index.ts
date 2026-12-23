@@ -1,7 +1,7 @@
 export { loadConfig, type Config } from "./core/config.js";
 export { openDb, type Db } from "./core/db.js";
 export { SCHEMA_VERSION, SchemaMismatchError } from "./core/schema-version.js";
-export { createRuntime, type Runtime } from "./core/runtime.js";
+export { createRuntime, type Runtime } from "./runtime/runtime.js";
 export { insertEvent, claimPendingBatch, type InboxEvent } from "./inbox/store.js";
 export { createFollowup, createSchedule, fireDueTimers } from "./timers/store.js";
 export { enqueueOutbox, claimPendingOutbox } from "./outbox/store.js";
@@ -18,7 +18,7 @@ export { createOpenAiBrain } from "./agent/brains/openai.js";
 export { createGeminiBrain } from "./agent/brains/gemini.js";
 export { createBrain } from "./agent/brains/factory.js";
 export { resolveBrainKind, brainLabel } from "./agent/brains/label.js";
-export { compactMessages } from "./agent/loop.js";
+export { compactMessages } from "./agent/transcript.js";
 export { runWorker } from "./worker/worker.js";
 export { runScheduler } from "./timers/scheduler.js";
 export { runDispatcher, createWebhookDelivery, type Delivery, type DeliverFn } from "./outbox/dispatcher.js";
@@ -39,7 +39,8 @@ export { isStopped } from "./core/stop.js";
 export { getBacklogMetrics } from "./ops/metrics.js";
 export { listSilences, silenceStats } from "./ops/silence.js";
 export { verifyProgressFile } from "./memory/verify.js";
-export { eventsPrompt, screenForInjection, wrapUntrusted } from "./agent/injection.js";
+export { eventsPrompt } from "./agent/injection.js";
+export { screenForInjection, wrapUntrusted } from "./policy/untrusted.js";
 export { getDashboardSnapshot } from "./http/ui/snapshot.js";
 export { listMcpServers, saveMcpServer, deleteMcpServer } from "./mcp/store.js";
 export { MCP_PROTOCOL_VERSION } from "./mcp/protocol.js";
@@ -63,7 +64,7 @@ export {
   type StandingRule,
 } from "./policy/rules.js";
 export { auditHead, listAudit, recordAudit, verifyAudit, type AuditEntry } from "./ops/audit.js";
-export { provisionRoutines } from "./core/runtime.js";
+export { provisionRoutines } from "./runtime/housekeeping.js";
 export { listGoals, readGoal, saveGoal, setGoalStatus, type Goal, type GoalStatus } from "./memory/goals.js";
 export { appendBufferNote, dropBufferNotes, listBufferNotes } from "./memory/buffer.js";
 export {
@@ -74,4 +75,4 @@ export {
   resolveOffer,
   type OutreachState,
 } from "./outbox/offers.js";
-export { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "./agent/heartbeat.js";
+export { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "./timers/heartbeat.js";

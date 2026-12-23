@@ -6,7 +6,7 @@ import { errorMessage } from "../util/errors.js";
 export type SecretResolver = (ref: string) => Promise<string>;
 
 /** File name for the token under systemd's LoadCredential= (see deploy/always-on-agents.service). */
-export const OP_CREDENTIAL_NAME = "op_service_account_token";
+const OP_CREDENTIAL_NAME = "op_service_account_token";
 
 /**
  * Read the 1Password service account token once, at startup, and drop it from the

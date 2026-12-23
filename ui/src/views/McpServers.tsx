@@ -120,82 +120,15 @@ const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; hi
   { key: "roots", label: "May see the folder list below", hint: "Names only; it gets no access to them." },
 ];
 
-function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSaved(server: PublicMcpServer): void }) {
-  const [draft, setDraft] = useRecordDraft<McpDraft>(draftFrom(server));
-  const set = <K extends keyof McpDraft>(key: K, value: McpDraft[K]) =>
-    setDraft((current) => ({ ...current, [key]: value }));
-  const client = useQueryClient();
-  const save = useAction({
-    run: () => call(api.saveMcpServer, { body: saveBody(draft) }),
-    success: (result) => `Saved ${result.server.name}`,
-    invalidates: [],
-    onSuccess: (result) => {
-      client.setQueryData<DashboardSnapshot>(
-        keys.dashboard,
-        (data) => data && { ...data, mcp: { ...data.mcp, servers: withServer(data.mcp.servers, result.server) } },
-      );
-      setDraft(draftFrom(result.server));
-    },
-    next: (result) => onSaved(result.server),
-  });
+type SetField = <K extends keyof McpDraft>(key: K, value: McpDraft[K]) => void;
+
+const kept = (stored: boolean | undefined) => (stored ? "Saved. Leave empty to keep it." : undefined);
+
+/** What the chosen way to sign in needs. */
+function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; draft: McpDraft; set: SetField }) {
   const { authType } = draft;
-  const kept = (stored: boolean | undefined) => (stored ? "Saved. Leave empty to keep it." : undefined);
   return (
-    <form
-      className="form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!save.isPending) save.mutate(undefined);
-      }}
-    >
-      <div className="form-row">
-        <Field label="Name" hint="Letters, digits and hyphens. Tools appear as mcp_name__tool.">
-          <input
-            required
-            maxLength={32}
-            pattern="[A-Za-z][A-Za-z0-9\-]*"
-            title="Letters, digits and hyphens, starting with a letter."
-            autoComplete="off"
-            spellCheck={false}
-            value={draft.name}
-            onChange={(event) => set("name", event.target.value)}
-          />
-        </Field>
-        <Field label="Address">
-          <input
-            required
-            type="url"
-            maxLength={2000}
-            placeholder="https://example.com/mcp"
-            spellCheck={false}
-            value={draft.url}
-            onChange={(event) => set("url", event.target.value)}
-          />
-        </Field>
-      </div>
-      <div className="form-row">
-        <Field label="Sign-in">
-          <Select
-            value={authType}
-            options={AUTH_TYPES}
-            labels={AUTH_LABELS}
-            onChange={(value) => set("authType", value)}
-          />
-        </Field>
-        <Field label="Approval">
-          <Select
-            value={draft.approval}
-            options={APPROVAL_MODES}
-            labels={APPROVAL_LABELS}
-            onChange={(value) => set("approval", value)}
-          />
-        </Field>
-      </div>
-      {draft.approval === "never" ? (
-        <p className="banner banner-warn">
-          Every tool of this server then runs without asking you, even after the agent has read untrusted content.
-        </p>
-      ) : null}
+    <>
       {authType === "bearer" ? (
         <Field label="Token" hint={kept(server?.secrets.bearer)}>
           <input
@@ -276,59 +209,143 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
           </div>
         </>
       ) : null}
+    </>
+  );
+}
+
+function MoreOptions({ draft, set }: { draft: McpDraft; set: SetField }) {
+  return (
+    <Disclosure summary="More options">
+      <fieldset className="checks">
+        <legend>What the agent can use</legend>
+        {FEATURES.map(({ key, label }) => (
+          <Check
+            key={key}
+            label={label}
+            checked={draft.features[key]}
+            onChange={(value) => set("features", { ...draft.features, [key]: value })}
+          />
+        ))}
+      </fieldset>
+      <fieldset className="checks">
+        <legend>What the server may ask of you</legend>
+        {CAPABILITIES.map(({ key, label, hint }) => (
+          <Check
+            key={key}
+            label={label}
+            hint={hint}
+            checked={draft.capabilities[key]}
+            onChange={(value) =>
+              set("capabilities", {
+                ...draft.capabilities,
+                [key]: value,
+                ...(key === "sampling" && !value ? { samplingTools: false } : {}),
+              })
+            }
+          />
+        ))}
+      </fieldset>
+      <Field label="Folders" hint="One per line: a file:// address, then an optional name.">
+        <textarea
+          rows={2}
+          className="mono"
+          spellCheck={false}
+          value={draft.roots}
+          onChange={(event) => set("roots", event.target.value)}
+        />
+      </Field>
+      <Field label="Server log level">
+        <Select
+          value={draft.logLevel}
+          options={["", ...LOG_LEVELS]}
+          labels={{ "": "Server default" }}
+          onChange={(value) => set("logLevel", value)}
+        />
+      </Field>
+    </Disclosure>
+  );
+}
+
+function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSaved(server: PublicMcpServer): void }) {
+  const [draft, setDraft] = useRecordDraft<McpDraft>(draftFrom(server));
+  const set: SetField = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
+  const client = useQueryClient();
+  const save = useAction({
+    run: () => call(api.saveMcpServer, { body: saveBody(draft) }),
+    success: (result) => `Saved ${result.server.name}`,
+    invalidates: [],
+    onSuccess: (result) => {
+      client.setQueryData<DashboardSnapshot>(
+        keys.dashboard,
+        (data) => data && { ...data, mcp: { ...data.mcp, servers: withServer(data.mcp.servers, result.server) } },
+      );
+      setDraft(draftFrom(result.server));
+    },
+    next: (result) => onSaved(result.server),
+  });
+  return (
+    <form
+      className="form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!save.isPending) save.mutate(undefined);
+      }}
+    >
+      <div className="form-row">
+        <Field label="Name" hint="Letters, digits and hyphens. Tools appear as mcp_name__tool.">
+          <input
+            required
+            maxLength={32}
+            pattern="[A-Za-z][A-Za-z0-9\-]*"
+            title="Letters, digits and hyphens, starting with a letter."
+            autoComplete="off"
+            spellCheck={false}
+            value={draft.name}
+            onChange={(event) => set("name", event.target.value)}
+          />
+        </Field>
+        <Field label="Address">
+          <input
+            required
+            type="url"
+            maxLength={2000}
+            placeholder="https://example.com/mcp"
+            spellCheck={false}
+            value={draft.url}
+            onChange={(event) => set("url", event.target.value)}
+          />
+        </Field>
+      </div>
+      <div className="form-row">
+        <Field label="Sign-in">
+          <Select
+            value={draft.authType}
+            options={AUTH_TYPES}
+            labels={AUTH_LABELS}
+            onChange={(value) => set("authType", value)}
+          />
+        </Field>
+        <Field label="Approval">
+          <Select
+            value={draft.approval}
+            options={APPROVAL_MODES}
+            labels={APPROVAL_LABELS}
+            onChange={(value) => set("approval", value)}
+          />
+        </Field>
+      </div>
+      {draft.approval === "never" ? (
+        <p className="banner banner-warn">
+          Every tool of this server then runs without asking you, even after the agent has read untrusted content.
+        </p>
+      ) : null}
+      <SignInFields server={server} draft={draft} set={set} />
       <Check
         label="The agent may use this server"
         checked={draft.enabled}
         onChange={(value) => set("enabled", value)}
       />
-      <Disclosure summary="More options">
-        <fieldset className="checks">
-          <legend>What the agent can use</legend>
-          {FEATURES.map(({ key, label }) => (
-            <Check
-              key={key}
-              label={label}
-              checked={draft.features[key]}
-              onChange={(value) => set("features", { ...draft.features, [key]: value })}
-            />
-          ))}
-        </fieldset>
-        <fieldset className="checks">
-          <legend>What the server may ask of you</legend>
-          {CAPABILITIES.map(({ key, label, hint }) => (
-            <Check
-              key={key}
-              label={label}
-              hint={hint}
-              checked={draft.capabilities[key]}
-              onChange={(value) =>
-                set("capabilities", {
-                  ...draft.capabilities,
-                  [key]: value,
-                  ...(key === "sampling" && !value ? { samplingTools: false } : {}),
-                })
-              }
-            />
-          ))}
-        </fieldset>
-        <Field label="Folders" hint="One per line: a file:// address, then an optional name.">
-          <textarea
-            rows={2}
-            className="mono"
-            spellCheck={false}
-            value={draft.roots}
-            onChange={(event) => set("roots", event.target.value)}
-          />
-        </Field>
-        <Field label="Server log level">
-          <Select
-            value={draft.logLevel}
-            options={["", ...LOG_LEVELS]}
-            labels={{ "": "Server default" }}
-            onChange={(value) => set("logLevel", value)}
-          />
-        </Field>
-      </Disclosure>
+      <MoreOptions draft={draft} set={set} />
       <FormProblem action={save} />
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending}>

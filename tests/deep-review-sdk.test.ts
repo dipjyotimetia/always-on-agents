@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { runSdkAgent, sdkSandboxProblem, type SdkRunOptions } from "../src/agent/sdk-engine.js";
+import { runSdkAgent, type SdkRunOptions } from "../src/agent/sdk-engine.js";
+import { sdkSandboxProblem } from "../src/agent/sdk/process.js";
 import { healthChecks } from "../src/cli/doctor.js";
 import { databaseSummary } from "../src/cli/data.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { isSessionTainted } from "../src/core/db.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { assessExposure } from "../src/ops/exposure.js";
-import { installationDoctor } from "../src/ops/installation.js";
+import { installationDoctor } from "../src/cli/installation.js";
 import { submitApproval } from "../src/permissions/defer.js";
 
 let root: string;

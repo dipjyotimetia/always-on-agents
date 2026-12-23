@@ -20,7 +20,7 @@ function isToolCall(value: unknown): value is ToolCall {
 }
 
 /** A transcript entry read back from sessions.transcript_json. */
-export function isAgentMessage(value: unknown): value is AgentMessage {
+function isAgentMessage(value: unknown): value is AgentMessage {
   const record = asRecord(value);
   if (!record) return false;
   const { role, content, toolCalls, toolCallId } = record;

@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { defaultStateDir, loadConfig, PROVIDER_KEY_ENV, RESOLVED_BRAINS } from "../core/config.js";
+import { type Config, defaultStateDir, loadConfig, PROVIDER_KEY_ENV, RESOLVED_BRAINS } from "../core/config.js";
 import { openDb } from "../core/db.js";
 import { buildInfo } from "../core/build-info.js";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { checkProvider } from "../ops/provider-check.js";
-import { passwords, prompt } from "../operator/cli.js";
+import { passwords, prompt } from "./remote.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
@@ -17,6 +17,8 @@ import { signInWithOpenRouter } from "./openrouter.js";
 import { installService, serviceUnavailable } from "./service.js";
 import { serviceInstalled } from "./service-state.js";
 import { ask, confirm, interactiveTerminal } from "./terminal.js";
+
+type StateDirs = { dataDir: string; workspaceDir: string };
 
 const CHATGPT_SIGN_IN = "ChatGPT sign-in";
 const OPENROUTER_SIGN_IN = "OpenRouter sign-in";
@@ -49,7 +51,7 @@ async function askProvider(): Promise<Provider> {
 async function askProviderKey(
   provider: Exclude<Provider, "mock">,
   variable: string,
-  dirs: { dataDir: string; workspaceDir: string },
+  dirs: StateDirs,
 ): Promise<string | undefined> {
   for (;;) {
     const key = (await prompt(`${variable} (input hidden, empty to skip): `)).trim();
@@ -66,7 +68,7 @@ async function askProviderKey(
 }
 
 /** Undefined when the operator would rather use an API key, or the sign-in failed. The answer is the model to use. */
-async function offerChatGptPlan(dirs: { dataDir: string; workspaceDir: string }): Promise<string | undefined> {
+async function offerChatGptPlan(dirs: StateDirs): Promise<string | undefined> {
   console.error("\nOpenAI can be paid with an API key, or with your ChatGPT plan (you sign in with ChatGPT).");
   if (!(await confirm("Use your ChatGPT plan?", false))) return undefined;
   const config = loadConfig(dirs);
@@ -80,7 +82,7 @@ async function offerChatGptPlan(dirs: { dataDir: string; workspaceDir: string })
 }
 
 /** True once signed in. Otherwise the operator is asked for an API key. */
-async function offerOpenRouterSignIn(dirs: { dataDir: string; workspaceDir: string }): Promise<boolean> {
+async function offerOpenRouterSignIn(dirs: StateDirs): Promise<boolean> {
   if (!(await confirm("\nSign in to OpenRouter in a browser? (No: paste an API key)", true))) return false;
   try {
     await signInWithOpenRouter(loadConfig(dirs));
@@ -183,6 +185,150 @@ export interface InitOptions {
   password?: boolean;
 }
 
+/** The settings file as it will be, and what this run adds to it. */
+class SettingsDraft {
+  readonly updates = new Map<string, string>();
+  private readonly values: Map<string, string>;
+
+  constructor(existing: ReadonlyMap<string, string> | undefined) {
+    this.values = new Map(existing ?? []);
+  }
+
+  /** The value in the file, or undefined when it is missing or blank. */
+  saved(key: string): string | undefined {
+    return this.values.get(key) || undefined;
+  }
+
+  /** The value in the file, else the one in this shell. */
+  current(key: string): string | undefined {
+    return this.saved(key) ?? (process.env[key] || undefined);
+  }
+
+  /** True when the setting, or the file that holds it, is given in the settings file or this shell. */
+  has(key: string): boolean {
+    return Boolean(this.current(key) ?? this.current(`${key}_FILE`));
+  }
+
+  /** Records a value for a setting the file does not name. */
+  setDefault(key: string, value: string): void {
+    if (!this.values.has(key)) this.replace(key, value);
+  }
+
+  /** Records a value over the one in the file. */
+  replace(key: string, value: string): void {
+    if (this.values.get(key) === value) return;
+    this.values.set(key, value);
+    this.updates.set(key, value);
+  }
+}
+
+function checkOptions(options: InitOptions): { provider: Provider | undefined; port: string | undefined } {
+  const provider = options.provider?.toLowerCase();
+  const { port } = options;
+  if (provider !== undefined && !isProvider(provider)) throw new Error(`Use --provider ${PROVIDERS.join("|")}.`);
+  if (port !== undefined && !(/^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) {
+    throw new Error("Use --port <1-65535>.");
+  }
+  return { provider, port };
+}
+
+function setBasics(draft: SettingsDraft, port: string | undefined): StateDirs {
+  const { env } = process;
+  const boolLiteral = (raw: string | undefined) =>
+    raw !== undefined && /^(1|0|true|false|yes|no|on|off)$/i.test(raw) ? raw.toLowerCase() : undefined;
+  const stateDir = defaultStateDir();
+  draft.setDefault("DATA_DIR", path.resolve(env["DATA_DIR"] ?? path.join(stateDir, "data")));
+  draft.setDefault("WORKSPACE_DIR", path.resolve(env["WORKSPACE_DIR"] ?? path.join(stateDir, "workspace")));
+  draft.setDefault("HOST", env["HOST"] ?? "127.0.0.1");
+  if (port !== undefined) draft.replace("PORT", port);
+  draft.setDefault("PORT", env["PORT"] ?? "8787");
+  for (const secret of ["APPROVAL_SECRET", "WEBHOOK_SECRET"]) {
+    if (!env[`${secret}_FILE`]) draft.setDefault(secret, randomBytes(32).toString("hex"));
+  }
+  // BROWSER is often a desktop browser command (BROWSER=firefox); only a boolean counts.
+  draft.setDefault("BROWSER", boolLiteral(env["BROWSER"]) ?? (env["BROWSER_EXECUTABLE"] ? "true" : "false"));
+  return { dataDir: draft.saved("DATA_DIR") ?? stateDir, workspaceDir: draft.saved("WORKSPACE_DIR") ?? stateDir };
+}
+
+async function chooseProvider(draft: SettingsDraft, flag: string | undefined, interactive: boolean): Promise<string> {
+  if (flag !== undefined) draft.replace("BRAIN", flag);
+  const { env } = process;
+  const provider =
+    draft.current("BRAIN") ??
+    // Without a choice, use a hosted provider whose key is already in the environment.
+    Object.entries(PROVIDER_KEY_ENV).find(([, key]) => env[key] || env[`${key}_FILE`])?.[0] ??
+    (interactive ? await askProvider() : "mock");
+  // A blank BRAIN= line is no choice.
+  if (!draft.saved("BRAIN")) draft.replace("BRAIN", provider);
+  return provider;
+}
+
+/** Sign in to the provider or save its key. Returns what is still missing before the agent can answer. */
+async function setUpAccess(
+  draft: SettingsDraft,
+  provider: string,
+  dirs: StateDirs,
+  interactive: boolean,
+): Promise<string | undefined> {
+  if (!isProvider(provider) || provider === "mock") return undefined;
+  if (provider === "openai" && (await usesChatGptPlan(draft, dirs, interactive))) {
+    return chatGptAccount(loadConfig(dirs).chatgptAuthPath)?.signedIn ? undefined : CHATGPT_SIGN_IN;
+  }
+  if (provider === "openrouter" && !draft.has("OPENROUTER_API_KEY")) {
+    if (openRouterSignedIn(loadConfig(dirs)) || (interactive && (await offerOpenRouterSignIn(dirs)))) return undefined;
+  }
+  const variable = PROVIDER_KEY_ENV[provider];
+  if (!draft.has(variable)) {
+    const key = interactive ? await askProviderKey(provider, variable, dirs) : undefined;
+    if (!key) return provider === "openrouter" ? OPENROUTER_SIGN_IN : variable;
+    draft.replace(variable, key);
+    return undefined;
+  }
+  const { [variable]: exported } = process.env;
+  if (interactive && exported && !draft.saved(variable) && !draft.saved(`${variable}_FILE`)) {
+    // A key exported in this shell is gone at the next login, and a background service never sees it.
+    if (await confirm(`${variable} is set in this shell. Save it to the settings file too?`, true))
+      draft.replace(variable, exported);
+  }
+  return undefined;
+}
+
+async function usesChatGptPlan(draft: SettingsDraft, dirs: StateDirs, interactive: boolean): Promise<boolean> {
+  if (draft.current("OPENAI_AUTH") === "chatgpt") return true;
+  if (!interactive || draft.has("OPENAI_API_KEY")) return false;
+  const model = await offerChatGptPlan(dirs);
+  if (!model) return false;
+  draft.replace("OPENAI_AUTH", "chatgpt");
+  draft.replace("OPENAI_MODEL", model);
+  return true;
+}
+
+/** Asks until a password is saved. */
+async function createPassword(config: Config): Promise<void> {
+  console.error("\nCreate the operator password for the dashboard (at least 15 characters).");
+  const db = openDb(config.dbPath);
+  let saved = false;
+  try {
+    while (!saved) {
+      const { password } = await passwords(false, "setup").catch((error: unknown) => {
+        if (error instanceof Error && error.name === "AbortError")
+          throw new Error("cancelled; run `always-on init` again to finish");
+        console.error(errorMessage(error));
+        return { password: undefined };
+      });
+      if (password === undefined) continue;
+      await setPassword(db, config, "setup", password).then(
+        () => {
+          saved = true;
+        },
+        (error: unknown) => console.error(errorMessage(error)),
+      );
+    }
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Create or complete the per-user settings file and state directories. Existing
  * values are kept; only missing settings are added, and explicit flags replace
@@ -190,95 +336,22 @@ export interface InitOptions {
  * never replaced on a rerun.
  */
 export async function initCommand(options: InitOptions = {}): Promise<InitResult> {
-  const providerFlag = options.provider?.toLowerCase();
-  const portFlag = options.port;
-  const skipPassword = options.password === false;
-  const nonInteractive = options.interactive === false;
-  if (providerFlag !== undefined && !isProvider(providerFlag))
-    throw new Error(`Use --provider ${PROVIDERS.join("|")}.`);
-  if (portFlag !== undefined && !(/^\d{1,5}$/.test(portFlag) && Number(portFlag) >= 1 && Number(portFlag) <= 65535)) {
-    throw new Error("Use --port <1-65535>.");
-  }
-  const interactive = !nonInteractive && interactiveTerminal();
-
+  const flags = checkOptions(options);
+  const interactive = options.interactive !== false && interactiveTerminal();
   const file = envFilePath();
   if (!file) throw new Error("AOA_ENV_FILE=none: there is no settings file to initialize.");
   const existing = readEnvFile(file);
-  const values = new Map(existing ?? []);
-  const updates = new Map<string, string>();
-  const env = process.env;
-  /** Record VALUE for KEY when it is missing, or, with override (an explicit flag), when it differs. */
-  const set = (key: string, value: string | undefined, override = false) => {
-    if (value === undefined || (override ? values.get(key) === value : values.has(key))) return;
-    values.set(key, value);
-    updates.set(key, value);
-  };
-  const setDefault = (key: string, value: string | undefined) => set(key, value);
-  const boolLiteral = (raw: string | undefined) =>
-    raw !== undefined && /^(1|0|true|false|yes|no|on|off)$/i.test(raw) ? raw.toLowerCase() : undefined;
+  const draft = new SettingsDraft(existing);
 
-  const stateDir = defaultStateDir();
-  setDefault("DATA_DIR", path.resolve(env["DATA_DIR"] ?? path.join(stateDir, "data")));
-  setDefault("WORKSPACE_DIR", path.resolve(env["WORKSPACE_DIR"] ?? path.join(stateDir, "workspace")));
-  setDefault("HOST", env["HOST"] ?? "127.0.0.1");
-  set("PORT", portFlag, true);
-  setDefault("PORT", env["PORT"] ?? "8787");
-  if (!env["APPROVAL_SECRET_FILE"]) setDefault("APPROVAL_SECRET", randomBytes(32).toString("hex"));
-  if (!env["WEBHOOK_SECRET_FILE"]) setDefault("WEBHOOK_SECRET", randomBytes(32).toString("hex"));
-  // BROWSER is often a desktop browser command (BROWSER=firefox); only a boolean counts.
-  setDefault("BROWSER", boolLiteral(env["BROWSER"]) ?? (env["BROWSER_EXECUTABLE"] ? "true" : "false"));
-
-  set("BRAIN", providerFlag, true);
-  // A blank BRAIN= line is no choice.
-  let provider = values.get("BRAIN") || env["BRAIN"] || undefined;
-  // Without a choice, use a hosted provider whose key is already in the environment.
-  provider ??= Object.entries(PROVIDER_KEY_ENV).find(([, key]) => env[key] || env[`${key}_FILE`])?.[0];
-  provider ??= interactive ? await askProvider() : "mock";
-  set("BRAIN", provider, !values.get("BRAIN"));
-
-  const missing: string[] = [];
-  const dirs = {
-    dataDir: values.get("DATA_DIR") ?? stateDir,
-    workspaceDir: values.get("WORKSPACE_DIR") ?? stateDir,
-  };
-  const hasOpenAiKey = ["OPENAI_API_KEY", "OPENAI_API_KEY_FILE"].some((name) => values.get(name) || env[name]);
-  let plan = (values.get("OPENAI_AUTH") || env["OPENAI_AUTH"]) === "chatgpt";
-  if (provider === "openai" && !plan && interactive && !hasOpenAiKey) {
-    const model = await offerChatGptPlan(dirs);
-    if (model) {
-      set("OPENAI_AUTH", "chatgpt", true);
-      set("OPENAI_MODEL", model, true);
-      plan = true;
-    }
-  }
-  const has = (name: string) => [name, `${name}_FILE`].some((item) => values.get(item) || env[item]);
-  const signedIn =
-    provider === "openrouter" &&
-    !has("OPENROUTER_API_KEY") &&
-    (openRouterSignedIn(loadConfig(dirs)) || (interactive && (await offerOpenRouterSignIn(dirs))));
-  const onPlan = provider === "openai" && plan;
-  if (onPlan && !chatGptAccount(loadConfig(dirs).chatgptAuthPath)?.signedIn) missing.push(CHATGPT_SIGN_IN);
-  const keyVar =
-    isProvider(provider) && provider !== "mock" && !onPlan && !signedIn ? PROVIDER_KEY_ENV[provider] : undefined;
-  if (keyVar && !values.get(keyVar) && !values.get(`${keyVar}_FILE`) && !env[keyVar] && !env[`${keyVar}_FILE`]) {
-    const key =
-      interactive && isProvider(provider) && provider !== "mock"
-        ? await askProviderKey(provider, keyVar, dirs)
-        : undefined;
-    if (key) set(keyVar, key, true);
-    else missing.push(provider === "openrouter" ? OPENROUTER_SIGN_IN : keyVar);
-  } else if (interactive && keyVar && env[keyVar] && !values.get(keyVar) && !values.get(`${keyVar}_FILE`)) {
-    // A key exported in this shell is gone at the next login, and a background service never sees it.
-    if (await confirm(`${keyVar} is set in this shell. Save it to the settings file too?`, true))
-      set(keyVar, env[keyVar], true);
-  }
-  if (interactive && !existing && !values.has("DISCORD_BOT_TOKEN") && !env["DISCORD_BOT_TOKEN"]) {
-    for (const [name, value] of (await askDiscord()) ?? []) set(name, value);
+  const dirs = setBasics(draft, flags.port);
+  const provider = await chooseProvider(draft, flags.provider, interactive);
+  const missing = await setUpAccess(draft, provider, dirs, interactive);
+  if (interactive && !existing && !draft.current("DISCORD_BOT_TOKEN")) {
+    for (const [name, value] of (await askDiscord()) ?? []) draft.setDefault(name, value);
   }
 
-  if (updates.size) {
-    updateEnvFile(file, updates);
-  }
+  const { updates } = draft;
+  if (updates.size) updateEnvFile(file, updates);
   // The file was already applied before this command ran, so overwrite with what
   // changed. Each update came from the environment or an explicit flag, so this
   // never replaces a value the caller set.
@@ -288,32 +361,8 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   const config = loadConfig();
   const existingState = existsSync(config.dbPath);
   for (const dir of [config.dataDir, config.workspaceDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
-
-  let passwordConfigured = Boolean(verifier(config));
-  if (!passwordConfigured && interactive && !skipPassword) {
-    console.error("\nCreate the operator password for the dashboard (at least 15 characters).");
-    const db = openDb(config.dbPath);
-    try {
-      while (!passwordConfigured) {
-        const { password } = await passwords(false, "setup").catch((error: unknown) => {
-          if (error instanceof Error && error.name === "AbortError")
-            throw new Error("cancelled; run `always-on init` again to finish");
-          console.error(errorMessage(error));
-          return { password: undefined };
-        });
-        if (password === undefined) continue;
-        await setPassword(db, config, "setup", password).then(
-          () => {
-            passwordConfigured = true;
-          },
-          (error: unknown) => console.error(errorMessage(error)),
-        );
-      }
-    } finally {
-      db.close();
-    }
-  }
-
+  if (!verifier(config) && interactive && options.password !== false) await createPassword(config);
+  const passwordConfigured = Boolean(verifier(config));
   const running = interactive && !serviceInstalled() ? await offerService() : false;
 
   const host = config.host === "0.0.0.0" || config.host === "::" ? "localhost" : config.host;
@@ -325,7 +374,7 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
     workspaceDir: config.workspaceDir,
     existingState,
     provider,
-    missing,
+    missing: missing === undefined ? [] : [missing],
     passwordConfigured,
     url: `http://${host.includes(":") ? `[${host}]` : host}:${config.port}/ui`,
     running,

@@ -4,7 +4,7 @@ import { asRecord, numberField, recordOrEmpty, stringField, type JsonObject } fr
 import type { Webhook } from "./config.js";
 
 /** Signed requests may be at most this far from the server clock, either way. */
-export const WEBHOOK_TOLERANCE_SECONDS = 300;
+const WEBHOOK_TOLERANCE_SECONDS = 300;
 
 /** Unix seconds within the tolerance window. */
 export function freshTimestamp(value: string, now = Date.now()): boolean {

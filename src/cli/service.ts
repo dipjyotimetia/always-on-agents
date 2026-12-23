@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { loadConfig, type Config } from "../core/config.js";
 import { buildInfo } from "../core/build-info.js";
 import { selfCommand } from "../core/self.js";
-import { liveLeases } from "../ops/backup.js";
+import { liveLeases } from "../ops/backup/restore.js";
 import {
   SERVICE,
   UPDATE_TIMER,

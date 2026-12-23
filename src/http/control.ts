@@ -1,9 +1,11 @@
 import { activeSession } from "./operator.js";
 import { HttpError } from "./errors.js";
+import type { Reply } from "./respond.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
+import { assertRunnable } from "../core/config-checks.js";
 import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import { listTasks, stopTask } from "../inbox/tasks.js";
@@ -47,7 +49,7 @@ import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
-import type { TailscaleClient } from "./tailscale.js";
+import type { TailscaleClient } from "../ops/tailscale.js";
 import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
 import { latestBackupAge } from "../ops/auto-backup.js";
@@ -80,10 +82,9 @@ import type { BrowserManager } from "../tools/browser.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
 import { inUse, type ModelSignIns } from "../agent/brains/sign-ins.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
-import { sdkSandboxProblem } from "../agent/sdk-engine.js";
+import { sdkSandboxProblem } from "../agent/sdk/process.js";
 import { resolveSandbox } from "../tools/sandbox.js";
 import { defaultModel } from "../agent/brains/label.js";
-import { assertRunnable } from "../core/config.js";
 import {
   chooseModel,
   dropModelChoice,
@@ -113,8 +114,6 @@ export type ControlDeps = {
   browser?: BrowserManager | undefined;
   signIns?: ModelSignIns | undefined;
 };
-
-type Reply = (status: number, body: unknown) => void;
 
 type Ctx = {
   deps: ControlDeps;
@@ -794,6 +793,18 @@ function match(segments: readonly string[], parts: readonly string[]): Record<st
   return params;
 }
 
+/** One authenticated request to the control API. */
+export type ControlRequest = {
+  req: IncomingMessage;
+  res: ServerResponse;
+  url: URL;
+  operator: Operator;
+  body: () => Promise<Record<string, unknown>>;
+  reply: Reply;
+  /** This server's address as the caller sees it, for links that lead back here. */
+  origin: () => string;
+};
+
 /**
  * The authenticated control API behind the UI, dispatched through the route
  * table in ./ui/contract.ts. Returns false when the path is not one of its
@@ -802,13 +813,7 @@ function match(segments: readonly string[], parts: readonly string[]): Record<st
  */
 export async function handleControl(
   deps: ControlDeps,
-  req: IncomingMessage,
-  res: ServerResponse,
-  url: URL,
-  operator: Operator,
-  body: () => Promise<Record<string, unknown>>,
-  reply: Reply,
-  origin: () => string,
+  { req, res, url, operator, body, reply, origin }: ControlRequest,
 ): Promise<boolean> {
   const { db, config } = deps;
   const method = req.method ?? "GET";

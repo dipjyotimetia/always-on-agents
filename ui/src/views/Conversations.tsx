@@ -392,6 +392,169 @@ function Standing({ detail }: { detail: SessionDetail }) {
   );
 }
 
+function RunsTable({ runs }: { runs: SessionDetail["runs"] }) {
+  return (
+    <DataTable
+      rows={runs}
+      rowKey={(row) => row.id}
+      empty="No runs yet."
+      columns={[
+        { header: "#", num: true, render: (row) => row.id },
+        {
+          header: "Outcome",
+          className: "cell-status",
+          render: (row) => (
+            <>
+              <StatusBadge status={row.outcome} />
+              {row.silenceReason ? <p className="muted small wrap">{row.silenceReason}</p> : null}
+            </>
+          ),
+        },
+        { header: "Agent", render: (row) => row.agent ?? "main" },
+        { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
+        { header: "Cost", num: true, render: (row) => (row.costUsd ? usd(row.costUsd) : "—") },
+        {
+          header: "Trace",
+          className: "nowrap",
+          render: (row) => {
+            if (!row.traceId) return <span className="muted">—</span>;
+            const short = (
+              <span className="mono small" title={row.traceId}>
+                {row.traceId.slice(0, 8)}
+              </span>
+            );
+            return row.traceUrl && /^https?:\/\//.test(row.traceUrl) ? (
+              <a href={row.traceUrl} target="_blank" rel="noreferrer">
+                {short}
+              </a>
+            ) : (
+              short
+            );
+          },
+        },
+        { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
+      ]}
+    />
+  );
+}
+
+function EventsTable({ events }: { events: SessionDetail["events"] }) {
+  return (
+    <DataTable
+      rows={events}
+      rowKey={(row) => row.id}
+      empty="No events."
+      columns={[
+        { header: "#", num: true, render: (row) => row.id },
+        { header: "Source", render: (row) => <Badge tone="info">{row.source}</Badge> },
+        { header: "Status", render: (row) => <Badge tone={tone(row.status)}>{eventStatus(row.status)}</Badge> },
+        {
+          header: "What",
+          render: (row) => (
+            <Disclosure summary={eventSummary(row.payload)}>
+              <JsonBlock value={row.payload} />
+              {row.lastError ? <pre className="code">{row.lastError}</pre> : null}
+            </Disclosure>
+          ),
+        },
+        { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
+      ]}
+    />
+  );
+}
+
+/** What a conversation ran on, whether it is trusted, and how much is in it. */
+function DetailMeta({ detail }: { detail: SessionDetail }) {
+  return (
+    <p className="list-meta">
+      {detail.title ? <span className="mono wrap">{detail.sessionKey}</span> : null}
+      <Badge tone="info">{detail.engine}</Badge>
+      {detail.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
+      <span>
+        {plural(detail.runs.length, "run")}
+        {detail.updatedAt ? (
+          <>
+            {" "}
+            · updated <Ago at={detail.updatedAt} />
+          </>
+        ) : null}
+      </span>
+    </p>
+  );
+}
+
+function ClearTaint({ sessionKey }: { sessionKey: string }) {
+  const confirm = useConfirm();
+  const untaint = useAction({
+    run: () => call(api.untaintSession, { body: { sessionKey } }),
+    success: "Session marked as trusted",
+    invalidates: [keys.sessions, ["session"]],
+  });
+  return (
+    <Button
+      size="small"
+      title="Clear the untrusted-content flag so normal tools stop asking for approval"
+      disabled={untaint.isPending}
+      onClick={async () => {
+        const ok = await confirm({
+          title: "Mark this session as trusted again?",
+          body: "Tools that are normally allowed stop asking for approval in this session. Do this only after you have checked what it read.",
+          confirm: "Clear taint",
+          tone: "danger",
+        });
+        if (ok) untaint.mutate(undefined);
+      }}
+    >
+      Clear taint
+    </Button>
+  );
+}
+
+function DetailHead({
+  sessionKey,
+  detail,
+  onBack,
+}: {
+  sessionKey: string | null;
+  detail: SessionDetail | null;
+  onBack(): void;
+}) {
+  return (
+    <>
+      <header className="panel-head chat-head">
+        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
+          Back
+        </Button>
+        <div className="chat-title">
+          <h2 className="wrap">{detail?.title ?? sessionKey ?? "New conversation"}</h2>
+          {detail ? <DetailMeta detail={detail} /> : null}
+        </div>
+        {detail?.tainted && sessionKey ? <ClearTaint sessionKey={sessionKey} /> : null}
+      </header>
+      {detail?.tainted ? (
+        <p className="banner banner-warn" role="note">
+          This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for
+          your approval here.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** The messages sent from here to this conversation that its transcript does not have yet. */
+function useNotArrived(sessionKey: string | null, data: SessionDetail | null) {
+  const queued = useSyncExternalStore(subscribeDrafts, readQueued);
+  const waiting = data ? stillQueued(queued, data) : queued;
+  const mine = sessionKey ? waiting.filter((item) => item.key === sessionKey) : NONE_QUEUED;
+  // Once a sent message is in the transcript, drop the optimistic copy, so
+  // it cannot reappear after compaction removes the original from the transcript.
+  const arrived = waiting.length < queued.length;
+  useEffect(() => {
+    if (arrived && data) updateQueued((current) => stillQueued(current, data));
+  }, [arrived, data]);
+  return mine;
+}
+
 function Detail({
   sessionKey,
   focus,
@@ -405,77 +568,16 @@ function Detail({
   onStart(sessionKey: string, typing: boolean): void;
 }) {
   const detail = useSessionDetail(sessionKey);
-  const queued = useSyncExternalStore(subscribeDrafts, readQueued);
-  const confirm = useConfirm();
   const [tab, setTab] = useState<DetailTab>("transcript");
-  const untaint = useAction({
-    run: (key: string) => call(api.untaintSession, { body: { sessionKey: key } }),
-    success: "Session marked as trusted",
-    invalidates: [keys.sessions, ["session"]],
-  });
   const data = detail.data ?? null;
   const missing = detail.error instanceof ApiError && detail.error.status === 404;
   const working = useWorking(sessionKey);
-  const waiting = data ? stillQueued(queued, data) : queued;
-  const mine = sessionKey ? waiting.filter((item) => item.key === sessionKey) : NONE_QUEUED;
+  const mine = useNotArrived(sessionKey, data);
   const failed = new Set((data?.events ?? []).filter((event) => event.status === "dead").map((event) => event.id));
-  // Once a sent message is in the transcript, drop the optimistic copy, so
-  // it cannot reappear after compaction removes the original from the transcript.
-  const arrived = waiting.length < queued.length;
-  useEffect(() => {
-    if (arrived && data) updateQueued((current) => stillQueued(current, data));
-  }, [arrived, data]);
 
   return (
     <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>
-      <header className="panel-head chat-head">
-        <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
-          Back
-        </Button>
-        <div className="chat-title">
-          <h2 className="wrap">{data?.title ?? sessionKey ?? "New conversation"}</h2>
-          {data ? (
-            <p className="list-meta">
-              {data.title ? <span className="mono wrap">{sessionKey}</span> : null}
-              <Badge tone="info">{data.engine}</Badge>
-              {data.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-              <span>
-                {plural(data.runs.length, "run")}
-                {data.updatedAt ? (
-                  <>
-                    {" "}
-                    · updated <Ago at={data.updatedAt} />
-                  </>
-                ) : null}
-              </span>
-            </p>
-          ) : null}
-        </div>
-        {data?.tainted && sessionKey ? (
-          <Button
-            size="small"
-            title="Clear the untrusted-content flag so normal tools stop asking for approval"
-            disabled={untaint.isPending}
-            onClick={async () => {
-              const ok = await confirm({
-                title: "Mark this session as trusted again?",
-                body: "Tools that are normally allowed stop asking for approval in this session. Do this only after you have checked what it read.",
-                confirm: "Clear taint",
-                tone: "danger",
-              });
-              if (ok) untaint.mutate(sessionKey);
-            }}
-          >
-            Clear taint
-          </Button>
-        ) : null}
-      </header>
-      {data?.tainted ? (
-        <p className="banner banner-warn" role="note">
-          This session read untrusted content (a webhook, email or web page). Tools that are normally allowed ask for
-          your approval here.
-        </p>
-      ) : null}
+      <DetailHead sessionKey={sessionKey} detail={data} onBack={onBack} />
       {data ? <Standing detail={data} /> : null}
       {sessionKey && data ? (
         <div className="chat-tabs">
@@ -511,71 +613,12 @@ function Detail({
       ) : null}
       {data && tab === "runs" ? (
         <div className="chat-table">
-          <DataTable
-            rows={data.runs}
-            rowKey={(row) => row.id}
-            empty="No runs yet."
-            columns={[
-              { header: "#", num: true, render: (row) => row.id },
-              {
-                header: "Outcome",
-                className: "cell-status",
-                render: (row) => (
-                  <>
-                    <StatusBadge status={row.outcome} />
-                    {row.silenceReason ? <p className="muted small wrap">{row.silenceReason}</p> : null}
-                  </>
-                ),
-              },
-              { header: "Agent", render: (row) => row.agent ?? "main" },
-              { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
-              { header: "Cost", num: true, render: (row) => (row.costUsd ? usd(row.costUsd) : "—") },
-              {
-                header: "Trace",
-                className: "nowrap",
-                render: (row) => {
-                  if (!row.traceId) return <span className="muted">—</span>;
-                  const short = (
-                    <span className="mono small" title={row.traceId}>
-                      {row.traceId.slice(0, 8)}
-                    </span>
-                  );
-                  return row.traceUrl && /^https?:\/\//.test(row.traceUrl) ? (
-                    <a href={row.traceUrl} target="_blank" rel="noreferrer">
-                      {short}
-                    </a>
-                  ) : (
-                    short
-                  );
-                },
-              },
-              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-            ]}
-          />
+          <RunsTable runs={data.runs} />
         </div>
       ) : null}
       {data && tab === "events" ? (
         <div className="chat-table">
-          <DataTable
-            rows={data.events}
-            rowKey={(row) => row.id}
-            empty="No events."
-            columns={[
-              { header: "#", num: true, render: (row) => row.id },
-              { header: "Source", render: (row) => <Badge tone="info">{row.source}</Badge> },
-              { header: "Status", render: (row) => <Badge tone={tone(row.status)}>{eventStatus(row.status)}</Badge> },
-              {
-                header: "What",
-                render: (row) => (
-                  <Disclosure summary={eventSummary(row.payload)}>
-                    <JsonBlock value={row.payload} />
-                    {row.lastError ? <pre className="code">{row.lastError}</pre> : null}
-                  </Disclosure>
-                ),
-              },
-              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-            ]}
-          />
+          <EventsTable events={data.events} />
         </div>
       ) : null}
       <Composer

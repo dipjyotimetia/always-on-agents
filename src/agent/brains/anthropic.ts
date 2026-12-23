@@ -100,7 +100,7 @@ function createOfficialClient(opts: AnthropicBrainOptions): AnthropicMessagesCli
 }
 
 /** Total input tokens include cache writes and cache reads. */
-export function anthropicUsage(usage: Anthropic.Usage): TokenUsage {
+function anthropicUsage(usage: Anthropic.Usage): TokenUsage {
   return {
     inputTokens:
       (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0),

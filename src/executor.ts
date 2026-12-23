@@ -39,9 +39,15 @@ export function startExecutor(options: { socket: string; jobs: string; image: st
         job.command,
         job.timeoutMs,
       );
-      return runProcess("docker", plan.argv, plan.cwd, plan.env, job.timeoutMs, job.outputLimit, true, signal, () =>
-        removeContainer(plan.name),
-      );
+      return runProcess("docker", plan.argv, {
+        cwd: plan.cwd,
+        env: plan.env,
+        timeoutMs: job.timeoutMs,
+        outputLimit: job.outputLimit,
+        sandboxed: true,
+        signal,
+        cleanup: () => removeContainer(plan.name),
+      });
     });
   mkdirSync(jobs, { recursive: true, mode: 0o700 });
   let active = 0;

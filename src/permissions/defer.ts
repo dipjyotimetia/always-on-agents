@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "../core/db.js";
-import { nowIso, withTransaction } from "../core/db.js";
+import { type Db, nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { recordAudit } from "../ops/audit.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { currentTraceParent } from "../ops/telemetry.js";
+import { currentTraceParent } from "../ops/telemetry/spans.js";
 
 export type DeferredCall = {
   id: string;
@@ -85,6 +84,11 @@ export function resolveDeferredCall(
   const resolved = getDeferredCall(db, opts.id);
   if (!resolved) throw new ApprovalConflict("unknown deferred call");
   return resolved;
+}
+
+/** Side effects run at most once: false when an attempt was made before, whose outcome nobody knows. */
+export function claimExecution(db: Db, id: string): boolean {
+  return db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(id).changes > 0;
 }
 
 export function markDeferredExecuted(db: Db, id: string, result: unknown): void {

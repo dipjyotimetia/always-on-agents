@@ -4,7 +4,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import type { Config } from "../src/core/config.js";
 import { createIngressServer } from "../src/http/server.js";
 import { setPassword } from "../src/operator/sessions.js";
@@ -13,7 +13,7 @@ import { listVault, putVault, revealVault } from "../src/vault/store.js";
 import { loadWebhooks, parseWebhook, writeWebhook } from "../src/webhooks/config.js";
 import { listWebhooks, removeWebhook, saveWebhook } from "../src/webhooks/manage.js";
 import { readWebhook, verifyWebhook, wantsEvent } from "../src/webhooks/verify.js";
-import type { TailscaleClient } from "../src/http/tailscale.js";
+import type { TailscaleClient } from "../src/ops/tailscale.js";
 
 const SECRET = "a webhook secret 0123456789";
 const STANDARD = `whsec_${Buffer.from("standard-webhooks-key-24b").toString("base64")}`;

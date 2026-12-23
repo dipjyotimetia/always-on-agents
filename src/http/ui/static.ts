@@ -66,7 +66,7 @@ function assetContentType(name: string): string | undefined {
  * The UI directory: config.uiDir, else dist/ui found from this module, both when
  * running from src (bun run dev) and from the compiled dist/http/ui/static.js.
  */
-export function resolveUiDir(config: Pick<Config, "uiDir">): string | undefined {
+function resolveUiDir(config: Pick<Config, "uiDir">): string | undefined {
   if (config.uiDir) return config.uiDir;
   const here = path.dirname(fileURLToPath(import.meta.url));
   for (const relative of ["../../../dist/ui", "../../ui"]) {

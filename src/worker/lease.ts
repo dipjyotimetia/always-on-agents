@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "../core/db.js";
-import { nowIso, withTransaction } from "../core/db.js";
+import { type Db, nowIso, withTransaction } from "../core/db.js";
 
 type LeaseRow = {
   inbox_id: string;

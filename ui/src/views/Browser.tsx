@@ -4,7 +4,7 @@ import { api } from "../../../src/http/ui/contract.js";
 import type { BrowserAction, BrowserFrame, BrowserKey, BrowserPoint, BrowserTab } from "../../../src/http/ui/types.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
 import { Badge, Button, EmptyState, Panel, Skeleton } from "../components/primitives.js";
-import { useToast } from "../components/Toasts.js";
+import { useToast } from "../lib/toast.js";
 import { call, errorText } from "../lib/api.js";
 import { invalidate, keys, useAction, useBrowserFrame, useBrowserTabs } from "../lib/queries.js";
 import { browserHref, sessionHref, type ViewProps } from "../lib/route.js";

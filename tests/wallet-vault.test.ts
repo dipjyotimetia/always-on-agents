@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { withTransaction } from "../src/core/db.js";
 import type { Config } from "../src/core/config.js";
 import { insertEvent } from "../src/inbox/store.js";
@@ -12,7 +12,6 @@ import { isVaultRef, loadSecretCatalog } from "../src/secrets/catalog.js";
 import { getSecretsView } from "../src/http/ui/api.js";
 import { createIngressServer } from "../src/http/server.js";
 import {
-  debitAccount,
   fundAccount,
   inboxAccount,
   LedgerError,
@@ -99,12 +98,13 @@ describe("spend wallet", () => {
     expect(walletTotals(runtime.db, account).availableMicros).toBe(1_500_000);
   });
 
-  it("rejects a debit that the balance cannot cover, and rolls back a failed fund", () => {
+  it("rejects a hold that the balance cannot cover, and rolls back a failed fund", () => {
     expect(() =>
-      debitAccount(runtime.db, {
+      placeHold(runtime.db, {
         accountId: account,
+        ttlMs: 60_000,
         amount: 1,
-        idempotencyKey: "spend-1",
+        idempotencyKey: "hold-1",
         reason: "no funds",
         actor: "runtime",
       }),

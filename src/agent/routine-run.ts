@@ -6,7 +6,12 @@ import { enqueueOutbox } from "../outbox/store.js";
 import { getDeferredCall } from "../permissions/defer.js";
 import { findRoutine, setRoutinePaused, type Routine } from "../timers/routines.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../util/json.js";
-import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE, heartbeatContext, heartbeatIdleReason } from "./heartbeat.js";
+import {
+  HEARTBEAT_INSTRUCTION,
+  HEARTBEAT_ROUTINE,
+  heartbeatContext,
+  heartbeatIdleReason,
+} from "../timers/heartbeat.js";
 import type { RunOutcome } from "./types.js";
 
 /** What a routine event adds to a run's prompt. Shared by both engines. */

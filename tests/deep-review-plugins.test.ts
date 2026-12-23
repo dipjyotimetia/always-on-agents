@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { z } from "zod";
-import { SECRET_TOOLS, SYSTEM_TOOLS } from "../src/agent/dispatch.js";
+import { SECRET_TOOLS, SYSTEM_TOOLS } from "../src/agent/tool-sets.js";
 import { APPROVABLE_RUNTIME_TOOLS, TOOL_DEFS } from "../src/agent/tool-registry.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { DeliveryRejected, DeliveryUnreachable, runDispatcher } from "../src/outbox/dispatcher.js";
-import { enqueueOutbox, retryOutbox } from "../src/outbox/store.js";
+import { enqueueOutbox, resolveDelivery } from "../src/outbox/store.js";
 import { PluginHost } from "../src/plugins/host.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { BROWSER_TOOLS } from "../src/tools/browser.js";
@@ -254,7 +254,7 @@ describe("plugin delivery", () => {
     for (let at = 0; at < 4; at++) expect(await attempt(new DeliveryRejected("no"))).toBe("pending");
     expect(await attempt(new DeliveryRejected("no"))).toBe("failed");
     // The operator's retry starts over.
-    expect(retryOutbox(runtime.db, row.id)).toBe(true);
+    expect(resolveDelivery(runtime.db, row.id, "retry")).toBe(true);
     expect(await attempt(new DeliveryRejected("no"))).toBe("pending");
   });
 });
@@ -351,7 +351,7 @@ describe("the service process", () => {
     const file = path.join(root, "serve.ts");
     writeFileSync(
       file,
-      `import { guardProcess } from ${JSON.stringify(path.join(import.meta.dir, "../src/util/service-process.ts"))};
+      `import { guardProcess } from ${JSON.stringify(path.join(import.meta.dir, "../src/ops/service-process.ts"))};
       await guardProcess(async () => { ${serve} }, { ${options} });`,
     );
     return Bun.spawn([process.execPath, file], { stdout: "pipe", stderr: "pipe" });

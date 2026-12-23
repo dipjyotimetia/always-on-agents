@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { settingNames } from "../src/cli/settings.js";
 import { loadConfig } from "../src/core/config.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { loadAgents } from "../src/agent/custom-agents.js";
 import { loadPolicy } from "../src/policy/policy.js";
 import { loadSecretCatalog } from "../src/secrets/catalog.js";
 import { expandEnv, loadMcpConfig } from "../src/tools/mcp.js";
 import { readFileTool } from "../src/tools/fs.js";
-import { bwrapArgs, hasBwrap, runCommand } from "../src/tools/sandbox.js";
+import { bwrapArgs, probeBwrap, runCommand } from "../src/tools/sandbox.js";
 
 let root: string;
 let before: NodeJS.ProcessEnv;
@@ -160,7 +160,7 @@ describe("folders that overlap", () => {
     expect(() => loadConfig()).toThrow("take the path out of SANDBOX_HIDE_PATHS");
   });
 
-  it.if(hasBwrap())("hides a folder also where a linked read root shows it", async () => {
+  it.if(probeBwrap().ok)("hides a folder also where a linked read root shows it", async () => {
     file("home/.ssh/id", "PRIVATE-KEY");
     file("home/notes", "plain");
     symlinkSync(path.join(root, "home"), path.join(root, "home-link"));

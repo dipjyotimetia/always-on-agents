@@ -4,19 +4,22 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, utimesSync, w
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { dispatchTool, executeSystemTool } from "../src/agent/dispatch.js";
+import { dispatchTool } from "../src/agent/dispatch.js";
+import { executeSystemTool } from "../src/agent/system-tools.js";
 import type { Brain } from "../src/agent/types.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { markSessionTainted, openDb, type Db } from "../src/core/db.js";
 import { claimSessionBatch, findTaskEvent, insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { listTasks } from "../src/inbox/tasks.js";
 import { backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
-import { createBackup, listArchives, restoreBackup } from "../src/ops/backup.js";
+import { restoreBackup } from "../src/ops/backup/restore.js";
+import { listArchives } from "../src/ops/backup/files.js";
+import { createBackup } from "../src/ops/backup/create.js";
 import { PRUNE_BATCH, pruneHistory } from "../src/ops/retention.js";
 import { runDispatcher } from "../src/outbox/dispatcher.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
-import { nextCronTime } from "../src/timers/cron.js";
+import { nextCronTime } from "../src/util/cron.js";
 import { createFollowup, createSchedule, fireDueTimers } from "../src/timers/store.js";
 import {
   fundAccount,
@@ -26,7 +29,7 @@ import {
   settleHold,
   walletTotals,
 } from "../src/wallet/ledger.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { saveMcpServer } from "../src/mcp/store.js";
 import { searchTranscripts } from "../src/memory/search.js";
 import { putVault } from "../src/vault/store.js";

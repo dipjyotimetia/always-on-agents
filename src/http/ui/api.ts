@@ -11,7 +11,35 @@ import { loadPolicy, type Policy } from "../../policy/policy.js";
 import { describeRule, standingRuleFor, type RuleDraft, type StandingRule } from "../../policy/rules.js";
 import { resolveSandbox } from "../../tools/sandbox.js";
 import { listAudit } from "../../ops/audit.js";
-import { SUSPICION_FLAGS } from "./types.js";
+import {
+  SUSPICION_FLAGS,
+  type ToolCallRow,
+  type ApprovalContext,
+  type ApprovalRow,
+  type AuditRow,
+  type CatalogResponse,
+  type EventRow,
+  type GoalsResponse,
+  type MemoryFileResponse,
+  type MemoryFileRow,
+  type OutboxRow,
+  type OutreachResponse,
+  type PolicyView,
+  type RoutineRow,
+  type RoutineRunRow,
+  type RoutineWithLastRun,
+  type SchedulesResponse,
+  type StandingRuleRow,
+  type SecretsView,
+  type SessionDetail,
+  type SessionEventRow,
+  type SessionListRow,
+  type SessionRunRow,
+  type TimerRow,
+  type TranscriptEntry,
+  type UsageResponse,
+  type WalletView,
+} from "./types.js";
 import { listToolCalls, type ToolCallFilter } from "../../ops/tool-log.js";
 import { canTrigger, readTrigger } from "../../timers/triggers.js";
 import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
@@ -22,39 +50,11 @@ import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../../timers/routines.js";
 import { errorMessage, InputError } from "../../util/errors.js";
-import { traceUrl } from "../../ops/telemetry.js";
+import { traceUrl } from "../../ops/telemetry/spans.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
-import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
+import { HEARTBEAT_ROUTINE } from "../../timers/heartbeat.js";
 import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
 import { listOffers, outreachState } from "../../outbox/offers.js";
-import type {
-  ToolCallRow,
-  ApprovalContext,
-  ApprovalRow,
-  AuditRow,
-  CatalogResponse,
-  EventRow,
-  GoalsResponse,
-  MemoryFileResponse,
-  MemoryFileRow,
-  OutboxRow,
-  OutreachResponse,
-  PolicyView,
-  RoutineRow,
-  RoutineRunRow,
-  RoutineWithLastRun,
-  SchedulesResponse,
-  StandingRuleRow,
-  SecretsView,
-  SessionDetail,
-  SessionEventRow,
-  SessionListRow,
-  SessionRunRow,
-  TimerRow,
-  TranscriptEntry,
-  UsageResponse,
-  WalletView,
-} from "./types.js";
 
 export type {
   ApprovalRow,
@@ -197,7 +197,7 @@ export function getSessionDetail(db: Db, sessionKey: string, traceUrlTemplate?: 
 type PendingCall = { status: string; sessionKey: string; toolName: string; arguments: string };
 
 /** Adds what the operator should know before deciding to each row; decided calls only keep the origin. */
-export function withApprovalContext<T extends PendingCall>(db: Db, config: Config, rows: T[]): (T & ApprovalContext)[] {
+function withApprovalContext<T extends PendingCall>(db: Db, config: Config, rows: T[]): (T & ApprovalContext)[] {
   const policy = rows.some((row) => row.status === "pending") ? getPolicyView(config).policy : null;
   const taintOf = db.query<{ tainted: number }, [string]>("SELECT tainted FROM sessions WHERE session_key = ?");
   return rows.map((row) => {

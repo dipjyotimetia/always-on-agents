@@ -48,7 +48,7 @@ function fromToolArgs(args: Record<string, unknown>): RoutineInput {
 }
 
 /** Check a routine someone asked for, including that its agent and skill exist. Throws InputError. */
-export function checkRequestedRoutine(config: Config, input: RoutineInput): void {
+function checkRequestedRoutine(config: Config, input: RoutineInput): void {
   const { name, agent, skill } = checkRoutine(input);
   assertNotManaged(name);
   if (skill && !skillExists(config.skillsDir, skill)) throw new InputError(`no approved skill named ${skill}`);

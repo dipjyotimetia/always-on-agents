@@ -1,10 +1,9 @@
-import type { Db } from "../core/db.js";
-import { nowIso, withTransaction } from "../core/db.js";
+import { type Db, nowIso, withTransaction } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";
 import { InputError } from "../util/errors.js";
 import { parseJson } from "../util/json.js";
-import { nextCronTime } from "./cron.js";
-import { setActiveAttributes, spanSync } from "../ops/telemetry.js";
+import { nextCronTime } from "../util/cron.js";
+import { setActiveAttributes, spanSync } from "../ops/telemetry/spans.js";
 
 export type TimerKind = "followup" | "schedule";
 
@@ -22,7 +21,7 @@ export type TimerRow = {
   updated_at: string;
 };
 
-export function countActiveFollowups(db: Db, inboxId: string): number {
+function countActiveFollowups(db: Db, inboxId: string): number {
   const row = db
     .query<{ c: number }, [string]>(
       `SELECT COUNT(*) AS c FROM timers

@@ -27,7 +27,7 @@ export type TriggerCondition = {
   value: string;
 };
 
-export const DEFAULT_MAX_PER_HOUR = 6;
+const DEFAULT_MAX_PER_HOUR = 6;
 const MAX_CONDITIONS = 5;
 const HOUR_MS = 3_600_000;
 /** How far ahead a busy routine's runs may be planned; events past that are set aside. */

@@ -1,8 +1,8 @@
+import type { DiscoveredServer } from "../http/ui/types.js";
 import { z } from "zod";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../agent/types.js";
 import type { Db } from "../core/db.js";
-import { enqueueOutbox } from "../outbox/store.js";
-import { createDeferredCall } from "../permissions/defer.js";
+import { askOperator } from "../permissions/ask.js";
 import { UntrustedError, asError } from "../util/errors.js";
 import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import {
@@ -12,8 +12,8 @@ import {
   parseLocalToolName,
   stripHeaderAnnotations,
 } from "./protocol.js";
-import type { Client } from "./sdk.js";
 import {
+  type Client,
   CONNECT_FIRST,
   UnauthorizedError,
   createMcpClient,
@@ -22,19 +22,20 @@ import {
   transportFor,
 } from "./sdk.js";
 import {
+  listEnabledRuntime,
+  loadMcpRuntime,
+  loadMcpRuntimeByName,
+  recordMcpStatus,
+  type RuntimeMcpServer,
+} from "./store.js";
+import {
   buildInputResponses,
   claimElicitation,
   closeElicitation,
   createElicitation,
   finishElicitation,
-  listEnabledRuntime,
-  loadMcpRuntime,
-  loadMcpRuntimeByName,
-  recordMcpStatus,
   restoreElicitation,
-  type DiscoveredServer,
-  type RuntimeMcpServer,
-} from "./store.js";
+} from "./elicitations.js";
 
 /**
  * A call as it is stored while it waits for approval. It is read back from the
@@ -94,11 +95,6 @@ const LIST_TIMEOUT_MS = 20_000;
 
 const waiters = new Map<string, Waiter>();
 
-export function clearMcpCache(): void {
-  for (const waiter of waiters.values()) waiter.reject(new Error("MCP client cache was cleared"));
-  waiters.clear();
-}
-
 export async function mcpToolDefinitions(db: Db, signal: AbortSignal): Promise<ToolDef[]> {
   const lists = await Promise.all(
     listEnabledRuntime(db).map(async (server) => {
@@ -147,13 +143,13 @@ export async function executeMcpTool(
           "needs operator approval. Do not retry; include this request in your report so the parent agent can ask for approval.",
         );
       }
-      const deferred = opts.guard(() => deferCall(opts.db, server, prepared, opts.inboxId, opts.sessionKey));
+      const deferredId = opts.guard(() => deferCall(opts.db, server, prepared, opts.inboxId, opts.sessionKey));
       return {
         toolCallId: opts.call.id,
         ok: true,
-        content: `deferred:${deferred.id}`,
+        content: `deferred:${deferredId}`,
         deferred: true,
-        deferredId: deferred.id,
+        deferredId,
       };
     }
     const result = await invoke(opts.db, server, prepared, opts.signal, opts.inboxId, opts.sessionKey);
@@ -529,21 +525,19 @@ function describe(client: Client): DiscoveredServer {
   };
 }
 
-function deferCall(db: Db, server: RuntimeMcpServer, prepared: PreparedCall, inboxId: string, sessionKey: string) {
-  const row = createDeferredCall(db, {
-    inboxId,
-    sessionKey,
-    toolName: "mcp_tool",
-    args: { serverId: server.id, prepared },
-  });
-  enqueueOutbox(db, {
-    inboxId,
-    channel: "approval",
-    body: `Approval required for MCP ${server.name} ${prepared.label} (${row.id})`,
-    meta: { deferredId: row.id, toolName: "mcp_tool", sessionKey },
-    idempotencyKey: `approval:${row.id}`,
-  });
-  return row;
+function deferCall(
+  db: Db,
+  server: RuntimeMcpServer,
+  prepared: PreparedCall,
+  inboxId: string,
+  sessionKey: string,
+): string {
+  return askOperator(
+    db,
+    { inboxId, sessionKey, toolName: "mcp_tool", args: { serverId: server.id, prepared } },
+    (id) => `Approval required for MCP ${server.name} ${prepared.label} (${id})`,
+    {},
+  );
 }
 
 /**

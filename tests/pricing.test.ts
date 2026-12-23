@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { withFallback } from "../src/agent/brains/factory.js";
 import type { Brain, BrainInput, BrainOutput } from "../src/agent/types.js";
 import type { Config } from "../src/core/config.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { callCost, costOf, priceFor, pricingFileStatus } from "../src/ops/pricing.js";
 import { pricingDoctor } from "../src/ops/pricing-report.js";

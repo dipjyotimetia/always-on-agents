@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { numberField, stringField } from "../util/json.js";
-import { lockWorkspace, realResolve, within, writeWorkspaceFile } from "./fs.js";
+import { lockWorkspace, writeWorkspaceFile } from "./fs.js";
+import { realResolve, within } from "../util/paths.js";
 import { textWindow } from "./web.js";
 
 /** An email attachment as its provider serves it. */

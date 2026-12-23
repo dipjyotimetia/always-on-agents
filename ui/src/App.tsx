@@ -9,7 +9,7 @@ import { AuthProvider, useAuth } from "./lib/auth.js";
 import { LiveProvider } from "./lib/live.js";
 import { VIEW_IDS } from "./lib/route.js";
 import { useRoute } from "./lib/use-route.js";
-import { preloadViews, VIEW_COMPONENTS } from "./lib/views.js";
+import { preloadViews, VIEW_COMPONENTS } from "./view-registry.js";
 
 function Signed() {
   const { expire } = useAuth();

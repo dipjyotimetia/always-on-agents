@@ -34,16 +34,20 @@ Event flow: ingress (HTTP `POST /events`, CLI, Discord, email, control UI, fired
 
 Key cross-cutting ideas:
 
-- **Engines** (`ENGINE`): `native` (`src/agent/loop.ts`, provider-neutral, brains in `src/agent/brains/`) or `claude-agent-sdk` (`src/agent/sdk-engine.ts`, policy enforced via `PreToolUse` hook + `canUseTool`; runtime tools exposed as an in-process `runtime` MCP server).
+- **Engines** (`ENGINE`): `native` (`src/agent/loop.ts`, provider-neutral, brains in `src/agent/brains/`) or `claude-agent-sdk` (`src/agent/sdk-engine.ts`, parts in `src/agent/sdk/`; policy enforced via the `PreToolUse` hook + `canUseTool` in `sdk/gate.ts`; runtime tools exposed as an in-process `runtime` MCP server).
 - **Policy and approvals**: every tool call goes through `src/policy/policy.ts` (allow/ask/deny). `ask` stores the exact arguments, ends the run, and `src/permissions/execute-approved.ts` runs them exactly once after approval.
-- **Taint**: sessions that read untrusted content (webhooks, email, web, MCP) are tainted; tools in `escalateWhenTainted` then need approval, and telemetry withholds their content. Wrap external output with `wrapUntrusted` (see `web_fetch` in `src/agent/dispatch.ts`).
+- **Taint**: sessions that read untrusted content (webhooks, email, web, MCP) are tainted; tools in `escalateWhenTainted` then need approval, and telemetry withholds their content. Wrap external output with `wrapUntrusted` from `src/policy/untrusted.ts` (see `web_fetch` in `src/agent/system-tools.ts`).
 - **Secrets**: the model never sees values; `src/secrets/broker.ts` injects, redacts and audits (1Password, env, or local `vault:` entries).
-- **Wiring**: `src/core/runtime.ts` constructs and connects every service; `src/core/config.ts` is a flat `Config` built from env.
+- **Layers**: shared → foundation → state → capabilities → engine → operations → http → composition → entry. A file imports only from its own layer or an earlier one. The table is in `docs/architecture.md`; `tests/architecture.test.ts` enforces it.
+- **Wiring**: `src/runtime/runtime.ts` constructs and connects every service; `src/core/config.ts` is a flat `Config` built from env (readers in `env.ts`, checks in `config-checks.ts`).
 - **UI/server contract**: `src/http/ui/types.ts` holds every response shape and imports nothing; `src/http/ui/contract.ts` is the route table (method, path, `zod/mini` schemas for params/query/body, response type) that `src/http/control.ts` dispatches through and the UI (`call(api.<route>, …)`) and remote CLI call through. New routes go in the contract first. The UI must never import anything reaching `node:*` or `bun:sqlite`.
 - **Plugins**: `src/plugins/types.ts` is the interface, `host.ts` runs what `DATA_DIR/plugins.json` turns on. Events are source `plugin`, always untrusted, one run each.
 
 ## Rules that are easy to break
 
+- **Structure.** `bun test tests/architecture.test.ts` takes under a second: run it after adding, moving or exporting anything. It checks layers, which files may use a package, `process.env`, `console` or a child process, who writes each table, dead exports, and that `docs/architecture.md` names every file. The message says what to do. Fix the code, not the rule; when the structure is meant to change, say so in the pull request.
+- **Size.** Lint stops a function at complexity 30, 200 lines, 6 parameters or 4 levels of nesting, and a file at 900 lines of code. Split by responsibility; never raise a limit or silence it.
+- **One owner.** Before writing a helper or a query, look for the module that owns it (the module map in `docs/architecture.md`). Change a table through its owner's functions.
 - Strict TS with `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` (spread conditionally instead of assigning `undefined`), `noPropertyAccessFromIndexSignature`, `verbatimModuleSyntax` (`import type`), and `erasableSyntaxOnly` (no enums, namespaces, or constructor parameter properties). Imports use `.js` extensions.
 - `bun lint` errors on `any`, non-null assertions (allowed in tests), unsafe/useless `as` casts, floating promises (await or `void`), and non-`node:` builtin imports, unsafe use of `any`, shadowed names, import cycles, and tests without an assertion. Do not trust `bun lint --fix`: read its diff. Use `textOf`/`asError` instead of `String(value)`, `db.query` instead of `db.prepare`, and `Bun.sleep`. Parse unknown data with zod or guards in `src/util/json.ts`.
 - Contracts implemented by code/tests (`Brain`, `ChatAdapter`, `Connector`, `Config` slices) are `interface`s; unions, function types and plain data are `type`. `Config` stays flat — extend slices, don't nest.
@@ -52,7 +56,7 @@ Key cross-cutting ideas:
 
 ## Extension checklists
 
-`docs/development.md` has step-by-step checklists for adding a tool (`TOOL_DEFS` in `tool-registry.ts` or `SYSTEM_TOOLS` in `dispatch.ts`, a `DEFAULT_POLICY` entry, taint handling, `PARENT_ONLY`, SDK engine exposure), a model provider (`Brain` interface, `factory.ts`, config, `BUILTIN_PRICES` in `src/ops/pricing.ts`), a chat adapter or connector (`src/gateway/`), a plugin (`src/plugins/builtin/`), and schema changes. Follow them — each touches several files that are easy to miss.
+`docs/development.md` has step-by-step checklists for adding a tool (`src/agent/catalog/`, `tool-sets.ts`, `system-tools.ts`, a `DEFAULT_POLICY` entry, taint handling, `PARENT_ONLY`, SDK engine exposure), a model provider (`Brain` interface, `factory.ts`, config, `BUILTIN_PRICES` in `src/ops/pricing.ts`), a chat adapter or connector (`src/gateway/`), a plugin (`src/plugins/builtin/`), and schema changes. Follow them — each touches several files that are easy to miss.
 
 ## Docs
 

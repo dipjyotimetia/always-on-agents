@@ -2,7 +2,7 @@ import type { Config } from "../core/config.js";
 import { nowIso, withTransaction, type Db } from "../core/db.js";
 
 /** One million micro-USD is one US dollar. Amounts in the ledger are integers. */
-export const MICRO_USD = 1_000_000;
+const MICRO_USD = 1_000_000;
 
 const ACCOUNT = /^(inbox|session):[A-Za-z0-9_.:@/-]{1,160}$/;
 const IDEMPOTENCY = /^[\w.:@#/-]{1,200}$/;
@@ -187,16 +187,6 @@ export function walletView(db: Db, account: string, limit = 20): WalletView {
 
 export function fundAccount(db: Db, post: Post): Entry {
   return postEntry(db, { ...normalize(post), kind: "fund" });
-}
-
-export function debitAccount(db: Db, post: Post): Entry {
-  const input = normalize(post);
-  return withTransaction(db, () => {
-    const existing = findKey(db, input.accountId, input.idempotencyKey);
-    if (existing) return samePost(existing, "debit", input.amount);
-    assertAvailable(db, input.accountId, input.amount);
-    return insertEntry(db, { ...input, kind: "debit" });
-  });
 }
 
 export function placeHold(db: Db, post: Post & { ttlMs: number }): Entry {

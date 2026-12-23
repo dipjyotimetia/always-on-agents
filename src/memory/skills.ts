@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseFrontmatter } from "../agent/custom-agents.js";
+import { parseFrontmatter } from "../util/frontmatter.js";
 import { InputError } from "../util/errors.js";
 
 /**

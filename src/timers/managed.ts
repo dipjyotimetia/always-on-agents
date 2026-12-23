@@ -1,4 +1,4 @@
-import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
+import { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "./heartbeat.js";
 import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
 import type { ManagedRoutine } from "../http/ui/types.js";

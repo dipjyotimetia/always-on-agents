@@ -13,7 +13,7 @@ import { tracedComplete } from "../src/agent/traced.js";
 import { signInWithOpenRouter } from "../src/cli/openrouter.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { chooseModel, dropModelChoice } from "../src/core/model-choice.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { DashboardSnapshot, ModelProvidersResponse } from "../src/http/ui/types.js";
 import { insertEvent } from "../src/inbox/store.js";

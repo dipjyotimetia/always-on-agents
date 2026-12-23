@@ -5,8 +5,8 @@ import type { Config } from "../core/config.js";
 import { executeRemote } from "./executor-client.js";
 import { runProcess } from "./process.js";
 import { networkEnv } from "./proxy.js";
-import { realResolve, within } from "./fs.js";
-import { span } from "../ops/telemetry.js";
+import { realResolve, within } from "../util/paths.js";
+import { span } from "../ops/telemetry/spans.js";
 
 export type CommandResult = {
   exitCode: number | null;
@@ -59,10 +59,6 @@ export function probeBwrap(): BwrapProbe {
     };
   }
   return probe;
-}
-
-export function hasBwrap(): boolean {
-  return probeBwrap().ok;
 }
 
 /** Variables a sandboxed command may inherit. Everything else, including API keys, is dropped. */
@@ -291,16 +287,14 @@ async function runCommandInner(config: Config, opts: RunCommandOptions): Promise
         ] as const)
       : (["/bin/sh", ["-c", opts.command]] as const);
 
-  return runProcess(
-    file,
-    argv,
+  return runProcess(file, argv, {
     cwd,
-    mode === "bwrap" && !viaSpawn ? {} : env,
+    env: mode === "bwrap" && !viaSpawn ? {} : env,
     timeoutMs,
-    config.maxToolOutputBytes,
-    mode !== "none",
-    opts.signal,
-  );
+    outputLimit: config.maxToolOutputBytes,
+    sandboxed: mode !== "none",
+    signal: opts.signal,
+  });
 }
 
 export function formatCommandResult(result: CommandResult): string {

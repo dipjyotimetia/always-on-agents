@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
-import { checkRateLimit } from "../http/ratelimit.js";
+import { checkRateLimit } from "../core/ratelimit.js";
 import { safeMcpMessage } from "./sdk.js";
 import { finishOauth } from "./bridge.js";
 
