@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>dipjyotimetia/repo-index"
+  ],
+  "packageRules": [
+    {
+      "description": "package.json and the Dockerfile must use the same Bun version",
+      "matchPackageNames": [
+        "bun",
+        "oven/bun",
+        "@types/bun"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "bun runtime"
+    }
+  ]
+}
