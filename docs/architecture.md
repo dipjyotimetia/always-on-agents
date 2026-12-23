@@ -194,6 +194,22 @@ Beyond the primitives above, the runtime implements the patterns in LangChain's 
 
 Goals feed a trusted routine, so `set_goal` needs approval in untrusted sessions and goals written there keep an `inferred_untrusted` mark.
 
+### Why there is no vector or graph store
+
+Notes are files, and recall is a word search over them. On 2026-12-23 the alternatives were measured on the [LoCoMo](https://github.com/snap-research/locomo) conversations: the facts that come with the data set as notes, and its 1,311 questions whose evidence is in those facts. The numbers say how often at least one fact that answers the question, and every such fact, was found. No model answered anything, so they are not LoCoMo scores.
+
+| Ranking of the same parts of notes | 5 parts, 2,000 characters | 8 parts |
+| --- | --- | --- |
+| Words (what the runtime does) | 78.5% / 67.6% | 87.4% / 76.5% |
+| Words, then notes linked by shared rare words | 78.3% / 67.3% | 87.5% / 76.6% |
+| Embeddings alone (all-MiniLM-L6-v2) | 67.2% / 56.5% | 81.2% / 70.9% |
+| Words and embeddings | 79.6% / 67.6% | 90.2% / 79.9% |
+
+- **More room beat a better index**, so recall went from the first column to 8 parts within 4,000 characters (87.0% / 76.4%). That is about 500 more tokens for a message that matches many notes.
+- **Embeddings** add about three points. They cost a model of 90 MB with a native library of up to 290 MB in every install, or sending every note to an embedding service. The agent also sees the list of notes and can search again in other words, which this test does not count. Worth another look when real questions are missed because of their wording.
+- **Links between notes** added nothing. This was a simple graph built without a model; one built by a model was not tried. It would cost a model call for each note. Mem0 [removed graph stores](https://docs.mem0.ai/migration/oss-v2-to-v3) from its open-source version.
+- **Mem0** brings a second store and its own model calls. It now [only adds facts](https://docs.mem0.ai/migration/oss-v2-to-v3) and keeps outdated ones next to new ones, where the dream routine replaces them. Nor does it know which facts came from untrusted content, which decides here what may enter a prompt.
+
 ## Event lifecycle
 
 1. **Ingest.** An event arrives from `POST /events`, a service's webhook (`POST /hooks/<name>`), a plugin, `nightporter ingest`, a Discord message, an email, a control UI message, a fired timer or routine, an approval decision, or a background task. It is written to the inbox in one transaction. A second event with the same inbox ID, source and source ID is not inserted again. An event that matches a [routine's trigger](operations.md#start-on-an-event) is tied to that routine in the same transaction, delayed if the routine is at its hourly limit, and later runs in a batch of its own.

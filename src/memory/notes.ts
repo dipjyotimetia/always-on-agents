@@ -127,6 +127,9 @@ function searchWords(query: string): string[] {
   return [...new Set(words)].filter((word) => word.length > 1 && !COMMON.has(word)).slice(0, 32);
 }
 
+/** A line of more than PART_CHARS in pieces that end between words where they can. */
+const PIECES = new RegExp(`.{1,${PART_CHARS}}(?:\\s+|$)|.{1,${PART_CHARS}}`, "gu");
+
 /** A note in parts of a few lines, each under the heading it belongs to. */
 function partsOf(note: Note): { heading: string; text: string }[] {
   const parts: { heading: string; text: string }[] = [];
@@ -136,7 +139,8 @@ function partsOf(note: Note): { heading: string; text: string }[] {
     if (text.trim()) parts.push({ heading, text: text.trim() });
     text = "";
   };
-  for (const line of note.body.split("\n")) {
+  const lines = note.body.split("\n").flatMap((line) => (line.length > PART_CHARS ? (line.match(PIECES) ?? []) : line));
+  for (const line of lines) {
     const title = line.match(/^#{1,6}\s+(.+)/)?.[1];
     if (title !== undefined || text.length + line.length > PART_CHARS) flush();
     if (title === undefined) text += `${line}\n`;
@@ -197,8 +201,9 @@ export function searchNotes(
   return { hits, untrusted };
 }
 
-const RECALL_LIMIT = 5;
-const RECALL_CHARS = 2_000;
+/** Measured: docs/architecture.md, "Why there is no vector or graph store". */
+const RECALL_LIMIT = 8;
+const RECALL_CHARS = 4_000;
 const RECALLED = /\n*<<<RECALLED_NOTES>>>[\s\S]*?<<<END_RECALLED_NOTES>>>/g;
 
 /**
@@ -214,7 +219,9 @@ export function recallNotes(db: Db, memoryDir: string, said: string, seen: reado
     const line = `[${hit.path}, updated ${hit.updated}] ${hit.heading}\n${text}`;
     if (ALWAYS_SHOWN.has(hit.path) || hit.path.startsWith(`${GOALS_DIR}/`) || seen.some((item) => item.includes(text)))
       continue;
-    if (lines.length === RECALL_LIMIT || size + line.length > RECALL_CHARS) break;
+    if (lines.length === RECALL_LIMIT) break;
+    // A later, shorter part may still fit.
+    if (size + line.length > RECALL_CHARS) continue;
     size += line.length;
     lines.push(line);
   }
