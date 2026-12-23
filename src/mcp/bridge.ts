@@ -1,3 +1,4 @@
+import type { DiscoveredServer } from "../http/ui/types.js";
 import { z } from "zod";
 import type { ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../agent/types.js";
 import type { Db } from "../core/db.js";
@@ -21,19 +22,20 @@ import {
   transportFor,
 } from "./sdk.js";
 import {
+  listEnabledRuntime,
+  loadMcpRuntime,
+  loadMcpRuntimeByName,
+  recordMcpStatus,
+  type RuntimeMcpServer,
+} from "./store.js";
+import {
   buildInputResponses,
   claimElicitation,
   closeElicitation,
   createElicitation,
   finishElicitation,
-  listEnabledRuntime,
-  loadMcpRuntime,
-  loadMcpRuntimeByName,
-  recordMcpStatus,
   restoreElicitation,
-  type DiscoveredServer,
-  type RuntimeMcpServer,
-} from "./store.js";
+} from "./elicitations.js";
 
 /**
  * A call as it is stored while it waits for approval. It is read back from the

@@ -208,7 +208,7 @@ export interface LimitsConfig {
   stallRepeatLimit: number;
 }
 
-/** HTTP listener, operator auth, and Tailscale identity. */
+/** HTTP listener and operator auth. */
 export interface HttpConfig {
   host: string;
   port: number;
@@ -246,6 +246,10 @@ export interface HttpConfig {
   publicOrigin: string | undefined;
   /** Listen on a Unix socket (mode 0600) instead of TCP. */
   socketPath: string | undefined;
+}
+
+/** Who on the tailnet may operate the agent, and how to reach tailscaled. */
+export interface TailscaleConfig {
   /**
    * Tailscale logins (user@example.com) allowed to operate the UI without the
    * operator secret. Empty disables Tailscale identity auth.
@@ -409,6 +413,7 @@ export interface Config
     ModelConfig,
     LimitsConfig,
     HttpConfig,
+    TailscaleConfig,
     WorkerConfig,
     SandboxConfig,
     GatewayConfig,
@@ -569,6 +574,11 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     trustedProxies: overrides.trustedProxies ?? envList("TRUSTED_PROXIES", [], /,/),
     publicOrigin: overrides.publicOrigin ?? (envString("PUBLIC_ORIGIN") || undefined),
     socketPath: overrides.socketPath ?? envString("SOCKET_PATH"),
+  };
+}
+
+function tailscaleConfig(overrides: Partial<Config>): TailscaleConfig {
+  return {
     tailscaleUsers: (
       overrides.tailscaleUsers ??
       envMatching("TAILSCALE_USERS", /^[^@\s]+@[^@\s]+$/, "a full login such as you@example.com or you@github", /,/)
@@ -742,6 +752,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...modelConfig(overrides, dataDir),
     ...limitsConfig(overrides),
     ...httpConfig(overrides),
+    ...tailscaleConfig(overrides),
     ...workerConfig(overrides),
     ...sandboxConfig(overrides),
     ...gatewayConfig(overrides),

@@ -180,7 +180,40 @@ async function refusedUrl(config: Config, name: string, input: Record<string, un
   }
 }
 
-type Precheck = PolicyVerdict;
+/** The real path a file tool is about to touch, if it names one. Throws when it may not touch it. */
+function resolveTarget(config: Config, name: string, input: Record<string, unknown>, cwd?: string): string | undefined {
+  const named = stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
+  const target = named === undefined ? undefined : namedPath(config, name, named, cwd);
+  if (MEMORY_PATH_TOOLS.has(name)) {
+    return named === undefined ? undefined : realResolve(path.resolve(config.memoryDir, named));
+  }
+  if (WRITE_TOOLS.has(name)) {
+    if (!target) throw new Error("missing file path");
+    return resolveForWrite(config, target);
+  }
+  if (SEARCH_TOOLS.has(name)) {
+    const folder = resolveForSearch(config, target ?? cwd ?? ".");
+    if (name === "Glob") resolveForSearch(config, globBase(folder, argText(input, "pattern")));
+    return folder;
+  }
+  return READ_TOOLS.has(name) && target ? resolveForRead(config, target) : undefined;
+}
+
+/** What the policy decided for a Bash call, adjusted for the folder it runs in and the sandbox there is. */
+function shellVerdict(config: Config, verdict: PolicyVerdict, command: string, cwd?: string): PolicyVerdict {
+  if (verdict.decision === "deny") return verdict;
+  if (!verdict.fixed && isWorkspaceCd(config, command, cwd)) {
+    return { decision: "allow", reason: "only changes to a workspace folder" };
+  }
+  if (verdict.decision !== "allow") return verdict;
+  const problem =
+    resolveSandbox(config) === "none"
+      ? "no sandbox is available"
+      : startsGit(command)
+        ? untrustedGitDir(config, cwd)
+        : undefined;
+  return problem ? { decision: "ask", reason: `${verdict.reason}; raised to ask because ${problem}` } : verdict;
+}
 
 /** Path rules and the operator policy for one SDK tool call. Shared by the hook and canUseTool. */
 function precheck(
@@ -188,22 +221,10 @@ function precheck(
   name: string,
   input: Record<string, unknown>,
   cwd?: string,
-): Precheck {
+): PolicyVerdict {
   let resolvedPath: string | undefined;
   try {
-    const named = stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
-    const target = named === undefined ? undefined : namedPath(opts.config, name, named, cwd);
-    if (MEMORY_PATH_TOOLS.has(name)) {
-      if (named !== undefined) resolvedPath = realResolve(path.resolve(opts.config.memoryDir, named));
-    } else if (WRITE_TOOLS.has(name)) {
-      if (!target || !named) return { decision: "deny", reason: "missing file path" };
-      resolvedPath = resolveForWrite(opts.config, target);
-    } else if (SEARCH_TOOLS.has(name)) {
-      resolvedPath = resolveForSearch(opts.config, target ?? cwd ?? ".");
-      if (name === "Glob") resolveForSearch(opts.config, globBase(resolvedPath, argText(input, "pattern")));
-    } else if (READ_TOOLS.has(name) && target) {
-      resolvedPath = resolveForRead(opts.config, target);
-    }
+    resolvedPath = resolveTarget(opts.config, name, input, cwd);
   } catch (error) {
     return { decision: "deny", reason: errorMessage(error) };
   }
@@ -228,22 +249,7 @@ function precheck(
   ) {
     return { decision: "allow", reason: "reads a public address this run was given" };
   }
-  if (
-    name === "Bash" &&
-    verdict.decision !== "deny" &&
-    !verdict.fixed &&
-    isWorkspaceCd(opts.config, argText(input, "command"), cwd)
-  ) {
-    return { decision: "allow", reason: "only changes to a workspace folder" };
-  }
-  if (name === "Bash" && verdict.decision === "allow" && resolveSandbox(opts.config) === "none") {
-    return { decision: "ask", reason: `${verdict.reason}; raised to ask because no sandbox is available` };
-  }
-  if (name === "Bash" && verdict.decision === "allow" && startsGit(argText(input, "command"))) {
-    const problem = untrustedGitDir(opts.config, cwd);
-    if (problem) return { decision: "ask", reason: `${verdict.reason}; raised to ask because ${problem}` };
-  }
-  return verdict;
+  return name === "Bash" ? shellVerdict(opts.config, verdict, argText(input, "command"), cwd) : verdict;
 }
 
 /** Tools whose output is untrusted content. */
@@ -293,7 +299,7 @@ export function createPolicyHook(opts: {
         ? undefined
         : ((await refusedUrl(opts.config, name, args)) ??
           (await refusedSearch(opts, name, args, input.cwd, checked.decision === "ask")));
-    const verdict: Precheck = refused === undefined ? checked : { decision: "deny", reason: refused };
+    const verdict: PolicyVerdict = refused === undefined ? checked : { decision: "deny", reason: refused };
     opts.folders?.set(input.tool_use_id, commandFolder(opts.config.workspaceDir, input.cwd));
     opts.taints?.set(input.tool_use_id, opts.taint.value);
     const { db } = opts;

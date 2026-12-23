@@ -1,6 +1,13 @@
 import { isStringArray, numberField, recordOrEmpty, stringField } from "../../../util/json.js";
-import { definePlugin, RetryLater, type Plugin, type PluginContext, type PluginParts } from "../../types.js";
-import { createXClient, type RawPost, XHttpError } from "./client.js";
+import {
+  definePlugin,
+  RetryLater,
+  type Plugin,
+  type PluginContext,
+  type PluginParts,
+  type PluginTool,
+} from "../../types.js";
+import { createXClient, type RawPost, type XClient, XHttpError } from "./client.js";
 import { handle, MIN_PAGE_SIZE, settingsSchema, type XSettings } from "./settings.js";
 import { asError } from "../../../util/errors.js";
 
@@ -168,7 +175,7 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
           if (newest === undefined || BigInt(post.id) > BigInt(newest)) newest = post.id;
           if (recent.has(post.id)) continue;
           recent.add(post.id);
-          fresh.push(view(post, source));
+          fresh.push(view(state, post, source));
         }
         if (newest !== undefined && newest !== cursor.since) state.set(cursorKey(source), { ...cursor, since: newest });
       }
@@ -193,19 +200,6 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
     });
   }
 
-  function view(post: RawPost, source?: Source): Post {
-    const name = post.author_id === undefined ? undefined : state.get(`name:${post.author_id}`);
-    const author = typeof name === "string" ? name : source?.kind === "account" ? source.handle : undefined;
-    const text = post.note_tweet?.text ?? post.note_post?.text ?? post.text;
-    return {
-      id: post.id,
-      author: author ? `@${author}` : "unknown",
-      at: post.created_at ?? "",
-      text: text.length > MAX_POST_TEXT ? `${text.slice(0, MAX_POST_TEXT)}…` : text,
-      url: `https://x.com/${author ?? "i"}/status/${post.id}`,
-    };
-  }
-
   function pausedForToday(): void {
     context.notify(
       `X: today's limit of ${settings.maxPostsPerDay} posts is reached, so checks pause until midnight UTC. ` +
@@ -217,45 +211,7 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
 
   return {
     poll: { everySeconds: settings.everyMinutes * 60, run: check },
-    tools: [
-      {
-        name: "recent_posts",
-        description:
-          "Read the latest posts of one X account. Each post read costs money and counts toward the daily limit.",
-        input: {
-          type: "object",
-          properties: {
-            account: { type: "string", description: "The handle, such as @example." },
-            count: {
-              type: "integer",
-              minimum: MIN_PAGE_SIZE,
-              maximum: 50,
-              description: "How many posts, 5 to 50 (default 10).",
-            },
-          },
-          required: ["account"],
-        },
-        readOnly: true,
-        async run(args, signal) {
-          const account = handle.parse(stringField(args, "account") ?? "").toLowerCase();
-          const count = Math.min(50, Math.max(MIN_PAGE_SIZE, Math.trunc(numberField(args, "count") ?? 10)));
-          if (remaining() < count)
-            throw new Error(
-              `only ${Math.max(0, remaining())} posts are left of today's limit of ${settings.maxPostsPerDay}`,
-            );
-          await resolveHandles([account], signal);
-          const id = state.get(`id:${account}`);
-          if (typeof id !== "string") throw new Error(`there is no X account @${account}`);
-          const page = await posts(`/2/users/${id}/tweets`, { max_results: String(count), exclude }, signal);
-          const found = page.posts.map((post) => view(post, { kind: "account", handle: account }));
-          return JSON.stringify(
-            found.map(({ id: _id, ...post }) => post),
-            null,
-            1,
-          );
-        },
-      },
-    ],
+    tools: [recentPostsTool(context, x, exclude)],
     status: () => [
       {
         label: "Following",
@@ -267,5 +223,63 @@ function xParts(context: PluginContext<XSettings>, doFetch: typeof fetch, now: (
       { label: "Posts read today", value: `${x.readToday()} of ${settings.maxPostsPerDay}` },
       ...[...problems].map(([label, value]) => ({ label, value, problem: true })),
     ],
+  };
+}
+
+/** The tool that reads one account's latest posts, whether or not it is followed. */
+function recentPostsTool(
+  { settings, state }: PluginContext<XSettings>,
+  { remaining, posts, resolveHandles }: XClient,
+  exclude: string | undefined,
+): PluginTool {
+  return {
+    name: "recent_posts",
+    description:
+      "Read the latest posts of one X account. Each post read costs money and counts toward the daily limit.",
+    input: {
+      type: "object",
+      properties: {
+        account: { type: "string", description: "The handle, such as @example." },
+        count: {
+          type: "integer",
+          minimum: MIN_PAGE_SIZE,
+          maximum: 50,
+          description: "How many posts, 5 to 50 (default 10).",
+        },
+      },
+      required: ["account"],
+    },
+    readOnly: true,
+    async run(args, signal) {
+      const account = handle.parse(stringField(args, "account") ?? "").toLowerCase();
+      const count = Math.min(50, Math.max(MIN_PAGE_SIZE, Math.trunc(numberField(args, "count") ?? 10)));
+      if (remaining() < count)
+        throw new Error(
+          `only ${Math.max(0, remaining())} posts are left of today's limit of ${settings.maxPostsPerDay}`,
+        );
+      await resolveHandles([account], signal);
+      const id = state.get(`id:${account}`);
+      if (typeof id !== "string") throw new Error(`there is no X account @${account}`);
+      const page = await posts(`/2/users/${id}/tweets`, { max_results: String(count), exclude }, signal);
+      const found = page.posts.map((post) => view(state, post, { kind: "account", handle: account }));
+      return JSON.stringify(
+        found.map(({ id: _id, ...post }) => post),
+        null,
+        1,
+      );
+    },
+  };
+}
+
+function view(state: PluginContext<XSettings>["state"], post: RawPost, source: Source): Post {
+  const name = post.author_id === undefined ? undefined : state.get(`name:${post.author_id}`);
+  const author = typeof name === "string" ? name : source.kind === "account" ? source.handle : undefined;
+  const text = post.note_tweet?.text ?? post.note_post?.text ?? post.text;
+  return {
+    id: post.id,
+    author: author ? `@${author}` : "unknown",
+    at: post.created_at ?? "",
+    text: text.length > MAX_POST_TEXT ? `${text.slice(0, MAX_POST_TEXT)}…` : text,
+    url: `https://x.com/${author ?? "i"}/status/${post.id}`,
   };
 }

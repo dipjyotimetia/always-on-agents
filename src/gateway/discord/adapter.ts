@@ -79,6 +79,12 @@ export type DiscordOptions = {
   retryMs?: number;
 };
 
+/** The chat a message answers, if it came from one. */
+function targetChannel(message: Delivery): string | undefined {
+  const sessionKey = stringField(message.meta, "sessionKey") ?? "";
+  return sessionKey.match(/^chat:discord:(\d+)$/)?.[1];
+}
+
 export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   handleDispatch(type: string, data: unknown): Promise<void>;
 } {
@@ -241,11 +247,6 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageCreateSchema, data, "discord MESSAGE_CREATE"));
     else if (type === "INTERACTION_CREATE")
       await onInteraction(expectShape(interactionCreateSchema, data, "discord INTERACTION_CREATE"));
-  }
-
-  function targetChannel(message: Delivery): string | undefined {
-    const sessionKey = stringField(message.meta, "sessionKey") ?? "";
-    return sessionKey.match(/^chat:discord:(\d+)$/)?.[1];
   }
 
   async function deliverTo(message: Delivery, signal: AbortSignal, onPosted: () => void): Promise<void> {

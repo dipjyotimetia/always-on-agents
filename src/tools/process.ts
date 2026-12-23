@@ -1,16 +1,23 @@
 import { spawn } from "node:child_process";
 import type { CommandResult } from "./sandbox.js";
 
+type ProcessOptions = {
+  cwd: string;
+  env: Record<string, string>;
+  timeoutMs: number;
+  /** Bytes kept of each stream. */
+  outputLimit: number;
+  /** Only reported in the result: the caller builds the sandbox into the command. */
+  sandboxed: boolean;
+  signal?: AbortSignal | undefined;
+  /** Runs when the process was cut off, for what killing it leaves behind. */
+  cleanup?: () => Promise<void>;
+};
+
 export async function runProcess(
   file: string,
   argv: readonly string[],
-  cwd: string,
-  env: Record<string, string>,
-  timeoutMs: number,
-  limit: number,
-  sandboxed: boolean,
-  abort?: AbortSignal,
-  cleanup?: () => Promise<void>,
+  { cwd, env, timeoutMs, outputLimit, sandboxed, signal: abort, cleanup }: ProcessOptions,
 ): Promise<CommandResult> {
   abort?.throwIfAborted();
   return await new Promise<CommandResult>((resolve, reject) => {
@@ -25,7 +32,7 @@ export async function runProcess(
     // Bound bytes per stream, including when UTF-8 spans multiple chunks.
     const capture = (stream: typeof child.stdout) => {
       const chunks: Buffer[] = [];
-      let remaining = limit;
+      let remaining = outputLimit;
       stream.on("data", (chunk: Buffer) => {
         if (chunk.length > remaining) truncated = true;
         if (remaining > 0) chunks.push(chunk.subarray(0, remaining));

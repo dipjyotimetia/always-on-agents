@@ -61,6 +61,8 @@ type SdkRun = {
   /** The background task this run belongs to. */
   task: InboxEvent | undefined;
   isTask: boolean;
+  /** The task asked to start without the conversation so far. */
+  fresh: boolean;
   taint: { value: boolean };
   guard: <T>(work: () => T) => T;
   links: SeenLinks;
@@ -68,19 +70,15 @@ type SdkRun = {
   effects: RunEffects;
 };
 
-export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
-  const { db, config, inboxId, sessionKey, events } = opts;
-  const preflight = prepareRoutine(db, config, inboxId, events);
-  if (preflight.kind === "skip") return finishWithoutModel(opts, preflight.outcome, preflight.effect);
-  const routine = preflight.kind === "run" ? preflight.routine : undefined;
+/** What this run works with: the agent and task it is for, its policy, and whether its session is trusted. */
+async function openRun(opts: SdkRunOptions, routine: SdkRun["routine"]): Promise<SdkRun> {
+  const { db, inboxId, sessionKey, events } = opts;
   const guard = <T>(work: () => T): T => (opts.guard ? opts.guard(work) : work());
   const services = opts.services ?? {};
   const policy = services.policy ?? DEFAULT_POLICY;
   const agents = services.agents ?? new Map<string, AgentDefinition>();
-  const memory = loadMemorySnapshot(config.memoryDir);
   const taint = savedTaint(db, inboxId, sessionKey, isSessionTainted(db, inboxId, sessionKey) || eventsTainted(events));
   opts.runSpan?.trackTaint(taint);
-  const session = loadSdkSession(db, inboxId, sessionKey);
   const decisions = await readDecisions({ ...opts, policy, taint, guard });
 
   const task = events.find((event) => event.source === "task") ?? findTaskEvent(db, inboxId, sessionKey);
@@ -89,14 +87,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const agent = agentName ? agents.get(agentName) : undefined;
   if (agentName && !agent) throw new Error(`unknown agent: ${agentName}`);
   if (agent) opts.onAgent?.(agent.name);
-  const model = agent?.model ?? config.anthropicModel;
-  opts.runSpan?.set({
-    "aoa.tainted": taint.value,
-    "gen_ai.provider.name": "anthropic",
-    "gen_ai.request.model": model,
-  });
-
-  const run: SdkRun = {
+  return {
     opts,
     services,
     policy,
@@ -105,12 +96,30 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
     routine,
     task,
     isTask: taskPayload !== undefined,
+    fresh: Boolean(taskPayload?.["fresh"]),
     taint,
     guard,
     links: eventLinks(events),
     decisions,
     effects: {},
   };
+}
+
+export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
+  const { db, config, inboxId, sessionKey, events } = opts;
+  const preflight = prepareRoutine(db, config, inboxId, events);
+  if (preflight.kind === "skip") return finishWithoutModel(opts, preflight.outcome, preflight.effect);
+  const memory = loadMemorySnapshot(config.memoryDir);
+  const session = loadSdkSession(db, inboxId, sessionKey);
+  const run = await openRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
+  const { agent, fresh } = run;
+  const model = agent?.model ?? config.anthropicModel;
+  opts.runSpan?.set({
+    "aoa.tainted": run.taint.value,
+    "gen_ai.provider.name": "anthropic",
+    "gen_ai.request.model": model,
+  });
+
   const abort = new AbortController();
   const toolset = offeredTools(run, abort.signal);
   const calls = toolLog(run);
@@ -124,7 +133,6 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const prompt = requestText(run);
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
-  const { fresh } = recordOrEmpty(taskPayload);
   // The conversation so far, whichever engine ran it. The SDK is told it when it has no transcript of its own.
   const earlier = fresh ? [] : session.messages;
   const told = conversationText(earlier);
@@ -138,7 +146,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
       ? `Earlier in this conversation, for context. What was asked there is already handled:\n${wrapUntrusted(told)}\n\n${prompt}`
       : prompt,
     saved: session.saved,
-    fresh: Boolean(fresh),
+    fresh,
     options: () => ({ ...options, mcpServers: { runtime: toolset.server(), ...mcpServers } }),
     signal: abort.signal,
     isDeferred: () => run.effects.deferredId !== undefined,

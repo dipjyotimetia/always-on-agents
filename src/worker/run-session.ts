@@ -1,6 +1,5 @@
 import type { RunServices } from "../agent/run.js";
-import type { InboxEvent } from "../inbox/store.js";
-import { markEventsDone } from "../inbox/store.js";
+import { type InboxEvent, markEventsDone } from "../inbox/store.js";
 import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
 import { PLUGIN_SOURCE } from "../plugins/host.js";

@@ -291,16 +291,14 @@ async function runCommandInner(config: Config, opts: RunCommandOptions): Promise
         ] as const)
       : (["/bin/sh", ["-c", opts.command]] as const);
 
-  return runProcess(
-    file,
-    argv,
+  return runProcess(file, argv, {
     cwd,
-    mode === "bwrap" && !viaSpawn ? {} : env,
+    env: mode === "bwrap" && !viaSpawn ? {} : env,
     timeoutMs,
-    config.maxToolOutputBytes,
-    mode !== "none",
-    opts.signal,
-  );
+    outputLimit: config.maxToolOutputBytes,
+    sandboxed: mode !== "none",
+    signal: opts.signal,
+  });
 }
 
 export function formatCommandResult(result: CommandResult): string {

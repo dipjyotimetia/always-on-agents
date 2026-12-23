@@ -13,7 +13,7 @@ import { createDiscordAdapter, type DiscordOptions } from "../src/gateway/discor
 import { claimSessionBatch, insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { listTasks, stopTask } from "../src/inbox/tasks.js";
 import { assertFetchableUrl } from "../src/mcp/protocol.js";
-import { buildInputResponses, viewsFor } from "../src/mcp/store.js";
+import { buildInputResponses, viewsFor } from "../src/mcp/elicitations.js";
 import {
   createWebhookDelivery,
   DeliveryRejected,

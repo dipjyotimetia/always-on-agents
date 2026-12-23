@@ -13,7 +13,6 @@ import { createIngressServer } from "../src/http/server.js";
 import type { TailscaleClient } from "../src/ops/tailscale.js";
 import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
 import {
-  listPendingElicitations,
   loadMcpRuntime,
   readPersistedAuth,
   recordMcpStatus,
@@ -21,6 +20,7 @@ import {
   saveMcpToken,
   writePersistedAuth,
 } from "../src/mcp/store.js";
+import { listPendingElicitations } from "../src/mcp/elicitations.js";
 import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
 import { createDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { proposeSkill, rejectSkill, skillExists } from "../src/memory/skills.js";

@@ -300,50 +300,53 @@ export function hardlineViolation(command: string): string | undefined {
   return HARDLINE.find((item) => item.re.test(command) || (plain !== command && item.re.test(plain)))?.label;
 }
 
+function ruleMatches(rule: PolicyRule, input: PolicyInput, command: string | undefined): boolean {
+  if (!globMatch(rule.tool, input.tool)) return false;
+  if (rule.command !== undefined && (command === undefined || !new RegExp(rule.command).test(command))) return false;
+  if (rule.path !== undefined) {
+    const target = pathOf(input);
+    if (target === undefined || !globMatch(rule.path, target)) return false;
+  }
+  if (rule.host === undefined) return true;
+  const host = hostOf(input);
+  return host !== undefined && hostMatch(rule.host, host);
+}
+
+function ruleVerdict(rule: PolicyRule): PolicyVerdict {
+  return {
+    decision: rule.decision,
+    reason: rule.reason ?? `policy rule for ${rule.tool}`,
+    ...(rule.decision === "ask" ? { fixed: true } : {}),
+    ...(rule.path !== undefined || rule.host !== undefined ? { targeted: true } : {}),
+  };
+}
+
+/** What happens to a call that no rule names: the most specific default for its tool. */
+function defaultVerdict(policy: Policy, input: PolicyInput): PolicyVerdict {
+  const key = Object.keys(policy.defaults)
+    .filter((pattern) => globMatch(pattern, input.tool))
+    .sort((a, b) => specificity(b) - specificity(a))[0];
+  const verdict: PolicyVerdict =
+    key === "*" && input.fallback !== undefined && policy.defaults["*"] !== "deny"
+      ? { decision: input.fallback, reason: `default for ${input.tool}` }
+      : { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
+  // A policy.json with its own rules drops the .git rules above, and macOS opens .GIT as
+  // .git. Only a rule the operator wrote for these tools can allow such a write.
+  const writesGit =
+    FILE_WRITE_TOOLS.some((tool) => tool === input.tool) && pathOf(input)?.toLowerCase().split("/").includes(".git");
+  return verdict.decision === "allow" && writesGit
+    ? { decision: "ask", reason: GIT_WRITE_REASON, fixed: true }
+    : verdict;
+}
+
 export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdict {
   const command = commandOf(input);
   if (command !== undefined) {
     const hard = hardlineViolation(command);
     if (hard) return { decision: "deny", reason: `hardline block: ${hard}` };
   }
-  let verdict: PolicyVerdict | undefined;
-  for (const rule of policy.rules) {
-    if (!globMatch(rule.tool, input.tool)) continue;
-    if (rule.command !== undefined && (command === undefined || !new RegExp(rule.command).test(command))) continue;
-    if (rule.path !== undefined) {
-      const target = pathOf(input);
-      if (target === undefined || !globMatch(rule.path, target)) continue;
-    }
-    if (rule.host !== undefined) {
-      const host = hostOf(input);
-      if (host === undefined || !hostMatch(rule.host, host)) continue;
-    }
-    verdict = {
-      decision: rule.decision,
-      reason: rule.reason ?? `policy rule for ${rule.tool}`,
-      ...(rule.decision === "ask" ? { fixed: true } : {}),
-      ...(rule.path !== undefined || rule.host !== undefined ? { targeted: true } : {}),
-    };
-    break;
-  }
-  if (!verdict) {
-    const key = Object.keys(policy.defaults)
-      .filter((pattern) => globMatch(pattern, input.tool))
-      .sort((a, b) => specificity(b) - specificity(a))[0];
-    verdict =
-      key === "*" && input.fallback !== undefined && policy.defaults["*"] !== "deny"
-        ? { decision: input.fallback, reason: `default for ${input.tool}` }
-        : { decision: (key && policy.defaults[key]) || "ask", reason: `default for ${key ?? "unknown tool"}` };
-    // A policy.json with its own rules drops the .git rules above, and macOS opens .GIT as
-    // .git. Only a rule the operator wrote for these tools can allow such a write.
-    if (
-      verdict.decision === "allow" &&
-      FILE_WRITE_TOOLS.some((tool) => tool === input.tool) &&
-      pathOf(input)?.toLowerCase().split("/").includes(".git")
-    ) {
-      verdict = { decision: "ask", reason: GIT_WRITE_REASON, fixed: true };
-    }
-  }
+  const rule = policy.rules.find((candidate) => ruleMatches(candidate, input, command));
+  const verdict = rule ? ruleVerdict(rule) : defaultVerdict(policy, input);
   const operatorOnly = OPERATOR_DECIDES[input.tool];
   if (operatorOnly !== undefined && verdict.decision !== "deny")
     return { decision: "ask", reason: operatorOnly, fixed: true };
