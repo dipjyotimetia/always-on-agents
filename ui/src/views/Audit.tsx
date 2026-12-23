@@ -7,6 +7,7 @@ import {
   type ToolCallShow,
 } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
+import { Copy } from "../components/Copy.js";
 import { DataTable } from "../components/DataTable.js";
 import { LoadMore, QueryView } from "../components/ErrorState.js";
 import { Field } from "../components/form.js";
@@ -19,12 +20,19 @@ import { sessionHref, type ViewProps } from "../lib/route.js";
 
 function Verdict({ name, check }: { name: string; check: AuditCheckResponse }) {
   return (
-    <div className={check.ok ? "banner" : "banner banner-bad"} role="status">
-      {name}:{" "}
-      {check.ok
-        ? `${plural(check.entries, "entry", "entries")}, all intact.`
-        : `something is wrong, ${check.problem ?? "unknown problem"}.`}
-      {check.ok ? <p className="mono small wrap">Latest seal: {check.head}</p> : null}
+    <div className={check.ok ? "banner stack" : "banner banner-bad"} role="status">
+      <p>
+        {name}:{" "}
+        {check.ok
+          ? `${plural(check.entries, "entry", "entries")}, all intact.`
+          : `something is wrong, ${check.problem ?? "unknown problem"}.`}
+      </p>
+      {check.ok && check.head ? (
+        <>
+          <p className="small">Latest seal, to keep somewhere else:</p>
+          <Copy label={`the latest seal of ${name.toLowerCase()}`} value={check.head} />
+        </>
+      ) : null}
     </div>
   );
 }
@@ -35,6 +43,7 @@ function Check() {
   const check = useAction({
     run: () => call(api.verifyAudit, { query: head.trim() ? { head: head.trim() } : {} }),
     success: (found) => (found.ok && found.toolCalls.ok ? "The log is intact" : "The log does not check out"),
+    refused: (found) => !(found.ok && found.toolCalls.ok),
     invalidates: [],
     onSuccess: setResult,
   });

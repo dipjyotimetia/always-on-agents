@@ -141,6 +141,24 @@ export function eventStatus(status: string): string {
   return EVENT_STATUS[status] ?? label(status);
 }
 
+/** How long a message stays: longer for more words, and much longer when something failed. */
+export function toastMs(text: string, bad: boolean): number {
+  return Math.min(20_000, Math.max(bad ? 10_000 : 4_000, text.length * 70));
+}
+
+const LEDGER: Readonly<Record<string, string>> = {
+  fund: "added",
+  hold: "reserved",
+  commit: "spent",
+  debit: "spent",
+  release: "given back",
+};
+
+/** What a wallet entry did, in words. */
+export function ledgerWord(kind: string): string {
+  return LEDGER[kind] ?? label(kind);
+}
+
 /** "1 turn", "3 turns". */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${count(n)} ${n === 1 ? one : many}`;

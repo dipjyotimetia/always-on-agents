@@ -28,6 +28,7 @@ export type AttentionSource = {
   plugins: readonly PluginProblem[];
   webhookProblems: readonly string[];
   signInTo: string | null;
+  brain: string;
 };
 
 const link = (view: Route["view"], param: string | null = null) => formatRoute({ view, param });
@@ -78,6 +79,16 @@ export function attention(d: AttentionSource): Notice[] {
       detail: "The agent cannot work until you do. New work waits.",
       href: link("models"),
       action: "Sign in",
+    });
+  }
+  if (d.brain === "mock") {
+    out.push({
+      id: "no-model",
+      tone: "warn",
+      title: "No model is set up",
+      detail: "A stand-in for tests answers with fixed text. Enter a key or sign in to a provider.",
+      href: link("models"),
+      action: "Set up",
     });
   }
   for (const item of d.mcp.elicitations) {

@@ -771,6 +771,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await gemini.getByText("entered here").waitFor({ timeout: 4_000 });
   if (runtime.config.geminiApiKey !== "smoke-gemini-key") fail("models: the key is not in use");
   await gemini.getByRole("button", { name: "Remove key" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove key" }).click();
   await toast("Key removed");
   if (runtime.config.geminiApiKey !== "made-up") fail("models: the key in the settings did not come back");
 
@@ -791,6 +792,18 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await settle(page);
   await shot(page, "action-restored", false);
 
+  // Edits in a form that is not saved are still there after a look elsewhere, until they are discarded.
+  await page.goto(`${base}/ui#/schedules/new%20routine`);
+  await settle(page);
+  await page.getByLabel("Instruction").fill("half an instruction");
+  await page.goto(`${base}/ui#/usage`);
+  await settle(page);
+  await page.goto(`${base}/ui#/schedules/new%20routine`);
+  await settle(page);
+  if ((await page.getByLabel("Instruction").inputValue()) !== "half an instruction") fail("schedules: lost the edits");
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  if ((await page.getByLabel("Instruction").inputValue()) !== "") fail("schedules: did not discard the edits");
+
   // The audit log holds all of it, and checks out.
   await page.goto(`${base}/ui#/audit`);
   await settle(page);
@@ -803,7 +816,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await shot(page, "action-audit", false);
   const checked = verifyLogs(runtime.db);
   if (!checked.ok || !checked.toolCalls.ok) fail("audit: the log does not check out");
-  await page.getByRole("button", { name: "Tool calls" }).click();
+  await page.getByRole("button", { name: "Tool calls", exact: true }).click();
   await page.getByRole("button", { name: "Suspicious" }).click();
   await page
     .getByRole("row", { name: /tried credential files/ })

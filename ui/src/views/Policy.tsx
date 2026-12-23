@@ -74,7 +74,7 @@ export function Policy() {
                   ]}
                 />
               </Panel>
-              <Panel title="Ask again in tainted sessions">
+              <Panel title="Ask first after reading untrusted content">
                 {escalateWhenTainted.length ? (
                   <p className="chips">
                     {escalateWhenTainted.map((tool) => (
@@ -84,10 +84,11 @@ export function Policy() {
                     ))}
                   </p>
                 ) : (
-                  <EmptyState>No tools are raised to ask in tainted sessions.</EmptyState>
+                  <EmptyState>No tools ask because of what a conversation has read.</EmptyState>
                 )}
                 <p className="hint-block">
-                  After a run reads untrusted content, these tools ask for approval even when a rule allows them.
+                  Once a conversation has read a webhook, email or web page, these tools ask for approval even when a
+                  rule allows them.
                 </p>
               </Panel>
             </div>

@@ -283,6 +283,8 @@ export function invalidate(client: QueryClient, queryKeys: readonly QueryKey[]):
 export function useAction<TArgs, TResult>(options: {
   run: (args: TArgs) => Promise<TResult>;
   success: string | ((result: TResult, args: TArgs) => string);
+  /** The server answered, but the answer is a no: said as a failure. */
+  refused?: (result: TResult) => boolean;
   invalidates: readonly QueryKey[];
   onSuccess?: (result: TResult, args: TArgs) => void;
   /** Where to go next. Skipped when the operator has left meanwhile, so a slow answer does not take them away from where they are. */
@@ -304,7 +306,10 @@ export function useAction<TArgs, TResult>(options: {
       pressed.current = document.activeElement;
     },
     onSuccess: (result, args) => {
-      toast(typeof options.success === "string" ? options.success : options.success(result, args));
+      toast(
+        typeof options.success === "string" ? options.success : options.success(result, args),
+        options.refused?.(result),
+      );
       invalidate(client, [keys.dashboard, ...options.invalidates]);
       options.onSuccess?.(result, args);
       if (shown.current) options.next?.(result, args);

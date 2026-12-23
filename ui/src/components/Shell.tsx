@@ -4,6 +4,7 @@ import { call } from "../lib/api.js";
 import { plural } from "../lib/format.js";
 import { blockers, deadEvents, streamNotice } from "../lib/attention.js";
 import { useSession } from "../lib/auth.js";
+import { hasUnsaved } from "../lib/drafts.js";
 import { selectRunning, useLiveState } from "../lib/live.js";
 import { useStreamStatus } from "../lib/stream-status.js";
 import { useAction, useDashboard } from "../lib/queries.js";
@@ -446,6 +447,15 @@ export function Shell({
   useEffect(() => {
     document.title = `${pending ? `(${pending}) ` : ""}${viewMeta(route.view).label} · ${name}`;
   }, [pending, name, route.view]);
+
+  // Drafts live in this page only: ask before a reload or a closed tab drops them.
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (hasUnsaved()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
 
   // Opening an entry removes the link that had the focus; without this a keyboard would start again at the top of the page.
   const place = formatRoute(route);

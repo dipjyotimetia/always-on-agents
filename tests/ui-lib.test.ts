@@ -523,6 +523,7 @@ describe("notices", () => {
     plugins: [],
     webhookProblems: [],
     signInTo: null,
+    brain: "anthropic",
   });
 
   it("lists what waits and links to where it is handled", () => {
@@ -558,6 +559,7 @@ describe("notices", () => {
     ]);
     expect(items[0]?.title).toBe("1 skill waits for your review");
     expect(attention({ ...snapshot(), signInTo: "OpenAI" })[0]).toMatchObject({ id: "sign-in", href: "#/models" });
+    expect(attention({ ...snapshot(), brain: "mock" })[0]).toMatchObject({ id: "no-model", href: "#/models" });
   });
 
   it("tells whether a model provider can answer, and names the ways to use it", () => {

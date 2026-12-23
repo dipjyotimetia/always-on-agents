@@ -50,8 +50,12 @@ export function Live() {
         actions={
           <>
             <Tabs<FeedFilter> label="Event kind" options={FILTERS} value={filter} onChange={setFilter} />
-            <select aria-label="Filter by session" value={session} onChange={(event) => setSession(event.target.value)}>
-              <option value="">All sessions</option>
+            <select
+              aria-label="Filter by conversation"
+              value={session}
+              onChange={(event) => setSession(event.target.value)}
+            >
+              <option value="">All conversations</option>
               {sessions.map((key) => (
                 <option key={key} value={key}>
                   {key}

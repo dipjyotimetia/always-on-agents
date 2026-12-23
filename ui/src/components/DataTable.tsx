@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { useScrollFocus } from "../lib/scroll-focus.js";
 import { EmptyState } from "./primitives.js";
 
 export type Column<T> = {
@@ -32,9 +33,11 @@ export function DataTable<T>({
   caption?: string;
   wide?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  useScrollFocus(box, rows.length);
   if (rows.length === 0) return <EmptyState>{empty}</EmptyState>;
   return (
-    <div className={wide ? "table-wrap table-wide" : "table-wrap"}>
+    <div ref={box} className={wide ? "table-wrap table-wide" : "table-wrap"}>
       <table className="table">
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>

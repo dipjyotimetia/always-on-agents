@@ -873,4 +873,21 @@ describe("what the control UI says about a connection", () => {
     expect(getUsageTotals(runtime.db, 7).runs).toBe(2);
     expect(getUsageReport(runtime.db, 7).map((row) => row.runs)).toEqual([1, 1]);
   });
+
+  it("counts runs without a named agent under what started them, once a day each", () => {
+    for (const [session, agent] of [
+      ["ui:a", null],
+      ["ui:b", "main"],
+      ["routine:brief", null],
+      ["task:1", null],
+      ["ui:a", "researcher"],
+    ] as const)
+      runtime.db.run(
+        "INSERT INTO run_log (inbox_id, session_key, event_ids, outcome, agent, created_at) VALUES ('default', ?, '[]', 'silence', ?, ?)",
+        [session, agent, new Date().toISOString()],
+      );
+    const rows = getUsageReport(runtime.db, 1).map((row) => [row.agent, row.runs]);
+    expect(Object.fromEntries(rows)).toEqual({ main: 2, "routine:brief": 1, task: 1, researcher: 1 });
+    expect(rows).toHaveLength(4);
+  });
 });

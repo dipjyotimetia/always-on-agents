@@ -4,7 +4,7 @@ import type { Queued } from "./transcript.js";
 /**
  * What the operator has under way, kept while the page is open so that looking
  * something up elsewhere does not lose it: unsent messages by conversation (""
- * is a new one), sent ones that are not in a transcript yet, and a deposit.
+ * is a new one), sent ones that are not in a transcript yet, edited forms, and a deposit.
  * Memory only: a draft may be private, and signing out drops it all.
  */
 const drafts = new Map<string, string>();
@@ -15,6 +15,27 @@ type Deposit = { amount: string; note: string };
 const NO_DEPOSIT: Deposit = { amount: "", note: "" };
 let deposit = NO_DEPOSIT;
 let tried: { amount: number; key: string } | undefined;
+
+/** An edited form and the record it was opened on. `unknown`: each form reads back only what it kept under its own name. */
+type KeptForm = { draft: unknown; record: unknown };
+const forms = new Map<string, KeptForm>();
+
+export function readForm<T extends object>(name: string): { draft: T; record: T } | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- useRecordDraft kept it under this name, with this type
+  return forms.get(name) as { draft: T; record: T } | undefined;
+}
+
+export function keepForm(name: string, form: KeptForm): void {
+  forms.set(name, form);
+}
+
+/** Saved, put back as it was, or its record is gone. */
+export function forgetForm(name: string): void {
+  forms.delete(name);
+}
+
+/** Whether closing the page would lose something. */
+export const hasUnsaved = (): boolean => drafts.size > 0 || forms.size > 0 || deposit.amount !== "";
 
 const listeners = new Set<() => void>();
 function changed(): void {
@@ -101,6 +122,7 @@ export function clearDrafts(): void {
   generation += 1;
   drafts.clear();
   sentIds.clear();
+  forms.clear();
   queued = [];
   clearDeposit();
 }

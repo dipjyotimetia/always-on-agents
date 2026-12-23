@@ -69,7 +69,7 @@ export function Approvals() {
                     ),
                   },
                   {
-                    header: "Session",
+                    header: "Conversation",
                     className: "wrap",
                     render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a>,
                   },
