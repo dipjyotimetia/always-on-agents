@@ -1,0 +1,3 @@
+[install]
+# The same three-day wait as the main package (../bunfig.toml).
+minimumReleaseAge = 259200

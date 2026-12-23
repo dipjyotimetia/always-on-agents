@@ -41,7 +41,13 @@ export class SeenLinks {
 /** Whether text holds this address on its own, not as the start of a longer one. */
 function containsWhole(text: string, address: string): boolean {
   for (let at = text.indexOf(address); at >= 0; at = text.indexOf(address, at + 1)) {
-    if (!/^(?:[\w%/=&?#+~@$*-]|[.,:;!]\w)/.test(text.slice(at + address.length, at + address.length + 2))) return true;
+    // A question mark at the end of a sentence is not the start of a query.
+    if (
+      !/^(?:[\w%/=&#+~@$*-]|[.,:;!]\w|\?[\w%/=&?#+~@$*.[-])/.test(
+        text.slice(at + address.length, at + address.length + 2),
+      )
+    )
+      return true;
   }
   return false;
 }

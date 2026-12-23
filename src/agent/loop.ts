@@ -9,7 +9,7 @@ import { pendingNotes } from "../memory/buffer.js";
 import { memoryPrefix } from "../memory/notes.js";
 import { denialReason, getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
-import { eventsPrompt, interruptedNote, recalledFor } from "./injection.js";
+import { currentTime, eventsPrompt, interruptedNote, recalledFor } from "./injection.js";
 import { wrapUntrusted } from "../policy/untrusted.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
@@ -391,7 +391,7 @@ function requestText(
       );
   // What changes every run goes here rather than in the cached prefix.
   const recalled = recalledFor(db, config.memoryDir, events, prior);
-  return [wrapped, routine?.dynamicContext, recalled].filter(Boolean).join("\n\n");
+  return [currentTime(), wrapped, routine?.dynamicContext, recalled].filter(Boolean).join("\n\n");
 }
 
 function recentNotifications(db: Db, inboxId: string, sessionKey: string): string[] {

@@ -1,0 +1,11 @@
+{
+  "name": "nightporter-evals",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "promptfoo": "0.128.0",
+    "zod": "^4.6.7"
+  }
+}

@@ -19,6 +19,7 @@ bun test tests/mcp.test.ts               # one file
 bun test tests/mcp.test.ts -t "pattern"  # one test by name
 bun run build        # tsc -> dist/, Vite -> dist/ui
 bun run dev <cmd>    # run src/cli.ts without building (e.g. `bun run dev serve`)
+bun run evals containment  # scripted attacks, no key; `live` scores a real model and costs money (docs/evals.md)
 bun scripts/ui-smoke.ts   # Chromium smoke test of the built UI; run `bun run build` first
 ```
 
@@ -56,7 +57,7 @@ Key cross-cutting ideas:
 
 ## Extension checklists
 
-`docs/development.md` has step-by-step checklists for adding a tool (`src/agent/catalog/`, `tool-sets.ts`, `system-tools.ts`, a `DEFAULT_POLICY` entry, taint handling, `PARENT_ONLY`, SDK engine exposure), a model provider (`Brain` interface, `factory.ts`, config, `BUILTIN_PRICES` in `src/ops/pricing.ts`), a chat adapter or connector (`src/gateway/`), a plugin (`src/plugins/builtin/`), and schema changes. Follow them — each touches several files that are easy to miss.
+`docs/development.md` has step-by-step checklists for adding a tool (`src/agent/catalog/`, `tool-sets.ts`, `system-tools.ts`, a `DEFAULT_POLICY` entry, taint handling, `PARENT_ONLY`, SDK engine exposure), a model provider (`Brain` interface, `factory.ts`, config, `BUILTIN_PRICES` in `src/ops/pricing.ts`), a chat adapter or connector (`src/gateway/`), a plugin (`src/plugins/builtin/`), and schema changes. A change to the prompt, the tools or the policy defaults should pass `tests/evals.test.ts`; `docs/evals.md` says how to add a task. Follow them — each touches several files that are easy to miss.
 
 ## Docs
 

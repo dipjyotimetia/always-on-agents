@@ -44,6 +44,18 @@ export function eventsPrompt(events: readonly PromptEvent[], deliveredNotificati
   return blocks.join("\n\n");
 }
 
+/**
+ * The current time where the operator is, which a model cannot know: without it, "tomorrow at nine" is a guess.
+ * It changes with every run, so it must stay out of the cached prefix.
+ */
+export function currentTime(now = new Date()): string {
+  const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", options).format(now);
+  const date = new Intl.DateTimeFormat("en-CA", { dateStyle: "short" }).format(now);
+  const clock = part({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  return `Current time: ${part({ weekday: "long" })} ${date} ${clock} (${timeZone}).`;
+}
+
 /** The agent's notes that match what the operator wrote in these events. Nothing else can choose what is recalled. */
 export function recalledFor(
   db: Db,

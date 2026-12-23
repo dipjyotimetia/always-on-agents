@@ -170,6 +170,16 @@ describe("addresses an untrusted run may open", () => {
     }
   });
 
+  it("reads a question mark after an address as the end of a sentence", () => {
+    const links = new SeenLinks();
+    links.add(JSON.stringify({ text: "What is on https://a.example/plans?\nOr is it https://b.example/plans?" }));
+    expect(links.has("https://a.example/plans")).toBe(true);
+    expect(links.has("https://b.example/plans")).toBe(true);
+    links.add("https://c.example/plans?id=7 https://c.example/x?&id=7");
+    expect(links.has("https://c.example/plans")).toBe(false);
+    expect(links.has("https://c.example/x")).toBe(false);
+  });
+
   it("follows links it was given and asks for ones the model composed", () => {
     const links = new SeenLinks();
     links.add("https://a.example/page");

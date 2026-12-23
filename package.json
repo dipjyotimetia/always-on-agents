@@ -27,6 +27,7 @@
     "dev": "bun src/cli.ts",
     "dev:ui": "vite --config ui/vite.config.ts",
     "test": "bun test --parallel",
+    "evals": "bun evals/run.ts",
     "test:watch": "bun test --watch",
     "typecheck": "bun check --no-script -p tsconfig.test.json && bun check --no-script -p ui/tsconfig.json",
     "lint": "bun lint",

@@ -42,7 +42,7 @@ function importsOf(file: string): Import[] {
     return { from: file, target: text.has(target) ? target : target.replace(/\.ts$/, ".tsx") };
   });
 }
-const isFile = ({ target }: Import) => /^(src|ui|scripts|tests)\//.test(target);
+const isFile = ({ target }: Import) => /^(src|ui|scripts|tests|evals)\//.test(target);
 
 const matches = (file: string, patterns: readonly string[]) =>
   patterns.some((pattern) => new Bun.Glob(pattern).match(file));
@@ -123,9 +123,9 @@ describe("layers", () => {
     expect(upward, "move the shared part down to the lower layer, or pass it in from above as an argument").toEqual([]);
   });
 
-  it("keeps src/ free of the UI, scripts and tests", () => {
+  it("keeps src/ free of the UI, scripts, tests and evals", () => {
     const wrong = SRC.flatMap(importsOf)
-      .filter(({ target }) => /^(ui|scripts|tests)\//.test(target))
+      .filter(({ target }) => /^(ui|scripts|tests|evals)\//.test(target))
       .map(({ from, target }) => `${from} imports ${target}`);
     expect(wrong).toEqual([]);
   });
@@ -144,7 +144,7 @@ describe("control UI", () => {
 
   it("shares only the contract, types and text rules with the server", () => {
     const wrong = UI.flatMap(importsOf)
-      .filter(({ target }) => /^(src|scripts|tests)\//.test(target) && !SHARED_WITH_SERVER.includes(target))
+      .filter(({ target }) => /^(src|scripts|tests|evals)\//.test(target) && !SHARED_WITH_SERVER.includes(target))
       .map(({ from, target }) => `${from} imports ${target}`);
     expect(wrong, "the browser cannot run server code: move what both need to src/http/ui/types.ts").toEqual([]);
   });
