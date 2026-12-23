@@ -9,7 +9,7 @@ import { policyVerdict } from "../src/agent/verdict.js";
 import { SeenLinks } from "../src/agent/seen-links.js";
 import { createPermissionGate } from "../src/agent/sdk/gate.js";
 import type { Config } from "../src/core/config.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { insertEvent, type InboxEvent } from "../src/inbox/store.js";
 import { getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY } from "../src/policy/policy.js";

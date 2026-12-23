@@ -15,7 +15,7 @@ import { sdkEnv, sdkMcpServer } from "../src/agent/sdk/process.js";
 import type { BrainInput } from "../src/agent/types.js";
 import { signInWithChatGpt } from "../src/cli/chatgpt.js";
 import { loadConfig, type Config } from "../src/core/config.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { checkProvider } from "../src/ops/provider-check.js";
 import { failureKind } from "../src/util/failures.js";

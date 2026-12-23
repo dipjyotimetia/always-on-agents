@@ -12,7 +12,7 @@ import { runSdkAgent } from "../src/agent/sdk-engine.js";
 import { sdkEnv } from "../src/agent/sdk/process.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { chooseModel } from "../src/core/model-choice.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { forgetReplacedKeys, storeKey } from "../src/core/stored-keys.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { ModelProvidersResponse, SaveModelKeyResponse } from "../src/http/ui/types.js";

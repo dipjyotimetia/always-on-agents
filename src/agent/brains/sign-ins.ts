@@ -14,7 +14,7 @@ import { log } from "../../ops/log.js";
 import { listenForCallback, SIGN_IN_MS } from "./chatgpt-callback.js";
 import { chatGptAccount, chatGptSignOut, startSignIn, type Fetcher } from "./chatgpt-auth.js";
 import { defaultModel, resolveBrainKind } from "./label.js";
-import { type ResolvedBrain } from "../types.js";
+import type { ResolvedBrain } from "../types.js";
 import {
   OPENROUTER_KEYS_PAGE,
   openRouterSignedIn,

@@ -1,4 +1,4 @@
-import { createRuntime } from "../core/runtime.js";
+import { createRuntime } from "../runtime/runtime.js";
 import { listSkills } from "../memory/skills.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { checkDocker, probeBwrap, resolveSandbox, runCommand } from "../tools/sandbox.js";

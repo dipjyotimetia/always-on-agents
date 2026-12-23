@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type {
   AuditResponse,

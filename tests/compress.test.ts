@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { pickEncoding } from "../src/http/compress.js";
 import { createIngressServer } from "../src/http/server.js";
 import { insertEvent } from "../src/inbox/store.js";

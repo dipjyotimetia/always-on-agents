@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
 import os from "node:os";
 import { monitorEventLoopDelay, type ELDHistogram } from "node:perf_hooks";
-import { type Config } from "../core/config.js";
+import type { Config } from "../core/config.js";
 import { runningInContainer } from "../core/hosts.js";
 import type { Db } from "../core/db.js";
 import { appVersion } from "../core/version.js";

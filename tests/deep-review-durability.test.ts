@@ -29,7 +29,7 @@ import {
   settleHold,
   walletTotals,
 } from "../src/wallet/ledger.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { saveMcpServer } from "../src/mcp/store.js";
 import { searchTranscripts } from "../src/memory/search.js";
 import { putVault } from "../src/vault/store.js";

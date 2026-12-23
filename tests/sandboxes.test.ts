@@ -13,7 +13,7 @@ import { installationDoctor } from "../src/cli/installation.js";
 import { pricingDoctor } from "../src/ops/pricing-report.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { runningInContainer } from "../src/core/hosts.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { networkEnv, proxyFor, webSocketProxy } from "../src/tools/proxy.js";
 import { runCommand } from "../src/tools/sandbox.js";

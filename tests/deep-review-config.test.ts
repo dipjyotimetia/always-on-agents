@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { settingNames } from "../src/cli/settings.js";
 import { loadConfig } from "../src/core/config.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { loadAgents } from "../src/agent/custom-agents.js";
 import { loadPolicy } from "../src/policy/policy.js";
 import { loadSecretCatalog } from "../src/secrets/catalog.js";

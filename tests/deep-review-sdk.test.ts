@@ -8,7 +8,7 @@ import { runSdkAgent, type SdkRunOptions } from "../src/agent/sdk-engine.js";
 import { sdkSandboxProblem } from "../src/agent/sdk/process.js";
 import { healthChecks } from "../src/cli/doctor.js";
 import { databaseSummary } from "../src/cli/data.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { isSessionTainted } from "../src/core/db.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { assessExposure } from "../src/ops/exposure.js";

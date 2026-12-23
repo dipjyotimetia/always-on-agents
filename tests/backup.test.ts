@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb } from "../src/core/db.js";
 import { inspectSchema, SCHEMA_VERSION, SchemaMismatchError, storedSchemaVersion } from "../src/core/schema-version.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 import { claimPendingBatch, insertEvent } from "../src/inbox/store.js";
 import { readPassphrase } from "../src/ops/backup/crypto.js";
 import { restoreBackup } from "../src/ops/backup/restore.js";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Brain, BrainInput, ToolCall } from "../src/agent/types.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { setStopped } from "../src/operator/control.js";
 import { submitApproval } from "../src/permissions/defer.js";
 import { loadPluginConfig } from "../src/plugins/config.js";

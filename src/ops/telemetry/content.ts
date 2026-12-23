@@ -1,4 +1,4 @@
-import { type Attributes } from "@opentelemetry/api";
+import type { Attributes } from "@opentelemetry/api";
 import { isRecord } from "../../util/json.js";
 import type { State } from "./state.js";
 import { UNTRUSTED_MARKER } from "./trust.js";

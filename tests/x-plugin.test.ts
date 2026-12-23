@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { loadPluginConfig } from "../src/plugins/config.js";
-import { createXPlugin, oauthHeader } from "../src/plugins/builtin/x.js";
+import { createXPlugin } from "../src/plugins/builtin/x/plugin.js";
+import { oauthHeader } from "../src/plugins/builtin/x/client.js";
 
 /** A stand-in for X's API: accounts with posts, newest first, in pages. */
 type FakePost = { id: string; author: string; text: string; long?: string };

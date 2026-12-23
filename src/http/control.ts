@@ -4,7 +4,7 @@ import type { Reply } from "./respond.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type Config } from "../core/config.js";
+import type { Config } from "../core/config.js";
 import { assertRunnable } from "../core/config-checks.js";
 import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";

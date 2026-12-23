@@ -1,7 +1,7 @@
 export { loadConfig, type Config } from "./core/config.js";
 export { openDb, type Db } from "./core/db.js";
 export { SCHEMA_VERSION, SchemaMismatchError } from "./core/schema-version.js";
-export { createRuntime, type Runtime } from "./core/runtime.js";
+export { createRuntime, type Runtime } from "./runtime/runtime.js";
 export { insertEvent, claimPendingBatch, type InboxEvent } from "./inbox/store.js";
 export { createFollowup, createSchedule, fireDueTimers } from "./timers/store.js";
 export { enqueueOutbox, claimPendingOutbox } from "./outbox/store.js";
@@ -64,7 +64,7 @@ export {
   type StandingRule,
 } from "./policy/rules.js";
 export { auditHead, listAudit, recordAudit, verifyAudit, type AuditEntry } from "./ops/audit.js";
-export { provisionRoutines } from "./core/runtime.js";
+export { provisionRoutines } from "./runtime/housekeeping.js";
 export { listGoals, readGoal, saveGoal, setGoalStatus, type Goal, type GoalStatus } from "./memory/goals.js";
 export { appendBufferNote, dropBufferNotes, listBufferNotes } from "./memory/buffer.js";
 export {

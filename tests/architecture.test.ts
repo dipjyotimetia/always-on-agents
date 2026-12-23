@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { insertEvent, claimPendingBatch, markEventsFailed } from "../src/inbox/store.js";
 import { createFollowup, fireDueTimers } from "../src/timers/store.js";
 import { resolveDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
@@ -396,7 +396,7 @@ describe("always-on architecture acceptance", () => {
 
   it("does not auto-notify bare assistant text by default", async () => {
     // Force a bare-message brain
-    const { createRuntime: cr } = await import("../src/core/runtime.js");
+    const { createRuntime: cr } = await import("../src/runtime/runtime.js");
     await runtime.close();
     runtime = cr({
       config: {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { z } from "zod";
 import { SECRET_TOOLS, SYSTEM_TOOLS } from "../src/agent/tool-sets.js";
 import { APPROVABLE_RUNTIME_TOOLS, TOOL_DEFS } from "../src/agent/tool-registry.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { DeliveryRejected, DeliveryUnreachable, runDispatcher } from "../src/outbox/dispatcher.js";
 import { enqueueOutbox, retryOutbox } from "../src/outbox/store.js";

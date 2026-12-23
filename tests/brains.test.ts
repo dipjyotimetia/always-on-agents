@@ -14,7 +14,7 @@ import type { AgentMessage } from "../src/agent/types.js";
 import { loadConfig } from "../src/core/config.js";
 import { getTokensToday } from "../src/core/budgets.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { createRuntime } from "../src/core/runtime.js";
+import { createRuntime } from "../src/runtime/runtime.js";
 
 const PREFIX = "# Agent instructions\n\nlayout stable";
 const messages: AgentMessage[] = [

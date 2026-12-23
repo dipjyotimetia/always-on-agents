@@ -1,4 +1,4 @@
-import { type Config } from "../core/config.js";
+import type { Config } from "../core/config.js";
 import { isLoopbackHost, isWildcardHost, runningInContainer } from "../core/hosts.js";
 import { isTailnetAddress, type TailnetSelf, type TailnetServe, type TailscaleClient } from "./tailscale.js";
 import type { ExposureFinding, ExposureReport, ListenerView } from "../http/ui/types.js";

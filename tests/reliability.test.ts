@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { getRunsToday } from "../src/core/budgets.js";
 import type { Config } from "../src/core/config.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { insertEvent, markEventsFailed, reopenDead } from "../src/inbox/store.js";
 import { loadMcpRuntime, saveMcpServer, saveMcpToken } from "../src/mcp/store.js";
 import { getBacklogMetrics } from "../src/ops/metrics.js";

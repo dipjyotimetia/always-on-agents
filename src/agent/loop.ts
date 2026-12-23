@@ -28,7 +28,7 @@ import { StallDetector } from "./stall.js";
 import { dispatchTool } from "./dispatch.js";
 import { notCopiedNote, workspaceJob } from "./subagents.js";
 import { agentToolDefs, NOT_IN_TASKS, WEB_RESULT_TOOLS } from "./tool-sets.js";
-import { type DispatchContext } from "./dispatch-context.js";
+import type { DispatchContext } from "./dispatch-context.js";
 import { canWrite } from "./gates.js";
 import { DEFAULT_POLICY } from "../policy/policy.js";
 import { mcpToolDefinitions } from "../mcp/bridge.js";

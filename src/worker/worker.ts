@@ -15,7 +15,7 @@ import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
 import type { Brain } from "../agent/types.js";
 import { runAgent } from "../agent/loop.js";
-import { type RunServices } from "../agent/run.js";
+import type { RunServices } from "../agent/run.js";
 import { NO_MODEL_ANSWERED } from "../agent/injection.js";
 import { acquireLease, assertFence, heartbeatLease, releaseLease } from "./lease.js";
 import type { WakeBus } from "./wake.js";

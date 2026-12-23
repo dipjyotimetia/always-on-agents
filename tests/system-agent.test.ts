@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import type { Config } from "../src/core/config.js";
 import { claimSessionBatch, insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { submitApproval, getDeferredCall } from "../src/permissions/defer.js";
@@ -15,7 +15,7 @@ import { secretsEqual } from "../src/util/secrets-equal.js";
 import { nextCronTime, parseCron } from "../src/util/cron.js";
 import { saveRoutine } from "../src/timers/routines.js";
 import { fireDueTimers } from "../src/timers/store.js";
-import { createDiscordAdapter } from "../src/gateway/discord.js";
+import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { createPermissionGate, createPolicyHook, grantKey } from "../src/agent/sdk/gate.js";
 import { BrowserManager } from "../src/tools/browser.js";

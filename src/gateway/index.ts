@@ -1,8 +1,8 @@
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { DeliveryRejected, type DeliverFn } from "../outbox/dispatcher.js";
-import { createAgentMailConnector } from "./agentmail.js";
-import { createDiscordAdapter } from "./discord.js";
+import { createAgentMailConnector } from "./agentmail/connector.js";
+import { createDiscordAdapter } from "./discord/adapter.js";
 import type { ChatAdapter, Connector } from "./types.js";
 import { setActiveAttributes } from "../ops/telemetry/spans.js";
 

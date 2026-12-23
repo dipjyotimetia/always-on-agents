@@ -1,5 +1,5 @@
 import type { LiveRun } from "../ops/live.js";
-import { type PluginHost } from "../plugins/host.js";
+import type { PluginHost } from "../plugins/host.js";
 import type { Policy, PolicyVerdict } from "../policy/policy.js";
 import { wrapUntrusted } from "../policy/untrusted.js";
 import type { AttachmentReader } from "../tools/attachments.js";

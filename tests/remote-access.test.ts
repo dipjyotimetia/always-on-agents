@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { z } from "zod";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { runningInContainer } from "../src/core/hosts.js";
 import { createIngressServer } from "../src/http/server.js";
@@ -16,7 +16,7 @@ import { setPassword } from "../src/operator/sessions.js";
 import { parseServeConfig, type TailnetIdentity, type TailscaleClient } from "../src/ops/tailscale.js";
 import { assessExposure } from "../src/ops/exposure.js";
 import { parseMeminfo, SystemMonitor } from "../src/ops/system.js";
-import { createDiscordAdapter } from "../src/gateway/discord.js";
+import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 
 const SECRET = "test-operator-secret-0123456789";

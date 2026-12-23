@@ -9,7 +9,7 @@ import { sdkEnv } from "../src/agent/sdk/process.js";
 import { withFallback } from "../src/agent/brains/factory.js";
 import { wrapUntrusted } from "../src/policy/untrusted.js";
 import { loadConfig, type Config } from "../src/core/config.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { telemetryStatus } from "../src/ops/telemetry/status.js";

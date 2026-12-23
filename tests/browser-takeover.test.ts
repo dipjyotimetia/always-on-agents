@@ -6,7 +6,7 @@ import type { AgentMessage, Brain, BrainOutput, ToolCall } from "../src/agent/ty
 import { subagentToolDefs } from "../src/agent/tool-sets.js";
 import { GENERAL_AGENT } from "../src/agent/custom-agents.js";
 import { createPermissionGate } from "../src/agent/sdk/gate.js";
-import { createRuntime, type Runtime } from "../src/core/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { pendingHandovers, submitApproval } from "../src/permissions/defer.js";
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";

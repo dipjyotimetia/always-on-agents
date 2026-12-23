@@ -1,3 +1,4 @@
+import { sleep } from "../util/sleep.js";
 import { createHash } from "node:crypto";
 import type { ToolDef } from "../agent/types.js";
 import type { Config } from "../core/config.js";
@@ -617,17 +618,4 @@ function pluginState(db: Db, plugin: string): PluginState {
       db.query("DELETE FROM plugin_state WHERE plugin = ? AND key = ?").run(plugin, key);
     },
   };
-}
-
-/** Wait for ms, or until the signal aborts. */
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
 }

@@ -1,0 +1,263 @@
+import type { Server } from "node:http";
+import { loadConfig, type Config } from "../core/config.js";
+import { openDb, type Db } from "../core/db.js";
+import { ensureMemoryLayout } from "../memory/store.js";
+import { createBrainResolver, currentBrain } from "../agent/brains/factory.js";
+import { ModelSignIns } from "../agent/brains/sign-ins.js";
+import type { Brain } from "../agent/types.js";
+import { createIngressServer } from "../http/server.js";
+import { runWorker } from "../worker/worker.js";
+import { runScheduler } from "../timers/scheduler.js";
+import { createWebhookDelivery, runDispatcher, type DeliverFn } from "../outbox/dispatcher.js";
+import { bindSealing } from "../vault/seal.js";
+import { expireDeferredCalls, hasPendingHandover } from "../permissions/defer.js";
+import { WakeBus } from "../worker/wake.js";
+import { runAgent } from "../agent/loop.js";
+import type { RunServices } from "../agent/run.js";
+import { runSdkAgent } from "../agent/sdk-engine.js";
+import { sdkSandboxProblem } from "../agent/sdk/process.js";
+import {
+  createChatAdapters,
+  createConnectors,
+  routeDelivery,
+  type ChatAdapter,
+  type Connector,
+} from "../gateway/index.js";
+import { loadMcpConfig, McpManager } from "../tools/mcp.js";
+import { BrowserManager } from "../tools/browser.js";
+import { PluginHost } from "../plugins/host.js";
+import type { Plugin } from "../plugins/types.js";
+import { checkDocker, resolveSandbox } from "../tools/sandbox.js";
+import { LiveBus } from "../ops/live.js";
+import { ChangeWatcher } from "../ops/changes.js";
+import { createTailscaleClient, type TailscaleClient } from "../ops/tailscale.js";
+import { SecretBroker } from "../secrets/broker.js";
+import { revealVault } from "../vault/store.js";
+import { releaseExpiredHolds } from "../wallet/ledger.js";
+import { createOnePasswordResolver, takeServiceAccountToken, type SecretResolver } from "../secrets/onepassword.js";
+import { observeRuntime } from "../ops/telemetry/metrics.js";
+import { configureTelemetry } from "../ops/telemetry/state.js";
+import { Health } from "../ops/health.js";
+import { SystemMonitor } from "../ops/system.js";
+import { runBackups } from "../ops/auto-backup.js";
+import { readRuntimeGauges } from "../ops/metrics.js";
+import { log } from "../ops/log.js";
+
+import { keepHouse, provisionRoutines } from "./housekeeping.js";
+import { closeListeners, openListeners, resolveTailnet } from "./listeners.js";
+import { createServiceLoader } from "./services.js";
+import { reportStart } from "./startup-report.js";
+
+export interface Runtime {
+  config: Config;
+  db: Db;
+  brain: Brain;
+  wake: WakeBus;
+  adapters: ChatAdapter[];
+  /** Third-party connectors such as email: untrusted inbound, approved sends outbound. */
+  connectors: Connector[];
+  /** Live run progress, streamed to the control UI. */
+  live: LiveBus;
+  /** tailscaled LocalAPI client, when Tailscale access is configured. */
+  tailscale: TailscaleClient | undefined;
+  /** Secrets from DATA_DIR/secrets.json, used for the agent without showing it the values. */
+  secrets: SecretBroker;
+  /** Plugins from DATA_DIR/plugins.json. */
+  plugins: PluginHost;
+  /** Loop heartbeats behind GET /ready. */
+  health: Health;
+  services(): RunServices;
+  startHttp(): Server;
+  runOnce(): Promise<void>;
+  startAll(signal?: AbortSignal): Promise<void>;
+  /**
+   * Closes the database at once; the promise settles when MCP servers and the
+   * browser have shut down and telemetry has flushed (bounded to a few seconds).
+   */
+  close(): Promise<void>;
+}
+
+export function createRuntime(
+  opts: {
+    config?: Partial<Config>;
+    brain?: Brain;
+    deliver?: DeliverFn;
+    adapters?: ChatAdapter[];
+    connectors?: Connector[];
+    /** Used in place of a built-in or file plugin of the same name. */
+    plugins?: readonly Plugin[];
+    tailscale?: TailscaleClient;
+    /** Resolves op:// references; defaults to the 1Password SDK when a service account token is set. */
+    resolveSecret?: SecretResolver;
+  } = {},
+): Runtime {
+  const config = loadConfig(opts.config ?? {});
+  ensureMemoryLayout(config.memoryDir);
+  const brainFor = createBrainResolver(config, opts.brain);
+  // Built now, so a missing key stops the start and not the first run.
+  brainFor();
+  const brain = opts.brain ?? currentBrain(brainFor);
+  const db = openDb(config.dbPath);
+  bindSealing(db, config);
+  const wake = new WakeBus();
+  // Taken before anything starts a child process, so none can inherit the token.
+  const opToken = takeServiceAccountToken();
+  const resolveOp = opts.resolveSecret ?? (opToken ? createOnePasswordResolver(opToken) : undefined);
+  const secrets = new SecretBroker({
+    ...(resolveOp ? { resolveOp } : {}),
+    resolveVault: (name) => revealVault(db, config, name, { kind: "secret" }),
+    cacheMs: config.secretsCacheSeconds * 1000,
+  });
+  // Spans carry content only after the broker redacts it; disabled telemetry is a no-op.
+  const telemetry = configureTelemetry(config, { redact: (text) => secrets.redact(text) });
+  let dbOpen = true;
+  observeRuntime(() => {
+    if (!dbOpen) throw new Error("database closed");
+    return readRuntimeGauges(db, config);
+  });
+  const health = new Health();
+  const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
+  const plugins = new PluginHost({
+    db,
+    config,
+    secrets,
+    onEvent: () => wake.signal(),
+    ...(opts.plugins ? { plugins: opts.plugins } : {}),
+  });
+  const connectors = opts.connectors ?? createConnectors({ db, config, onEvent: () => wake.signal() });
+  const email = connectors.find((connector) => connector.readAttachment !== undefined);
+  const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
+  const deliver =
+    opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
+  const mcpConfig = loadMcpConfig(config.mcpConfigPath);
+  const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
+  const browser = config.browser
+    ? new BrowserManager(config, { keepOpen: (key) => hasPendingHandover(db, key) })
+    : undefined;
+  const live = new LiveBus();
+  const changes = new ChangeWatcher(db, config);
+  const usesTailscale =
+    config.tailscaleUsers.length > 0 ||
+    Boolean(config.tailscaleHostname) ||
+    Boolean(config.tailscaleServeSocket) ||
+    config.host === "tailscale";
+  const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
+  const system = new SystemMonitor();
+  const signIns = new ModelSignIns(config);
+  const ingress = (serveListener = false) =>
+    createIngressServer({
+      db,
+      config,
+      onEvent: () => wake.signal(),
+      live,
+      changes,
+      serveListener,
+      secrets,
+      health,
+      system,
+      plugins,
+      signIns,
+      ...(browser ? { browser } : {}),
+      ...(tailscale ? { tailscale } : {}),
+    });
+  const { services, requirePolicy, warmSecrets } = createServiceLoader(config, {
+    brainFor,
+    live,
+    secrets,
+    ...(mcp ? { mcp } : {}),
+    ...(plugins.size > 0 ? { plugins } : {}),
+    ...(browser ? { browser } : {}),
+    ...(email?.readAttachment ? { readAttachment: email.readAttachment } : {}),
+  });
+  // Asked for each run: the operator can change the engine while the agent runs.
+  const runner: typeof runAgent = (run) => (config.engine === "claude-agent-sdk" ? runSdkAgent(run) : runAgent(run));
+
+  return {
+    config,
+    db,
+    brain,
+    wake,
+    adapters,
+    connectors,
+    live,
+    tailscale,
+    secrets,
+    plugins,
+    health,
+    services,
+    startHttp() {
+      return ingress();
+    },
+    async runOnce() {
+      requirePolicy();
+      await checkDocker(config);
+      provisionRoutines(db, config);
+      expireDeferredCalls(db);
+      releaseExpiredHolds(db);
+      await runScheduler({ db, config, once: true });
+      await runWorker({ db, config, brain, once: true, wake, services, runner });
+      await runDispatcher({ db, config, deliver, once: true });
+    },
+    async startAll(signal) {
+      requirePolicy();
+      const sandbox = resolveSandbox(config);
+      const sandboxProblem = sdkSandboxProblem(config, sandbox);
+      if (sandboxProblem !== undefined) throw new Error(sandboxProblem);
+      await checkDocker(config, signal);
+      for (const item of provisionRoutines(db, config)) {
+        if (item.change !== "unchanged") log.info("routine.provisioned", { ...item });
+      }
+      if (tailscale) await resolveTailnet(config, tailscale);
+      const listeners = await openListeners(config, ingress);
+      reportStart({
+        config,
+        sandbox,
+        tailscale,
+        chat: adapters.map((adapter) => adapter.name),
+        connectors: connectors.map((connector) => connector.name),
+        mcp: mcp?.serverNames ?? [],
+        plugins: plugins.names,
+        telemetry: telemetry.enabled,
+      });
+
+      // Fetch every secret once so output redaction knows the values from the start.
+      const catalog = warmSecrets();
+      if (catalog.size > 0) {
+        void secrets.warm().then((errors) => {
+          log.info("secrets.ready", {
+            count: secrets.size,
+            onePassword: secrets.onePassword,
+            ...(errors.length ? { unavailable: errors.map((error) => error.slice(0, 200)) } : {}),
+          });
+        });
+      }
+
+      const shutdown = new AbortController();
+      const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
+      health.expect("worker", "scheduler", "dispatcher");
+      const jobs = [
+        runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, runner }),
+        ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
+        plugins.start(serviceSignal),
+        runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),
+        runDispatcher({ db, config, deliver, signal: serviceSignal, health }),
+        keepHouse(db, config, serviceSignal),
+        runBackups({ db, config, signal: serviceSignal }),
+      ];
+      try {
+        await Promise.all(jobs);
+      } finally {
+        shutdown.abort();
+        await Promise.allSettled([...jobs, closeListeners(listeners)]);
+      }
+    },
+    async close() {
+      system.close();
+      signIns.close();
+      changes.close();
+      dbOpen = false;
+      db.close();
+      await Promise.allSettled([mcp?.close(), browser?.close(), telemetry.shutdown(5_000)]);
+    },
+  };
+}
