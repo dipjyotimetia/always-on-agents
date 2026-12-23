@@ -1,5 +1,4 @@
 import type { LiveRun } from "../ops/live.js";
-import type { PluginHost } from "../plugins/host.js";
 import type { Policy, PolicyVerdict } from "../policy/policy.js";
 import { wrapUntrusted } from "../policy/untrusted.js";
 import type { AttachmentReader } from "../tools/attachments.js";
@@ -18,8 +17,6 @@ export interface DispatchContext extends ToolContext {
   /** Paths the workspace copy this run works in leaves out. */
   notCopied?: readonly string[];
   mcp: McpManager | undefined;
-  /** Plugins from plugins.json, for the tools they add. */
-  plugins?: PluginHost | undefined;
   agents: Map<string, AgentDefinition>;
   brainFor: BrainResolver;
   /** 0 for the main run, 1 for its subagents, and so on. */
@@ -87,7 +84,11 @@ export function failedCall(ctx: DispatchContext, call: ToolCall, error: unknown)
 }
 
 /** Filled in with what the policy said about a call, for the tool-call log. */
-export type SeenVerdict = { verdict?: PolicyVerdict };
+export type SeenVerdict = {
+  verdict?: PolicyVerdict;
+  /** Plugins were asked about the call and let it pass, so they also hear how it went. */
+  hooked?: true;
+};
 
 /** A plugin's result as text, whatever its code really returned. */
 export function resultText(value: unknown): string {

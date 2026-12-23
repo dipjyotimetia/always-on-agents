@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { loadAgents } from "../../agent/custom-agents.js";
-import { listSkills, readSkill, skillExists, skillFromUntrusted } from "../../memory/skills.js";
+import { listSkills, readSkill, scanSkills, skillExists, skillFromUntrusted } from "../../memory/skills.js";
 import { conversationsSaying, matchingPart } from "../../memory/search.js";
 import { memoryVersion, readMemoryFile } from "../../memory/store.js";
 import { getUsageReport } from "../../ops/metrics.js";
@@ -441,7 +441,9 @@ export function listCatalog(config: Config): CatalogResponse {
       return "";
     }
   };
-  const skills = listSkills(config.skillsDir).map((skill) => ({
+  const installed = scanSkills(config.skillsDir);
+  problems.push(...installed.problems.map((item) => `skill ${item.name}: ${item.problem}`));
+  const skills = installed.skills.map((skill) => ({
     name: skill.name,
     description: skill.description,
     content: readSkillFile(skill.dir),

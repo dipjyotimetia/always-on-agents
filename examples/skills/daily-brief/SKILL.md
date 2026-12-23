@@ -1,7 +1,8 @@
 ---
 name: daily-brief
 description: Compose the operator's morning brief from routines, open tasks and machine health.
-schedule: 30 7 * * 1-5
+metadata:
+  schedule: "30 7 * * 1-5"
 ---
 1. search_sessions for anything from the last 24 hours that is unresolved.
 2. read_memory progress/ files that are not complete.

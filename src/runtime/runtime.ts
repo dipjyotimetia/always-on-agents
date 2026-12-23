@@ -133,8 +133,9 @@ export function createRuntime(
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
   const deliver =
     opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
-  const mcpConfig = loadMcpConfig(config.mcpConfigPath);
-  const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
+  const servers = plugins.bundles.withServers(loadMcpConfig(config.mcpConfigPath).servers);
+  const mcp = Object.keys(servers).length > 0 ? new McpManager({ servers }) : undefined;
+  if (mcp) plugins.bundles.serverProblem = (name) => mcp.problemOf(name);
   const browser = config.browser
     ? new BrowserManager(config, { keepOpen: (key) => hasPendingHandover(db, key) })
     : undefined;

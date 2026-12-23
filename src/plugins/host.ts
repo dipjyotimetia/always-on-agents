@@ -16,7 +16,10 @@ import { abortable } from "../util/abort.js";
 import { errorMessage, InputError, UntrustedError } from "../util/errors.js";
 import { isRecord, tryParseJson } from "../util/json.js";
 import { builtinPlugins } from "./builtin/index.js";
-import { findPlugin, loadPluginConfig, settingsProblem, type PluginEntry } from "./config.js";
+import { Bundles } from "./bundle/bundles.js";
+import type { Bundle } from "./bundle/load.js";
+import { BundleHooks } from "./bundle/run-hooks.js";
+import { findBundle, findPlugin, loadPluginConfig, settingsProblem, type PluginEntry } from "./config.js";
 import {
   MAX_EVENT_CHARS,
   type Plugin,
@@ -76,6 +79,8 @@ type Running = {
 };
 
 export class PluginHost {
+  /** The ones in the Agent Plugins format: skills, MCP servers and hooks, with no code that runs in here. */
+  readonly bundles: Bundles;
   private readonly running = new Map<string, Running>();
   /** Plugins in plugins.json that could not be set up, by name. */
   private readonly broken = new Map<string, { description: string; builtIn: boolean; error: string }>();
@@ -113,6 +118,7 @@ export class PluginHost {
     } catch (error) {
       this.fail("plugins.json", errorMessage(error));
     }
+    const bundles: Bundle[] = [];
     for (const [name, entry] of entries) {
       if (!entry.enabled) {
         this.off.add(name);
@@ -120,11 +126,20 @@ export class PluginHost {
       }
       try {
         const given = opts.plugins?.find((item) => item.name === name);
+        const bundle = given ? undefined : findBundle(this.config, name);
+        if (bundle) {
+          bundles.push(withoutSettings(bundle, entry));
+          continue;
+        }
         const found = given ? { plugin: given, builtIn: true } : findPlugin(this.config, name);
         this.running.set(name, this.setUp(found.plugin, found.builtIn, entry));
       } catch (error) {
         this.fail(name, settingsProblem(error));
       }
+    }
+    this.bundles = new Bundles(bundles, new BundleHooks(this.config, bundles));
+    for (const { name, problems } of bundles) {
+      for (const problem of problems) log.warn("plugin.part_skipped", { plugin: name, problem });
     }
   }
 
@@ -240,16 +255,21 @@ export class PluginHost {
   }
 
   get size(): number {
-    return this.running.size;
+    return this.running.size + this.bundles.all.length;
   }
 
   get names(): string[] {
-    return [...this.running.keys()];
+    return [...this.running.keys(), ...this.bundles.all.map((bundle) => bundle.name)];
   }
 
   /** What is wrong with plugins.json or a plugin in it, for the log and doctor. */
   get problems(): string[] {
-    return [...this.broken].map(([name, { error }]) => `${name}: ${error}`);
+    return [
+      ...[...this.broken].map(([name, { error }]) => `${name}: ${error}`),
+      ...this.bundles.all.flatMap((bundle) =>
+        this.bundles.problems(bundle).map((problem) => `${bundle.name}: ${problem}`),
+      ),
+    ];
   }
 
   toolDefs(): ToolDef[] {
@@ -494,6 +514,7 @@ export class PluginHost {
       tools: (item.parts.tools ?? []).map((tool) => toolName(name, tool.name)),
       facts: facts(item),
     }));
+    rows.push(...this.bundles.status());
     const idle = { everySeconds: null, lastCheckAt: null, nextCheckAt: null, lastEventAt: null, tools: [], facts: [] };
     for (const [name, { error, ...rest }] of this.broken) rows.push({ ...idle, ...rest, name, state: "broken", error });
     for (const name of this.off) {
@@ -526,6 +547,19 @@ export class PluginHost {
 function pluginMessage(delivery: Delivery): PluginMessage | undefined {
   const external = externalFromDelivery(delivery);
   return external && { ...external, idempotencyKey: delivery.idempotencyKey };
+}
+
+/** The format has no settings, so those in plugins.json would do nothing, without a word. */
+function withoutSettings(bundle: Bundle, entry: PluginEntry): Bundle {
+  const unused = [
+    ...(entry.instruction === undefined ? [] : ["instruction"]),
+    ...(Object.keys(entry.settings).length > 0 ? ["settings"] : []),
+  ];
+  if (unused.length === 0) return bundle;
+  return {
+    ...bundle,
+    problems: [...bundle.problems, `plugins.json: an Agent Plugin takes no ${unused.join(" or ")}`],
+  };
 }
 
 function healthy(): Health {

@@ -734,7 +734,15 @@ export type ReopenResponse = { ok: true; reopened: number };
 
 /* ---------- MCP servers (settings under /api/mcp) ---------- */
 
-export const AUTH_TYPES = ["none", "bearer", "oauth", "client_credentials", "private_key_jwt"] as const;
+export const AUTH_TYPES = [
+  "none",
+  "bearer",
+  "header",
+  "oauth",
+  "client_credentials",
+  "private_key_jwt",
+  "enterprise",
+] as const;
 export type AuthType = (typeof AUTH_TYPES)[number];
 
 export const APPROVAL_MODES = ["always", "writes", "never"] as const;
@@ -743,13 +751,15 @@ export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 export const LOG_LEVELS = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
-export const JWT_ALGS = ["RS256", "PS256", "ES256"] as const;
+export const JWT_ALGS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"] as const;
 export type JwtAlg = (typeof JWT_ALGS)[number];
 
 export type McpFeatures = {
   tools: boolean;
   resources: boolean;
   prompts: boolean;
+  /** Skills the server offers through the MCP skills extension. */
+  skills: boolean;
 };
 
 export type McpCapabilityConfig = {
@@ -779,16 +789,22 @@ export type PublicMcpServer = {
   url: string;
   enabled: boolean;
   authType: AuthType;
+  /** The header that carries the key, for the auth type "header". */
+  headerName: string;
   clientId: string;
   scopes: string;
   issuer: string;
+  /** The company sign-in service and this runtime's client there, for the auth type "enterprise". */
+  idpIssuer: string;
+  idpClientId: string;
   algorithm: JwtAlg;
   approval: ApprovalMode;
   logLevel: LogLevel | "";
   features: McpFeatures;
   capabilities: McpCapabilityConfig;
   roots: McpRoot[];
-  secrets: { bearer: boolean; clientSecret: boolean; privateKey: boolean };
+  secrets: { bearer: boolean; clientSecret: boolean; privateKey: boolean; idpClientSecret: boolean };
+  /** Signed in: a token is stored or, for the auth type "enterprise", the company sign-in is. */
   hasToken: boolean;
   discovered: DiscoveredServer | null;
   lastError: string | null;

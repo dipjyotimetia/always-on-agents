@@ -10,7 +10,8 @@ import { createAgentMailConnector } from "../src/gateway/agentmail/connector.js"
 import { createIngressServer } from "../src/http/server.js";
 import { controlRoutes } from "../src/http/ui/contract.js";
 import { SESSION_KEY } from "../src/http/ui/types.js";
-import { executeMcpTool, finishOauth, beginOauth } from "../src/mcp/bridge.js";
+import { executeMcpTool } from "../src/mcp/bridge.js";
+import { beginOauth, finishOauth } from "../src/mcp/sign-in.js";
 import { loadMcpRuntime, saveMcpServer } from "../src/mcp/store.js";
 import { PluginHost } from "../src/plugins/host.js";
 import { definePlugin, type PluginContext, type PluginFact, type PluginParts } from "../src/plugins/types.js";

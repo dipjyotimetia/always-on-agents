@@ -1,5 +1,6 @@
 import { type DeferredCall, denialReason, getDeferredCall } from "../../permissions/defer.js";
 import { executeApprovedCall } from "../../permissions/execute-approved.js";
+import type { HookContext } from "../../plugins/bundle/run-hooks.js";
 import type { Policy } from "../../policy/policy.js";
 import { commandFolder } from "../../policy/rules.js";
 import { wrapUntrusted } from "../../policy/untrusted.js";
@@ -17,6 +18,8 @@ export type Decisions = {
   targets: Map<string, BrowserTarget>;
   /** The prompt of a run that resumes after decisions; empty without any. */
   note: string;
+  /** What plugins said about the calls that ran. */
+  context: HookContext[];
 };
 
 type DecisionContext = Pick<
@@ -30,7 +33,7 @@ type DecisionContext = Pick<
 
 /** Turn the approval events of a batch into grants for the exact calls that were deferred. */
 export async function readDecisions(ctx: DecisionContext): Promise<Decisions> {
-  const decisions: Decisions = { grants: new Map(), targets: new Map(), note: "" };
+  const decisions: Decisions = { grants: new Map(), targets: new Map(), note: "", context: [] };
   for (const event of ctx.events.filter((item) => item.source === "approval")) {
     const row = getDeferredCall(ctx.db, stringField(parseJsonObject(event.payload), "deferredId") ?? "");
     if (!row || row.session_key !== ctx.sessionKey || row.inbox_id !== ctx.inboxId) {
@@ -41,7 +44,7 @@ export async function readDecisions(ctx: DecisionContext): Promise<Decisions> {
     // arguments itself, exactly as the native engine does.
     decisions.note += row.tool_name.startsWith("sdk:")
       ? readSdkDecision(ctx, row, decisions)
-      : await runRuntimeAction(ctx, row);
+      : await runRuntimeAction(ctx, row, decisions);
   }
   return decisions;
 }
@@ -53,7 +56,7 @@ function afterDenial(row: DeferredCall): string {
     : "Do not retry it; continue without it.";
 }
 
-async function runRuntimeAction(ctx: DecisionContext, row: DeferredCall): Promise<string> {
+async function runRuntimeAction(ctx: DecisionContext, row: DeferredCall, { context }: Decisions): Promise<string> {
   const { id, tool_name: toolName, status } = row;
   if (status === "denied") return `The operator denied ${toolName} (${id}). ${afterDenial(row)}\n`;
   if (status !== "approved" && status !== "executed" && status !== "failed") {
@@ -71,6 +74,7 @@ async function runRuntimeAction(ctx: DecisionContext, row: DeferredCall): Promis
       policy: ctx.policy,
       signal: ctx.signal ?? new AbortController().signal,
     });
+    context.push(...(execution.context ?? []));
     const { untrusted } = recordOrEmpty(execution.result);
     if (untrusted === true) ctx.taint.value = true;
     const text = JSON.stringify(execution.result ?? null).slice(0, 4000);

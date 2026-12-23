@@ -198,11 +198,16 @@ CREATE TABLE mcp_servers (
   name TEXT NOT NULL UNIQUE,
   url TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-  auth_type TEXT NOT NULL CHECK (auth_type IN ('none','bearer','oauth','client_credentials','private_key_jwt')),
+  auth_type TEXT NOT NULL CHECK (auth_type IN
+    ('none','bearer','header','oauth','client_credentials','private_key_jwt','enterprise')),
+  header_name TEXT NOT NULL DEFAULT '',
   client_id TEXT NOT NULL DEFAULT '',
   scopes TEXT NOT NULL DEFAULT '',
   issuer TEXT NOT NULL DEFAULT '',
-  algorithm TEXT NOT NULL DEFAULT 'RS256' CHECK (algorithm IN ('RS256','PS256','ES256')),
+  idp_issuer TEXT NOT NULL DEFAULT '',
+  idp_client_id TEXT NOT NULL DEFAULT '',
+  algorithm TEXT NOT NULL DEFAULT 'RS256' CHECK (algorithm IN
+    ('RS256','RS384','RS512','PS256','PS384','PS512','ES256','ES384','ES512')),
   approval TEXT NOT NULL DEFAULT 'writes' CHECK (approval IN ('always','writes','never')),
   log_level TEXT NOT NULL DEFAULT '',
   features_json TEXT NOT NULL,
@@ -235,7 +240,12 @@ CREATE TABLE mcp_auth_state (
   discovery_json TEXT,
   verifier TEXT,
   oauth_state TEXT,
-  redirect_uri TEXT
+  redirect_uri TEXT,
+  -- The client an authorization server registered for this runtime, and the scopes a call was refused for.
+  client_json TEXT,
+  wanted_scope TEXT,
+  -- Enterprise-managed authorization: the company sign-in that other tokens are made from.
+  idp_tokens_json TEXT
 );
 
 CREATE TABLE mcp_elicitations (

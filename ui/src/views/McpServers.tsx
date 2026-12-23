@@ -29,6 +29,7 @@ import {
   elicitationAnswers,
   needsIssuer,
   saveBody,
+  signsIn,
   usesClient,
   usesClientSecret,
   webUrl,
@@ -47,7 +48,7 @@ const serverForm = (id: string | undefined) => (id === undefined ? "new server" 
 
 function serverState(server: PublicMcpServer): { tone: Tone; text: string } {
   if (!server.enabled) return { tone: "neutral", text: "off" };
-  if (server.authType === "oauth" && !server.hasToken) return { tone: "warn", text: "sign in needed" };
+  if (signsIn(server.authType) && !server.hasToken) return { tone: "warn", text: "sign in needed" };
   if (server.lastError) return { tone: "bad", text: "problem" };
   if (server.discovered) return { tone: "ok", text: "connected" };
   return { tone: "neutral", text: "not tested" };
@@ -114,6 +115,7 @@ const FEATURES: readonly { key: keyof McpFeatures; label: string }[] = [
   { key: "tools", label: "Tools" },
   { key: "resources", label: "Resources" },
   { key: "prompts", label: "Prompts" },
+  { key: "skills", label: "Skills" },
 ];
 
 const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; hint: string }[] = [
@@ -126,6 +128,46 @@ const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; hi
 type SetField = <K extends keyof McpDraft>(key: K, value: McpDraft[K]) => void;
 
 const kept = (stored: boolean | undefined) => (stored ? "Saved. Leave empty to keep it." : undefined);
+
+/** The company's own sign-in service, which decides which servers this app may use. */
+function CompanyFields({ server, draft, set }: { server: PublicMcpServer | null; draft: McpDraft; set: SetField }) {
+  return (
+    <>
+      <Field label="Company sign-in address" hint="The issuer of your identity provider.">
+        <input
+          type="url"
+          required
+          spellCheck={false}
+          value={draft.idpIssuer}
+          onChange={(event) => set("idpIssuer", event.target.value)}
+        />
+      </Field>
+      <div className="form-row">
+        <Field label="Client ID there">
+          <input
+            required
+            autoComplete="off"
+            spellCheck={false}
+            value={draft.idpClientId}
+            onChange={(event) => set("idpClientId", event.target.value)}
+          />
+        </Field>
+        <Field
+          label="Client secret there"
+          hint={kept(server?.secrets.idpClientSecret) ?? "Only if the provider gave you one."}
+        >
+          <input
+            type="password"
+            autoComplete="off"
+            value={draft.idpClientSecret}
+            onChange={(event) => set("idpClientSecret", event.target.value)}
+          />
+        </Field>
+      </div>
+      <p className="hint">The fields below are for the MCP server's own sign-in service.</p>
+    </>
+  );
+}
 
 /** What the chosen way to sign in needs. */
 function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; draft: McpDraft; set: SetField }) {
@@ -143,12 +185,43 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
           />
         </Field>
       ) : null}
+      {authType === "header" ? (
+        <div className="form-row">
+          <Field label="Header" hint="For example X-API-Key.">
+            <input
+              required
+              maxLength={100}
+              autoComplete="off"
+              spellCheck={false}
+              value={draft.headerName}
+              onChange={(event) => set("headerName", event.target.value)}
+            />
+          </Field>
+          <Field label="Value" hint={kept(server?.secrets.bearer)}>
+            <input
+              type="password"
+              autoComplete="off"
+              required={!server?.secrets.bearer}
+              value={draft.token}
+              onChange={(event) => set("token", event.target.value)}
+            />
+          </Field>
+        </div>
+      ) : null}
+      {authType === "enterprise" ? <CompanyFields server={server} draft={draft} set={set} /> : null}
       {usesClient(authType) ? (
         <>
           <div className="form-row">
-            <Field label="Client ID">
+            <Field
+              label="Client ID"
+              hint={
+                authType === "oauth"
+                  ? "Optional. Leave empty to register automatically, or enter the https address of a client metadata document."
+                  : undefined
+              }
+            >
               <input
-                required
+                required={authType !== "oauth"}
                 autoComplete="off"
                 spellCheck={false}
                 value={draft.clientId}
@@ -166,7 +239,7 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
                 <input
                   type="password"
                   autoComplete="off"
-                  required={authType === "client_credentials" && !server?.secrets.clientSecret}
+                  required={authType !== "oauth" && !server?.secrets.clientSecret}
                   value={draft.clientSecret}
                   onChange={(event) => set("clientSecret", event.target.value)}
                 />
@@ -274,6 +347,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
     "token",
     "clientSecret",
     "privateKeyPem",
+    "idpClientSecret",
   ]);
   const { draft, setDraft } = form;
   const set: SetField = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
@@ -465,7 +539,7 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
             {server.lastError}
           </p>
         ) : null}
-        {server.authType === "oauth" ? <OauthSignIn server={server} /> : null}
+        {signsIn(server.authType) ? <OauthSignIn server={server} /> : null}
         {info ? (
           <KeyValue
             items={[

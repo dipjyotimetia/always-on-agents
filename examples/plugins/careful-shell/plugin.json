@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "careful-shell",
+  "displayName": "Careful shell",
+  "version": "1.0.0",
+  "description": "Refuses commands that rewrite published git history, and brings a checklist for pushes.",
+  "license": "MIT"
+}

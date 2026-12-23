@@ -74,7 +74,10 @@ function PluginPanel({ plugin }: { plugin: PluginStatus }) {
                     ...(plugin.nextCheckAt ? [{ term: "Next check", value: <Ago at={plugin.nextCheckAt} /> }] : []),
                   ]
                 : []),
-              { term: "Last news", value: plugin.lastEventAt ? <Ago at={plugin.lastEventAt} /> : "nothing yet" },
+              // An Agent Plugin never checks and sends no events.
+              ...(plugin.everySeconds !== null || plugin.lastEventAt
+                ? [{ term: "Last news", value: plugin.lastEventAt ? <Ago at={plugin.lastEventAt} /> : "nothing yet" }]
+                : []),
               ...plugin.facts.map((fact) => ({
                 term: fact.label,
                 value: fact.problem ? (

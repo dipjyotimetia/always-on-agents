@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { type Db, nowIso } from "../core/db.js";
-import type { DiscoveredServer, PublicMcpServer } from "../http/ui/types.js";
+import type { AuthType, DiscoveredServer, PublicMcpServer } from "../http/ui/types.js";
 import { asRecord, isRecord, parseJsonObject, stringField, tryParseJson } from "../util/json.js";
 import { openText, sealText } from "../vault/seal.js";
 import {
@@ -23,6 +23,7 @@ export type McpSecrets = {
   token: string;
   clientSecret: string;
   privateKeyPem: string;
+  idpClientSecret: string;
 };
 
 export type StoredToken = {
@@ -58,9 +59,12 @@ export type SaveMcpServerInput = {
   url?: unknown;
   enabled?: unknown;
   authType?: unknown;
+  headerName?: unknown;
   clientId?: unknown;
   scopes?: unknown;
   issuer?: unknown;
+  idpIssuer?: unknown;
+  idpClientId?: unknown;
   algorithm?: unknown;
   approval?: unknown;
   logLevel?: unknown;
@@ -70,6 +74,7 @@ export type SaveMcpServerInput = {
   token?: unknown;
   clientSecret?: unknown;
   privateKeyPem?: unknown;
+  idpClientSecret?: unknown;
 };
 
 type ServerRow = {
@@ -78,9 +83,12 @@ type ServerRow = {
   url: string;
   enabled: number;
   auth_type: string;
+  header_name: string;
   client_id: string;
   scopes: string;
   issuer: string;
+  idp_issuer: string;
+  idp_client_id: string;
   algorithm: string;
   approval: string;
   log_level: string;
@@ -94,11 +102,18 @@ type ServerRow = {
 
 const MAX_SERVERS = 20;
 
-const PUBLIC_COLUMNS = `id, name, url, enabled, auth_type, client_id, scopes, issuer, algorithm,
-  approval, log_level, features_json, capabilities_json, roots_json, discovered_json,
+const PUBLIC_COLUMNS = `id, name, url, enabled, auth_type, header_name, client_id, scopes, issuer, idp_issuer, idp_client_id,
+  algorithm, approval, log_level, features_json, capabilities_json, roots_json, discovered_json,
   last_error, last_checked_at`;
 
-type SecretFlags = { has_bearer: number; has_secret: number; has_key: number; has_token: number };
+type SecretFlags = {
+  has_bearer: number;
+  has_secret: number;
+  has_key: number;
+  has_idp_secret: number;
+  has_token: number;
+  has_idp: number;
+};
 
 export function listMcpServers(db: Db): PublicMcpServer[] {
   const rows = db
@@ -107,7 +122,9 @@ export function listMcpServers(db: Db): PublicMcpServer[] {
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.token') != '') AS has_bearer,
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.clientSecret') != '') AS has_secret,
        EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.privateKeyPem') != '') AS has_key,
-       EXISTS(SELECT 1 FROM mcp_tokens WHERE server_id = mcp_servers.id) AS has_token
+       EXISTS(SELECT 1 FROM mcp_secrets WHERE server_id = mcp_servers.id AND json_extract(secrets_json, '$.idpClientSecret') != '') AS has_idp_secret,
+       EXISTS(SELECT 1 FROM mcp_tokens WHERE server_id = mcp_servers.id) AS has_token,
+       EXISTS(SELECT 1 FROM mcp_auth_state WHERE server_id = mcp_servers.id AND idp_tokens_json IS NOT NULL) AS has_idp
      FROM mcp_servers ORDER BY name`,
     )
     .all();
@@ -118,8 +135,9 @@ export function listMcpServers(db: Db): PublicMcpServer[] {
         bearer: row.has_bearer === 1,
         clientSecret: row.has_secret === 1,
         privateKey: row.has_key === 1,
+        idpClientSecret: row.has_idp_secret === 1,
       },
-      row.has_token === 1,
+      (row.auth_type === "enterprise" ? row.has_idp : row.has_token) === 1,
     ),
   );
 }
@@ -145,19 +163,23 @@ export function listEnabledRuntime(db: Db): RuntimeMcpServer[] {
 
 /** Whether a sign-in made with one version of a server's settings is also good for the other. */
 export function sameSignIn(a: SignInSettings, b: SignInSettings): boolean {
-  return a.url === b.url && a.authType === b.authType && a.issuer === b.issuer && a.clientId === b.clientId;
+  return IDENTITY.every((key) => a[key] === b[key]);
 }
 
-type SignInSettings = Pick<PublicMcpServer, "url" | "authType" | "issuer" | "clientId">;
+const IDENTITY = ["url", "authType", "issuer", "clientId", "idpIssuer", "idpClientId"] as const;
+type SignInSettings = Pick<PublicMcpServer, (typeof IDENTITY)[number]>;
 
 /** The settings an operator gives, checked and in the form they are stored in. */
 type ServerSettings = {
   name: string;
   url: URL;
   authType: PublicMcpServer["authType"];
+  headerName: string;
   clientId: string;
   scopes: string;
   issuer: string;
+  idpIssuer: string;
+  idpClientId: string;
   algorithm: PublicMcpServer["algorithm"];
   approval: PublicMcpServer["approval"];
   logLevel: PublicMcpServer["logLevel"];
@@ -206,6 +228,11 @@ function checkSettings(input: SaveMcpServerInput, name: string, existing: Runtim
   }
   const issuerInput = optionalString(input.issuer, 2000);
   const issuer = issuerInput ? normalizeIssuer(issuerInput) : "";
+  const headerName = authType === "header" ? checkHeaderName(input.headerName) : "";
+  const idpInput = authType === "enterprise" ? requiredString(input.idpIssuer, "company sign-in address", 2000) : "";
+  const idpIssuer = idpInput ? normalizeIssuer(idpInput) : "";
+  const idpClientId =
+    authType === "enterprise" ? requiredString(input.idpClientId, "client id at the company sign-in", 200) : "";
   const algorithm = oneOf(input.algorithm ?? existing?.algorithm ?? "RS256", JWT_ALGS, "algorithm");
   const approval = oneOf(input.approval ?? "writes", APPROVAL_MODES, "approval");
   const logLevelInput = optionalString(input.logLevel, 20);
@@ -214,19 +241,20 @@ function checkSettings(input: SaveMcpServerInput, name: string, existing: Runtim
   const capabilities = mergeCapabilities(input.capabilities);
   if (capabilities.samplingTools) capabilities.sampling = true;
   const roots = parseRoots(input.roots);
-  if ((authType === "oauth" || authType === "client_credentials" || authType === "private_key_jwt") && !clientId) {
-    throw new McpConfigError("client id is required for this auth type");
-  }
-  if ((authType === "client_credentials" || authType === "private_key_jwt") && !issuer) {
-    throw new McpConfigError("issuer is required for this auth type");
-  }
+  // OAuth in the browser can do without: the runtime then registers itself.
+  const registered = authType === "client_credentials" || authType === "private_key_jwt" || authType === "enterprise";
+  if (registered && !clientId) throw new McpConfigError("client id is required for this auth type");
+  if (registered && !issuer) throw new McpConfigError("issuer is required for this auth type");
   return {
     name,
     url,
     authType,
+    headerName,
     clientId,
     scopes,
     issuer,
+    idpIssuer,
+    idpClientId,
     algorithm,
     approval,
     logLevel,
@@ -236,21 +264,47 @@ function checkSettings(input: SaveMcpServerInput, name: string, existing: Runtim
   };
 }
 
+/** Headers the client writes itself, or that say how the request travels. */
+const OWN_HEADERS =
+  /^(accept|accept-.*|connection|content-.*|cookie|expect|forwarded|host|keep-alive|last-event-id|mcp-.*|origin|proxy-.*|sec-.*|te|trailer|transfer-encoding|upgrade|via|x-forwarded-.*)$/i;
+
+function checkHeaderName(value: unknown): string {
+  const name = requiredString(value, "header name", 100);
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) throw new McpConfigError("header name is invalid");
+  if (OWN_HEADERS.test(name)) throw new McpConfigError(`the ${name} header cannot carry a key`);
+  return name;
+}
+
+const NO_SECRETS: McpSecrets = { token: "", clientSecret: "", privateKeyPem: "", idpClientSecret: "" };
+
+const SECRET_FIELDS = ["token", "clientSecret", "privateKeyPem", "idpClientSecret"] as const;
+/** What each auth type keeps. The rest is dropped when a server changes its type. */
+const SECRETS_OF: Record<AuthType, readonly (typeof SECRET_FIELDS)[number][]> = {
+  none: [],
+  bearer: ["token"],
+  header: ["token"],
+  oauth: ["clientSecret"],
+  client_credentials: ["clientSecret"],
+  private_key_jwt: ["privateKeyPem"],
+  enterprise: ["clientSecret", "idpClientSecret"],
+};
+
 /** The credentials for the chosen auth type: new ones, or the stored ones where they still belong to this server. */
 function checkSecrets(
   input: SaveMcpServerInput,
-  { url, authType, issuer }: ServerSettings,
+  { url, authType, issuer, idpIssuer }: ServerSettings,
   existing: RuntimeMcpServer | null,
 ): McpSecrets {
-  const prior = existing?.secretsMaterial ?? { token: "", clientSecret: "", privateKeyPem: "" };
+  const prior = existing?.secretsMaterial ?? NO_SECRETS;
   const secrets: McpSecrets = {
     token: secretValue(input.token, prior.token, 8192),
     clientSecret: secretValue(input.clientSecret, prior.clientSecret, 8192),
     privateKeyPem: secretValue(input.privateKeyPem, prior.privateKeyPem, 16_384),
+    idpClientSecret: secretValue(input.idpClientSecret, prior.idpClientSecret, 8192),
   };
-  if (authType !== "bearer") secrets.token = "";
-  if (authType !== "oauth" && authType !== "client_credentials") secrets.clientSecret = "";
-  if (authType !== "private_key_jwt") secrets.privateKeyPem = "";
+  for (const field of SECRET_FIELDS) if (!SECRETS_OF[authType].includes(field)) secrets[field] = "";
+  if (secrets.idpClientSecret && !input.idpClientSecret && existing && existing.idpIssuer !== idpIssuer)
+    throw new McpConfigError("the company sign-in changed: enter its client secret again");
   if (existing && new URL(existing.url).origin !== url.origin) {
     // A stored credential was given for one address; it must not go to another unseen.
     if (secrets.token && !input.token) throw new McpConfigError("the server's address changed: enter the token again");
@@ -259,13 +313,21 @@ function checkSecrets(
       throw new McpConfigError("the server's address changed: enter the client secret again");
     }
   }
+  requireSecrets(authType, secrets);
+  return secrets;
+}
+
+function requireSecrets(authType: AuthType, secrets: McpSecrets): void {
   if (authType === "bearer" && !secrets.token) throw new McpConfigError("bearer token is required");
-  if (authType === "client_credentials" && !secrets.clientSecret) throw new McpConfigError("client secret is required");
+  if (authType === "header" && !secrets.token) throw new McpConfigError("the header's value is required");
+  if ((authType === "client_credentials" || authType === "enterprise") && !secrets.clientSecret) {
+    throw new McpConfigError("client secret is required");
+  }
   if (authType === "private_key_jwt") {
     if (!secrets.privateKeyPem.includes("PRIVATE KEY")) throw new McpConfigError("private key PEM is required");
   }
-  if (secrets.token && /[\r\n]/.test(secrets.token)) throw new McpConfigError("bearer token is invalid");
-  return secrets;
+  if (/[^\t\x20-\x7E]/.test(secrets.token))
+    throw new McpConfigError(authType === "header" ? "the header's value is invalid" : "bearer token is invalid");
 }
 
 function writeServer(
@@ -279,12 +341,14 @@ function writeServer(
   const identityChanged = !existing || !sameSignIn(existing, { ...server, url: server.url.href });
   db.query(
     `INSERT INTO mcp_servers
-      (id, name, url, enabled, auth_type, client_id, scopes, issuer, algorithm, approval, log_level,
+      (id, name, url, enabled, auth_type, header_name, client_id, scopes, issuer, idp_issuer, idp_client_id,
+       algorithm, approval, log_level,
        features_json, capabilities_json, roots_json, discovered_json, last_error, last_checked_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name, url = excluded.url, enabled = excluded.enabled, auth_type = excluded.auth_type,
-       client_id = excluded.client_id, scopes = excluded.scopes, issuer = excluded.issuer,
+       header_name = excluded.header_name, client_id = excluded.client_id, scopes = excluded.scopes,
+       issuer = excluded.issuer, idp_issuer = excluded.idp_issuer, idp_client_id = excluded.idp_client_id,
        algorithm = excluded.algorithm, approval = excluded.approval, log_level = excluded.log_level,
        features_json = excluded.features_json, capabilities_json = excluded.capabilities_json,
        roots_json = excluded.roots_json, discovered_json = excluded.discovered_json, last_error = excluded.last_error,
@@ -295,9 +359,12 @@ function writeServer(
     server.url.href,
     server.enabled ? 1 : 0,
     server.authType,
+    server.headerName,
     server.clientId,
     server.scopes,
     server.issuer,
+    server.idpIssuer,
+    server.idpClientId,
     server.algorithm,
     server.approval,
     server.logLevel,
@@ -352,25 +419,41 @@ export type PersistedAuth = {
   verifier?: string;
   oauthState?: string;
   redirectUri?: string;
+  /** The client an authorization server registered for this runtime; null forgets it. */
+  client?: unknown;
+  /** Scopes a call was refused for: the next sign-in asks for them. */
+  wantedScope?: string;
+  /** What the company sign-in gave, for enterprise-managed authorization. */
+  idpTokens?: unknown;
+};
+
+type AuthStateRow = {
+  tokens_json: string | null;
+  discovery_json: string | null;
+  verifier: string | null;
+  oauth_state: string | null;
+  redirect_uri: string | null;
+  client_json: string | null;
+  wanted_scope: string | null;
+  idp_tokens_json: string | null;
 };
 
 export function readPersistedAuth(db: Db, serverId: string): PersistedAuth {
   const row = db
-    .query<
-      {
-        tokens_json: string | null;
-        discovery_json: string | null;
-        verifier: string | null;
-        oauth_state: string | null;
-        redirect_uri: string | null;
-      },
-      [string]
-    >("SELECT tokens_json, discovery_json, verifier, oauth_state, redirect_uri FROM mcp_auth_state WHERE server_id = ?")
+    .query<AuthStateRow, [string]>(
+      `SELECT tokens_json, discovery_json, verifier, oauth_state, redirect_uri, client_json, wanted_scope, idp_tokens_json
+       FROM mcp_auth_state WHERE server_id = ?`,
+    )
     .get(serverId);
   if (!row) return {};
   // A corrupt column reads as absent, which sends the operator back through sign-in.
-  const tokensText = row.tokens_json ? openText(db, sealContext(serverId, "tokens"), row.tokens_json) : "";
-  const tokens = tokensText ? tryParseJson(tokensText) : undefined;
+  const sealedJson = (field: string, value: string | null) => {
+    const text = value ? openText(db, sealContext(serverId, field), value) : "";
+    return text ? tryParseJson(text) : undefined;
+  };
+  const tokens = sealedJson("tokens", row.tokens_json);
+  const client = sealedJson("client", row.client_json);
+  const idpTokens = sealedJson("idpTokens", row.idp_tokens_json);
   const verifier = row.verifier ? openText(db, sealContext(serverId, "verifier"), row.verifier) : "";
   const discovery = row.discovery_json ? tryParseJson(row.discovery_json) : undefined;
   return {
@@ -379,28 +462,47 @@ export function readPersistedAuth(db: Db, serverId: string): PersistedAuth {
     ...(verifier ? { verifier } : {}),
     ...(row.oauth_state ? { oauthState: row.oauth_state } : {}),
     ...(row.redirect_uri ? { redirectUri: row.redirect_uri } : {}),
+    ...(client !== undefined ? { client } : {}),
+    ...(row.wanted_scope ? { wantedScope: row.wanted_scope } : {}),
+    ...(idpTokens !== undefined ? { idpTokens } : {}),
   };
 }
 
+/** The server whose sign-in is under way with this one-time value. */
+export function serverForState(db: Db, state: string): string | undefined {
+  if (!state) return undefined;
+  return db
+    .query<{ server_id: string }, [string]>("SELECT server_id FROM mcp_auth_state WHERE oauth_state = ?")
+    .get(state)?.server_id;
+}
+
 export function writePersistedAuth(db: Db, serverId: string, patch: PersistedAuth): void {
-  const current = readPersistedAuth(db, serverId);
-  const next = { ...current, ...patch };
+  const next = { ...readPersistedAuth(db, serverId), ...patch };
+  const sealJson = (field: string, value: unknown) =>
+    value === undefined || value === null ? null : sealText(db, sealContext(serverId, field), JSON.stringify(value));
   db.query(
-    `INSERT INTO mcp_auth_state (server_id, tokens_json, discovery_json, verifier, oauth_state, redirect_uri)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO mcp_auth_state
+      (server_id, tokens_json, discovery_json, verifier, oauth_state, redirect_uri, client_json, wanted_scope, idp_tokens_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(server_id) DO UPDATE SET
        tokens_json = excluded.tokens_json,
        discovery_json = excluded.discovery_json,
        verifier = excluded.verifier,
        oauth_state = excluded.oauth_state,
-       redirect_uri = excluded.redirect_uri`,
+       redirect_uri = excluded.redirect_uri,
+       client_json = excluded.client_json,
+       wanted_scope = excluded.wanted_scope,
+       idp_tokens_json = excluded.idp_tokens_json`,
   ).run(
     serverId,
-    next.tokens === undefined ? null : sealText(db, sealContext(serverId, "tokens"), JSON.stringify(next.tokens)),
-    next.discovery === undefined ? null : JSON.stringify(next.discovery),
+    sealJson("tokens", next.tokens),
+    next.discovery === undefined || next.discovery === null ? null : JSON.stringify(next.discovery),
     next.verifier ? sealText(db, sealContext(serverId, "verifier"), next.verifier) : null,
     next.oauthState ?? null,
     next.redirectUri ?? null,
+    sealJson("client", next.client),
+    next.wantedScope || null,
+    sealJson("idpTokens", next.idpTokens),
   );
 }
 
@@ -421,8 +523,9 @@ function hydrate(db: Db, row: ServerRow): RuntimeMcpServer {
         bearer: Boolean(secrets.token),
         clientSecret: Boolean(secrets.clientSecret),
         privateKey: Boolean(secrets.privateKeyPem),
+        idpClientSecret: Boolean(secrets.idpClientSecret),
       },
-      Boolean(token),
+      row.auth_type === "enterprise" ? readPersistedAuth(db, row.id).idpTokens !== undefined : Boolean(token),
     ),
     secretsMaterial: secrets,
     token,
@@ -441,9 +544,12 @@ function toPublic(row: ServerRow, secrets: PublicMcpServer["secrets"], hasToken:
     url: row.url,
     enabled: row.enabled === 1,
     authType: stored(row.auth_type, AUTH_TYPES, "none"),
+    headerName: row.header_name,
     clientId: row.client_id,
     scopes: row.scopes,
     issuer: row.issuer,
+    idpIssuer: row.idp_issuer,
+    idpClientId: row.idp_client_id,
     algorithm: stored(row.algorithm, JWT_ALGS, "RS256"),
     // A value this version does not know falls back to the most careful mode.
     approval: stored(row.approval, APPROVAL_MODES, "always"),
@@ -468,6 +574,7 @@ function readSecrets(db: Db, id: string): McpSecrets {
     token: openText(db, sealContext(id, "token"), stringField(parsed, "token") ?? ""),
     clientSecret: openText(db, sealContext(id, "clientSecret"), stringField(parsed, "clientSecret") ?? ""),
     privateKeyPem: openText(db, sealContext(id, "privateKeyPem"), stringField(parsed, "privateKeyPem") ?? ""),
+    idpClientSecret: openText(db, sealContext(id, "idpClientSecret"), stringField(parsed, "idpClientSecret") ?? ""),
   };
 }
 
@@ -481,6 +588,7 @@ function sealSecrets(db: Db, id: string, secrets: McpSecrets): McpSecrets {
     token: sealText(db, sealContext(id, "token"), secrets.token),
     clientSecret: sealText(db, sealContext(id, "clientSecret"), secrets.clientSecret),
     privateKeyPem: sealText(db, sealContext(id, "privateKeyPem"), secrets.privateKeyPem),
+    idpClientSecret: sealText(db, sealContext(id, "idpClientSecret"), secrets.idpClientSecret),
   };
 }
 
@@ -548,7 +656,7 @@ function parseRoots(value: unknown): McpRoot[] {
   });
 }
 
-const FEATURE_KEYS = ["tools", "resources", "prompts"] as const satisfies ReadonlyArray<keyof McpFeatures>;
+const FEATURE_KEYS = ["tools", "resources", "prompts", "skills"] as const satisfies ReadonlyArray<keyof McpFeatures>;
 
 const CAPABILITY_KEYS = [
   "elicitationForm",

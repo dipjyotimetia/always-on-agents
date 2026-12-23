@@ -134,6 +134,8 @@ export interface PathsConfig {
   webhooksConfigPath: string;
   /** The operator's own plugins (DATA_DIR/plugins). Their code runs inside this process. */
   pluginsDir: string;
+  /** Where Agent Plugins keep their data, a folder each. */
+  pluginDataDir: string;
   checkpointsDir: string;
   /** Default backup archives and the data a restore replaced (DATA_DIR/backups, mode 0700). */
   backupsDir: string;
@@ -500,6 +502,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     pluginsConfigPath: path.join(dataDir, "plugins.json"),
     webhooksConfigPath: path.join(dataDir, "webhooks.json"),
     pluginsDir: path.join(dataDir, "plugins"),
+    pluginDataDir: path.join(dataDir, "plugin-data"),
     checkpointsDir: path.join(dataDir, "checkpoints"),
     backupsDir: path.join(dataDir, "backups"),
     backupKeep: overrides.backupKeep ?? envInt("BACKUP_KEEP", 7),

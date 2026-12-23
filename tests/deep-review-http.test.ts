@@ -11,7 +11,8 @@ import type { Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { TailscaleClient } from "../src/ops/tailscale.js";
-import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
+import { executeMcpTool, mcpToolDefinitions, testMcpServer } from "../src/mcp/bridge.js";
+import { submitElicitation } from "../src/mcp/operator-requests.js";
 import {
   loadMcpRuntime,
   readPersistedAuth,
@@ -24,7 +25,7 @@ import { listPendingElicitations } from "../src/mcp/elicitations.js";
 import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
 import { createDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { proposeSkill, rejectSkill, skillExists } from "../src/memory/skills.js";
-import { mcpFetch } from "../src/mcp/sdk.js";
+import { mcpFetch } from "../src/mcp/fetch.js";
 import { login } from "../src/operator/sessions.js";
 import { getUsageReport, getUsageTotals } from "../src/ops/metrics.js";
 import { putVault } from "../src/vault/store.js";

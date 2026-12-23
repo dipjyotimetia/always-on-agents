@@ -42,6 +42,7 @@ export interface DoctorFacts {
   secretProblems?: readonly string[];
   /** Plugins in plugins.json that cannot run, and why. */
   pluginProblems?: readonly string[];
+  skillProblems?: readonly string[];
   /** Entries of webhooks.json that are not in use, and why. */
   webhookProblems?: readonly string[];
   /** Also ask the model provider and the telemetry destinations. */
@@ -358,6 +359,8 @@ function fileChecks(facts: DoctorFacts): Check[] {
       detail: problem,
       fix: `edit ${config.pluginsConfigPath}, then restart the agent`,
     });
+  for (const problem of facts.skillProblems ?? [])
+    checks.push({ status: "fail", name: "Skills", detail: problem, fix: `edit it in ${config.skillsDir}` });
   for (const problem of facts.webhookProblems ?? [])
     checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });
   return checks;

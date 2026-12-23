@@ -240,6 +240,7 @@ function collectContents(opts: BackupOptions, snapshot: string): Contents {
     config.skillsDir,
     config.skillsPendingDir,
     config.pluginsDir,
+    config.pluginDataDir,
   ];
   if (opts.includeWorkspace) dirs.push(config.checkpointsDir);
   const rel = (file: string) => path.relative(config.dataDir, file).split(path.sep).join("/");

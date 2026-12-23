@@ -10,7 +10,6 @@
         "@anthropic-ai/sdk": "^1.24.0",
         "@google/genai": "^3.12.0",
         "@modelcontextprotocol/client": "^2.6.0",
-        "@modelcontextprotocol/sdk": "^1.32.3",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/context-async-hooks": "^3.2.0",
         "@opentelemetry/core": "^3.2.0",
@@ -26,6 +25,7 @@
       "devDependencies": {
         "@fontsource-variable/geist": "5",
         "@fontsource-variable/geist-mono": "5",
+        "@modelcontextprotocol/sdk": "^1.32.3",
         "@tanstack/react-query": "^5.108.9",
         "@types/bun": "^1.5.0",
         "@types/node": "^26.6.12",

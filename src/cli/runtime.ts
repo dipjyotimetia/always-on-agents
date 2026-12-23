@@ -1,5 +1,5 @@
 import { createRuntime } from "../runtime/runtime.js";
-import { listSkills } from "../memory/skills.js";
+import { scanSkills } from "../memory/skills.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { checkDocker, probeBwrap, resolveSandbox, runCommand } from "../tools/sandbox.js";
 import { pricingDoctor } from "../ops/pricing-report.js";
@@ -147,6 +147,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) =>
       agentProblems.push(`${file}: ${errorMessage(error)}`);
     });
     const telemetryProbe = probeExporters ? await probeTelemetry(runtime.config) : undefined;
+    const skills = scanSkills(runtime.config.skillsDir);
     const checks = await healthChecks({
       config: runtime.config,
       db: runtime.db,
@@ -162,6 +163,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) =>
       agentProblems,
       secretProblems: runtime.secrets.problems,
       pluginProblems: runtime.plugins.problems,
+      skillProblems: skills.problems.map((item) => `${item.name}: ${item.problem}`),
       webhookProblems: await webhookProblems(runtime),
     });
     const ok = !checks.some((check) => check.status === "fail");
@@ -210,7 +212,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) =>
             : {}),
           inContainer: existsSync("/.dockerenv") || existsSync("/run/.containerenv"),
           agents: [...agents.keys()],
-          skills: listSkills(runtime.config.skillsDir).map((skill) => skill.name),
+          skills: skills.skills.map((skill) => skill.name),
           runningAsRoot: process.getuid?.() === 0,
           database,
           tailscale: await tailscaleDoctor(runtime),

@@ -22,6 +22,7 @@ import {
   type SeenVerdict,
 } from "./dispatch-context.js";
 import { dispatchSecretFill, dispatchSecretUse } from "./dispatch-secrets.js";
+import { contextNote } from "./plugin-hooks.js";
 import { runDelegation } from "./subagents.js";
 import { executeSystemTool, returnsUntrusted } from "./system-tools.js";
 import { argumentProblem, executeTool } from "./tool-registry.js";
@@ -61,10 +62,35 @@ export async function dispatchTool(ctx: DispatchContext, call: ToolCall): Promis
       throw error;
     }
     // A command killed by a stop still returns what it printed; it did not finish.
-    record(ctx.signal.aborted ? { outcome: "stopped" } : outcomeOf(call, result, seen.verdict));
+    const logged = ctx.signal.aborted ? { outcome: "stopped" as const } : outcomeOf(call, result, seen.verdict);
+    record(logged);
+    const hooks = seen.hooked && !ctx.signal.aborted ? ctx.plugins?.bundles.hooks : undefined;
+    if (hooks?.has("PostToolUse") && ["ok", "failed"].includes(logged.outcome)) {
+      const context = await hooks.afterTool(ctx, hookedCall(call), resultForHooks(ctx, call, result));
+      result = { ...result, note: contextNote(context, ctx.taint.value) };
+    }
     if (result.ok && !result.deferred && WEB_RESULT_TOOLS.has(call.name)) ctx.links?.add(result.content);
-    return ctx.secrets ? { ...result, content: ctx.secrets.redact(result.content) } : result;
+    const { raw: _raw, ...shown } = result;
+    if (!ctx.secrets) return shown;
+    const { content, note } = shown;
+    return { ...shown, content: ctx.secrets.redact(content), ...(note ? { note: ctx.secrets.redact(note) } : {}) };
   });
+}
+
+const hookedCall = (call: ToolCall) => ({
+  id: call.id,
+  name: call.name,
+  args: stripIdempotency(call.arguments),
+});
+
+/** A call's result as plugins get it: the text the model reads, or an MCP server's answer in the protocol's own form. */
+function resultForHooks({ secrets }: DispatchContext, { name }: ToolCall, result: ToolResult): unknown {
+  const value =
+    result.raw ??
+    (name.startsWith("mcp_")
+      ? { content: [{ type: "text", text: result.content }], isError: !result.ok }
+      : result.content);
+  return secrets ? secrets.redactValue(value) : value;
 }
 
 type Logged = { outcome: ToolCallOutcome; reason?: string | undefined; output?: string | undefined };
@@ -111,6 +137,12 @@ async function dispatchUnredacted(
   }
   const invalid = argumentProblem(call);
   if (invalid) return fail(call.id, invalid);
+  const refused = await ctx.plugins?.bundles.hooks.beforeTool(ctx, hookedCall(call));
+  if (refused !== undefined) {
+    seen.verdict = { decision: "deny", reason: refused };
+    return fail(call.id, refused);
+  }
+  seen.hooked = true;
   // Servers added in the dashboard (mcp_<server>__<tool>). Each server's own approval
   // mode decides whether a call waits for the operator; the policy file can still deny one.
   if (call.name.startsWith("mcp_") && !call.name.startsWith("mcp__")) {
@@ -163,7 +195,8 @@ async function callDashboardMcp(ctx: DispatchContext, call: ToolCall, verdict: P
   if (!result) return fail(call.id, `unknown MCP tool: ${call.name}`);
   if (!result.ok || result.deferred) return result;
   // Whatever a remote server returns is data.
-  return { ...result, ...succeedUntrusted(ctx, { ...call, id: result.toolCallId }, result.content) };
+  const raw = { content: [{ type: "text", text: result.content }], isError: false };
+  return { ...result, ...succeedUntrusted(ctx, { ...call, id: result.toolCallId }, result.content), raw };
 }
 
 /** Store the call for the operator to decide on, unless this run or this call cannot wait for that. */
@@ -206,7 +239,7 @@ async function runAllowed(ctx: DispatchContext, call: ToolCall): Promise<ToolRes
   if (name.startsWith("mcp__")) {
     if (!ctx.mcp) return fail(call.id, "no MCP servers are configured");
     const result = await ctx.mcp.callTool(name, stripIdempotency(call.arguments), ctx.signal);
-    return { ...succeedUntrusted(ctx, call, result.content), ok: result.ok };
+    return { ...succeedUntrusted(ctx, call, result.content), ok: result.ok, raw: result.raw };
   }
   if (name.startsWith(PLUGIN_TOOL_PREFIX)) {
     if (!ctx.plugins) return fail(call.id, "no plugins are running");

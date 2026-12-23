@@ -2,7 +2,7 @@
 
 A plugin connects the agent to one outside service. It can check something on a schedule, keep a connection open, give the agent tools, and deliver approved messages. The agent hears from a plugin only when there is something new, so a check that finds nothing costs no model run.
 
-[X (Twitter)](setup/x.md) is built in. You can add your own as a single file.
+[X (Twitter)](setup/x.md) is built in. You can add your own as a single file. A folder in the open [Agent Plugins](#agent-plugins) format works too, and brings skills, MCP servers and hooks instead.
 
 ## Turn plugins on
 
@@ -35,6 +35,34 @@ A check that fails is tried again with growing delays, up to an hour. A check ma
 - **Its events are untrusted.** They reach the agent as data, in a session of their own (`plugin:<name>:<topic>`), and that session is marked untrusted: writes, commands and browser actions in it wait for your approval. Only your `instruction` counts as an instruction.
 - **Its tools** appear as `plugin_<name>__<tool>`. A tool that only reads runs without asking in a trusted session. Everything else asks, and a rule in [`policy.json`](configuration.md#policyjson) can change either. Results are untrusted. The native engine offers these tools; events and instructions work with both engines.
 - **Its code is trusted.** A plugin file runs inside the agent's own process with the same rights, outside the sandbox. Only install code you have read. The agent cannot install one: `DATA_DIR` is out of its reach, and the runtime refuses a file that other accounts can change or that links into the workspace.
+
+## Agent Plugins
+
+[Agent Plugins](https://agent-plugins.org/) is an open format that several agents read. Such a plugin holds no code for the runtime itself: it is a folder with a `plugin.json` and any of `skills/`, `mcp.json` and `hooks.json`.
+
+1. Read what is in it. Its MCP servers and hooks run as programs under the service's account, outside the sandbox.
+2. Copy the folder to `DATA_DIR/plugins/<name>/`. The folder has the name in `plugin.json`.
+3. Add the name to `plugins.json` with `{}`, without `settings` or `instruction`, and restart the agent.
+
+[`examples/plugins/careful-shell`](../examples/plugins/careful-shell) refuses forced git pushes and brings a checklist. **Plugins** in the control UI and `nightporter plugin list` show what each one brings and what was left out. A broken skill, server or hook is left out alone; a broken `plugin.json` refuses the plugin.
+
+- **Skills** are called `<plugin>:<skill>` and are loaded with `read_skill`.
+- **MCP servers** are called `<plugin>-<server>`, so a tool is `mcp__<plugin>-<server>__<tool>` and asks until a [policy rule](configuration.md#policyjson) allows it. A name that is too long or has other characters ends in a short hash. A server of the same name in your own `mcp.json` is used instead.
+- **Hooks** are programs that run at five moments, get one JSON object on standard input and may answer with one:
+
+| Hook | When | Possible answer |
+| --- | --- | --- |
+| `SessionStart` | A new conversation begins | `{"additional_context": "…"}` |
+| `UserPromptSubmit` | Before the model sees a request: your messages, email, webhooks and plugin events, but not routines, follow-ups or background tasks | the same, or `{"decision": "deny", "reason": "…"}`. The request is then dropped, and you are told why when it was yours |
+| `PreToolUse` | Before each tool call, also those of subagents | `{"decision": "allow"}` or `{"decision": "deny", "reason": "…"}` |
+| `PostToolUse` | After a call that ran, also one that failed. For a call you had to approve, after it ran | `{"additional_context": "…"}` |
+| `Stop` | Before a run ends, unless it waits for you or belongs to a background task | `{"decision": "continue", "reason": "…"}`, at most 3 times in a run |
+
+A hook can only make things stricter: `allow` never replaces your approval or a rule in `policy.json`. One that fails, takes over 30 seconds or answers in another form decides nothing, so **a broken `PreToolUse` hook does not stop calls**; use `policy.json` for limits that must hold. The failure is shown next to the plugin. In an untrusted session, what a hook adds is marked as data.
+
+Hooks and MCP servers get `PLUGIN_ROOT` and `PLUGIN_DATA`, a folder in `DATA_DIR/plugin-data/<name>/` that is kept and backed up, and none of the runtime's keys. Tool names are the engine's own: `run_command` in the native engine is `Bash` with the Claude Agent SDK.
+
+[Supported standards](standards.md#agent-plugins) lists every part of the format.
 
 ## Write your own
 

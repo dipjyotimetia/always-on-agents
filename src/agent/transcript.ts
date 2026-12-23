@@ -188,3 +188,8 @@ export function conversationText(messages: AgentMessage[]): string {
   }
   return lines.toReversed().join("\n\n");
 }
+
+/** A tool's result as the model reads it, with what the runtime and the plugins have to say about it. */
+export function toolText(result: ToolResult, warning: string | undefined): string {
+  return [result.content, warning, result.note].filter(Boolean).join("\n\n");
+}

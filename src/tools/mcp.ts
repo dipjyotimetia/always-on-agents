@@ -1,12 +1,24 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod";
 import { networkEnv } from "./proxy.js";
-import type { ToolDef, ToolInputSchema } from "../agent/types.js";
+import type { ToolDef } from "../agent/types.js";
+import { mcpFetch } from "../mcp/fetch.js";
+import {
+  listingMethod,
+  type ListingRequest,
+  listingRequest,
+  listingTools,
+  readListing,
+  toolSchema,
+} from "../mcp/listings.js";
+import { CLIENT_NAME, CLIENT_VERSION, McpConfigError } from "../mcp/protocol.js";
+import { resultText } from "../mcp/render.js";
+import { quiet, uncheckedOutput } from "../mcp/sdk-options.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
-import { isRecord, isStringArray, parseJson, problemsOf, stringField } from "../util/json.js";
+import { isRecord, parseJson, problemsOf, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
 
 /**
@@ -21,12 +33,19 @@ import { log } from "../ops/log.js";
  * as the runtime's user outside the sandbox, so only configure ones you trust.
  * Tools are exposed as mcp__<server>__<tool>; the policy default for them is ask.
  */
-export type McpServerSpec = {
+export type StdioServerSpec = {
   command: string;
   args?: string[] | undefined;
   env?: Record<string, string> | undefined;
+  /** Given as written: `${NAME}` in it stays as it is. */
+  literalEnv?: Record<string, string> | undefined;
   cwd?: string | undefined;
 };
+
+/** A server at an address, which only a plugin can name here: its transport is the one declared, with no other tried. */
+export type HttpServerSpec = { type: "http" | "sse"; url: string; headers: Record<string, string> };
+
+export type McpServerSpec = StdioServerSpec | HttpServerSpec;
 
 export type McpConfig = { servers: Record<string, McpServerSpec> };
 
@@ -38,7 +57,7 @@ const mcpServerSpecSchema = z.strictObject({
   args: z.array(z.string()).optional(),
   env: z.record(z.string(), z.string()).optional(),
   cwd: z.string().optional(),
-}) satisfies z.ZodType<McpServerSpec>;
+}) satisfies z.ZodType<StdioServerSpec>;
 
 export function loadMcpConfig(file: string): McpConfig {
   if (!existsSync(file)) return { servers: {} };
@@ -81,8 +100,19 @@ export function expandEnv(env: Record<string, string> = {}): Record<string, stri
   return out;
 }
 
-/** `remote` holds the server's own name of each offered tool. */
-type Connected = { client: Client; tools: ToolDef[]; remote: Map<string, string> };
+/** The environment a server is started with, besides what every one gets. */
+export function serverEnv(spec: StdioServerSpec): Record<string, string> {
+  return { ...expandEnv(spec.env), ...spec.literalEnv };
+}
+
+type Connected = {
+  client: Client;
+  tools: ToolDef[];
+  /** The server's own name of each of its tools, by the name it is offered under. */
+  remote: Map<string, string>;
+  /** The runtime's own tools for the server's resources and prompts, by the same. */
+  listings: Map<string, ListingRequest["method"]>;
+};
 
 /** The longest name that model providers accept. */
 const MAX_NAME = 64;
@@ -108,23 +138,34 @@ export function mcpToolName(server: string, tool: string, servers: readonly stri
 
 const MCP_CALL_TIMEOUT_MS = 120_000;
 
-/** Every tool a server offers, following nextCursor pages. */
-async function listAllTools(client: Client) {
-  const tools: Awaited<ReturnType<Client["listTools"]>>["tools"] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 50; page++) {
-    const listed = await client.listTools(cursor ? { cursor } : undefined);
-    tools.push(...listed.tools);
-    cursor = listed.nextCursor;
-    if (!cursor) break;
+/**
+ * How long a server may take to say whether it knows the current protocol. The SDK asks a
+ * process started only for that, because some older servers exit on a question they do not
+ * know. One that stays silent is spoken to as before 2026-07-28.
+ */
+const PROBE_TIMEOUT_MS = 10_000;
+
+function transportFor(spec: McpServerSpec) {
+  if ("command" in spec) {
+    return new StdioClientTransport({
+      command: spec.command,
+      args: spec.args ?? [],
+      env: { ...networkEnv({ credentials: true }), ...serverEnv(spec) },
+      ...(spec.cwd ? { cwd: spec.cwd } : {}),
+      stderr: "ignore",
+    });
   }
-  return tools;
+  const url = new URL(spec.url);
+  const shared = { fetch: mcpFetch({ url: spec.url, issuer: "" }), requestInit: { headers: spec.headers } };
+  if (spec.type === "sse") return new SSEClientTransport(url, shared);
+  return new StreamableHTTPClientTransport(url, { ...shared, redirectPolicy: "same-origin" });
 }
 
 export class McpManager {
   private readonly connected = new Map<string, Promise<Connected | undefined>>();
 
   readonly #config: McpConfig;
+  readonly #problems = new Map<string, string>();
 
   constructor(config: McpConfig) {
     this.#config = config;
@@ -134,55 +175,84 @@ export class McpManager {
     return Object.keys(this.#config.servers);
   }
 
+  /** Why a server could not be reached the last time, or undefined when it could or was not tried. */
+  problemOf(name: string): string | undefined {
+    return this.#problems.get(name);
+  }
+
   private connect(name: string): Promise<Connected | undefined> {
-    let pending = this.connected.get(name);
     const spec = this.#config.servers[name];
     if (!spec) return Promise.resolve(undefined);
-    if (!pending) {
-      pending = (async () => {
-        try {
-          const transport = new StdioClientTransport({
-            command: spec.command,
-            args: spec.args ?? [],
-            env: { ...networkEnv({ credentials: true }), ...expandEnv(spec.env) },
-            ...(spec.cwd ? { cwd: spec.cwd } : {}),
-            stderr: "ignore",
-          });
-          const client = new Client({ name: "nightporter", version: "0.2.0" });
-          await client.connect(transport);
-          // A server that exits is started again on its next use, not kept as a dead connection.
-          client.onclose = () => {
-            if (this.connected.get(name) !== pending) return;
-            this.connected.delete(name);
-            log.warn("mcp.disconnected", { server: name });
-          };
-          const listed = await listAllTools(client).catch(async (error: unknown) => {
-            await client.close().catch(() => undefined);
-            throw error;
-          });
-          const tools: ToolDef[] = [];
-          const remote = new Map<string, string>();
-          for (const tool of listed) {
-            const local = mcpToolName(name, tool.name, this.serverNames);
-            // Providers refuse a list that names a tool twice.
-            if (remote.has(local)) continue;
-            remote.set(local, tool.name);
-            tools.push({
-              name: local,
-              description: `[MCP ${name}] ${tool.description ?? tool.name}`.slice(0, 1024),
-              inputSchema: normalizeSchema(tool.inputSchema),
-            });
-          }
-          return { client, tools, remote };
-        } catch (error) {
-          log.error("mcp.connect_failed", { server: name, error: errorMessage(error) });
+    const started = this.connected.get(name);
+    if (started) return started;
+    const pending = this.open(name, spec).then(
+      (connected) => {
+        this.#problems.delete(name);
+        // A server that exits is started again on its next use, not kept as a dead connection.
+        connected.client.onclose = () => {
+          if (this.connected.get(name) !== pending) return;
           this.connected.delete(name);
-          return undefined;
-        }
-      })();
-      this.connected.set(name, pending);
-    }
+          log.warn("mcp.disconnected", { server: name });
+        };
+        return connected;
+      },
+      (error: unknown) => {
+        const problem = errorMessage(error);
+        this.#problems.set(name, problem.slice(0, 300));
+        log.error("mcp.connect_failed", { server: name, error: problem });
+        this.connected.delete(name);
+        return undefined;
+      },
+    );
+    this.connected.set(name, pending);
     return pending;
+  }
+
+  private async open(name: string, spec: McpServerSpec): Promise<Connected> {
+    const client = new Client(
+      { name: CLIENT_NAME, version: CLIENT_VERSION },
+      {
+        versionNegotiation: {
+          mode: "auto",
+          ...("command" in spec ? { probe: { timeoutMs: PROBE_TIMEOUT_MS } } : {}),
+        },
+        logger: quiet,
+        jsonSchemaValidator: uncheckedOutput,
+      },
+    );
+    await client.connect(transportFor(spec));
+    try {
+      const tools: ToolDef[] = [];
+      const remote = new Map<string, string>();
+      const capabilities = client.getServerCapabilities();
+      const local = (tool: string) => mcpToolName(name, tool, this.serverNames);
+      for (const tool of capabilities?.tools ? (await client.listTools()).tools : []) {
+        const offered = local(tool.name);
+        // Providers refuse a list that names a tool twice.
+        if (remote.has(offered)) continue;
+        remote.set(offered, tool.name);
+        tools.push({
+          name: offered,
+          description: `[MCP ${name}] ${tool.description ?? tool.name}`.slice(0, 1024),
+          inputSchema: toolSchema(tool.inputSchema),
+        });
+      }
+      const listings: Connected["listings"] = new Map();
+      const nameOf = (tool: string) => {
+        const offered = local(tool);
+        const method = listingMethod(tool);
+        if (method && !remote.has(offered)) listings.set(offered, method);
+        return offered;
+      };
+      const offers = { resources: capabilities?.resources !== undefined, prompts: capabilities?.prompts !== undefined };
+      for (const tool of await listingTools(client, name, nameOf, offers, {})) {
+        if (listings.has(tool.name)) tools.push(tool);
+      }
+      return { client, tools, remote, listings };
+    } catch (error) {
+      await client.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   async listTools(servers?: string[]): Promise<ToolDef[]> {
@@ -195,32 +265,28 @@ export class McpManager {
     fullName: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
-  ): Promise<{ ok: boolean; content: string }> {
+  ): Promise<{ ok: boolean; content: string; raw: unknown }> {
     const server = ownerOf(fullName, this.serverNames);
     if (server === undefined) throw new Error(`no MCP server offers ${fullName}`);
     const connected = await this.connect(server);
     if (!connected) throw new Error(`MCP server ${server} is unavailable`);
     const tool = connected.remote.get(fullName);
-    if (tool === undefined) throw new Error(`unknown MCP tool: ${fullName}`);
-    // From here on a failure may carry the server's own words.
-    const remote = (error: unknown): never => {
-      if (signal?.aborted) throw error;
+    const listing = connected.listings.get(fullName);
+    const options = { timeout: MCP_CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) };
+    try {
+      if (listing) {
+        const request = listingRequest(listing, args);
+        const read = await readListing(connected.client, request, options);
+        return { ok: true, content: resultText(read), raw: read };
+      }
+      if (tool === undefined) throw new McpConfigError(`unknown MCP tool: ${fullName}`);
+      const result = await connected.client.callTool({ name: tool, arguments: args }, options);
+      return { ok: !result.isError, content: resultText(result), raw: result };
+    } catch (error) {
+      if (signal?.aborted || error instanceof McpConfigError) throw error;
+      // The failure may carry the server's own words.
       throw new UntrustedError(errorMessage(error));
-    };
-    const result = await connected.client
-      .callTool({ name: tool, arguments: args }, undefined, {
-        timeout: MCP_CALL_TIMEOUT_MS,
-        ...(signal ? { signal } : {}),
-      })
-      .catch(remote);
-    const content = Array.isArray(result.content)
-      ? result.content
-          .map((block: { type: string; text?: string }) =>
-            block.type === "text" ? (block.text ?? "") : `[${block.type} content]`,
-          )
-          .join("\n")
-      : JSON.stringify(result);
-    return { ok: !result.isError, content };
+    }
   }
 
   async close(): Promise<void> {
@@ -230,21 +296,4 @@ export class McpManager {
       all.map((item) => (item.status === "fulfilled" && item.value ? item.value.client.close() : Promise.resolve())),
     );
   }
-}
-
-function normalizeSchema(schema: unknown): ToolInputSchema {
-  if (isRecord(schema)) {
-    const { type, properties, required, $defs, definitions } = schema;
-    if (type === "object") {
-      return {
-        type: "object",
-        properties: isRecord(properties) ? properties : {},
-        ...(isStringArray(required) ? { required } : {}),
-        // What a $ref in the properties points to.
-        ...(isRecord($defs) ? { $defs } : {}),
-        ...(isRecord(definitions) ? { definitions } : {}),
-      };
-    }
-  }
-  return { type: "object", properties: {} };
 }

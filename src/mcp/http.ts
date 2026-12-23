@@ -2,10 +2,38 @@ import type { ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { checkRateLimit } from "../core/ratelimit.js";
+import { clientMetadataFor } from "./auth.js";
 import { safeMcpMessage } from "./sdk.js";
-import { finishOauth } from "./bridge.js";
+import { finishOauth } from "./sign-in.js";
 
 export type McpHttpDeps = { db: Db; config: Config; onEvent?: () => void };
+
+/**
+ * GET /mcp/oauth/client.json: a client ID metadata document. Its address can be the client
+ * ID at an authorization server that supports them, as long as that server can reach it.
+ */
+export function sendMcpClientDocument(opts: {
+  deps: McpHttpDeps;
+  res: ServerResponse;
+  url: URL;
+  client: string;
+  origin: string;
+}): void {
+  const { deps, res, url, client, origin } = opts;
+  const { allowed } = checkRateLimit(deps.db, `mcp:${client}`, deps.config.rateLimitPerMinute);
+  const body = JSON.stringify(
+    allowed
+      ? { client_id: `${origin}${url.pathname}`, ...clientMetadataFor(`${origin}/mcp/oauth/callback`, false) }
+      : { error: "too many requests" },
+  );
+  res.writeHead(allowed ? 200 : 429, {
+    "content-type": "application/json",
+    "cache-control": allowed ? "public, max-age=3600" : "no-store",
+    "x-content-type-options": "nosniff",
+    "content-length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
 
 /**
  * GET /mcp/oauth/callback: where an authorization server sends the operator's

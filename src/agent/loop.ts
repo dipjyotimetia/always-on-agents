@@ -31,17 +31,20 @@ import { notCopiedNote, workspaceJob } from "./subagents.js";
 import { agentToolDefs, NOT_IN_TASKS, WEB_RESULT_TOOLS } from "./tool-sets.js";
 import type { DispatchContext } from "./dispatch-context.js";
 import { canWrite } from "./gates.js";
+import type { HookContext } from "../plugins/bundle/run-hooks.js";
 import { DEFAULT_POLICY } from "../policy/policy.js";
 import { mcpToolDefinitions } from "../mcp/bridge.js";
 import { type AgentDefinition, GENERAL_AGENT, MEMORY_AGENT } from "./custom-agents.js";
 import type { BrainResolver } from "./brains/factory.js";
-import { listSkills } from "../memory/skills.js";
+import { installedSkills } from "./skills.js";
+import { contextNote, continuation, withPromptHooks } from "./plugin-hooks.js";
+import type { Skill } from "../memory/skills.js";
 import { indexMessages } from "../memory/search.js";
 import { reportTask } from "../inbox/tasks.js";
 import { searchConfigured } from "../tools/search.js";
 import type { SeenLinks } from "./seen-links.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
-import { buildSummary, completeExchanges, cutOffResult, parseTranscript } from "./transcript.js";
+import { buildSummary, completeExchanges, cutOffResult, parseTranscript, toolText } from "./transcript.js";
 import { countIncident } from "../ops/telemetry/metrics.js";
 import { tracedComplete } from "./traced.js";
 import { compactWithSummary } from "./compaction.js";
@@ -66,6 +69,8 @@ interface ApprovalState {
   reason?: string;
   ok?: boolean;
   result?: unknown;
+  /** What plugins said about the approved call. */
+  context?: readonly HookContext[];
 }
 
 /** Who a run works as, and the background task it belongs to. */
@@ -106,9 +111,11 @@ interface TurnResult {
   finalText: string | undefined;
 }
 
-export async function runAgent(opts: RunAgentOptions): Promise<RunResult> {
-  const preflight = prepareRoutine(opts.db, opts.config, opts.inboxId, opts.events);
-  if (preflight.kind === "skip") return finishWithoutModel(opts, preflight.outcome, preflight.effect);
+export async function runAgent(given: RunAgentOptions): Promise<RunResult> {
+  const preflight = prepareRoutine(given.db, given.config, given.inboxId, given.events);
+  if (preflight.kind === "skip") return finishWithoutModel(given, preflight.outcome, preflight.effect);
+  const { opts, refused } = await withPromptHooks(given, preflight.kind === "run" && preflight.routine.memory === true);
+  if (refused) return finishWithoutModel(opts, refused);
   const prepared = await prepareRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
   // Each durable task batch owns a candidate. Approvals resume in a fresh batch.
   // An agent that cannot change files works on the workspace itself.
@@ -158,13 +165,20 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   if (agent) opts.onAgent?.(agent.name);
   const { untrusted: approvalUntrusted } = recordOrEmpty(approval?.result);
   if (approval?.decision === "approved" && approvalUntrusted === true) taint.value = true;
-  const cacheablePrefix = sharedPrefix(memoryPrefix(config.memoryDir), config, agents);
+  const cacheablePrefix = sharedPrefix(
+    memoryPrefix(config.memoryDir),
+    installedSkills(config, services.plugins),
+    agents,
+  );
   const tools = await offeredTools(opts, { task, agent }, signal);
   const system: AgentMessage = {
     role: "system",
     content: systemPrompt(opts, { task, taskPayload, agent }, routine),
   };
-  const user: AgentMessage = { role: "user", content: requestText(opts, routine, approval, prior.messages) };
+  const user: AgentMessage = {
+    role: "user",
+    content: requestText(opts, routine, approval, prior.messages, taint.value),
+  };
 
   opts.runSpan?.set({
     "nightporter.tainted": taint.value,
@@ -263,7 +277,8 @@ async function settleApproval(
       config,
       ...callServices(opts.services ?? {}),
     });
-    return { deferredId, decision, result: execution.result, ok: execution.ok };
+    const { result, ok, context } = execution;
+    return { deferredId, decision, result, ok, ...(context ? { context } : {}) };
   }
   const closed = getDeferredCall(db, deferredId);
   if (closed?.status !== decision || closed.session_key !== sessionKey || closed.inbox_id !== inboxId) {
@@ -304,10 +319,14 @@ async function offeredTools(
 }
 
 /** What every run's prompt starts with, so providers can cache it: memory, skills and agents. */
-function sharedPrefix(memory: string, config: Config, agents: ReadonlyMap<string, AgentDefinition>): string {
+function sharedPrefix(
+  memory: string,
+  installed: readonly Skill[],
+  agents: ReadonlyMap<string, AgentDefinition>,
+): string {
   const list = (items: Iterable<{ name: string; description: string }>) =>
     [...items].map((item) => `- ${item.name}: ${item.description}`).join("\n");
-  const skills = list(listSkills(config.skillsDir));
+  const skills = list(installed);
   const agentCatalog = list(agents.values());
   return [
     memory,
@@ -374,13 +393,14 @@ function systemPrompt(
 
 /** The first message of a run: its events, or the result of the action the operator decided on. */
 function requestText(
-  { db, config, inboxId, sessionKey, events, services }: RunAgentOptions,
+  { db, config, inboxId, sessionKey, events, services, hookContext = [] }: RunAgentOptions,
   routine: RoutineContext | undefined,
   approval: ApprovalState | undefined,
   prior: readonly AgentMessage[],
+  tainted: boolean,
 ): string {
   const wrapped = approval
-    ? wrapUntrusted({ type: "approval_result", ...approval })
+    ? wrapUntrusted({ type: "approval_result", ...approval, context: undefined })
     : eventsPrompt(
         events.map((event) => ({
           id: event.id,
@@ -399,7 +419,10 @@ function requestText(
   ]);
   const pending = pendingNotes(config.memoryDir, prior);
   const recalled = recalledFor(db, config.memoryDir, events, prior);
-  return [currentTime(), wrapped, routine?.dynamicContext, notes, pending, recalled].filter(Boolean).join("\n\n");
+  const added = contextNote([...hookContext, ...(approval?.context ?? [])], tainted);
+  return [currentTime(), wrapped, routine?.dynamicContext, notes, pending, recalled, added]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function recentNotifications(db: Db, inboxId: string, sessionKey: string): string[] {
@@ -419,6 +442,8 @@ type Ending = {
   finalText?: string;
   silenceReason?: string;
   notified?: string;
+  /** What the operator was told before plugins sent the agent back to work. */
+  toldEarlier?: string;
   deferred?: { deferredId: string; summary: string };
   /** Why the run was found to go in circles. */
   stalled?: string;
@@ -431,8 +456,19 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
   const maxTurns = run.agent?.maxTurns ?? config.maxTurnsPerRun;
   const stall = new StallDetector(config.stallRepeatLimit);
   const saveTaint = taintSaver(run);
-  const ending: Ending = {};
+  let ending: Ending = {};
   let turns = 0;
+  let rounds = 0;
+  /** Send the agent back to work when a plugin asks for it and there is a turn left. A task only reports to its parent. */
+  const goesOn = async (said = ""): Promise<boolean> => {
+    if (run.task) return false;
+    const more = await continuation(run.toolCtx.plugins?.bundles.hooks, run, rounds, run.taint.value);
+    if (more === undefined || turns >= maxTurns) return false;
+    if (said.trim()) transcript.push({ role: "assistant", content: said });
+    transcript.push({ role: "user", content: more });
+    rounds += 1;
+    return true;
+  };
   saveTaint();
 
   while (turns < maxTurns) {
@@ -442,6 +478,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
     if (tokensSpent(usage, config)) return { outcome: TOKEN_BUDGET_ERROR, finalText: ending.finalText };
 
     if (output.type === "message") {
+      if (await goesOn(output.content)) continue;
       endWithText(run, output.content, turns, ending);
       break;
     }
@@ -453,7 +490,12 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
       run.opts.liveRun?.toolEnd(call, result);
       recordToolResult(run, stall, call, result, ending);
     }
-    if (hasEnded(ending)) break;
+    if (hasEnded(ending)) {
+      if (ending.deferred || !(await goesOn())) break;
+      const { notified, silenceReason: _quiet, ...rest } = ending;
+      ending = { ...rest, ...(notified ? { toldEarlier: notified } : {}) };
+      continue;
+    }
     if (ending.stalled !== undefined) {
       endStalled(run, ending.stalled, turns, ending);
       break;
@@ -517,7 +559,7 @@ function recordToolResult(
   run.transcript.push({
     role: "tool",
     toolCallId: result.toolCallId,
-    content: verdict.kind === "warn" ? `${result.content}\n\n${verdict.note}` : result.content,
+    content: toolText(result, verdict.kind === "warn" ? verdict.note : undefined),
     ...(result.ok ? {} : { failed: true as const }),
   });
   if (call.name === "record_silence" && result.ok) ending.silenceReason = result.content.replace(/^silence:/, "");
@@ -585,7 +627,8 @@ function outcomeOf({ approval }: PreparedRun, ending: Ending): RunOutcome {
       result: approval.result,
     };
   }
-  if (ending.notified) return { type: "notified", body: ending.notified };
+  const told = ending.notified ?? ending.toldEarlier;
+  if (told) return { type: "notified", body: told };
   return { type: "silence", reason: ending.silenceReason ?? "no message produced" };
 }
 

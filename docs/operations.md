@@ -117,7 +117,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `agents` | List custom agents from `DATA_DIR/agents`. |
 | `skill list\|pending` | List approved or proposed skills. |
 | `skill approve\|reject <name>` | Install or discard a proposed skill. |
-| `skill schedule <skill> [cron]` | Create or update a routine named after the skill that runs it on the given cron, or on the skill's `schedule:` frontmatter when no cron is given. |
+| `skill schedule <skill> [cron]` | Create or update a routine named after the skill that runs it on the given cron, or on the `schedule` in the skill's frontmatter when no cron is given. |
 | `approval list` | List pending approvals. |
 | `approval show <id>` | Show one approval with its full stored arguments. |
 | `approval approve\|deny <id>` | Decide an approval. `deny` takes `--reason <text>`, which the agent reads. |
@@ -176,6 +176,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | --- | --- | --- |
 | `GET /health` | none | Liveness check. |
 | `GET /ready` | none | Readiness: 200 `{ok: true, checks}` or 503. The `checks` detail is only for callers on this machine and operators; tailnet callers get `{ok}`. See [Observability](observability.md#readiness-get-ready). |
+| `GET /mcp/oauth/client.json` | none | The agent's [client ID metadata document](standards.md#sign-in) for signing in to MCP servers: its name and redirect address. |
 | `GET /metrics` | operator | The same backlog metrics as `nightporter metrics`. |
 | `POST /events` | `x-signature` (optionally with `x-timestamp`) or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
 | `POST /hooks/<name>` | the service's own signature | Ingest an event from [another service](setup/webhooks.md) in `webhooks.json`. |
@@ -303,7 +304,7 @@ A routine can run an approved skill instead of, or as well as, an instruction. T
 
 ```bash
 nightporter routine save --skill daily-brief morning "cron:30 7 * * 1-5"
-nightporter skill schedule daily-brief            # uses schedule: from the skill's frontmatter
+nightporter skill schedule daily-brief            # uses the schedule in the skill's frontmatter
 nightporter skill schedule daily-brief "0 8 * * *"
 ```
 

@@ -20,6 +20,7 @@ import {
 import {
   approveSkill,
   listSkills,
+  scanSkills,
   rejectSkill,
   skillExists,
   skillFromUntrusted,
@@ -277,8 +278,10 @@ export const agents = (options: OutputOptions) =>
 
 export const skillList = (options: OutputOptions) =>
   withStore((store) => {
+    const { skills, problems } = scanSkills(store.config.skillsDir);
+    for (const { name, problem } of problems) process.stderr.write(`skill ${name} is not used: ${problem}\n`);
     printRows(
-      listSkills(store.config.skillsDir),
+      skills,
       [
         { header: "NAME", value: (row) => row.name },
         { header: "DESCRIPTION", value: (row) => row.description, fill: true },

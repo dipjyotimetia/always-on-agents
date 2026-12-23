@@ -189,7 +189,7 @@ const RESERVED: readonly { module: RegExp; files: readonly string[]; instead: st
   },
   {
     module: /^@modelcontextprotocol\//,
-    files: ["src/mcp/sdk.ts", "src/tools/mcp.ts"],
+    files: ["src/mcp/{auth,enterprise,listings,sdk,sdk-options,sign-in,sign-in-state}.ts", "src/tools/mcp.ts"],
     instead: "use src/mcp/bridge.ts or src/tools/mcp.ts",
   },
   { module: /^@1password\//, files: ["src/secrets/onepassword.ts"], instead: "read secrets through the broker" },

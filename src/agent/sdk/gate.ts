@@ -286,6 +286,8 @@ export function createPolicyHook(opts: {
   /** Filled with whether the session was untrusted when each call was made, for the gate as well. */
   taints?: Map<string, boolean>;
   calls?: SdkToolLog;
+  /** Asks the plugins; the answer is why the call must not run. */
+  askPlugins?: (call: { id: string; name: string; args: Record<string, unknown> }) => Promise<string | undefined>;
 }): HookCallback {
   const check = async (input: PreToolUseHookInput): Promise<HookJSONOutput> => {
     const args = recordOrEmpty(input.tool_input);
@@ -293,7 +295,11 @@ export function createPolicyHook(opts: {
     opts.calls?.open(input.tool_use_id, { tool: name, args, agent: input.agent_type, tainted: opts.taint.value });
     // Bash keeps its folder between calls, so checks use the session's current one.
     const barred = notForAgent(opts.agentTools, name, input.agent_id !== undefined);
-    const checked = barred ?? precheck(opts, name, args, input.cwd);
+    const objection = barred ? undefined : await opts.askPlugins?.({ id: input.tool_use_id, name, args });
+    const checked: PolicyVerdict =
+      objection === undefined
+        ? (barred ?? precheck(opts, name, args, input.cwd))
+        : { decision: "deny", reason: objection };
     const refused =
       checked.decision === "deny"
         ? undefined
@@ -316,7 +322,10 @@ export function createPolicyHook(opts: {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: verdict.decision,
-        permissionDecisionReason: verdict.decision === "deny" ? `denied by policy: ${verdict.reason}` : verdict.reason,
+        permissionDecisionReason:
+          verdict.decision === "deny" && objection === undefined
+            ? `denied by policy: ${verdict.reason}`
+            : verdict.reason,
       },
     };
   };
