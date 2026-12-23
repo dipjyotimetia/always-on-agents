@@ -8,7 +8,7 @@ import { assertPublicUrl } from "./web.js";
 import { errorMessage } from "../util/errors.js";
 
 /**
- * The only way out for the browser. Chromium sends every connection through this
+ * The only way out for the browser, and for commands held to a list of hosts. Chromium sends every connection through this
  * loopback proxy, redirects and websockets included, which request interception
  * in Playwright does not see. Each connection goes to an address that was just
  * checked against the web_fetch rules, so a name that later resolves to a private
@@ -25,15 +25,25 @@ const CONNECT_TIMEOUT_MS = 20_000;
 /** Headers meant for one hop, never passed on. */
 const HOP_HEADERS = ["proxy-authorization", "proxy-connection", "connection", "keep-alive", "te", "trailer"];
 
-export async function startEgressProxy(allowPrivate: boolean): Promise<EgressProxy> {
+/** Listen on a Unix socket for one command, and pass on only what `allows` accepts. */
+export type EgressGate = { socket: string; allows: (url: URL) => boolean };
+
+/** Without a gate it listens on a loopback port, asks for the password and opens every public address. */
+export async function startEgressProxy(allowPrivate: boolean, gate?: EgressGate): Promise<EgressProxy> {
   const username = "browser";
   const password = randomBytes(24).toString("hex");
   const expected = Buffer.from(`Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`);
   const authorized = (header: string | undefined) => {
+    // Only the command has the socket, so there is nobody to tell apart.
+    if (gate) return true;
     const given = Buffer.from(header ?? "");
     return given.length === expected.length && timingSafeEqual(given, expected);
   };
   const open = new Set<Duplex>();
+  const check = async (url: URL): Promise<string[]> => {
+    if (gate && !gate.allows(url)) throw new Error(`${url.host} is not an allowed host`);
+    return await assertPublicUrl(url, allowPrivate);
+  };
 
   const server = http.createServer((request, response): void => {
     const refuse = (status: number, text: string): void => {
@@ -64,7 +74,7 @@ export async function startEgressProxy(allowPrivate: boolean): Promise<EgressPro
     }
     const headers = { ...request.headers, host: url.host };
     for (const name of HOP_HEADERS) Reflect.deleteProperty(headers, name);
-    void assertPublicUrl(url, allowPrivate)
+    void check(url)
       .then((addresses) => {
         const upstream = proxyFor(url);
         const outgoing = http.request(
@@ -108,7 +118,7 @@ export async function startEgressProxy(allowPrivate: boolean): Promise<EgressPro
     }
     void (async () => {
       const url = new URL(`https://${request.url ?? ""}`);
-      const addresses = await assertPublicUrl(url, allowPrivate);
+      const addresses = await check(url);
       const upstream = proxyFor(url);
       const remote = upstream ? await tunnel(upstream, url) : await connectFirst(addresses, Number(url.port || 443));
       if (client.destroyed) {
@@ -127,13 +137,14 @@ export async function startEgressProxy(allowPrivate: boolean): Promise<EgressPro
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    if (gate) server.listen(gate.socket, resolve);
+    else server.listen(0, "127.0.0.1", resolve);
   });
   server.unref();
   const address = server.address();
-  if (!address || typeof address === "string") throw new Error("the browser proxy did not start");
+  if (!gate && (!address || typeof address === "string")) throw new Error("the browser proxy did not start");
   return {
-    server: `http://127.0.0.1:${address.port}`,
+    server: address && typeof address !== "string" ? `http://127.0.0.1:${address.port}` : "",
     username,
     password,
     async close() {

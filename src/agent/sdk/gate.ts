@@ -24,7 +24,7 @@ import { BROWSER_TOOLS, browserTarget, type BrowserManager, type BrowserTarget }
 import { checkpoint } from "../../tools/checkpoint.js";
 import { resolveForRead, resolveForSearch, resolveForWrite } from "../../tools/fs.js";
 import { startsGit, untrustedGitDir } from "../../tools/git-safety.js";
-import { resolveSandbox, workspaceCwd } from "../../tools/sandbox.js";
+import { commandsReachNetwork, resolveSandbox, workspaceCwd } from "../../tools/sandbox.js";
 import { assertPublicUrl } from "../../tools/web.js";
 import { errorMessage } from "../../util/errors.js";
 import { parseJson, recordOrEmpty, stringField } from "../../util/json.js";
@@ -255,7 +255,7 @@ function precheck(
 /** Tools whose output is untrusted content. */
 export function readsUntrusted(name: string, config: Config): boolean {
   // Same rule as run_command: networked sandboxed commands read untrusted content.
-  if (name === "Bash") return config.sandboxNetwork;
+  if (name === "Bash") return commandsReachNetwork(config);
   return (
     name.startsWith("mcp__") ||
     name === "WebFetch" ||

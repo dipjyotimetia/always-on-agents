@@ -106,6 +106,6 @@ If you need a public webhook endpoint, prefer [Funnel on a port of its own](webh
 ## Homelab notes
 
 - `WEB_FETCH_ALLOW_PRIVATE=false` (the default) keeps `web_fetch` away from your router, NAS and admin panels. Turn it on only for a service the agent needs, and deny the rest in [policy](../configuration.md#policyjson).
-- Keep `SANDBOX_NETWORK=false` unless commands need the network; with it on, sandboxed commands can reach everything the box can.
+- Keep `SANDBOX_NETWORK=false`; with it on, sandboxed commands can reach everything the box can. If commands need a few hosts, list them in `SANDBOX_ALLOWED_HOSTS` instead.
 - Run as a dedicated user ([systemd unit](linux-systemd.md)), not root.
 - `nightporter system` shows CPU, memory, disk and the agent's own footprint, so you can see what it costs a small box. Inside a container it reports the container's view and its cgroup limits.

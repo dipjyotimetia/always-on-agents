@@ -55,7 +55,7 @@ export function sdkEnv(config: Config, sdkHome: string): Record<string, string> 
   };
 }
 
-/** The SDK's own sandbox, set up like the native engine's: no network by default, and DATA_DIR out of sight. */
+/** The SDK's own sandbox, set up like the native engine's: the same network, none by default, and DATA_DIR out of sight. */
 export function sdkSandbox(config: Config): Pick<Options, "sandbox"> {
   if (resolveSandbox(config) === "none" && config.sandbox !== "bwrap") return {};
   return {
@@ -64,7 +64,7 @@ export function sdkSandbox(config: Config): Pick<Options, "sandbox"> {
       failIfUnavailable: true,
       autoAllowBashIfSandboxed: false,
       allowUnsandboxedCommands: false,
-      network: config.sandboxNetwork ? {} : { allowedDomains: [], strictAllowlist: true },
+      network: config.sandboxNetwork ? {} : { allowedDomains: config.sandboxAllowedHosts, strictAllowlist: true },
       filesystem: {
         allowWrite: [config.workspaceDir],
         denyRead: [config.dataDir, ...config.sandboxHidePaths],

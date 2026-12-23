@@ -134,6 +134,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) =>
     if (sandbox === "bwrap") {
       const result = await runCommand(runtime.config, {
         command: `test -e "${runtime.config.dbPath}" && echo visible || echo hidden`,
+        network: false,
       });
       probe = `data dir ${result.stdout.trim() || result.stderr.trim()} inside the sandbox`;
     }
@@ -182,6 +183,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) =>
           sandbox,
           sandboxProbe: probe,
           sandboxNetwork: runtime.config.sandboxNetwork,
+          sandboxAllowedHosts: runtime.config.sandboxAllowedHosts,
           workspace: runtime.config.workspaceDir,
           readRoots: runtime.config.readRoots,
           dataDir: runtime.config.dataDir,
