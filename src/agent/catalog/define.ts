@@ -1,8 +1,10 @@
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import type { MemoryProvenance } from "../../memory/store.js";
+import type { Meaning } from "../../memory/notes.js";
 import type { PluginHost } from "../../plugins/host.js";
 import type { SecretBroker } from "../../secrets/broker.js";
+import type { NoteMeanings } from "../../tools/embeddings.js";
 import { textOf } from "../../util/json.js";
 import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } from "../types.js";
 
@@ -15,6 +17,10 @@ export interface ToolContext {
   secrets?: SecretBroker;
   /** Plugins from plugins.json, for the tools, skills and hooks they add. */
   plugins?: PluginHost | undefined;
+  /** Search by meaning in the notes, when an embeddings service is set. */
+  meanings?: NoteMeanings | undefined;
+  /** What this call's query means; asked for before the call, which cannot wait. */
+  meaning?: Meaning;
   /** Shared by a run and its subagents; set once untrusted content enters the context. */
   taint?: { value: boolean };
   /** Ids of the events this run handles; keeps spawn_task ids stable across retries. */

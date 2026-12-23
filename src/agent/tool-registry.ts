@@ -6,7 +6,7 @@ import { SCHEDULE_TOOLS } from "./catalog/schedule.js";
 import { TASK_TOOLS } from "./catalog/tasks.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, parseJson, recordOrEmpty, stringField } from "../util/json.js";
-import { type CatalogEntry, type ToolContext, fail } from "./catalog/define.js";
+import { type CatalogEntry, type ToolContext, argText, fail } from "./catalog/define.js";
 import type { ToolCall, ToolDef, ToolResult } from "./types.js";
 
 const CATALOG: readonly CatalogEntry[] = [
@@ -51,6 +51,17 @@ const HANDLERS = new Map(CATALOG.flatMap(({ def, execute }) => (execute ? [[def.
 export const APPROVABLE_RUNTIME_TOOLS: ReadonlySet<string> = new Set(
   [...HANDLERS.keys()].filter((name) => name !== "request_approval"),
 );
+
+/** The context for CALL, with what its query means when it searches the notes. */
+export async function withMeaning<Ctx extends ToolContext>(
+  ctx: Ctx,
+  call: ToolCall,
+  signal: AbortSignal,
+): Promise<Ctx> {
+  if (call.name !== "search_memory" || !ctx.meanings) return ctx;
+  const meaning = await ctx.meanings.of(argText(call.arguments, "query"), signal);
+  return meaning ? { ...ctx, meaning } : ctx;
+}
 
 export function executeTool(ctx: ToolContext, call: ToolCall): ToolResult {
   try {

@@ -26,7 +26,7 @@ Restart the agent to apply it (`nightporter service restart`). A misspelled name
 - **A blank value** (`NAME=`) counts as not set, so the default applies. The one exception is `AGENTMAIL_WEBSOCKET_URL`.
 - **Paths** are written in full. `~` is not expanded, and a path that starts with it stops startup.
 - **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS`, `TAILSCALE_NODES`, `DISCORD_ALLOWED_CHANNEL_IDS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
-- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `VAULT_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set; one that is missing or empty stops startup. The agent cannot read these files, wherever they are, but they must not be in `WORKSPACE_DIR`. This suits Docker and Compose secrets under `/run/secrets/`.
+- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `EMBEDDINGS_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `VAULT_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set; one that is missing or empty stops startup. The agent cannot read these files, wherever they are, but they must not be in `WORKSPACE_DIR`. This suits Docker and Compose secrets under `/run/secrets/`.
 - **Mistakes stop startup.** An invalid number, boolean, provider or mode, or an entry that could never match (such as a Discord name in place of its number), is an error that names the variable. The runtime never guesses, because a typo in a limit or a guard would otherwise switch it off.
 
 ## Environment variables
@@ -231,6 +231,28 @@ Set one to offer `web_search` in the native engine. With both, SearXNG is used.
 | `OUTREACH_HOURS` | `9-18` | Local hours when an offer may be sent, start inclusive and end exclusive, in the process time zone (`TZ`). Wraps past midnight, such as `22-6`. `0-24` allows any hour. An invalid value stops startup. |
 
 The crons are checked at startup; an invalid expression stops it.
+
+### Search by meaning
+
+The agent finds its notes by word. With an embeddings service it also finds those that say the same in other words. Any service with an OpenAI-compatible `/embeddings` endpoint works.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EMBEDDINGS_URL` | unset | Base URL with the version, such as `http://127.0.0.1:11434/v1`. A private address is fine. Set it together with `EMBEDDINGS_MODEL`, or neither. |
+| `EMBEDDINGS_MODEL` | unset | The model's name at that service. |
+| `EMBEDDINGS_API_KEY` | unset | Key, if the service needs one. `EMBEDDINGS_API_KEY_FILE` reads it from a file. Your model provider's key is never used for this. |
+
+To keep everything on your machine, install [Ollama](https://docs.ollama.com/api/openai-embeddings), run `ollama pull all-minilm`, and set:
+
+```bash
+EMBEDDINGS_URL=http://127.0.0.1:11434/v1
+EMBEDDINGS_MODEL=all-minilm
+```
+
+- **What is sent:** the text of your notes, goals and progress files, your messages, and what the agent searches for. Values of secrets the agent has used since it started are masked, and notes written from untrusted content are left out. With a service outside your machine, that text leaves it.
+- **When:** each fact once after a start and again when it changes, and each message. The vectors are kept in memory alone.
+- **Cost:** a service that charges bills you directly; its use is not part of the agent's budgets. More messages also get the full 4,000 characters of notes, about 1,000 tokens.
+- **When it fails:** a message waits at most 3 seconds, then notes are found by word. The log says `memory.embeddings_failed`, and the service is tried again after a minute.
 
 ### Delivery and identity
 

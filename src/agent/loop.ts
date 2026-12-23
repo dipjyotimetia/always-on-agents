@@ -6,10 +6,10 @@ import { type Db, isSessionTainted, markSessionTainted, nowIso } from "../core/d
 import { abortable } from "../util/abort.js";
 import { type InboxEvent, findTaskEvent } from "../inbox/store.js";
 import { pendingNotes } from "../memory/buffer.js";
-import { memoryPrefix } from "../memory/notes.js";
+import { type Meaning, memoryPrefix } from "../memory/notes.js";
 import { denialReason, getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
-import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes } from "./injection.js";
+import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { withoutFences, wrapUntrusted } from "../policy/untrusted.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
@@ -178,9 +178,10 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     role: "system",
     content: systemPrompt(opts, { task, taskPayload, agent }, routine),
   };
+  const meaning = await services.meanings?.of(spokenIn(events), signal);
   const user: AgentMessage = {
     role: "user",
-    content: requestText(opts, routine, approval, prior.messages, taint.value),
+    content: requestText(opts, { routine, approval, tainted: taint.value, meaning }, prior.messages),
   };
 
   opts.runSpan?.set({
@@ -205,6 +206,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     plugins: services.plugins,
     browser: services.browser,
     ...(services.secrets ? { secrets: services.secrets } : {}),
+    meanings: services.meanings,
     agents,
     brainFor,
     depth: 0,
@@ -398,10 +400,18 @@ function systemPrompt(
 /** The first message of a run: its events, or the result of the action the operator decided on. */
 function requestText(
   { db, config, inboxId, sessionKey, events, services, hookContext = [] }: RunAgentOptions,
-  routine: RoutineContext | undefined,
-  approval: ApprovalState | undefined,
+  {
+    routine,
+    approval,
+    tainted,
+    meaning,
+  }: {
+    routine: RoutineContext | undefined;
+    approval: ApprovalState | undefined;
+    tainted: boolean;
+    meaning: Meaning | undefined;
+  },
   prior: readonly AgentMessage[],
-  tainted: boolean,
 ): string {
   const wrapped = approval
     ? wrapUntrusted({ type: "approval_result", ...approval, context: undefined })
@@ -422,7 +432,7 @@ function requestText(
     interruptedNote(events),
   ]);
   const pending = pendingNotes(config.memoryDir, prior);
-  const recalled = recalledFor(db, config.memoryDir, events, prior);
+  const recalled = recalledFor(db, config.memoryDir, events, prior, meaning);
   const added = contextNote([...hookContext, ...(approval?.context ?? [])], tainted);
   return [currentTime(), wrapped, routine?.dynamicContext, notes, pending, recalled, added]
     .filter(Boolean)

@@ -180,6 +180,9 @@ function assertServices(config: Config): void {
   assertPlanHost(config);
   assertHttpUrl("GEMINI_BASE_URL", config.geminiBaseUrl);
   assertHttpUrl("AGENTMAIL_BASE_URL", config.agentmailBaseUrl);
+  assertHttpUrl("EMBEDDINGS_URL", config.embeddingsUrl);
+  if (Boolean(config.embeddingsUrl) !== Boolean(config.embeddingsModel))
+    throw new Error("Set both EMBEDDINGS_URL and EMBEDDINGS_MODEL to search notes by meaning, or neither");
   if (config.searxngUrl !== undefined && !/^https?:\/\//.test(config.searxngUrl))
     throw new Error("SEARXNG_URL must be an http or https URL");
   if (Boolean(config.agentmailApiKey) !== Boolean(config.agentmailInboxId)) {

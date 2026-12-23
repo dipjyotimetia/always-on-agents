@@ -7,7 +7,7 @@ import { stringField, type JsonObject } from "../../util/json.js";
 import type { AgentDefinition } from "../custom-agents.js";
 import type { RunServices } from "../run.js";
 import type { SeenLinks } from "../seen-links.js";
-import { executeTool } from "../tool-registry.js";
+import { executeTool, withMeaning } from "../tool-registry.js";
 import { argText, type ToolContext } from "../catalog/define.js";
 import type { ToolCall } from "../types.js";
 import { grantKey } from "./gate.js";
@@ -48,7 +48,8 @@ async function runUnredacted(ctx: RunToolContext, name: string, args: JsonObject
   if (spawnAgent && !ctx.agents.has(spawnAgent)) return reply(`unknown agent: ${spawnAgent}`, true);
 
   const call: ToolCall = { id: randomUUID(), name, arguments: args };
-  const result = ctx.guard(() => executeTool(ctx.tools, call));
+  const tools = await withMeaning(ctx.tools, call, ctx.signal);
+  const result = ctx.guard(() => executeTool(tools, call));
   const { effects } = ctx;
   if (result.deferred && result.deferredId) {
     effects.deferredId = result.deferredId;

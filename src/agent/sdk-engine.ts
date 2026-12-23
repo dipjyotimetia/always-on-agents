@@ -6,7 +6,7 @@ import { findTaskEvent, type InboxEvent } from "../inbox/store.js";
 import { reportTask } from "../inbox/tasks.js";
 import { indexMessages } from "../memory/search.js";
 import { pendingNotes } from "../memory/buffer.js";
-import { memoryPrefix } from "../memory/notes.js";
+import { type Meaning, memoryPrefix } from "../memory/notes.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type { PluginHost } from "../plugins/host.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
@@ -18,7 +18,7 @@ import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted } from "./event-trust.js";
-import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes } from "./injection.js";
+import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { contextNote, withPromptHooks } from "./plugin-hooks.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
 import { finishWithoutModel, logRun, type RunAgentOptions, type RunResult, type RunServices } from "./run.js";
@@ -141,7 +141,8 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
     systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(run, memoryPrefix(config.memoryDir)) },
   };
   const mcpServers = configuredMcpServers(config.mcpConfigPath, opts.services?.plugins);
-  const prompt = requestText(run, fresh ? [] : session.messages);
+  const meaning = await opts.services?.meanings?.of(spokenIn(opts.events), opts.signal);
+  const prompt = requestText(run, fresh ? [] : session.messages, meaning);
   opts.runSpan?.content("langfuse.observation.input", prompt);
 
   // The conversation so far, whichever engine ran it. The SDK is told it when it has no transcript of its own.
@@ -216,6 +217,7 @@ function offeredTools(run: SdkRun, signal: AbortSignal): RuntimeToolset {
       taint: run.taint,
       eventIds: opts.events.map((event) => event.id),
       plugins: services.plugins,
+      meanings: services.meanings,
     },
     services,
     agents: run.agents,
@@ -385,7 +387,11 @@ function systemPrompt({ opts: { config }, services, agent, routine, isTask }: Sd
 }
 
 /** What the run is asked: the operator's decisions when it resumes after them, or else its events. */
-function requestText({ opts, services, decisions, routine, taint }: SdkRun, prior: readonly AgentMessage[]): string {
+function requestText(
+  { opts, services, decisions, routine, taint }: SdkRun,
+  prior: readonly AgentMessage[],
+  meaning: Meaning | undefined,
+): string {
   const request =
     decisions.note ||
     eventsPrompt(
@@ -407,7 +413,7 @@ function requestText({ opts, services, decisions, routine, taint }: SdkRun, prio
     interruptedNote(opts.events),
   ]);
   const pending = pendingNotes(opts.config.memoryDir, prior);
-  const recalled = recalledFor(opts.db, opts.config.memoryDir, opts.events, prior);
+  const recalled = recalledFor(opts.db, opts.config.memoryDir, opts.events, prior, meaning);
   const added = contextNote([...(opts.hookContext ?? []), ...decisions.context], taint.value);
   return [currentTime(), request, routine?.dynamicContext, notes, pending, recalled, added]
     .filter(Boolean)
