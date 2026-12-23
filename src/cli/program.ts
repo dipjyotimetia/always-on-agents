@@ -8,7 +8,7 @@ import { addEventCommands } from "./commands/events.js";
 import { addRoutineCommands } from "./commands/routines.js";
 import { addSecretCommands } from "./commands/secrets.js";
 import { addSetupCommands } from "./commands/setup.js";
-import { loadEnvFile } from "./env-file.js";
+import { loadEnvFile, settingsProblem } from "./env-file.js";
 
 /** The nightporter command tree (commander), one file per group of commands in ./commands. */
 export function createProgram(): Command {
@@ -29,10 +29,14 @@ Start here:
 
 With no command, \`nightporter\` runs init the first time and serves after that.
 Settings come from the environment (see .env.example). Values in the \`nightporter init\` file
-(NIGHTPORTER_ENV_FILE, default ~/.config/nightporter/agent.env) fill in variables that are not already set.`,
+(NIGHTPORTER_ENV_FILE, default ~/.nightporter/config/agent.env) fill in variables that are not already set.
+Its keys and tokens are kept encrypted in DATA_DIR/secrets.`,
     )
-    .hook("preAction", () => {
+    .hook("preAction", (_program, action) => {
       loadEnvFile();
+      // The others stay usable, to look at what is wrong and mend it.
+      const problem = ["serve", "once"].includes(action.name()) ? settingsProblem() : undefined;
+      if (problem) throw new Error(problem);
       applyProxy();
     });
 

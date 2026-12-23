@@ -1,11 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { operatorConfigDir } from "../core/config.js";
+import { operatorConfigDir, secretStore } from "../core/config.js";
+import { readSealedFile, writeSealedFile, type SecretStore } from "../core/sealed-file.js";
+import { errorMessage } from "../util/errors.js";
+import { isRecord } from "../util/json.js";
 
 /**
  * The per-user settings file written by `nightporter init`: KEY=VALUE lines,
  * mode 0600, in the operator config directory (hidden from sandboxed commands).
+ * Its secrets are not in it but sealed, in secrets/settings.sealed of the data directory it names.
  * NIGHTPORTER_ENV_FILE selects another file; NIGHTPORTER_ENV_FILE=none turns loading off.
  */
 export function envFilePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -44,7 +48,8 @@ function envLine(key: string, value: string): string {
   return parseEnvFile(plain).get(key) === value ? plain : `${key}="${value}"`;
 }
 
-const HEADER = "# Nightporter settings written by `nightporter init`. Keep private (mode 0600).";
+const HEADER =
+  "# Nightporter settings written by `nightporter init`. Its secrets are kept encrypted in DATA_DIR/secrets.";
 
 /**
  * Set KEYs in FILE, keeping every other line (comments, `export` lines, unknown
@@ -74,17 +79,100 @@ export function updateEnvFile(file: string, updates: ReadonlyMap<string, string 
   renameSync(temp, file);
 }
 
+/** VAULT_KEY opens what is sealed, so it cannot be in there. A proxy's address may hold a password. */
+export const isSecretName = (name: string): boolean =>
+  name !== "VAULT_KEY" && /(?:_KEY|_TOKEN|_SECRET|_PASSWORD|_PASSPHRASE|_HEADERS|^(?:HTTPS?|ALL)_PROXY)$/.test(name);
+
+/** Where the secrets of a settings file are: with the data it names, or else with that of the environment. */
+function sealedSettings(
+  plain: ReadonlyMap<string, string>,
+  env: NodeJS.ProcessEnv,
+): { store: SecretStore; file: string } {
+  const pick = (name: string) => env[name]?.trim() || plain.get(name);
+  const key = { VAULT_KEY: pick("VAULT_KEY"), VAULT_KEY_FILE: pick("VAULT_KEY_FILE") };
+  const store = secretStore(path.resolve(plain.get("DATA_DIR") || env["DATA_DIR"] || "./data"), key);
+  return { store, file: path.join(store.secretsDir, "settings.sealed") };
+}
+
+function readSecrets({ store, file }: ReturnType<typeof sealedSettings>): Map<string, string> {
+  const value = readSealedFile(store, file);
+  return new Map(
+    Object.entries(isRecord(value) ? value : {}).flatMap(([name, item]) =>
+      typeof item === "string" ? [[name, item] as const] : [],
+    ),
+  );
+}
+
+/** What was saved: the lines of the file, and its sealed secrets. PROBLEM says why those cannot be opened. */
+export type SavedSettings = {
+  plain: ReadonlyMap<string, string>;
+  secrets: ReadonlyMap<string, string>;
+  /** Both. A line in the file wins, because someone wrote it there by hand. */
+  all: Map<string, string>;
+  problem?: string;
+};
+
+export function readSettings(file: string, env: NodeJS.ProcessEnv = process.env): SavedSettings {
+  const plain = readEnvFile(file) ?? new Map<string, string>();
+  try {
+    const secrets = readSecrets(sealedSettings(plain, env));
+    return { plain, secrets, all: new Map([...secrets, ...plain]) };
+  } catch (error) {
+    return { plain, secrets: new Map(), all: new Map(plain), problem: errorMessage(error) };
+  }
+}
+
 /**
- * Apply the settings file to process.env without overriding variables that are
+ * Save settings: secrets sealed, the rest in FILE. Undefined removes one. Secrets move along when DATA_DIR
+ * changes, unless that folder has its own. Throws, and changes nothing, when the sealed ones cannot be opened.
+ */
+export function saveSettings(
+  file: string,
+  updates: ReadonlyMap<string, string | undefined>,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  const before = readEnvFile(file) ?? new Map<string, string>();
+  const after = new Map(before);
+  for (const [name, value] of updates) {
+    if (value !== undefined && /[\r\n]/.test(value)) throw new Error(`${name} cannot contain a line break.`);
+    if (value === undefined) after.delete(name);
+    else after.set(name, value);
+  }
+  const from = sealedSettings(before, env);
+  const to = sealedSettings(after, env);
+  const secrets = existsSync(to.file) ? readSecrets(to) : readSecrets(from);
+  let changed = !existsSync(to.file) && secrets.size > 0;
+  const lines = new Map<string, string | undefined>();
+  for (const [name, value] of updates) {
+    if (value !== undefined && isSecretName(name)) {
+      secrets.set(name, value);
+      changed = true;
+      // A line by hand would win over the new value.
+      if (before.has(name)) lines.set(name, undefined);
+      continue;
+    }
+    changed = secrets.delete(name) || changed;
+    lines.set(name, value);
+  }
+  if (changed) writeSealedFile(to.store, to.file, Object.fromEntries(secrets));
+  if (lines.size > 0 || !existsSync(file)) updateEnvFile(file, lines);
+}
+
+/**
+ * Apply the saved settings to process.env without overriding variables that are
  * already set, so an explicit environment always wins. Returns the file used.
  */
 export function loadEnvFile(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = envFilePath(env);
-  if (!file) return undefined;
-  const values = readEnvFile(file);
-  if (!values) return undefined;
-  for (const [key, value] of values) {
+  if (!file || !existsSync(file)) return undefined;
+  for (const [key, value] of readSettings(file, env).all) {
     if (env[key] === undefined) env[key] = value;
   }
   return file;
+}
+
+/** Why the secrets of the settings cannot be opened. The agent must not start without them as if none were set. */
+export function settingsProblem(): string | undefined {
+  const file = envFilePath();
+  return file && existsSync(file) ? readSettings(file).problem : undefined;
 }

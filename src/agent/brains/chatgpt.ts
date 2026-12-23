@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 import { parseJsonObject } from "../../util/json.js";
-import { CHATGPT_API, chatGptToken, type Fetcher } from "./chatgpt-auth.js";
+import { CHATGPT_API, chatGptToken, type ChatGptStore, type Fetcher } from "./chatgpt-auth.js";
 import { calledToolName } from "./tool-name.js";
 
 type InputItem = OpenAI.Responses.ResponseInputItem;
@@ -36,7 +36,7 @@ const ATTEMPTS = 3;
  * https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
  */
 export function createChatGptBrain(opts: {
-  authPath: string;
+  auth: ChatGptStore;
   model: string;
   /** Injected for tests. */
   fetcher?: Fetcher;
@@ -78,7 +78,7 @@ export function createChatGptBrain(opts: {
 
   return {
     async complete(input) {
-      let token = await chatGptToken(opts.authPath, fetcher);
+      let token = await chatGptToken(opts.auth, fetcher);
       let renewed = false;
       for (let attempt = 1; ; attempt++) {
         try {
@@ -88,7 +88,7 @@ export function createChatGptBrain(opts: {
           const status: unknown = error instanceof OpenAI.APIError ? error.status : undefined;
           if (status === 401 && !renewed) {
             renewed = true;
-            token = await chatGptToken(opts.authPath, fetcher, token);
+            token = await chatGptToken(opts.auth, fetcher, token);
             continue;
           }
           const down = error instanceof OpenAI.APIConnectionError || (typeof status === "number" && status >= 500);

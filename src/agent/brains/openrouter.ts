@@ -3,7 +3,13 @@ import type { Config } from "../../core/config.js";
 import { isRecord, stringField } from "../../util/json.js";
 import type { Brain } from "../types.js";
 import { createOpenAiBrain, type OpenAiChatClient } from "./openai.js";
-import { OPENROUTER_API, OpenRouterError, openRouterKey, type Fetcher } from "./openrouter-auth.js";
+import {
+  OPENROUTER_API,
+  OpenRouterError,
+  openRouterKey,
+  type Fetcher,
+  type OpenRouterStore,
+} from "./openrouter-auth.js";
 
 /** A provider that fails after OpenRouter has answered is reported inside a reply with status 200. */
 function failure(reply: unknown): OpenRouterError | undefined {
@@ -23,7 +29,7 @@ function failure(reply: unknown): OpenRouterError | undefined {
 
 /** Models of many providers behind OpenRouter's version of the Chat Completions API. */
 export function createOpenRouterBrain(
-  config: Pick<Config, "openrouterApiKey" | "openrouterAuthPath" | "promptCacheTtl">,
+  config: OpenRouterStore & Pick<Config, "openrouterApiKey" | "promptCacheTtl">,
   model: string,
   fetcher?: Fetcher,
 ): Brain {

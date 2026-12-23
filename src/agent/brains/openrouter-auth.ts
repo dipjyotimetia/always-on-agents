@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { rmSync } from "node:fs";
 import { z } from "zod";
 import type { Config } from "../../core/config.js";
+import { readSealedFile, writeSealedFile, type SecretStore } from "../../core/sealed-file.js";
+import { log } from "../../ops/log.js";
+import { errorMessage } from "../../util/errors.js";
 import { SignInNeeded } from "../../util/failures.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../../util/json.js";
 
@@ -19,7 +21,9 @@ export const OPENROUTER_KEYS_PAGE = "https://openrouter.ai/settings/keys";
 const REQUEST_MS = 30_000;
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
-type KeySource = Pick<Config, "openrouterApiKey" | "openrouterAuthPath">;
+/** The sealed file of the sign-in, and the key to it. */
+export type OpenRouterStore = SecretStore & Pick<Config, "openrouterAuthPath">;
+type KeySource = OpenRouterStore & Pick<Config, "openrouterApiKey">;
 
 const fileSchema = z.object({ key: z.string().min(1) });
 
@@ -34,17 +38,21 @@ export class OpenRouterError extends Error {
   }
 }
 
-function storedKey(file: string): string | undefined {
-  if (!existsSync(file)) return undefined;
-  const parsed = fileSchema.safeParse(tryParseJson(readFileSync(file, "utf8")));
-  return parsed.success ? parsed.data.key : undefined;
+function storedKey(store: OpenRouterStore): string | undefined {
+  try {
+    const parsed = fileSchema.safeParse(readSealedFile(store, store.openrouterAuthPath));
+    return parsed.success ? parsed.data.key : undefined;
+  } catch (error) {
+    log.warn("model.sign_in_unreadable", { provider: "openrouter", error: errorMessage(error) });
+    return undefined;
+  }
 }
 
-export const openRouterSignedIn = (config: KeySource): boolean => storedKey(config.openrouterAuthPath) !== undefined;
+export const openRouterSignedIn = (config: KeySource): boolean => storedKey(config) !== undefined;
 
 /** OPENROUTER_API_KEY, else the key of the sign-in. Read for each call, so a new sign-in needs no restart. */
 export function openRouterKey(config: KeySource): string {
-  const key = config.openrouterApiKey || storedKey(config.openrouterAuthPath);
+  const key = config.openrouterApiKey || storedKey(config);
   if (!key) {
     throw new SignInNeeded(
       "not signed in to OpenRouter. Sign in on the Models screen or with `nightporter openrouter login`, or set OPENROUTER_API_KEY",
@@ -68,7 +76,7 @@ export type OpenRouterAttempt = {
   finish: (code: string) => Promise<void>;
 };
 
-export function startOpenRouterSignIn(file: string, fetcher: Fetcher = fetch): OpenRouterAttempt {
+export function startOpenRouterSignIn(store: OpenRouterStore, fetcher: Fetcher = fetch): OpenRouterAttempt {
   const verifier = randomBytes(48).toString("base64url");
   const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({
@@ -94,17 +102,14 @@ export function startOpenRouterSignIn(file: string, fetcher: Fetcher = fetch): O
           response.status,
         );
       }
-      mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      const temp = `${file}.${randomBytes(6).toString("hex")}`;
-      writeFileSync(temp, `${JSON.stringify({ key }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-      renameSync(temp, file);
+      writeSealedFile(store, store.openrouterAuthPath, { key });
     },
   };
 }
 
 /** Forgets the key. OpenRouter has no call that lets a key delete itself, so the operator does that there. */
-export function openRouterSignOut(file: string): void {
-  rmSync(file, { force: true });
+export function openRouterSignOut(store: Pick<Config, "openrouterAuthPath">): void {
+  rmSync(store.openrouterAuthPath, { force: true });
 }
 
 async function read(config: KeySource, route: string, fetcher: Fetcher): Promise<Record<string, unknown>> {

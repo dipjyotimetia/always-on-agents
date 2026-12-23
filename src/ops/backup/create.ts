@@ -17,9 +17,9 @@ import { type FileHandle, open as openFile } from "node:fs/promises";
 import path from "node:path";
 import { createGzip } from "node:zlib";
 import type { Config } from "../../core/config.js";
+import { vaultKeyPath } from "../../core/sealed-file.js";
 import { storedSchemaVersion } from "../../core/schema-version.js";
 import { appVersion } from "../../core/version.js";
-import { vaultKeyPath } from "../../vault/store.js";
 import { deriveKey, encryptFrames, keyCheck } from "./crypto.js";
 import { assertIntact, defaultArchivePath, ensurePrivateDir, fileTimestamp, listArchives } from "./files.js";
 import {
@@ -32,6 +32,7 @@ import {
   MANIFEST,
   type Manifest,
   type ManifestFile,
+  VAULT_KEY_ENTRY,
   encodeHeader,
   entryHead,
 } from "./format.js";
@@ -76,7 +77,7 @@ export type BackupOptions = {
   out?: string;
   passphrase?: string;
   includeWorkspace?: boolean;
-  /** Put DATA_DIR/vault.key in an unencrypted archive. */
+  /** Put DATA_DIR/secrets/vault.key in an unencrypted archive. */
   includeVaultKey?: boolean;
   /** Keep only the newest n archives in DATA_DIR/backups after writing one there. */
   keep?: number;
@@ -205,13 +206,13 @@ function vaultKeyContents(opts: BackupOptions): Pick<Contents, "vaultKey" | "sou
       vaultKey: "excluded",
       sources: [],
       warnings: [
-        "the vault key is not in this unencrypted archive; copy DATA_DIR/vault.key separately, or use a passphrase",
+        "the vault key is not in this unencrypted archive; copy DATA_DIR/secrets/vault.key separately, or use a passphrase",
       ],
     };
   }
   return {
     vaultKey: "included",
-    sources: [{ entry: "data/vault.key", file }],
+    sources: [{ entry: VAULT_KEY_ENTRY, file }],
     warnings: encrypted
       ? []
       : ["the vault key is in an UNENCRYPTED archive: anyone with the file can open every vault entry"],
@@ -255,7 +256,6 @@ function collectContents(opts: BackupOptions, snapshot: string): Contents {
   }
 
   // Everything else at the top of DATA_DIR is named in the manifest, with why it was left out.
-  const vaultFile = vaultKeyPath(config);
   const covered = new Set([config.dbPath, ...files, ...dirs].map((file) => path.basename(file)));
   const reasons: Record<string, string> = {
     "update.json": "belongs to this machine's installed version",
@@ -263,21 +263,19 @@ function collectContents(opts: BackupOptions, snapshot: string): Contents {
     [path.basename(config.backupsDir)]: "snapshots and backup archives",
     [path.basename(config.browserProfileDir)]: "browser profile and caches",
     [path.basename(config.sdkHomeDir)]: "Agent SDK runtime home",
-    [path.basename(config.chatgptAuthPath)]: "ChatGPT sign-in; sign in again on a new machine",
-    [path.basename(config.modelKeysPath)]:
-      "provider keys entered on the Models screen; enter them again on a new machine",
-    [path.basename(config.pushPath)]: "devices that get alerts; turn alerts on again on a new machine",
-    [path.basename(config.openrouterAuthPath)]: "OpenRouter sign-in; sign in again on a new machine",
     [path.basename(config.checkpointsDir)]: "workspace checkpoints; use --include-workspace",
-    [path.basename(vaultFile)]: "vault key: only in encrypted archives, or with --include-vault-key",
+    [path.basename(config.secretsDir)]:
+      "keys, sign-ins and the operator password of this installation; set them up again on a new machine",
     [`${path.basename(config.dbPath)}-wal`]: "captured in the database snapshot",
     [`${path.basename(config.dbPath)}-shm`]: "captured in the database snapshot",
     [`${path.basename(config.dbPath)}-journal`]: "captured in the database snapshot",
   };
   for (const name of readdirSync(config.dataDir).sort()) {
-    if (covered.has(name) || (name === path.basename(vaultFile) && vaultKey === "included")) continue;
+    if (covered.has(name)) continue;
     excluded.push({ path: `data/${name}`, reason: reasons[name] ?? "not part of the DATA_DIR layout" });
   }
+  if (vaultKey === "excluded")
+    excluded.push({ path: VAULT_KEY_ENTRY, reason: "only in encrypted archives, or with --include-vault-key" });
   if (!opts.includeWorkspace) excluded.push({ path: "workspace", reason: "use --include-workspace" });
   return { sources, excluded, vaultKey, warnings };
 }

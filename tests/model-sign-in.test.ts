@@ -15,6 +15,7 @@ import { sdkEnv, sdkMcpServer } from "../src/agent/sdk/process.js";
 import type { BrainInput } from "../src/agent/types.js";
 import { signInWithChatGpt } from "../src/cli/chatgpt.js";
 import { loadConfig, type Config } from "../src/core/config.js";
+import { readSealedFile, writeSealedFile } from "../src/core/sealed-file.js";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { checkProvider } from "../src/ops/provider-check.js";
@@ -159,11 +160,12 @@ function events(...list: Array<Record<string, unknown>>): Response {
 const signIn = (openai: FakeOpenAi, extra: { newAccount?: boolean } = {}) =>
   signInWithChatGpt(config, { port: 0, fetcher: openai.fetch, show: openai.browse, ...extra });
 
-const saved = () => JSON.parse(readFileSync(config.chatgptAuthPath, "utf8"));
+type Saved = { hostId: string; account: { subject: string }; tokens?: { refresh: string; expiresAt: number } };
+const saved = () => readSealedFile(config, config.chatgptAuthPath) as Saved;
 function expireAccess(): void {
   const value = saved();
-  value.tokens.expiresAt = Date.now();
-  writeFileSync(config.chatgptAuthPath, JSON.stringify(value));
+  value.tokens!.expiresAt = Date.now();
+  writeSealedFile(config, config.chatgptAuthPath, value);
 }
 
 describe("ChatGPT sign-in", () => {
@@ -180,6 +182,7 @@ describe("ChatGPT sign-in", () => {
     expect(form?.get("client_id")).toBe("oaiapp_1");
     expect(form?.get("redirect_uri")).toBe(openai.authorize.get("redirect_uri"));
     expect(statSync(config.chatgptAuthPath).mode & 0o777).toBe(0o600);
+    expect(readFileSync(config.chatgptAuthPath, "utf8")).not.toMatch(/access-0|refresh-0/);
     expect(existsSync(`${config.chatgptAuthPath}.lock`)).toBe(false);
 
     const { hostId } = saved();
@@ -200,7 +203,7 @@ describe("ChatGPT sign-in", () => {
     const narrow = new FakeOpenAi();
     narrow.scope = "openid email";
     await expect(signIn(narrow)).rejects.toThrow("did not allow");
-    expect(chatGptAccount(config.chatgptAuthPath)).toBeUndefined();
+    expect(chatGptAccount(config)).toBeUndefined();
 
     await signIn(new FakeOpenAi());
     const stranger = new FakeOpenAi();
@@ -217,10 +220,10 @@ describe("ChatGPT sign-in", () => {
     const openai = new FakeOpenAi();
     await signIn(openai);
     expireAccess();
-    const tokens = await Promise.all([1, 2, 3].map(() => chatGptToken(config.chatgptAuthPath, openai.fetch)));
+    const tokens = await Promise.all([1, 2, 3].map(() => chatGptToken(config, openai.fetch)));
     expect(tokens).toEqual(["access-1", "access-1", "access-1"]);
     expect(openai.refreshes).toBe(1);
-    expect(saved().tokens.refresh).toBe("refresh-1");
+    expect(saved().tokens!.refresh).toBe("refresh-1");
   });
 
   it("takes over the lock of a crashed process", async () => {
@@ -230,7 +233,7 @@ describe("ChatGPT sign-in", () => {
     const lock = `${config.chatgptAuthPath}.lock`;
     writeFileSync(lock, "");
     utimesSync(lock, new Date(0), new Date(0));
-    expect(await chatGptToken(config.chatgptAuthPath, openai.fetch)).toBe("access-1");
+    expect(await chatGptToken(config, openai.fetch)).toBe("access-1");
   });
 
   it("keeps the tokens through an outage, and asks for a sign-in when they are spent", async () => {
@@ -238,21 +241,22 @@ describe("ChatGPT sign-in", () => {
     await signIn(openai);
     expireAccess();
     openai.tokenStatus = 503;
-    const outage = await chatGptToken(config.chatgptAuthPath, openai.fetch).catch((error: unknown) => error);
+    const outage = await chatGptToken(config, openai.fetch).catch((error: unknown) => error);
     expect(failureKind(outage)).toBe("outage");
-    expect(chatGptAccount(config.chatgptAuthPath)?.signedIn).toBe(true);
+    expect(chatGptAccount(config)?.signedIn).toBe(true);
     openai.tokenStatus = 200;
     openai.refresh = "used elsewhere";
-    await expect(chatGptToken(config.chatgptAuthPath, openai.fetch)).rejects.toThrow("nightporter chatgpt login");
-    expect(chatGptAccount(config.chatgptAuthPath)).toEqual({ signedIn: false, email: "me@example.com" });
+    await expect(chatGptToken(config, openai.fetch)).rejects.toThrow("nightporter chatgpt login");
+    expect(chatGptAccount(config)).toEqual({ signedIn: false, email: "me@example.com" });
   });
 
   it("signs out here and at OpenAI", async () => {
     const openai = new FakeOpenAi();
     await signIn(openai);
-    expect(await chatGptSignOut(config.chatgptAuthPath, openai.fetch)).toBeUndefined();
+    expect(await chatGptSignOut(config, openai.fetch)).toBeUndefined();
     expect(openai.revoked).toEqual(["refresh-0"]);
-    expect(readFileSync(config.chatgptAuthPath, "utf8")).not.toMatch(/access-0|refresh-0/);
+    expect(saved().account).toBeDefined();
+    expect(saved().tokens).toBeUndefined();
   });
 
   it("signs in from the control UI: the browser comes back by itself, or its address is pasted", async () => {
@@ -295,7 +299,7 @@ describe("ChatGPT sign-in", () => {
     const openai = new FakeOpenAi();
     expect(await checkProvider(config, "openai", openai.fetch)).toMatchObject({ ok: false, reason: "key" });
     await signIn(openai);
-    expect(await chatGptModels(config.chatgptAuthPath, openai.fetch)).toEqual([{ id: "gpt-6.2-sol", name: "Sol" }]);
+    expect(await chatGptModels(config, openai.fetch)).toEqual([{ id: "gpt-6.2-sol", name: "Sol" }]);
     expect(await checkProvider(config, "openai", openai.fetch)).toEqual({ ok: true, model: "gpt-6.2-sol" });
     const wrong = { ...config, openaiModel: "gpt-5.5" };
     expect(await checkProvider(wrong, "openai", openai.fetch)).toMatchObject({ ok: false, reason: "model" });
@@ -330,7 +334,7 @@ describe("ChatGPT plan brain", () => {
     const openai = new FakeOpenAi();
     await signIn(openai);
     const brain = createChatGptBrain({
-      authPath: config.chatgptAuthPath,
+      auth: config,
       model: "gpt-6.2-sol",
       fetcher: openai.fetch,
     });

@@ -13,13 +13,13 @@ The database also records its schema version. A build opens only a database with
 | `runtime.db` | A `VACUUM INTO` snapshot: consistent while the service runs and writes, with nothing left in a `-wal` file. Events, timers, routines, sessions, approvals, outbox, run history, the wallet ledger, sealed vault entries, MCP servers and tokens. |
 | `memory/`, `transcripts/` | Copied file by file. They are not written in one transaction with the database, so a file the agent writes during the backup may be a moment newer or older than the database. Run `nightporter stop` first for an exact point in time. |
 | `policy.json`, `secrets.json`, `mcp.json`, `plugins.json`, `webhooks.json`, `pricing.json`, `model.json`, `plugins/`, `plugin-data/`, `agents/`, `skills/`, `skills-pending/` | Operator files, when present. `secrets.json` is the catalog of names and targets; it holds no values. |
-| `vault.key` | Only in an encrypted archive, or with `--include-vault-key`. See [the vault key](#the-vault-key). |
+| `secrets/vault.key` | Only in an encrypted archive, or with `--include-vault-key`. See [the vault key](#the-vault-key). |
 | `checkpoints/` and the workspace | Only with `--include-workspace`. |
 | `manifest.json` | Format version, time, app version, schema version, instance id, the size and SHA-256 of every file, whether it is encrypted, what was left out and why, and counts of pending events, approvals, queued messages and timers. |
 
-Never in the archive: the `STOP` file, `backups/`, `browser-profile/` (sign-ins and caches), `sdk-home/`, `chatgpt.json` and `openrouter.json` (sign-ins to model providers), `model-keys.json` (provider keys entered on the Models screen), `push.json` (the devices that get approval alerts, so turn alerts on again on a new machine), the database's `-wal` and `-shm` files, symbolic links and special files, the Playwright browsers, `.env`, API keys, `VAULT_KEY`, 1Password tokens and anything else that lives in the environment. Keep `.env` (or your systemd environment file) somewhere safe yourself: a restored agent needs the same `APPROVAL_SECRET`, model keys and connector tokens. Anything else found at the top of `DATA_DIR` is listed in the manifest under `excluded`.
+Never in the archive: the `STOP` file, `backups/`, `browser-profile/` (sign-ins and caches), `sdk-home/`, everything in `secrets/` but the vault key ([saved settings secrets, provider keys, sign-ins, the password and the devices that get approval alerts](configuration.md#stored-secrets)), the database's `-wal` and `-shm` files, symbolic links and special files, the Playwright browsers, `.env`, API keys, `VAULT_KEY`, 1Password tokens and anything else that lives in the environment. Keep `.env` (or your systemd environment file) somewhere safe yourself: a restored agent needs the same `APPROVAL_SECRET`, model keys and connector tokens. Anything else found at the top of `DATA_DIR` is listed in the manifest under `excluded`.
 
-Operator login sessions are stripped from archives and cleared on restore. The destination keeps its local `operator.argon2` verifier. On a new machine, run `nightporter auth setup` before exposing the service. Conversation sessions are restored as usual.
+Operator login sessions are stripped from archives and cleared on restore. The destination keeps its own password. On a new machine, run `nightporter auth setup` before exposing the service. Conversation sessions are restored as usual.
 
 ## Daily backups
 
@@ -54,9 +54,9 @@ Without a passphrase the archive is gzip only. Gzip's CRC and the manifest's SHA
 
 ### The vault key
 
-The vault's entries are sealed with a key from `VAULT_KEY` or `DATA_DIR/vault.key`. The database alone is useless without it, and the key alone opens nothing without the database, so where the key goes matters:
+The vault's entries are sealed with a key from `VAULT_KEY` or `DATA_DIR/secrets/vault.key`. The database alone is useless without it, and the key alone opens nothing without the database, so where the key goes matters:
 
-- **Encrypted archive:** `DATA_DIR/vault.key` is included.
+- **Encrypted archive:** `DATA_DIR/secrets/vault.key` is included.
 - **Unencrypted archive:** it is left out, with a warning. Copy it separately, or pass `--include-vault-key` to put it in anyway (another warning: anyone with the file can then open every vault entry).
 - **Key from `VAULT_KEY`:** it is never written to an archive. The manifest records `"vaultKey": "env"` and a restore reminds you to set the same `VAULT_KEY`.
 
@@ -121,7 +121,7 @@ A restore:
 1. Refuses while a worker lease on the target database is live, that is while the service is running (or within 30 seconds of a crash).
 2. Refuses when `DATA_DIR` already holds data, unless `--force`.
 3. Extracts everything into `DATA_DIR/.restore-<time>/`, rejecting absolute paths, `..`, links, duplicates and anything outside `data/` and `workspace/`. It checks every file against the manifest, runs `integrity_check` on the database, and refuses a database whose schema version is not this build's. Nothing in `DATA_DIR` has changed yet.
-4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/`, `sdk-home/`, `chatgpt.json`, `openrouter.json`, `model-keys.json`, `push.json` and `update.json` stay where they are, and so do `checkpoints/` and `vault.key` when the archive has none. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.
+4. Moves the current contents of `DATA_DIR` to `DATA_DIR/backups/pre-restore-<time>/` and the restored files into `DATA_DIR`. `browser-profile/`, `sdk-home/`, `secrets/` and `update.json` stay where they are, and so does `checkpoints/` when the archive has none. If the archive brings another vault key, it replaces the one in `secrets/` and the files there are encrypted again with it; a copy of the folder as it was goes to `pre-restore-<time>/secrets/`. Every move is a rename inside `DATA_DIR`, so this works when `DATA_DIR` is a Docker volume or a mount point, and the old data stays out of the agent's reach. A `RESTORE.json` in that folder says what happened; if the restore was cut off half way, move the files back by hand. With a workspace in the archive, the current workspace moves to `pre-restore-<time>/workspace/`.
 5. Opens the database and makes in-flight state safe:
 
 | Restored state | After restore | Why |

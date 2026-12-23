@@ -194,5 +194,7 @@ An image opens only a database with its own schema version and refuses any other
 
 ## Secrets in `.env`
 
+`.env` is plain text (mode 0600), because Compose reads it. Provider keys entered on the [Models screen](../control-ui.md#models) are [stored encrypted](../configuration.md#stored-secrets) in the data volume instead, so you can leave them out of `.env`.
+
 Compose passes `.env` to the agent container as well as using it for interpolation, so the Tailscale auth key and the Grafana and Langfuse secrets are in that file too. `compose.yaml` sets them to empty strings for the agent, so the agent process never sees them; the Langfuse API keys are the agent's own and stay. Keep `.env` at mode 0600.
 

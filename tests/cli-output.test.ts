@@ -56,7 +56,7 @@ describe("commands on DATA_DIR", () => {
         DATA_DIR: path.join(dir, "data"),
         BRAIN: "mock",
         NIGHTPORTER_ENV_FILE: "none",
-        XDG_CONFIG_HOME: path.join(dir, "config"),
+        NIGHTPORTER_HOME: path.join(dir, "home"),
       },
     });
 
@@ -91,12 +91,12 @@ describe("remote commands", () => {
         PATH: process.env["PATH"] ?? "",
         HOME: dir,
         NIGHTPORTER_ENV_FILE: "none",
-        XDG_CONFIG_HOME: path.join(dir, "config"),
+        NIGHTPORTER_HOME: path.join(dir, "home"),
         NIGHTPORTER_CREDENTIAL_STORE: "file",
       },
     });
   const signIn = (origin: string) => {
-    const folder = path.join(dir, "config", "nightporter");
+    const folder = path.join(dir, "home", "config");
     mkdirSync(folder, { recursive: true });
     writeFileSync(
       path.join(folder, `${createHash("sha256").update(origin).digest("hex")}.json`),

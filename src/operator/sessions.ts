@@ -3,6 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
+import { makeSecretsDir } from "../core/sealed-file.js";
 import { log } from "../ops/log.js";
 import { secretsEqual } from "../util/secrets-equal.js";
 
@@ -12,7 +13,7 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 
 export function verifier(config: Config): string | undefined {
   try {
-    const hash = readFileSync(path.join(config.dataDir, PASSWORD_FILE), "utf8");
+    const hash = readFileSync(path.join(config.secretsDir, PASSWORD_FILE), "utf8");
     if (!hash.startsWith("$argon2id$")) throw new Error("Invalid operator verifier. Run auth reset-password.");
     return hash;
   } catch (error) {
@@ -39,7 +40,8 @@ export async function setPassword(
   const hash = await Bun.password.hash(password, { algorithm: "argon2id", memoryCost: 65536, timeCost: 3 });
   db.transaction(() => {
     if (action !== "reset-password" && verifier(config) !== before) throw new Error("Password changed. Retry.");
-    const file = path.join(config.dataDir, PASSWORD_FILE);
+    const file = path.join(config.secretsDir, PASSWORD_FILE);
+    makeSecretsDir(config);
     const temp = file + "." + randomBytes(12).toString("hex");
     writeFileSync(temp, hash, { flag: "wx", mode: 0o600 });
     renameSync(temp, file);

@@ -7,7 +7,8 @@ import { existsSync } from "node:fs";
 import { probeTelemetry, sendTestTrace, telemetryStatus } from "../ops/telemetry/status.js";
 import { traceUrl } from "../ops/telemetry/spans.js";
 import { trustsServeHeaders } from "../http/auth.js";
-import { listVault, vaultKeyPath } from "../vault/store.js";
+import { vaultKeyPath } from "../core/sealed-file.js";
+import { listVault } from "../vault/store.js";
 import { inboxAccount, walletView } from "../wallet/ledger.js";
 import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
@@ -194,7 +195,7 @@ export const doctor = (options: { probe?: boolean; json?: boolean }) =>
             key: runtime.config.vaultKey
               ? "VAULT_KEY"
               : existsSync(vaultKeyPath(runtime.config))
-                ? "DATA_DIR/vault.key"
+                ? "DATA_DIR/secrets/vault.key"
                 : "not created",
           },
           wallet: walletView(runtime.db, inboxAccount("default")),

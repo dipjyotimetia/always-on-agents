@@ -24,7 +24,7 @@ import {
   TRUE_WORDS,
 } from "./env.js";
 import { applyStoredChoice } from "./model-choice.js";
-import { applyStoredKeys } from "./stored-keys.js";
+import { applyStoredKeys, MODEL_KEYS_FILE } from "./stored-keys.js";
 
 const DISCORD_ID = /^\d+$/;
 const DISCORD_ID_HELP = "the number that Discord's Copy ID gives (turn on Developer Mode), not a name";
@@ -66,35 +66,41 @@ export type SandboxMode = (typeof SANDBOX_MODES)[number];
 /** What the Discord approval buttons may do: approve and deny, only deny, or nothing. */
 export type DiscordApprovalMode = (typeof DISCORD_APPROVAL_MODES)[number];
 
-export function operatorConfigDir(): string {
-  const base = process.env["XDG_CONFIG_HOME"];
-  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".config"), "nightporter");
+/**
+ * The one folder of a native installation, whatever the current directory: config/, data/ and workspace/.
+ * NIGHTPORTER_HOME moves it.
+ */
+export function homeDir(): string {
+  const { NIGHTPORTER_HOME: dir } = process.env;
+  return dir && path.isAbsolute(dir) ? dir : path.join(homedir(), ".nightporter");
 }
 
-/** Default home of a native installation's state, independent of the current directory. */
-export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
-  const base = env["XDG_DATA_HOME"];
-  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".local", "share"), "nightporter");
+/** The settings file and the sessions of the command line. Apart from the workspace, because the agent never sees it. */
+export function operatorConfigDir(): string {
+  return path.join(homeDir(), "config");
 }
 
 function defaultHiddenPaths(): string[] {
   const home = homedir();
-  return [
-    ".ssh",
-    ".gnupg",
-    ".aws",
-    ".azure",
-    ".kube",
-    ".docker",
-    ".netrc",
-    ".config/gcloud",
-    ".config/gh",
-    ".config/op",
-    ".op",
-    ".password-store",
-  ]
-    .map((item) => path.join(home, item))
-    .concat(operatorConfigDir());
+  return (
+    [
+      ".ssh",
+      ".gnupg",
+      ".aws",
+      ".azure",
+      ".kube",
+      ".docker",
+      ".netrc",
+      ".config/gcloud",
+      ".config/gh",
+      ".config/op",
+      ".op",
+      ".password-store",
+    ]
+      .map((item) => path.join(home, item))
+      // The default data folder too: with another DATA_DIR in use, it still holds that installation's secrets.
+      .concat(operatorConfigDir(), path.join(homeDir(), "data"))
+  );
 }
 
 /** BROWSER is also a desktop convention (BROWSER=firefox); such a value means no browser tools. */
@@ -120,10 +126,12 @@ export interface PathsConfig {
   /** How long a fetched secret value is kept in memory before 1Password is asked again. */
   secretsCacheSeconds: number;
   /**
-   * 64 hex characters sealing the local vault. When unset, the first `vault put`
-   * writes DATA_DIR/vault.key (mode 0600). The agent cannot read either.
+   * 64 hex characters that seal secretsDir, the local vault and MCP credentials. When unset,
+   * the first secret stored writes vault.key in secretsDir (mode 0600). The agent cannot read either.
    */
   vaultKey: string | undefined;
+  /** Everything secret that the runtime keeps in files (src/core/sealed-file.ts): DATA_DIR/secrets, mode 0700. */
+  secretsDir: string;
   agentsDir: string;
   skillsDir: string;
   skillsPendingDir: string;
@@ -495,7 +503,16 @@ function parseVaultKey(raw: string | undefined): string | undefined {
   return value;
 }
 
+/** Where the secrets of a data directory are, and the key to them. */
+export function secretStore(
+  dataDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Pick<Config, "secretsDir" | "vaultKey"> {
+  return { secretsDir: path.join(dataDir, "secrets"), vaultKey: parseVaultKey(envSecret("VAULT_KEY", env)) };
+}
+
 function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: string): PathsConfig {
+  const { secretsDir, vaultKey } = secretStore(dataDir);
   return {
     dataDir,
     dbPath: path.join(dataDir, "runtime.db"),
@@ -507,7 +524,8 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     policyPath: path.join(dataDir, "policy.json"),
     secretsPath: path.join(dataDir, "secrets.json"),
     secretsCacheSeconds: overrides.secretsCacheSeconds ?? 300,
-    vaultKey: parseVaultKey("vaultKey" in overrides ? overrides.vaultKey : envSecret("VAULT_KEY")),
+    vaultKey: "vaultKey" in overrides ? parseVaultKey(overrides.vaultKey) : vaultKey,
+    secretsDir,
     agentsDir: path.join(dataDir, "agents"),
     skillsDir: path.join(dataDir, "skills"),
     skillsPendingDir: path.join(dataDir, "skills-pending"),
@@ -522,11 +540,11 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     backupCopyDir: overrides.backupCopyDir ?? envPath("BACKUP_COPY_DIR"),
     browserProfileDir: path.join(dataDir, "browser-profile"),
     sdkHomeDir: path.join(dataDir, "sdk-home"),
-    chatgptAuthPath: path.join(dataDir, "chatgpt.json"),
-    openrouterAuthPath: path.join(dataDir, "openrouter.json"),
+    chatgptAuthPath: path.join(secretsDir, "chatgpt.sealed"),
+    openrouterAuthPath: path.join(secretsDir, "openrouter.sealed"),
     modelChoicePath: path.join(dataDir, "model.json"),
-    modelKeysPath: path.join(dataDir, "model-keys.json"),
-    pushPath: path.join(dataDir, "push.json"),
+    modelKeysPath: path.join(secretsDir, MODEL_KEYS_FILE),
+    pushPath: path.join(secretsDir, "push.sealed"),
   };
 }
 

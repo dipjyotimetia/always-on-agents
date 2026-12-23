@@ -53,7 +53,7 @@ beforeEach(() => {
   process.env["DATA_DIR"] = path.join(root, "data");
   process.env["WORKSPACE_DIR"] = path.join(root, "workspace");
   process.env["NIGHTPORTER_ENV_FILE"] = path.join(root, "agent.env");
-  process.env["XDG_CONFIG_HOME"] = path.join(root, "config");
+  process.env["NIGHTPORTER_HOME"] = path.join(root, "home");
   process.env["BRAIN"] = "mock";
 });
 
@@ -110,7 +110,7 @@ describe("settings", () => {
     const hidden = withSetting("SANDBOX_HIDE_PATHS", "/srv/private")().sandboxHidePaths;
     expect(hidden).toContain("/srv/private");
     expect(hidden).toContain(path.join(homedir(), ".ssh"));
-    expect(hidden).toContain(path.join(root, "config", "nightporter"));
+    expect(hidden).toContain(path.join(root, "home", "config"));
   });
 
   it("keeps the backup copy away from the agent", () => {

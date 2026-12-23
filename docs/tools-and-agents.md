@@ -130,7 +130,7 @@ A run waits up to 20 seconds for a server to list its tools and goes on without 
 
 A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer. When the run ends first, the question goes away.
 
-Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/vault.key`) and are never sent back to the browser. If the key changes, enter them again.
+Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/secrets/vault.key`) and are never sent back to the browser. If the key changes, enter them again.
 
 A saved token or client secret is not sent to a new address: when you change the server's address, enter it again (a client secret stays while the issuer you entered is the same). With OAuth, the server itself names the sign-in service. Fill in **Issuer** to accept only the one you expect; the sign-in is refused when the server names another. A server on the internet cannot point the runtime at a private or local address. If your own server's sign-in service has one, enter it as the issuer.
 

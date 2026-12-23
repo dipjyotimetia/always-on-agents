@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import {
   chatGptAccount,
@@ -6,6 +6,7 @@ import {
   chatGptSignOut,
   startSignIn,
   type ChatGptAccount,
+  type ChatGptStore,
   type Fetcher,
 } from "../agent/brains/chatgpt-auth.js";
 import { listenForCallback } from "../agent/brains/chatgpt-callback.js";
@@ -21,15 +22,11 @@ export type SignInOptions = { newAccount?: boolean; port?: number; fetcher?: Fet
  * Sign in through the operator's browser. OpenAI sends the browser to 127.0.0.1, which is this machine only when
  * the browser runs here or an SSH tunnel leads here. Otherwise the page fails to load, and its address is pasted instead.
  */
-export async function signInWithChatGpt(
-  config: Pick<Config, "dataDir" | "chatgptAuthPath">,
-  options: SignInOptions = {},
-): Promise<ChatGptAccount> {
-  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+export async function signInWithChatGpt(config: ChatGptStore, options: SignInOptions = {}): Promise<ChatGptAccount> {
   const listener = await listenForCallback(options.port);
   const stop = new AbortController();
   try {
-    const attempt = startSignIn(config.chatgptAuthPath, listener.redirectUri, {
+    const attempt = startSignIn(config, listener.redirectUri, {
       ...(options.newAccount ? { newAccount: true } : {}),
       ...(options.fetcher ? { fetcher: options.fetcher } : {}),
     });
@@ -73,10 +70,10 @@ async function pasted(matches: (callback: URL) => boolean, signal: AbortSignal):
 
 /** The model to use: the configured one when the plan offers it, else the operator's pick, else OpenAI's first. */
 export async function chooseChatGptModel(
-  config: Pick<Config, "chatgptAuthPath" | "openaiModel">,
+  config: ChatGptStore & Pick<Config, "openaiModel">,
   fetcher?: Fetcher,
 ): Promise<string> {
-  const models = await chatGptModels(config.chatgptAuthPath, fetcher);
+  const models = await chatGptModels(config, fetcher);
   const [first] = models;
   if (!first) throw new Error("your ChatGPT plan offers no model to this app");
   if (models.some((model) => model.id === config.openaiModel)) return config.openaiModel;
@@ -120,7 +117,7 @@ export async function chatGptLoginCommand(options: { newAccount?: boolean; port:
 /** `nightporter chatgpt status` */
 export async function chatGptStatusCommand(): Promise<void> {
   const config = loadConfig();
-  const account = chatGptAccount(config.chatgptAuthPath);
+  const account = chatGptAccount(config);
   if (!account?.signedIn) {
     console.log("Not signed in. Run: nightporter chatgpt login");
     process.exitCode = 1;
@@ -133,11 +130,11 @@ export async function chatGptStatusCommand(): Promise<void> {
       ? `The agent's OpenAI calls use this plan, model ${config.openaiModel}.`
       : "The agent does not use it: OPENAI_AUTH is not chatgpt, or ENGINE is not native.",
   );
-  for (const model of await chatGptModels(config.chatgptAuthPath)) console.log(`  ${model.id}  ${model.name}`);
+  for (const model of await chatGptModels(config)) console.log(`  ${model.id}  ${model.name}`);
 }
 
 async function signOut(config: Config): Promise<void> {
-  const problem = await chatGptSignOut(config.chatgptAuthPath).catch((error: unknown) => errorMessage(error));
+  const problem = await chatGptSignOut(config).catch((error: unknown) => errorMessage(error));
   if (problem) {
     console.error(
       `The tokens here are gone, but OpenAI was not told (${problem}). Disconnect Nightporter in ChatGPT's settings.`,

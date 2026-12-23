@@ -1,8 +1,7 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { existsSync } from "node:fs";
 import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
+import { loadVaultKey, open, seal, vaultKeyPath } from "../core/sealed-file.js";
 
 const NAME = /^[a-z][a-z0-9_-]{0,63}$/;
 const MAX_SECRET_BYTES = 8_192;
@@ -46,10 +45,6 @@ export class VaultError extends Error {
     this.name = "VaultError";
     this.code = code;
   }
-}
-
-export function vaultKeyPath(config: Pick<Config, "dataDir">): string {
-  return path.join(config.dataDir, "vault.key");
 }
 
 /** Latest version of each name. Ciphertext is never included. */
@@ -211,48 +206,9 @@ function aad(inboxId: string, name: string, version: number, kind: string): Buff
   return Buffer.from(`${inboxId}\0${name}\0${version}\0${kind}`, "utf8");
 }
 
-export function seal(
-  key: Buffer,
-  aadBytes: Buffer,
-  plaintext: string,
-): { ciphertext: string; nonce: string; tag: string } {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, nonce);
-  cipher.setAAD(aadBytes);
-  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  return {
-    ciphertext: ciphertext.toString("base64"),
-    nonce: nonce.toString("base64"),
-    tag: cipher.getAuthTag().toString("base64"),
-  };
-}
-
-export function open(key: Buffer, aadBytes: Buffer, row: Pick<Row, "nonce" | "tag" | "ciphertext">): string {
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(row.nonce, "base64"));
-  decipher.setAAD(aadBytes);
-  decipher.setAuthTag(Buffer.from(row.tag, "base64"));
-  const plain = Buffer.concat([decipher.update(Buffer.from(row.ciphertext, "base64")), decipher.final()]);
-  return plain.toString("utf8");
-}
-
-export function loadVaultKey(config: Config, create: boolean): { key: Buffer; keyId: string } {
-  if (config.vaultKey) return keyFromHex(config.vaultKey);
-  const file = vaultKeyPath(config);
-  if (!existsSync(file)) {
-    if (!create) throw new VaultError("sealed", "vault key not found; set VAULT_KEY or put an entry first");
-    const hex = randomBytes(32).toString("hex");
-    writeFileSync(file, `${hex}\n`, { mode: 0o600 });
-    chmodSync(file, 0o600);
-    return keyFromHex(hex);
-  }
-  const hex = readFileSync(file, "utf8").trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(hex)) throw new VaultError("sealed", "vault key file is not 64 hex characters");
-  return keyFromHex(hex);
-}
-
 export type VaultKeyCheck = {
-  /** Where the key comes from: VAULT_KEY, DATA_DIR/vault.key, or nowhere yet. */
-  source: "VAULT_KEY" | "DATA_DIR/vault.key" | "none";
+  /** Where the key comes from: VAULT_KEY, DATA_DIR/secrets/vault.key, or nowhere yet. */
+  source: "VAULT_KEY" | "DATA_DIR/secrets/vault.key" | "none";
   keyId: string | null;
   /** Active entries, all inboxes. */
   active: number;
@@ -263,7 +219,11 @@ export type VaultKeyCheck = {
 
 /** Can the available key open the active vault entries? Compares key ids; decrypts nothing. */
 export function checkVaultKey(db: Db, config: Config): VaultKeyCheck {
-  const source = config.vaultKey ? "VAULT_KEY" : existsSync(vaultKeyPath(config)) ? "DATA_DIR/vault.key" : "none";
+  const source = config.vaultKey
+    ? "VAULT_KEY"
+    : existsSync(vaultKeyPath(config))
+      ? "DATA_DIR/secrets/vault.key"
+      : "none";
   const rows = db
     .query<{ key_id: string; n: number }, []>(
       "SELECT key_id, count(*) AS n FROM vault_entries WHERE status = 'active' GROUP BY key_id",
@@ -280,8 +240,16 @@ export function checkVaultKey(db: Db, config: Config): VaultKeyCheck {
   }
 }
 
-function keyFromHex(hex: string): { key: Buffer; keyId: string } {
-  const key = Buffer.from(hex, "hex");
-  const keyId = createHash("sha256").update(key).digest("hex").slice(0, 12);
-  return { key, keyId };
+/** Does the database hold anything that only the vault key opens: vault entries, or credentials of MCP servers? */
+export function hasSealedRecords(db: Db): boolean {
+  return (
+    db
+      .query<{ n: number }, []>(
+        `SELECT EXISTS (SELECT 1 FROM vault_entries WHERE status = 'active')
+           OR EXISTS (SELECT 1 FROM mcp_secrets WHERE secrets_json LIKE '%sealed:v1:%')
+           OR EXISTS (SELECT 1 FROM mcp_tokens)
+           OR EXISTS (SELECT 1 FROM mcp_auth_state WHERE tokens_json IS NOT NULL) AS n`,
+      )
+      .get()?.n === 1
+  );
 }

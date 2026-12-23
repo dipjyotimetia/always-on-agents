@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createBrainResolver, currentBrain } from "../src/agent/brains/factory.js";
 import { resolveBrainKind } from "../src/agent/brains/label.js";
 import { createOpenRouterBrain } from "../src/agent/brains/openrouter.js";
-import { openRouterSignedIn } from "../src/agent/brains/openrouter-auth.js";
+import { openRouterKey, openRouterSignedIn } from "../src/agent/brains/openrouter-auth.js";
 import { ModelSignIns } from "../src/agent/brains/sign-ins.js";
 import { tracedComplete } from "../src/agent/traced.js";
 import { signInWithOpenRouter } from "../src/cli/openrouter.js";
@@ -97,7 +97,8 @@ describe("OpenRouter sign-in", () => {
     const router = new FakeOpenRouter();
     await signIn(router);
     expect(statSync(config.openrouterAuthPath).mode & 0o777).toBe(0o600);
-    expect(readFileSync(config.openrouterAuthPath, "utf8")).toContain("sk-or-v1-mine");
+    expect(readFileSync(config.openrouterAuthPath, "utf8")).not.toContain("sk-or-v1-mine");
+    expect(openRouterKey({ ...config, openrouterApiKey: undefined })).toBe("sk-or-v1-mine");
     await expect(
       signInWithOpenRouter(config, {
         fetcher: router.fetch,

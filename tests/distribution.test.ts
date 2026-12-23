@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadEnvFile, parseEnvFile, updateEnvFile } from "../src/cli/env-file.js";
+import { loadEnvFile, parseEnvFile, readSettings, updateEnvFile } from "../src/cli/env-file.js";
 import { createUiHandler, readUiDir, UI_CSP } from "../src/http/ui/static.js";
 import { collectUi, referencedAssets } from "../scripts/build-native.js";
 
@@ -65,8 +65,6 @@ describe("init and version commands", () => {
       env: {
         HOME: root,
         PATH: process.env["PATH"] ?? "/usr/bin:/bin",
-        XDG_CONFIG_HOME: path.join(root, "config"),
-        XDG_DATA_HOME: path.join(root, "share"),
         ...extra,
       },
       stdin: "ignore",
@@ -76,7 +74,7 @@ describe("init and version commands", () => {
     const [code, stdout, stderr] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
     return { code, stdout, stderr };
   }
-  const envFile = () => path.join(root, "config", "nightporter", "agent.env");
+  const envFile = () => path.join(root, ".nightporter", "config", "agent.env");
 
   it("prints the version", async () => {
     const plain = await cli(["--version"]);
@@ -101,13 +99,16 @@ describe("init and version commands", () => {
       provider: "anthropic",
       missing: ["ANTHROPIC_API_KEY"],
       passwordConfigured: false,
-      dataDir: path.join(root, "share", "nightporter", "data"),
+      dataDir: path.join(root, ".nightporter", "data"),
       existingState: false,
     });
     expect(statSync(envFile()).mode & 0o777).toBe(0o600);
     expect(statSync(path.dirname(envFile())).mode & 0o077).toBe(0);
     const text = readFileSync(envFile(), "utf8");
-    expect(text).toMatch(/^APPROVAL_SECRET=[0-9a-f]{64}$/m);
+    const secrets = () => readSettings(envFile(), {}).secrets;
+    const approval = secrets().get("APPROVAL_SECRET");
+    expect(approval).toMatch(/^[0-9a-f]{64}$/);
+    expect(text).not.toMatch(/SECRET=/);
     expect(text).toMatch(/^HOST=127\.0\.0\.1$/m);
     expect(first.stdout + first.stderr).not.toMatch(/[0-9a-f]{64}/);
 
@@ -122,7 +123,7 @@ describe("init and version commands", () => {
     const after = readFileSync(envFile(), "utf8");
     expect(after).toMatch(/^PORT=9000$/m);
     expect(JSON.parse(switched.stdout).url).toContain(":9000/ui");
-    expect(/^APPROVAL_SECRET=.*$/m.exec(after)?.[0]).toBe(/^APPROVAL_SECRET=.*$/m.exec(text)?.[0]);
+    expect(secrets().get("APPROVAL_SECRET")).toBe(approval);
   });
 
   it("picks the provider whose key is in the environment", async () => {
@@ -156,13 +157,13 @@ describe("init and version commands", () => {
     expect((await cli(["init", "--non-interactive"])).code).toBe(0);
     const setup = Bun.spawn([process.execPath, path.resolve("src/cli.ts"), "auth", "setup", "--password-stdin"], {
       cwd: root,
-      env: { HOME: root, XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "share") },
+      env: { HOME: root },
       stdin: new Blob(["init-test-password-0123456789\n"]),
       stdout: "pipe",
       stderr: "pipe",
     });
     expect(await setup.exited).toBe(0);
-    const verifier = path.join(root, "share", "nightporter", "data", "operator.argon2");
+    const verifier = path.join(root, ".nightporter", "data", "secrets", "operator.argon2");
     const before = readFileSync(verifier, "utf8");
     const again = await cli(["init", "--non-interactive", "--json"]);
     expect(JSON.parse(again.stdout)).toMatchObject({ passwordConfigured: true });

@@ -1,24 +1,14 @@
 import { Database } from "bun:sqlite";
-import {
-  chmodSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../../core/config.js";
 import { openDb } from "../../core/db.js";
+import { replaceKeyFile, vaultKeyPath } from "../../core/sealed-file.js";
 import { SCHEMA_VERSION } from "../../core/schema-version.js";
 import { reclaimStaleRunning } from "../../inbox/store.js";
-import { PASSWORD_FILE } from "../../operator/sessions.js";
 import { markSendingUncertain } from "../../outbox/store.js";
 import { expireDeferredCalls } from "../../permissions/defer.js";
-import { type VaultKeyCheck, checkVaultKey, vaultKeyPath } from "../../vault/store.js";
+import { type VaultKeyCheck, checkVaultKey } from "../../vault/store.js";
 import { releaseExpiredHolds } from "../../wallet/ledger.js";
 import { checkDatabase, ensurePrivateDir, fileTimestamp, writeEntryFile } from "./files.js";
 import { BackupError, type Manifest } from "./format.js";
@@ -110,12 +100,12 @@ function assertNotRunning(config: Config): void {
   );
 }
 
-/** True when DATA_DIR holds anything but empty directories and backups/. */
+/** True when DATA_DIR holds anything but empty directories, backups/ and secrets/, which a restore keeps. */
 function hasData(config: Config): boolean {
   const walk = (dir: string): boolean => {
     for (const item of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, item.name);
-      if (full === config.backupsDir || item.name.startsWith(".restore-")) continue;
+      if ([config.backupsDir, config.secretsDir].includes(full) || item.name.startsWith(".restore-")) continue;
       if (!item.isDirectory() || walk(full)) return true;
     }
     return false;
@@ -229,23 +219,19 @@ function swapIn(config: Config, staging: Staging, withWorkspace: boolean, now: D
     )}\n`,
     { mode: 0o600 },
   );
-  // Left in place: what a backup never holds (browser sign-ins, the SDK home), and
-  // the checkpoints and vault key when this archive does not bring its own.
-  const incoming = new Set(readdirSync(dataRoot));
+  // Left in place: what a backup never holds (secrets, browser sign-ins, the SDK home),
+  // and the checkpoints when this archive does not bring its own.
+  const secrets = path.basename(config.secretsDir);
+  const incoming = new Set(readdirSync(dataRoot).filter((name) => name !== secrets));
   const keep = new Set([
     path.basename(config.backupsDir),
     path.basename(work),
-    PASSWORD_FILE,
+    path.basename(config.secretsDir),
     path.basename(config.browserProfileDir),
     path.basename(config.sdkHomeDir),
-    path.basename(config.chatgptAuthPath),
-    path.basename(config.openrouterAuthPath),
-    path.basename(config.modelKeysPath),
-    path.basename(config.pushPath),
     "update.json",
   ]);
   keep.add(path.basename(config.checkpointsDir));
-  keep.add(path.basename(vaultKeyPath(config)));
   for (const name of incoming) keep.delete(name);
   for (const name of readdirSync(config.dataDir)) {
     if (keep.has(name)) continue;
@@ -253,6 +239,12 @@ function swapIn(config: Config, staging: Staging, withWorkspace: boolean, now: D
   }
   for (const name of incoming) {
     renameSync(path.join(dataRoot, name), path.join(config.dataDir, name));
+  }
+  const newKey = path.join(dataRoot, secrets, path.basename(vaultKeyPath(config)));
+  if (existsSync(newKey)) {
+    // The archive's records need its key, and the secrets that stay here must open with it too.
+    if (existsSync(config.secretsDir)) cpSync(config.secretsDir, path.join(aside, secrets), { recursive: true });
+    replaceKeyFile(config, newKey);
   }
   if (withWorkspace && existsSync(workspaceRoot)) {
     const asideWorkspace = path.join(aside, "workspace");
@@ -265,7 +257,6 @@ function swapIn(config: Config, staging: Staging, withWorkspace: boolean, now: D
   }
   rmSync(work, { recursive: true, force: true });
   for (const dir of [config.memoryDir, config.transcriptsDir]) mkdirSync(dir, { recursive: true });
-  if (existsSync(vaultKeyPath(config))) chmodSync(vaultKeyPath(config), 0o600);
   return aside;
 }
 
@@ -276,12 +267,14 @@ function restoreWarnings(db: Database, config: Config, manifest: Manifest, vault
     warnings.push("the backup's vault key came from VAULT_KEY; set the same VAULT_KEY before resuming");
   }
   if (manifest.vaultKey === "excluded" && vault.source === "none") {
-    warnings.push("the vault key was not in the backup; put the original DATA_DIR/vault.key back, or set VAULT_KEY");
+    warnings.push(
+      "the vault key was not in the backup; put the original DATA_DIR/secrets/vault.key back, or set VAULT_KEY",
+    );
   }
   const lost = vault.keyId === null ? 0 : mcpServersSealedElsewhere(db, vault.keyId);
   if (lost > 0) {
     warnings.push(
-      `the stored credentials of ${lost} MCP server${lost === 1 ? "" : "s"} were sealed with another vault key; put the original DATA_DIR/vault.key back (or set VAULT_KEY), or enter them again`,
+      `the stored credentials of ${lost} MCP server${lost === 1 ? "" : "s"} were sealed with another vault key; put the original DATA_DIR/secrets/vault.key back (or set VAULT_KEY), or enter them again`,
     );
   }
   if (process.getuid?.() === 0 && statSync(config.dataDir).uid !== 0) {

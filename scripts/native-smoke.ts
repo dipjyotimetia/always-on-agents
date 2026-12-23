@@ -12,6 +12,7 @@
  * Bun runs only this script; the executable never sees it.
  */
 import { copyFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readSettings } from "../src/cli/env-file.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../src/util/json.js";
 import { freePort } from "./lib/free-port.js";
 import { tmpdir } from "node:os";
@@ -51,8 +52,6 @@ const port = await freePort();
 const env: Record<string, string> = {
   HOME: home,
   PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-  XDG_CONFIG_HOME: path.join(home, ".config"),
-  XDG_DATA_HOME: path.join(home, ".local", "share"),
   LANG: "C",
 };
 
@@ -116,9 +115,10 @@ try {
 
   const init = await run(["init", "--non-interactive", "--provider", "mock", "--port", String(port), "--json"], workA);
   check("init", init.code === 0, init.stderr.trim());
-  const envFile = path.join(env["XDG_CONFIG_HOME"] ?? "", "nightporter", "agent.env");
+  const envFile = path.join(home, ".nightporter", "config", "agent.env");
   const first = readFileSync(envFile, "utf8");
   check("settings file is private", (statSync(envFile).mode & 0o077) === 0);
+  check("settings file has no secrets", !/[0-9a-f]{64}/.test(first));
   check("init output has no secrets", !/[0-9a-f]{64}/.test(init.stdout + init.stderr));
   const again = await run(["init", "--non-interactive", "--json"], workB);
   check("repeat init keeps settings", again.code === 0 && readFileSync(envFile, "utf8") === first);
@@ -132,7 +132,7 @@ try {
     doctor.stderr.trim().slice(0, 200),
   );
 
-  const approval = /^APPROVAL_SECRET=(.+)$/m.exec(first)?.[1] ?? "";
+  const approval = readSettings(envFile, env).secrets.get("APPROVAL_SECRET") ?? "";
   for (const [label, cwd, fresh] of [
     ["first start", workA, true],
     ["restart from another directory", workB, false],

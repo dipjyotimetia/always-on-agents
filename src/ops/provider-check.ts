@@ -45,7 +45,7 @@ async function checkChatGptPlan(
   fetcher: (url: string, init: RequestInit) => Promise<Response>,
 ): Promise<ProviderCheck> {
   try {
-    const models = await chatGptModels(config.chatgptAuthPath, fetcher);
+    const models = await chatGptModels(config, fetcher);
     if (models.some((model) => model.id === config.openaiModel)) return { ok: true, model: config.openaiModel };
     const offered = models.map((model) => model.id).join(", ") || "none";
     return {
@@ -109,8 +109,7 @@ export async function listModels(
   fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<{ id: string; name: string }[]> {
   if (provider === "openrouter") return await openRouterModels(config, fetcher);
-  if (provider === "openai" && config.openaiAuth === "chatgpt")
-    return await chatGptModels(config.chatgptAuthPath, fetcher);
+  if (provider === "openai" && config.openaiAuth === "chatgpt") return await chatGptModels(config, fetcher);
   const { url, headers } = modelRequest(config, provider);
   // Without the model at its end, the address of one model is that of the list.
   const list = new URL(url.slice(0, url.lastIndexOf("/")));

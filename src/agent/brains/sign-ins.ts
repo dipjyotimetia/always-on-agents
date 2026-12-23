@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import type { Config } from "../../core/config.js";
 import {
   MODEL_KEY_KINDS,
@@ -51,7 +50,7 @@ type Stored = { signedIn: boolean; account: string | null; problem: string | nul
 function stored(config: Config, id: SignInProviderId): Stored {
   if (id === "openrouter") return { signedIn: openRouterSignedIn(config), account: null, problem: null };
   try {
-    const account = chatGptAccount(config.chatgptAuthPath);
+    const account = chatGptAccount(config);
     return { signedIn: account?.signedIn ?? false, account: account?.email ?? null, problem: null };
   } catch (error) {
     return { signedIn: false, account: null, problem: errorMessage(error) };
@@ -175,7 +174,7 @@ export class ModelSignIns {
   }
 
   #startOpenRouter(done: () => void): Pending {
-    const { url, finish } = startOpenRouterSignIn(this.#config.openrouterAuthPath, this.fetcher);
+    const { url, finish } = startOpenRouterSignIn(this.#config, this.fetcher);
     return {
       url,
       expiresAt: Date.now() + SIGN_IN_MS,
@@ -188,10 +187,9 @@ export class ModelSignIns {
   }
 
   async #startChatGpt({ newAccount, done }: { newAccount: boolean; done: () => void }): Promise<Pending> {
-    mkdirSync(this.#config.dataDir, { recursive: true, mode: 0o700 });
     const listener = await listenForCallback(this.#port);
     try {
-      const { url, matches, finish } = startSignIn(this.#config.chatgptAuthPath, listener.redirectUri, {
+      const { url, matches, finish } = startSignIn(this.#config, listener.redirectUri, {
         newAccount,
         fetcher: this.fetcher,
       });
@@ -265,10 +263,10 @@ export class ModelSignIns {
     this.cancel(id);
     this.#problems.delete(id);
     if (id === "openrouter") {
-      openRouterSignOut(this.#config.openrouterAuthPath);
+      openRouterSignOut(this.#config);
       return `The key is gone from here. Delete it at OpenRouter too: ${OPENROUTER_KEYS_PAGE}`;
     }
-    const problem = await chatGptSignOut(this.#config.chatgptAuthPath, this.fetcher);
+    const problem = await chatGptSignOut(this.#config, this.fetcher);
     return problem
       ? `The tokens are gone from here, but OpenAI was not told (${problem}). Disconnect Nightporter in ChatGPT's settings.`
       : null;

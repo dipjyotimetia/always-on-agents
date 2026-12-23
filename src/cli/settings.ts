@@ -1,14 +1,15 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadConfig, resolveDirs, type Config } from "../core/config.js";
+import { loadConfig, resolveDirs, secretStore, type Config } from "../core/config.js";
 import { knownSettings } from "../core/env.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
 import { asGiven } from "../core/proxy.js";
+import { loadVaultKey } from "../core/sealed-file.js";
 import { forgetReplacedKeys } from "../core/stored-keys.js";
 import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
-import { envFilePath, readEnvFile, updateEnvFile } from "./env-file.js";
+import { envFilePath, isSecretName, readSettings, saveSettings } from "./env-file.js";
 import { serviceActive } from "./service-state.js";
 import { ask, interactiveTerminal } from "./terminal.js";
 
@@ -35,7 +36,7 @@ function withEnv<T>(values: ReadonlyMap<string, string | undefined>, work: () =>
 export function settingNames(): ReadonlyMap<string, { secret: boolean }> {
   const scratch = mkdtempSync(path.join(tmpdir(), "nightporter-config-"));
   try {
-    const keep = new Set(["HOME", "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TMPDIR"]);
+    const keep = new Set(["HOME", "PATH", "NIGHTPORTER_HOME", "TMPDIR"]);
     const cleared = new Map<string, string | undefined>(
       Object.keys(process.env)
         .filter((name) => !keep.has(name))
@@ -85,8 +86,8 @@ export function unknownSettings(
   config: Pick<Config, "mcpConfigPath" | "secretsPath" | "pluginsConfigPath" | "webhooksConfigPath">,
 ): UnknownSetting[] {
   const file = envFilePath();
-  const values = file ? readEnvFile(file) : undefined;
-  if (!values) return [];
+  if (!file) return [];
+  const { all: values } = readSettings(file);
   const known = settingNames();
   // MCP servers, plugins, webhooks and the secret catalog may refer to any variable by name.
   const references = [config.mcpConfigPath, config.secretsPath, config.pluginsConfigPath, config.webhooksConfigPath]
@@ -100,7 +101,7 @@ export function unknownSettings(
 /** Settings that only this shell has, so a background service would start without them. */
 export function shellOnlySettings(): string[] {
   const file = envFilePath();
-  const values = (file ? readEnvFile(file) : undefined) ?? new Map<string, string>();
+  const values = file ? readSettings(file).all : new Map<string, string>();
   return [...settingNames().keys()].filter(
     (name) =>
       asGiven(name) && asGiven(name) !== values.get(name) && !["TZ", "BROWSER"].includes(name) && !PLATFORM.test(name),
@@ -128,30 +129,38 @@ export function configPathCommand(): void {
   console.log(settingsFile());
 }
 
-export function configGetCommand(name: string): void {
+export function configGetCommand(name: string, options: { reveal?: boolean } = {}): void {
   const { secret } = setting(name);
   const value = process.env[name];
   if (value === undefined || value === "") {
     console.log("not set (the default applies)");
     return;
   }
-  console.log(secret ? "set (hidden)" : value);
+  console.log(secret && !options.reveal ? "set (hidden; --reveal prints it)" : value);
 }
 
 export function configListCommand(options: { all?: boolean }): void {
   const file = settingsFile();
-  const values = readEnvFile(file) ?? new Map<string, string>();
+  const { plain, all: values, problem } = readSettings(file);
   const known = settingNames();
   const names = options.all ? [...new Set([...known.keys(), ...values.keys()])].sort() : [...values.keys()];
   for (const name of names) {
     const value = values.get(name);
     const info = known.get(name);
-    const shown = value === undefined || value === "" ? "" : info && !info.secret ? value : "(hidden)";
+    const shown =
+      value === undefined || value === ""
+        ? ""
+        : info && !info.secret
+          ? value
+          : plain.has(name)
+            ? "(hidden)   # not encrypted"
+            : "(encrypted)";
     const overridden = value !== undefined && asGiven(name) !== undefined && asGiven(name) !== value;
     console.log(
       `${name}=${shown}${info || PLATFORM.test(name) ? "" : "   # not a setting of Nightporter"}${overridden ? "   # the environment uses another value" : ""}`,
     );
   }
+  if (problem) console.error(`\nwarning: the secrets are not listed: ${problem}`);
   console.error(
     `\n${file}${options.all ? "\nEmpty means the default applies. Every setting is explained in docs/configuration.md." : ""}`,
   );
@@ -170,7 +179,7 @@ function loadError(changes: ReadonlyMap<string, string | undefined>): string | u
 
 /** The later change wins: a key, provider or model set in the control UI ends when its settings are set here. */
 function dropOlderChoice(changes: ReadonlyMap<string, string | undefined>): void {
-  if (forgetReplacedKeys(path.join(resolveDirs({}).dataDir, "model-keys.json"), changes.keys()))
+  if (forgetReplacedKeys(secretStore(resolveDirs({}).dataDir), changes.keys()))
     console.log("This replaces the key entered on the control UI's Models screen.");
   if (![...changes.keys()].some((name) => CHOICE_SETTINGS.has(name))) return;
   const file = path.join(resolveDirs({}).dataDir, "model.json");
@@ -179,14 +188,34 @@ function dropOlderChoice(changes: ReadonlyMap<string, string | undefined>): void
   console.log("This replaces the model chosen on the control UI's Models screen.");
 }
 
+/** Another key would leave every stored secret closed. Moving the same key elsewhere is fine. */
+function assertSameKey(changes: ReadonlyMap<string, string | undefined>): void {
+  if (!changes.has("VAULT_KEY") && !changes.has("VAULT_KEY_FILE")) return;
+  const keyId = () => {
+    try {
+      return loadVaultKey(secretStore(resolveDirs({}).dataDir), false).keyId;
+    } catch {
+      return undefined;
+    }
+  };
+  const now = keyId();
+  if (now !== undefined && withEnv(changes, keyId) !== now)
+    throw new Error(
+      "not saved: that is another vault key, and the secrets stored here open only with the one in use. To keep the key elsewhere, move DATA_DIR/secrets/vault.key there and set VAULT_KEY_FILE to its new place",
+    );
+}
+
 /** Save CHANGES only if the runtime can start with them, so a typo is caught here and not at the next restart. */
 export async function applySettings(changes: ReadonlyMap<string, string | undefined>): Promise<void> {
   const file = settingsFile();
   const problem = loadError(changes);
   // A setting that was already wrong must not block fixing another one.
   if (problem && problem !== loadError(new Map())) throw new Error(`not saved: ${problem}`);
-  updateEnvFile(file, changes);
-  console.log(`Saved to ${file}.`);
+  assertSameKey(changes);
+  saveSettings(file, changes);
+  const sealed = [...changes].filter(([name, value]) => value !== undefined && isSecretName(name)).length;
+  if (sealed < changes.size) console.log(`Saved to ${file}.`);
+  if (sealed > 0) console.log("Saved encrypted in DATA_DIR/secrets.");
   dropOlderChoice(changes);
   if (problem) console.error(`warning: another setting still needs fixing: ${problem}`);
   console.log(
@@ -230,7 +259,29 @@ export async function configSetCommand(assignments: string[], options: { stdin?:
 }
 
 export async function configUnsetCommand(names: string[]): Promise<void> {
-  const present = readEnvFile(settingsFile()) ?? new Map<string, string>();
+  const { all: present } = readSettings(settingsFile());
   for (const name of names) if (!present.has(name)) throw new Error(`${name} is not in the settings file`);
   await applySettings(new Map(names.map((name) => [name, undefined])));
+}
+
+/** Secrets that someone wrote into the settings file by hand. */
+export function plainSecrets(): Map<string, string> {
+  const file = envFilePath();
+  const plain = file ? readSettings(file).plain : new Map<string, string>();
+  return new Map(
+    [...plain].filter(
+      ([name, value]) => value !== "" && isSecretName(name) && (!name.endsWith("_PROXY") || value.includes("@")),
+    ),
+  );
+}
+
+export function configSealCommand(): void {
+  const file = settingsFile();
+  const found = plainSecrets();
+  if (found.size === 0) {
+    console.log("Nothing to do: the settings file holds no secret.");
+    return;
+  }
+  saveSettings(file, found);
+  console.log(`Encrypted in DATA_DIR/secrets and taken out of ${file}: ${[...found.keys()].join(", ")}.`);
 }
