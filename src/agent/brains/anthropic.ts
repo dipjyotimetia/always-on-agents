@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import type { PromptCacheTtl } from "../../core/config.js";
 import type { Brain, BrainInput, BrainOutput, TokenUsage, ToolCall } from "../types.js";
+import { RequestDeclined } from "../../util/failures.js";
 import { recordOrEmpty } from "../../util/json.js";
 import { calledToolName } from "./tool-name.js";
 
@@ -56,6 +57,12 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
         },
         input.signal ? { signal: input.signal } : undefined,
       );
+
+      // What came before the stop is incomplete, its tool calls included, so none of it is used.
+      if (response.stop_reason === "refusal") {
+        const category = response.stop_details?.category;
+        throw new RequestDeclined(`${opts.model} declined this request${category ? ` (${category})` : ""}`);
+      }
 
       const usage = anthropicUsage(response.usage);
       const toolCalls: ToolCall[] = [];

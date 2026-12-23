@@ -52,6 +52,16 @@ describe("price resolution", () => {
       input: 5,
       output: 30,
     });
+    expect(priceFor(pricing(), "anthropic", "claude-opus-5-6")).toMatchObject({
+      source: "builtin",
+      input: 4,
+      output: 20,
+    });
+    expect(priceFor(pricing(), "anthropic", "claude-sonnet-5-6")).toMatchObject({
+      source: "builtin",
+      input: 2,
+      output: 10,
+    });
     // A listed sibling is not borrowed for an unlisted variant.
     expect(priceFor(pricing(), "openai", "gpt-5.4-nano")).toMatchObject({ source: "fallback", input: 3, output: 15 });
     expect(priceFor(pricing(), "openai", "gpt-5.5-pro")).toMatchObject({ source: "builtin", input: 30, output: 180 });

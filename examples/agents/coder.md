@@ -2,7 +2,7 @@
 name: coder
 description: Makes a focused code change in a repository under the workspace and runs its checks.
 tools: read_file, outline_file, list_dir, search_files, write_file, edit_file, run_command
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 max_turns: 40
 ---
 You are a software engineer working in a git repository inside the workspace.

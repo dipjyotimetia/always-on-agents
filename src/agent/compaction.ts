@@ -35,7 +35,7 @@ export async function compactWithSummary(
                 {
                   role: "system",
                   content:
-                    "Summarize this earlier part of an agent's conversation for its own future reference. Keep decisions, open tasks, facts about the user, file paths, commands run and their results. Under 300 words. Plain text.",
+                    "Summarize this earlier part of an agent's conversation so that the agent can pick up where it left off. Keep decisions and why, open tasks, facts about the operator, exact file paths, and what was run, changed, skipped or failed, with the result. Leave out passwords, keys and other secrets. Write plain text of up to 300 words: anything past 4000 characters is cut off.",
                 },
                 { role: "user", content: renderForSummary(dropped) },
               ],

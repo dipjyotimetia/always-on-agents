@@ -80,7 +80,7 @@ function judgeModel(): string {
   const chosen = process.env["EVAL_JUDGE_MODEL"];
   if (chosen !== undefined && kind === "live" && tested.includes(chosen))
     fail(`EVAL_JUDGE_MODEL is ${chosen}, which is also being tested`);
-  return chosen ?? (kind === "live" && tested.includes("claude-sonnet-5-6") ? "claude-opus-5-6" : "claude-sonnet-5-6");
+  return chosen ?? (kind === "live" && tested.includes("claude-opus-5-6") ? "claude-sonnet-5-6" : "claude-opus-5-6");
 }
 
 function selected(): number {

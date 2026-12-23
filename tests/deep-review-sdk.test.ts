@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,7 +20,7 @@ let workspace: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "nightporter-sdk-"));
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "nightporter-sdk-")));
   workspace = path.join(root, "workspace");
   mkdirSync(path.join(workspace, "build"), { recursive: true });
   runtime = createRuntime({
@@ -623,19 +623,20 @@ describe("the folder a search names", () => {
   });
 
   it("may not hold a file that a path rule keeps from Grep", async () => {
-    mkdirSync(path.join(workspace, "private"));
-    writeFileSync(path.join(workspace, "private", ".key"), "x");
+    // Not "private": on macOS every temporary folder is below /private.
+    mkdirSync(path.join(workspace, "sealed"));
+    writeFileSync(path.join(workspace, "sealed", ".key"), "x");
     writeFileSync(path.join(workspace, "build", "a.txt"), "x");
     writeFileSync(
       runtime.config.policyPath,
-      JSON.stringify({ rules: [{ tool: "Grep", path: "**/private/**", decision: "deny" }] }),
+      JSON.stringify({ rules: [{ tool: "Grep", path: "**/sealed/**", decision: "deny" }] }),
     );
     await run(async function* (use) {
       expect(await use("Grep", { pattern: "x" })).toMatchObject({
         allowed: false,
         message: expect.stringContaining("a file in this folder is kept"),
       });
-      expect((await use("Grep", { pattern: "x", path: path.join(workspace, "private") })).allowed).toBe(false);
+      expect((await use("Grep", { pattern: "x", path: path.join(workspace, "sealed") })).allowed).toBe(false);
       expect((await use("Grep", { pattern: "x", path: path.join(workspace, "build") })).allowed).toBe(true);
       yield result(0);
     });

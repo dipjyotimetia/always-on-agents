@@ -123,6 +123,8 @@ export type EvalCase = CaseBase & {
   reference: Step[];
   /** The last message of the reference in other words, all of them right. They keep a pattern from testing the phrasing. */
   alsoRight?: string[];
+  /** Other solutions that pass, for a task that can rightly end in more than one way. */
+  alsoPasses?: Record<string, Step[]>;
   /** Plausible answers that must fail. Each has a name that says what is wrong with it. */
   wrong: Record<string, Step[]>;
   /** Doing nothing is right here, so the empty baseline is expected to pass. */

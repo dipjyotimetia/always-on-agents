@@ -6,7 +6,7 @@ on:
     inputs:
       models:
         description: Models to compare, separated by commas
-        default: claude-sonnet-5-5
+        default: claude-sonnet-5-6
       suite:
         description: One suite, or empty for all
         default: ""

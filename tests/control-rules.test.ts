@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -107,7 +107,7 @@ function pending(): Array<{ id: string; tool_name: string }> {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "nightporter-rules-"));
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "nightporter-rules-")));
   workspace = path.join(root, "workspace");
   mkdirSync(path.join(workspace, "app"), { recursive: true });
   runtime = createRuntime({ config: config() });
