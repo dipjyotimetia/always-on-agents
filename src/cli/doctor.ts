@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
+import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.js";
 import { sdkSandboxProblem } from "../agent/sdk-engine.js";
 import type { Config } from "../core/config.js";
@@ -93,6 +94,9 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
     const problem = signInProblem(config);
     if (problem) return { status: "fail", name, detail: problem, fix: "always-on chatgpt login" };
   }
+  const signIn = kind === "openrouter" && !config.openrouterApiKey;
+  if (signIn && !openRouterSignedIn(config))
+    return { status: "fail", name, detail: "not signed in to OpenRouter", fix: "always-on openrouter login" };
   if (!probe) {
     return {
       status: "ok",
@@ -112,7 +116,9 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
       result.reason === "key"
         ? plan
           ? "always-on chatgpt login"
-          : `always-on config set ${kind.toUpperCase()}_API_KEY`
+          : signIn
+            ? "always-on openrouter login"
+            : `always-on config set ${kind.toUpperCase()}_API_KEY`
         : result.reason === "model"
           ? `always-on config set ${kind.toUpperCase()}_MODEL=...`
           : "check this machine's network, then try again",

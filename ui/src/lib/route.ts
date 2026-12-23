@@ -11,6 +11,7 @@ export const VIEW_IDS = [
   "agents",
   "memory",
   "mcp",
+  "models",
   "plugins",
   "webhooks",
   "usage",
@@ -123,6 +124,14 @@ export const VIEWS: readonly ViewMeta[] = [
     description: "Outside tools the agent can use",
     group: "Capabilities",
     key: "t",
+  },
+  {
+    id: "models",
+    label: "Models",
+    short: "Models",
+    description: "Which provider answers, and signing in to it",
+    group: "Capabilities",
+    key: "f",
   },
   {
     id: "plugins",

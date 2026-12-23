@@ -73,7 +73,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ENGINE` | `native` | `native` (this repository's loop) or `claude-agent-sdk`, which runs Claude only: it needs `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, and `BRAIN` as `auto` or `anthropic`. See [Engines](architecture.md#engines). |
-| `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai` or `gemini`. `auto` picks Anthropic, then OpenAI, then Gemini, depending on which API key is set (`OPENAI_AUTH=chatgpt` counts as one), and otherwise the offline mock. An explicit provider without its key stops startup. |
+| `BRAIN` | `auto` | `auto`, `mock`, `anthropic`, `openai`, `gemini` or `openrouter`. `auto` picks Anthropic, then OpenAI, Gemini and OpenRouter, depending on which API key is set (`OPENAI_AUTH=chatgpt` counts as one), and otherwise the offline mock. An explicit provider without its key stops startup, except where you can [sign in](#api-key-or-subscription) instead: then work waits until you do. |
 | `BRAIN_FALLBACK` | empty | Providers tried in order when a call to the primary fails, for example `openai,gemini`. Providers without a key are skipped. When all fail and one was down or overloaded, the event waits and tries again as in any outage, even if a fallback failed for another reason such as a bad key. |
 | `ANTHROPIC_API_KEY` | unset | Anthropic key. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | unset | Token of your Claude subscription, for `ENGINE=claude-agent-sdk` only. That engine uses it instead of `ANTHROPIC_API_KEY` when both are set. See [API key or subscription](#api-key-or-subscription). |
@@ -86,17 +86,22 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `GEMINI_API_KEY` | unset | Gemini key. Falls back to `GOOGLE_API_KEY`. |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model. |
 | `GEMINI_BASE_URL` | unset | Gemini API base URL override. |
+| `OPENROUTER_API_KEY` | unset | OpenRouter key. Used instead of a sign-in when both exist. |
+| `OPENROUTER_MODEL` | `anthropic/claude-sonnet-5.5` | Model as OpenRouter names it. It must be able to call tools; `always-on openrouter models` lists those. |
 
-A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<digit>*`, `chatgpt-*`, `gemini-*`). If that provider has no key, the primary provider and model are used.
+A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<digit>*`, `chatgpt-*`, `gemini-*`). If that provider has no key, the primary provider and model are used. With `BRAIN=openrouter`, an agent can name any OpenRouter model, such as `google/gemini-3.8-flash`.
 
 ### API key or subscription
 
-| Provider | API key | Subscription |
+| Provider | API key | Subscription or sign-in |
 | --- | --- | --- |
-| OpenAI | `OPENAI_API_KEY` | ChatGPT plan: `always-on chatgpt login`, `OPENAI_AUTH=chatgpt` |
+| OpenAI | `OPENAI_API_KEY` | ChatGPT plan: sign in, `OPENAI_AUTH=chatgpt` |
+| OpenRouter | `OPENROUTER_API_KEY` | OpenRouter account: sign in, `BRAIN=openrouter`. Paid from your credits there |
 | Claude, `ENGINE=claude-agent-sdk` | `ANTHROPIC_API_KEY` | Claude plan: `CLAUDE_CODE_OAUTH_TOKEN` |
 | Claude, `ENGINE=native` | `ANTHROPIC_API_KEY` | Not possible: a plan's token works only through the Agent SDK |
 | Gemini | `GEMINI_API_KEY` | Not supported here |
+
+Sign in on the control UI's [Models screen](control-ui.md#models), from any device, or in the terminal. If the agent's main provider is signed out, new work waits instead of failing, and the overview says so. Signing in needs no restart; changing the provider or model does.
 
 The agent never moves from a subscription to an API key by itself. `BRAIN_FALLBACK` does so only if you list another provider.
 
@@ -113,6 +118,19 @@ always-on chatgpt logout
 - The sign-in is stored in `DATA_DIR/chatgpt.json` (mode `0600`). Backups leave it out, so sign in again on a new machine. The agent renews it. It ends after 30 days without use.
 - The model must be one that your plan offers; `chatgpt login` picks one if `OPENAI_MODEL` is not.
 - `OPENAI_BASE_URL` must stay at its default.
+
+**OpenRouter.** One account gives models of many providers. [Its sign-in](https://openrouter.ai/docs/guides/overview/auth/oauth) makes an API key for this installation.
+
+```bash
+always-on openrouter login     # prints an address; paste back the code it ends with
+always-on openrouter status    # whether it works, and whether the agent uses it
+always-on openrouter models    # the models that can call tools
+always-on openrouter logout
+```
+
+- The key is stored in `DATA_DIR/openrouter.json` (mode `0600`), and backups leave it out. Signing out forgets it here; delete it in [OpenRouter's settings](https://openrouter.ai/settings/keys) too.
+- Costs are what OpenRouter reports for each call, not the price list.
+- Your prompts pass through OpenRouter to the provider it picks. Choose which providers may see them in its privacy settings.
 
 **Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year.
 
@@ -314,6 +332,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `vault.key` | The local vault key (mode `0600`), unless `VAULT_KEY` is set. |
 | `sdk-home/` | Home directory of Claude Agent SDK runs. |
 | `chatgpt.json` | Your ChatGPT sign-in. See [API key or subscription](#api-key-or-subscription). |
+| `openrouter.json` | The key from your OpenRouter sign-in. See [API key or subscription](#api-key-or-subscription). |
 | `update.json` | The release that did not start here, so the nightly update skips it. |
 | `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
 

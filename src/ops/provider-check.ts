@@ -1,4 +1,5 @@
 import { ChatGptAuthError, chatGptModels } from "../agent/brains/chatgpt-auth.js";
+import { checkOpenRouterKey, OpenRouterError, openRouterModels } from "../agent/brains/openrouter-auth.js";
 import type { ResolvedBrain } from "../agent/brains/label.js";
 import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
@@ -9,7 +10,7 @@ export type ProviderCheck =
 
 type Request = { url: string; headers: Record<string, string>; model: string };
 
-function modelRequest(config: Config, provider: Exclude<ResolvedBrain, "mock">): Request {
+function modelRequest(config: Config, provider: Exclude<ResolvedBrain, "mock" | "openrouter">): Request {
   const join = (base: string, path: string) => `${base.replace(/\/+$/, "")}/${path}`;
   switch (provider) {
     case "anthropic":
@@ -55,12 +56,30 @@ async function checkChatGptPlan(
   }
 }
 
+async function checkOpenRouter(
+  config: Config,
+  fetcher: (url: string, init: RequestInit) => Promise<Response>,
+): Promise<ProviderCheck> {
+  const model = config.openrouterModel;
+  try {
+    await checkOpenRouterKey(config, fetcher);
+    const offered = new Set((await openRouterModels(config, fetcher)).map((item) => item.id));
+    // `:nitro` and the like choose how a model is served, and are not listed.
+    if (offered.has(model) || offered.has(model.replace(/:[^/]*$/, ""))) return { ok: true, model };
+    return { ok: false, reason: "model", message: `openrouter offers no model ${model} that can call tools` };
+  } catch (error) {
+    const down = error instanceof OpenRouterError && error.status !== undefined && error.status >= 429;
+    return { ok: false, reason: down ? "unreachable" : "key", message: errorMessage(error) };
+  }
+}
+
 export async function checkProvider(
   config: Config,
   provider: Exclude<ResolvedBrain, "mock">,
   fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<ProviderCheck> {
   if (provider === "openai" && config.openaiAuth === "chatgpt") return await checkChatGptPlan(config, fetcher);
+  if (provider === "openrouter") return await checkOpenRouter(config, fetcher);
   const { url, headers, model } = modelRequest(config, provider);
   let response: Response;
   try {

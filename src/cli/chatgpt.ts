@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { createServer } from "node:http";
 import { createInterface } from "node:readline/promises";
 import {
   chatGptAccount,
@@ -9,17 +8,12 @@ import {
   type ChatGptAccount,
   type Fetcher,
 } from "../agent/brains/chatgpt-auth.js";
+import { listenForCallback } from "../agent/brains/chatgpt-callback.js";
 import { loadConfig, type Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath } from "./env-file.js";
 import { applySettings } from "./settings.js";
 import { ask, confirm, interactiveTerminal } from "./terminal.js";
-
-const CALLBACK_PATH = "/auth/callback";
-const WAIT_MS = 15 * 60_000;
-
-/** A page for the browser once the sign-in is over. TEXT is ours, never what the request held. */
-const page = (text: string) => `<!doctype html><meta charset="utf-8"><title>always-on</title><p>${text}</p>`;
 
 export type SignInOptions = { newAccount?: boolean; port?: number; fetcher?: Fetcher; show?: (url: string) => void };
 
@@ -32,39 +26,14 @@ export async function signInWithChatGpt(
   options: SignInOptions = {},
 ): Promise<ChatGptAccount> {
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
-  const arrived = Promise.withResolvers<URL>();
-  // The attempt needs the listener's port, so the listener comes first and refuses everything until then.
-  let matches = (_callback: URL): boolean => false;
-  const server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const ours = req.method === "GET" && url.pathname === CALLBACK_PATH && matches(url);
-    res.writeHead(ours ? 200 : 404, {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      connection: "close",
-    });
-    res.end(page(ours ? "Done here. Go back to the terminal." : "Not found."));
-    if (ours) arrived.resolve(url);
-  });
-  const listen = (port: number) =>
-    new Promise<number>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(port, "127.0.0.1", () => {
-        server.off("error", reject);
-        const address = server.address();
-        resolve(typeof address === "object" && address ? address.port : port);
-      });
-    });
-  const wanted = options.port ?? 1455;
-  const port = await listen(wanted).catch(() => listen(0));
+  const listener = await listenForCallback(options.port);
   const stop = new AbortController();
-  const timer = setTimeout(() => arrived.reject(new Error("nobody finished the sign-in within 15 minutes")), WAIT_MS);
   try {
-    const attempt = startSignIn(config.chatgptAuthPath, `http://127.0.0.1:${port}${CALLBACK_PATH}`, {
+    const attempt = startSignIn(config.chatgptAuthPath, listener.redirectUri, {
       ...(options.newAccount ? { newAccount: true } : {}),
       ...(options.fetcher ? { fetcher: options.fetcher } : {}),
     });
-    ({ matches } = attempt);
+    listener.expect(attempt.matches);
     const show =
       options.show ?? ((url: string) => console.error(`\nOpen this address in a browser and sign in:\n\n${url}\n`));
     show(attempt.url);
@@ -72,13 +41,12 @@ export async function signInWithChatGpt(
       console.error(
         "If the browser runs on another machine, its last page will not load. Copy that page's address and paste it here.",
       );
-      void pasted(attempt.matches, stop.signal).then(arrived.resolve, arrived.reject);
+      return await attempt.finish(await Promise.race([listener.arrived, pasted(attempt.matches, stop.signal)]));
     }
-    return await attempt.finish(await arrived.promise);
+    return await attempt.finish(await listener.arrived);
   } finally {
-    clearTimeout(timer);
     stop.abort();
-    server.close();
+    listener.close();
   }
 }
 

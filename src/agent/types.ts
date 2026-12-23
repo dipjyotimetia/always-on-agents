@@ -92,6 +92,8 @@ export interface TokenUsage {
   cacheReadTokens?: number;
   /** Of inputTokens: written to the provider's prompt cache (Anthropic), when it reports them. */
   cacheWriteTokens?: number;
+  /** What the provider says it charged, in USD, when it says so. Otherwise the price list decides. */
+  costUsd?: number;
 }
 
 /** One model call's usage as the loops report it: tokens, cost and who answered. */

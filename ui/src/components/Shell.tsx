@@ -435,6 +435,7 @@ export function Shell({
         agents: data.pendingSkills,
         plugins: data.plugins.length,
         webhooks: data.webhookProblems.length,
+        models: data.signInTo ? 1 : 0,
       }
     : {};
   const stream = streamNotice(status, dashboard.dataUpdatedAt);

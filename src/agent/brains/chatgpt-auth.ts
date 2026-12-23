@@ -2,6 +2,7 @@ import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "no
 import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { errorMessage } from "../../util/errors.js";
+import { SignInNeeded } from "../../util/failures.js";
 import { isRecord, recordOrEmpty, stringField, tryParseJson } from "../../util/json.js";
 
 /**
@@ -52,7 +53,8 @@ export class ChatGptAuthError extends Error {
   }
 }
 
-const signInAgain = (why: string) => new ChatGptAuthError(`${why}. Run \`always-on chatgpt login\``);
+const signInAgain = (why: string) =>
+  new SignInNeeded(`${why}. Sign in on the Models screen or with \`always-on chatgpt login\``);
 
 function read(file: string): AuthFile | undefined {
   if (!existsSync(file)) return undefined;
@@ -259,7 +261,9 @@ export function startSignIn(
       }
       const { subject, email } = await verifyIdToken(fetcher, idToken, { clientId: issued, nonce });
       if (known && subject !== known.subject) {
-        throw new ChatGptAuthError("that is another ChatGPT account; to switch to it, add --new-account");
+        throw new ChatGptAuthError(
+          "that is another ChatGPT account; to switch to it, sign out and choose another account (--new-account)",
+        );
       }
       const scopes = (stringField(result.body, "scope") ?? query.get("scope") ?? "").split(" ");
       if (!scopes.includes(PLAN_SCOPE)) {

@@ -853,7 +853,45 @@ export type DashboardSnapshot = {
   pendingSkills: number;
   plugins: PluginProblem[];
   webhookProblems: string[];
+  /** The main provider, when the agent cannot work until the operator signs in to it. */
+  signInTo: string | null;
 };
+
+/* ---------- model providers ---------- */
+
+export const MODEL_PROVIDERS = ["anthropic", "openai", "gemini", "openrouter"] as const;
+export type ModelProviderId = (typeof MODEL_PROVIDERS)[number];
+/** Providers whose own terms let an app like this offer a sign-in. */
+export const SIGN_IN_PROVIDERS = ["openai", "openrouter"] as const satisfies readonly ModelProviderId[];
+export type SignInProviderId = (typeof SIGN_IN_PROVIDERS)[number];
+
+export type ModelProviderStatus = {
+  id: ModelProviderId;
+  name: string;
+  /** The agent's main provider. */
+  inUse: boolean;
+  /** Tried when the main one fails. */
+  fallback: boolean;
+  model: string;
+  /** How calls are paid. plan: a Claude subscription's token. sign-in: the account below. */
+  access: "api-key" | "plan" | "sign-in" | "none";
+  signIn: {
+    id: SignInProviderId;
+    signedIn: boolean;
+    account: string | null;
+    /** Why the last attempt failed, or the stored sign-in cannot be read. */
+    problem: string | null;
+    pending: { url: string; expiresAt: string } | null;
+    /** NAME=VALUE settings that make the agent use the sign-in, besides the model's. */
+    settings: string[];
+    modelSetting: string;
+  } | null;
+};
+
+export type ModelProvidersResponse = { providers: ModelProviderStatus[] };
+export type OfferedModelsResponse = { models: { id: string; name: string }[] };
+export type ModelCheckResponse = { ok: boolean; message: string };
+export type ModelSignOutResponse = { ok: true; note: string | null };
 
 /* ---------- plugins ---------- */
 

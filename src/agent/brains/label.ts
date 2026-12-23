@@ -3,13 +3,14 @@ import type { Config } from "../../core/config.js";
 // Which provider and model a config means, without loading any provider's SDK:
 // the control API and most CLI commands only need the name.
 
-export type BrainKind = "auto" | "mock" | "anthropic" | "openai" | "gemini";
+export type BrainKind = "auto" | "mock" | "anthropic" | "openai" | "gemini" | "openrouter";
 export type ResolvedBrain = Exclude<BrainKind, "auto">;
 
 /**
- * auto prefers Anthropic, then OpenAI, then Gemini, and otherwise the offline mock.
- * An explicit kind with a missing key fails here, before a run starts. A ChatGPT plan is chosen by
- * name (OPENAI_AUTH), so it counts as configured even while signed out: falling back to the mock would hide that.
+ * auto prefers Anthropic, then OpenAI, Gemini and OpenRouter, and otherwise the offline mock.
+ * An explicit kind with a missing key fails here, before a run starts. A ChatGPT plan and
+ * OpenRouter are chosen by name, so they count as configured even while signed out: the agent has to be up for
+ * the operator to sign in from the control UI, and falling back to the mock would hide the problem.
  */
 export function resolveBrainKind(config: Config): ResolvedBrain {
   switch (config.brain) {
@@ -24,10 +25,13 @@ export function resolveBrainKind(config: Config): ResolvedBrain {
     case "gemini":
       requireKey(config.geminiApiKey, "GEMINI_API_KEY", "gemini");
       return "gemini";
+    case "openrouter":
+      return "openrouter";
     case "auto":
       if (config.anthropicApiKey || usesClaudeSubscription(config)) return "anthropic";
       if (config.openaiAuth === "chatgpt" || config.openaiApiKey) return "openai";
       if (config.geminiApiKey) return "gemini";
+      if (config.openrouterApiKey) return "openrouter";
       return "mock";
     default: {
       const unknown: never = config.brain;
@@ -50,6 +54,8 @@ export function defaultModel(config: Config, kind: ResolvedBrain): string {
       return config.openaiModel;
     case "gemini":
       return config.geminiModel;
+    case "openrouter":
+      return config.openrouterModel;
     case "mock":
       return "mock";
     default: {

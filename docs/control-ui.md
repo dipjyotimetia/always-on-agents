@@ -8,7 +8,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 | --- | --- |
 | Operate | [Overview](#overview), [Live runs](#live-runs), [Conversations](#conversations), [Approvals](#approvals), [Browser](#browser) |
 | Plan | [Goals & outreach](#goals--outreach), [Schedules](#schedules) |
-| Capabilities | [Agents & skills](#agents--skills), [Memory](#memory), [MCP servers](#mcp-servers), [Plugins](#plugins), [Webhooks](#webhooks) |
+| Capabilities | [Agents & skills](#agents--skills), [Memory](#memory), [MCP servers](#mcp-servers), [Models](#models), [Plugins](#plugins), [Webhooks](#webhooks) |
 | Govern | [Usage](#usage), [Policy](#policy), [Secrets](#secrets), [Audit log](#audit-log), [Logs](#logs), [Checkpoints](#checkpoints), [System](#system) |
 
 ## Everywhere
@@ -96,6 +96,16 @@ What the agent remembers, file by file. It is read-only: the agent edits its mem
 Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
 
 <img src="assets/mcp-dark.webp" alt="The settings of an MCP server" width="100%">
+
+### Models
+
+The model providers, how each is paid, and which one the agent uses. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. Once signed in to a provider the agent does not use, pick a model and copy the command that switches to it.
+
+When the browser runs on another machine than the agent, the last page of the ChatGPT sign-in does not load: paste its address into the form. Anthropic and Google do not let apps offer a sign-in for their plans; see [API key or subscription](configuration.md#api-key-or-subscription).
+
+In the terminal: `always-on chatgpt` and `always-on openrouter`.
+
+<img src="assets/models-dark.webp" alt="Model providers, one with a sign-in open" width="100%">
 
 ### Plugins
 

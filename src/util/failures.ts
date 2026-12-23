@@ -3,12 +3,21 @@ import { isRecord } from "./json.js";
 /**
  * Why a run failed, which decides what happens to its event:
  *
- * - outage: the model provider or the network is down or overloaded. The event
+ * - outage: the model provider or the network is down or overloaded, or the
+ *   operator has to sign in to the provider again. The event
  *   did nothing wrong, so it waits and tries again for hours.
  * - terminal: running it again would spend the same budget to end the same way.
  * - error: anything else; a few quick attempts, then the dead-letter list.
  */
 export type FailureKind = "outage" | "terminal" | "error";
+
+/** The provider needs the operator to sign in. Work waits for that as it does for an outage, instead of failing. */
+export class SignInNeeded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SignInNeeded";
+  }
+}
 
 /** The connection was never made, so the receiver cannot have seen the request. */
 const NEVER_CONNECTED = new Set([
@@ -59,6 +68,7 @@ export function failureKind(error: unknown): FailureKind {
     return OUTAGE_TEXT.test(error) ? "outage" : "error";
   }
   for (const item of chain(error)) {
+    if (item instanceof SignInNeeded) return "outage";
     const code = codeOf(item);
     if (code !== undefined && (NEVER_CONNECTED.has(code) || CONNECTION_LOST.has(code))) return "outage";
     if (item instanceof Error && /^API(Connection|ConnectionTimeout)Error$/.test(item.constructor.name))

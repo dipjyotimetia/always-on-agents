@@ -44,7 +44,8 @@ export function pricingDoctor(config: Config): {
   const models = configuredModels(config);
   const file = pricingFileStatus(config);
   const warnings = models
-    .filter((item) => item.source === "fallback")
+    // OpenRouter reports what each call cost.
+    .filter((item) => item.source === "fallback" && item.provider !== "openrouter")
     .map(
       (item) =>
         `${item.use} model ${item.provider}/${item.model} has no listed price; it is costed at the fallback rate ` +

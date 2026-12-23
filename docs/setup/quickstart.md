@@ -32,7 +32,7 @@ cd always-on-agents
 ./scripts/setup.sh
 ```
 
-In a terminal it asks which model provider to use and reads the API key without echoing it. Run it without a terminal, or with `--yes`, and it takes the key from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` in the environment, or falls back to the offline mock model. For example, in automation:
+In a terminal it asks which model provider to use and reads the API key without echoing it. Run it without a terminal, or with `--yes`, and it takes the key from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or `OPENROUTER_API_KEY` in the environment, or falls back to the offline mock model. For example, in automation:
 
 ```bash
 export ANTHROPIC_API_KEY=...      # never put keys on the command line

@@ -9,6 +9,7 @@ import { chatGptAccount, chatGptModels, chatGptSignOut, chatGptToken } from "../
 import { createChatGptBrain } from "../src/agent/brains/chatgpt.js";
 import { createBrain } from "../src/agent/brains/factory.js";
 import { resolveBrainKind } from "../src/agent/brains/label.js";
+import { ModelSignIns } from "../src/agent/brains/sign-ins.js";
 import { runSdkAgent, sdkEnv, sdkMcpServer } from "../src/agent/sdk-engine.js";
 import type { BrainInput } from "../src/agent/types.js";
 import { signInWithChatGpt } from "../src/cli/chatgpt.js";
@@ -253,6 +254,42 @@ describe("ChatGPT sign-in", () => {
     expect(readFileSync(config.chatgptAuthPath, "utf8")).not.toMatch(/access-0|refresh-0/);
   });
 
+  it("signs in from the control UI: the browser comes back by itself, or its address is pasted", async () => {
+    const openai = new FakeOpenAi();
+    const signIns = new ModelSignIns(config, { fetcher: openai.fetch, port: 0 });
+    const state = () => signIns.list().find((item) => item.id === "openai")?.signIn;
+    const done: string[] = [];
+    try {
+      await signIns.start("openai", { newAccount: false, done: () => done.push("browser") });
+      await expect(signIns.finish("openai", "http://127.0.0.1/auth/callback?state=old")).rejects.toThrow(
+        "not the address",
+      );
+      openai.browse(state()?.pending?.url ?? "");
+      while (state()?.pending) await Bun.sleep(5);
+      expect(state()).toMatchObject({ signedIn: true, account: "me@example.com", problem: null });
+
+      expect(await signIns.signOut("openai")).toBeNull();
+      expect(state()).toMatchObject({ signedIn: false, account: "me@example.com" });
+      await signIns.start("openai", { newAccount: false, done: () => done.push("pasted") });
+      const { searchParams } = new URL(state()?.pending?.url ?? "");
+      openai.nonce = searchParams.get("nonce") ?? "";
+      const back = `${searchParams.get("redirect_uri")}?code=c&state=${searchParams.get("state")}`;
+      await signIns.finish("openai", back);
+      expect(state()).toMatchObject({ signedIn: true, pending: null });
+      expect(done).toEqual(["browser", "pasted"]);
+
+      openai.subject = "user-2";
+      await signIns.start("openai", { newAccount: false, done: () => done.push("wrong") });
+      openai.nonce = undefined;
+      openai.browse(state()?.pending?.url ?? "");
+      while (state()?.pending) await Bun.sleep(5);
+      expect(state()?.problem).toContain("another ChatGPT account");
+      expect(done).toHaveLength(2);
+    } finally {
+      signIns.close();
+    }
+  });
+
   it("checks the plan's own model list, without the API key", async () => {
     const openai = new FakeOpenAi();
     expect(await checkProvider(config, "openai", openai.fetch)).toMatchObject({ ok: false, reason: "key" });
@@ -377,9 +414,10 @@ describe("ChatGPT plan brain", () => {
 });
 
 describe("which credential pays", () => {
-  it("never uses the API key in place of the plan", () => {
+  it("never uses the API key in place of the plan", async () => {
     expect(resolveBrainKind({ ...config, brain: "auto" })).toBe("openai");
-    expect(() => createBrain(config)).toThrow("always-on chatgpt login");
+    // Signed out, the agent still starts: the operator signs in from its control UI.
+    await expect(createBrain(config).complete({ messages: [], tools: [] })).rejects.toThrow("always-on chatgpt login");
   });
 
   it("sends subscription credentials to their own provider only", () => {

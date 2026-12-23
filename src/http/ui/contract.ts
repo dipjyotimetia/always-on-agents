@@ -15,6 +15,8 @@ import {
   GOAL_SLUG,
   GOAL_STATUSES,
   MAX_PRESS_MS,
+  MODEL_PROVIDERS,
+  SIGN_IN_PROVIDERS,
   WEBHOOK_ENCODINGS,
   WEBHOOK_TYPES,
   type ApprovalDecisionResponse,
@@ -44,6 +46,10 @@ import {
   type LoginResponse,
   type MemoryFileResponse,
   type MemoryResponse,
+  type ModelCheckResponse,
+  type ModelProvidersResponse,
+  type ModelSignOutResponse,
+  type OfferedModelsResponse,
   type OkResponse,
   type OutboxResponse,
   type OutreachResponse,
@@ -158,6 +164,7 @@ const paging = {
 
 const segment = (error: string) => z.string().check(z.minLength(1, error), z.maxLength(200, error));
 const name = z.object({ name: segment("invalid name") });
+const signInProvider = z.object({ id: z.enum(SIGN_IN_PROVIDERS, "this provider has no sign-in") });
 const rowId = (error: string) =>
   z.object({
     id: z.pipe(
@@ -299,6 +306,48 @@ export const controlRoutes = {
     path: "/api/plugins/:name/check",
     params: name,
     returns: returns<OkResponse>(),
+  }),
+
+  modelProviders: route({ method: "GET", path: "/api/models", returns: returns<ModelProvidersResponse>() }),
+  /** Asks the provider, so it is read only when the operator chooses a model. */
+  offeredModels: route({
+    method: "GET",
+    path: "/api/models/:id/offered",
+    params: signInProvider,
+    returns: returns<OfferedModelsResponse>(),
+  }),
+  checkModel: route({
+    method: "POST",
+    path: "/api/models/:id/check",
+    params: z.object({ id: z.enum(MODEL_PROVIDERS, "unknown provider") }),
+    returns: returns<ModelCheckResponse>(),
+  }),
+  startModelSignIn: route({
+    method: "POST",
+    path: "/api/models/:id/sign-in",
+    params: signInProvider,
+    body: z.object({ newAccount: z.optional(z.boolean()) }),
+    returns: returns<ModelProvidersResponse>(),
+  }),
+  finishModelSignIn: route({
+    method: "POST",
+    path: "/api/models/:id/finish",
+    params: signInProvider,
+    /** The code, or the address of the page the sign-in ended on. */
+    body: z.object({ answer: z.string().check(z.trim(), z.minLength(1, "paste the answer"), z.maxLength(8_000)) }),
+    returns: returns<ModelProvidersResponse>(),
+  }),
+  cancelModelSignIn: route({
+    method: "POST",
+    path: "/api/models/:id/cancel",
+    params: signInProvider,
+    returns: returns<OkResponse>(),
+  }),
+  modelSignOut: route({
+    method: "POST",
+    path: "/api/models/:id/sign-out",
+    params: signInProvider,
+    returns: returns<ModelSignOutResponse>(),
   }),
 
   webhooks: route({ method: "GET", path: "/api/webhooks", returns: returns<WebhooksResponse>() }),

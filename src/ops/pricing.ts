@@ -31,7 +31,7 @@ export type Rates = {
 };
 
 export type PriceRow = Rates & {
-  /** anthropic, openai, gemini; a row without one matches any provider. */
+  /** anthropic, openai, gemini, openrouter; a row without one matches any provider. */
   provider?: string;
   /** Model id, or a prefix ending in `*`. */
   model: string;

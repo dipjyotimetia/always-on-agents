@@ -1,0 +1,53 @@
+import OpenAI from "openai";
+import type { Config } from "../../core/config.js";
+import { isRecord, stringField } from "../../util/json.js";
+import type { Brain } from "../types.js";
+import { createOpenAiBrain, type OpenAiChatClient } from "./openai.js";
+import { OPENROUTER_API, OpenRouterError, openRouterKey, type Fetcher } from "./openrouter-auth.js";
+
+/** A provider that fails after OpenRouter has answered is reported inside a reply with status 200. */
+function failure(reply: unknown): OpenRouterError | undefined {
+  if (!isRecord(reply)) return new OpenRouterError("OpenRouter sent an empty reply", 502);
+  const { error, choices } = reply;
+  const first: unknown = Array.isArray(choices) ? choices[0] : undefined;
+  const found = error ?? (isRecord(first) ? first["error"] : undefined);
+  if (isRecord(found)) {
+    const { code } = found;
+    return new OpenRouterError(
+      `OpenRouter: ${stringField(found, "message") ?? "the provider failed"}`,
+      typeof code === "number" ? code : 502,
+    );
+  }
+  return first === undefined ? new OpenRouterError("OpenRouter sent a reply without an answer", 502) : undefined;
+}
+
+/** Models of many providers behind OpenRouter's version of the Chat Completions API. */
+export function createOpenRouterBrain(
+  config: Pick<Config, "openrouterApiKey" | "openrouterAuthPath">,
+  model: string,
+  fetcher?: Fetcher,
+): Brain {
+  const sdk = new OpenAI({
+    apiKey: () => Promise.resolve(openRouterKey(config)),
+    baseURL: OPENROUTER_API,
+    // Else the SDK would add the account named in OPENAI_ORG_ID and OPENAI_PROJECT_ID.
+    organization: null,
+    project: null,
+    ...(fetcher ? { fetch: (url, init) => fetcher(url instanceof Request ? url.url : String(url), init ?? {}) } : {}),
+  });
+  const client: OpenAiChatClient = {
+    chat: {
+      completions: {
+        async create(body, options) {
+          // Asked for first: the SDK would wrap this error in one of its own.
+          openRouterKey(config);
+          const reply = await sdk.chat.completions.create(body, options);
+          const problem = failure(reply);
+          if (problem) throw problem;
+          return reply;
+        },
+      },
+    },
+  };
+  return createOpenAiBrain({ client, model, billsUsage: true, markPrefix: model.startsWith("anthropic/") });
+}

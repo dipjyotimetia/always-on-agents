@@ -4,6 +4,7 @@ import { loadConfig, type Config } from "./config.js";
 import { openDb, type Db } from "./db.js";
 import { ensureMemoryLayout } from "../memory/store.js";
 import { createBrain, createBrainResolver } from "../agent/brains/factory.js";
+import { ModelSignIns } from "../agent/brains/sign-ins.js";
 import { brainLabel } from "../agent/brains/label.js";
 import type { Brain } from "../agent/types.js";
 import { createIngressServer } from "../http/server.js";
@@ -148,6 +149,7 @@ export function createRuntime(
     config.host === "tailscale";
   const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
   const system = new SystemMonitor();
+  const signIns = new ModelSignIns(config);
   const ingress = (serveListener = false) =>
     createIngressServer({
       db,
@@ -160,6 +162,7 @@ export function createRuntime(
       health,
       system,
       plugins,
+      signIns,
       ...(browser ? { browser } : {}),
       ...(tailscale ? { tailscale } : {}),
     });
@@ -401,6 +404,7 @@ export function createRuntime(
     },
     async close() {
       system.close();
+      signIns.close();
       changes.close();
       dbOpen = false;
       db.close();

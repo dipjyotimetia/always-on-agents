@@ -128,13 +128,20 @@ function envMatching(name: string, form: RegExp, expected: string, separator?: R
 const DISCORD_ID = /^\d+$/;
 const DISCORD_ID_HELP = "the number that Discord's Copy ID gives (turn on Developer Mode), not a name";
 
-const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisfies readonly BrainKind[];
-export const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
+const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini", "openrouter"] as const satisfies readonly BrainKind[];
+export const RESOLVED_BRAINS = [
+  "anthropic",
+  "openai",
+  "gemini",
+  "openrouter",
+  "mock",
+] as const satisfies readonly ResolvedBrain[];
 /** The variable holding each hosted provider's API key (NAME_FILE also works, see envSecret). */
 export const PROVIDER_KEY_ENV = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
   gemini: "GEMINI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
 } as const satisfies Record<Exclude<ResolvedBrain, "mock">, string>;
 const ANTHROPIC_API = "https://api.anthropic.com";
 const OPENAI_API = "https://api.openai.com/v1";
@@ -285,6 +292,8 @@ export interface PathsConfig {
   sdkHomeDir: string;
   /** The ChatGPT sign-in; never backed up, because its tokens belong to one installation. */
   chatgptAuthPath: string;
+  /** The key from the OpenRouter sign-in; never backed up. */
+  openrouterAuthPath: string;
 }
 
 /** Model provider, engine, and spend estimates. */
@@ -304,6 +313,9 @@ export interface ModelConfig {
   geminiApiKey: string | undefined;
   geminiModel: string;
   geminiBaseUrl: string | undefined;
+  /** Wins over the sign-in stored in openrouterAuthPath. */
+  openrouterApiKey: string | undefined;
+  openrouterModel: string;
   /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
   engine: EngineKind;
   brainFallback: ResolvedBrain[];
@@ -616,6 +628,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     browserProfileDir: path.join(dataDir, "browser-profile"),
     sdkHomeDir: path.join(dataDir, "sdk-home"),
     chatgptAuthPath: path.join(dataDir, "chatgpt.json"),
+    openrouterAuthPath: path.join(dataDir, "openrouter.json"),
   };
 }
 
@@ -634,6 +647,8 @@ function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
     geminiApiKey: overrides.geminiApiKey ?? envSecret("GEMINI_API_KEY") ?? envSecret("GOOGLE_API_KEY"),
     geminiModel: overrides.geminiModel ?? envString("GEMINI_MODEL") ?? "gemini-3.8-flash",
     geminiBaseUrl: overrides.geminiBaseUrl ?? envString("GEMINI_BASE_URL"),
+    openrouterApiKey: overrides.openrouterApiKey ?? envSecret("OPENROUTER_API_KEY"),
+    openrouterModel: overrides.openrouterModel ?? envString("OPENROUTER_MODEL") ?? "anthropic/claude-sonnet-5.5",
     engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envBudget("MAX_BUDGET_USD_PER_RUN", 2),

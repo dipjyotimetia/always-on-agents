@@ -711,6 +711,19 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   if ((await page.getByLabel("Event source").inputValue()) !== "github")
     fail("webhooks: the new routine does not start on github");
 
+  // Start a sign-in to a model provider, see where to go, and cancel it.
+  await page.goto(`${base}/ui#/models`);
+  await settle(page);
+  await page.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+  await toast("Open the sign-in page to continue");
+  const signInPage = await page.getByRole("link", { name: "Open the sign-in page" }).getAttribute("href");
+  if (!signInPage?.startsWith("https://openrouter.ai/auth?code_challenge=")) fail("models: no sign-in address");
+  if (!(await page.getByRole("button", { name: "Finish" }).isDisabled())) fail("models: finished without a code");
+  await shot(page, "action-model-sign-in", true);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await toast("Sign-in cancelled");
+  await page.getByRole("button", { name: "Sign in with OpenRouter" }).waitFor({ timeout: 4_000 });
+
   // Restore one file, then everything.
   const files = (name: string) => path.join(runtime.config.workspaceDir, name);
   await page.goto(`${base}/ui#/checkpoints/${ids.checkpointId}`);
