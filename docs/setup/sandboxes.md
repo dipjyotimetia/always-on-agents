@@ -120,7 +120,7 @@ The outer sandbox does not replace it. It protects your machine from the agent; 
 
 ## Behind a proxy
 
-With `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` set, everything uses the proxy: model calls, `web_fetch`, the browser, Discord, email, telemetry, MCP servers and the Claude Agent SDK. Commands get it when they may use the network, unless its address holds a password. `NO_PROXY` takes `*` or names; a name covers its subdomains.
+With `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` set, everything uses the proxy: model calls, `web_fetch`, the browser, Discord, email, telemetry, MCP servers and the Claude Agent SDK. Commands get it when they may use the network, unless its address holds a password. With `SANDBOX_ALLOWED_HOSTS` they never see it: the runtime passes on what the list allows. `NO_PROXY` takes `*` or names; a name covers its subdomains.
 
 A name that cannot be looked up inside is left to the proxy to resolve, so sandboxes with no DNS work. Single-word names and private suffixes (`.local`, `.internal`, `.lan` and similar) are not, but only the proxy knows where any other name leads. If it can reach your private network, restrict it there.
 

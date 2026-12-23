@@ -45,9 +45,9 @@ jobs:
         run: |
           docker pull alpine:3.22
           TEST_DOCKER_SANDBOX=1 NIGHTPORTER_TEST_CANARY=private bun test tests/docker-sandbox.test.ts
-      - name: Install bubblewrap and ripgrep for the sandbox and search tests
+      - name: Install bubblewrap, socat and ripgrep for the sandbox and search tests
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep socat
           # GitHub's Ubuntu runners restrict unprivileged user namespaces through AppArmor.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --ro-bind / / --unshare-user --unshare-net true

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
+import { openCommandNetwork, type CommandNetwork } from "./command-network.js";
 import { executeRemote } from "./executor-client.js";
 import { runProcess } from "./process.js";
 import { networkEnv } from "./proxy.js";
@@ -207,11 +208,25 @@ export type RunCommandOptions = {
   signal?: AbortSignal;
   /** Extra variables, such as one brokered secret. */
   env?: Record<string, string>;
-  /** Override SANDBOX_NETWORK for this command. */
+  /** Override SANDBOX_NETWORK for this command. SANDBOX_ALLOWED_HOSTS still holds. */
   network?: boolean;
   /** Refuse to run without bubblewrap. */
   requireSandbox?: boolean;
 };
+
+/** What a sandboxed command can reach: nothing, the hosts in SANDBOX_ALLOWED_HOSTS, or everything. */
+function commandNetwork(config: Config, requested?: boolean): "none" | "hosts" | "open" {
+  if (requested === false) return "none";
+  if (config.sandboxAllowedHosts.length > 0) return "hosts";
+  return (requested ?? config.sandboxNetwork) ? "open" : "none";
+}
+
+/** Why SANDBOX_ALLOWED_HOSTS cannot be applied, so that no command runs with more or less network than was set. */
+export function allowedHostsProblem(config: Config, sandbox: string): string | undefined {
+  if (config.sandboxAllowedHosts.length === 0 || sandbox !== "bwrap") return undefined;
+  if (Bun.which("socat", { PATH: scrubbedEnv(config)["PATH"] ?? "" })) return undefined;
+  return "SANDBOX_ALLOWED_HOSTS needs socat as well as bubblewrap, and socat is not installed";
+}
 
 /** Run a command in the workspace sandbox, as a `nightporter.sandbox.command` span. */
 export async function runCommand(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
@@ -220,7 +235,7 @@ export async function runCommand(config: Config, opts: RunCommandOptions): Promi
     {
       attributes: {
         "nightporter.sandbox.mode": resolveSandboxQuietly(config),
-        "nightporter.sandbox.network": opts.network ?? config.sandboxNetwork,
+        "nightporter.sandbox.network": commandNetwork(config, opts.network) !== "none",
       },
     },
     async (traced) => {
@@ -244,12 +259,12 @@ export async function runCommand(config: Config, opts: RunCommandOptions): Promi
 
 /**
  * Whether command output should count as untrusted: the operator turned on
- * SANDBOX_NETWORK, so a command allowed without approval can fetch attacker text.
+ * SANDBOX_NETWORK or allowed some hosts, so a command allowed without approval can fetch attacker text.
  * The Docker executor is always offline. Without a sandbox every command already
  * waits for approval, where the operator sees what it fetches, so it is left as is.
  */
 export function commandsReachNetwork(config: Config): boolean {
-  return config.sandboxNetwork && resolveSandboxQuietly(config) !== "docker";
+  return commandNetwork(config) !== "none" && resolveSandboxQuietly(config) !== "docker";
 }
 
 function resolveSandboxQuietly(config: Config): string {
@@ -265,7 +280,8 @@ async function runCommandInner(config: Config, opts: RunCommandOptions): Promise
   const cwd = workspaceCwd(config, opts.cwd);
   const mode = resolveSandbox(config);
   // A command that can use the network needs the same proxy the runtime does.
-  const online = mode === "none" || (mode === "bwrap" && (opts.network ?? config.sandboxNetwork));
+  const network = commandNetwork(config, opts.network);
+  const online = mode === "none" || (mode === "bwrap" && network === "open");
   const env = scrubbedEnv(config, { ...(online ? networkEnv({ credentials: false }) : {}), ...opts.env });
   if (opts.requireSandbox && mode !== "bwrap") throw new Error("this command needs the bubblewrap sandbox");
   const timeoutMs = Math.min(opts.timeoutMs ?? config.commandTimeoutMs, config.commandTimeoutMs);
@@ -275,27 +291,35 @@ async function runCommandInner(config: Config, opts: RunCommandOptions): Promise
   }
   if (mode === "docker") return executeRemote(config, cwd, opts.command, timeoutMs, opts.signal);
   const viaSpawn = Boolean(opts.env && Object.keys(opts.env).length > 0);
-  const [file, argv] =
-    mode === "bwrap"
-      ? ([
-          "bwrap",
-          [
-            ...bwrapArgs(config, cwd, viaSpawn ? undefined : env, opts.network ?? config.sandboxNetwork),
-            "/bin/sh",
-            "-c",
-            opts.command,
-          ],
-        ] as const)
-      : (["/bin/sh", ["-c", opts.command]] as const);
+  const run = async (hosts?: CommandNetwork) => {
+    const all = { ...hosts?.env, ...env };
+    const shell = hosts ? hosts.argv(opts.command) : ["/bin/sh", "-c", opts.command];
+    const sandbox =
+      mode === "bwrap"
+        ? ["bwrap", ...bwrapArgs(config, cwd, viaSpawn ? undefined : all, network === "open"), ...(hosts?.args ?? [])]
+        : [];
+    const [file = "/bin/sh", ...argv] = [...sandbox, ...shell];
+    return await runProcess(file, argv, {
+      cwd,
+      env: mode === "bwrap" && !viaSpawn ? {} : all,
+      timeoutMs,
+      outputLimit: config.maxToolOutputBytes,
+      sandboxed: mode !== "none",
+      signal: opts.signal,
+    });
+  };
+  if (mode !== "bwrap" || network !== "hosts") return await run();
 
-  return runProcess(file, argv, {
-    cwd,
-    env: mode === "bwrap" && !viaSpawn ? {} : env,
-    timeoutMs,
-    outputLimit: config.maxToolOutputBytes,
-    sandboxed: mode !== "none",
-    signal: opts.signal,
-  });
+  const problem = allowedHostsProblem(config, mode);
+  if (problem !== undefined) throw new Error(problem);
+  const hosts = await openCommandNetwork(config);
+  try {
+    const result = await run(hosts);
+    const refusals = hosts.refusals();
+    return refusals ? { ...result, stderr: [result.stderr.trimEnd(), refusals].filter(Boolean).join("\n") } : result;
+  } finally {
+    await hosts.close();
+  }
 }
 
 export function formatCommandResult(result: CommandResult): string {

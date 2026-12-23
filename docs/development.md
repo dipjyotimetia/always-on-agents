@@ -175,6 +175,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |
 | `sandboxes.test.ts` | Running inside someone else's sandbox: container detection, published ports, proxy-only networks and `NO_PROXY`, volumes that cannot be written |
+| `allowed-hosts.test.ts` | `SANDBOX_ALLOWED_HOSTS`: matching, refused settings, and real commands in bubblewrap (skipped without bubblewrap, socat or curl) |
 | `mcp-conformance.test.ts` | MCP with remote servers: every protocol revision, transports, results, questions to the operator, the tasks and skills extensions |
 | `mcp-auth.test.ts` | Every way to sign in to an MCP server, against a stand-in authorization server |
 | `mcp-local.test.ts` | MCP over stdio, with current and older servers |

@@ -27,7 +27,7 @@ import { loadMcpConfig, McpManager } from "../tools/mcp.js";
 import { BrowserManager } from "../tools/browser.js";
 import { PluginHost } from "../plugins/host.js";
 import type { Plugin } from "../plugins/types.js";
-import { checkDocker, resolveSandbox } from "../tools/sandbox.js";
+import { allowedHostsProblem, checkDocker, resolveSandbox } from "../tools/sandbox.js";
 import { LiveBus } from "../ops/live.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import { createTailscaleClient, type TailscaleClient } from "../ops/tailscale.js";
@@ -211,7 +211,7 @@ export function createRuntime(
     async startAll(signal) {
       requirePolicy();
       const sandbox = resolveSandbox(config);
-      const sandboxProblem = sdkSandboxProblem(config, sandbox);
+      const sandboxProblem = sdkSandboxProblem(config, sandbox) ?? allowedHostsProblem(config, sandbox);
       if (sandboxProblem !== undefined) throw new Error(sandboxProblem);
       await checkDocker(config, signal);
       for (const item of provisionRoutines(db, config)) {

@@ -194,11 +194,32 @@ The per-run and per-day limits must be above 0: `0` stops startup, since it woul
 | `SANDBOX` | `auto` | `auto` uses bubblewrap when it can create a sandbox, `bwrap` requires it (startup fails otherwise), `docker` requires an offline [Docker container per command](setup/docker-commands.md) with the native engine, `none` turns it off. Without a sandbox every `run_command` needs approval. |
 | `EXECUTOR_SOCKET` | `/run/nightporter-executor/command.sock` | Absolute path to the [restricted Docker executor](setup/docker-commands.md) socket. |
 | `SANDBOX_DOCKER_IMAGE` | `alpine:3.22` | Preloaded local BusyBox-compatible image. Pin an approved digest for long-lived deployments. |
-| `SANDBOX_NETWORK` | `false` | Give sandboxed commands network access. |
+| `SANDBOX_NETWORK` | `false` | Give sandboxed commands the whole network, your LAN and this machine's own services included. |
+| `SANDBOX_ALLOWED_HOSTS` | empty | The only hosts sandboxed commands may reach, separated by commas: `registry.npmjs.org,*.example.com,api.example.com:443`. See [Let commands reach some hosts](#let-commands-reach-some-hosts). |
 | `SANDBOX_HIDE_PATHS` | empty | More paths to hide from file tools and sandboxed commands. Always hidden, whatever you set: `DATA_DIR`, `BACKUP_COPY_DIR`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`, the settings file and every `NAME_FILE` of a secret. |
 | `COMMAND_TIMEOUT_MS` | `120000` | Timeout for one command, in milliseconds, at least 1000. |
 | `WEB_FETCH_ALLOW_PRIVATE` | `false` | Let `web_fetch` and the browser reach private and loopback addresses. Cloud metadata addresses (169.254.0.0/16, `fe80::/10`, `fd00:ec2::254`) stay blocked. |
 | `WEB_READ_UNTRUSTED` | `links` | What an untrusted session may read on the web without approval. `links`: addresses it was given or found on a page, and searches. `any`: every public address. `ask`: nothing. See [Reading the web](tools-and-agents.md#reading-the-web). |
+
+#### Let commands reach some hosts
+
+Commands are offline by default. To let them install packages or call one API, without opening everything, list the hosts:
+
+```bash
+SANDBOX_ALLOWED_HOSTS=registry.npmjs.org,pypi.org,files.pythonhosted.org
+```
+
+It works with every model provider and with both engines. In the native engine the command keeps its empty network, and a proxy inside the runtime checks each host it asks for. The Claude Agent SDK gets the same list for its own sandbox.
+
+- `example.com` is that name only. `*.example.com` is every name below it, but not `example.com` itself. Without a port, every port is allowed.
+- It needs bubblewrap and `socat` (`sudo apt install socat`). Without `socat` the service does not start. If `SANDBOX=auto` finds no working bubblewrap, commands are not held to the list, and every one waits for your approval.
+- It cannot be combined with `SANDBOX_NETWORK=true`, `SANDBOX=none` or `SANDBOX=docker`; startup says so.
+- It also holds commands that use a [secret](#secretsjson). Add the hosts those need.
+- In the native engine, private addresses stay closed unless `WEB_FETCH_ALLOW_PRIVATE=true`, also when you list them. Cloud metadata addresses are always closed.
+- Programs must honour `HTTPS_PROXY`. curl, git over HTTPS, npm and pip do, and Node.js from 22.21 or 24.5. Anything else, such as SSH or a database client, stays offline.
+- When a host is refused, the command's output names it, so the agent can tell you what to add.
+- Output of these commands counts as untrusted.
+- An allowed host is also a way out for data, for instance by publishing a package or a gist. Keep the list short, and prefer full names to wildcards.
 
 ### Web search
 

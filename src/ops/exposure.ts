@@ -198,6 +198,13 @@ function processFindings(config: Config, context: ExposureContext, inContainer: 
       "SANDBOX_NETWORK=true: sandboxed commands can reach the network, including your tailnet and LAN.",
     );
   }
+  if (config.sandboxAllowedHosts.length > 0 && context.sandbox === "bwrap") {
+    add(
+      "sandbox.hosts",
+      "info",
+      `Sandboxed commands can reach ${config.sandboxAllowedHosts.join(", ")}, and could send data there.`,
+    );
+  }
   if (context.sandbox === "none") {
     add(
       "sandbox.none",

@@ -201,7 +201,16 @@ function assertSandbox(config: Config): void {
     if (!path.isAbsolute(config.executorSocket)) throw new Error("EXECUTOR_SOCKET must be absolute");
     if (config.engine !== "native") throw new Error("SANDBOX=docker requires ENGINE=native");
     if (config.sandboxNetwork) throw new Error("SANDBOX=docker requires SANDBOX_NETWORK=false");
+    if (config.sandboxAllowedHosts.length > 0)
+      throw new Error("SANDBOX=docker commands are always offline, so it cannot use SANDBOX_ALLOWED_HOSTS");
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/.test(config.dockerImage)) throw new Error("Invalid SANDBOX_DOCKER_IMAGE");
+  }
+  if (config.sandboxAllowedHosts.length > 0) {
+    if (config.sandboxNetwork)
+      throw new Error(
+        "SANDBOX_NETWORK=true opens every host; leave it false to hold commands to SANDBOX_ALLOWED_HOSTS",
+      );
+    if (config.sandbox === "none") throw new Error("SANDBOX_ALLOWED_HOSTS needs a sandbox: set SANDBOX=auto or bwrap");
   }
   for (const limit of [config.commandTimeoutMs, config.maxToolOutputBytes]) {
     if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 2147483647)

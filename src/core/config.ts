@@ -306,6 +306,8 @@ export interface SandboxConfig {
   dockerImage: string;
   executorSocket: string;
   sandboxNetwork: boolean;
+  /** The only hosts sandboxed commands may reach, as `name`, `*.name` or with a port. Empty: SANDBOX_NETWORK decides. */
+  sandboxAllowedHosts: string[];
   /** Paths hidden from sandboxed commands, in addition to DATA_DIR. */
   sandboxHidePaths: string[];
   commandTimeoutMs: number;
@@ -646,6 +648,15 @@ function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
       overrides.executorSocket ?? envString("EXECUTOR_SOCKET") ?? "/run/nightporter-executor/command.sock",
     dockerImage: overrides.dockerImage ?? envString("SANDBOX_DOCKER_IMAGE") ?? "alpine:3.22",
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
+    sandboxAllowedHosts: (
+      overrides.sandboxAllowedHosts ??
+      envMatching(
+        "SANDBOX_ALLOWED_HOSTS",
+        /^(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)+(:[1-9]\d{0,4})?$/i,
+        "a full host name such as registry.npmjs.org or *.example.com, with :port to allow only that port",
+        /,/,
+      )
+    ).map((host) => host.toLowerCase()),
     sandboxHidePaths: overrides.sandboxHidePaths ?? [...defaultHiddenPaths(), ...envPaths("SANDBOX_HIDE_PATHS")],
     commandTimeoutMs: overrides.commandTimeoutMs ?? envInt("COMMAND_TIMEOUT_MS", 120_000, 1000, IN_MS),
     maxToolOutputBytes: overrides.maxToolOutputBytes ?? 64_000,

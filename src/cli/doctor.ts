@@ -16,6 +16,7 @@ import { checkProvider } from "../ops/provider-check.js";
 import { diskUsage } from "../ops/system.js";
 import { errorMessage } from "../util/errors.js";
 import type { databaseSummary } from "./data.js";
+import { allowedHostsProblem } from "../tools/sandbox.js";
 import { vaultKeyPath } from "../vault/store.js";
 import { envFilePath } from "./env-file.js";
 import { autoUpdateInstalled, serviceInstalled } from "./service-state.js";
@@ -302,11 +303,12 @@ function sandboxChecks({ config, installation, sandbox, sandboxProbe }: DoctorFa
     });
   }
   const sdkProblem = sdkSandboxProblem(config, sandbox);
-  if (sdkProblem)
+  const socatProblem = sdkProblem ?? allowedHostsProblem(config, sandbox);
+  if (socatProblem)
     checks.push({
       status: "fail",
       name: "Sandbox",
-      detail: `${sdkProblem}, so every run fails`,
+      detail: `${socatProblem}, so ${sdkProblem ? "every run fails" : "the agent does not start"}`,
       fix: "sudo apt install socat",
     });
   return checks;
