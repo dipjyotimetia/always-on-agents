@@ -130,6 +130,13 @@ CREATE TABLE sessions (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+-- Workspace files that an untrusted session wrote, by their path in the workspace.
+CREATE TABLE untrusted_files (
+  path TEXT PRIMARY KEY,
+  session_key TEXT NOT NULL,
+  written_at TEXT NOT NULL
+);
+
 CREATE TABLE run_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   inbox_id TEXT NOT NULL,

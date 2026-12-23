@@ -5,6 +5,7 @@ import { recordToolCall } from "../ops/tool-log.js";
 import { askOperator } from "../permissions/ask.js";
 import { PLUGIN_TOOL_PREFIX } from "../plugins/host.js";
 import type { PolicyVerdict } from "../policy/policy.js";
+import { wrapUntrusted } from "../policy/untrusted.js";
 import { routineRequestProblem } from "../timers/routine-request.js";
 import { saveAttachment } from "../tools/attachments.js";
 import { BROWSER_TOOLS, browserTarget, runBrowserTool } from "../tools/browser.js";
@@ -24,7 +25,7 @@ import {
 import { dispatchSecretFill, dispatchSecretUse } from "./dispatch-secrets.js";
 import { contextNote } from "./plugin-hooks.js";
 import { runDelegation } from "./subagents.js";
-import { executeSystemTool, returnsUntrusted } from "./system-tools.js";
+import { executeSystemTool, noteWrite, returnsUntrusted } from "./system-tools.js";
 import { argumentProblem, executeTool, withMeaning } from "./tool-registry.js";
 import { ALWAYS_DEFERS, SECRET_TOOLS, SYSTEM_TOOLS, WEB_RESULT_TOOLS } from "./tool-sets.js";
 import { tracedTool } from "./traced.js";
@@ -248,7 +249,12 @@ async function runAllowed(ctx: DispatchContext, call: ToolCall): Promise<ToolRes
   }
   if (SYSTEM_TOOLS.has(name)) {
     const content = await executeSystemTool(ctx.config, name, call.arguments, ctx.signal, targetCheck(ctx, name));
-    return returnsUntrusted(ctx.config, name, call.arguments, content)
+    noteWrite(ctx.db, ctx.config, name, call.arguments, {
+      sessionKey: ctx.sessionKey,
+      tainted: ctx.taint.value,
+      inCopy: ctx.policyWorkspace !== undefined,
+    });
+    return returnsUntrusted(ctx.db, ctx.config, name, call.arguments, content)
       ? succeedUntrusted(ctx, call, content)
       : succeed(call.id, content);
   }
@@ -269,7 +275,13 @@ async function runAllowed(ctx: DispatchContext, call: ToolCall): Promise<ToolRes
     const content = await saveAttachment(ctx.config, ctx.readAttachment, call.arguments, ctx.signal);
     return succeedUntrusted(ctx, call, content);
   }
-  if (name === "delegate") return await runDelegation(ctx, call, dispatchTool);
+  if (name === "delegate") {
+    const result = await runDelegation(ctx, call, dispatchTool);
+    // A subagent that read outside text may repeat it in its report, which has limits of its own.
+    return result.ok && ctx.taint.value
+      ? succeed(call.id, wrapUntrusted(result.content, Number.POSITIVE_INFINITY))
+      : result;
+  }
   const ready = await withMeaning(ctx, call, ctx.signal);
   return ctx.guard(() => executeTool(ready, call));
 }

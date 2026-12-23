@@ -8,7 +8,7 @@ import { errorMessage } from "../util/errors.js";
  * before anything in it is changed: there are no migrations. Raise it with every
  * change to the schema.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export class SchemaMismatchError extends Error {
   readonly stored: number;

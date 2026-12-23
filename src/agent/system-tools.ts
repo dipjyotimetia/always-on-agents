@@ -1,4 +1,6 @@
 import type { Config } from "../core/config.js";
+import type { Db } from "../core/db.js";
+import { noteFileWritten, readsUntrustedFile } from "../policy/untrusted-files.js";
 import { readsAttachments } from "../tools/attachments.js";
 import { checkpoint } from "../tools/checkpoint.js";
 import { editFileTool, listDirTool, lockWorkspace, readFileTool, searchFilesTool, writeFileTool } from "../tools/fs.js";
@@ -15,10 +17,33 @@ import type { TargetCheck } from "./verdict.js";
  */
 
 /** Whether a system tool's result holds text from outside. */
-export function returnsUntrusted(config: Config, name: string, args: Record<string, unknown>, output: string): boolean {
+export function returnsUntrusted(
+  db: Db,
+  config: Config,
+  name: string,
+  args: Record<string, unknown>,
+  output: string,
+): boolean {
   if (name === "web_fetch" || name === "web_search") return true;
   if (name === "write_file" || name === "edit_file") return false;
-  return (name === "run_command" && commandsReachNetwork(config)) || readsAttachments(config, args, output);
+  return (
+    (name === "run_command" && commandsReachNetwork(config)) ||
+    readsAttachments(config, args, output) ||
+    // A folder's listing shows no contents.
+    (name !== "list_dir" && readsUntrustedFile(db, config, args, output))
+  );
+}
+
+/** After write_file or edit_file: whether later sessions may trust the file. */
+export function noteWrite(
+  db: Db,
+  config: Config,
+  name: string,
+  args: Record<string, unknown>,
+  by: { sessionKey: string; tainted: boolean; inCopy?: boolean },
+): void {
+  if (name !== "write_file" && name !== "edit_file") return;
+  noteFileWritten(db, config, stringField(args, "path") ?? "", { ...by, replaced: name === "write_file" });
 }
 
 /** Execute a system tool with the given arguments. Also used to run approved deferred calls. */

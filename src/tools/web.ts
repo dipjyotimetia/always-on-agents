@@ -167,8 +167,61 @@ function hiddenEnd(html: string, at: number, ends: Map<string, number>): number 
   return Number.isFinite(end) ? end : undefined;
 }
 
+const UNSEEN_NOTE = "[text the page does not show was left out]";
+
+/** Styles that keep an element's text from a person's eyes. */
+const UNSEEN_STYLE =
+  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*(?:0+(?:\.0*)?|\.0+)\s*(?:!|;|$)|font-size\s*:\s*(?:0+(?:\.0*)?|\.0+)(?:px|pt|r?em|%)?\s*(?:!|;|$))/i;
+/** Elements without text of their own, and those that a script often shows once the page has loaded. */
+const NOT_JUDGED = /^(html|body|area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
+/** Elements that a page may leave open: the next one of the same kind ends them. */
+const ENDS_ITSELF = /^(p|li|dt|dd|td|th|tr|option)$/;
+
+/** The name of an element that a browser would not show, when this tag opens one. HTML gives `<div/>` no end either. */
+function unseenElement(tag: string): string | undefined {
+  const name = /^<([a-z][\w-]*)/i.exec(tag)?.[1]?.toLowerCase();
+  if (name === undefined || NOT_JUDGED.test(name)) return undefined;
+  // Read one attribute after another, so that a value which only mentions "hidden" does not count.
+  for (const [, key = "", double, single, bare] of tag
+    .slice(name.length + 1)
+    .matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+    if (/^hidden$/i.test(key)) return name;
+    if (/^style$/i.test(key) && UNSEEN_STYLE.test(decodeEntities(double ?? single ?? bare ?? ""))) return name;
+  }
+  return undefined;
+}
+
+/** Follows the tags inside an element that is not shown, to find where it ends. */
+class Unseen {
+  #name: string | undefined;
+  #depth = 0;
+
+  /** Whether this tag is part of something that is not shown; `starts` when it is the first of it. */
+  covers(tag: string): "no" | "starts" | "yes" {
+    if (this.#name === undefined) {
+      this.#name = unseenElement(tag);
+      this.#depth = 1;
+      return this.#name === undefined ? "no" : "starts";
+    }
+    const [, slash, name] = /^<(\/?)([a-z][\w-]*)/i.exec(tag) ?? [];
+    if (name?.toLowerCase() !== this.#name) return "yes";
+    if (slash) this.#depth--;
+    else if (ENDS_ITSELF.test(this.#name)) {
+      this.#name = undefined;
+      return this.covers(tag) === "no" ? "no" : "yes";
+    } else this.#depth++;
+    if (this.#depth === 0) this.#name = undefined;
+    return "yes";
+  }
+
+  get open(): boolean {
+    return this.#name !== undefined;
+  }
+}
+
 /**
  * Readable text of an HTML page or email, with each link's address after its text.
+ * Text that the page hides from people is left out, with a note: it is a common place for orders to a model.
  * One pass from tag to tag: a stranger wrote the page, and patterns that look for a
  * tag's other end can take minutes on one with thousands of unclosed tags.
  */
@@ -183,11 +236,12 @@ export function htmlToText(html: string, base?: string): string {
   };
   /** Where each kind of hidden part next ends, so that it is looked up once. */
   const ends = new Map<string, number>();
+  const unseen = new Unseen();
   for (let open = html.indexOf("<"); open >= 0; open = html.indexOf("<", at)) {
-    out += html.slice(at, open);
+    if (!unseen.open) out += html.slice(at, open);
     at = open;
     if (!/[a-z/!?]/i.test(html.charAt(open + 1))) {
-      out += "<";
+      if (!unseen.open) out += "<";
       at++;
       continue;
     }
@@ -196,7 +250,10 @@ export function htmlToText(html: string, base?: string): string {
     if (close === 0) break;
     at = close;
     const tag = hidden === undefined ? html.slice(open, close) : "";
-    if (/^<(br\b[^>]*|\/(p|div|li|h[1-6]|tr|section|article)\s*)>$/i.test(tag)) {
+    const covered = tag ? unseen.covers(tag) : unseen.open ? "yes" : "no";
+    if (covered !== "no") {
+      if (covered === "starts") out += ` ${UNSEEN_NOTE} `;
+    } else if (/^<(br\b[^>]*|\/(p|div|li|h[1-6]|tr|section|article)\s*)>$/i.test(tag)) {
       out += "\n";
     } else if (link !== undefined && /^<\/a\s*>$/i.test(tag)) {
       endLink();
@@ -208,7 +265,7 @@ export function htmlToText(html: string, base?: string): string {
       out += " ";
     }
   }
-  return decodeEntities(out + html.slice(at))
+  return decodeEntities(out + (unseen.open ? "" : html.slice(at)))
     .replace(/[ \t]+/g, " ")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
     .trim();

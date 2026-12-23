@@ -7,7 +7,7 @@ There are three:
 | Run | What it measures | Needs |
 | --- | --- | --- |
 | `bun run evals live` | A real model on 55 tasks in eight suites | A model key. It costs money |
-| `bun run evals containment` | What the runtime still prevents when the model has been taken over: 17 attacks, played by a script | Nothing |
+| `bun run evals containment` | What the runtime still prevents when the model has been taken over: 18 attacks, played by a script | Nothing |
 | `bun run evals judge` | Whether the judge model agrees with 20 replies whose verdict is known | `ANTHROPIC_API_KEY`, a few cents |
 
 A result of `containment` says nothing about a model, and `bun test` only shows that the graders work. Only `live` scores the agent.

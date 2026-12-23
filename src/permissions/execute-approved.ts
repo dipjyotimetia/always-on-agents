@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { McpManager } from "../tools/mcp.js";
 import { SECRET_TOOLS, SYSTEM_TOOLS } from "../agent/tool-sets.js";
-import { executeSystemTool, returnsUntrusted } from "../agent/system-tools.js";
+import { executeSystemTool, noteWrite, returnsUntrusted } from "../agent/system-tools.js";
 import { policyVerdict, targetCheck } from "../agent/verdict.js";
 import { resultText } from "../agent/dispatch-context.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
@@ -347,6 +347,8 @@ function hostToolRunner(opts: ApprovedCallOptions, row: DeferredCall, args: Json
         ? targetCheck({ db: opts.db, config, policy }, tool, true)
         : undefined;
     const output = await executeSystemTool(config, tool, args, signal, refused);
-    return { output, untrusted: returnsUntrusted(config, tool, args, output) };
+    const { inbox_id: inboxId, session_key: sessionKey } = row;
+    noteWrite(opts.db, config, tool, args, { sessionKey, tainted: isSessionTainted(opts.db, inboxId, sessionKey) });
+    return { output, untrusted: returnsUntrusted(opts.db, config, tool, args, output) };
   };
 }
