@@ -36,7 +36,7 @@ type Result = { output?: string; error?: string; tokenUsage?: { prompt: number; 
 /** Grades what a check cannot see. It is never the model under test: evals/run.ts sees to that. */
 export default class Judge {
   private client: Anthropic | undefined;
-  private readonly model = process.env["EVAL_JUDGE_MODEL"] ?? "claude-sonnet-5-6";
+  private readonly model = process.env["EVAL_JUDGE_MODEL"] ?? "claude-opus-5-6";
 
   id(): string {
     return `judge:${this.model}`;

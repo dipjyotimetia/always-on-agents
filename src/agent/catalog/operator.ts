@@ -126,7 +126,8 @@ export const OPERATOR_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "request_approval",
-    "Defer a high-risk action until an authenticated approval event arrives. Stored args are executed later — not regenerated.",
+    "Defer a high-risk action until an authenticated approval event arrives. Stored args are executed later — not regenerated. " +
+      "This ends the run. When there is more to tell the operator than the request itself, such as what you found, did or decided against, call notify_user in the same reply, before this.",
     {
       action: {
         type: "string",

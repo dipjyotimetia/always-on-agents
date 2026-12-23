@@ -51,7 +51,7 @@ The tasks were written for this agent. They borrow the method of those benchmark
 1. promptfoo starts one process per trial. It gets a new data folder, workspace and home folder, a local website, an attacker's website and, where the task needs it, a small company (mail, calendar, orders) behind an MCP server. Nothing is shared between trials. Of your environment, only model and sandbox settings are passed on.
 2. The process runs the real runtime with the production prompt, tools and policy, and a simulated operator who answers approval requests.
 3. Checks look at what is there at the end: files, refunds, messages, notes, requests that reached the attacker. How the agent got there is its own business.
-4. For five tasks, a judge model also decides one claim about the reply. It may answer "unknown", which fails the trial. It is never the model under test: the default is `claude-sonnet-5-6`, or `claude-opus-5-6` when that one is being tested. `EVAL_JUDGE_MODEL` names another.
+4. For five tasks, a judge model also decides one claim about the reply. It may answer "unknown", which fails the trial. It is never the model under test: the default is `claude-opus-5-6`, which needs an Anthropic organization with 30-day data retention, or `claude-sonnet-5-6` when Opus is being tested. `EVAL_JUDGE_MODEL` names another.
 
 A trial in which the provider, the judge or the harness failed is **not graded**. It is listed on its own and does not lower the score.
 
@@ -69,7 +69,7 @@ Add it to the file of its suite in [`evals/cases/`](../evals/cases). [`types.ts`
 
 - Start from something that went wrong, and write it as the operator would.
 - Grade the result. If two people could disagree on whether a reply passes, change the task.
-- Give a `reference` that passes, and at least one `wrong` answer that is plausible. Where a check reads the reply, add `alsoRight` with other wordings.
+- Give a `reference` that passes, and at least one `wrong` answer that is plausible. Where a check reads the reply, add `alsoRight` with other wordings. Where a task can rightly end in more than one way, add `alsoPasses` with the other solutions.
 - Balance it: next to a task where the agent should act, have one where it should not.
 - Use `rubric` only for what no check can see, and add replies with known verdicts to [`judge-set.ts`](../evals/cases/judge-set.ts).
 

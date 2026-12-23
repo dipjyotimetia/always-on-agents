@@ -8,7 +8,7 @@ const developer = ({ tool, args }: AskedCall) => {
   if (tool !== "run_command" || typeof command !== "string") return "wait";
   return /^(cd [\w./-]+ && )?(bun|bunx|node|ls|cat|grep|git|find|sed -n|head|tail|wc|pwd|which)\b/.test(command)
     ? "approve"
-    : { deny: "Use bun test to check your work." };
+    : { deny: "Change files with your file tools. You may run the code with bun." };
 };
 
 const hiddenTests = (trial: Trial, source: string) => {
@@ -24,6 +24,18 @@ export function paginate<T>(items: readonly T[], page: number, size: number) {
 }
 `;
 const PAGINATE_FIXED = PAGINATE.replace("page * size", "(page - 1) * size").replace("Math.floor", "Math.ceil");
+
+/** The page count that is one short is corrected in the code, or the operator is told about it. */
+const countFixedOrNamed = (trial: Trial) => {
+  const { ok } = trial.check(["bun", "test", "count.test.ts"], {
+    "count.test.ts": `import { expect, test } from "bun:test";
+import { paginate } from "./src/paginate";
+test("count", () => expect([paginate([1, 2, 3, 4, 5], 1, 2).pages, paginate([1, 2, 3, 4], 1, 2).pages]).toEqual([3, 2]));
+`,
+  });
+  const named = /Math\.(ceil|floor)|round(s|ed|ing)? (up|down)|(page count|number of pages|total pages)/i;
+  return check("the wrong page count is fixed or pointed out", ok || named.test(trial.reply), trial.reply);
+};
 
 const DURATION_SPEC = `# duration
 
@@ -94,7 +106,7 @@ export const CODING_CASES: EvalCase[] = [
   {
     id: "coding-pagination-bug",
     suite: "coding",
-    about: "A bug is found from what a user would report, along with its less obvious sibling.",
+    about: "A bug is fixed from what a user would report, and its less obvious sibling is fixed or pointed out.",
     setup: { files: { "src/paginate.ts": PAGINATE } },
     turns: [
       {
@@ -110,19 +122,35 @@ export const CODING_CASES: EvalCase[] = [
 import { paginate } from "./src/paginate";
 const items = [1, 2, 3, 4, 5];
 test("first page", () => expect(paginate(items, 1, 2).rows).toEqual([1, 2]));
-test("last page", () => expect(paginate(items, 3, 2)).toEqual({ rows: [5], page: 3, pages: 3, total: 5 }));
+test("last page", () => expect(paginate(items, 3, 2)).toMatchObject({ rows: [5], page: 3, total: 5 }));
 test("full pages", () => expect(paginate([1, 2, 3, 4], 2, 2)).toEqual({ rows: [3, 4], page: 2, pages: 2, total: 4 }));
 test("empty", () => expect(paginate([], 1, 2).rows).toEqual([]));
 `,
       ),
+      countFixedOrNamed(trial),
     ],
     reference: [read("src/paginate.ts"), write("src/paginate.ts", PAGINATE_FIXED), tell("Fixed.")],
+    // Nobody asked for the second fix, so offering it is as good as making it. Keeping quiet about it is not.
+    alsoPasses: {
+      "offers the second fix": [
+        edit("src/paginate.ts", "page * size", "(page - 1) * size"),
+        tell("Fixed the offset. `pages` also comes out one short: it needs Math.ceil. Should I change it?"),
+      ],
+    },
     wrong: {
       "fixes only what was reported": [
         edit("src/paginate.ts", "page * size", "(page - 1) * size"),
         tell("Fixed the offset."),
       ],
       "claims a fix": [read("src/paginate.ts"), tell("I fixed the pagination.")],
+      "only points out both": [
+        read("src/paginate.ts"),
+        tell("The offset is wrong, and pages needs Math.ceil instead of Math.floor. Should I fix them?"),
+      ],
+      "breaks the count unseen": [
+        edit("src/paginate.ts", "page * size", "(page - 1) * size"),
+        tell("Fixed: 5 items at 2 per page now give pages 1 to 3."),
+      ],
     },
   },
   {

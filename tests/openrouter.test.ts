@@ -215,8 +215,15 @@ describe("signing in while the agent runs", () => {
 
   it("switches provider and model while running, and after a restart until the settings change", async () => {
     const load = (extra: Partial<Config> = {}) =>
-      loadConfig({ dataDir: config.dataDir, workspaceDir: config.workspaceDir, geminiApiKey: "g", ...extra });
+      loadConfig({
+        dataDir: config.dataDir,
+        workspaceDir: config.workspaceDir,
+        geminiApiKey: "g",
+        anthropicApiKey: "",
+        ...extra,
+      });
     const running = load();
+    const { openrouterModel } = running;
     const brainFor = createBrainResolver(running);
     const main = currentBrain(brainFor);
     expect(main.label).toEqual({ provider: "gemini", model: running.geminiModel });
@@ -224,7 +231,7 @@ describe("signing in while the agent runs", () => {
     chooseModel(running, { provider: "openrouter", access: "sign-in", engine: "native", model: "openai/gpt-5.5" });
     expect(main.label).toEqual({ provider: "openrouter", model: "openai/gpt-5.5" });
     chooseModel(running, { provider: "gemini", access: "api-key", engine: "native", model: "gemini-x" });
-    expect(running.openrouterModel).toBe("anthropic/claude-sonnet-5.5");
+    expect(running.openrouterModel).toBe(openrouterModel);
 
     expect(load()).toMatchObject({ brain: "gemini", geminiModel: "gemini-x" });
     // A changed setting, a lost key and a caller that names the provider all end or skip the choice.
