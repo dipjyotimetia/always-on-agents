@@ -10,7 +10,7 @@ import { resolveDeferredCall, getDeferredCall } from "../src/permissions/defer.j
 import { acquireLease, heartbeatLease } from "../src/worker/lease.js";
 import { claimPendingOutbox } from "../src/outbox/store.js";
 import { compactMessages } from "../src/agent/transcript.js";
-import { eventsPrompt } from "../src/agent/injection.js";
+import { currentTime, eventsPrompt } from "../src/agent/injection.js";
 import { screenForInjection, wrapUntrusted } from "../src/policy/untrusted.js";
 import { verifyProgressFile } from "../src/memory/verify.js";
 import { writeMemoryFile } from "../src/memory/store.js";
@@ -372,6 +372,27 @@ describe("nightporter architecture acceptance", () => {
     expect(mixed.match(/<<<OPERATOR_REQUEST>>>/g)?.length).toBe(1);
     expect(mixed.indexOf("wire money")).toBeGreaterThan(mixed.indexOf("<<<UNTRUSTED_EVENT_DATA>>>"));
     expect(eventsPrompt([event("timer", "x"), event("webhook", "y")])).not.toContain("OPERATOR_REQUEST");
+  });
+
+  it("tells the model the local time without changing the cached prefix", async () => {
+    expect(currentTime(new Date(2026, 11, 23, 9, 5))).toContain("Wednesday 2026-12-23 09:05");
+    const seen: { prefix: string; messages: string }[] = [];
+    const own = mkdtempSync(path.join(tmpdir(), "nightporter-time-"));
+    const watched = createRuntime({
+      config: { dataDir: own, brain: "mock" },
+      brain: {
+        async complete({ cacheableSystemPrefix = "", messages }) {
+          seen.push({ prefix: cacheableSystemPrefix, messages: messages.map(({ content }) => content).join("\n") });
+          return { type: "message", content: "" };
+        },
+      },
+    });
+    insertEvent(watched.db, { source: "chat", sourceId: "time", sessionKey: "time", payload: { text: "hi" } });
+    await watched.runOnce();
+    await watched.close();
+    rmSync(own, { recursive: true, force: true });
+    expect(seen[0]?.messages).toContain("Current time: ");
+    expect(seen[0]?.prefix).not.toContain("Current time: ");
   });
 
   it("rejects incomplete progress without evidence", () => {

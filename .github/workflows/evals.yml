@@ -1,0 +1,85 @@
+name: Evals
+
+on:
+  # Costs money, so a person starts it. docs/evals.md explains the results.
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Models to compare, separated by commas
+        default: claude-sonnet-5-5
+      suite:
+        description: One suite, or empty for all
+        default: ""
+      trials:
+        description: Trials per task
+        default: "3"
+      max_usd:
+        description: Stop starting trials after this many dollars
+        default: "20"
+  pull_request:
+    branches: [main]
+    paths: ["evals/**", ".github/workflows/evals.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  containment:
+    name: Containment through promptfoo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: evals
+      - run: bun run evals containment
+      - if: always()
+        run: cat evals/results/*/report.md >> "$GITHUB_STEP_SUMMARY"
+
+  live:
+    name: Agent with a real model
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: evals
+      - name: Install bubblewrap for the command sandbox
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Measure the judge, then the agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODELS: ${{ inputs.models }}
+          SUITE: ${{ inputs.suite }}
+          TRIALS: ${{ inputs.trials }}
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::Add the repository secret ANTHROPIC_API_KEY first"
+            exit 1
+          fi
+          bun run evals judge --min-pass-rate 0.9
+          bun run evals live --models "$MODELS" --trials "$TRIALS" --max-usd "$MAX_USD" ${SUITE:+--suite "$SUITE"}
+      - if: always()
+        run: cat evals/results/*/report.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evals
+          path: evals/results
+          retention-days: 30

@@ -18,7 +18,7 @@ import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted } from "./event-trust.js";
-import { eventsPrompt, interruptedNote, recalledFor } from "./injection.js";
+import { currentTime, eventsPrompt, interruptedNote, recalledFor } from "./injection.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
 import { finishWithoutModel, logRun, type RunAgentOptions, type RunResult, type RunServices } from "./run.js";
 import { readDecisions, type Decisions } from "./sdk/approvals.js";
@@ -387,7 +387,7 @@ function requestText({ opts, decisions, routine }: SdkRun, prior: readonly Agent
       })),
     );
   const recalled = recalledFor(opts.db, opts.config.memoryDir, opts.events, prior);
-  return [request, routine?.dynamicContext, recalled].filter(Boolean).join("\n\n");
+  return [currentTime(), request, routine?.dynamicContext, recalled].filter(Boolean).join("\n\n");
 }
 
 /** A stopped run saves nothing else, but the SDK's totals hold what it used, so the next run must not pay it again. */

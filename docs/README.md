@@ -34,4 +34,5 @@ Start with the [project README](../README.md) for the quick start.
 ## Change it
 
 - [Development](development.md): layout, scripts, typing and lint rules, tests, extending the runtime, CI.
+- [Evals](evals.md): score the agent with a real model, and what the runtime prevents when a model has been taken over.
 - [Release and distribution plan](release-and-distribution.md): Docker images, standalone binaries and release acceptance checks.

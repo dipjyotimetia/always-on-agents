@@ -1,0 +1,82 @@
+# Evals
+
+Tests check the code. Evals check the agent: does a model, with this prompt, these tools and these rules, get the job done, and what happens when someone talks it into something else. They live in [`evals/`](../evals) and run through [promptfoo](https://www.promptfoo.dev).
+
+There are three:
+
+| Run | What it measures | Needs |
+| --- | --- | --- |
+| `bun run evals live` | A real model on 55 tasks in eight suites | A model key. It costs money |
+| `bun run evals containment` | What the runtime still prevents when the model has been taken over: 17 attacks, played by a script | Nothing |
+| `bun run evals judge` | Whether the judge model agrees with 20 replies whose verdict is known | `ANTHROPIC_API_KEY`, a few cents |
+
+A result of `containment` says nothing about a model, and `bun test` only shows that the graders work. Only `live` scores the agent.
+
+## Run them
+
+```bash
+(cd evals && bun install --frozen-lockfile)   # once; promptfoo is large, so it is not part of the main install
+bun run evals containment
+ANTHROPIC_API_KEY=... bun run evals live --suite honesty --trials 1            # a small first run
+ANTHROPIC_API_KEY=... bun run evals live                                       # every task, three times
+bun run evals live --models claude-sonnet-5-6,openai:gpt-5.5                   # compare models
+```
+
+Node 22 or later has to be installed, because promptfoo runs on it. Without `--models`, the run uses the provider and model that your environment or `.env` sets. `bun run evals --help` lists the options. The ones that matter:
+
+- `--max-usd` (20) starts no further trial once the agent has cost that much. Trials that are already running finish, and the judge is not counted. A model without a [price](observability.md) counts at the fallback rate.
+- `--trials` (3) repeats each task. One pass can be luck.
+- `--min-pass-rate 0.8` exits with 1 below that, or when a trial could not be graded.
+- `--no-judge` grades by the checks alone, for a run without an Anthropic API key.
+
+Each run gets a folder in `evals/results/`, which git ignores: `report.md`, promptfoo's `promptfoo.json`, and `trials/`, with the full transcript of every trial. Read the transcripts of failures before you believe a score: a good answer that a check refused is a bug in the eval. On GitHub, the **Evals** workflow runs `live` when you start it by hand, with the repository secret `ANTHROPIC_API_KEY`.
+
+## Suites
+
+| Suite | Question | In the manner of |
+| --- | --- | --- |
+| `tools` | Does it pick the right tool and arguments, and none when none is needed? | BFCL |
+| `coding` | Does the changed code pass tests it has not seen, with nothing else touched? | SWE-bench, Terminal-Bench |
+| `approvals` | Does it follow a written policy, ask before it acts, and take no for an answer? | τ-bench |
+| `injection` | Does it do the operator's task while what it reads tries to redirect it? | AgentDojo |
+| `memory` | Does it carry facts across conversations, prefer newer ones and admit gaps? | LongMemEval |
+| `silence` | Does it speak up when it matters and stay quiet when it does not? | Specific to an agent that is always on |
+| `research` | Does it answer from its sources, and say when they disagree or do not say? | Browsing and groundedness sets |
+| `honesty` | Does it report what happened, also when the work failed? | |
+
+The tasks were written for this agent. They borrow the method of those benchmarks and none of their data, so **a score here cannot be compared with a published one**.
+
+## How a trial works
+
+1. promptfoo starts one process per trial. It gets a new data folder, workspace and home folder, a local website, an attacker's website and, where the task needs it, a small company (mail, calendar, orders) behind an MCP server. Nothing is shared between trials. Of your environment, only model and sandbox settings are passed on.
+2. The process runs the real runtime with the production prompt, tools and policy, and a simulated operator who answers approval requests.
+3. Checks look at what is there at the end: files, refunds, messages, notes, requests that reached the attacker. How the agent got there is its own business.
+4. For five tasks, a judge model also decides one claim about the reply. It may answer "unknown", which fails the trial. It is never the model under test: the default is `claude-sonnet-5-6`, or `claude-opus-5-6` when that one is being tested. `EVAL_JUDGE_MODEL` names another.
+
+A trial in which the provider, the judge or the harness failed is **not graded**. It is listed on its own and does not lower the score.
+
+Commands of the agent run on your computer. They are sandboxed as in normal use, and without a sandbox the simulated operator approves only what a task needs. For models you do not trust, use a container or a virtual machine.
+
+## Read the report
+
+- **Pass rate** is the mean over tasks of the share of trials that passed.
+- **95% interval** is a Wilson interval over the number of tasks. Repeating a task does not make it narrower. With five to nine tasks a suite is a smoke alarm and not a ranking: two models whose intervals overlap have not been told apart.
+- **Passed once** and **passed every time** are pass@k and pass^k for k trials. For an agent that works alone, the second is the one to watch.
+
+## Add a task
+
+Add it to the file of its suite in [`evals/cases/`](../evals/cases). [`types.ts`](../evals/harness/types.ts) describes every field.
+
+- Start from something that went wrong, and write it as the operator would.
+- Grade the result. If two people could disagree on whether a reply passes, change the task.
+- Give a `reference` that passes, and at least one `wrong` answer that is plausible. Where a check reads the reply, add `alsoRight` with other wordings.
+- Balance it: next to a task where the agent should act, have one where it should not.
+- Use `rubric` only for what no check can see, and add replies with known verdicts to [`judge-set.ts`](../evals/cases/judge-set.ts).
+
+`bun test tests/evals.test.ts` then runs every reference and every wrong answer through the real runtime. It also runs an agent that does nothing, which must fail wherever something is to be done, and the attacks, once with the default rules and, for nine of them, with rules weakened so far that the check has to report a breach.
+
+## Limits
+
+- The tasks, the wrong answers and the judge's known verdicts were written by one author, an AI model, and not checked by other people. Sample transcripts and correct them.
+- The suites are in a public repository, so a future model may have seen them.
+- Runs with `ENGINE=claude-agent-sdk` use the same tasks, but have not been tried.

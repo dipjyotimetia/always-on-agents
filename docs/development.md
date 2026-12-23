@@ -27,6 +27,7 @@ ui/                 the control UI: React + Vite single-page app, built to dist/
   src/components/   shell, navigation and shared components
   src/views/        one component per view
 tests/              bun:test suites
+evals/              tasks that score the agent, run by promptfoo (evals.md)
 scripts/            maintenance scripts, including the UI smoke test (ui-smoke.ts)
 examples/           sample policy, MCP config, secrets catalog, plugins, agents and skills
 deploy/             systemd units, env template, Tailscale serve config, the Docker Sandboxes kit
@@ -132,7 +133,7 @@ Imports use `.js` extensions (`NodeNext` resolution).
 
 ## Lint rules
 
-`bun lint` runs Bun's default rules (ESLint, typescript-eslint and React hooks recommended) over `src`, `tests`, `scripts` and `ui`, plus the ones in [`bunfig.toml`](../bunfig.toml). Warnings fail the run too. The ones you will meet most:
+`bun lint` runs Bun's default rules (ESLint, typescript-eslint and React hooks recommended) over `src`, `tests`, `scripts`, `evals` and `ui`, plus the ones in [`bunfig.toml`](../bunfig.toml). Warnings fail the run too. The ones you will meet most:
 
 - `no-explicit-any`: use `unknown` and narrow it;
 - `no-non-null-assertion` (allowed in tests): no `value!`;
@@ -186,6 +187,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `telemetry.test.ts` | Span tree, OTLP and Langfuse export, content capture, withholding of untrusted content, masking in content, names, session ids and errors, cost attributes after a fallback |
 | `redact.test.ts` | The personal-data masker's patterns, its false-positive cases and operator patterns |
 | `pricing.test.ts` | Price resolution order, dated ids, prefixes, `pricing.json` overrides and keep-last-good, and run cost for fallbacks, subagents, unknown models and the mock brain |
+| `evals.test.ts`, `evals-report.test.ts` | The [evals](evals.md) themselves: every grader accepts its reference and refuses wrong answers, attacks by a scripted model are contained, and how scores are computed |
 | `backup.test.ts` | Backup, verify and restore round trips, encryption and tampering, the vault key rules, unsafe archive paths, restore refusals and reconciliation, schema creation and the schema version check |
 
 ## Add a tool
