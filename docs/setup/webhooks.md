@@ -9,7 +9,7 @@ In the control UI, open [**Webhooks**](../control-ui.md#webhooks) and press **Ad
 Or in the terminal:
 
 ```bash
-always-on webhook add github --type github --events issues.opened,pull_request.opened
+nightporter webhook add github --type github --events issues.opened,pull_request.opened
 ```
 
 This prints the address and a new secret. In the GitHub repository, under **Settings > Webhooks**, paste both and choose the content type `application/json`. GitHub's test ping is answered without starting a run.
@@ -17,10 +17,10 @@ This prints the address and a new secret. In the GitHub repository, under **Sett
 Stripe, Slack, Linear, Sentry and Standard Webhooks senders show you their secret instead. Pass it on stdin, so it stays out of your shell history:
 
 ```bash
-always-on webhook add stripe --type stripe --events invoice.payment_failed --secret-stdin < stripe-secret.txt
+nightporter webhook add stripe --type stripe --events invoice.payment_failed --secret-stdin < stripe-secret.txt
 ```
 
-`always-on webhook list` shows every webhook and its address, and `always-on webhook remove <name>` stops one. Changes apply at once, without a restart. With Docker, run the commands inside the container: `docker compose exec agent bun dist/cli.js webhook add ...` (with `-T` when the secret comes on stdin).
+`nightporter webhook list` shows every webhook and its address, and `nightporter webhook remove <name>` stops one. Changes apply at once, without a restart. With Docker, run the commands inside the container: `docker compose exec agent bun dist/cli.js webhook add ...` (with `-T` when the secret comes on stdin).
 
 | `--type` | Checks | Event names |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ Every event the agent takes starts a model run, so name the ones you want with `
 Then say what to do with them. The webhook's name is the events' source, so a [routine can start on it](../operations.md#start-on-an-event). Press **New routine for these events** on the webhook, or:
 
 ```bash
-always-on routine save --on github --where "event=issues.opened" --where "data.repository.full_name=me/app" \
+nightporter routine save --on github --where "event=issues.opened" --where "data.repository.full_name=me/app" \
   triage "Suggest a severity and an owner for this issue."
 ```
 
@@ -56,9 +56,9 @@ Events from webhooks are untrusted, whatever their signature: it proves that Git
 A service on the internet cannot reach your tailnet. [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) can publish a port for it. Give webhooks a port of their own, so the control UI stays private on 443:
 
 ```bash
-always-on config set ALLOW_FUNNEL_EVENTS=true        # then restart the agent
-sudo tailscale serve --bg unix:/run/always-on-agents/ui.sock
-sudo tailscale funnel --bg --https=8443 unix:/run/always-on-agents/ui.sock
+nightporter config set ALLOW_FUNNEL_EVENTS=true        # then restart the agent
+sudo tailscale serve --bg unix:/run/nightporter/ui.sock
+sudo tailscale funnel --bg --https=8443 unix:/run/nightporter/ui.sock
 ```
 
 The address is then `https://<machine>.<tailnet>.ts.net:8443/hooks/<name>`. Funnel allows ports 443, 8443 and 10000, and your tailnet policy must allow Funnel for this machine. Set up [Tailscale](tailscale.md) first.
@@ -79,7 +79,7 @@ The commands edit `DATA_DIR/webhooks.json`, which you can also write yourself. S
 | `enabled` | `false` turns it off and keeps the entry. |
 | `header`, `prefix`, `encoding` | For `hmac` and `token`, as above. |
 
-Names are up to 30 lowercase letters, digits and hyphens. An entry with a mistake is left out and the others keep working; `always-on webhook list`, `always-on doctor` and **Webhooks** in the control UI say what is wrong.
+Names are up to 30 lowercase letters, digits and hyphens. An entry with a mistake is left out and the others keep working; `nightporter webhook list`, `nightporter doctor` and **Webhooks** in the control UI say what is wrong.
 
 ## When it does not work
 
@@ -88,6 +88,6 @@ Names are up to 30 lowercase letters, digits and hyphens. An entry with a mistak
 - **404 unknown webhook:** no entry has that name, it is turned off, or it has a mistake.
 - **415:** the service sends form data. Choose JSON as its content type.
 - **429:** more than 120 requests in a minute from one address.
-- **503:** the secret cannot be read. `always-on doctor` says why.
+- **503:** the secret cannot be read. `nightporter doctor` says why.
 
 A repeated delivery is stored once. For services that do not sign a time or an ID (GitHub, Sentry, `hmac`, `token`), the body itself is compared, so a captured request cannot be replayed while the first event is still kept (`RETENTION_DAYS`).

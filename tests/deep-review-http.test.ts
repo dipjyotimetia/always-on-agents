@@ -37,7 +37,7 @@ let runtime: Runtime;
 let servers: Server[];
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-deep-http-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-deep-http-"));
   servers = [];
   runtime = createRuntime({
     config: {
@@ -431,7 +431,7 @@ describe("guessing the operator secret", () => {
     for (let i = 0; i < 7; i += 1) await get(base, "/api/dashboard", wrong);
     const host = new URL(base).host;
     expect(
-      (await get(base, "/api/dashboard", { ...wrong, host, cookie: `aoa_session=${session?.token}` })).status,
+      (await get(base, "/api/dashboard", { ...wrong, host, cookie: `nightporter_session=${session?.token}` })).status,
     ).toBe(200);
 
     const tailscale: TailscaleClient = {
@@ -450,7 +450,7 @@ describe("guessing the operator secret", () => {
         ...limit,
         tailscaleUsers: ["me@example.com"],
         tailscaleHostname: "atlas.tail1.ts.net",
-        tailscaleServeSocket: "/run/aoa/ui.sock",
+        tailscaleServeSocket: "/run/nightporter/ui.sock",
       },
       { serveListener: true, tailscale },
     );
@@ -500,7 +500,12 @@ describe("request validation", () => {
     mkdirSync(path.join(runtime.config.memoryDir, "goals"), { recursive: true });
     expect((await get(base, "/api/memory/file?path=goals", { "x-approval-secret": SECRET })).status).toBe(400);
     const { host } = new URL(base);
-    const large = await post(base, "/api/auth/login", { password: "x".repeat(2_000) }, { host, "x-aoa-csrf": "1" });
+    const large = await post(
+      base,
+      "/api/auth/login",
+      { password: "x".repeat(2_000) },
+      { host, "x-nightporter-csrf": "1" },
+    );
     expect(large.status).toBe(413);
   });
 });
@@ -675,7 +680,7 @@ it("chat refuses a session name that the control UI could not open", async () =>
     env: {
       PATH: process.env["PATH"] ?? "",
       HOME: root,
-      AOA_ENV_FILE: "none",
+      NIGHTPORTER_ENV_FILE: "none",
       DATA_DIR: path.join(root, "chat"),
       APPROVAL_SECRET: SECRET,
       BRAIN: "mock",

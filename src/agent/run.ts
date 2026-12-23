@@ -94,7 +94,7 @@ export function finishWithoutModel(
 ): RunResult {
   const usage = noUsage();
   const guard = opts.guard ?? (<T>(work: () => T): T => work());
-  opts.runSpan?.set({ "aoa.model_skipped": true, "aoa.turns": 0 });
+  opts.runSpan?.set({ "nightporter.model_skipped": true, "nightporter.turns": 0 });
   guard(() => {
     effect?.();
     logRun(opts.db, { ...opts, outcome, usage });

@@ -141,7 +141,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         if (approvals !== "on") {
           await client.send(
             channelId,
-            "Clearing the untrusted-content mark is off in Discord (DISCORD_APPROVALS). Use the control UI or `always-on untaint`.",
+            "Clearing the untrusted-content mark is off in Discord (DISCORD_APPROVALS). Use the control UI or `nightporter untaint`.",
           );
           return true;
         }

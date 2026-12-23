@@ -98,14 +98,14 @@ const NOOP_SPAN: SpanHandle = {
   fail() {},
 };
 
-const INHERIT_KEY = createContextKey("aoa.telemetry.inherit");
+const INHERIT_KEY = createContextKey("nightporter.telemetry.inherit");
 
 const propagator = new W3CTraceContextPropagator();
 
 function makeHandle(target: Span, current: State, trust: TrustNode): SpanHandle {
   const traceId = target.spanContext().traceId;
   const withheld = (reason: "untrusted_session" | "untrusted_source") => {
-    target.setAttribute("aoa.content.withheld", reason);
+    target.setAttribute("nightporter.content.withheld", reason);
   };
   /** Text every destination sees: redacted, masked, cut, and withheld in an untrusted context. */
   const shortText = (raw: string, max: number): string => {

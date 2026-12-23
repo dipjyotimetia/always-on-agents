@@ -13,7 +13,7 @@ import { collectUi, referencedAssets } from "../scripts/build-native.js";
 
 let root: string;
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-dist-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-dist-"));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -50,11 +50,11 @@ describe("settings file", () => {
   it("fills in missing variables without overriding the environment", () => {
     const file = path.join(root, "agent.env");
     writeFileSync(file, "BRAIN=mock\nPORT=9999\n");
-    const env: NodeJS.ProcessEnv = { AOA_ENV_FILE: file, PORT: "8000" };
+    const env: NodeJS.ProcessEnv = { NIGHTPORTER_ENV_FILE: file, PORT: "8000" };
     expect(loadEnvFile(env)).toBe(file);
     expect(env["BRAIN"]).toBe("mock");
     expect(env["PORT"]).toBe("8000");
-    expect(loadEnvFile({ AOA_ENV_FILE: "none" })).toBeUndefined();
+    expect(loadEnvFile({ NIGHTPORTER_ENV_FILE: "none" })).toBeUndefined();
   });
 });
 
@@ -76,7 +76,7 @@ describe("init and version commands", () => {
     const [code, stdout, stderr] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
     return { code, stdout, stderr };
   }
-  const envFile = () => path.join(root, "config", "always-on", "agent.env");
+  const envFile = () => path.join(root, "config", "nightporter", "agent.env");
 
   it("prints the version", async () => {
     const plain = await cli(["--version"]);
@@ -89,7 +89,7 @@ describe("init and version commands", () => {
   it("refuses a bare start without settings when not on a terminal", async () => {
     const result = await cli([]);
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain("always-on init");
+    expect(result.stderr).toContain("nightporter init");
   });
 
   it("creates private per-user settings once and keeps them on rerun", async () => {
@@ -101,7 +101,7 @@ describe("init and version commands", () => {
       provider: "anthropic",
       missing: ["ANTHROPIC_API_KEY"],
       passwordConfigured: false,
-      dataDir: path.join(root, "share", "always-on", "data"),
+      dataDir: path.join(root, "share", "nightporter", "data"),
       existingState: false,
     });
     expect(statSync(envFile()).mode & 0o777).toBe(0o600);
@@ -162,7 +162,7 @@ describe("init and version commands", () => {
       stderr: "pipe",
     });
     expect(await setup.exited).toBe(0);
-    const verifier = path.join(root, "share", "always-on", "data", "operator.argon2");
+    const verifier = path.join(root, "share", "nightporter", "data", "operator.argon2");
     const before = readFileSync(verifier, "utf8");
     const again = await cli(["init", "--non-interactive", "--json"]);
     expect(JSON.parse(again.stdout)).toMatchObject({ passwordConfigured: true });

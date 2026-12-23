@@ -1,10 +1,10 @@
 #!/bin/sh
-# The CLI inside the sandbox, for example `always-on doctor`. The first call makes the
+# The CLI inside the sandbox, for example `nightporter doctor`. The first call makes the
 # two secrets the service needs and keeps them in the data volume, which the agent's
 # file tools and sandboxed commands cannot read.
 set -eu
 umask 077
-data="${DATA_DIR:-/var/lib/always-on-agents/data}"
+data="${DATA_DIR:-/var/lib/nightporter/data}"
 secrets="$data/service.env"
 mkdir -p "$data"
 if [ ! -s "$secrets" ]; then

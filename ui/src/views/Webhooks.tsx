@@ -44,7 +44,7 @@ const NEW = "new webhook";
 /** What an edited webhook is kept under. */
 const webhookForm = (name: string | undefined) => (name === undefined ? NEW : `webhook:${name}`);
 const GUIDE =
-  "https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/webhooks.md#let-services-on-the-internet-reach-it";
+  "https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/webhooks.md#let-services-on-the-internet-reach-it";
 
 function state(hook: WebhookRow): { tone: Tone; text: string } {
   if (!hook.enabled) return { tone: "neutral", text: "off" };

@@ -23,7 +23,7 @@ let root: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-ui-gaps-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-ui-gaps-"));
   runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"),

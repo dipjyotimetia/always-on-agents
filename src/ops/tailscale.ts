@@ -24,7 +24,7 @@ export type TailnetServe = {
   funnel: string[];
   /** host:port pairs served on the tailnet. */
   web: string[];
-  /** Proxy targets, e.g. http://127.0.0.1:8787 or unix:/run/always-on/serve.sock. */
+  /** Proxy targets, e.g. http://127.0.0.1:8787 or unix:/run/nightporter/serve.sock. */
   targets: string[];
 };
 

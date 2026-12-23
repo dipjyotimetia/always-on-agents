@@ -18,7 +18,7 @@ let port: number;
 let stop: () => Promise<unknown>;
 
 beforeEach(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-compress-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-compress-"));
   const uiDir = path.join(root, "ui");
   mkdirSync(path.join(uiDir, "assets"), { recursive: true });
   writeFileSync(path.join(uiDir, "index.html"), "<!doctype html><title>x</title>");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# One-command install of always-on-agents with Docker Compose.
+# One-command install of Nightporter with Docker Compose.
 #
-#   curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/setup.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/setup.sh | bash
 #   ./scripts/setup.sh [options]            # from a clone
 #   ./scripts/setup.sh update               # backup, new image, undo if it does not start
 #   ./scripts/setup.sh uninstall
@@ -18,21 +18,21 @@
 
 set -euo pipefail
 
-AOA_REPO="${AOA_REPO:-dipjyotimetia/always-on-agents}"
+NIGHTPORTER_REPO="${NIGHTPORTER_REPO:-dipjyotimetia/nightporter}"
 # Set explicitly to pin the downloaded files; otherwise a versioned image
 # (X.Y.Z or X.Y.Z-nobrowser) selects the matching vX.Y.Z files, else main.
-AOA_REF_EXPLICIT="${AOA_REF:-}"
-AOA_REF="${AOA_REF:-main}"
-AOA_DEFAULT_IMAGE_REPO="ghcr.io/dipjyotimetia/always-on-agents"
-AOA_LOCAL_IMAGE="always-on-agents:local"
+NIGHTPORTER_REF_EXPLICIT="${NIGHTPORTER_REF:-}"
+NIGHTPORTER_REF="${NIGHTPORTER_REF:-main}"
+NIGHTPORTER_DEFAULT_IMAGE_REPO="ghcr.io/dipjyotimetia/nightporter"
+NIGHTPORTER_LOCAL_IMAGE="nightporter:local"
 # env_file with `required:` in compose.yaml needs Compose 2.24.0 or later.
 MIN_COMPOSE_VERSION="2.24.0"
 OTEL_LGTM_ENDPOINT="http://otel-lgtm:4318"
 
-# Files an install directory needs; fetched from AOA_REF when there is no checkout.
-AOA_FILES="compose.yaml compose.sandbox.yaml compose.langfuse.yaml .env.example
+# Files an install directory needs; fetched from NIGHTPORTER_REF when there is no checkout.
+NIGHTPORTER_FILES="compose.yaml compose.sandbox.yaml compose.langfuse.yaml .env.example
 deploy/docker/tailscale-serve.json deploy/docker/tailscale-serve-funnel.json deploy/grafana/dashboards.yaml
-deploy/grafana/dashboards/always-on-agents.json scripts/setup.sh"
+deploy/grafana/dashboards/nightporter.json scripts/setup.sh"
 
 # ----------------------------------------------------------------------------
 # Output
@@ -55,7 +55,7 @@ Usage: setup.sh [install] [options]
        setup.sh uninstall [--dir DIR] [--purge] [--yes]
        setup.sh backup [--dir DIR] [--out FILE] [--passphrase-file FILE]
 
-Installs always-on-agents with Docker Compose: writes .env with generated
+Installs Nightporter with Docker Compose: writes .env with generated
 secrets, starts the stack and waits until the agent is ready.
 
 Options:
@@ -79,14 +79,14 @@ Options:
                          the previous pin and the running stack.
   --port PORT            Host port for the control UI (default 8787, loopback only).
   --dir DIR              Install directory (default: the checkout this script is
-                         in, otherwise $AOA_HOME or ~/always-on-agents).
+                         in, otherwise $NIGHTPORTER_HOME or ~/nightporter).
   --no-start             Write the configuration only.
   --yes, -y              Do not ask; use defaults (mock when no key is available).
   --show-secret          Print the generated operator secret and passwords at the end.
   --skip-backup          With update: do not back up first.
   --purge                With uninstall: also delete the data volumes.
   --out FILE             With backup: where to save the archive on this host
-                         (default DIR/backups/always-on-agents-<time>.aoa, mode 0600).
+                         (default DIR/backups/nightporter-<time>.npbak, mode 0600).
   --passphrase-file FILE With backup: encrypt with the passphrase in FILE (or set
                          BACKUP_PASSPHRASE). Without one the vault key is left out.
   -h, --help             Show this help.
@@ -94,10 +94,10 @@ Options:
 Without a terminal (or with --yes), a missing image never switches channels or
 falls back to a source build: the run stops and says what to choose.
 
-Environment: AOA_REF (git ref for downloaded files; default the vX.Y.Z tag of a
-versioned --image, else main), AOA_REPO,
-AOA_RAW_BASE (where to download them from instead of GitHub), AOA_HOME,
-AOA_IMAGE, AOA_WAIT_SECONDS (default 180), GRAFANA_PORT, LANGFUSE_PORT,
+Environment: NIGHTPORTER_REF (git ref for downloaded files; default the vX.Y.Z tag of a
+versioned --image, else main), NIGHTPORTER_REPO,
+NIGHTPORTER_RAW_BASE (where to download them from instead of GitHub), NIGHTPORTER_HOME,
+NIGHTPORTER_IMAGE, NIGHTPORTER_WAIT_SECONDS (default 180), GRAFANA_PORT, LANGFUSE_PORT,
 LANGFUSE_INIT_USER_EMAIL, NO_COLOR.
 EOF
 }
@@ -287,7 +287,7 @@ dc() { # docker compose in the install directory, with .env authoritative
   local args="" k
   for k in $COMPOSE_ENV_UNSET; do args="$args -u $k"; done
   # shellcheck disable=SC2086 # word splitting of the -u list is intended
-  (cd "$AOA_DIR" && env $args docker compose "$@")
+  (cd "$NIGHTPORTER_DIR" && env $args docker compose "$@")
 }
 
 refresh_compose_env() { COMPOSE_ENV_UNSET="$(env_keys | sort -u | tr '\n' ' ')"; }
@@ -319,7 +319,7 @@ preflight_docker() {
 REFRESHED_FILES="" # "<rel>:<stamp>" of the files install_files replaced, for restore_files
 CHECKOUT=""
 SCRIPT_HOME="" # an install directory holding this script (scripts/setup.sh)
-AOA_DIR=""
+NIGHTPORTER_DIR=""
 MODE="" # in-place | copy | download
 
 detect_checkout() {
@@ -332,7 +332,7 @@ detect_checkout() {
 }
 
 fetch_file() { # fetch_file REL DEST
-  local url="${AOA_RAW_BASE:-https://raw.githubusercontent.com/$AOA_REPO/$AOA_REF}/$1"
+  local url="${NIGHTPORTER_RAW_BASE:-https://raw.githubusercontent.com/$NIGHTPORTER_REPO/$NIGHTPORTER_REF}/$1"
   mkdir -p "$(dirname "$2")"
   if have curl; then
     curl -fsSL --retry 3 -o "$2" "$url" </dev/null
@@ -344,21 +344,21 @@ fetch_file() { # fetch_file REL DEST
 }
 
 # install_files REFRESH: copy (from a checkout) or download the compose files
-# into AOA_DIR. Existing files are kept unless REFRESH is true; a refreshed
+# into NIGHTPORTER_DIR. Existing files are kept unless REFRESH is true; a refreshed
 # file that changed is backed up first.
 install_files() {
   local refresh="$1" rel dest tmp stamp
   [ "$MODE" = in-place ] && return 0
   stamp="$(date +%Y%m%d%H%M%S)"
-  for rel in $AOA_FILES; do
-    dest="$AOA_DIR/$rel"
+  for rel in $NIGHTPORTER_FILES; do
+    dest="$NIGHTPORTER_DIR/$rel"
     if [ -f "$dest" ] && [ "$refresh" != true ]; then continue; fi
     tmp="$dest.new.$$"
     mkdir -p "$(dirname "$dest")"
     if [ "$MODE" = copy ]; then
       cp "$CHECKOUT/$rel" "$tmp"
     else
-      fetch_file "$rel" "$tmp" || { rm -f "$tmp"; die "Could not download $rel from $AOA_REPO@$AOA_REF"; }
+      fetch_file "$rel" "$tmp" || { rm -f "$tmp"; die "Could not download $rel from $NIGHTPORTER_REPO@$NIGHTPORTER_REF"; }
     fi
     if [ -f "$dest" ]; then
       if cmp -s "$tmp" "$dest"; then rm -f "$tmp" && continue; fi
@@ -368,7 +368,7 @@ install_files() {
     fi
     mv "$tmp" "$dest"
   done
-  chmod +x "$AOA_DIR/scripts/setup.sh" 2>/dev/null || true
+  chmod +x "$NIGHTPORTER_DIR/scripts/setup.sh" 2>/dev/null || true
 }
 
 # Put back the compose files that install_files replaced in this run.
@@ -376,27 +376,27 @@ restore_files() {
   local item rel
   for item in $REFRESHED_FILES; do
     rel="${item%:*}"
-    mv "$AOA_DIR/$rel.bak.${item##*:}" "$AOA_DIR/$rel"
+    mv "$NIGHTPORTER_DIR/$rel.bak.${item##*:}" "$NIGHTPORTER_DIR/$rel"
   done
   REFRESHED_FILES=""
 }
 
 resolve_dir() {
   detect_checkout
-  local d="${OPT_DIR:-${AOA_HOME:-}}"
+  local d="${OPT_DIR:-${NIGHTPORTER_HOME:-}}"
   if [ -z "$d" ]; then
     if [ -n "$CHECKOUT" ]; then d="$CHECKOUT"
     elif [ -n "$SCRIPT_HOME" ]; then d="$SCRIPT_HOME"
-    else d="$HOME/always-on-agents"; fi
+    else d="$HOME/nightporter"; fi
   fi
   case "$d" in "~"/*) d="$HOME/${d#"~/"}" ;; esac
   mkdir -p "$d"
-  AOA_DIR="$(cd "$d" && pwd -P)"
-  if [ -n "$CHECKOUT" ] && [ "$AOA_DIR" = "$CHECKOUT" ]; then MODE=in-place
+  NIGHTPORTER_DIR="$(cd "$d" && pwd -P)"
+  if [ -n "$CHECKOUT" ] && [ "$NIGHTPORTER_DIR" = "$CHECKOUT" ]; then MODE=in-place
   elif [ -n "$CHECKOUT" ]; then MODE=copy
-  elif [ -f "$AOA_DIR/Dockerfile" ] && [ -d "$AOA_DIR/src" ]; then CHECKOUT="$AOA_DIR" MODE=in-place
+  elif [ -f "$NIGHTPORTER_DIR/Dockerfile" ] && [ -d "$NIGHTPORTER_DIR/src" ]; then CHECKOUT="$NIGHTPORTER_DIR" MODE=in-place
   else MODE=download; fi
-  ENV_FILE="$AOA_DIR/.env"
+  ENV_FILE="$NIGHTPORTER_DIR/.env"
 }
 
 # Where `docker compose build` finds the source.
@@ -404,7 +404,7 @@ build_context() {
   case "$MODE" in
     in-place) printf '.' ;;
     copy) printf '%s' "$CHECKOUT" ;;
-    download) printf 'https://github.com/%s.git#%s' "$AOA_REPO" "$AOA_REF" ;;
+    download) printf 'https://github.com/%s.git#%s' "$NIGHTPORTER_REPO" "$NIGHTPORTER_REF" ;;
   esac
 }
 
@@ -500,7 +500,7 @@ configure() {
     new=true
     ENV_BACKED_UP=true # nothing to back up yet
     (umask 077 && cat >"$ENV_FILE" <<'EOF'
-# always-on-agents settings for Docker Compose, written by scripts/setup.sh.
+# Nightporter settings for Docker Compose, written by scripts/setup.sh.
 # Compose reads this file for ${VAR} interpolation and passes it to the agent
 # container (env_file). .env.example lists every other setting.
 # Keep it private: it holds the operator secret and, if set, your model key.
@@ -559,7 +559,7 @@ EOF
     on) profiles="$(list_add "$profiles" , observability)" ;;
     off) profiles="$(list_remove "$profiles" , observability)" ;;
   esac
-  if [ -f "$AOA_DIR/compose.override.yaml" ]; then files="$(list_add "$files" : compose.override.yaml)"; fi
+  if [ -f "$NIGHTPORTER_DIR/compose.override.yaml" ]; then files="$(list_add "$files" : compose.override.yaml)"; fi
   env_set COMPOSE_FILE "$files"
   if [ -n "$profiles" ] || [ -n "$(env_get COMPOSE_PROFILES)" ]; then env_set COMPOSE_PROFILES "$profiles"; fi
 
@@ -600,7 +600,7 @@ EOF
     env_default LANGFUSE_NEXTAUTH_SECRET "$(rand_hex 32)"
     env_default LANGFUSE_PUBLIC_KEY "pk-lf-$(rand_hex 16)"
     env_default LANGFUSE_SECRET_KEY "sk-lf-$(rand_hex 16)"
-    env_default LANGFUSE_INIT_USER_EMAIL "${LANGFUSE_INIT_USER_EMAIL:-admin@always-on-agents.local}"
+    env_default LANGFUSE_INIT_USER_EMAIL "${LANGFUSE_INIT_USER_EMAIL:-admin@nightporter.local}"
     # Letters, digits and a symbol, as Langfuse's password rules ask.
     env_default LANGFUSE_INIT_USER_PASSWORD "$(rand_hex 12)-Lf1"
     # Self-hosted, so traces stay on this machine: capture prompts and tool output.
@@ -625,11 +625,11 @@ EOF
   if [ -n "$img" ]; then
     # Saved by ensure_image once the image is on this machine, so a failed pull
     # leaves the previous pin. Without a start there is nothing to verify.
-    if [ "$OPT_START" = false ]; then env_set AOA_IMAGE "$img"; fi
-  elif [ "$OPT_NO_BROWSER" = true ] && [ -z "$(env_get AOA_IMAGE)" ]; then
-    env_set AOA_IMAGE "$AOA_DEFAULT_IMAGE_REPO:latest-nobrowser"
+    if [ "$OPT_START" = false ]; then env_set NIGHTPORTER_IMAGE "$img"; fi
+  elif [ "$OPT_NO_BROWSER" = true ] && [ -z "$(env_get NIGHTPORTER_IMAGE)" ]; then
+    env_set NIGHTPORTER_IMAGE "$NIGHTPORTER_DEFAULT_IMAGE_REPO:latest-nobrowser"
   fi
-  if [ "$MODE" != in-place ]; then env_default AOA_BUILD_CONTEXT "$(build_context)"; fi
+  if [ "$MODE" != in-place ]; then env_default NIGHTPORTER_BUILD_CONTEXT "$(build_context)"; fi
 
   if [ "$new" = true ]; then
     say "Wrote $ENV_FILE (mode 0600)."
@@ -647,25 +647,25 @@ grafana_trace_url() { # Grafana Explore on the Tempo datasource, with {traceId} 
 
 default_image() {
   if [ "$(env_get INSTALL_BROWSER)" = false ]; then
-    printf '%s:latest-nobrowser' "$AOA_DEFAULT_IMAGE_REPO"
+    printf '%s:latest-nobrowser' "$NIGHTPORTER_DEFAULT_IMAGE_REPO"
   else
-    printf '%s:latest' "$AOA_DEFAULT_IMAGE_REPO"
+    printf '%s:latest' "$NIGHTPORTER_DEFAULT_IMAGE_REPO"
   fi
 }
 
 current_image() {
   local img
   if [ -n "$OPT_IMAGE" ]; then printf '%s' "$OPT_IMAGE" && return; fi
-  img="$(env_get AOA_IMAGE)"
+  img="$(env_get NIGHTPORTER_IMAGE)"
   if [ -n "$img" ]; then printf '%s' "$img"; else default_image; fi
 }
 
 # The release version in a published image reference (0.1.0 for REPO:0.1.0-nobrowser).
 image_release() {
   local tag
-  case "$1" in "$AOA_DEFAULT_IMAGE_REPO":*) ;; *) return 0 ;; esac
+  case "$1" in "$NIGHTPORTER_DEFAULT_IMAGE_REPO":*) ;; *) return 0 ;; esac
   case "$1" in *@*) return 0 ;; esac
-  tag="${1#"$AOA_DEFAULT_IMAGE_REPO":}"
+  tag="${1#"$NIGHTPORTER_DEFAULT_IMAGE_REPO":}"
   tag="${tag%-nobrowser}"
   if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf '%s' "$tag"; fi
 }
@@ -674,21 +674,21 @@ image_release() {
 # pinned runtime never runs with unreviewed files from the development branch.
 select_files_ref() {
   local release
-  [ -z "$AOA_REF_EXPLICIT" ] || return 0
+  [ -z "$NIGHTPORTER_REF_EXPLICIT" ] || return 0
   release="$(image_release "$(current_image)")"
-  if [ -n "$release" ]; then AOA_REF="v$release"; fi
+  if [ -n "$release" ]; then NIGHTPORTER_REF="v$release"; fi
 }
 
 # Moving stable aliases chosen by default (not an explicit --image).
 is_stable_alias() {
   case "$1" in
-    "$AOA_DEFAULT_IMAGE_REPO:latest" | "$AOA_DEFAULT_IMAGE_REPO:latest-nobrowser") return 0 ;;
+    "$NIGHTPORTER_DEFAULT_IMAGE_REPO:latest" | "$NIGHTPORTER_DEFAULT_IMAGE_REPO:latest-nobrowser") return 0 ;;
   esac
   return 1
 }
 
 is_edge() {
-  case "$1" in "$AOA_DEFAULT_IMAGE_REPO:edge" | "$AOA_DEFAULT_IMAGE_REPO:edge-nobrowser") return 0 ;; esac
+  case "$1" in "$NIGHTPORTER_DEFAULT_IMAGE_REPO:edge" | "$NIGHTPORTER_DEFAULT_IMAGE_REPO:edge-nobrowser") return 0 ;; esac
   return 1
 }
 
@@ -707,7 +707,7 @@ pull_image() { # pull_image REF -> 0 when pulled; the error is in PULL_ERROR
 
 # Save the image that is now available locally as the installation's pin.
 pin_image() {
-  env_set AOA_IMAGE "$1"
+  env_set NIGHTPORTER_IMAGE "$1"
   refresh_compose_env
 }
 
@@ -715,7 +715,7 @@ pin_image() {
 # registry is unreachable). Ask what to do; never switch channels unattended.
 stable_unavailable() {
   local img="$1" edge choice cached=false
-  edge="$AOA_DEFAULT_IMAGE_REPO:edge${img#"$AOA_DEFAULT_IMAGE_REPO:latest"}"
+  edge="$NIGHTPORTER_DEFAULT_IMAGE_REPO:edge${img#"$NIGHTPORTER_DEFAULT_IMAGE_REPO:latest"}"
   if image_cached "$img"; then cached=true; fi
   if ! tty_ok; then
     if [ "$cached" = true ]; then
@@ -769,22 +769,22 @@ check_ports() {
 
 build_image() {
   local ctx previous rev=""
-  ctx="$(env_get AOA_BUILD_CONTEXT)"
+  ctx="$(env_get NIGHTPORTER_BUILD_CONTEXT)"
   if [ -n "$CHECKOUT" ] && have git; then
     rev="$(git -C "$CHECKOUT" rev-parse HEAD 2>/dev/null || true)"
     if [ -n "$rev" ] && [ -n "$(git -C "$CHECKOUT" status --porcelain 2>/dev/null || true)" ]; then rev="$rev-dirty"; fi
   fi
   case "${ctx:-}" in *"#"*) [ -n "$rev" ] || rev="${ctx##*#}" ;; esac
   # Record what the local tag was built from: the source revision and browser choice.
-  env_set AOA_BUILD_REVISION "${rev:-unknown}"
+  env_set NIGHTPORTER_BUILD_REVISION "${rev:-unknown}"
   env_default INSTALL_BROWSER true
-  # Compose tags the build with AOA_IMAGE, so point it at the local tag first:
+  # Compose tags the build with NIGHTPORTER_IMAGE, so point it at the local tag first:
   # a source build must never be tagged as a published image.
-  previous="$(env_get AOA_IMAGE)"
-  pin_image "$AOA_LOCAL_IMAGE"
-  step "Building $AOA_LOCAL_IMAGE from ${ctx:-$AOA_DIR} at ${rev:-an unknown revision}, browser $(env_get INSTALL_BROWSER) (several minutes the first time)"
+  previous="$(env_get NIGHTPORTER_IMAGE)"
+  pin_image "$NIGHTPORTER_LOCAL_IMAGE"
+  step "Building $NIGHTPORTER_LOCAL_IMAGE from ${ctx:-$NIGHTPORTER_DIR} at ${rev:-an unknown revision}, browser $(env_get INSTALL_BROWSER) (several minutes the first time)"
   if ! dc build agent </dev/null; then
-    if [ -n "$previous" ]; then pin_image "$previous"; else env_unset_if AOA_IMAGE "$AOA_LOCAL_IMAGE"; refresh_compose_env; fi
+    if [ -n "$previous" ]; then pin_image "$previous"; else env_unset_if NIGHTPORTER_IMAGE "$NIGHTPORTER_LOCAL_IMAGE"; refresh_compose_env; fi
     die "The image build failed. See the output above; docs/setup/docker.md#build-from-source has the details."
   fi
 }
@@ -795,7 +795,7 @@ ensure_image() {
   local img saved
   img="$(current_image)"
   if [ "$OPT_BUILD" = true ]; then build_image; return; fi
-  if [ "$img" = "$AOA_LOCAL_IMAGE" ]; then
+  if [ "$img" = "$NIGHTPORTER_LOCAL_IMAGE" ]; then
     # An earlier run built locally. Outside a checkout, switch to the published
     # image once it can be pulled; in a checkout keep building from source.
     if [ "$MODE" != in-place ] && [ -z "$OPT_IMAGE" ]; then
@@ -806,13 +806,13 @@ ensure_image() {
         return
       fi
     fi
-    step "Rebuilding $AOA_LOCAL_IMAGE from source"
+    step "Rebuilding $NIGHTPORTER_LOCAL_IMAGE from source"
     build_image
     return
   fi
   case "$img" in
     */*) ;;
-    *) # A bare local name such as always-on-agents:ci: nothing to pull.
+    *) # A bare local name such as nightporter:ci: nothing to pull.
       if image_cached "$img"; then
         say "Using the local image $img"
         pin_image "$img"
@@ -821,7 +821,7 @@ ensure_image() {
       ;;
   esac
   if is_edge "$img" && [ -z "$OPT_IMAGE" ]; then
-    say "This installation follows the development channel ($img). For stable releases run: ./scripts/setup.sh update --image $AOA_DEFAULT_IMAGE_REPO:latest${img#"$AOA_DEFAULT_IMAGE_REPO:edge"}"
+    say "This installation follows the development channel ($img). For stable releases run: ./scripts/setup.sh update --image $NIGHTPORTER_DEFAULT_IMAGE_REPO:latest${img#"$NIGHTPORTER_DEFAULT_IMAGE_REPO:edge"}"
   fi
   step "Pulling $img"
   if pull_image "$img"; then pin_image "$img" && return; fi
@@ -831,13 +831,13 @@ ensure_image() {
   fi
   # An explicit version, digest, channel or custom image: never substitute
   # another one, never fall through to a source build, and keep the old pin.
-  saved="$(env_get AOA_IMAGE)"
+  saved="$(env_get NIGHTPORTER_IMAGE)"
   say "$PULL_ERROR"
   die "Could not pull $img. The saved image (${saved:-the default}) and any running containers are unchanged. Retry when the registry is reachable, or choose another image with --image."
 }
 
 wait_ready() {
-  local deadline cid secs="${AOA_WAIT_SECONDS:-180}"
+  local deadline cid secs="${NIGHTPORTER_WAIT_SECONDS:-180}"
   deadline=$(($(date +%s) + secs))
   step "Waiting for the agent to report ready (up to ${secs}s)"
   while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -885,12 +885,12 @@ undo_update() {
   if dc up -d --no-build </dev/null && wait_ready; then
     die "The update did not start, so the previous version is running again. The log above says why.$where"
   fi
-  die "The update did not start, and the previous version did not come back either. See: cd $AOA_DIR && docker compose logs agent.$where"
+  die "The update did not start, and the previous version did not come back either. See: cd $NIGHTPORTER_DIR && docker compose logs agent.$where"
 }
 
 start_stack() {
   refresh_compose_env
-  dc config -q </dev/null || die "docker compose rejected the configuration in $AOA_DIR (see above)."
+  dc config -q </dev/null || die "docker compose rejected the configuration in $NIGHTPORTER_DIR (see above)."
   check_ports
   ensure_image
   step "Pulling the other images"
@@ -910,7 +910,7 @@ start_stack() {
     say ""
     dc logs --tail 80 agent </dev/null >&2 || true
     undo_update
-    die "The agent did not report ready in time. Check the logs above, then: cd $AOA_DIR && docker compose logs -f agent"
+    die "The agent did not report ready in time. Check the logs above, then: cd $NIGHTPORTER_DIR && docker compose logs -f agent"
   fi
   say "${C_GRN}The agent is ready.${C_OFF}"
   if [ "$WITH_OBSERVABILITY" = true ] && ! wait_http "http://127.0.0.1:$GRAFANA_UI_PORT/api/health" 90; then
@@ -925,9 +925,9 @@ start_stack() {
 
 summary() {
   local started="$1" cdcmd
-  cdcmd="cd $AOA_DIR"
+  cdcmd="cd $NIGHTPORTER_DIR"
   say ""
-  say "${C_BOLD}always-on-agents${C_OFF} in $AOA_DIR"
+  say "${C_BOLD}nightporter${C_OFF} in $NIGHTPORTER_DIR"
   say ""
   say "  Control UI     http://localhost:$UI_PORT/ui"
   say "  Sign in with   Your operator password, or APPROVAL_SECRET from $ENV_FILE if no password is set"
@@ -964,7 +964,7 @@ summary() {
   say "  ./scripts/setup.sh backup --passphrase-file FILE           # encrypted backup saved on this host"
   say "  ./scripts/setup.sh uninstall                               # remove the containers (asks before deleting data)"
   say ""
-  say "Docs: https://github.com/$AOA_REPO/blob/main/docs/setup/quickstart.md"
+  say "Docs: https://github.com/$NIGHTPORTER_REPO/blob/main/docs/setup/quickstart.md"
 }
 
 # ----------------------------------------------------------------------------
@@ -972,7 +972,7 @@ summary() {
 
 cmd_install() {
   select_files_ref
-  step "Installing into $AOA_DIR ($MODE)"
+  step "Installing into $NIGHTPORTER_DIR ($MODE)"
   if [ "$OPT_START" = true ]; then preflight_docker; fi
   install_files false
   configure
@@ -991,19 +991,19 @@ cmd_install() {
   else
     if have docker && docker compose version >/dev/null 2>&1; then
       refresh_compose_env
-      dc config -q </dev/null || die "docker compose rejected the configuration in $AOA_DIR (see above)."
+      dc config -q </dev/null || die "docker compose rejected the configuration in $NIGHTPORTER_DIR (see above)."
     fi
     summary false
   fi
 }
 
 cmd_update() {
-  [ -f "$ENV_FILE" ] || die "No .env in $AOA_DIR. Run the install first."
+  [ -f "$ENV_FILE" ] || die "No .env in $NIGHTPORTER_DIR. Run the install first."
   preflight_docker
   refresh_compose_env
   if service_running agent; then
     OLD_IMAGE_ID="$(docker inspect -f '{{.Image}}' "$(dc ps -q agent </dev/null)" 2>/dev/null </dev/null || true)"
-    OLD_PIN="$(env_get AOA_IMAGE)"
+    OLD_PIN="$(env_get NIGHTPORTER_IMAGE)"
     if [ "$OPT_SKIP_BACKUP" = false ]; then
       step "Backing up first"
       UPDATE_BACKUP="$(dc exec -T agent bun dist/cli.js backup --managed </dev/null)" ||
@@ -1018,7 +1018,7 @@ cmd_update() {
     say "Running from a checkout: update the source with git pull first; the compose files here are used as they are."
   else
     select_files_ref
-    step "Refreshing the compose files from $AOA_REPO@$AOA_REF"
+    step "Refreshing the compose files from $NIGHTPORTER_REPO@$NIGHTPORTER_REF"
     install_files true
   fi
   # Re-read options from .env without changing them.
@@ -1030,11 +1030,11 @@ cmd_update() {
 
 cmd_backup() {
   local out tmp
-  [ -f "$ENV_FILE" ] || die "No .env in $AOA_DIR. Run the install first."
+  [ -f "$ENV_FILE" ] || die "No .env in $NIGHTPORTER_DIR. Run the install first."
   preflight_docker
   refresh_compose_env
-  service_running agent || die "The agent container is not running. Start it with: cd $AOA_DIR && docker compose up -d"
-  out="${OPT_OUT:-$AOA_DIR/backups/always-on-agents-$(date -u +%Y%m%dT%H%M%SZ).aoa}"
+  service_running agent || die "The agent container is not running. Start it with: cd $NIGHTPORTER_DIR && docker compose up -d"
+  out="${OPT_OUT:-$NIGHTPORTER_DIR/backups/nightporter-$(date -u +%Y%m%dT%H%M%SZ).nightporter}"
   [ ! -e "$out" ] || die "$out already exists"
   if [ -n "$OPT_PASSPHRASE_FILE" ]; then
     [ -r "$OPT_PASSPHRASE_FILE" ] || die "Cannot read $OPT_PASSPHRASE_FILE"
@@ -1061,7 +1061,7 @@ cmd_backup() {
 
 cmd_uninstall() {
   local answer purge="$OPT_PURGE"
-  [ -f "$ENV_FILE" ] || die "No .env in $AOA_DIR; nothing to uninstall."
+  [ -f "$ENV_FILE" ] || die "No .env in $NIGHTPORTER_DIR; nothing to uninstall."
   preflight_docker
   refresh_compose_env
   if [ "$purge" = false ] && tty_ok; then
@@ -1076,8 +1076,8 @@ cmd_uninstall() {
     dc --profile observability --profile tailscale down --remove-orphans </dev/null
   fi
   say ""
-  say "Removed. $ENV_FILE and the files in $AOA_DIR are still there; delete them yourself if you no longer need them."
-  if [ "$purge" = false ]; then say "The data volumes are kept; remove them later with: cd $AOA_DIR && docker compose down --volumes"; fi
+  say "Removed. $ENV_FILE and the files in $NIGHTPORTER_DIR are still there; delete them yourself if you no longer need them."
+  if [ "$purge" = false ]; then say "The data volumes are kept; remove them later with: cd $NIGHTPORTER_DIR && docker compose down --volumes"; fi
 }
 
 # ----------------------------------------------------------------------------
@@ -1085,7 +1085,7 @@ cmd_uninstall() {
 main() {
   COMMAND=install
   OPT_PROVIDER="" OPT_SANDBOX="" OPT_LANGFUSE="" OPT_OBSERVABILITY=""
-  OPT_NO_BROWSER=false OPT_BUILD=false OPT_IMAGE="${AOA_IMAGE:-}" OPT_PORT="" OPT_DIR=""
+  OPT_NO_BROWSER=false OPT_BUILD=false OPT_IMAGE="${NIGHTPORTER_IMAGE:-}" OPT_PORT="" OPT_DIR=""
   OPT_START=true OPT_SHOW_SECRET=false OPT_PURGE=false OPT_SKIP_BACKUP=false ASSUME_YES=false
   OPT_OUT="" OPT_PASSPHRASE_FILE=""
   PROVIDER="" PROVIDER_EXPLICIT=false UI_PORT=8787 GRAFANA_UI_PORT=3000 LANGFUSE_UI_PORT=3100

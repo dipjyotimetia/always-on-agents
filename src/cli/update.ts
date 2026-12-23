@@ -103,7 +103,7 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
     return;
   }
   if (options.check) {
-    console.log(`Version ${latest} is available (you have ${current}). Install it with: always-on update`);
+    console.log(`Version ${latest} is available (you have ${current}). Install it with: nightporter update`);
     return;
   }
   if (!overrides.executable && packaging() !== "executable") {
@@ -116,7 +116,7 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
   const config = loadConfig();
   if (options.scheduled && failedVersion(config) === latest) {
     console.log(
-      `Skipping ${latest}: it did not start here, or you went back from it. Run \`always-on update\` to try again.`,
+      `Skipping ${latest}: it did not start here, or you went back from it. Run \`nightporter update\` to try again.`,
     );
     return;
   }
@@ -181,11 +181,11 @@ async function install(
       });
       const recovered = await deps.restart(config);
       throw new UpdateError(
-        `${latest} did not start, so ${current} was put back${recovered ? " and is running" : ", but it is not running either; see `always-on service logs`"}`,
+        `${latest} did not start, so ${current} was put back${recovered ? " and is running" : ", but it is not running either; see `nightporter service logs`"}`,
       );
     }
     rmSync(statePath(config), { force: true });
-    console.log(`Updated from ${current} to ${latest}. Undo with: always-on update --rollback`);
+    console.log(`Updated from ${current} to ${latest}. Undo with: nightporter update --rollback`);
     if (!managed && liveLeases(config.dbPath).length > 0)
       console.log("The running agent still uses the old version; restart it to finish.");
   } finally {
@@ -202,7 +202,7 @@ async function rollbackCommand(deps: UpdateDeps): Promise<void> {
     const previous = previousPath(executable);
     if (!existsSync(previous)) throw new UpdateError("there is no previous version to go back to");
     const version = reportedVersion(previous) ?? "";
-    // Not appVersion(): with a broken update, it is always-on.previous that runs this.
+    // Not appVersion(): with a broken update, it is nightporter.previous that runs this.
     const left = reportedVersion(executable) ?? (await deps.latest().catch(() => undefined)) ?? appVersion();
     deps.checkCandidate(previous, version);
     const managed = deps.serviceActive();
@@ -213,7 +213,7 @@ async function rollbackCommand(deps: UpdateDeps): Promise<void> {
       mode: 0o600,
     });
     if (managed && !(await deps.restart(config)))
-      throw new UpdateError(`went back to ${version}, but it did not start; see \`always-on service logs\``);
+      throw new UpdateError(`went back to ${version}, but it did not start; see \`nightporter service logs\``);
     console.log(
       `Went back to ${version}.${!managed && liveLeases(config.dbPath).length > 0 ? " Restart the running agent to use it." : ""}`,
     );

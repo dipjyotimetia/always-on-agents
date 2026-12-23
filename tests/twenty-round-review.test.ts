@@ -34,7 +34,7 @@ let config: Config;
 let db: Db;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-twenty-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-twenty-"));
   config = loadConfig({ dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock" });
   db = openDb(config.dbPath);
 });
@@ -304,7 +304,7 @@ describe("mail that AgentMail withholds", () => {
   });
 });
 
-describe("always-on chat", () => {
+describe("nightporter chat", () => {
   it("says once why nothing answers", async () => {
     insertEvent(db, { source: "operator", sourceId: "1", sessionKey: "cli", payload: {} });
     const reasons: string[] = [];

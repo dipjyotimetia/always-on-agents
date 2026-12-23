@@ -18,7 +18,7 @@ DISCORD_ALLOWED_USER_IDS=123456789012345678     # required; comma-separated for 
 # DISCORD_CHANNEL_ID=234567890123456789         # optional: use a server channel
 ```
 
-Restart the service, then send the bot a direct message. `always-on init` asks for these two values on a new installation and checks the token; `always-on config set DISCORD_ALLOWED_USER_IDS=<your id> DISCORD_BOT_TOKEN` adds them later.
+Restart the service, then send the bot a direct message. `nightporter init` asks for these two values on a new installation and checks the token; `nightporter config set DISCORD_ALLOWED_USER_IDS=<your id> DISCORD_BOT_TOKEN` adds them later.
 
 - Without `DISCORD_CHANNEL_ID` the bot listens to DMs, and sends notifications by DM to the first allowed user.
 - With `DISCORD_CHANNEL_ID` it also reads that server channel and posts notifications there.
@@ -43,7 +43,7 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 
 - Your messages become `chat` events, in one session per channel (`chat:discord:<channel-id>`). Chat is a trusted source.
 - Notifications are posted back to that channel, or to the default channel or DM.
-- Approval requests arrive with **Approve** and **Deny** buttons and include the full stored arguments. Keep the bot in a DM or a private channel for that reason. When the arguments are too long for one Discord message, only **Deny** is offered; approve with `always-on approval show <id>` and `always-on approval approve <id>`, or from the control UI.
+- Approval requests arrive with **Approve** and **Deny** buttons and include the full stored arguments. Keep the bot in a DM or a private channel for that reason. When the arguments are too long for one Discord message, only **Deny** is offered; approve with `nightporter approval show <id>` and `nightporter approval approve <id>`, or from the control UI.
 - Commands (with a `!` or `/` prefix):
   - `!status`: running or stopped, event counts, pending approvals, and today's runs and tokens.
   - `!stop` and `!resume`: create or remove the STOP file.

@@ -85,8 +85,8 @@ function outcomeOf(call: ToolCall, result: ToolResult, verdict: PolicyVerdict | 
 function notePolicy(traced: SpanHandle, verdict: PolicyVerdict, seen: SeenVerdict): void {
   seen.verdict = verdict;
   traced.set({
-    "aoa.policy.decision": verdict.decision,
-    "aoa.policy.escalated": verdict.reason.includes("raised to ask"),
+    "nightporter.policy.decision": verdict.decision,
+    "nightporter.policy.escalated": verdict.reason.includes("raised to ask"),
   });
 }
 
@@ -122,11 +122,11 @@ async function dispatchUnredacted(
   }
   if (SECRET_TOOLS.has(call.name)) {
     if (!ctx.secrets) return fail(call.id, "no secrets are configured");
-    traced.set({ "aoa.secret.use": true });
+    traced.set({ "nightporter.secret.use": true });
     return await dispatchSecretUse(ctx, ctx.secrets, call, seen);
   }
   if (call.name === "browser_fill_secrets") {
-    traced.set({ "aoa.secret.use": true });
+    traced.set({ "nightporter.secret.use": true });
     return await dispatchSecretFill(ctx, call, seen);
   }
   const verdict = decide(ctx, call, traced, seen);

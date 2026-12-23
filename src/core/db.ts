@@ -332,7 +332,7 @@ CREATE TABLE standing_rules (
 );
 
 -- Every operator decision and control change. Each row's hash covers the row before it,
--- so an edited or removed row shows up in \`always-on audit verify\` (src/ops/audit.ts).
+-- so an edited or removed row shows up in \`nightporter audit verify\` (src/ops/audit.ts).
 CREATE TABLE audit_log (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL,

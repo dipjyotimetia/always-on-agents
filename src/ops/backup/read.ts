@@ -36,7 +36,7 @@ function inputStream(input: ArchiveInput): AsyncIterable<Buffer> {
 
 async function readHeader(reader: ByteReader): Promise<{ header: Header; digest: Buffer }> {
   const magic = await reader.exact(MAGIC.length, "header");
-  if (!magic.equals(MAGIC)) throw new BackupError("not an always-on-agents backup (bad magic)");
+  if (!magic.equals(MAGIC)) throw new BackupError("not a Nightporter backup (bad magic)");
   const lengthBytes = await reader.exact(4, "header");
   const length = lengthBytes.readUInt32BE(0);
   if (length < 2 || length > MAX_HEADER_BYTES) throw new BackupError("archive header has an invalid length");

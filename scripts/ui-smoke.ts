@@ -1029,7 +1029,7 @@ async function main(): Promise<number> {
     return 0;
   }
   mkdirSync(outDir, { recursive: true });
-  const root = mkdtempSync(path.join(tmpdir(), "aoa-smoke-"));
+  const root = mkdtempSync(path.join(tmpdir(), "nightporter-smoke-"));
   const port = await freePort();
   process.env["BRAIN"] = "mock";
   process.env["APPROVAL_SECRET"] = SECRET;

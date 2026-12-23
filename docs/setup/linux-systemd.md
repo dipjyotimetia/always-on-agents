@@ -1,6 +1,6 @@
 # Run it on Linux with systemd
 
-> For a personal machine there is a shorter way: the [standalone executable](../operations.md#standalone-executable) with `always-on service install` runs the agent as you, needs no root or checkout, and updates itself. Use this page when the agent should have its own system account.
+> For a personal machine there is a shorter way: the [standalone executable](../operations.md#standalone-executable) with `nightporter service install` runs the agent as you, needs no root or checkout, and updates itself. Use this page when the agent should have its own system account.
 
 Run the agent natively when you want it to work with your machine: read your projects, inspect system state, and run commands in a sandbox. For an isolated setup that sees only what you mount, use [Docker](docker.md) instead.
 
@@ -18,24 +18,24 @@ Host access is safe only with the agent separated from its own runtime data. Run
 
 ```bash
 sudo apt install bubblewrap socat git ripgrep  # or dnf / pacman
-sudo useradd --system --create-home --home-dir /var/lib/always-on-agents aoa
-sudo install -d -o aoa -g aoa -m 700 /var/lib/always-on-agents/{data,workspace}
-sudo git clone https://github.com/dipjyotimetia/always-on-agents /opt/always-on-agents
-cd /opt/always-on-agents && sudo bun install --frozen-lockfile && sudo bun run build
-sudo install -d -m 750 -g aoa /etc/always-on-agents
-sudo install -m 600 deploy/env.example /etc/always-on-agents/env   # then fill in keys
-sudo install -m 644 deploy/always-on-agents.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now always-on-agents
-sudo sh -c 'set -a; . /etc/always-on-agents/env; exec sudo -E -u aoa "$(command -v bun)" dist/cli.js doctor'
+sudo useradd --system --create-home --home-dir /var/lib/nightporter nightporter
+sudo install -d -o nightporter -g nightporter -m 700 /var/lib/nightporter/{data,workspace}
+sudo git clone https://github.com/dipjyotimetia/nightporter /opt/nightporter
+cd /opt/nightporter && sudo bun install --frozen-lockfile && sudo bun run build
+sudo install -d -m 750 -g nightporter /etc/nightporter
+sudo install -m 600 deploy/env.example /etc/nightporter/env   # then fill in keys
+sudo install -m 644 deploy/nightporter.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now nightporter
+sudo sh -c 'set -a; . /etc/nightporter/env; exec sudo -E -u nightporter "$(command -v bun)" dist/cli.js doctor'
 ```
 
 Point `ExecStart` in the unit at your `bun` binary if it is not `/usr/local/bin/bun`.
 
 ## The env file
 
-[`deploy/env.example`](../../deploy/env.example) is a starting point for `/etc/always-on-agents/env`. At minimum, set:
+[`deploy/env.example`](../../deploy/env.example) is a starting point for `/etc/nightporter/env`. At minimum, set:
 
-- `DATA_DIR=/var/lib/always-on-agents/data` and `WORKSPACE_DIR=/var/lib/always-on-agents/workspace`;
+- `DATA_DIR=/var/lib/nightporter/data` and `WORKSPACE_DIR=/var/lib/nightporter/workspace`;
 - `BRAIN` and the matching API key;
 - `WEBHOOK_SECRET` and `APPROVAL_SECRET` (use at least 24 random characters for the approval secret);
 - `SANDBOX=bwrap`, so the service refuses to start if the sandbox cannot run;
@@ -45,13 +45,13 @@ To let the agent read your projects, add them to `FS_READ_ROOTS` (colon- or comm
 
 ## What the unit does
 
-[`deploy/always-on-agents.service`](../../deploy/always-on-agents.service) runs `bun dist/cli.js serve` as `aoa` from `/opt/always-on-agents`, reading `/etc/always-on-agents/env`. It restarts on failure and applies:
+[`deploy/nightporter.service`](../../deploy/nightporter.service) runs `bun dist/cli.js serve` as `nightporter` from `/opt/nightporter`, reading `/etc/nightporter/env`. It restarts on failure and applies:
 
-- `ProtectSystem=strict` with `ReadWritePaths=/var/lib/always-on-agents`, so the service can write only its data and workspace;
+- `ProtectSystem=strict` with `ReadWritePaths=/var/lib/nightporter`, so the service can write only its data and workspace;
 - `ProtectHome=read-only`, `PrivateTmp`, `PrivateDevices`, `NoNewPrivileges` and an empty capability set; the agent user never needs `sudo`;
 - kernel module, clock, hostname and control group protections, a native-only system call architecture, and limits of 4 GB memory and 512 tasks;
 - `RestrictNamespaces=no`, because bubblewrap needs to create namespaces, and no `ProtectKernelTunables` or `ProtectKernelLogs`, because with either bubblewrap cannot mount `/proc` and the service refuses to start;
-- `RuntimeDirectory=always-on-agents` (`/run/always-on-agents`, mode 0700), which holds the private socket for `tailscale serve`.
+- `RuntimeDirectory=nightporter` (`/run/nightporter`, mode 0700), which holds the private socket for `tailscale serve`.
 
 The unit orders itself after `tailscaled.service` but does not require it.
 
@@ -75,11 +75,11 @@ Without bubblewrap, commands are not isolated, so every `run_command` (and SDK `
 ## Upgrading
 
 ```bash
-cd /opt/always-on-agents
+cd /opt/nightporter
 sudo git pull && sudo bun install --frozen-lockfile && sudo bun run build
-sudo systemctl restart always-on-agents
+sudo systemctl restart nightporter
 ```
 
-The agent keeps a [backup from the last day](../backup-and-restore.md#daily-backups); make a fresh one first if you want the newest state. `always-on update` does not apply to a checkout. To go back, check out the previous commit and build again.
+The agent keeps a [backup from the last day](../backup-and-restore.md#daily-backups); make a fresh one first if you want the newest state. `nightporter update` does not apply to a checkout. To go back, check out the previous commit and build again.
 
 The SQLite database in `DATA_DIR` opens in place unless the new build changed the schema; then it refuses to start. See [Backup, restore and schema versions](../backup-and-restore.md#schema-versions).

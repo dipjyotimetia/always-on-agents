@@ -107,7 +107,7 @@ function writeAgent(name: string, frontmatter: string): void {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-guard-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-guard-"));
   dataDir = path.join(root, "data");
   workspace = path.join(root, "workspace");
   mkdirSync(dataDir, { recursive: true });

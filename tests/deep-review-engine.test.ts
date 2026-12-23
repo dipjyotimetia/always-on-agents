@@ -27,7 +27,7 @@ let seq = 0;
 const servers: Array<{ stop: (force?: boolean) => unknown }> = [];
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-engine-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-engine-"));
   workspace = path.join(root, "workspace");
   mkdirSync(workspace, { recursive: true });
   const config: Partial<Config> = {

@@ -20,7 +20,7 @@ let workspace: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-sdk-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-sdk-"));
   workspace = path.join(root, "workspace");
   mkdirSync(path.join(workspace, "build"), { recursive: true });
   runtime = createRuntime({

@@ -122,9 +122,9 @@ function tracedSubagent(
       attributes: {
         "gen_ai.operation.name": "invoke_agent",
         "gen_ai.agent.name": def.name,
-        "aoa.depth": parent.depth + 1,
-        "aoa.subagent": true,
-        ...(def.verify ? { "aoa.verify.configured": true } : {}),
+        "nightporter.depth": parent.depth + 1,
+        "nightporter.subagent": true,
+        ...(def.verify ? { "nightporter.verify.configured": true } : {}),
         "langfuse.observation.type": "agent",
       },
     },
@@ -132,9 +132,9 @@ function tracedSubagent(
       traced.content("langfuse.observation.input", task.goal);
       const report = await runSubagent(parent, def, task, mcpTools, dispatch);
       traced.set({
-        "aoa.subagent.status": report.status,
-        ...(report.verification ? { "aoa.verify.passed": report.verification.passed } : {}),
-        ...(report.flags?.length ? { "aoa.subagent.flags": report.flags.length } : {}),
+        "nightporter.subagent.status": report.status,
+        ...(report.verification ? { "nightporter.verify.passed": report.verification.passed } : {}),
+        ...(report.flags?.length ? { "nightporter.subagent.flags": report.flags.length } : {}),
       });
       if (report.status === "error") traced.fail("subagent ended with an error", "subagent_error");
       traced.content("langfuse.observation.output", report.report);
@@ -321,7 +321,7 @@ async function runSubagentTurns(attempt: Attempt): Promise<SubagentReport> {
     messages.push({ role: "assistant", content: output.content ?? "", toolCalls: output.toolCalls });
     const stalled = await runSubagentCalls(attempt, output.toolCalls, output.truncated === true);
     if (stalled) {
-      countIncident("aoa.runs.stalled", { agent: def.name });
+      countIncident("nightporter.runs.stalled", { agent: def.name });
       return await finishAttempt(attempt, "error", `${stalled}${soFar()}`);
     }
   }
@@ -368,17 +368,17 @@ async function checkReport(attempt: Attempt, lastTurn: boolean): Promise<string 
   const command = gate?.def.verify;
   if (!gate || !command || gate.skipped) return undefined;
   const run = await span(
-    "aoa.verify",
+    "nightporter.verify",
     {
       attributes: {
         "gen_ai.agent.name": def.name,
-        "aoa.verify.round": repairRounds,
+        "nightporter.verify.round": repairRounds,
         "langfuse.observation.type": "guardrail",
       },
     },
     async (traced) => {
       const verified = await verifyOnce(command, gate.workdir, gate.run);
-      traced.set({ "aoa.verify.passed": verified.passed });
+      traced.set({ "nightporter.verify.passed": verified.passed });
       if (!verified.passed) traced.fail("verify command failed", "verify_failed");
       return verified;
     },

@@ -21,10 +21,10 @@ let base: string;
 let live: LiveBus;
 let server: ReturnType<typeof createIngressServer>;
 const password = "test operator password";
-const headers = { "content-type": "application/json", "x-aoa-csrf": "1" };
+const headers = { "content-type": "application/json", "x-nightporter-csrf": "1" };
 
 beforeEach(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-operator-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-operator-"));
   config = loadConfig({
     dataDir: path.join(root, "data"),
     workspaceDir: path.join(root, "workspace"),
@@ -65,7 +65,7 @@ it("exchanges the approval secret for a browser session until setup, then requir
   expect((await fetch(base + "/api/dashboard", { headers: { cookie: old } })).status).toBe(401);
   expect((await post("/api/auth/login", { password: config.approvalSecret })).status).toBe(401);
   expect((await post("/api/auth/login", { password }, { origin: "https://example.org" })).status).toBe(403);
-  expect((await post("/api/auth/login", { password }, { "x-aoa-csrf": "" })).status).toBe(403);
+  expect((await post("/api/auth/login", { password }, { "x-nightporter-csrf": "" })).status).toBe(403);
   const res = await post("/api/auth/login", { password });
   expect(res.status).toBe(200);
   const raw = res.headers.get("set-cookie") ?? "";
@@ -75,7 +75,7 @@ it("exchanges the approval secret for a browser session until setup, then requir
   const cookie = raw.split(";")[0] ?? "";
   const read = () => fetch(base + "/api/dashboard", { headers: { cookie } });
   expect((await read()).status).toBe(200);
-  expect((await post("/api/control/stop", {}, { cookie, "x-aoa-csrf": "" })).status).toBe(403);
+  expect((await post("/api/control/stop", {}, { cookie, "x-nightporter-csrf": "" })).status).toBe(403);
   const stream = await fetch(base + "/api/stream", { headers: { cookie }, signal: AbortSignal.timeout(3000) });
   const reader = stream.body?.getReader();
   expect((await reader?.read())?.done).toBe(false);
@@ -125,7 +125,7 @@ it("rotates credentials, expires sessions, and restores without rolling back the
   expect(session(db, config, first.token, true)).toBeUndefined();
   const second = await login(db, config, password, true);
   if (!second) throw new Error("login failed");
-  const out = path.join(root, "snapshot.aoa");
+  const out = path.join(root, "snapshot.npbak");
   await createBackup({ config, out });
   expect(() => assertSafeEntryPath("data/operator.argon2")).toThrow();
   expect(session(db, config, second.token, true)).toBeDefined();
@@ -160,7 +160,7 @@ it("runs CLI setup and remote approvals without a local runtime, then revokes se
           WORKSPACE_DIR: config.workspaceDir,
           BRAIN: "mock",
           XDG_CONFIG_HOME: root,
-          AOA_CREDENTIAL_STORE: "file",
+          NIGHTPORTER_CREDENTIAL_STORE: "file",
         },
         stdin: input ? new Blob([input + "\n"]) : "ignore",
         stdout: "pipe",

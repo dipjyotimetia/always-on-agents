@@ -11,7 +11,7 @@ import { envFilePath, readEnvFile, updateEnvFile } from "./env-file.js";
 import { serviceActive } from "./service-state.js";
 import { ask, interactiveTerminal } from "./terminal.js";
 
-/** `always-on config`: read and change the settings file, checking a change before it is saved. */
+/** `nightporter config`: read and change the settings file, checking a change before it is saved. */
 
 /** Run WORK with some variables replaced (undefined removes one), then put the environment back. */
 function withEnv<T>(values: ReadonlyMap<string, string | undefined>, work: () => T): T {
@@ -32,7 +32,7 @@ function withEnv<T>(values: ReadonlyMap<string, string | undefined>, work: () =>
 
 /** Every setting this build reads. Collected on defaults alone, so a mistake in the current settings hides none. */
 export function settingNames(): ReadonlyMap<string, { secret: boolean }> {
-  const scratch = mkdtempSync(path.join(tmpdir(), "aoa-config-"));
+  const scratch = mkdtempSync(path.join(tmpdir(), "nightporter-config-"));
   try {
     const keep = new Set(["HOME", "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TMPDIR"]);
     const cleared = new Map<string, string | undefined>(
@@ -75,7 +75,8 @@ function closest(name: string, names: Iterable<string>): string | undefined {
 }
 
 /** Read by the operating system, Bun or the provider SDKs rather than by this runtime. */
-const PLATFORM = /^(HTTPS?_PROXY|NO_PROXY|ALL_PROXY|NODE_|BUN_|SSL_CERT_|XDG_|LANG$|LC_|PATH$|HOME$|TMPDIR$|AOA_)/;
+const PLATFORM =
+  /^(HTTPS?_PROXY|NO_PROXY|ALL_PROXY|NODE_|BUN_|SSL_CERT_|XDG_|LANG$|LC_|PATH$|HOME$|TMPDIR$|NIGHTPORTER_)/;
 
 export type UnknownSetting = { name: string; suggestion: string | undefined };
 
@@ -111,7 +112,8 @@ export function shellOnlySettings(): string[] {
 
 function settingsFile(): string {
   const file = envFilePath();
-  if (!file) throw new Error("AOA_ENV_FILE=none: settings come from the environment alone, so change them there");
+  if (!file)
+    throw new Error("NIGHTPORTER_ENV_FILE=none: settings come from the environment alone, so change them there");
   return file;
 }
 
@@ -121,7 +123,7 @@ function setting(name: string): { secret: boolean } {
   if (found) return found;
   const suggestion = closest(name, known.keys());
   throw new Error(
-    `${name} is not a setting.${suggestion ? ` Did you mean ${suggestion}?` : " See `always-on config list --all`."}`,
+    `${name} is not a setting.${suggestion ? ` Did you mean ${suggestion}?` : " See `nightporter config list --all`."}`,
   );
 }
 
@@ -150,7 +152,7 @@ export function configListCommand(options: { all?: boolean }): void {
     const shown = value === undefined || value === "" ? "" : info && !info.secret ? value : "(hidden)";
     const overridden = value !== undefined && process.env[name] !== undefined && process.env[name] !== value;
     console.log(
-      `${name}=${shown}${info || PLATFORM.test(name) ? "" : "   # not a setting of always-on"}${overridden ? "   # the environment uses another value" : ""}`,
+      `${name}=${shown}${info || PLATFORM.test(name) ? "" : "   # not a setting of Nightporter"}${overridden ? "   # the environment uses another value" : ""}`,
     );
   }
   console.error(
@@ -191,7 +193,7 @@ export async function applySettings(changes: ReadonlyMap<string, string | undefi
   dropOlderChoice(changes);
   if (problem) console.error(`warning: another setting still needs fixing: ${problem}`);
   console.log(
-    serviceActive() ? "Apply it with: always-on service restart" : "It applies the next time the agent starts.",
+    serviceActive() ? "Apply it with: nightporter service restart" : "It applies the next time the agent starts.",
   );
 }
 
@@ -212,7 +214,7 @@ export async function configSetCommand(assignments: string[], options: { stdin?:
     if (eq >= 0) {
       if (secret) {
         throw new Error(
-          `${name} is a secret, and a command line is visible to other programs. Run \`always-on config set ${name}\` to be asked for it, or pipe it in with --stdin`,
+          `${name} is a secret, and a command line is visible to other programs. Run \`nightporter config set ${name}\` to be asked for it, or pipe it in with --stdin`,
         );
       }
       changes.set(name, assignment.slice(eq + 1));
@@ -223,7 +225,8 @@ export async function configSetCommand(assignments: string[], options: { stdin?:
     else if (!interactiveTerminal())
       throw new Error(`give a value: ${secret ? `--stdin for ${name}` : `${name}=VALUE`}`);
     else value = secret ? await prompt(`${name} (input hidden): `) : await ask(`${name}: `);
-    if (!value.trim()) throw new Error(`${name}: no value given. Use \`always-on config unset ${name}\` to remove it`);
+    if (!value.trim())
+      throw new Error(`${name}: no value given. Use \`nightporter config unset ${name}\` to remove it`);
     changes.set(name, value.trim());
   }
   await applySettings(changes);

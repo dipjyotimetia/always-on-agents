@@ -55,7 +55,7 @@ export function pricingDoctor(config: Config): {
   return { file, models, warnings };
 }
 
-/** `always-on pricing`: the effective table and where each row came from. */
+/** `nightporter pricing`: the effective table and where each row came from. */
 export function pricingReport(config: Config): ReturnType<typeof priceTable> & { configured: ConfiguredModel[] } {
   return { ...priceTable(config), configured: configuredModels(config) };
 }

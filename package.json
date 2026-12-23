@@ -1,5 +1,5 @@
 {
-  "name": "always-on-agents",
+  "name": "nightporter",
   "version": "0.1.0",
   "description": "Always-on agent runtime: durable inbox, timers, memory, permissions, outbox",
   "type": "module",
@@ -15,7 +15,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "always-on": "./dist/cli.js"
+    "nightporter": "./dist/cli.js"
   },
   "scripts": {
     "build": "bun run build:server && bun run build:ui",

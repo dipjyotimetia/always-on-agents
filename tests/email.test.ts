@@ -97,7 +97,7 @@ const inbound = (id: string, from: string, timestamp: string, extra: Record<stri
 });
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-email-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-email-"));
   mkdirSync(path.join(root, "data"), { recursive: true });
   runtime = createRuntime({ config: config() });
 });
@@ -423,7 +423,7 @@ describe("agentmail connector", () => {
       channel,
       body: "",
       meta: { external },
-      idempotencyKey: "aoa:instance-1:7",
+      idempotencyKey: "nightporter:instance-1:7",
     });
     expect(connector.accepts(delivery({ to: ["a@example.com"], cc: [], subject: "s", body: "b" }))).toBe(true);
     expect(connector.accepts(delivery({ to: ["#ops-channel"], cc: [], subject: "s", body: "b" }))).toBe(false);
@@ -443,7 +443,7 @@ describe("agentmail connector", () => {
     const [send, reply] = api.calls;
     expect(send!.url.pathname).toBe("/v0/inboxes/agent%40agentmail.to/messages/send");
     expect(send!.body).toEqual({ to: ["a@example.com"], cc: ["c@example.com"], text: "Hi there", subject: "Hello" });
-    expect(send!.headers.get("idempotency-key")).toBe("aoa.instance-1.7");
+    expect(send!.headers.get("idempotency-key")).toBe("nightporter.instance-1.7");
     expect(reply!.url.pathname).toBe("/v0/inboxes/agent%40agentmail.to/messages/%3Cm1%40x%3E/reply");
     expect(reply!.body).toEqual({ to: ["a@example.com"], text: "Thanks" });
   });

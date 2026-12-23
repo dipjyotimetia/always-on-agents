@@ -1,6 +1,6 @@
 # Observability
 
-always-on-agents can send a trace for every run, plus metrics, to any OpenTelemetry (OTLP/HTTP) backend, and the same traces to [Langfuse](https://langfuse.com). It is off by default and costs nothing when off.
+Nightporter can send a trace for every run, plus metrics, to any OpenTelemetry (OTLP/HTTP) backend, and the same traces to [Langfuse](https://langfuse.com). It is off by default and costs nothing when off.
 
 - **Traces** show what a run did: each model call with its tokens, each tool call with its outcome, subagents, approvals, sandboxed commands and deliveries.
 - **Metrics** count runs, tokens, cost, tool calls and incidents, and report the backlog from SQLite.
@@ -57,9 +57,9 @@ Bodies are OTLP JSON over HTTP. gRPC (port 4317) is not supported; use the HTTP 
 ### Check it works
 
 ```bash
-always-on telemetry status     # endpoints, auth mode and capture flags; never keys
-always-on telemetry test       # sends one trace, flushes it, prints each destination's answer
-always-on doctor --probe       # doctor output plus an empty OTLP request to each destination
+nightporter telemetry status     # endpoints, auth mode and capture flags; never keys
+nightporter telemetry test       # sends one trace, flushes it, prints each destination's answer
+nightporter doctor --probe       # doctor output plus an empty OTLP request to each destination
 ```
 
 `telemetry test` prints the trace id (and its link when `TRACE_URL_TEMPLATE` is set) and, per destination, `ok` and the HTTP status. It exits 1 when any destination refused it.
@@ -71,35 +71,35 @@ One trace per batch of inbox events. Names and attributes follow the [OpenTeleme
 ```mermaid
 flowchart TD
     Ingest["POST /events (server)"] -.->|"link via events.trace_parent"| Run
-    Timer["aoa.timer.fire"] -.->|link| Run
+    Timer["nightporter.timer.fire"] -.->|link| Run
     Approval["earlier run that deferred a call"] -.->|link| Run
     Run["invoke_agent {agent} (root of the run)"]
-    Run --> Compaction["aoa.compaction"]
+    Run --> Compaction["nightporter.compaction"]
     Compaction --> ChatC["chat {model} (purpose compaction)"]
     Run --> Chat["chat {model} (one per model call)"]
     Run --> Tool["execute_tool {tool}"]
-    Tool --> Cmd["aoa.sandbox.command"]
+    Tool --> Cmd["nightporter.sandbox.command"]
     Tool --> Sub["invoke_agent {subagent}"]
     Sub --> SubChat["chat {model}"]
     Sub --> SubTool["execute_tool {tool}"]
-    Sub --> Verify["aoa.verify"]
-    Deliver["aoa.outbox.deliver (own trace per attempt)"]
+    Sub --> Verify["nightporter.verify"]
+    Deliver["nightporter.outbox.deliver (own trace per attempt)"]
 ```
 
 | Span | Kind | Key attributes |
 | --- | --- | --- |
-| `invoke_agent {agent}` | internal, root | `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`, `gen_ai.conversation.id` (the session key), `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`/`output_tokens`, `aoa.engine`, `aoa.outcome` (`notified`, `silence`, `deferred`, `executed_approval`, `failed_approval`, `error`, `aborted`), `aoa.cost.estimated_usd`, `aoa.event.ids`, `aoa.event.sources`, `aoa.tainted`, `aoa.turns`, `aoa.silence_reason`, `aoa.content.withheld`. Events: `aoa.wallet.hold`, `aoa.wallet.settle`, `aoa.wallet.insufficient`. Links to the trace each event was created in. |
-| `chat {model}` | client | `gen_ai.operation.name=chat`, `gen_ai.provider.name` (`anthropic`, `openai`, `gcp.gemini`), `gen_ai.request.model`, `gen_ai.response.model` (the model that answered, also after a fallback), usage, `gen_ai.response.finish_reasons`, `aoa.model_call.purpose` (`turn`, `subagent`, `compaction`), `aoa.usage.estimated`, `aoa.fallback`, `aoa.cost.usd` and `langfuse.observation.cost_details` (at the answering model's price), `aoa.price.source` (`override`, `builtin`, `fallback`, `free`), cache read and write token counts when the provider reports them. Event `gen_ai.provider.fallback` when a fallback provider answered. |
-| `execute_tool {tool}` | internal | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.type` (`extension` for MCP tools), `aoa.policy.decision`, `aoa.policy.escalated`, `aoa.tool.outcome`, `aoa.tool.deferred`, `aoa.deferred_id`, `aoa.secret.use`. |
-| `invoke_agent {subagent}` | internal | `gen_ai.agent.name`, `aoa.depth`, the subagent's status and verify result. |
-| `aoa.verify` | internal | `aoa.verify.passed`; a guardrail in Langfuse. |
-| `aoa.sandbox.command` | internal | `aoa.sandbox.mode`, `aoa.sandbox.network`, `process.exit.code`, `aoa.command.timed_out`, `aoa.command.sandboxed`; the command line itself is content (`aoa.command`). |
-| `aoa.compaction` | internal | Transcript compaction with a model summary. |
+| `invoke_agent {agent}` | internal, root | `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`, `gen_ai.conversation.id` (the session key), `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`/`output_tokens`, `nightporter.engine`, `nightporter.outcome` (`notified`, `silence`, `deferred`, `executed_approval`, `failed_approval`, `error`, `aborted`), `nightporter.cost.estimated_usd`, `nightporter.event.ids`, `nightporter.event.sources`, `nightporter.tainted`, `nightporter.turns`, `nightporter.silence_reason`, `nightporter.content.withheld`. Events: `nightporter.wallet.hold`, `nightporter.wallet.settle`, `nightporter.wallet.insufficient`. Links to the trace each event was created in. |
+| `chat {model}` | client | `gen_ai.operation.name=chat`, `gen_ai.provider.name` (`anthropic`, `openai`, `gcp.gemini`), `gen_ai.request.model`, `gen_ai.response.model` (the model that answered, also after a fallback), usage, `gen_ai.response.finish_reasons`, `nightporter.model_call.purpose` (`turn`, `subagent`, `compaction`), `nightporter.usage.estimated`, `nightporter.fallback`, `nightporter.cost.usd` and `langfuse.observation.cost_details` (at the answering model's price), `nightporter.price.source` (`override`, `builtin`, `fallback`, `free`), cache read and write token counts when the provider reports them. Event `gen_ai.provider.fallback` when a fallback provider answered. |
+| `execute_tool {tool}` | internal | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.type` (`extension` for MCP tools), `nightporter.policy.decision`, `nightporter.policy.escalated`, `nightporter.tool.outcome`, `nightporter.tool.deferred`, `nightporter.deferred_id`, `nightporter.secret.use`. |
+| `invoke_agent {subagent}` | internal | `gen_ai.agent.name`, `nightporter.depth`, the subagent's status and verify result. |
+| `nightporter.verify` | internal | `nightporter.verify.passed`; a guardrail in Langfuse. |
+| `nightporter.sandbox.command` | internal | `nightporter.sandbox.mode`, `nightporter.sandbox.network`, `process.exit.code`, `nightporter.command.timed_out`, `nightporter.command.sandboxed`; the command line itself is content (`nightporter.command`). |
+| `nightporter.compaction` | internal | Transcript compaction with a model summary. |
 | `POST /events` | server | `http.request.method`, `http.route`, `http.response.status_code`. Continues an incoming W3C `traceparent`. |
-| `aoa.timer.fire` | internal, root | `aoa.timer.id`, `aoa.timer.kind`, `aoa.routine`. |
-| `aoa.outbox.deliver` | client, root | `aoa.outbox.id`, `aoa.outbox.channel`, `aoa.outbox.attempt`, `aoa.delivery.destination`, `aoa.outbox.status` (`sent`, `retry`, `failed`). |
+| `nightporter.timer.fire` | internal, root | `nightporter.timer.id`, `nightporter.timer.kind`, `nightporter.routine`. |
+| `nightporter.outbox.deliver` | client, root | `nightporter.outbox.id`, `nightporter.outbox.channel`, `nightporter.outbox.attempt`, `nightporter.delivery.destination`, `nightporter.outbox.status` (`sent`, `retry`, `failed`). |
 
-The Claude Agent SDK engine builds the same tree from the SDK's message stream: a `chat` span per assistant message and an `execute_tool` span from each tool call to its result, nested under the `Task` tool for SDK subagents. The SDK reports cost per run (`aoa.sdk.total_cost_usd`), which is what the run log and wallet use; the per-`chat` cost on those spans is priced from the table, for display only.
+The Claude Agent SDK engine builds the same tree from the SDK's message stream: a `chat` span per assistant message and an `execute_tool` span from each tool call to its result, nested under the `Task` tool for SDK subagents. The SDK reports cost per run (`nightporter.sdk.total_cost_usd`), which is what the run log and wallet use; the per-`chat` cost on those spans is priced from the table, for display only.
 
 **Linking.** An inbox event stores the trace context it was created in (`events.trace_parent`): the `POST /events` span, the timer that fired, or the parent run that spawned a task. The run span links to those contexts, so a backend can jump from a run to its cause. A run that resumes after an approval links to the run that asked for it. Deliveries are separate traces so a slow receiver does not hold a run's trace open.
 
@@ -115,28 +115,28 @@ Metrics are exported only when an OTLP metrics endpoint is set (`OTEL_EXPORTER_O
 | --- | --- | --- | --- |
 | `gen_ai.client.token.usage` | histogram | `{token}` | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.token.type` |
 | `gen_ai.client.operation.duration` | histogram | s | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `error.type` |
-| `aoa.runs` | counter | `{run}` | `outcome`, `agent`, `engine` |
-| `aoa.run.duration` | histogram | s | `outcome`, `agent`, `engine` |
-| `aoa.run.cost` | counter | USD | `outcome`, `agent`, `engine` (each model call at its own model's price, summed per run) |
-| `aoa.tool.calls` | counter | `{call}` | `tool`, `outcome` |
-| `aoa.tool.duration` | histogram | s | `tool`, `outcome` |
-| `aoa.lease.lost` | counter | 1 | |
-| `aoa.brain.fallbacks` | counter | 1 | `provider` (the one that failed) |
-| `aoa.delivery.failures` | counter | 1 | `channel` |
-| `aoa.events.dead_lettered` | counter | 1 | `source` |
-| `aoa.runs.stalled` | counter | 1 | `agent` |
-| `aoa.http.rate_limited` | counter | 1 | `route` |
-| `aoa.http.funnel_refused` | counter | 1 | |
-| `aoa.inbox.events` | gauge | `{event}` | `status` (`pending`, `running`, `failed`, `dead`, `done`) |
-| `aoa.inbox.oldest_pending_age` | gauge | s | |
-| `aoa.outbox.messages` | gauge | `{message}` | `status` (`pending`, `sending`, `failed`) |
-| `aoa.approvals.pending` | gauge | `{approval}` | |
-| `aoa.timers.active` | gauge | `{timer}` | |
-| `aoa.budget.runs` | gauge | `{run}` | `kind` (`used`, `limit`) |
-| `aoa.budget.tokens` | gauge | `{token}` | `kind` (`used`, `limit`) |
-| `aoa.wallet.available` | gauge | USD | |
+| `nightporter.runs` | counter | `{run}` | `outcome`, `agent`, `engine` |
+| `nightporter.run.duration` | histogram | s | `outcome`, `agent`, `engine` |
+| `nightporter.run.cost` | counter | USD | `outcome`, `agent`, `engine` (each model call at its own model's price, summed per run) |
+| `nightporter.tool.calls` | counter | `{call}` | `tool`, `outcome` |
+| `nightporter.tool.duration` | histogram | s | `tool`, `outcome` |
+| `nightporter.lease.lost` | counter | 1 | |
+| `nightporter.brain.fallbacks` | counter | 1 | `provider` (the one that failed) |
+| `nightporter.delivery.failures` | counter | 1 | `channel` |
+| `nightporter.events.dead_lettered` | counter | 1 | `source` |
+| `nightporter.runs.stalled` | counter | 1 | `agent` |
+| `nightporter.http.rate_limited` | counter | 1 | `route` |
+| `nightporter.http.funnel_refused` | counter | 1 | |
+| `nightporter.inbox.events` | gauge | `{event}` | `status` (`pending`, `running`, `failed`, `dead`, `done`) |
+| `nightporter.inbox.oldest_pending_age` | gauge | s | |
+| `nightporter.outbox.messages` | gauge | `{message}` | `status` (`pending`, `sending`, `failed`) |
+| `nightporter.approvals.pending` | gauge | `{approval}` | |
+| `nightporter.timers.active` | gauge | `{timer}` | |
+| `nightporter.budget.runs` | gauge | `{run}` | `kind` (`used`, `limit`) |
+| `nightporter.budget.tokens` | gauge | `{token}` | `kind` (`used`, `limit`) |
+| `nightporter.wallet.available` | gauge | USD | |
 
-The gauges read SQLite at most once a second, when the exporter collects. `GET /metrics` and `always-on metrics` keep returning the same JSON snapshot as before.
+The gauges read SQLite at most once a second, when the exporter collects. `GET /metrics` and `nightporter metrics` keep returning the same JSON snapshot as before.
 
 ## Configuration
 
@@ -147,7 +147,7 @@ All settings are environment variables; the full table is in [Configuration](con
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Base URL; `/v1/traces` and `/v1/metrics` are added. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `..._METRICS_ENDPOINT` | unset | Full per-signal URLs. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | unset | Headers for the OTLP endpoint only. `_FILE` accepted. |
-| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | `always-on-agents` | Resource attributes. |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | `nightporter` | Resource attributes. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Standard samplers. |
 | `OTEL_CAPTURE_CONTENT` | `false` | Content on OTLP spans. |
 | `TELEMETRY_CAPTURE_UNTRUSTED` | `false` | Also export content from untrusted sessions and tool results. |
@@ -183,7 +183,7 @@ The rule follows the runtime's own [trust marks](architecture.md#trust-and-taint
 - **From the moment a trusted run reads untrusted content.** When a `web_fetch` result, MCP output, an untrusted browser page, an untrusted secret-use response or an untrusted approved call arrives, the session becomes untrusted, and that result and everything recorded after it in the run (including subagents) are withheld. What was recorded before it stays, because at that point it held only trusted text.
 - **Untrusted results on their own.** A tool response that carries the runtime's untrusted-data wrapper (`<<<UNTRUSTED_EVENT_DATA>>>`) is withheld wherever it appears, for example in a model call's input in a session whose mark was later cleared.
 
-Withholding keeps the structure: message roles, part types, tool names and call ids, list lengths and the length of each withheld piece. Spans with withheld content carry `aoa.content.withheld` (`untrusted_session` or `untrusted_source`). Error text on an untrusted run's spans is withheld too, except the runtime's own fixed phrases (`exit 1`, `HTTP 502`, `the tool returned an error`, ...); `error.type` is always kept.
+Withholding keeps the structure: message roles, part types, tool names and call ids, list lengths and the length of each withheld piece. Spans with withheld content carry `nightporter.content.withheld` (`untrusted_session` or `untrusted_source`). Error text on an untrusted run's spans is withheld too, except the runtime's own fixed phrases (`exit 1`, `HTTP 502`, `the tool returned an error`, ...); `error.type` is always kept.
 
 Trusted runs (`cli`, `chat`, routines, timers, approvals, operator events) export full content when capture is on.
 
@@ -239,7 +239,7 @@ Invalid lines are skipped and reported in a `telemetry.redact_pattern_invalid` l
 | `dispatcher` | No dispatcher loop for 20 seconds. With no delivery receiver configured it reports idle and passes. |
 | `stop` | Never: it reports `stopped: true` while the STOP file exists, since pausing is an operator decision. |
 
-The loop checks apply under `always-on serve`. Use `/health` for liveness (restart when it fails) and `/ready` for readiness and container health checks.
+The loop checks apply under `nightporter serve`. Use `/health` for liveness (restart when it fails) and `/ready` for readiness and container health checks.
 
 ## Troubleshooting
 

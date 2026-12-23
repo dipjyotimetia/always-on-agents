@@ -154,7 +154,7 @@ export class SdkConversation {
       if (!message.is_error) this.finalText = message.result;
       else if (!isDeferred()) this.error = message.result;
     } else if (!isDeferred()) this.error = message.subtype;
-    runSpan?.set({ "aoa.turns": message.num_turns, "aoa.sdk.total_cost_usd": message.total_cost_usd });
+    runSpan?.set({ "nightporter.turns": message.num_turns, "nightporter.sdk.total_cost_usd": message.total_cost_usd });
   }
 
   private charge(turn: ModelUsage): void {

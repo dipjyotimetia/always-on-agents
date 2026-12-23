@@ -5,7 +5,7 @@ import { type JsonObject, isRecord, numberField, parseJson, stringField } from "
 /*
  * Archive layout (all integers big-endian):
  *
- *   "AOABAK1\n"                    8-byte magic
+ *   "NPBACK1\n"                    8-byte magic
  *   u32 header length, header JSON  plaintext: format, compression, and when
  *                                   encrypted the scrypt and cipher parameters
  *   body                            gzip of the container below; when encrypted,
@@ -23,7 +23,7 @@ import { type JsonObject, isRecord, numberField, parseJson, stringField } from "
  * restore checks everything before it touches DATA_DIR.
  */
 
-export const MAGIC = Buffer.from("AOABAK1\n", "ascii");
+export const MAGIC = Buffer.from("NPBACK1\n", "ascii");
 
 export const FORMAT = 1;
 

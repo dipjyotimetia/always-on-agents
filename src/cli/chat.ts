@@ -15,7 +15,7 @@ import { parseJson } from "../util/json.js";
 import { interactiveTerminal } from "./terminal.js";
 
 /**
- * `always-on chat`: talk to the running agent through its inbox, as the
+ * `nightporter chat`: talk to the running agent through its inbox, as the
  * dashboard does. The worker runs the message, so limits, approvals and memory
  * are the same as everywhere else.
  */
@@ -153,17 +153,17 @@ export function printable(text: string): string {
 }
 
 function assertRunning(config: Config): void {
-  if (isStopped(config)) throw new Error("the agent is stopped by the kill switch; clear it with `always-on resume`");
+  if (isStopped(config)) throw new Error("the agent is stopped by the kill switch; clear it with `nightporter resume`");
   if (liveLeases(config.dbPath).length === 0) {
     throw new Error(
-      "the agent is not running. Start it with `always-on service start`, or `always-on serve` in another terminal",
+      "the agent is not running. Start it with `nightporter service start`, or `nightporter serve` in another terminal",
     );
   }
 }
 
 /** What keeps the agent from starting work, in words; undefined when nothing does. */
 export function whyBlocked(db: Db, config: Config): string | undefined {
-  if (isStopped(config)) return "the agent is paused; `always-on resume` lets it go on";
+  if (isStopped(config)) return "the agent is paused; `nightporter resume` lets it go on";
   const { budgetReached, walletOpen, walletAvailableUsd } = getBacklogMetrics(db, config);
   if (budgetReached)
     return "today's run or token limit is used up; work goes on at midnight UTC, or after you raise MAX_RUNS_PER_DAY or MAX_TOKENS_PER_DAY";
@@ -205,7 +205,7 @@ export async function chatCommand(message: string, options: { session: string })
       show(turn);
       for (const approval of turn.approvals) {
         console.error(
-          `Waiting for your approval: ${approval.tool_name} ${printable(showHidden(approval.arguments_json))}\n  always-on approval approve ${approval.id}\n  always-on approval deny ${approval.id}`,
+          `Waiting for your approval: ${approval.tool_name} ${printable(showHidden(approval.arguments_json))}\n  nightporter approval approve ${approval.id}\n  nightporter approval deny ${approval.id}`,
         );
       }
       if (turn.error) process.exitCode = 1;
@@ -248,7 +248,7 @@ async function converse(db: Db, sessionKey: string, hooks: ChatHooks, abort: Abo
           .trim()
           .toLowerCase();
         if (!answer) {
-          console.log("Left waiting. Decide in the dashboard or with `always-on approval list`.");
+          console.log("Left waiting. Decide in the dashboard or with `nightporter approval list`.");
           break;
         }
         if (answer !== "yes" && answer !== "no") continue;

@@ -58,7 +58,7 @@ export class SdkTrace {
           "gen_ai.usage.input_tokens": usage.inputTokens,
           "gen_ai.usage.output_tokens": usage.outputTokens,
           "gen_ai.agent.name": this.agent,
-          "aoa.depth": depth,
+          "nightporter.depth": depth,
           "langfuse.observation.type": "generation",
           "langfuse.observation.model.name": body.model,
           "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usage.costUsd) }),
@@ -87,7 +87,7 @@ export class SdkTrace {
           "gen_ai.tool.name": name,
           "gen_ai.tool.call.id": block.id,
           "gen_ai.agent.name": this.agent,
-          "aoa.depth": depth,
+          "nightporter.depth": depth,
           "langfuse.observation.type": name === "Task" || name === "Agent" ? "agent" : "tool",
         },
       });
@@ -109,7 +109,11 @@ export class SdkTrace {
       const deferred = /Deferred for operator approval/.test(text);
       const ok = block.is_error !== true;
       const outcome = deferred ? "deferred" : ok ? "ok" : "failed";
-      open.span.set({ "aoa.tool.ok": ok, "aoa.tool.deferred": deferred, "aoa.tool.outcome": outcome });
+      open.span.set({
+        "nightporter.tool.ok": ok,
+        "nightporter.tool.deferred": deferred,
+        "nightporter.tool.outcome": outcome,
+      });
       if (!ok && !deferred) open.span.fail("the tool returned an error", "tool_error");
       open.span.content("gen_ai.tool.call.result", text);
       open.span.end();
@@ -121,7 +125,7 @@ export class SdkTrace {
   /** End tool spans that never got a result (an interrupt or an abort). */
   close(): void {
     for (const open of this.tools.values()) {
-      open.span.set({ "aoa.tool.outcome": "unfinished" });
+      open.span.set({ "nightporter.tool.outcome": "unfinished" });
       open.span.end();
     }
     this.tools.clear();

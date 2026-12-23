@@ -60,13 +60,13 @@ export function recordToolMetric(attrs: { tool: string; outcome: string }, durat
 }
 
 export type CounterName =
-  | "aoa.lease.lost"
-  | "aoa.brain.fallbacks"
-  | "aoa.delivery.failures"
-  | "aoa.events.dead_lettered"
-  | "aoa.runs.stalled"
-  | "aoa.http.rate_limited"
-  | "aoa.http.funnel_refused";
+  | "nightporter.lease.lost"
+  | "nightporter.brain.fallbacks"
+  | "nightporter.delivery.failures"
+  | "nightporter.events.dead_lettered"
+  | "nightporter.runs.stalled"
+  | "nightporter.http.rate_limited"
+  | "nightporter.http.funnel_refused";
 
 /** Count a runtime incident. Labels must be low-cardinality (tool, provider, channel, route). */
 export function countIncident(name: CounterName, labels: Record<string, string> = {}): void {
@@ -128,29 +128,33 @@ export function observeRuntime(read: () => RuntimeGauges): void {
     });
   };
   try {
-    gauge("aoa.inbox.events", "{event}", "Inbox events by status", (g, r) => {
+    gauge("nightporter.inbox.events", "{event}", "Inbox events by status", (g, r) => {
       for (const status of ["pending", "running", "failed", "dead", "done"])
         r.observe(g.eventsByStatus[status] ?? 0, { status });
     });
-    gauge("aoa.inbox.oldest_pending_age", "s", "Age of the oldest pending event", (g, r) =>
+    gauge("nightporter.inbox.oldest_pending_age", "s", "Age of the oldest pending event", (g, r) =>
       r.observe(g.oldestPendingAgeSeconds),
     );
-    gauge("aoa.outbox.messages", "{message}", "Outbox messages by status", (g, r) => {
+    gauge("nightporter.outbox.messages", "{message}", "Outbox messages by status", (g, r) => {
       for (const status of ["pending", "sending", "failed"]) r.observe(g.outbox[status] ?? 0, { status });
     });
-    gauge("aoa.approvals.pending", "{approval}", "Approvals waiting for the operator", (g, r) =>
+    gauge("nightporter.approvals.pending", "{approval}", "Approvals waiting for the operator", (g, r) =>
       r.observe(g.approvalsPending),
     );
-    gauge("aoa.timers.active", "{timer}", "Active follow-ups and schedules", (g, r) => r.observe(g.timersActive));
-    gauge("aoa.budget.runs", "{run}", "Runs today and the daily cap", (g, r) => {
+    gauge("nightporter.timers.active", "{timer}", "Active follow-ups and schedules", (g, r) =>
+      r.observe(g.timersActive),
+    );
+    gauge("nightporter.budget.runs", "{run}", "Runs today and the daily cap", (g, r) => {
       r.observe(g.runsToday, { kind: "used" });
       r.observe(g.runsLimit, { kind: "limit" });
     });
-    gauge("aoa.budget.tokens", "{token}", "Tokens today and the daily cap", (g, r) => {
+    gauge("nightporter.budget.tokens", "{token}", "Tokens today and the daily cap", (g, r) => {
       r.observe(g.tokensToday, { kind: "used" });
       r.observe(g.tokensLimit, { kind: "limit" });
     });
-    gauge("aoa.wallet.available", "USD", "Spend wallet balance available", (g, r) => r.observe(g.walletAvailableUsd));
+    gauge("nightporter.wallet.available", "USD", "Spend wallet balance available", (g, r) =>
+      r.observe(g.walletAvailableUsd),
+    );
   } catch (error) {
     log.warn("telemetry.gauges_failed", { error: errorMessage(error) });
   }

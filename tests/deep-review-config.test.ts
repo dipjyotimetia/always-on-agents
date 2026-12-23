@@ -17,12 +17,12 @@ let before: NodeJS.ProcessEnv;
 
 beforeEach(() => {
   before = { ...process.env };
-  root = mkdtempSync(path.join(tmpdir(), "aoa-config-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-config-"));
   Object.assign(process.env, {
     DATA_DIR: path.join(root, "data"),
     WORKSPACE_DIR: path.join(root, "workspace"),
     BRAIN: "mock",
-    AOA_ENV_FILE: "none",
+    NIGHTPORTER_ENV_FILE: "none",
   });
 });
 
@@ -121,7 +121,7 @@ describe("secrets in the environment", () => {
     Object.assign(process.env, {
       FS_READ_ROOTS: path.join(root, "keys"),
       APPROVAL_SECRET_FILE: secret,
-      AOA_ENV_FILE: settings,
+      NIGHTPORTER_ENV_FILE: settings,
     });
     const config = loadConfig();
     for (const item of [secret, settings]) {

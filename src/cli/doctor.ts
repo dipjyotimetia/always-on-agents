@@ -21,7 +21,7 @@ import { envFilePath } from "./env-file.js";
 import { autoUpdateInstalled, serviceInstalled } from "./service-state.js";
 import { unknownSettings } from "./settings.js";
 
-/** One line of `always-on doctor`. `fail` means the agent cannot work, or is not safe, until it is fixed. */
+/** One line of `nightporter doctor`. `fail` means the agent cannot work, or is not safe, until it is fixed. */
 export type Check = { status: "ok" | "warn" | "fail"; name: string; detail: string; fix?: string };
 
 export interface DoctorFacts {
@@ -71,7 +71,7 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
       status: "fail",
       name,
       detail: errorMessage(error),
-      fix: "always-on config set with the name of the missing key",
+      fix: "nightporter config set with the name of the missing key",
     };
   }
   if (kind === "mock") {
@@ -79,7 +79,7 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
       status: "warn",
       name,
       detail: "offline demo model: it only repeats what you send",
-      fix: "always-on config set BRAIN=anthropic ANTHROPIC_API_KEY",
+      fix: "nightporter config set BRAIN=anthropic ANTHROPIC_API_KEY",
     };
   }
   if (kind === "anthropic" && usesClaudeSubscription(config)) {
@@ -92,11 +92,11 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
   const plan = kind === "openai" && config.openaiAuth === "chatgpt";
   if (plan) {
     const problem = signInProblem(config);
-    if (problem) return { status: "fail", name, detail: problem, fix: "always-on chatgpt login" };
+    if (problem) return { status: "fail", name, detail: problem, fix: "nightporter chatgpt login" };
   }
   const signIn = kind === "openrouter" && !config.openrouterApiKey;
   if (signIn && !openRouterSignedIn(config))
-    return { status: "fail", name, detail: "not signed in to OpenRouter", fix: "always-on openrouter login" };
+    return { status: "fail", name, detail: "not signed in to OpenRouter", fix: "nightporter openrouter login" };
   if (!probe) {
     return {
       status: "ok",
@@ -115,12 +115,12 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
     fix:
       result.reason === "key"
         ? plan
-          ? "always-on chatgpt login"
+          ? "nightporter chatgpt login"
           : signIn
-            ? "always-on openrouter login"
-            : `always-on config set ${kind.toUpperCase()}_API_KEY`
+            ? "nightporter openrouter login"
+            : `nightporter config set ${kind.toUpperCase()}_API_KEY`
         : result.reason === "model"
-          ? `always-on config set ${kind.toUpperCase()}_MODEL=...`
+          ? `nightporter config set ${kind.toUpperCase()}_MODEL=...`
           : "check this machine's network, then try again",
   };
 }
@@ -142,7 +142,7 @@ function settingsChecks(config: Config): Check[] {
       status: "warn",
       name: "Settings",
       detail: `${name} is not a setting and does nothing${suggestion ? `; did you mean ${suggestion}?` : ""}`,
-      fix: `always-on config unset ${name}`,
+      fix: `nightporter config unset ${name}`,
     });
   }
   return checks.length ? checks : [{ status: "ok", name: "Settings", detail: file }];
@@ -168,7 +168,7 @@ function runningCheck(config: Config): Check {
       status: "warn",
       name,
       detail: "stopped by the kill switch: it takes messages but runs nothing",
-      fix: "always-on resume",
+      fix: "nightporter resume",
     };
   const running = liveLeases(config.dbPath).length > 0;
   const service = serviceInstalled();
@@ -183,7 +183,7 @@ function runningCheck(config: Config): Check {
     status: "warn",
     name,
     detail: "not running",
-    fix: service ? "always-on service start" : "always-on service install, or always-on serve",
+    fix: service ? "nightporter service start" : "nightporter service install, or nightporter serve",
   };
 }
 
@@ -194,7 +194,7 @@ function backupCheck(config: Config): Check {
       status: "warn",
       name,
       detail: "daily backups are off (BACKUP_KEEP=0)",
-      fix: "always-on config unset BACKUP_KEEP",
+      fix: "nightporter config unset BACKUP_KEEP",
     };
   if (config.backupCopyDir && !existsSync(config.backupCopyDir)) {
     return {
@@ -210,13 +210,18 @@ function backupCheck(config: Config): Check {
   const age = latestBackupAge(config);
   if (age === null) return { status: "ok", name, detail: `none yet; the running agent makes one every day (${place})` };
   if (age > 2 * BACKUP_EVERY_MS)
-    return { status: "warn", name, detail: `the last one is ${duration(age)} old`, fix: "always-on backup shows why" };
+    return {
+      status: "warn",
+      name,
+      detail: `the last one is ${duration(age)} old`,
+      fix: "nightporter backup shows why",
+    };
   if (existsSync(vaultKeyPath(config)) && !process.env["BACKUP_PASSPHRASE_FILE"] && !process.env["BACKUP_PASSPHRASE"]) {
     return {
       status: "warn",
       name,
       detail: `${duration(age)} ago, but it leaves out the vault key because it is not encrypted`,
-      fix: "always-on config set BACKUP_PASSPHRASE_FILE=<a file with a passphrase you also keep elsewhere>",
+      fix: "nightporter config set BACKUP_PASSPHRASE_FILE=<a file with a passphrase you also keep elsewhere>",
     };
   }
   return { status: "ok", name, detail: `${duration(age)} ago, ${place}` };
@@ -252,7 +257,7 @@ function databaseCheck(integrity: string): Check {
         status: "fail",
         name: "Database",
         detail: integrity,
-        fix: "stop the agent, then always-on restore <newest backup> --force",
+        fix: "stop the agent, then nightporter restore <newest backup> --force",
       };
 }
 
@@ -344,7 +349,7 @@ function fileChecks(facts: DoctorFacts): Check[] {
       status: "fail",
       name: "Secrets",
       detail: problem,
-      fix: `edit ${config.secretsPath}, then always-on secrets check`,
+      fix: `edit ${config.secretsPath}, then nightporter secrets check`,
     });
   for (const problem of facts.pluginProblems ?? [])
     checks.push({
@@ -361,7 +366,12 @@ function fileChecks(facts: DoctorFacts): Check[] {
 function accessChecks({ config, exposure }: DoctorFacts): Check[] {
   const checks: Check[] = [];
   if (config.enableUi && !passwordSet(config) && config.tailscaleUsers.length === 0) {
-    checks.push({ status: "warn", name: "Dashboard", detail: "no operator password yet", fix: "always-on auth setup" });
+    checks.push({
+      status: "warn",
+      name: "Dashboard",
+      detail: "no operator password yet",
+      fix: "nightporter auth setup",
+    });
   }
   // sandbox.none is already reported above, in terms of what it means day to day.
   const findings = exposure.findings.filter((item) => item.severity !== "info" && item.id !== "sandbox.none");

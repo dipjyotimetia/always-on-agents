@@ -40,7 +40,7 @@ export type RestoreOptions = {
   passphrase?: string;
   /** Replace a DATA_DIR that already holds data. */
   force?: boolean;
-  /** Create the STOP file so nothing runs until `always-on resume` (default true). */
+  /** Create the STOP file so nothing runs until `nightporter resume` (default true). */
   stop?: boolean;
   now?: Date;
 };
@@ -105,8 +105,8 @@ function assertNotRunning(config: Config): void {
       .at(-1) ?? "";
   throw new BackupError(
     `the runtime is using ${config.dbPath} (worker lease held until ${until}). Stop it first: ` +
-      "`always-on service stop`, `systemctl stop always-on-agents` for a system unit, or `docker compose stop agent` and run the restore with " +
-      "`docker compose run --rm -T agent restore - < backup.aoa`. A crashed process's lease expires after 30 s.",
+      "`nightporter service stop`, `systemctl stop nightporter` for a system unit, or `docker compose stop agent` and run the restore with " +
+      "`docker compose run --rm -T agent restore - < backup.npbak`. A crashed process's lease expires after 30 s.",
   );
 }
 
@@ -159,7 +159,7 @@ function reconcileAfterRestore(db: Database): ReconcileReport {
   for (const { inbox_id: inboxId } of inboxes) eventsRequeued += reclaimStaleRunning(db, inboxId);
   const outboxUncertain = markSendingUncertain(
     db,
-    "uncertain: was being sent when the backup was taken and may have been delivered; check, then `always-on outbox reconcile <id> missing`",
+    "uncertain: was being sent when the backup was taken and may have been delivered; check, then `nightporter outbox reconcile <id> missing`",
   );
   const approvalsExpired = expireDeferredCalls(db);
   // No run survives a restore, so every open hold is released.
@@ -354,14 +354,14 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
       vault,
       warnings,
       next: [
-        ...(stopped ? ["review, then `always-on resume` to let the agent run and send"] : []),
+        ...(stopped ? ["review, then `nightporter resume` to let the agent run and send"] : []),
         ...(reconciled.outboxUncertain > 0
           ? [
-              "check the receivers of uncertain outbox rows, then `always-on outbox reconcile <id> missing` the ones that did not arrive",
+              "check the receivers of uncertain outbox rows, then `nightporter outbox reconcile <id> missing` the ones that did not arrive",
             ]
           : []),
-        "`always-on approval list` for approvals still waiting",
-        "`always-on doctor` to check the configuration",
+        "`nightporter approval list` for approvals still waiting",
+        "`nightporter doctor` to check the configuration",
       ],
     };
   } finally {

@@ -65,13 +65,13 @@ export type DiscordApprovalMode = (typeof DISCORD_APPROVAL_MODES)[number];
 
 export function operatorConfigDir(): string {
   const base = process.env["XDG_CONFIG_HOME"];
-  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".config"), "always-on");
+  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".config"), "nightporter");
 }
 
 /** Default home of a native installation's state, independent of the current directory. */
 export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
   const base = env["XDG_DATA_HOME"];
-  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".local", "share"), "always-on");
+  return path.join(base && path.isAbsolute(base) ? base : path.join(homedir(), ".local", "share"), "nightporter");
 }
 
 function defaultHiddenPaths(): string[] {
@@ -163,7 +163,7 @@ export interface ModelConfig {
   claudeOauthToken: string | undefined;
   anthropicModel: string;
   anthropicBaseUrl: string;
-  /** What pays for OpenAI calls: an API key, or the ChatGPT plan signed in with `always-on chatgpt login`. */
+  /** What pays for OpenAI calls: an API key, or the ChatGPT plan signed in with `nightporter chatgpt login`. */
   openaiAuth: OpenAiAuth;
   openaiApiKey: string | undefined;
   openaiModel: string;
@@ -429,7 +429,7 @@ function closeToOthers(dataDir: string): void {
   try {
     chmodSync(dataDir, mode & 0o770);
   } catch {
-    // Some mounts have fixed modes; `always-on doctor` still reports the folder.
+    // Some mounts have fixed modes; `nightporter doctor` still reports the folder.
   }
 }
 
@@ -608,7 +608,8 @@ function workerConfig(overrides: Partial<Config>): WorkerConfig {
 function sandboxConfig(overrides: Partial<Config>): SandboxConfig {
   return {
     sandbox: overrides.sandbox ?? envEnum("SANDBOX", SANDBOX_MODES, "auto"),
-    executorSocket: overrides.executorSocket ?? envString("EXECUTOR_SOCKET") ?? "/run/aoa-executor/command.sock",
+    executorSocket:
+      overrides.executorSocket ?? envString("EXECUTOR_SOCKET") ?? "/run/nightporter-executor/command.sock",
     dockerImage: overrides.dockerImage ?? envString("SANDBOX_DOCKER_IMAGE") ?? "alpine:3.22",
     sandboxNetwork: overrides.sandboxNetwork ?? envBool("SANDBOX_NETWORK", false),
     sandboxHidePaths: overrides.sandboxHidePaths ?? [...defaultHiddenPaths(), ...envPaths("SANDBOX_HIDE_PATHS")],
@@ -704,7 +705,7 @@ function samplerArg(): number | undefined {
 function otelConfig(overrides: Partial<Config>): Omit<TelemetryConfig, ContentKey | LangfuseKey> {
   return {
     otelSdkDisabled: overrides.otelSdkDisabled ?? envBool("OTEL_SDK_DISABLED", false),
-    otelServiceName: overrides.otelServiceName ?? envString("OTEL_SERVICE_NAME")?.trim() ?? "always-on-agents",
+    otelServiceName: overrides.otelServiceName ?? envString("OTEL_SERVICE_NAME")?.trim() ?? "nightporter",
     otelResourceAttributes:
       overrides.otelResourceAttributes ?? parseKeyValueList(envString("OTEL_RESOURCE_ATTRIBUTES")),
     otelTracesEndpoint: given(overrides, "otelTracesEndpoint", () => otlpSignalUrl("TRACES")),

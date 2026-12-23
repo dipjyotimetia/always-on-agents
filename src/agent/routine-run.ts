@@ -66,7 +66,7 @@ export function prepareRoutine(
     if (!skillExists(config.skillsDir, skillName)) {
       const body =
         `Routine ${name} was paused: its skill ${skillName} is not installed. ` +
-        `Install the skill, or change the routine, then run: always-on routine resume ${name}`;
+        `Install the skill, or change the routine, then run: nightporter routine resume ${name}`;
       return {
         kind: "skip",
         outcome: { type: "notified", body },

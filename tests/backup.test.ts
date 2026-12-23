@@ -39,7 +39,7 @@ const FAST = 2 ** 14;
 let root: string;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-backup-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-backup-"));
 });
 
 afterEach(() => {
@@ -150,7 +150,7 @@ function handMade(
   const header = Buffer.from(JSON.stringify({ format: 1, compression: "gzip", encrypted: false }));
   const length = Buffer.alloc(4);
   length.writeUInt32BE(header.length, 0);
-  return Buffer.concat([Buffer.from("AOABAK1\n"), length, header, gzipSync(Buffer.concat(parts))]);
+  return Buffer.concat([Buffer.from("NPBACK1\n"), length, header, gzipSync(Buffer.concat(parts))]);
 }
 
 function validDbBytes(): Buffer {
@@ -162,7 +162,7 @@ function validDbBytes(): Buffer {
 describe("backup and restore", () => {
   it("round-trips an encrypted backup into a fresh instance and reconciles unsafe state", async () => {
     const { config: source, ids } = await seed();
-    const out = path.join(root, "backup.aoa");
+    const out = path.join(root, "backup.npbak");
     const backup = await createBackup({ config: source, out, passphrase: PASSPHRASE, scryptN: FAST });
     expect(statSync(out).mode & 0o777).toBe(0o600);
     expect(backup.manifest.encrypted).toBe(true);
@@ -243,7 +243,7 @@ describe("backup and restore", () => {
 
   it("refuses a wrong passphrase and a tampered archive", async () => {
     const { config } = await seed();
-    const out = path.join(root, "backup.aoa");
+    const out = path.join(root, "backup.npbak");
     await createBackup({ config, out, passphrase: PASSPHRASE, scryptN: FAST });
     const tmpDir = path.join(root, "tmp");
     await expect(verifyBackup({ input: out, passphrase: "not the right passphrase", tmpDir })).rejects.toThrow(
@@ -255,27 +255,27 @@ describe("backup and restore", () => {
     const flipped = Buffer.from(bytes);
     const at = bytes.length - 40;
     flipped.writeUInt8((flipped.readUInt8(at) ^ 0xff) & 0xff, at);
-    writeFileSync(path.join(root, "flipped.aoa"), flipped);
+    writeFileSync(path.join(root, "flipped.npbak"), flipped);
     await expect(
-      verifyBackup({ input: path.join(root, "flipped.aoa"), passphrase: PASSPHRASE, tmpDir }),
+      verifyBackup({ input: path.join(root, "flipped.npbak"), passphrase: PASSPHRASE, tmpDir }),
     ).rejects.toThrow(/authentication/);
 
-    writeFileSync(path.join(root, "short.aoa"), bytes.subarray(0, bytes.length - 100));
-    await expect(verifyBackup({ input: path.join(root, "short.aoa"), passphrase: PASSPHRASE, tmpDir })).rejects.toThrow(
-      BackupError,
-    );
+    writeFileSync(path.join(root, "short.npbak"), bytes.subarray(0, bytes.length - 100));
+    await expect(
+      verifyBackup({ input: path.join(root, "short.npbak"), passphrase: PASSPHRASE, tmpDir }),
+    ).rejects.toThrow(BackupError);
 
     // Editing the plaintext header (here: the scrypt cost) breaks every frame's authentication.
     const text = bytes.toString("latin1").replace(`"N":${FAST}`, `"N":${FAST * 2}`);
-    writeFileSync(path.join(root, "header.aoa"), Buffer.from(text, "latin1"));
+    writeFileSync(path.join(root, "header.npbak"), Buffer.from(text, "latin1"));
     await expect(
-      verifyBackup({ input: path.join(root, "header.aoa"), passphrase: PASSPHRASE, tmpDir }),
+      verifyBackup({ input: path.join(root, "header.npbak"), passphrase: PASSPHRASE, tmpDir }),
     ).rejects.toThrow(/wrong passphrase|authentication/);
   });
 
   it("detects a checksum mismatch in an unencrypted archive", async () => {
     const db = validDbBytes();
-    const file = path.join(root, "bad-sum.aoa");
+    const file = path.join(root, "bad-sum.npbak");
     writeFileSync(
       file,
       handMade(
@@ -284,7 +284,7 @@ describe("backup and restore", () => {
       ),
     );
     await expect(verifyBackup({ input: file, tmpDir: path.join(root, "tmp") })).rejects.toThrow(/checksum mismatch/);
-    const extra = path.join(root, "extra.aoa");
+    const extra = path.join(root, "extra.npbak");
     writeFileSync(
       extra,
       handMade(
@@ -300,21 +300,21 @@ describe("backup and restore", () => {
 
   it("leaves the vault key out of an unencrypted archive unless asked", async () => {
     const { config } = await seed();
-    const plain = await createBackup({ config, out: path.join(root, "plain.aoa") });
+    const plain = await createBackup({ config, out: path.join(root, "plain.npbak") });
     expect(plain.manifest.vaultKey).toBe("excluded");
     expect(plain.manifest.files.some((file) => file.path === "data/vault.key")).toBe(false);
     expect(plain.warnings.join()).toContain("vault key is not in this unencrypted archive");
     expect(plain.manifest.excluded.map((item) => item.path)).toContain("data/vault.key");
     const key = readFileSync(path.join(config.dataDir, "vault.key"), "utf8").trim();
-    expect(readFileSync(path.join(root, "plain.aoa")).includes(Buffer.from(key))).toBe(false);
+    expect(readFileSync(path.join(root, "plain.npbak")).includes(Buffer.from(key))).toBe(false);
 
-    const forced = await createBackup({ config, out: path.join(root, "forced.aoa"), includeVaultKey: true });
+    const forced = await createBackup({ config, out: path.join(root, "forced.npbak"), includeVaultKey: true });
     expect(forced.manifest.vaultKey).toBe("included");
     expect(forced.warnings.join()).toContain("UNENCRYPTED");
 
     const fromEnv = await createBackup({
       config: { ...config, vaultKey: "a".repeat(64) },
-      out: path.join(root, "env.aoa"),
+      out: path.join(root, "env.npbak"),
       passphrase: PASSPHRASE,
       scryptN: FAST,
     });
@@ -324,7 +324,7 @@ describe("backup and restore", () => {
 
   it("includes the workspace only when asked and restores it", async () => {
     const { config } = await seed();
-    const out = path.join(root, "ws.aoa");
+    const out = path.join(root, "ws.npbak");
     const backup = await createBackup({ config, out, includeWorkspace: true });
     expect(backup.manifest.files.map((file) => file.path)).toContain("workspace/work.txt");
     const target = configFor("dst");
@@ -349,7 +349,7 @@ describe("backup and restore", () => {
       expect(() => assertSafeEntryPath(bad)).toThrow(BackupError);
     }
     expect(() => assertSafeEntryPath("data/memory/notes.md")).not.toThrow();
-    const file = path.join(root, "evil.aoa");
+    const file = path.join(root, "evil.npbak");
     writeFileSync(
       file,
       handMade([
@@ -366,7 +366,7 @@ describe("backup and restore", () => {
 
   it("refuses while a lease is live, over existing data without --force, and other schemas", async () => {
     const { config } = await seed();
-    const out = path.join(root, "backup.aoa");
+    const out = path.join(root, "backup.npbak");
     await createBackup({ config, out });
 
     const target = configFor("dst");
@@ -391,7 +391,7 @@ describe("backup and restore", () => {
     raw.run(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
     raw.run("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     raw.close();
-    const file = path.join(root, "newer.aoa");
+    const file = path.join(root, "newer.npbak");
     writeFileSync(file, handMade([{ path: "data/runtime.db", data: readFileSync(newer) }]));
     const fresh = configFor("fresh");
     await expect(restoreBackup({ config: fresh, input: file })).rejects.toThrow(/does not match this build/);
@@ -412,7 +412,7 @@ describe("backup and restore", () => {
       });
       const result = await createBackup({ config: runtime.config, out: "-", stdout: sink });
       expect(result.out).toBe("-");
-      const file = path.join(root, "stdout.aoa");
+      const file = path.join(root, "stdout.npbak");
       writeFileSync(file, Buffer.concat(chunks));
       const verified = await verifyBackup({ input: file, tmpDir: path.join(root, "tmp") });
       expect(verified.manifest.counts.pendingEvents).toBe(1);

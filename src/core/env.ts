@@ -4,7 +4,7 @@ import path from "node:path";
 
 /**
  * Every variable the runtime has asked for, and whether it holds a secret.
- * `always-on config` and the settings-file check use it, so a new setting needs
+ * `nightporter config` and the settings-file check use it, so a new setting needs
  * no second list. Only the names below are read outside loadConfig.
  */
 const SETTINGS = new Map<string, { secret: boolean }>([
@@ -14,8 +14,8 @@ const SETTINGS = new Map<string, { secret: boolean }>([
   ["OP_SERVICE_ACCOUNT_TOKEN_FILE", { secret: false }],
   ["BACKUP_PASSPHRASE", { secret: true }],
   ["BACKUP_PASSPHRASE_FILE", { secret: false }],
-  ["AOA_SERVER", { secret: false }],
-  ["AOA_CREDENTIAL_STORE", { secret: false }],
+  ["NIGHTPORTER_SERVER", { secret: false }],
+  ["NIGHTPORTER_CREDENTIAL_STORE", { secret: false }],
 ]);
 
 /** Known settings by name. Complete once loadConfig() has run without overrides. */
@@ -58,7 +58,7 @@ export function envInt(name: string, fallback: number, min = 0, hint = ""): numb
 }
 
 /** For caps that some take 0 to lift: here it would leave every message waiting. */
-export const NO_ZERO = "; there is no value for unlimited. To pause the agent, use always-on stop";
+export const NO_ZERO = "; there is no value for unlimited. To pause the agent, use nightporter stop";
 export const IN_MS = "; it is in milliseconds, so 60000 is a minute";
 
 /**

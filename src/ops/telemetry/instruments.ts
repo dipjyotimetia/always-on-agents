@@ -31,15 +31,18 @@ export function createInstruments(meter: Meter): Instruments {
       unit: "s",
       advice: { explicitBucketBoundaries: DURATION_BUCKETS },
     }),
-    runs: meter.createCounter("aoa.runs", { description: "Agent runs by outcome", unit: "{run}" }),
-    runDuration: meter.createHistogram("aoa.run.duration", {
+    runs: meter.createCounter("nightporter.runs", { description: "Agent runs by outcome", unit: "{run}" }),
+    runDuration: meter.createHistogram("nightporter.run.duration", {
       description: "Agent run wall time",
       unit: "s",
       advice: { explicitBucketBoundaries: RUN_BUCKETS },
     }),
-    runCost: meter.createCounter("aoa.run.cost", { description: "Estimated run cost", unit: "USD" }),
-    toolCalls: meter.createCounter("aoa.tool.calls", { description: "Tool calls by tool and outcome", unit: "{call}" }),
-    toolDuration: meter.createHistogram("aoa.tool.duration", {
+    runCost: meter.createCounter("nightporter.run.cost", { description: "Estimated run cost", unit: "USD" }),
+    toolCalls: meter.createCounter("nightporter.tool.calls", {
+      description: "Tool calls by tool and outcome",
+      unit: "{call}",
+    }),
+    toolDuration: meter.createHistogram("nightporter.tool.duration", {
       description: "Tool call duration",
       unit: "s",
       advice: { explicitBucketBoundaries: DURATION_BUCKETS },

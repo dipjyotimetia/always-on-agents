@@ -72,7 +72,7 @@ function walkFiles(dir: string, entryPrefix: string, out: Source[], excluded: Ma
 
 export type BackupOptions = {
   config: Config;
-  /** File path, or "-" for stdout. Default DATA_DIR/backups/backup-<timestamp>.aoa. */
+  /** File path, or "-" for stdout. Default DATA_DIR/backups/backup-<timestamp>.npbak. */
   out?: string;
   passphrase?: string;
   includeWorkspace?: boolean;

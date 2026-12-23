@@ -1,4 +1,4 @@
-# always-on-agents with Docker Compose. See docs/setup/quickstart.md and docs/setup/docker.md.
+# Nightporter with Docker Compose. See docs/setup/quickstart.md and docs/setup/docker.md.
 #
 #   ./scripts/setup.sh              # writes .env (secrets, model key, COMPOSE_FILE/PROFILES) and starts it
 #
@@ -15,25 +15,25 @@
 #   docker compose -f compose.yaml -f compose.langfuse.yaml up -d     self-hosted Langfuse
 # setup.sh stores the chosen files and profiles in .env as COMPOSE_FILE and
 # COMPOSE_PROFILES, so plain `docker compose ...` picks them up.
-name: always-on-agents
+name: nightporter
 
 services:
   agent:
     # Published multi-arch image (see .github/workflows/release.yml). With both
     # image and build set, `up` pulls the image when it is missing and builds it
     # from build.context only if the pull fails; `up --build` always builds.
-    # setup.sh sets AOA_IMAGE=always-on-agents:local when it builds, so a local
+    # setup.sh sets NIGHTPORTER_IMAGE=nightporter:local when it builds, so a local
     # build never masquerades as the published tag. For a pull-only deployment
     # that never builds implicitly: docker compose pull agent && docker compose up -d --no-build
-    image: ${AOA_IMAGE:-ghcr.io/dipjyotimetia/always-on-agents:latest}
+    image: ${NIGHTPORTER_IMAGE:-ghcr.io/dipjyotimetia/nightporter:latest}
     build:
       # A checkout (.) or a Git URL such as
-      # https://github.com/dipjyotimetia/always-on-agents.git#main
-      context: ${AOA_BUILD_CONTEXT:-.}
+      # https://github.com/dipjyotimetia/nightporter.git#main
+      context: ${NIGHTPORTER_BUILD_CONTEXT:-.}
       args:
         INSTALL_BROWSER: "${INSTALL_BROWSER:-true}"
         # Source revision recorded by setup.sh --build; reported by `version`.
-        AOA_COMMIT: "${AOA_BUILD_REVISION:-}"
+        NIGHTPORTER_COMMIT: "${NIGHTPORTER_BUILD_REVISION:-}"
     restart: unless-stopped
     init: true
     # The runtime gives itself 30 seconds to stop; Docker's default kills it after 10.
@@ -43,8 +43,8 @@ services:
         required: false
     environment:
       # Fixed paths inside the container; these override the same names in .env.
-      DATA_DIR: /var/lib/always-on-agents/data
-      WORKSPACE_DIR: /var/lib/always-on-agents/workspace
+      DATA_DIR: /var/lib/nightporter/data
+      WORKSPACE_DIR: /var/lib/nightporter/workspace
       # The container listens on all its interfaces, which needs both secrets.
       HOST: 0.0.0.0
       PORT: "8787"
@@ -55,7 +55,7 @@ services:
       # Without compose.sandbox.yaml the container cannot run bubblewrap, so every
       # command waits for your approval. The container is still its own boundary.
       SANDBOX: ${SANDBOX:-auto}
-      # With --profile tailscale set TAILSCALE_USERS and TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock in .env.
+      # With --profile tailscale set TAILSCALE_USERS and TAILSCALE_SERVE_SOCKET=/run/nightporter/ui.sock in .env.
       TAILSCALE_SERVE_SOCKET: ${TAILSCALE_SERVE_SOCKET:-}
       OP_SERVICE_ACCOUNT_TOKEN_FILE: /run/secrets/op_service_account_token
       # Telemetry (OTEL_*, LANGFUSE_*, TRACE_URL_TEMPLATE) comes from .env through
@@ -78,8 +78,8 @@ services:
       # Loopback only. Reach it remotely through the tailscale profile instead.
       - "127.0.0.1:${PORT:-8787}:8787"
     volumes:
-      - agent-data:/var/lib/always-on-agents
-      - agent-run:/run/always-on-agents
+      - agent-data:/var/lib/nightporter
+      - agent-run:/run/nightporter
       # tailscaled's LocalAPI socket, shared by the tailscale profile (TAILSCALE_SOCKET).
       - tailscale-sock:/var/run/tailscale
       # Give the agent read access to host folders by mounting them and listing
@@ -88,7 +88,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=512m,mode=1777
-      - /home/aoa:size=64m,uid=10001,gid=10001,mode=0700
+      - /home/nightporter:size=64m,uid=10001,gid=10001,mode=0700
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -102,10 +102,10 @@ services:
     profiles: [tailscale]
     image: tailscale/tailscale:stable
     restart: unless-stopped
-    hostname: ${TS_HOSTNAME:-always-on-agents}
+    hostname: ${TS_HOSTNAME:-nightporter}
     environment:
       TS_AUTHKEY: ${TS_AUTHKEY:-}
-      TS_HOSTNAME: ${TS_HOSTNAME:-always-on-agents}
+      TS_HOSTNAME: ${TS_HOSTNAME:-nightporter}
       TS_STATE_DIR: /var/lib/tailscale
       TS_SOCKET: /var/run/tailscale/tailscaled.sock
       TS_SERVE_CONFIG: /config/serve.json
@@ -113,7 +113,7 @@ services:
     volumes:
       - tailscale-state:/var/lib/tailscale
       - tailscale-sock:/var/run/tailscale
-      - agent-run:/run/always-on-agents
+      - agent-run:/run/nightporter
       - ./deploy/docker/${TS_SERVE_FILE:-tailscale-serve.json}:/config/serve.json:ro
     devices:
       - /dev/net/tun:/dev/net/tun
@@ -150,13 +150,13 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_SERVER_ROOT_URL: http://localhost:${GRAFANA_PORT:-3000}/
       GF_ANALYTICS_REPORTING_ENABLED: "false"
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /otel-lgtm/grafana/conf/provisioning/dashboards/always-on-agents/always-on-agents.json
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /otel-lgtm/grafana/conf/provisioning/dashboards/nightporter/nightporter.json
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - otel-lgtm-data:/data
-      - ./deploy/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/always-on-agents.yaml:ro
-      - ./deploy/grafana/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards/always-on-agents:ro
+      - ./deploy/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/nightporter.yaml:ro
+      - ./deploy/grafana/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards/nightporter:ro
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

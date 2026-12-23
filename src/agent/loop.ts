@@ -166,8 +166,8 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   const user: AgentMessage = { role: "user", content: requestText(opts, routine, approval) };
 
   opts.runSpan?.set({
-    "aoa.tainted": taint.value,
-    ...(approval ? { "aoa.approval.decision": approval.decision } : {}),
+    "nightporter.tainted": taint.value,
+    ...(approval ? { "nightporter.approval.decision": approval.decision } : {}),
   });
   opts.runSpan?.content("langfuse.observation.input", user.content);
   const transcript = await compactWithSummary(
@@ -448,7 +448,7 @@ async function runTurns(run: PreparedRun): Promise<TurnResult> {
   }
   if (ending.finalText === undefined && !hasEnded(ending) && turns >= maxTurns) endAtTurnLimit(run, turns, ending);
 
-  run.opts.runSpan?.set({ "aoa.turns": turns, ...(ending.stalled ? { "aoa.stalled": true } : {}) });
+  run.opts.runSpan?.set({ "nightporter.turns": turns, ...(ending.stalled ? { "nightporter.stalled": true } : {}) });
   return { outcome: outcomeOf(run, ending), finalText: ending.finalText };
 }
 
@@ -535,7 +535,7 @@ function endWithText(run: PreparedRun, content: string, turn: number, ending: En
 }
 
 function endStalled(run: PreparedRun, reason: string, turn: number, ending: Ending): void {
-  countIncident("aoa.runs.stalled", { agent: run.agent?.name ?? "main" });
+  countIncident("nightporter.runs.stalled", { agent: run.agent?.name ?? "main" });
   const text = `Stopped: this run was going in circles (${reason}).`;
   ending.finalText = text;
   run.opts.liveRun?.text(text);

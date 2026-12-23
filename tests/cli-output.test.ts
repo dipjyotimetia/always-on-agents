@@ -11,7 +11,7 @@ const cli = path.resolve(import.meta.dir, "../src/cli.ts");
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(path.join(tmpdir(), "aoa-cli-output-"));
+  dir = mkdtempSync(path.join(tmpdir(), "nightporter-cli-output-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -55,7 +55,7 @@ describe("commands on DATA_DIR", () => {
         HOME: dir,
         DATA_DIR: path.join(dir, "data"),
         BRAIN: "mock",
-        AOA_ENV_FILE: "none",
+        NIGHTPORTER_ENV_FILE: "none",
         XDG_CONFIG_HOME: path.join(dir, "config"),
       },
     });
@@ -90,13 +90,13 @@ describe("remote commands", () => {
       env: {
         PATH: process.env["PATH"] ?? "",
         HOME: dir,
-        AOA_ENV_FILE: "none",
+        NIGHTPORTER_ENV_FILE: "none",
         XDG_CONFIG_HOME: path.join(dir, "config"),
-        AOA_CREDENTIAL_STORE: "file",
+        NIGHTPORTER_CREDENTIAL_STORE: "file",
       },
     });
   const signIn = (origin: string) => {
-    const folder = path.join(dir, "config", "always-on");
+    const folder = path.join(dir, "config", "nightporter");
     mkdirSync(folder, { recursive: true });
     writeFileSync(
       path.join(folder, `${createHash("sha256").update(origin).digest("hex")}.json`),

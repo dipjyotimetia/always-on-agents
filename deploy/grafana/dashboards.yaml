@@ -3,11 +3,11 @@
 apiVersion: 1
 
 providers:
-  - name: always-on-agents
-    folder: always-on-agents
+  - name: nightporter
+    folder: nightporter
     type: file
     disableDeletion: true
     allowUiUpdates: false
     options:
-      path: /otel-lgtm/grafana/conf/provisioning/dashboards/always-on-agents
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/nightporter
       foldersFromFilesStructure: false

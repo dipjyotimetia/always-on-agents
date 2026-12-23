@@ -33,7 +33,7 @@ let stop: () => Promise<void>;
 const health = new Health();
 
 async function start(extra: { heartbeatCron?: string } = {}): Promise<void> {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-screens-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-screens-"));
   runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"),

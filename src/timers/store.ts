@@ -141,10 +141,14 @@ export function fireDueTimers(db: Db, now = new Date()): number {
   for (const timer of due) {
     // A short root span per fire; the event it queues stores this traceparent so the run links back.
     spanSync(
-      "aoa.timer.fire",
+      "nightporter.timer.fire",
       {
         root: true,
-        attributes: { "aoa.timer.id": timer.id, "aoa.timer.kind": timer.kind, "aoa.timer.due_at": timer.due_at },
+        attributes: {
+          "nightporter.timer.id": timer.id,
+          "nightporter.timer.kind": timer.kind,
+          "nightporter.timer.due_at": timer.due_at,
+        },
       },
       () =>
         withTransaction(db, () => {
@@ -166,7 +170,7 @@ export function fireDueTimers(db: Db, now = new Date()): number {
                 ...(routineRow.skill ? { skill: routineRow.skill } : {}),
               }
             : undefined;
-          if (routine) setActiveAttributes({ "aoa.routine": routine.name });
+          if (routine) setActiveAttributes({ "nightporter.routine": routine.name });
           const sourceId = `${fresh.id}:${fresh.due_at}`;
           insertEvent(db, {
             inboxId: fresh.inbox_id,

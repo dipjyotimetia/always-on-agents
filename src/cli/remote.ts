@@ -50,7 +50,7 @@ export async function passwords(stdin: boolean, action: string) {
 
 export type AuthAction = "setup" | "status" | "change-password" | "reset-password" | "revoke-all";
 
-/** always-on auth <action>: local password administration on DATA_DIR. */
+/** nightporter auth <action>: local password administration on DATA_DIR. */
 export async function authCommand(action: AuthAction, options: { passwordStdin?: boolean }): Promise<void> {
   const config = loadConfig();
   if (action === "status") {
@@ -101,12 +101,12 @@ function save(file: string, value: string) {
 function credentials(origin: string) {
   const dir = operatorConfigDir();
   const file = path.join(dir, createHash("sha256").update(origin).digest("hex") + ".json");
-  const key = { service: "always-on-agents", name: origin };
+  const key = { service: "nightporter", name: origin };
   const stored = existsSync(file) ? parseJsonObject(readFileSync(file, "utf8")) : {};
   return {
     async put(token: string) {
       const keyring =
-        process.env["AOA_CREDENTIAL_STORE"] !== "file" &&
+        process.env["NIGHTPORTER_CREDENTIAL_STORE"] !== "file" &&
         (await Bun.secrets.set({ ...key, value: token }).then(
           () => true,
           () => false,
@@ -115,9 +115,9 @@ function credentials(origin: string) {
       save(file, JSON.stringify(keyring ? { origin, keyring } : { origin, token }));
     },
     async get() {
-      if (stored["origin"] !== origin) throw new Error("Run always-on login for this server first.");
+      if (stored["origin"] !== origin) throw new Error("Run nightporter login for this server first.");
       const token = stored["keyring"] ? await Bun.secrets.get(key) : stored["token"];
-      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new Error("Run always-on login again.");
+      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new Error("Run nightporter login again.");
       return token;
     },
     async clear() {
@@ -135,14 +135,14 @@ async function reach(origin: string, send: () => Promise<Response>): Promise<Res
     if (error instanceof Error && error.name === "TimeoutError")
       throw new Error(`${origin} did not answer within 15 seconds.`);
     throw new Error(
-      `Cannot reach ${origin} (${errorMessage(error)}). Start the agent there with \`always-on serve\`, or name another server with --server.`,
+      `Cannot reach ${origin} (${errorMessage(error)}). Start the agent there with \`nightporter serve\`, or name another server with --server.`,
     );
   }
 }
 
 /** Requests to a running server's control API with the stored session token. */
 function remoteClient(server: string | undefined) {
-  const origin = serverOrigin(server ?? process.env["AOA_SERVER"] ?? "http://localhost:8787");
+  const origin = serverOrigin(server ?? process.env["NIGHTPORTER_SERVER"] ?? "http://localhost:8787");
   const store = credentials(origin);
   async function request<R extends Route>(route: R, args: CallArgs<R>, token?: string) {
     const parts: { params?: unknown; query?: unknown; body?: unknown } = isRecord(args) ? args : {};
@@ -155,7 +155,7 @@ function remoteClient(server: string | undefined) {
         redirect: "error",
         signal: AbortSignal.timeout(15000),
         headers: {
-          "x-aoa-csrf": "1",
+          "x-nightporter-csrf": "1",
           "content-type": "application/json",
           ...(token ? { authorization: "Bearer " + token } : {}),
         },
@@ -207,7 +207,7 @@ export async function logoutCommand(options: ServerOptions): Promise<void> {
 export async function whoamiCommand(options: ServerOptions): Promise<void> {
   const { store, request } = remoteClient(options.server);
   const result = await request(api.whoami, {}, await store.get());
-  if (!result["operator"]) throw new Error("Session expired. Run always-on login again.");
+  if (!result["operator"]) throw new Error("Session expired. Run nightporter login again.");
   print(result, true);
 }
 

@@ -21,11 +21,11 @@ import {
 import { shellOnlySettings } from "./settings.js";
 
 /**
- * `always-on service`: a systemd user service, so the agent starts at boot and
- * restarts after a crash without root. The optional timer runs `always-on
+ * `nightporter service`: a systemd user service, so the agent starts at boot and
+ * restarts after a crash without root. The optional timer runs `nightporter
  * update` once a day in its own unit, outside the agent's process.
  */
-const UPDATE_SERVICE = "always-on-update.service";
+const UPDATE_SERVICE = "nightporter-update.service";
 /** One word of a systemd command line or Environment= value. */
 export function systemdQuote(value: string, command = false): string {
   if (/[\r\n]/.test(value)) throw new Error("a path in the service file cannot contain a line break");
@@ -35,10 +35,10 @@ export function systemdQuote(value: string, command = false): string {
 
 /** Variables that decide where settings and state live; everything else is in the settings file. */
 function unitEnvironment(env: NodeJS.ProcessEnv): string[] {
-  return ["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "AOA_ENV_FILE"].flatMap((name) => {
+  return ["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "NIGHTPORTER_ENV_FILE"].flatMap((name) => {
     const raw = env[name];
     // systemd starts the unit in another folder than the one this command runs in.
-    const value = name === "AOA_ENV_FILE" && raw && raw !== "none" ? path.resolve(raw) : raw;
+    const value = name === "NIGHTPORTER_ENV_FILE" && raw && raw !== "none" ? path.resolve(raw) : raw;
     return value ? [`Environment=${systemdQuote(`${name}=${value}`)}`] : [];
   });
 }
@@ -48,9 +48,9 @@ export function renderUnits(command: readonly string[], env: NodeJS.ProcessEnv =
   const environment = unitEnvironment(env);
   return {
     [SERVICE]: [
-      "# Written by `always-on service install`; rerun it to refresh this file.",
+      "# Written by `nightporter service install`; rerun it to refresh this file.",
       "[Unit]",
-      "Description=always-on personal agent",
+      "Description=nightporter personal agent",
       "After=network-online.target",
       "StartLimitIntervalSec=0",
       "",
@@ -72,9 +72,9 @@ export function renderUnits(command: readonly string[], env: NodeJS.ProcessEnv =
       "",
     ].join("\n"),
     [UPDATE_SERVICE]: [
-      "# Written by `always-on service install --auto-update`.",
+      "# Written by `nightporter service install --auto-update`.",
       "[Unit]",
-      "Description=Update always-on",
+      "Description=Update nightporter",
       "",
       "[Service]",
       "Type=oneshot",
@@ -86,7 +86,7 @@ export function renderUnits(command: readonly string[], env: NodeJS.ProcessEnv =
     ].join("\n"),
     [UPDATE_TIMER]: [
       "[Unit]",
-      "Description=Check for always-on updates every day",
+      "Description=Check for nightporter updates every day",
       "",
       "[Timer]",
       "OnCalendar=*-*-* 04:00:00",
@@ -107,7 +107,7 @@ function must(result: Run, what: string): void {
 /** Why a background service cannot be set up here, or undefined when it can. */
 export function serviceUnavailable(): string | undefined {
   if (process.platform !== "linux")
-    return "the background service needs Linux with systemd; run `always-on serve` under your own supervisor";
+    return "the background service needs Linux with systemd; run `nightporter serve` under your own supervisor";
   if (process.getuid?.() === 0)
     return "do not run the agent as root; run this as your own user, or follow docs/setup/linux-systemd.md for a dedicated one";
   if (!systemctl("show-environment").ok)
@@ -181,7 +181,7 @@ export async function installService(
   const shellOnly = shellOnlySettings();
   if (shellOnly.length > 0) {
     notes.push(
-      `Set in this shell only, so the service does not see them: ${shellOnly.join(", ")}. Save them with: always-on config set NAME`,
+      `Set in this shell only, so the service does not see them: ${shellOnly.join(", ")}. Save them with: nightporter config set NAME`,
     );
   }
   const units = renderUnits(selfCommand());
@@ -201,7 +201,7 @@ export async function installService(
   const linger = enableLinger();
   if (linger) notes.push(linger);
   const healthy = await restartAndWait(config, { settleSeconds: 3 });
-  if (!healthy) notes.push("The service did not become ready. See: always-on service logs");
+  if (!healthy) notes.push("The service did not become ready. See: nightporter service logs");
   return { healthy, notes };
 }
 
@@ -224,7 +224,7 @@ export function serviceUninstallCommand(): void {
     return;
   }
   const file = path.join(unitDir(), SERVICE);
-  if (!readFileSync(file, "utf8").includes("always-on service install"))
+  if (!readFileSync(file, "utf8").includes("nightporter service install"))
     throw new Error(`${file} was not written by this command; remove it yourself`);
   removeAutoUpdate();
   must(systemctl("disable", "--now", SERVICE), "stopping the service");
@@ -234,10 +234,11 @@ export function serviceUninstallCommand(): void {
 }
 
 export async function serviceControlCommand(action: "start" | "stop" | "restart"): Promise<void> {
-  if (!serviceInstalled()) throw new Error("the background service is not installed; run `always-on service install`");
+  if (!serviceInstalled())
+    throw new Error("the background service is not installed; run `nightporter service install`");
   if (action === "stop") {
     must(systemctl("stop", SERVICE), "stopping the service");
-    console.log("Stopped. It starts again at the next boot, or with: always-on service start");
+    console.log("Stopped. It starts again at the next boot, or with: nightporter service start");
     return;
   }
   if (action === "start" && serviceActive()) {
@@ -245,7 +246,7 @@ export async function serviceControlCommand(action: "start" | "stop" | "restart"
     return;
   }
   if (!(await restartAndWait(loadConfig(), { settleSeconds: 3 })))
-    throw new Error("the service did not become ready; see `always-on service logs`");
+    throw new Error("the service did not become ready; see `nightporter service logs`");
   console.log("Running.");
 }
 
@@ -254,10 +255,10 @@ export function serviceStatusCommand(): void {
   const active = serviceActive();
   console.log(
     !installed
-      ? "Not installed. Run: always-on service install"
+      ? "Not installed. Run: nightporter service install"
       : active
         ? "Running"
-        : "Stopped. See: always-on service logs",
+        : "Stopped. See: nightporter service logs",
   );
   if (installed) console.log(`Automatic updates: ${autoUpdateInstalled() ? "on" : "off"}`);
   if (!active) process.exitCode = 3;

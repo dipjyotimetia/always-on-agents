@@ -46,7 +46,7 @@ async function restart(extra: Partial<Config>, brain?: Brain): Promise<void> {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-web-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-web-"));
   runtime = createRuntime({ config: config() });
 });
 

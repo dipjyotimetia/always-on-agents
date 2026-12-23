@@ -78,7 +78,7 @@ export function routeDelivery(opts: {
             : undefined;
     // Nothing was sent, so the attempt can be retried (a route may be configured by then).
     if (!route) throw new DeliveryRejected(`no delivery route for channel ${message.channel}`);
-    setActiveAttributes({ "aoa.delivery.destination": route.kind });
+    setActiveAttributes({ "nightporter.delivery.destination": route.kind });
     await route.deliver(message, signal);
   };
 }

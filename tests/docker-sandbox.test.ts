@@ -22,7 +22,7 @@ import { openGate } from "../src/agent/gates.js";
 let root: string;
 let config: Config;
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(path.join(tmpdir(), "aoa-docker-")));
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "nightporter-docker-")));
   mkdirSync(path.join(root, "run"));
   config = loadConfig({
     dataDir: path.join(root, "data"),
@@ -111,7 +111,7 @@ it("caps output by bytes on both streams", async () => {
 });
 
 const containers = () =>
-  execFileSync("docker", ["ps", "-q", "--filter", "label=always-on-agents.sandbox=true"], { encoding: "utf8" }).trim();
+  execFileSync("docker", ["ps", "-q", "--filter", "label=nightporter.sandbox=true"], { encoding: "utf8" }).trim();
 
 const { TEST_DOCKER_SANDBOX } = process.env;
 it.skipIf(TEST_DOCKER_SANDBOX !== "1")(
@@ -131,7 +131,7 @@ it.skipIf(TEST_DOCKER_SANDBOX !== "1")(
           "set -eu",
           "test ! -e /var/run/docker.sock",
           "test ! -e /sys/class/net/eth0",
-          "if printenv AOA_TEST_CANARY >/dev/null; then exit 1; fi",
+          "if printenv NIGHTPORTER_TEST_CANARY >/dev/null; then exit 1; fi",
           "test ! -w /etc",
           "grep -q '^CapEff:.*0000000000000000' /proc/self/status",
           "pwd > result",
@@ -155,7 +155,9 @@ it.skipIf(TEST_DOCKER_SANDBOX !== "1")(
       const deadline = Date.now() + 8_000;
       while (containers() !== "" && Date.now() < deadline) await Bun.sleep(200);
       expect(containers()).toBe("");
-      await expect(checkDocker({ ...config, dockerImage: "aoa-missing:never" })).rejects.toThrow("image mismatch");
+      await expect(checkDocker({ ...config, dockerImage: "nightporter-missing:never" })).rejects.toThrow(
+        "image mismatch",
+      );
     } finally {
       await server.stop(true);
     }

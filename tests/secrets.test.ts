@@ -87,7 +87,7 @@ function allText(rt: Runtime): string {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-secrets-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-secrets-"));
   dataDir = path.join(root, "data");
   workspace = path.join(root, "workspace");
   mkdirSync(dataDir, { recursive: true });

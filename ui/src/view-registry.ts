@@ -27,7 +27,7 @@ const LOADERS: Record<ViewId, () => Promise<ViewModule>> = {
   system: () => import("./views/System.js").then((module) => ({ default: module.System })),
 };
 
-const RELOADED_KEY = "aoa-reloaded-at";
+const RELOADED_KEY = "nightporter-reloaded-at";
 const RELOAD_AGAIN_MS = 60_000;
 
 /**

@@ -26,14 +26,14 @@ Keep the runtime on `127.0.0.1` and use [Tailscale Serve](tailscale.md) through 
    TAILSCALE_USERS=you@example.com
    TAILSCALE_NODES=laptop,phone                      # optional: only these devices
    TAILSCALE_HOSTNAME=auto
-   TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock
+   TAILSCALE_SERVE_SOCKET=/run/nightporter/ui.sock
    WEBHOOK_SECRET=...                                # if anything posts events
    WEBHOOK_REQUIRE_TIMESTAMP=true                    # once your senders send x-timestamp
    ```
 
-3. Publish it to your tailnet only: `sudo tailscale serve --bg unix:/run/always-on-agents/ui.sock`.
+3. Publish it to your tailnet only: `sudo tailscale serve --bg unix:/run/nightporter/ui.sock`.
 4. For chat, set up [Discord](discord.md) and consider `DISCORD_APPROVALS=deny-only`, so approvals happen in the control UI where you see the whole request.
-5. Run `always-on doctor` (or open **System** in the UI) and fix any finding marked high or warn.
+5. Run `nightporter doctor` (or open **System** in the UI) and fix any finding marked high or warn.
 
 ### Lock the port down with a Tailscale access rule
 
@@ -51,7 +51,7 @@ Tagged devices are never accepted as an operator, so a tag on the box itself doe
 
 ## Check your posture
 
-`always-on doctor` lists what is exposed under `Access` (`--json` has the full `exposure` section), `always-on system` prints it with host and process status, and the **System** view in the UI shows the same. Each finding has a severity and, where there is one, the fix. The service also logs `exposure.finding` lines at startup for anything above info.
+`nightporter doctor` lists what is exposed under `Access` (`--json` has the full `exposure` section), `nightporter system` prints it with host and process status, and the **System** view in the UI shows the same. Each finding has a severity and, where there is one, the fix. The service also logs `exposure.finding` lines at startup for anything above info.
 
 It checks:
 
@@ -99,7 +99,7 @@ With both settings, password sign-in works with a `Secure` cookie, rate limits c
 - Browser sign-in is refused, because the server cannot tell that the connection is safe. Only the `x-approval-secret` header works, which suits scripts but not the UI.
 - A proxy that rewrites `Host` to `127.0.0.1:8787` (nginx's default for `proxy_pass`) makes every remote request look local, so all clients share one rate limit.
 
-A password is then all that stands between the internet and your agent. Put the proxy's own login (or Cloudflare Access) in front if you can; `always-on system` keeps a finding open as a reminder.
+A password is then all that stands between the internet and your agent. Put the proxy's own login (or Cloudflare Access) in front if you can; `nightporter system` keeps a finding open as a reminder.
 
 If you need a public webhook endpoint, prefer [Funnel on a port of its own](webhooks.md#let-services-on-the-internet-reach-it), or a tunnel that forwards only `POST /hooks/` and `POST /events`.
 
@@ -108,4 +108,4 @@ If you need a public webhook endpoint, prefer [Funnel on a port of its own](webh
 - `WEB_FETCH_ALLOW_PRIVATE=false` (the default) keeps `web_fetch` away from your router, NAS and admin panels. Turn it on only for a service the agent needs, and deny the rest in [policy](../configuration.md#policyjson).
 - Keep `SANDBOX_NETWORK=false` unless commands need the network; with it on, sandboxed commands can reach everything the box can.
 - Run as a dedicated user ([systemd unit](linux-systemd.md)), not root.
-- `always-on system` shows CPU, memory, disk and the agent's own footprint, so you can see what it costs a small box. Inside a container it reports the container's view and its cgroup limits.
+- `nightporter system` shows CPU, memory, disk and the agent's own footprint, so you can see what it costs a small box. Inside a container it reports the container's view and its cgroup limits.

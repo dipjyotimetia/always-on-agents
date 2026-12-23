@@ -121,7 +121,7 @@ function validTranscript(messages: AgentMessage[]): boolean {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-persist-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-persist-"));
   mkdirSync(path.join(root, "workspace"), { recursive: true });
 });
 

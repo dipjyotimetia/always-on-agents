@@ -27,7 +27,7 @@ let runtime: Runtime;
 const closers: Array<() => Promise<void>> = [];
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(tmpdir(), "aoa-mcp-"));
+  dir = mkdtempSync(path.join(tmpdir(), "nightporter-mcp-"));
   runtime = createRuntime({
     config: { dataDir: dir, brain: "mock", enableUi: true },
   });

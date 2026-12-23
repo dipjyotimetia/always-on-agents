@@ -16,7 +16,7 @@ By hand:
 
 ```bash
 cp .env.example .env     # set APPROVAL_SECRET (24+ characters), WEBHOOK_SECRET and a model key
-docker compose up -d     # pulls ghcr.io/dipjyotimetia/always-on-agents:latest
+docker compose up -d     # pulls ghcr.io/dipjyotimetia/nightporter:latest
 docker compose exec agent bun dist/cli.js doctor
 docker compose exec agent bun dist/cli.js approval list
 ```
@@ -29,7 +29,7 @@ Run any other CLI command the same way: `docker compose exec agent bun dist/cli.
 
 ## Published image
 
-[`.github/workflows/release.yml`](../../.github/workflows/release.yml) builds the Dockerfile for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/dipjyotimetia/always-on-agents`:
+[`.github/workflows/release.yml`](../../.github/workflows/release.yml) builds the Dockerfile for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/dipjyotimetia/nightporter`:
 
 | Tag | Built from |
 | --- | --- |
@@ -39,11 +39,11 @@ Run any other CLI command the same way: `docker compose exec agent bun dist/cli.
 | `sha-<commit>`, `sha-<commit>-X.Y.Z` | every build of `main`, and of a `vX.Y.Z` tag (the tested candidate) |
 | the same tags with `-nobrowser` (`latest-nobrowser`, `edge-nobrowser`, ...) | `INSTALL_BROWSER=false`: no Chromium, no `browser_*` tools, a much smaller image |
 
-Each image carries OCI labels (source, version, license), an SBOM and a build provenance attestation; check one with `gh attestation verify oci://ghcr.io/dipjyotimetia/always-on-agents:latest --repo dipjyotimetia/always-on-agents`. The version and source revision are also in the container as `AOA_VERSION` and `AOA_COMMIT`, and `docker exec <container> bun dist/cli.js version` prints both.
+Each image carries OCI labels (source, version, license), an SBOM and a build provenance attestation; check one with `gh attestation verify oci://ghcr.io/dipjyotimetia/nightporter:latest --repo dipjyotimetia/nightporter`. The version and source revision are also in the container as `NIGHTPORTER_VERSION` and `NIGHTPORTER_COMMIT`, and `docker exec <container> bun dist/cli.js version` prints both.
 
-`compose.yaml` uses `${AOA_IMAGE:-ghcr.io/dipjyotimetia/always-on-agents:latest}`. Pin a version with `AOA_IMAGE=ghcr.io/dipjyotimetia/always-on-agents:1.2.3` in `.env`.
+`compose.yaml` uses `${NIGHTPORTER_IMAGE:-ghcr.io/dipjyotimetia/nightporter:latest}`. Pin a version with `NIGHTPORTER_IMAGE=ghcr.io/dipjyotimetia/nightporter:1.2.3` in `.env`.
 
-**One-time step for the repository owner.** GHCR creates the package as private on the first push. Make it public once under the repository's *Packages* → *always-on-agents* → *Package settings* → *Change visibility*, or nobody else can pull it. Until a first `v*` release exists there is no `latest` tag; `setup.sh` then asks whether to use `edge` or build (and stops without a terminal). See [Which image it runs](quickstart.md#which-image-it-runs).
+**One-time step for the repository owner.** GHCR creates the package as private on the first push. Make it public once under the repository's *Packages* → *nightporter* → *Package settings* → *Change visibility*, or nobody else can pull it. Until a first `v*` release exists there is no `latest` tag; `setup.sh` then asks whether to use `edge` or build (and stops without a terminal). See [Which image it runs](quickstart.md#which-image-it-runs).
 
 ## Build from source
 
@@ -52,14 +52,14 @@ docker compose up -d --build                         # build from this checkout 
 INSTALL_BROWSER=false docker compose build           # without Chromium; also sets BROWSER=false
 ```
 
-When both `image:` and `build:` are set, Compose pulls the image if it is missing and builds it only if the pull fails, and `--build` always builds. A local build is tagged with the `AOA_IMAGE` name, so set `AOA_IMAGE=always-on-agents:local` in `.env` before building to keep it apart from the published tag (`setup.sh --build` does this). `AOA_BUILD_CONTEXT` sets where the source is: `.` (default), another checkout, or a Git URL such as `https://github.com/dipjyotimetia/always-on-agents.git#main`.
+When both `image:` and `build:` are set, Compose pulls the image if it is missing and builds it only if the pull fails, and `--build` always builds. A local build is tagged with the `NIGHTPORTER_IMAGE` name, so set `NIGHTPORTER_IMAGE=nightporter:local` in `.env` before building to keep it apart from the published tag (`setup.sh --build` does this). `NIGHTPORTER_BUILD_CONTEXT` sets where the source is: `.` (default), another checkout, or a Git URL such as `https://github.com/dipjyotimetia/nightporter.git#main`.
 
 The build needs network access to npm, Debian's mirrors and Playwright's download CDN, and takes several minutes with Chromium.
 
 ## The image
 
 - Built in three stages: production dependencies, a type-check and compile stage, and a slim runtime.
-- `DATA_DIR=/var/lib/always-on-agents/data`, `WORKSPACE_DIR=/var/lib/always-on-agents/workspace`, `HOST=0.0.0.0` and `PORT=8787` are fixed by Compose and override the same names in `.env`.
+- `DATA_DIR=/var/lib/nightporter/data`, `WORKSPACE_DIR=/var/lib/nightporter/workspace`, `HOST=0.0.0.0` and `PORT=8787` are fixed by Compose and override the same names in `.env`.
 - The health check polls `/ready` every 30 seconds after a 60 second start period. `/ready` answers 503 while the runtime cannot do work; `/health` stays a plain liveness check.
 - `/tmp` and the user's home are small tmpfs mounts; shared memory is 1 GB for Chromium; memory is capped at 4 GB and processes at 512.
 
@@ -105,9 +105,9 @@ This adds a `tailscale/tailscale` sidecar that serves the UI on `https://<TS_HOS
 
 ```bash
 TS_AUTHKEY=tskey-auth-...
-TS_HOSTNAME=always-on-agents              # optional, this is the default
+TS_HOSTNAME=nightporter              # optional, this is the default
 TAILSCALE_USERS=you@example.com
-TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock
+TAILSCALE_SERVE_SOCKET=/run/nightporter/ui.sock
 ```
 
 The two containers share that socket's folder (the `agent-run` volume) and tailscaled's LocalAPI socket (the `tailscale-sock` volume). The agent creates the serve socket with mode 0000, so only tailscaled (root in its container) can connect, which keeps identity headers trustworthy as on a native install. See [Tailscale](tailscale.md) for the trust rules. Also set `TAILSCALE_HOSTNAME=auto` (or the full MagicDNS name) so the tailnet name passes the `Host` check; `doctor` warns when it is missing.
@@ -146,7 +146,7 @@ GRAFANA_ADMIN_PASSWORD=<12+ random characters>
 - Grafana is on <http://localhost:3000> (`GRAFANA_PORT` to change it), loopback only. Sign in as `admin` with `GRAFANA_ADMIN_PASSWORD`. The image's default `admin`/`admin` login and anonymous Admin access are turned off, and the container refuses to start without a password. Grafana stores the password when it first creates its volume; changing the variable later has no effect.
 - The OTLP ports (4317, 4318) are not published; the agent reaches them on the Compose network. To send telemetry from the host too, add `"127.0.0.1:4318:4318"` to the service's ports in a `compose.override.yaml` and list it in `COMPOSE_FILE`.
 - Data lives in the `otel-lgtm-data` volume.
-- [`deploy/grafana/dashboards/always-on-agents.json`](../../deploy/grafana/dashboards/always-on-agents.json) is provisioned as the home dashboard: runs by outcome, agent and engine, run and model latency, tokens, estimated cost, tool calls, inbox, outbox and approval queues, daily budget, incidents and recent traces. OTLP metric names reach Prometheus with dots turned into underscores and unit suffixes added (`aoa.runs` → `aoa_runs_total`, `aoa.run.duration` → `aoa_run_duration_seconds_bucket`); the panels match names loosely, but adjust a query if a panel stays empty after a newer runtime renames a metric.
+- [`deploy/grafana/dashboards/nightporter.json`](../../deploy/grafana/dashboards/nightporter.json) is provisioned as the home dashboard: runs by outcome, agent and engine, run and model latency, tokens, estimated cost, tool calls, inbox, outbox and approval queues, daily budget, incidents and recent traces. OTLP metric names reach Prometheus with dots turned into underscores and unit suffixes added (`nightporter.runs` → `nightporter_runs_total`, `nightporter.run.duration` → `nightporter_run_duration_seconds_bucket`); the panels match names loosely, but adjust a query if a panel stays empty after a newer runtime renames a metric.
 - The agent sends to otel-lgtm only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. If you turn the profile off by hand, remove that line too, or the exporter keeps failing quietly.
 
 To use another backend (Grafana Cloud, Honeycomb, Jaeger, your own collector), leave the profile off and point `OTEL_EXPORTER_OTLP_ENDPOINT` at it. What the runtime emits, and what content it captures, is in [Observability](../observability.md).
@@ -161,8 +161,8 @@ docker compose -f compose.yaml -f compose.langfuse.yaml up -d    # or: setup.sh 
 
 - Only the web UI is published, on <http://localhost:3100> (`LANGFUSE_PORT`), loopback only. Postgres, ClickHouse, Redis and MinIO are on an internal network that the agent cannot reach and that has no route out. Sign-up is off.
 - Every secret is a required variable: Compose refuses to start until `.env` has `LANGFUSE_POSTGRES_PASSWORD`, `LANGFUSE_CLICKHOUSE_PASSWORD`, `LANGFUSE_REDIS_PASSWORD`, `LANGFUSE_MINIO_PASSWORD`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY` (64 hex characters), `LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_PUBLIC_KEY` (`pk-lf-...`), `LANGFUSE_SECRET_KEY` (`sk-lf-...`), `LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD`. `setup.sh --with-langfuse` generates all of them.
-- On first start Langfuse creates the organization and project `always-on-agents`, the API keys above, and the login (`LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`). These only apply to an empty database.
-- The overlay points the agent at `http://langfuse-web:3000` with the same keys and sets `TRACE_URL_TEMPLATE` to `http://localhost:3100/project/always-on-agents/traces/{traceId}`, so the control UI links each run to Langfuse.
+- On first start Langfuse creates the organization and project `nightporter`, the API keys above, and the login (`LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`). These only apply to an empty database.
+- The overlay points the agent at `http://langfuse-web:3000` with the same keys and sets `TRACE_URL_TEMPLATE` to `http://localhost:3100/project/nightporter/traces/{traceId}`, so the control UI links each run to Langfuse.
 - `setup.sh --with-langfuse` writes `LANGFUSE_CAPTURE_CONTENT=true` to `.env` when it is not set, so prompts and tool output show in this local Langfuse (the runtime default is off). Content of untrusted runs (webhook and email events, web pages, MCP output) is still withheld unless `TELEMETRY_CAPTURE_UNTRUSTED=true`, and personal data is masked. Set `LANGFUSE_CAPTURE_CONTENT=false` to keep content out; setup leaves an existing value alone. See [Content and privacy](../observability.md#content-and-privacy).
 - MinIO is not published, so media uploads from outside the Compose network do not work. The agent sends spans only, so nothing here needs them.
 - Langfuse's own usage telemetry is off (`LANGFUSE_TELEMETRY_ENABLED=true` turns it on). Data lives in the `langfuse-*` volumes.
@@ -174,18 +174,18 @@ Langfuse and the observability profile can run together: traces go to both, metr
 The root filesystem is read-only and the data is in the `agent-data` volume, so stream a backup to the host while the agent runs:
 
 ```bash
-./scripts/setup.sh backup --passphrase-file ~/.aoa-backup-pass   # saves backups/always-on-agents-<time>.aoa (0600) and verifies it
+./scripts/setup.sh backup --passphrase-file ~/.nightporter-backup-pass   # saves backups/nightporter-<time>.npbak (0600) and verifies it
 # or
 umask 077
-BACKUP_PASSPHRASE="$(cat ~/.aoa-backup-pass)" \
-  docker compose exec -T -e BACKUP_PASSPHRASE agent bun dist/cli.js backup --out - > aoa.aoa
+BACKUP_PASSPHRASE="$(cat ~/.nightporter-backup-pass)" \
+  docker compose exec -T -e BACKUP_PASSPHRASE agent bun dist/cli.js backup --out - > nightporter.npbak
 ```
 
 To restore, stop the agent and run the restore in a one-off container on the same volume; it starts paused:
 
 ```bash
 docker compose stop agent
-BACKUP_PASSPHRASE="$(cat ~/.aoa-backup-pass)" docker compose run --rm -T -e BACKUP_PASSPHRASE agent restore - --force < aoa.aoa
+BACKUP_PASSPHRASE="$(cat ~/.nightporter-backup-pass)" docker compose run --rm -T -e BACKUP_PASSPHRASE agent restore - --force < nightporter.npbak
 docker compose up -d agent
 docker compose exec agent bun dist/cli.js resume   # after checking approvals and the outbox
 ```

@@ -5,7 +5,7 @@ import { errorMessage } from "../util/errors.js";
 /** Turns one secret reference into its value. */
 export type SecretResolver = (ref: string) => Promise<string>;
 
-/** File name for the token under systemd's LoadCredential= (see deploy/always-on-agents.service). */
+/** File name for the token under systemd's LoadCredential= (see deploy/nightporter.service). */
 const OP_CREDENTIAL_NAME = "op_service_account_token";
 
 /**
@@ -44,7 +44,7 @@ export function createOnePasswordResolver(token: string, version = "0.1.0"): Sec
     const sdk = await import("@1password/sdk");
     return await sdk.createClient({
       auth: token,
-      integrationName: "always-on-agents",
+      integrationName: "nightporter",
       integrationVersion: version,
     });
   };

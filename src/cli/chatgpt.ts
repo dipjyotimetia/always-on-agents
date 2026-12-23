@@ -91,7 +91,7 @@ export async function chooseChatGptModel(
 
 const who = (account: ChatGptAccount) => account.email ?? "your ChatGPT account";
 
-/** `always-on chatgpt login` */
+/** `nightporter chatgpt login` */
 export async function chatGptLoginCommand(options: { newAccount?: boolean; port: number }): Promise<void> {
   const config = loadConfig();
   if (options.newAccount) await signOut(config);
@@ -117,12 +117,12 @@ export async function chatGptLoginCommand(options: { newAccount?: boolean; port:
   } else console.log(`To use the plan, set: ${list}`);
 }
 
-/** `always-on chatgpt status` */
+/** `nightporter chatgpt status` */
 export async function chatGptStatusCommand(): Promise<void> {
   const config = loadConfig();
   const account = chatGptAccount(config.chatgptAuthPath);
   if (!account?.signedIn) {
-    console.log("Not signed in. Run: always-on chatgpt login");
+    console.log("Not signed in. Run: nightporter chatgpt login");
     process.exitCode = 1;
     return;
   }
@@ -140,18 +140,18 @@ async function signOut(config: Config): Promise<void> {
   const problem = await chatGptSignOut(config.chatgptAuthPath).catch((error: unknown) => errorMessage(error));
   if (problem) {
     console.error(
-      `The tokens here are gone, but OpenAI was not told (${problem}). Disconnect always-on-agents in ChatGPT's settings.`,
+      `The tokens here are gone, but OpenAI was not told (${problem}). Disconnect Nightporter in ChatGPT's settings.`,
     );
   }
 }
 
-/** `always-on chatgpt logout` */
+/** `nightporter chatgpt logout` */
 export async function chatGptLogoutCommand(): Promise<void> {
   const config = loadConfig();
   await signOut(config);
   console.log("Signed out of ChatGPT.");
   if (config.openaiAuth === "chatgpt")
     console.log(
-      "The agent still expects the plan. To use an API key: always-on config set OPENAI_AUTH=api-key OPENAI_API_KEY",
+      "The agent still expects the plan. To use an API key: nightporter config set OPENAI_AUTH=api-key OPENAI_API_KEY",
     );
 }

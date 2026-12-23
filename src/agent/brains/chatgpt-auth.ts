@@ -23,7 +23,7 @@ const PLAN_SCOPE = "chatgpt.tokens.use.direct";
 const SCOPES = `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`;
 /** Asks for a new registration. The callback then names the client id that was issued. */
 const NEW_CLIENT = "dynamic_agent_client";
-const APP_NAME = "always-on-agents";
+const APP_NAME = "Nightporter";
 const REQUEST_MS = 30_000;
 const REFRESH_EARLY_MS = 5 * 60_000;
 /** Longer than any request made under the lock, so only a crashed process loses it. */
@@ -54,7 +54,7 @@ export class ChatGptAuthError extends Error {
 }
 
 const signInAgain = (why: string) =>
-  new SignInNeeded(`${why}. Sign in on the Models screen or with \`always-on chatgpt login\``);
+  new SignInNeeded(`${why}. Sign in on the Models screen or with \`nightporter chatgpt login\``);
 
 function read(file: string): AuthFile | undefined {
   if (!existsSync(file)) return undefined;

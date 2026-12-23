@@ -68,7 +68,7 @@ services:
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY (pk-lf-...) in .env}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY (sk-lf-...) in .env}
       # The control UI links each run to its trace in the browser.
-      TRACE_URL_TEMPLATE: http://localhost:${LANGFUSE_PORT:-3100}/project/${LANGFUSE_INIT_PROJECT_ID:-always-on-agents}/traces/{traceId}
+      TRACE_URL_TEMPLATE: http://localhost:${LANGFUSE_PORT:-3100}/project/${LANGFUSE_INIT_PROJECT_ID:-nightporter}/traces/{traceId}
 
   langfuse-worker:
     image: docker.io/langfuse/langfuse-worker:${LANGFUSE_VERSION:-4.101.0}
@@ -91,10 +91,10 @@ services:
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?set LANGFUSE_NEXTAUTH_SECRET in .env}
       # Nobody else can create an account; the user below is the owner.
       AUTH_DISABLE_SIGNUP: "true"
-      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-always-on-agents}
-      LANGFUSE_INIT_ORG_NAME: ${LANGFUSE_INIT_ORG_NAME:-always-on-agents}
-      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-always-on-agents}
-      LANGFUSE_INIT_PROJECT_NAME: ${LANGFUSE_INIT_PROJECT_NAME:-always-on-agents}
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-nightporter}
+      LANGFUSE_INIT_ORG_NAME: ${LANGFUSE_INIT_ORG_NAME:-nightporter}
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-nightporter}
+      LANGFUSE_INIT_PROJECT_NAME: ${LANGFUSE_INIT_PROJECT_NAME:-nightporter}
       LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY (pk-lf-...) in .env}
       LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY (sk-lf-...) in .env}
       LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:?set LANGFUSE_INIT_USER_EMAIL in .env}

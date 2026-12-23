@@ -38,7 +38,7 @@ export function skillExists(dir: string, name: string): boolean {
   return NAME.test(name) && existsSync(path.join(dir, name, "SKILL.md"));
 }
 
-/** The optional `schedule:` cron in a skill's frontmatter, used by `always-on skill schedule`. */
+/** The optional `schedule:` cron in a skill's frontmatter, used by `nightporter skill schedule`. */
 export function skillSchedule(dir: string, name: string): string | undefined {
   const {
     meta: { schedule },
@@ -80,7 +80,7 @@ export function proposeSkill(
   mkdirSync(dir, { recursive: true });
   if (opts.untrusted) writeFileSync(path.join(dir, UNTRUSTED_MARK), "");
   writeFileSync(file, content, "utf8");
-  return `proposed skill ${name}; an operator must approve it with: always-on skill approve ${name}`;
+  return `proposed skill ${name}; an operator must approve it with: nightporter skill approve ${name}`;
 }
 
 export function approveSkill(skillsDir: string, pendingDir: string, name: string): void {

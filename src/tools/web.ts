@@ -239,7 +239,7 @@ export async function webFetch(
       redirect: "manual",
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
       headers: {
-        "user-agent": "always-on-agents/0.2 (+web_fetch)",
+        "user-agent": "nightporter/0.2 (+web_fetch)",
         accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.5",
       },
     });

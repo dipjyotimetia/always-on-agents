@@ -5,7 +5,7 @@ import { outreachState, type OutreachState } from "../outbox/offers.js";
 
 /**
  * The heartbeat: a routine the runtime provisions from HEARTBEAT_CRON (or
- * `always-on heartbeat enable`). It is the only thing that advances goals on
+ * `nightporter heartbeat enable`). It is the only thing that advances goals on
  * its own. The instruction is fixed here; the goals and the outreach budget
  * are read fresh by code on every run and put after the cached prompt prefix.
  */

@@ -24,9 +24,9 @@ function gitOptions(config: Config, maxBuffer = 16_000_000) {
     maxBuffer,
     env: {
       PATH: systemPath,
-      GIT_AUTHOR_NAME: "always-on-agents",
+      GIT_AUTHOR_NAME: "nightporter",
       GIT_AUTHOR_EMAIL: "checkpoints@localhost",
-      GIT_COMMITTER_NAME: "always-on-agents",
+      GIT_COMMITTER_NAME: "nightporter",
       GIT_COMMITTER_EMAIL: "checkpoints@localhost",
       GIT_CONFIG_NOSYSTEM: "1",
       HOME: config.checkpointsDir,

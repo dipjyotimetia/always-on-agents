@@ -8,7 +8,7 @@ export function addDataCommands(program: Command): void {
 
   const backup = passphraseOption(program.command("backup"))
     .description("database snapshot, memory and operator files in one archive")
-    .option("--out <file>", "archive path, or - for stdout (default DATA_DIR/backups/backup-<time>.aoa)")
+    .option("--out <file>", "archive path, or - for stdout (default DATA_DIR/backups/backup-<time>.npbak)")
     .option("--include-workspace", "include the workspace")
     .option("--include-vault-key", "include the vault key (needs a passphrase)")
     .option("--keep <n>", "keep the newest n archives", integer("keep", 1))

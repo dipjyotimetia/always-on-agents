@@ -26,7 +26,7 @@ import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
  * open the current settings and database before it replaces anything. The old
  * file stays as `<executable>.previous` for `update --rollback`.
  */
-const REPO = "dipjyotimetia/always-on-agents";
+const REPO = "dipjyotimetia/nightporter";
 const MAX_BYTES = 500 * 1024 * 1024;
 
 export class UpdateError extends Error {
@@ -64,13 +64,13 @@ export function assetName(version: string, platform: string = process.platform, 
   const os = platform === "linux" || platform === "darwin" ? platform : undefined;
   const cpu = arch === "x64" ? "amd64" : arch === "arm64" ? "arm64" : undefined;
   if (!os || !cpu) throw new UpdateError(`there is no release for ${platform}/${arch}`);
-  return `always-on-${version}-${os}-${cpu}`;
+  return `nightporter-${version}-${os}-${cpu}`;
 }
 
 /** The latest stable version, or undefined when nothing has been released. */
 export async function latestVersion(fetcher: Fetch = fetch): Promise<string | undefined> {
   const response = await fetcher(`https://api.github.com/repos/${REPO}/releases/latest`, {
-    headers: { accept: "application/vnd.github+json", "user-agent": "always-on" },
+    headers: { accept: "application/vnd.github+json", "user-agent": "nightporter" },
     signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 404) return undefined;
@@ -153,12 +153,14 @@ export const previousPath = (executable: string): string => `${executable}.previ
 
 /** The file to replace, through symlinks; its folder must be writable. */
 export function installedExecutable(execPath: string = process.execPath): string {
-  // Run as always-on.previous, it still updates or rolls back the installed one.
+  // Run as nightporter.previous, it still updates or rolls back the installed one.
   const file = realpathSync(execPath).replace(/\.previous$/, "");
   try {
     accessSync(path.dirname(file), constants.W_OK);
   } catch {
-    throw new UpdateError(`cannot write to ${path.dirname(file)}; run the update as the user who installed always-on`);
+    throw new UpdateError(
+      `cannot write to ${path.dirname(file)}; run the update as the user who installed Nightporter`,
+    );
   }
   return file;
 }

@@ -211,7 +211,7 @@ function processFindings(config: Config, context: ExposureContext, inContainer: 
       "process.root",
       inContainer ? "warn" : "high",
       "The runtime runs as root.",
-      "Run it as an unprivileged user (see deploy/always-on-agents.service).",
+      "Run it as an unprivileged user (see deploy/nightporter.service).",
     );
   }
 }

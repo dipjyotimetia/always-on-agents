@@ -11,7 +11,7 @@ The agent can follow accounts on X, or your home timeline, and tell you about ne
 3. Store them, for example in the local vault. Each command reads the value from standard input:
 
    ```bash
-   always-on vault put x-bearer secret "X bearer token"
+   nightporter vault put x-bearer secret "X bearer token"
    ```
 
    1Password references (`op://vault/item/field`) and environment variables (`env:NAME`) work as well.

@@ -122,7 +122,7 @@ export function withFallback(brains: Brain[]): Brain {
             "gen_ai.request.model": brain.label?.model,
             "error.type": errorType(error),
           });
-          countIncident("aoa.brain.fallbacks", { provider });
+          countIncident("nightporter.brain.fallbacks", { provider });
         }
       }
       const thrown = outage ?? last;

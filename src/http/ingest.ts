@@ -31,7 +31,7 @@ export async function ingestEvent(
   };
   const rl = checkRateLimit(deps.db, `events:${client}`, deps.config.rateLimitPerMinute);
   if (!rl.allowed) {
-    countIncident("aoa.http.rate_limited", { route: "/events" });
+    countIncident("nightporter.http.rate_limited", { route: "/events" });
     return reply(429, { error: "rate limit exceeded" });
   }
 
@@ -138,7 +138,7 @@ export async function ingestWebhook(
     return status;
   };
   if (!checkRateLimit(deps.db, `events:${client}`, deps.config.rateLimitPerMinute).allowed) {
-    countIncident("aoa.http.rate_limited", { route: "/hooks" });
+    countIncident("nightporter.http.rate_limited", { route: "/hooks" });
     return reply(429, { error: "rate limit exceeded" });
   }
   const hook = loadWebhooks(deps.config.webhooksConfigPath).webhooks.get(name);
@@ -183,7 +183,7 @@ export async function ingestApproval(
 ): Promise<void> {
   const rl = checkRateLimit(deps.db, `approval:${client}`, deps.config.rateLimitPerMinute);
   if (!rl.allowed) {
-    countIncident("aoa.http.rate_limited", { route: "/events/approval" });
+    countIncident("nightporter.http.rate_limited", { route: "/events/approval" });
     return json(res, 429, { error: "rate limit exceeded" });
   }
 

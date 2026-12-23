@@ -60,30 +60,30 @@ Create a private environment file once. Keep it outside source control. The subs
 (
   set -eu
   umask 077
-  mkdir -p "$HOME/.config/always-on-agents"
+  mkdir -p "$HOME/.config/nightporter"
   set -C
   approval=$(openssl rand -hex 32)
   webhook=$(openssl rand -hex 32)
   printf 'APPROVAL_SECRET=%s\nWEBHOOK_SECRET=%s\nBRAIN=mock\n' \
-    "$approval" "$webhook" > "$HOME/.config/always-on-agents/docker.env"
+    "$approval" "$webhook" > "$HOME/.config/nightporter/docker.env"
 )
 ```
 
 Start one container. The named volume holds both data and workspace. The loopback port binding is required for `DOCKER_LOOPBACK=true`. Keep the Docker socket out of the container.
 
 ```sh
-image=ghcr.io/dipjyotimetia/always-on-agents:edge-nobrowser
+image=ghcr.io/dipjyotimetia/nightporter:edge-nobrowser
 docker pull "$image"
 docker image inspect --format '{{index .RepoDigests 0}}' "$image"
-docker run -d --name always-on-agents \
+docker run -d --name nightporter \
   --restart unless-stopped --init \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs /tmp:size=512m,mode=1777 \
-  --tmpfs /home/aoa:size=64m,uid=10001,gid=10001,mode=0700 \
+  --tmpfs /home/nightporter:size=64m,uid=10001,gid=10001,mode=0700 \
   --shm-size 1g --pids-limit 512 --memory 4g \
   -p 127.0.0.1:8787:8787 \
-  -v always-on-data:/var/lib/always-on-agents \
-  --env-file "$HOME/.config/always-on-agents/docker.env" \
+  -v nightporter-data:/var/lib/nightporter \
+  --env-file "$HOME/.config/nightporter/docker.env" \
   -e DOCKER_LOOPBACK=true "$image"
 ```
 
@@ -92,14 +92,14 @@ Wait for readiness, check that the dashboard references built assets, then creat
 ```sh
 curl -fsS --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:8787/ready
 curl -fsS http://127.0.0.1:8787/ui | grep -q '/ui/assets/'
-docker exec -it always-on-agents bun dist/cli.js auth setup
-docker exec always-on-agents bun dist/cli.js doctor
+docker exec -it nightporter bun dist/cli.js auth setup
+docker exec nightporter bun dist/cli.js doctor
 ```
 
-Open [the dashboard](http://localhost:8787/ui) and sign in. Use at least 15 characters for the password. For later sessions use `docker stop always-on-agents` and `docker start always-on-agents`. A restart preserves the original environment. Recreate the container with the same volume to apply a changed environment file or image.
+Open [the dashboard](http://localhost:8787/ui) and sign in. Use at least 15 characters for the password. For later sessions use `docker stop nightporter` and `docker start nightporter`. A restart preserves the original environment. Recreate the container with the same volume to apply a changed environment file or image.
 
 - **Real model.** Replace `BRAIN=mock` in the private file with `BRAIN=openai`, `BRAIN=anthropic` or `BRAIN=gemini` and supply the matching `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`. [Configuration](configuration.md) also describes mounted secret files.
-- **Browser tools.** Select `ghcr.io/dipjyotimetia/always-on-agents:edge` before pulling and starting. The full image includes Chromium and its system libraries.
+- **Browser tools.** Select `ghcr.io/dipjyotimetia/nightporter:edge` before pulling and starting. The full image includes Chromium and its system libraries.
 - **Command execution.** Expect approval prompts when bubblewrap cannot create namespaces. See the [Docker sandbox guide](setup/docker.md#command-sandbox) before changing container permissions.
 - **Troubleshooting.** For a missing `latest` tag, select a published tag explicitly. If `/health` succeeds but `/ready` fails, inspect `doctor` and the container health status. If the dashboard shows build instructions, verify the asset path and image revision.
 
@@ -108,7 +108,7 @@ Open [the dashboard](http://localhost:8787/ui) and sign in. Use at least 15 char
 Use Docker Compose 2.24 or later for the guided installer. Review [the script](../scripts/setup.sh) before running it. From a checkout, use the following command for the browser-free demo.
 
 ```sh
-./scripts/setup.sh --provider mock --image ghcr.io/dipjyotimetia/always-on-agents:edge-nobrowser
+./scripts/setup.sh --provider mock --image ghcr.io/dipjyotimetia/nightporter:edge-nobrowser
 ```
 
 For installation without a checkout, follow the [quick start](setup/quickstart.md). Keep Tailscale, Grafana, Langfuse and the extra sandbox configuration opt-in. The core runtime needs no separate database or telemetry service.
@@ -124,18 +124,18 @@ bun install --frozen-lockfile
 bun run build:ui
 ui_dir="$PWD/dist/ui"
 demo=$(mktemp -d)
-bun build src/cli.ts --compile --outfile "$demo/always-on"
+bun build src/cli.ts --compile --outfile "$demo/nightporter"
 cd "$demo"
-./always-on --help
+./nightporter --help
 env -i HOME="$PWD" PATH=/usr/bin:/bin BRAIN=mock BROWSER=false PORT=28788 \
-  ./always-on serve
+  ./nightporter serve
 ```
 
 From a second terminal, request `/health`, `/ready` and `/ui` on `http://127.0.0.1:28788`. Stop the first process with Ctrl+C. In the original shell, repeat with the external UI directory.
 
 ```sh
 env -i HOME="$PWD" PATH=/usr/bin:/bin BRAIN=mock BROWSER=false PORT=28788 \
-  UI_DIR="$ui_dir" ./always-on serve
+  UI_DIR="$ui_dir" ./nightporter serve
 ```
 
 The [static handler](../src/http/ui/static.ts) locates `index.html` and lists assets on disk. Without them it returns a fallback page. The second run should reference `/ui/assets/`. [Version detection](../src/core/version.ts) also reads a relative `package.json` when a version has not been stamped. `scripts/build-native.ts` removes both assumptions: it registers the UI bundle and the build version before the CLI loads.
@@ -147,17 +147,17 @@ The [static handler](../src/http/ui/static.ts) locates `index.html` and lists as
 | Audience | Distribution | First run |
 | --- | --- | --- |
 | Servers and NAS | GHCR image with Chromium or smaller browser-free image | Use the Docker command above with `:0.1.0` or `:0.1.0-nobrowser`. |
-| Personal machines and native services | Verified GitHub Release executable | Put the executable on `PATH` as `always-on`, then initialize and serve. |
+| Personal machines and native services | Verified GitHub Release executable | Put the executable on `PATH` as `nightporter`, then initialize and serve. |
 | Multi-service installations | Matching version of the Compose files and setup script | Select optional profiles with setup, then use `docker compose up -d`. |
 
 Native commands (implemented; see [Standalone executable](operations.md#standalone-executable)):
 
 ```sh
-always-on init
-always-on serve
+nightporter init
+nightporter serve
 ```
 
-For an interactive first launch, `always-on` should offer the same setup and then start the service. A configured installation should start directly. A non-interactive service must never block on a prompt. Report missing settings and the command to fix them.
+For an interactive first launch, `nightporter` should offer the same setup and then start the service. A configured installation should start directly. A non-interactive service must never block on a prompt. Report missing settings and the command to fix them.
 
 ### Build and publishing flow
 
@@ -187,7 +187,7 @@ flowchart TD
 
 ### Artifact names and channel policy
 
-The Docker repository is `ghcr.io/dipjyotimetia/always-on-agents`. Use the same tag scheme for each variant.
+The Docker repository is `ghcr.io/dipjyotimetia/nightporter`. Use the same tag scheme for each variant.
 
 | Source | Full | Browser-free | Purpose |
 | --- | --- | --- | --- |
@@ -200,10 +200,10 @@ Proposed GitHub Release assets for `v0.1.0`:
 
 | Platform | Executable |
 | --- | --- |
-| Linux x86-64 | `always-on-0.1.0-linux-amd64` |
-| Linux ARM64 | `always-on-0.1.0-linux-arm64` |
-| macOS Intel | `always-on-0.1.0-darwin-amd64` |
-| macOS Apple Silicon | `always-on-0.1.0-darwin-arm64` |
+| Linux x86-64 | `nightporter-0.1.0-linux-amd64` |
+| Linux ARM64 | `nightporter-0.1.0-linux-arm64` |
+| macOS Intel | `nightporter-0.1.0-darwin-amd64` |
+| macOS Apple Silicon | `nightporter-0.1.0-darwin-arm64` |
 
 Include `SHA256SUMS`, provenance, release notes, supported OS and runtime library versions, known limitations and whether the schema version changed. Record image digests and the full source revision. Prereleases and manual test builds must leave stable aliases unchanged.
 
@@ -215,7 +215,7 @@ Include `SHA256SUMS`, provenance, release notes, supported OS and runtime librar
 
 - [x] Refactor the [static handler](../src/http/ui/static.ts) to accept the embedded asset map. Keep an explicit `UI_DIR` override and the on-disk path for development and Docker.
 - [x] Serve the same allowed names, content types, security headers and cache behavior from both sources. Unknown assets must return 404.
-- [x] Stamp the release version and commit into the executable. Add `always-on --version` and check it against the tag and image metadata. Preserve the source build fallback in [version detection](../src/core/version.ts).
+- [x] Stamp the release version and commit into the executable. Add `nightporter --version` and check it against the tag and image metadata. Preserve the source build fallback in [version detection](../src/core/version.ts).
 - [x] Test from an empty directory with no repository, `package.json`, `node_modules`, Bun or Node.js available. The dashboard must load and authenticate.
 
 **2. Define the native runtime boundary.** Compile each target from the locked dependencies. Use native runners for execution tests even when cross-compiling. Document tested Linux libc and CPU requirements and minimum macOS versions before claiming platform support.
@@ -259,7 +259,7 @@ Complete these before recommending the new installation paths to general users.
 
 - [x] Add a version-aware installer that selects the correct architecture, verifies downloads and preserves configuration: [`scripts/install.sh`](../scripts/install.sh). Homebrew is still open.
 - [ ] Evaluate Windows AMD64 after validating filesystem permissions, paths, subprocesses, shutdown, sandbox behavior and native dependencies.
-- [x] Add opt-in updates that back up and check schema compatibility before replacing an installation: `always-on update` and `service install --auto-update` ([Updates](operations.md#updates)), and `setup.sh update` for Docker.
+- [x] Add opt-in updates that back up and check schema compatibility before replacing an installation: `nightporter update` and `service install --auto-update` ([Updates](operations.md#updates)), and `setup.sh update` for Docker.
 
 ## Release checks and publication
 
@@ -286,23 +286,23 @@ Use disposable state and the mock provider for the baseline suite. Record the ca
 Example verification for the proposed release, after downloading the matching executable and `SHA256SUMS` into a clean directory. The example selects Linux ARM64. Use `shasum -a 256` on macOS when `sha256sum` is unavailable.
 
 ```sh
-asset=always-on-0.1.0-linux-arm64
+asset=nightporter-0.1.0-linux-arm64
 grep -F "  $asset" SHA256SUMS | sha256sum -c -
-gh attestation verify "$asset" --repo dipjyotimetia/always-on-agents
-gh attestation verify oci://ghcr.io/dipjyotimetia/always-on-agents:0.1.0 \
-  --repo dipjyotimetia/always-on-agents
+gh attestation verify "$asset" --repo dipjyotimetia/nightporter
+gh attestation verify oci://ghcr.io/dipjyotimetia/nightporter:0.1.0 \
+  --repo dipjyotimetia/nightporter
 ```
 
 Stop on any verification failure. Compare the attested source revision with the recorded release commit before running the executable.
 
 ## Upgrade and recovery
 
-`always-on update` and `setup.sh update` do steps 1 to 3 and 5 below for you. A release that raises the schema version needs a way to move existing data, since `update` refuses it otherwise. The installer and `update` read the latest GitHub Release, so they start working with the first published `vX.Y.Z` tag.
+`nightporter update` and `setup.sh update` do steps 1 to 3 and 5 below for you. A release that raises the schema version needs a way to move existing data, since `update` refuses it otherwise. The installer and `update` read the latest GitHub Release, so they start working with the first published `vX.Y.Z` tag.
 
-1. **Record the current installation.** Keep the working executable or image digest, matching Compose files, data paths and schema version from `always-on db status`. For Docker, use `docker exec always-on-agents bun dist/cli.js db status`.
+1. **Record the current installation.** Keep the working executable or image digest, matching Compose files, data paths and schema version from `nightporter db status`. For Docker, use `docker exec nightporter bun dist/cli.js db status`.
 2. **Back up before upgrading.** Follow [backup and restore](backup-and-restore.md). Use an encrypted backup to include the vault key and `--include-workspace` when workspace recovery is required. Keep a separate protected copy of the environment and backup passphrase. The archive excludes environment secrets and operator sessions.
 3. **Stage the replacement.** Verify the new artifact before stopping the old service. Stop the old writer, preserve the named volume or native directories and start one replacement instance. Never run two workers against the same database.
 4. **Validate before resuming work.** Check schema integrity, readiness, dashboard login, stored events, pending approvals, timers and queued deliveries. Confirm the reported version and keep the old artifact until verification succeeds.
-5. **Roll back safely.** Stop the replacement. Restart the previous artifact against the preserved state. A build refuses a database with another schema version, so if the schema changed, keep the previous `DATA_DIR` or its backup for the previous artifact. Account for work created after the backup. A restore starts paused. Review pending deliveries and timers before `always-on resume`.
+5. **Roll back safely.** Stop the replacement. Restart the previous artifact against the preserved state. A build refuses a database with another schema version, so if the schema changed, keep the previous `DATA_DIR` or its backup for the previous artifact. Account for work created after the backup. A restore starts paused. Review pending deliveries and timers before `nightporter resume`.
 
 **Completion criterion.** A new user can choose a documented Docker or native download, start the service, sign in, complete an offline interaction and preserve state across an upgrade. A maintainer can reproduce the release checks and recover the previous version using the documented artifacts and backup.

@@ -21,7 +21,7 @@ let root: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-hooks-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-hooks-"));
   runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"),
@@ -432,7 +432,7 @@ describe("behind tailscale serve on a unix socket", () => {
   const tailnet = {
     tailscaleUsers: ["me@example.com"],
     tailscaleHostname: NAME,
-    tailscaleServeSocket: "/run/aoa/ui.sock",
+    tailscaleServeSocket: "/run/nightporter/ui.sock",
   };
   const tailscale: TailscaleClient = {
     whois: async () => ({
@@ -453,7 +453,7 @@ describe("behind tailscale serve on a unix socket", () => {
     "x-forwarded-for": "100.101.2.3",
   });
   const mine = { ...proxied(), "tailscale-user-login": "me@example.com" };
-  const browser = (origin: string) => ({ origin, "sec-fetch-site": "same-origin", "x-aoa-csrf": "1" });
+  const browser = (origin: string) => ({ origin, "sec-fetch-site": "same-origin", "x-nightporter-csrf": "1" });
 
   it("takes actions and sign-ins from the UI, and still refuses other sites", async () => {
     const { post, close } = await serve(tailnet, true, tailscale);

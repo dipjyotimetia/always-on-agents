@@ -91,7 +91,7 @@ export function Secrets() {
           <Panel
             title="Local vault"
             flush
-            actions={<span className="hint">Sealed with always-on vault put. Values are never shown</span>}
+            actions={<span className="hint">Sealed with nightporter vault put. Values are never shown</span>}
           >
             <DataTable
               rows={view.vault}

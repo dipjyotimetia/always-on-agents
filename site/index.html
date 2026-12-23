@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>always-on-agents: a personal agent that lives on your Linux machine</title>
+<title>Nightporter: a personal agent that lives on your Linux machine</title>
 <meta name="description" content="A Bun and TypeScript runtime for a personal agent that runs on your own Linux machine, with a durable SQLite inbox, bounded runs, operator approvals, a command sandbox and a control UI.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#eceeee" media="(prefers-color-scheme: light)">
 <meta property="og:type" content="website">
-<meta property="og:title" content="always-on-agents">
+<meta property="og:title" content="Nightporter">
 <meta property="og:description" content="A self-hosted personal agent runtime for Linux: durable inbox, bounded runs, approvals, sandboxed commands and a control UI you reach over Tailscale.">
-<meta property="og:url" content="https://dipjyotimetia.github.io/always-on-agents/">
-<meta property="og:image" content="https://dipjyotimetia.github.io/always-on-agents/assets/overview.png">
+<meta property="og:url" content="https://dipjyotimetia.github.io/nightporter/">
+<meta property="og:image" content="https://dipjyotimetia.github.io/nightporter/assets/overview.png">
 <meta property="og:image:width" content="1440">
 <meta property="og:image:height" content="950">
-<meta property="og:image:alt" content="The always-on-agents control UI overview page in dark mode">
+<meta property="og:image:alt" content="The Nightporter control UI overview page in dark mode">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="canonical" href="https://dipjyotimetia.github.io/always-on-agents/">
+<link rel="canonical" href="https://dipjyotimetia.github.io/nightporter/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='9' fill='%2317191c' stroke='%233a3e43'/%3E%3Crect x='9.5' y='11.5' width='9' height='9' rx='2' transform='rotate(45 14 16)' fill='none' stroke='%23d3ee8a' stroke-width='1.6'/%3E%3Crect x='13.5' y='11.5' width='9' height='9' rx='2' transform='rotate(45 18 16)' fill='none' stroke='%23d3ee8a' stroke-width='1.6'/%3E%3C/svg%3E">
 <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
@@ -27,9 +27,9 @@
 
 <header class="top">
   <div class="wrap top-inner">
-    <a class="brand" href="./" aria-label="always-on-agents home">
+    <a class="brand" href="./" aria-label="Nightporter home">
       <svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="9" fill="#17191c" stroke="#3a3e43"/><rect x="9.5" y="11.5" width="9" height="9" rx="2" transform="rotate(45 14 16)" fill="none" stroke="#d3ee8a" stroke-width="1.6"/><rect x="13.5" y="11.5" width="9" height="9" rx="2" transform="rotate(45 18 16)" fill="none" stroke="#d3ee8a" stroke-width="1.6"/></svg>
-      <span>always-on-agents</span>
+      <span>Nightporter</span>
     </a>
     <nav aria-label="Sections">
       <ul class="nav">
@@ -49,13 +49,13 @@
   <div class="wrap">
     <div class="hero-copy">
       <h1 id="hero-title">A personal agent that <span>stays on,</span> on your own Linux box.</h1>
-      <p class="lede">always-on-agents is a Bun and TypeScript runtime that reacts to Discord messages, email, webhooks, schedules and your approvals. Work is stored in SQLite before it runs, each model call happens in a short bounded run, and anything risky waits for you to say yes.</p>
+      <p class="lede">Nightporter is a Bun and TypeScript runtime that reacts to Discord messages, email, webhooks, schedules and your approvals. Work is stored in SQLite before it runs, each model call happens in a short bounded run, and anything risky waits for you to say yes.</p>
       <div class="cta">
-        <a class="btn btn-primary" href="https://github.com/dipjyotimetia/always-on-agents">
+        <a class="btn btn-primary" href="https://github.com/dipjyotimetia/nightporter">
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
           View on GitHub
         </a>
-        <a class="btn btn-quiet" href="https://github.com/dipjyotimetia/always-on-agents/tree/main/docs">Read the docs</a>
+        <a class="btn btn-quiet" href="https://github.com/dipjyotimetia/nightporter/tree/main/docs">Read the docs</a>
       </div>
       <ul class="facts" aria-label="At a glance">
         <li>Anthropic, OpenAI, Gemini, OpenRouter or a mock model</li>
@@ -116,7 +116,7 @@
         </div>
       </div>
     </div>
-    <p class="note">Failed events back off and retry, then move to a dead-letter state you can retry from the UI. A <code>STOP</code> file in the data directory pauses everything. <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/architecture.md">Read the architecture notes</a>.</p>
+    <p class="note">Failed events back off and retry, then move to a dead-letter state you can retry from the UI. A <code>STOP</code> file in the data directory pauses everything. <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/architecture.md">Read the architecture notes</a>.</p>
   </div>
 </section>
 
@@ -186,14 +186,14 @@
         <p>Secrets come from 1Password (or the environment) and are injected into an HTTPS header or one sandboxed command. The model sees names only. Values and their common encodings are redacted from every result, and each use is audited.</p>
       </article>
     </div>
-    <p class="note"><a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/security.md">Security model and limits</a> · <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/1password.md">Set up 1Password</a></p>
+    <p class="note"><a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/security.md">Security model and limits</a> · <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/1password.md">Set up 1Password</a></p>
   </div>
 </section>
 
 <section id="screens" aria-labelledby="screens-title">
   <div class="wrap">
     <h2 id="screens-title">See every run as it happens</h2>
-    <p class="section-lede">The control UI ships with the runtime and is served by it, with no CDN. Sign in with a password or with your Tailscale identity. The <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/control-ui.md">guide</a> shows all 19 screens.</p>
+    <p class="section-lede">The control UI ships with the runtime and is served by it, with no CDN. Sign in with a password or with your Tailscale identity. The <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/control-ui.md">guide</a> shows all 19 screens.</p>
     <div class="gallery">
       <figure class="shot shot-wide">
         <a href="assets/live.png"><img src="assets/live.png" width="1440" height="950" loading="lazy" alt="The Live runs page. A timestamped activity stream lists runs that started and finished, and tool calls such as notify_user, each marked ok. Side panels show what is running and three background tasks."></a>
@@ -222,17 +222,17 @@
       <article class="item">
         <h3>systemd</h3>
         <p>Runs natively as a dedicated user with <code>ProtectSystem=strict</code>, no capabilities and bubblewrap for commands. Choose this when the agent should look after the host itself.</p>
-        <a class="more" href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/linux-systemd.md">Linux and systemd guide</a>
+        <a class="more" href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/linux-systemd.md">Linux and systemd guide</a>
       </article>
       <article class="item">
         <h3>Docker Compose</h3>
         <p>A non-root container with a read-only root filesystem, every capability dropped and headless Chromium included. An overlay file turns on the bubblewrap sandbox inside it.</p>
-        <a class="more" href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/docker.md">Docker guide</a>
+        <a class="more" href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/docker.md">Docker guide</a>
       </article>
       <article class="item">
         <h3>Tailscale</h3>
         <p>Keep the runtime on loopback and publish the control UI to your tailnet with <code>tailscale serve</code>. Your tailnet login signs you in, so you can approve from your phone.</p>
-        <a class="more" href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/tailscale.md">Tailscale guide</a>
+        <a class="more" href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/tailscale.md">Tailscale guide</a>
       </article>
     </div>
 
@@ -241,14 +241,14 @@
         <h3 id="quick-title">Quick start with Docker</h3>
         <p>Needs Docker with Compose. The script asks for a model and key, creates the secrets and starts the agent.</p>
       </div>
-      <pre class="code" role="region" aria-labelledby="quick-title" tabindex="0"><code>git clone https://github.com/dipjyotimetia/always-on-agents
-cd always-on-agents
+      <pre class="code" role="region" aria-labelledby="quick-title" tabindex="0"><code>git clone https://github.com/dipjyotimetia/nightporter
+cd nightporter
 ./scripts/setup.sh
 docker compose exec agent bun dist/cli.js doctor
 # then open http://127.0.0.1:8787/ui</code></pre>
     </div>
 
-    <p class="note">Connect chat and mail: <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/discord.md">Discord</a> · <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/email.md">Email with AgentMail</a> · <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/1password.md">1Password</a></p>
+    <p class="note">Connect chat and mail: <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/discord.md">Discord</a> · <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/email.md">Email with AgentMail</a> · <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/1password.md">1Password</a></p>
   </div>
 </section>
 
@@ -256,11 +256,11 @@ docker compose exec agent bun dist/cli.js doctor
 
 <footer class="foot">
   <div class="wrap foot-inner">
-    <p>always-on-agents is released under the <a href="https://github.com/dipjyotimetia/always-on-agents/blob/main/LICENSE">MIT License</a>.</p>
+    <p>Nightporter is released under the <a href="https://github.com/dipjyotimetia/nightporter/blob/main/LICENSE">MIT License</a>.</p>
     <ul class="foot-links">
-      <li><a href="https://github.com/dipjyotimetia/always-on-agents">Repository</a></li>
-      <li><a href="https://github.com/dipjyotimetia/always-on-agents/tree/main/docs">Documentation</a></li>
-      <li><a href="https://github.com/dipjyotimetia/always-on-agents/issues">Issues</a></li>
+      <li><a href="https://github.com/dipjyotimetia/nightporter">Repository</a></li>
+      <li><a href="https://github.com/dipjyotimetia/nightporter/tree/main/docs">Documentation</a></li>
+      <li><a href="https://github.com/dipjyotimetia/nightporter/issues">Issues</a></li>
     </ul>
   </div>
 </footer>

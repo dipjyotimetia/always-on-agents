@@ -30,7 +30,7 @@ export async function signInWithOpenRouter(
   await finish(code);
 }
 
-/** `always-on openrouter login` */
+/** `nightporter openrouter login` */
 export async function openRouterLoginCommand(): Promise<void> {
   if (!interactiveTerminal()) throw new Error("run this in a terminal: it asks for a code");
   const config = loadConfig();
@@ -52,14 +52,14 @@ export async function openRouterLoginCommand(): Promise<void> {
   ) {
     await applySettings(changes);
   } else console.log(`To use it, set: ${list}`);
-  console.log("Another model: always-on config set OPENROUTER_MODEL=... (always-on openrouter models lists them)");
+  console.log("Another model: nightporter config set OPENROUTER_MODEL=... (nightporter openrouter models lists them)");
 }
 
-/** `always-on openrouter status` */
+/** `nightporter openrouter status` */
 export async function openRouterStatusCommand(): Promise<void> {
   const config = loadConfig();
   if (!config.openrouterApiKey && !openRouterSignedIn(config)) {
-    console.log("Not signed in. Run: always-on openrouter login");
+    console.log("Not signed in. Run: nightporter openrouter login");
     process.exitCode = 1;
     return;
   }
@@ -78,12 +78,12 @@ export async function openRouterStatusCommand(): Promise<void> {
   );
 }
 
-/** `always-on openrouter models` */
+/** `nightporter openrouter models` */
 export async function openRouterModelsCommand(): Promise<void> {
   for (const model of await openRouterModels(loadConfig())) console.log(`${model.id}  ${model.name}`);
 }
 
-/** `always-on openrouter logout` */
+/** `nightporter openrouter logout` */
 export function openRouterLogoutCommand(): void {
   openRouterSignOut(loadConfig().openrouterAuthPath);
   console.log(`Signed out here. Delete the key at OpenRouter too: ${OPENROUTER_KEYS_PAGE}`);

@@ -29,7 +29,7 @@ async function restart(brain?: Brain): Promise<void> {
 }
 
 beforeEach(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-tasks-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-tasks-"));
   runtime = createRuntime({ config: config() });
 });
 afterEach(async () => {

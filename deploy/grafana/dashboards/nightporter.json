@@ -1,11 +1,11 @@
 {
-  "uid": "always-on-agents",
-  "title": "always-on-agents",
+  "uid": "nightporter",
+  "title": "Nightporter",
   "tags": [
-    "always-on-agents",
+    "nightporter",
     "opentelemetry"
   ],
-  "description": "Runs, tools, tokens, cost and queues from the always-on-agents runtime (OTLP metrics in Prometheus, traces in Tempo). Panel queries match metric names loosely because OTLP-to-Prometheus naming adds unit suffixes; adjust them if a panel stays empty.",
+  "description": "Runs, tools, tokens, cost and queues from the Nightporter runtime (OTLP metrics in Prometheus, traces in Tempo). Panel queries match metric names loosely because OTLP-to-Prometheus naming adds unit suffixes; adjust them if a panel stays empty.",
   "editable": true,
   "graphTooltip": 1,
   "schemaVersion": 39,
@@ -27,10 +27,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values({__name__=~\"aoa_runs(_total)?|gen_ai_client_token_usage.*\"}, service_name)",
+          "query": "label_values({__name__=~\"nightporter_runs(_total)?|gen_ai_client_token_usage.*\"}, service_name)",
           "refId": "service"
         },
-        "definition": "label_values({__name__=~\"aoa_runs(_total)?|gen_ai_client_token_usage.*\"}, service_name)",
+        "definition": "label_values({__name__=~\"nightporter_runs(_total)?|gen_ai_client_token_usage.*\"}, service_name)",
         "refresh": 2,
         "includeAll": true,
         "allValue": ".*",
@@ -65,7 +65,7 @@
     {
       "type": "stat",
       "title": "Runs in range",
-      "description": "aoa.runs counter.",
+      "description": "nightporter.runs counter.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -77,7 +77,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_runs(_total)?\", service_name=~\"$service\"}[$__range]))",
+          "expr": "sum(increase({__name__=~\"nightporter_runs(_total)?\", service_name=~\"$service\"}[$__range]))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -124,7 +124,7 @@
     {
       "type": "stat",
       "title": "Failed runs in range",
-      "description": "aoa.runs with outcome error, aborted or unknown.",
+      "description": "nightporter.runs with outcome error, aborted or unknown.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -136,7 +136,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_runs(_total)?\", service_name=~\"$service\", outcome=~\"error|aborted|unknown\"}[$__range]))",
+          "expr": "sum(increase({__name__=~\"nightporter_runs(_total)?\", service_name=~\"$service\", outcome=~\"error|aborted|unknown\"}[$__range]))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -183,7 +183,7 @@
     {
       "type": "stat",
       "title": "Estimated cost in range",
-      "description": "aoa.run.cost (USD). An estimate from token prices, not a bill.",
+      "description": "nightporter.run.cost (USD). An estimate from token prices, not a bill.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -195,7 +195,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_run_cost.*\", service_name=~\"$service\"}[$__range]))",
+          "expr": "sum(increase({__name__=~\"nightporter_run_cost.*\", service_name=~\"$service\"}[$__range]))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -314,7 +314,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (outcome) (rate({__name__=~\"aoa_runs(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum by (outcome) (rate({__name__=~\"nightporter_runs(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}",
           "range": true,
           "instant": false
@@ -358,7 +358,7 @@
     {
       "type": "timeseries",
       "title": "Run duration",
-      "description": "aoa.run.duration (seconds).",
+      "description": "nightporter.run.duration (seconds).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -370,7 +370,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate({__name__=~\"aoa_run_duration.*_bucket\", service_name=~\"$service\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate({__name__=~\"nightporter_run_duration.*_bucket\", service_name=~\"$service\"}[$__rate_interval])))",
           "legendFormat": "p50",
           "range": true,
           "instant": false
@@ -381,7 +381,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate({__name__=~\"aoa_run_duration.*_bucket\", service_name=~\"$service\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate({__name__=~\"nightporter_run_duration.*_bucket\", service_name=~\"$service\"}[$__rate_interval])))",
           "legendFormat": "p95",
           "range": true,
           "instant": false
@@ -437,7 +437,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (agent, engine) (rate({__name__=~\"aoa_runs(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum by (agent, engine) (rate({__name__=~\"nightporter_runs(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "{{agent}} / {{engine}}",
           "range": true,
           "instant": false
@@ -493,7 +493,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (tool, outcome) (rate({__name__=~\"aoa_tool_calls(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum by (tool, outcome) (rate({__name__=~\"nightporter_tool_calls(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "{{tool}} {{outcome}}",
           "range": true,
           "instant": false
@@ -674,7 +674,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate({__name__=~\"aoa_run_cost.*\", service_name=~\"$service\"}[$__rate_interval])) * 3600",
+          "expr": "sum(rate({__name__=~\"nightporter_run_cost.*\", service_name=~\"$service\"}[$__rate_interval])) * 3600",
           "legendFormat": "USD/h",
           "range": true,
           "instant": false
@@ -787,7 +787,7 @@
     {
       "type": "timeseries",
       "title": "Inbox events by status",
-      "description": "aoa.inbox.events.",
+      "description": "nightporter.inbox.events.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -799,7 +799,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (status) ({__name__=~\"aoa_inbox_events.*\", service_name=~\"$service\"})",
+          "expr": "sum by (status) ({__name__=~\"nightporter_inbox_events.*\", service_name=~\"$service\"})",
           "legendFormat": "{{status}}",
           "range": true,
           "instant": false
@@ -843,7 +843,7 @@
     {
       "type": "timeseries",
       "title": "Oldest pending event age",
-      "description": "aoa.inbox.oldest_pending_age. A steady climb means the worker is not keeping up or is stuck.",
+      "description": "nightporter.inbox.oldest_pending_age. A steady climb means the worker is not keeping up or is stuck.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -855,7 +855,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max({__name__=~\"aoa_inbox_oldest_pending_age.*\", service_name=~\"$service\"})",
+          "expr": "max({__name__=~\"nightporter_inbox_oldest_pending_age.*\", service_name=~\"$service\"})",
           "legendFormat": "age",
           "range": true,
           "instant": false
@@ -899,7 +899,7 @@
     {
       "type": "timeseries",
       "title": "Outbox by status",
-      "description": "aoa.outbox.messages: pending, sending, failed.",
+      "description": "nightporter.outbox.messages: pending, sending, failed.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -911,7 +911,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (status) ({__name__=~\"aoa_outbox_messages.*\", service_name=~\"$service\"})",
+          "expr": "sum by (status) ({__name__=~\"nightporter_outbox_messages.*\", service_name=~\"$service\"})",
           "legendFormat": "{{status}}",
           "range": true,
           "instant": false
@@ -955,7 +955,7 @@
     {
       "type": "timeseries",
       "title": "Approvals pending",
-      "description": "aoa.approvals.pending: requests waiting for you.",
+      "description": "nightporter.approvals.pending: requests waiting for you.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -967,7 +967,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum({__name__=~\"aoa_approvals_pending.*\", service_name=~\"$service\"})",
+          "expr": "sum({__name__=~\"nightporter_approvals_pending.*\", service_name=~\"$service\"})",
           "legendFormat": "approvals",
           "range": true,
           "instant": false
@@ -1011,7 +1011,7 @@
     {
       "type": "timeseries",
       "title": "Daily budget used",
-      "description": "aoa.budget.runs and aoa.budget.tokens: today's use as a share of the daily cap.",
+      "description": "nightporter.budget.runs and nightporter.budget.tokens: today's use as a share of the daily cap.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1023,7 +1023,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max({__name__=~\"aoa_budget_runs.*\", service_name=~\"$service\", kind=\"used\"}) / max({__name__=~\"aoa_budget_runs.*\", service_name=~\"$service\", kind=\"limit\"})",
+          "expr": "max({__name__=~\"nightporter_budget_runs.*\", service_name=~\"$service\", kind=\"used\"}) / max({__name__=~\"nightporter_budget_runs.*\", service_name=~\"$service\", kind=\"limit\"})",
           "legendFormat": "runs",
           "range": true,
           "instant": false
@@ -1034,7 +1034,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max({__name__=~\"aoa_budget_tokens.*\", service_name=~\"$service\", kind=\"used\"}) / max({__name__=~\"aoa_budget_tokens.*\", service_name=~\"$service\", kind=\"limit\"})",
+          "expr": "max({__name__=~\"nightporter_budget_tokens.*\", service_name=~\"$service\", kind=\"used\"}) / max({__name__=~\"nightporter_budget_tokens.*\", service_name=~\"$service\", kind=\"limit\"})",
           "legendFormat": "tokens",
           "range": true,
           "instant": false
@@ -1078,7 +1078,7 @@
     {
       "type": "timeseries",
       "title": "Incidents",
-      "description": "Lost leases, model fallbacks, delivery failures, dead-lettered events, stalled runs and rate-limited requests (aoa.* counters).",
+      "description": "Lost leases, model fallbacks, delivery failures, dead-lettered events, stalled runs and rate-limited requests (nightporter.* counters).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1090,7 +1090,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_lease_lost(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum(increase({__name__=~\"nightporter_lease_lost(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "lease lost",
           "range": true,
           "instant": false
@@ -1101,7 +1101,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_brain_fallbacks(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum(increase({__name__=~\"nightporter_brain_fallbacks(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "brain fallbacks",
           "range": true,
           "instant": false
@@ -1112,7 +1112,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_delivery_failures(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum(increase({__name__=~\"nightporter_delivery_failures(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "delivery failures",
           "range": true,
           "instant": false
@@ -1123,7 +1123,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_events_dead_lettered(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum(increase({__name__=~\"nightporter_events_dead_lettered(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "events dead lettered",
           "range": true,
           "instant": false
@@ -1134,7 +1134,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_runs_stalled(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum(increase({__name__=~\"nightporter_runs_stalled(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "runs stalled",
           "range": true,
           "instant": false
@@ -1145,7 +1145,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"aoa_http_rate_limited(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
+          "expr": "sum(increase({__name__=~\"nightporter_http_rate_limited(_total)?\", service_name=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "http rate limited",
           "range": true,
           "instant": false
@@ -1189,7 +1189,7 @@
     {
       "type": "timeseries",
       "title": "Tool call duration (p95)",
-      "description": "aoa.tool.duration.",
+      "description": "nightporter.tool.duration.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1201,7 +1201,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, tool) (rate({__name__=~\"aoa_tool_duration.*_bucket\", service_name=~\"$service\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, tool) (rate({__name__=~\"nightporter_tool_duration.*_bucket\", service_name=~\"$service\"}[$__rate_interval])))",
           "legendFormat": "{{tool}}",
           "range": true,
           "instant": false

@@ -84,7 +84,7 @@ function toolResults(messages: AgentMessage[]): string[] {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-sys-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-sys-"));
   dataDir = path.join(root, "data");
   workspace = path.join(root, "workspace");
   mkdirSync(dataDir, { recursive: true });

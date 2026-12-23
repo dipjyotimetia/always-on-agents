@@ -1,17 +1,17 @@
 # syntax=docker/sandbox-kit:3
 # yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
 #
-# always-on-agents as a Docker Sandboxes kit: the whole app in its own microVM.
+# Nightporter as a Docker Sandboxes kit: the whole app in its own microVM.
 #
 #   sbx secret set anthropic
-#   sbx run -d --name always-on ./deploy/sandbox-kit/always-on-agents
-#   sbx port ls always-on          # the control UI's address on this machine
+#   sbx run -d --name nightporter ./deploy/sandbox-kit/nightporter
+#   sbx port ls nightporter          # the control UI's address on this machine
 #
 # Needs sbx 0.45 or later. See docs/setup/sandboxes.md.
 schemaVersion: "3"
-displayName: always-on-agents
+displayName: Nightporter
 description: A personal agent that runs around the clock, with approvals and a control UI
-sourceUrl: https://github.com/dipjyotimetia/always-on-agents
+sourceUrl: https://github.com/dipjyotimetia/nightporter
 licenses: [MIT]
 
 kind: workload
@@ -21,14 +21,14 @@ args:
     default: latest
     pattern: '^[A-Za-z0-9._-]+$'
     description: Published image tag to run, for example 0.1.0, edge or latest-nobrowser
-    buildArg: AOA_TAG
+    buildArg: NIGHTPORTER_TAG
   provider:
     default: anthropic
     enum: [anthropic, openai, gemini, openrouter, mock]
     description: Model provider. mock needs no key and only repeats what you send
     env: BRAIN
 
-provides: ["always-on-agents@0.1.0"]
+provides: ["nightporter@0.1.0"]
 
 capabilities:
   - type: com.docker.sandbox/sbx@1
@@ -45,7 +45,7 @@ capabilities:
   # Database, memory and secrets. They outlive the sandbox, unlike its own disk.
   - type: com.docker.sandbox/volume@1
     description: The agent's data
-    config: {path: /var/lib/always-on-agents, size: 20g, mode: "0700"}
+    config: {path: /var/lib/nightporter, size: 20g, mode: "0700"}
 
   - type: com.docker.sandbox/resources@1
     optional: true
@@ -112,10 +112,10 @@ capabilities:
   - type: com.docker.sandbox/lifecycle@1
     config:
       startup:
-        - command: [chown, "agent:agent", /var/lib/always-on-agents]
+        - command: [chown, "agent:agent", /var/lib/nightporter]
           user: "0"
           description: A new volume belongs to root
-        - command: [/usr/local/bin/always-on, serve]
+        - command: [/usr/local/bin/nightporter, serve]
           background: true
           # Hooks see only what is listed here.
           env:
@@ -136,8 +136,8 @@ capabilities:
             - NODE_EXTRA_CA_CERTS
             - SSL_CERT_FILE
             - NODE_ENV
-            - AOA_VERSION
-            - AOA_COMMIT
+            - NIGHTPORTER_VERSION
+            - NIGHTPORTER_COMMIT
             - BROWSER
             - PLAYWRIGHT_BROWSERS_PATH
             - DATA_DIR

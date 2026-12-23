@@ -16,7 +16,7 @@ export async function deriveKey(passphrase: string, salt: Buffer, N: number, r: 
 }
 
 export function keyCheck(key: Buffer): string {
-  return createHmac("sha256", key).update("always-on-agents backup key check").digest("base64").slice(0, 22);
+  return createHmac("sha256", key).update("nightporter backup key check").digest("base64").slice(0, 22);
 }
 
 function frameNonce(prefix: Buffer, counter: number): Buffer {

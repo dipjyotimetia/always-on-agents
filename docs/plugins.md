@@ -26,7 +26,7 @@ List them in `DATA_DIR/plugins.json` and restart the agent. See [`examples/plugi
 | `instruction` | What the agent should do with this plugin's events, in your words. Replaces the plugin's own instruction. |
 | `settings` | The plugin's own settings. Give keys and tokens as references (`op://vault/item/field`, `vault:name` or `env:NAME`), never as values. |
 
-**Plugins** in the control UI shows each one: whether it runs, its last and next check, when it last had news, what is wrong with it, and a button to check now. `always-on plugin list` prints the same list, and `always-on doctor` reports a plugin that cannot start. One broken plugin does not stop the others or the agent, as long as its code gives control back: a loop that never waits blocks the whole process.
+**Plugins** in the control UI shows each one: whether it runs, its last and next check, when it last had news, what is wrong with it, and a button to check now. `nightporter plugin list` prints the same list, and `nightporter doctor` reports a plugin that cannot start. One broken plugin does not stop the others or the agent, as long as its code gives control back: a loop that never waits blocks the whole process.
 
 A check that fails is tried again with growing delays, up to an hour. A check may take up to 5 minutes; one that has not finished by then is given up and counts as failed. A connection that fails is shown apart from the checks, until it has stayed open for a minute. After three failures in a row you get one message a day about it. While the agent is paused, plugins do not check.
 
@@ -42,7 +42,7 @@ Put `<name>.ts` or `<name>.js` (or a folder `<name>/` with an `index.ts`) in `DA
 
 - **Types.** The interface is one file that imports nothing: [`src/plugins/types.ts`](../src/plugins/types.ts). Copy it next to your plugin, for example as `plugin-api.ts`, and import `Plugin`, `definePlugin` or `RetryLater` from there. The runtime itself cannot be imported by name.
 - **Packages.** A plugin brings its own: use a folder, run `bun add <package>` in it, and keep its `node_modules`. This also works with the single-file executable. Nothing from the runtime's packages, such as zod, is there for a plugin.
-- **Mistakes** are found at startup: a missing function, a part with another name or a tool without `readOnly` stops that plugin, and `always-on plugin list` says why.
+- **Mistakes** are found at startup: a missing function, a part with another name or a tool without `readOnly` stops that plugin, and `nightporter plugin list` says why.
 
 ```ts
 export default {

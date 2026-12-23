@@ -9,13 +9,13 @@ Secret tools are offered by the native engine only (`ENGINE=native`).
 1. In 1Password, create a vault just for the agent (for example `Agent`) and put only what it may use in it.
 2. Create a [service account](https://developer.1password.com/docs/service-accounts/) with **read-only** access to that vault and nothing else.
 3. Give the runtime the token. The runtime looks in this order and uses the first it finds:
-   - **systemd credential** (preferred): uncomment `LoadCredential=op_service_account_token:/etc/always-on-agents/op-token` in the unit and store the token in that root-only file, for example with `sudo install -m 600 -o root /dev/stdin /etc/always-on-agents/op-token` (paste, then Ctrl-D). You can encrypt it with `systemd-creds encrypt --name=op_service_account_token - /etc/always-on-agents/op-token.cred` and use `LoadCredentialEncrypted=` instead.
+   - **systemd credential** (preferred): uncomment `LoadCredential=op_service_account_token:/etc/nightporter/op-token` in the unit and store the token in that root-only file, for example with `sudo install -m 600 -o root /dev/stdin /etc/nightporter/op-token` (paste, then Ctrl-D). You can encrypt it with `systemd-creds encrypt --name=op_service_account_token - /etc/nightporter/op-token.cred` and use `LoadCredentialEncrypted=` instead.
    - **Docker secret**: `OP_SERVICE_ACCOUNT_TOKEN_FILE` pointing at a file. Compose sets this up from `OP_TOKEN_FILE`; see [Docker](docker.md#1password).
    - **Environment**: `OP_SERVICE_ACCOUNT_TOKEN` in the env file.
 
    Either way the runtime reads it once at startup and removes both variables from its own environment, so MCP servers (including `${VAR}` expansion in `mcp.json`), the browser and sandboxed commands never inherit it.
 4. Write `DATA_DIR/secrets.json` (format below; see [`examples/secrets.json`](../../examples/secrets.json)).
-5. Run `always-on secrets check` to fetch each secret once. It prints names and errors, never values, and exits with an error when an entry is wrong or a value cannot be fetched.
+5. Run `nightporter secrets check` to fetch each secret once. It prints names and errors, never values, and exits with an error when an entry is wrong or a value cannot be fetched.
 
 An entry with a mistake is left out and the others keep working. `secrets check`, `secrets list`, `doctor` and the **Secrets** page say what is wrong with it.
 
@@ -51,7 +51,7 @@ An entry with a mistake is left out and the others keep working. `secrets check`
 
 Each entry's name is lowercase letters, digits and `_`, starting with a letter. An entry has:
 
-- `ref`: where the value lives, `op://vault/item/[section/]field` (names may contain spaces; `?attribute=otp` gives the current one-time password and `?ssh-format=openssh` an SSH key in that format), `env:NAME` for an environment variable, or `vault:name` for a value sealed with `always-on vault put`.
+- `ref`: where the value lives, `op://vault/item/[section/]field` (names may contain spaces; `?attribute=otp` gives the current one-time password and `?ssh-format=openssh` an SSH key in that format), `env:NAME` for an environment variable, or `vault:name` for a value sealed with `nightporter vault put`.
 - `description`: what the agent sees, so it knows when to use the secret.
 - `http` (optional), for `proxied_request`:
   - `urls`: allowed HTTPS URLs. A URL ending in `/` covers everything below it; otherwise the match is exact.
@@ -85,7 +85,7 @@ With `browser` entries for a username, a password and, if the site uses them, a 
 - **Redaction.** Every value the runtime has fetched, plus its base64, URL-encoded, JSON-escaped and hex forms, is replaced with `[secret:<name>]` in every tool result, approval result and stored transcript. All secrets are fetched at startup so redaction covers files written before a restart. Redaction is a safety net: a command that transforms the value (reversing it, for example) would get around it, which is why commands are pinned to a pattern and approved.
 - **Commands.** `run_with_secret` only runs inside bubblewrap. The value is passed through the environment, never on the command line, where other processes could read it.
 - **No redirects.** Credentialed requests refuse redirects. If a request is interrupted after it starts, verify the result at the service before approving another attempt.
-- **Audit log.** Every request, refusal, use and failure is recorded with the session, target and outcome, never the value. View it in the control UI under **Secrets** or with `always-on secrets audit`.
+- **Audit log.** Every request, refusal, use and failure is recorded with the session, target and outcome, never the value. View it in the control UI under **Secrets** or with `nightporter secrets audit`.
 - **Caching.** Values are cached in memory for five minutes to stay within 1Password's rate limits. Rotating a secret in 1Password takes effect after that.
 
 ## Why this design

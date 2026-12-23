@@ -39,7 +39,7 @@ function config(extra: Partial<Config> = {}): Partial<Config> {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-review-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-review-"));
   workspace = path.join(root, "workspace");
   mkdirSync(path.join(root, "data"), { recursive: true });
   mkdirSync(workspace, { recursive: true });

@@ -90,7 +90,7 @@ function refused({ deps, req, res }: Exchange, oauthCallback: boolean, event: bo
   // Funnel puts this listener on the public internet. Only signed webhooks may
   // come that way, and only when the operator asked for it.
   if (viaFunnel(req) && !(deps.config.allowFunnelEvents && event)) {
-    countIncident("aoa.http.funnel_refused");
+    countIncident("nightporter.http.funnel_refused");
     json(res, 403, { error: "not available through Tailscale Funnel" });
     return true;
   }
@@ -134,7 +134,7 @@ async function controlApi(exchange: Exchange): Promise<void> {
   if (req.method === "GET" && url.pathname === "/api/whoami") return whoami(exchange, operator);
   if (!operator) {
     const limited = tooManyAttempts(exchange);
-    if (limited) countIncident("aoa.http.rate_limited", { route: "/api" });
+    if (limited) countIncident("nightporter.http.rate_limited", { route: "/api" });
     return reply(limited ? 429 : 401, {
       error: limited ? "too many failed sign-ins" : "operator authentication required",
     });
@@ -142,8 +142,8 @@ async function controlApi(exchange: Exchange): Promise<void> {
   // Tailscale identity is ambient like a cookie, so writes also need a header
   // that a cross-site form or a simple request cannot carry.
   const ambient = operator.via === "tailscale" || operator.expiresAt !== undefined;
-  if (req.method === "POST" && ambient && req.headers["x-aoa-csrf"] !== "1") {
-    return reply(403, { error: "missing x-aoa-csrf header" });
+  if (req.method === "POST" && ambient && req.headers["x-nightporter-csrf"] !== "1") {
+    return reply(403, { error: "missing x-nightporter-csrf header" });
   }
   const origin = () => requestOrigin(deps, req);
   if (await handleControl(deps, { req, res, url, operator, body, reply, origin })) return;

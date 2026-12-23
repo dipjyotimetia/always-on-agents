@@ -16,7 +16,7 @@ const REPO = path.resolve(import.meta.dir, "..");
 let root: string;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-cli-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-cli-"));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -50,17 +50,17 @@ describe("settings file", () => {
   });
 
   it("gives the service the whole path of a settings file named relative to this folder", () => {
-    const text = renderUnits(["/x/always-on"], { AOA_ENV_FILE: "./agent.env" })["always-on.service"];
-    expect(text).toContain(`Environment="AOA_ENV_FILE=${path.resolve("agent.env")}"`);
-    expect(renderUnits(["/x/always-on"], { AOA_ENV_FILE: "none" })["always-on.service"]).toContain(
-      '"AOA_ENV_FILE=none"',
+    const text = renderUnits(["/x/nightporter"], { NIGHTPORTER_ENV_FILE: "./agent.env" })["nightporter.service"];
+    expect(text).toContain(`Environment="NIGHTPORTER_ENV_FILE=${path.resolve("agent.env")}"`);
+    expect(renderUnits(["/x/nightporter"], { NIGHTPORTER_ENV_FILE: "none" })["nightporter.service"]).toContain(
+      '"NIGHTPORTER_ENV_FILE=none"',
     );
   });
 });
 
 describe("deploy/", () => {
   it("does not cover parts of /proc, which stops bubblewrap", () => {
-    const unit = readFileSync(path.join(REPO, "deploy/always-on-agents.service"), "utf8");
+    const unit = readFileSync(path.join(REPO, "deploy/nightporter.service"), "utf8");
     expect(unit).not.toMatch(/^(ProtectKernelTunables|ProtectKernelLogs|ProtectProc|ProcSubset)=/m);
   });
 
@@ -105,7 +105,7 @@ describe("update", () => {
   let executable: string;
   beforeEach(() => {
     process.env["DATA_DIR"] = path.join(root, "data");
-    executable = path.join(root, "always-on");
+    executable = path.join(root, "nightporter");
     spyOn(console, "log").mockImplementation(() => undefined);
   });
   afterEach(() => {
@@ -131,9 +131,9 @@ describe("update", () => {
     );
     expect(
       readdirSync(root)
-        .filter((name) => name.startsWith("always-on"))
+        .filter((name) => name.startsWith("nightporter"))
         .sort(),
-    ).toEqual(["always-on", "always-on.previous"]);
+    ).toEqual(["nightporter", "nightporter.previous"]);
   });
 
   it("holds back the version that was left, also when the previous program runs the rollback", async () => {

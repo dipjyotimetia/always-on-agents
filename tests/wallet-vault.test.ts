@@ -53,7 +53,7 @@ function config(extra: Partial<Config> = {}): Partial<Config> {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-wallet-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-wallet-"));
   dataDir = path.join(root, "data");
   workspace = path.join(root, "workspace");
   mkdirSync(dataDir, { recursive: true });

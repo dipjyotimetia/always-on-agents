@@ -421,7 +421,7 @@ export type PriceTableRow = Rates & {
   long?: Rates & { aboveInputTokens: number };
 };
 
-/** Every row with its source, for `always-on pricing`. */
+/** Every row with its source, for `nightporter pricing`. */
 export function priceTable(
   config: PricingConfig,
   now = new Date(),

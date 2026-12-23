@@ -25,7 +25,7 @@ let dataDir: string;
 let runtime: Runtime | undefined;
 
 beforeEach(() => {
-  dataDir = mkdtempSync(path.join(tmpdir(), "aoa-reliability-"));
+  dataDir = mkdtempSync(path.join(tmpdir(), "nightporter-reliability-"));
 });
 afterEach(async () => {
   await runtime?.close();

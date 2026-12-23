@@ -238,7 +238,7 @@ describe("official SDK brains", () => {
   });
 
   it("selects auto brains by key and rejects an explicit brain with no key", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "aoa-brain-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "nightporter-brain-"));
     try {
       const blank = {
         dataDir: dir,
@@ -274,7 +274,7 @@ describe("provider usage", () => {
   });
 
   it("records returned usage once in the run log and the daily budget", async () => {
-    dir = mkdtempSync(path.join(tmpdir(), "aoa-usage-"));
+    dir = mkdtempSync(path.join(tmpdir(), "nightporter-usage-"));
     const runtime = createRuntime({
       config: {
         dataDir: dir,

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-always-on-agents is a single Bun + TypeScript process that runs a personal agent around the clock: a durable SQLite inbox/outbox/timers, a leased worker that executes short bounded model runs, an operator approval policy for risky tool calls, and a React control UI served by the agent itself. Full docs live in `docs/` — `docs/development.md` and `docs/architecture.md` are the authoritative references for anything below.
+Nightporter is a single Bun + TypeScript process that runs a personal agent around the clock: a durable SQLite inbox/outbox/timers, a leased worker that executes short bounded model runs, an operator approval policy for risky tool calls, and a React control UI served by the agent itself. Full docs live in `docs/` — `docs/development.md` and `docs/architecture.md` are the authoritative references for anything below.
 
 ## Commands
 

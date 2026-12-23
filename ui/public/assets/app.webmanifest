@@ -1,6 +1,6 @@
 {
-  "name": "Always-on agent",
-  "short_name": "Agent",
+  "name": "Nightporter",
+  "short_name": "Nightporter",
   "id": "/ui/",
   "start_url": "/ui/",
   "scope": "/",

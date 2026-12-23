@@ -125,7 +125,7 @@ function writeUiFixture(): string {
 const jsonHeaders = { ...operator, "content-type": "application/json" };
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-ui-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-ui-"));
   mkdirSync(path.join(root, "data"), { recursive: true });
   runtime = createRuntime({ config: config() });
 });
@@ -636,7 +636,7 @@ describe("Tailscale access", () => {
   const tailnet = {
     tailscaleUsers: ["me@example.com"],
     tailscaleHostname: "atlas.tail1234.ts.net",
-    tailscaleServeSocket: "/run/aoa/ui.sock",
+    tailscaleServeSocket: "/run/nightporter/ui.sock",
   };
   // Stands in for the private socket that `tailscale serve unix:` connects to.
   const serveSocket = (rt: Runtime, overrides: Partial<Config> = tailnet) => serve(rt, overrides, fakeTailscale, true);
@@ -731,19 +731,19 @@ describe("Tailscale access", () => {
       expect(bare.status).toBe(403);
       const ok = await fetch(`${base}/api/messages`, {
         method: "POST",
-        headers: { ...headers, "x-aoa-csrf": "1" },
+        headers: { ...headers, "x-nightporter-csrf": "1" },
         body,
       });
       expect(ok.status).toBe(200);
       const crossSite = await fetch(`${base}/api/messages`, {
         method: "POST",
-        headers: { ...headers, "x-aoa-csrf": "1", origin: "https://evil.example" },
+        headers: { ...headers, "x-nightporter-csrf": "1", origin: "https://evil.example" },
         body,
       });
       expect(crossSite.status).toBe(403);
       const sameOrigin = await fetch(`${base}/api/messages`, {
         method: "POST",
-        headers: { ...headers, "x-aoa-csrf": "1", origin: "https://atlas.tail1234.ts.net" },
+        headers: { ...headers, "x-nightporter-csrf": "1", origin: "https://atlas.tail1234.ts.net" },
         body,
       });
       expect(sameOrigin.status).toBe(200);

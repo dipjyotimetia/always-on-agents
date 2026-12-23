@@ -44,7 +44,7 @@ jobs:
       - name: Exercise isolated Docker commands
         run: |
           docker pull alpine:3.22
-          TEST_DOCKER_SANDBOX=1 AOA_TEST_CANARY=private bun test tests/docker-sandbox.test.ts
+          TEST_DOCKER_SANDBOX=1 NIGHTPORTER_TEST_CANARY=private bun test tests/docker-sandbox.test.ts
       - name: Install bubblewrap and ripgrep for the sandbox and search tests
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
@@ -65,7 +65,7 @@ jobs:
         with:
           persist-credentials: false
       - name: ShellCheck
-        run: shellcheck --version && shellcheck scripts/setup.sh scripts/install.sh deploy/sandbox-kit/always-on-agents/always-on
+        run: shellcheck --version && shellcheck scripts/setup.sh scripts/install.sh deploy/sandbox-kit/nightporter/nightporter
       - name: Generate .env for each option combination and validate the Compose configuration
         run: |
           set -euo pipefail
@@ -117,7 +117,7 @@ jobs:
     timeout-minutes: 30
     env:
       HARDENED: >-
-        --read-only --tmpfs /tmp --tmpfs /home/aoa:uid=10001,gid=10001,mode=0700
+        --read-only --tmpfs /tmp --tmpfs /home/nightporter:uid=10001,gid=10001,mode=0700
         --cap-drop ALL --security-opt no-new-privileges:true --shm-size 1g
       RUNTIME_ENV: >-
         -e BRAIN=mock -e APPROVAL_SECRET=ci-approval-secret-0123456789abcdef -e WEBHOOK_SECRET=ci-webhook-secret
@@ -126,28 +126,28 @@ jobs:
         with:
           persist-credentials: false
       - name: Build image
-        run: docker build -t always-on-agents:ci .
+        run: docker build -t nightporter:ci .
       - name: Start with the default (hardened) settings
         run: |
-          docker run -d --name aoa $HARDENED $RUNTIME_ENV -p 127.0.0.1:8787:8787 always-on-agents:ci
+          docker run -d --name nightporter $HARDENED $RUNTIME_ENV -p 127.0.0.1:8787:8787 nightporter:ci
           for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/health && break; sleep 1; done
           curl -fsS http://127.0.0.1:8787/health
       - name: Check the runtime, user and browser inside the container
         run: |
-          docker exec aoa bun dist/cli.js doctor
+          docker exec nightporter bun dist/cli.js doctor
           curl -fsS http://127.0.0.1:8787/ui | grep -q '/ui/assets/'
-          test "$(docker exec aoa id -u)" = 10001
-          docker exec aoa bun -e "require('playwright-core').chromium.launch().then((b) => b.close()).then(() => console.log('chromium ok'))"
+          test "$(docker exec nightporter id -u)" = 10001
+          docker exec nightporter bun -e "require('playwright-core').chromium.launch().then((b) => b.close()).then(() => console.log('chromium ok'))"
       - name: Show logs
         if: always()
-        run: docker logs aoa; docker rm -f aoa
+        run: docker logs nightporter; docker rm -f nightporter
       - name: Run commands in the bubblewrap sandbox (compose.sandbox.yaml settings)
         run: |
           # GitHub's Ubuntu runners restrict unprivileged user namespaces through AppArmor.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           docker run --rm $HARDENED $RUNTIME_ENV -e SANDBOX=bwrap \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
-            always-on-agents:ci doctor --json | tee doctor.json
+            nightporter:ci doctor --json | tee doctor.json
           grep -q '"sandbox": "bwrap"' doctor.json
           grep -q 'data dir hidden inside the sandbox' doctor.json
       - name: Run in gVisor, with and without the inner sandbox
@@ -160,7 +160,7 @@ jobs:
           sudo /opt/gvisor/runsc install && sudo systemctl reload docker
           # The reload returns before the daemon has read its new settings.
           for _ in $(seq 1 30); do docker info --format '{{json .Runtimes}}' | grep -q runsc && break; sleep 1; done
-          docker run -d --name gv --runtime=runsc $HARDENED $RUNTIME_ENV always-on-agents:ci
+          docker run -d --name gv --runtime=runsc $HARDENED $RUNTIME_ENV nightporter:ci
           for _ in $(seq 1 60); do docker exec gv bun -e "fetch('http://127.0.0.1:8787/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" && break; sleep 1; done
           docker exec gv uname -r | grep gvisor
           docker exec gv bun dist/cli.js doctor
@@ -168,36 +168,36 @@ jobs:
           docker rm -f gv
           docker run --rm --runtime=runsc $HARDENED $RUNTIME_ENV -e SANDBOX=bwrap \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
-            always-on-agents:ci doctor --json | grep 'data dir hidden inside the sandbox'
+            nightporter:ci doctor --json | grep 'data dir hidden inside the sandbox'
       - name: Build the Docker Sandboxes kit and start it the way the kit asks
         run: |
           set -euo pipefail
-          docker tag always-on-agents:ci always-on-agents-kit-base:latest
-          kit=deploy/sandbox-kit/always-on-agents
-          docker build -f "$kit/always-on-agents.yaml" --build-arg AOA_IMAGE=always-on-agents-kit-base -t aoa-kit "$kit"
-          docker volume create aoa-kit
-          docker run --rm --user 0 -v aoa-kit:/v --entrypoint chown always-on-agents:ci 0:0 /v
-          docker run -d --name kit -v aoa-kit:/var/lib/always-on-agents -p 127.0.0.1::8787 \
-            -e IS_SANDBOX=1 -e SANDBOX_ID=ci -e WORKSPACE_DIR=/home/agent/workspace -e BRAIN=mock --entrypoint sleep aoa-kit infinity
-          docker exec --user 0 kit chown agent:agent /var/lib/always-on-agents
-          docker exec -d kit always-on serve
+          docker tag nightporter:ci nightporter-kit-base:latest
+          kit=deploy/sandbox-kit/nightporter
+          docker build -f "$kit/nightporter.yaml" --build-arg NIGHTPORTER_IMAGE=nightporter-kit-base -t nightporter-kit "$kit"
+          docker volume create nightporter-kit
+          docker run --rm --user 0 -v nightporter-kit:/v --entrypoint chown nightporter:ci 0:0 /v
+          docker run -d --name kit -v nightporter-kit:/var/lib/nightporter -p 127.0.0.1::8787 \
+            -e IS_SANDBOX=1 -e SANDBOX_ID=ci -e WORKSPACE_DIR=/home/agent/workspace -e BRAIN=mock --entrypoint sleep nightporter-kit infinity
+          docker exec --user 0 kit chown agent:agent /var/lib/nightporter
+          docker exec -d kit nightporter serve
           port="$(docker port kit 8787 | cut -d: -f2)"
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$port/ready"
           test "$(docker exec kit id -un)" = agent
-          docker exec kit always-on doctor
-          echo kit-password-0123456789 | docker exec -i kit always-on auth setup --password-stdin
-          curl -fsS -H 'content-type: application/json' -H 'x-aoa-csrf: 1' -H "origin: http://localhost:$port" \
+          docker exec kit nightporter doctor
+          echo kit-password-0123456789 | docker exec -i kit nightporter auth setup --password-stdin
+          curl -fsS -H 'content-type: application/json' -H 'x-nightporter-csrf: 1' -H "origin: http://localhost:$port" \
             -d '{"password":"kit-password-0123456789"}' "http://localhost:$port/api/auth/login"
           docker rm -f kit
       - name: One-command install with the observability profile (setup.sh)
         env:
-          AOA_WAIT_SECONDS: "180"
+          NIGHTPORTER_WAIT_SECONDS: "180"
         run: |
-          ./scripts/setup.sh --yes --provider mock --image always-on-agents:ci \
-            --with-observability --dir "$RUNNER_TEMP/aoa"
+          ./scripts/setup.sh --yes --provider mock --image nightporter:ci \
+            --with-observability --dir "$RUNNER_TEMP/nightporter"
           curl -fsS http://127.0.0.1:8787/ready
       - name: Send a test trace and find it in Tempo
-        working-directory: ${{ runner.temp }}/aoa
+        working-directory: ${{ runner.temp }}/nightporter
         run: |
           set -euo pipefail
           docker compose exec -T agent bun dist/cli.js doctor > /dev/null
@@ -218,7 +218,7 @@ jobs:
           echo "trace ${tid:-(any)} is in Tempo"
       - name: Show Compose logs
         if: always()
-        working-directory: ${{ runner.temp }}/aoa
+        working-directory: ${{ runner.temp }}/nightporter
         run: |
           if [ -f .env ]; then
             docker compose ps

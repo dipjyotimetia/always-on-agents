@@ -29,7 +29,7 @@ export function approvalCard(
   const detail = fits
     ? `\n${fence}json\n${args}\n${fence}`
     : `\n${fence}json\n${args.slice(0, 900)}\n… [truncated: ${args.length} chars, sha256 ${fingerprint}]\n${fence}\n` +
-      `Too long to approve here. Review it with \`always-on approval show ${deferredId}\` and approve there.`;
+      `Too long to approve here. Review it with \`nightporter approval show ${deferredId}\` and approve there.`;
   const buttons = [
     ...(fits && approvals === "on" ? [{ type: 2, style: 3, label: "Approve", custom_id: `a:${deferredId}` }] : []),
     ...(approvals !== "off" ? [{ type: 2, style: 4, label: "Deny", custom_id: `d:${deferredId}` }] : []),

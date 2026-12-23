@@ -103,7 +103,7 @@ export function writeWorkspaceFile(
 ): string {
   const file = resolveForWrite(config, requested);
   mkdirSync(path.dirname(file), { recursive: true });
-  const temp = path.join(path.dirname(file), `.aoa-${randomUUID()}.tmp`);
+  const temp = path.join(path.dirname(file), `.nightporter-${randomUUID()}.tmp`);
   // The new file takes the old one's place, so a script must stay executable.
   const kept = mode === undefined ? statSync(file, { throwIfNoEntry: false })?.mode : undefined;
   try {

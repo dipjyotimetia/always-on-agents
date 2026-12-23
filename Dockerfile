@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# always-on-agents container image. See docs/setup/docker.md and compose.yaml.
+# Nightporter container image. See docs/setup/docker.md and compose.yaml.
 ARG BUN_VERSION=1.5.0
 
 # --- Production dependencies only -------------------------------------------------
@@ -32,10 +32,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends bubblewrap ca-certificates git ripgrep socat \
  && rm -rf /var/lib/apt/lists/*
 
-RUN groupadd --system --gid 10001 aoa \
- && useradd --system --uid 10001 --gid aoa --home-dir /home/aoa --create-home --shell /usr/sbin/nologin aoa \
- && install -d -o aoa -g aoa -m 0700 /var/lib/always-on-agents /var/lib/always-on-agents/data /var/lib/always-on-agents/workspace \
- && install -d -o aoa -g aoa -m 0700 /run/always-on-agents
+RUN groupadd --system --gid 10001 nightporter \
+ && useradd --system --uid 10001 --gid nightporter --home-dir /home/nightporter --create-home --shell /usr/sbin/nologin nightporter \
+ && install -d -o nightporter -g nightporter -m 0700 /var/lib/nightporter /var/lib/nightporter/data /var/lib/nightporter/workspace \
+ && install -d -o nightporter -g nightporter -m 0700 /run/nightporter
 
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
@@ -53,31 +53,31 @@ RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
 
 # Release version stamped by .github/workflows/release.yml; "dev" for local builds.
 # Declared late so a new version does not invalidate the layers above.
-ARG AOA_VERSION=dev
+ARG NIGHTPORTER_VERSION=dev
 # Full source revision, reported by `version` and `doctor`.
-ARG AOA_COMMIT=
+ARG NIGHTPORTER_COMMIT=
 
 # GHCR links the published package to the repository through the source label.
-LABEL org.opencontainers.image.title="always-on-agents" \
+LABEL org.opencontainers.image.title="nightporter" \
       org.opencontainers.image.description="Always-on personal agent runtime (Bun, TypeScript)" \
-      org.opencontainers.image.source="https://github.com/dipjyotimetia/always-on-agents" \
-      org.opencontainers.image.documentation="https://github.com/dipjyotimetia/always-on-agents/blob/main/docs/setup/docker.md" \
+      org.opencontainers.image.source="https://github.com/dipjyotimetia/nightporter" \
+      org.opencontainers.image.documentation="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/docker.md" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="${AOA_VERSION}" \
-      org.opencontainers.image.revision="${AOA_COMMIT}"
+      org.opencontainers.image.version="${NIGHTPORTER_VERSION}" \
+      org.opencontainers.image.revision="${NIGHTPORTER_COMMIT}"
 
 ENV NODE_ENV=production \
-    HOME=/home/aoa \
-    DATA_DIR=/var/lib/always-on-agents/data \
-    WORKSPACE_DIR=/var/lib/always-on-agents/workspace \
+    HOME=/home/nightporter \
+    DATA_DIR=/var/lib/nightporter/data \
+    WORKSPACE_DIR=/var/lib/nightporter/workspace \
     HOST=0.0.0.0 \
     PORT=8787 \
     BROWSER=${INSTALL_BROWSER} \
-    AOA_VERSION=${AOA_VERSION} \
-    AOA_COMMIT=${AOA_COMMIT}
+    NIGHTPORTER_VERSION=${NIGHTPORTER_VERSION} \
+    NIGHTPORTER_COMMIT=${NIGHTPORTER_COMMIT}
 
-USER aoa
-VOLUME ["/var/lib/always-on-agents"]
+USER nightporter
+VOLUME ["/var/lib/nightporter"]
 EXPOSE 8787
 # /ready reports whether the runtime can do work (503 otherwise); /health is
 # liveness only.

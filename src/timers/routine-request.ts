@@ -25,7 +25,7 @@ const MANAGED: ReadonlySet<string> = new Set(["heartbeat", "dream"]);
 export function assertNotManaged(name: string): void {
   if (MANAGED.has(name)) {
     throw new InputError(
-      `${name} is set up by the runtime; pause it, or use \`always-on ${name} enable\` to change its schedule`,
+      `${name} is set up by the runtime; pause it, or use \`nightporter ${name} enable\` to change its schedule`,
     );
   }
 }

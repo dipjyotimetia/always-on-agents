@@ -47,7 +47,7 @@ export function openRouterKey(config: KeySource): string {
   const key = config.openrouterApiKey || storedKey(config.openrouterAuthPath);
   if (!key) {
     throw new SignInNeeded(
-      "not signed in to OpenRouter. Sign in on the Models screen or with `always-on openrouter login`, or set OPENROUTER_API_KEY",
+      "not signed in to OpenRouter. Sign in on the Models screen or with `nightporter openrouter login`, or set OPENROUTER_API_KEY",
     );
   }
   return key;
@@ -74,7 +74,7 @@ export function startOpenRouterSignIn(file: string, fetcher: Fetcher = fetch): O
   url.search = new URLSearchParams({
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
-    key_label: "always-on-agents",
+    key_label: "Nightporter",
   }).toString();
   return {
     url: url.toString(),
