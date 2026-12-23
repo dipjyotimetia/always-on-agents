@@ -86,7 +86,8 @@ export async function tracedComplete(
       const provider = output.provider ? genAiProvider(output.provider) : requestProvider;
       const model = output.model ?? requestModel;
       const servedProvider = output.provider ?? brain.label?.provider;
-      const { usd, price } = callCost(meta.config, servedProvider, model, usage);
+      const listed = callCost(meta.config, servedProvider, model, usage);
+      const usd = usage.costUsd ?? listed.usd;
       current.set({
         "gen_ai.provider.name": provider,
         "gen_ai.response.model": model,
@@ -99,7 +100,7 @@ export async function tracedComplete(
         "langfuse.observation.model.name": model,
         "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
         "aoa.cost.usd": roundUsd(usd),
-        "aoa.price.source": price.source,
+        "aoa.price.source": usage.costUsd === undefined ? listed.price.source : "provider",
         ...(usage.cacheReadTokens ? { "gen_ai.usage.cache_read.input_tokens": usage.cacheReadTokens } : {}),
         ...(usage.cacheWriteTokens ? { "gen_ai.usage.cache_creation.input_tokens": usage.cacheWriteTokens } : {}),
       });

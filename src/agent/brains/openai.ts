@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
-import { parseJsonObject } from "../../util/json.js";
+import { parseJsonObject, recordOrEmpty } from "../../util/json.js";
 import { calledToolName } from "./tool-name.js";
 
 export type OpenAiBrainOptions = {
   apiKey?: string | undefined;
   model: string;
   baseUrl?: string | undefined;
+  /** The reply says what the call cost, as OpenRouter's does. */
+  billsUsage?: boolean;
+  /** Marks the end of the stable prefix, for a server that caches nothing without a mark. */
+  markPrefix?: boolean;
   /** Injected for tests. Production builds an official OpenAI client. */
   client?: OpenAiChatClient;
 };
@@ -36,7 +40,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
       const response = await client.chat.completions.create(
         {
           model: opts.model,
-          messages: toOpenAiMessages(input),
+          messages: toOpenAiMessages(input, opts.markPrefix === true),
           ...(input.tools.length > 0
             ? {
                 tools: input.tools.map((tool) => ({
@@ -59,6 +63,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
         inputTokens: response.usage?.prompt_tokens ?? 0,
         outputTokens: response.usage?.completion_tokens ?? 0,
         ...(cached > 0 ? { cacheReadTokens: cached } : {}),
+        ...(opts.billsUsage ? billed(response.usage) : {}),
       };
       const toolCalls: ToolCall[] = (choice?.tool_calls ?? []).flatMap((call) => {
         if (call.type !== "function") return [];
@@ -102,10 +107,21 @@ function createOfficialClient(opts: OpenAiBrainOptions): OpenAiChatClient {
   };
 }
 
-function toOpenAiMessages(input: BrainInput): OpenAI.Chat.ChatCompletionMessageParam[] {
+/** OpenRouter's own fields. With the operator's own provider key, `cost` is only OpenRouter's share. */
+function billed(usage: unknown): { costUsd?: number } {
+  const { cost, is_byok: ownKey, cost_details: details } = recordOrEmpty(usage);
+  if (typeof cost !== "number") return {};
+  const upstream = recordOrEmpty(details)["upstream_inference_cost"];
+  return { costUsd: cost + (ownKey === true && typeof upstream === "number" ? upstream : 0) };
+}
+
+function toOpenAiMessages(input: BrainInput, markPrefix: boolean): OpenAI.Chat.ChatCompletionMessageParam[] {
   const out: OpenAI.Chat.ChatCompletionMessageParam[] = [];
   const prefix = input.cacheableSystemPrefix?.trim();
-  if (prefix) out.push({ role: "system", content: prefix });
+  if (prefix) {
+    const marked = { type: "text" as const, text: prefix, cache_control: { type: "ephemeral" } };
+    out.push({ role: "system", content: markPrefix ? [marked] : prefix });
+  }
 
   for (const message of input.messages) {
     if (message.role === "system") {

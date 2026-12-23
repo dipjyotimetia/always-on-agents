@@ -35,6 +35,7 @@ export const SESSION_POLL_MS = 6_000;
 
 /** Pages and plugins change outside the database, so these have no change topic either. */
 export const PLUGINS_POLL_MS = 15_000;
+const SIGN_IN_POLL_MS = 3_000;
 export const BROWSER_TABS_POLL_MS = 4_000;
 export const BROWSER_HELD_POLL_MS = 1_500;
 
@@ -206,6 +207,15 @@ export const useSystem = () =>
     queryKey: keys.system,
     queryFn: ({ signal }) => call(api.system, {}, signal),
     refetchInterval: SYSTEM_POLL_MS,
+  });
+
+/** A sign-in can end in the browser alone, so it is watched while one waits. */
+export const useModelProviders = () =>
+  useQuery({
+    queryKey: keys.models,
+    queryFn: ({ signal }) => call(api.modelProviders, {}, signal),
+    refetchInterval: ({ state }) =>
+      state.data?.providers.some((provider) => provider.signIn?.pending) ? SIGN_IN_POLL_MS : false,
   });
 
 export const usePlugins = () =>

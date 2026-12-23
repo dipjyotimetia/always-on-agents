@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/label.js";
 import { proxyList } from "../http/proxy-trust.js";
+import { applyStoredChoice } from "./model-choice.js";
 import { nextCronTime } from "../timers/cron.js";
 
 /**
@@ -128,13 +129,20 @@ function envMatching(name: string, form: RegExp, expected: string, separator?: R
 const DISCORD_ID = /^\d+$/;
 const DISCORD_ID_HELP = "the number that Discord's Copy ID gives (turn on Developer Mode), not a name";
 
-const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini"] as const satisfies readonly BrainKind[];
-export const RESOLVED_BRAINS = ["anthropic", "openai", "gemini", "mock"] as const satisfies readonly ResolvedBrain[];
+const BRAINS = ["auto", "mock", "anthropic", "openai", "gemini", "openrouter"] as const satisfies readonly BrainKind[];
+export const RESOLVED_BRAINS = [
+  "anthropic",
+  "openai",
+  "gemini",
+  "openrouter",
+  "mock",
+] as const satisfies readonly ResolvedBrain[];
 /** The variable holding each hosted provider's API key (NAME_FILE also works, see envSecret). */
 export const PROVIDER_KEY_ENV = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
   gemini: "GEMINI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
 } as const satisfies Record<Exclude<ResolvedBrain, "mock">, string>;
 const ANTHROPIC_API = "https://api.anthropic.com";
 const OPENAI_API = "https://api.openai.com/v1";
@@ -285,6 +293,10 @@ export interface PathsConfig {
   sdkHomeDir: string;
   /** The ChatGPT sign-in; never backed up, because its tokens belong to one installation. */
   chatgptAuthPath: string;
+  /** The key from the OpenRouter sign-in; never backed up. */
+  openrouterAuthPath: string;
+  /** The provider and model chosen in the control UI (src/core/model-choice.ts). */
+  modelChoicePath: string;
 }
 
 /** Model provider, engine, and spend estimates. */
@@ -304,6 +316,9 @@ export interface ModelConfig {
   geminiApiKey: string | undefined;
   geminiModel: string;
   geminiBaseUrl: string | undefined;
+  /** Wins over the sign-in stored in openrouterAuthPath. */
+  openrouterApiKey: string | undefined;
+  openrouterModel: string;
   /** native = this repo's provider-neutral loop; claude-agent-sdk = Claude Agent SDK runs. */
   engine: EngineKind;
   brainFallback: ResolvedBrain[];
@@ -576,7 +591,7 @@ function makeDir(dir: string, setting: "DATA_DIR" | "WORKSPACE_DIR"): void {
   }
 }
 
-function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
+export function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
   const dataDir = path.resolve(overrides.dataDir ?? envPath("DATA_DIR") ?? "./data");
   makeDir(dataDir, "DATA_DIR");
   closeToOthers(dataDir);
@@ -616,6 +631,8 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     browserProfileDir: path.join(dataDir, "browser-profile"),
     sdkHomeDir: path.join(dataDir, "sdk-home"),
     chatgptAuthPath: path.join(dataDir, "chatgpt.json"),
+    openrouterAuthPath: path.join(dataDir, "openrouter.json"),
+    modelChoicePath: path.join(dataDir, "model.json"),
   };
 }
 
@@ -634,6 +651,8 @@ function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
     geminiApiKey: overrides.geminiApiKey ?? envSecret("GEMINI_API_KEY") ?? envSecret("GOOGLE_API_KEY"),
     geminiModel: overrides.geminiModel ?? envString("GEMINI_MODEL") ?? "gemini-3.8-flash",
     geminiBaseUrl: overrides.geminiBaseUrl ?? envString("GEMINI_BASE_URL"),
+    openrouterApiKey: overrides.openrouterApiKey ?? envSecret("OPENROUTER_API_KEY"),
+    openrouterModel: overrides.openrouterModel ?? envString("OPENROUTER_MODEL") ?? "anthropic/claude-sonnet-5.5",
     engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
     maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envBudget("MAX_BUDGET_USD_PER_RUN", 2),
@@ -966,6 +985,12 @@ function assertEngine(config: Config, overrides: Partial<Config>): void {
 }
 
 /** A subscription's token opens the whole plan, so it goes to the provider that issued it and to no gateway. */
+/** A plan's tokens go to OpenAI and nowhere else. */
+export function assertPlanHost(config: Pick<Config, "openaiAuth" | "openaiBaseUrl">): void {
+  if (config.openaiAuth === "chatgpt")
+    assertOwnHost("OPENAI_AUTH=chatgpt", "OPENAI_BASE_URL", config.openaiBaseUrl, OPENAI_API);
+}
+
 function assertOwnHost(credential: string, name: string, value: string, own: string): void {
   if (value.replace(/\/+$/, "") === own) return;
   throw new Error(`${credential} works only with ${own}, and ${name} is ${value}. Remove ${name}, or use an API key`);
@@ -1037,8 +1062,7 @@ function assertPaths(config: Config): void {
 function assertServices(config: Config): void {
   assertHttpUrl("ANTHROPIC_BASE_URL", config.anthropicBaseUrl);
   assertHttpUrl("OPENAI_BASE_URL", config.openaiBaseUrl);
-  if (config.openaiAuth === "chatgpt")
-    assertOwnHost("OPENAI_AUTH=chatgpt", "OPENAI_BASE_URL", config.openaiBaseUrl, OPENAI_API);
+  assertPlanHost(config);
   assertHttpUrl("GEMINI_BASE_URL", config.geminiBaseUrl);
   assertHttpUrl("AGENTMAIL_BASE_URL", config.agentmailBaseUrl);
 }
@@ -1188,6 +1212,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...(config.backupCopyDir ? [config.backupCopyDir] : []),
     ...secretFiles().values(),
   ];
+  // A caller that names the provider means it.
+  if (overrides.brain === undefined && overrides.engine === undefined) applyStoredChoice(config);
   assertConfig(config, overrides);
   return config;
 }

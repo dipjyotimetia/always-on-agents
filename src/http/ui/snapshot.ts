@@ -1,4 +1,5 @@
 import { brainLabel } from "../../agent/brains/label.js";
+import { signInMissing } from "../../agent/brains/sign-ins.js";
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { getBacklogMetrics, getUsageTotals } from "../../ops/metrics.js";
@@ -39,6 +40,7 @@ export function getDashboardSnapshot(db: Db, config: Config, plugins: PluginProb
     pendingSkills: pendingSkills(config.skillsPendingDir),
     plugins,
     webhookProblems: loadWebhooks(config.webhooksConfigPath).problems,
+    signInTo: signInMissing(config),
   };
 }
 

@@ -12,11 +12,14 @@ import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { envFilePath, loadEnvFile, readEnvFile, updateEnvFile } from "./env-file.js";
 import { chooseChatGptModel, signInWithChatGpt } from "./chatgpt.js";
+import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
+import { signInWithOpenRouter } from "./openrouter.js";
 import { installService, serviceUnavailable } from "./service.js";
 import { serviceInstalled } from "./service-state.js";
 import { ask, confirm, interactiveTerminal } from "./terminal.js";
 
 const CHATGPT_SIGN_IN = "ChatGPT sign-in";
+const OPENROUTER_SIGN_IN = "OpenRouter sign-in";
 const PROVIDERS = RESOLVED_BRAINS;
 type Provider = (typeof PROVIDERS)[number];
 
@@ -28,6 +31,7 @@ const PROVIDER_NAMES: Record<Provider, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   gemini: "Google Gemini",
+  openrouter: "OpenRouter (one account for models of many providers)",
   mock: "None yet (offline demo, no key)",
 };
 
@@ -72,6 +76,18 @@ async function offerChatGptPlan(dirs: { dataDir: string; workspaceDir: string })
   } catch (error) {
     console.error(`The ChatGPT sign-in did not finish: ${errorMessage(error)}. An API key works too.`);
     return undefined;
+  }
+}
+
+/** True once signed in. Otherwise the operator is asked for an API key. */
+async function offerOpenRouterSignIn(dirs: { dataDir: string; workspaceDir: string }): Promise<boolean> {
+  if (!(await confirm("\nSign in to OpenRouter in a browser? (No: paste an API key)", true))) return false;
+  try {
+    await signInWithOpenRouter(loadConfig(dirs));
+    return true;
+  } catch (error) {
+    console.error(`The OpenRouter sign-in did not finish: ${errorMessage(error)}. An API key works too.`);
+    return false;
   }
 }
 
@@ -235,16 +251,22 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
       plan = true;
     }
   }
+  const has = (name: string) => [name, `${name}_FILE`].some((item) => values.get(item) || env[item]);
+  const signedIn =
+    provider === "openrouter" &&
+    !has("OPENROUTER_API_KEY") &&
+    (openRouterSignedIn(loadConfig(dirs)) || (interactive && (await offerOpenRouterSignIn(dirs))));
   const onPlan = provider === "openai" && plan;
   if (onPlan && !chatGptAccount(loadConfig(dirs).chatgptAuthPath)?.signedIn) missing.push(CHATGPT_SIGN_IN);
-  const keyVar = isProvider(provider) && provider !== "mock" && !onPlan ? PROVIDER_KEY_ENV[provider] : undefined;
+  const keyVar =
+    isProvider(provider) && provider !== "mock" && !onPlan && !signedIn ? PROVIDER_KEY_ENV[provider] : undefined;
   if (keyVar && !values.get(keyVar) && !values.get(`${keyVar}_FILE`) && !env[keyVar] && !env[`${keyVar}_FILE`]) {
     const key =
       interactive && isProvider(provider) && provider !== "mock"
         ? await askProviderKey(provider, keyVar, dirs)
         : undefined;
     if (key) set(keyVar, key, true);
-    else missing.push(keyVar);
+    else missing.push(provider === "openrouter" ? OPENROUTER_SIGN_IN : keyVar);
   } else if (interactive && keyVar && env[keyVar] && !values.get(keyVar) && !values.get(`${keyVar}_FILE`)) {
     // A key exported in this shell is gone at the next login, and a background service never sees it.
     if (await confirm(`${keyVar} is set in this shell. Save it to the settings file too?`, true))
@@ -328,7 +350,9 @@ export function describeInit(result: InitResult): string {
     lines.push(
       key === CHATGPT_SIGN_IN
         ? `Missing:   ${key}. Run \`always-on chatgpt login\` before serving.`
-        : `Missing:   ${key}. Add it to ${result.file} or the environment before serving.`,
+        : key === OPENROUTER_SIGN_IN
+          ? `Missing:   ${key}. Sign in on the dashboard's Models screen, or run \`always-on openrouter login\`.`
+          : `Missing:   ${key}. Add it to ${result.file} or the environment before serving.`,
     );
   }
   lines.push(

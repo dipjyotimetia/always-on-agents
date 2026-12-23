@@ -52,7 +52,7 @@ import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
 import { latestBackupAge } from "../ops/auto-backup.js";
 import { gatherExposure } from "../ops/exposure.js";
-import type { StreamChanged, SystemStatus } from "./ui/types.js";
+import type { ModelAccess, ModelProviderId, StreamChanged, SystemStatus } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import * as z from "zod/mini";
 import {
@@ -78,6 +78,12 @@ import { McpConfigError } from "../mcp/protocol.js";
 import { safeMcpMessage } from "../mcp/sdk.js";
 import type { BrowserManager } from "../tools/browser.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
+import type { ModelSignIns } from "../agent/brains/sign-ins.js";
+import { defaultModel } from "../agent/brains/label.js";
+import { assertPlanHost } from "../core/config.js";
+import { chooseModel, dropModelChoice, withChoice, type ModelChoice } from "../core/model-choice.js";
+import { checkProvider, listModels } from "../ops/provider-check.js";
+import { failureKind, SignInNeeded } from "../util/failures.js";
 import type { PluginHost } from "../plugins/host.js";
 import { deleteMcpServer, listMcpServers, saveMcpServer } from "../mcp/store.js";
 
@@ -94,6 +100,7 @@ export type ControlDeps = {
   secrets?: SecretBroker | undefined;
   plugins?: PluginHost | undefined;
   browser?: BrowserManager | undefined;
+  signIns?: ModelSignIns | undefined;
 };
 
 type Reply = (status: number, body: unknown) => void;
@@ -190,6 +197,80 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     await deps.plugins.checkNow(params.name);
     return { ok: true };
   },
+
+  modelProviders: (_, { deps }) => signInsOf(deps).view(),
+  useModel: async ({ params, body }, { db, config, deps, actor }) => {
+    const signIns = signInsOf(deps);
+    const { access, model } = body;
+    if (
+      signIns
+        .list()
+        .find((row) => row.id === params.id)
+        ?.ways.includes(access) !== true
+    )
+      throw new HttpError(409, "the agent cannot use this provider that way; set its key or sign in first");
+    const choice: ModelChoice = { provider: params.id, access, model };
+    const candidate = withChoice(config, choice);
+    try {
+      assertPlanHost(candidate);
+    } catch (error) {
+      throw new HttpError(409, errorMessage(error));
+    }
+    // A Claude subscription's token cannot ask for the model list.
+    if (body.unchecked !== true && access !== "plan") {
+      const result = await checkProvider(candidate, params.id, signIns.fetcher);
+      if (!result.ok) return { ...signIns.view(), ok: false, message: result.message };
+    }
+    chooseModel(config, choice);
+    recordAudit(db, { actor, action: "model.use", target: params.id, detail: `${model}, ${access}` });
+    deps.onEvent?.();
+    return { ...signIns.view(), ok: true, message: `New work uses ${model}` };
+  },
+  resetModel: (_, { config, deps }) => {
+    dropModelChoice(config);
+    deps.onEvent?.();
+    return signInsOf(deps).view();
+  },
+  offeredModels: async ({ params, query }, { config, deps }) => ({
+    models: await provider(() =>
+      listModels(withAccess(config, params.id, query.access), params.id, signInsOf(deps).fetcher),
+    ),
+  }),
+  checkModel: async ({ params }, { config, deps }) => {
+    const access = signInsOf(deps)
+      .list()
+      .find((row) => row.id === params.id)?.access;
+    if (access === "plan") return { ok: false, message: "only a run can test a Claude subscription's token" };
+    if (access !== "api-key" && access !== "sign-in") return { ok: false, message: "this provider is not set up" };
+    const result = await checkProvider(config, params.id, signInsOf(deps).fetcher);
+    return { ok: result.ok, message: result.ok ? `${result.model} is available` : result.message };
+  },
+  startModelSignIn: async ({ params, body }, { db, deps, actor }) => {
+    const signIns = signInsOf(deps);
+    await provider(() =>
+      signIns.start(params.id, {
+        newAccount: body.newAccount ?? false,
+        // The browser can finish it without another request to this API.
+        done: () => {
+          recordAudit(db, { actor, action: "model.sign_in", target: params.id });
+          deps.onEvent?.();
+        },
+      }),
+    );
+    return signIns.view();
+  },
+  finishModelSignIn: async ({ params, body }, { deps }) => {
+    await provider(() => signInsOf(deps).finish(params.id, body.answer));
+    return signInsOf(deps).view();
+  },
+  cancelModelSignIn: ({ params }, { deps }) => {
+    signInsOf(deps).cancel(params.id);
+    return { ok: true };
+  },
+  modelSignOut: async ({ params }, { deps }) => ({
+    ok: true,
+    note: await provider(() => signInsOf(deps).signOut(params.id)),
+  }),
 
   webhooks: (_, ctx) => webhookList(ctx),
   saveWebhook: async ({ body }, ctx) => {
@@ -441,11 +522,18 @@ const AUDITED: Changes = {
   addRule: null,
   removeRule: null,
   deleteMcpServer: null,
+  startModelSignIn: null,
   startMcpOauth: null, // These write their own entry.
   sendMessage: null,
   checkPlugin: null,
+  checkModel: null,
+  useModel: null,
+  finishModelSignIn: null,
+  cancelModelSignIn: null,
   browserInput: null,
   testMcpServer: null,
+  resetModel: () => ({ action: "model.reset" }),
+  modelSignOut: ({ params }) => ({ action: "model.sign_out", target: params.id }),
   browserOpen: () => ({ action: "browser.open" }),
   browserControl: ({ body }) => ({ action: body.take ? "browser.take_over" : "browser.hand_back", target: body.key }),
   browserClose: ({ body }) => ({ action: "browser.close", target: body.key }),
@@ -509,6 +597,28 @@ const webhookList = ({ config, db, deps }: Ctx) =>
     { config, db },
     { tailscale: deps.tailscale, ...(deps.secrets ? { onePassword: deps.secrets.onePassword } : {}) },
   );
+
+function signInsOf(deps: ControlDeps): ModelSignIns {
+  if (!deps.signIns) throw new HttpError(409, "signing in is not available here");
+  return deps.signIns;
+}
+
+/** A refusal is the operator's to act on (400); a provider that does not answer is a 502. */
+async function provider<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof InputError || error instanceof HttpError) throw error;
+    throw new HttpError(
+      failureKind(error) === "outage" && !(error instanceof SignInNeeded) ? 502 : 400,
+      errorMessage(error),
+    );
+  }
+}
+
+/** CONFIG as if the agent paid that way, whatever it uses now. */
+const withAccess = (config: Config, id: ModelProviderId, access: ModelAccess): Config =>
+  withChoice(config, { provider: id, access, model: defaultModel(config, id) });
 
 function browserOf(deps: ControlDeps): BrowserManager {
   if (!deps.browser) throw new HttpError(409, "browser control is turned off (BROWSER=false)");

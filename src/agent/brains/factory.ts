@@ -5,6 +5,8 @@ import { chatGptAccount } from "./chatgpt-auth.js";
 import { createGeminiBrain } from "./gemini.js";
 import { createMockBrain } from "./mock.js";
 import { createOpenAiBrain } from "./openai.js";
+import { createOpenRouterBrain } from "./openrouter.js";
+import { openRouterKey } from "./openrouter-auth.js";
 import {
   defaultModel,
   providerForModel,
@@ -15,8 +17,9 @@ import {
   type ResolvedBrain,
 } from "./label.js";
 import type { Brain } from "../types.js";
+import { modelFingerprint } from "../../core/model-choice.js";
 import { errorMessage } from "../../util/errors.js";
-import { failureKind } from "../../util/failures.js";
+import { failureKind, SignInNeeded } from "../../util/failures.js";
 import { isRecord } from "../../util/json.js";
 import { log } from "../../ops/log.js";
 import { countIncident, spanEvent } from "../../ops/telemetry.js";
@@ -41,6 +44,9 @@ export function createBrainOfKind(config: Config, kind: ResolvedBrain, model?: s
   return labeled(createUnlabeledBrain(config, kind, model), kind, model ?? defaultModel(config, kind));
 }
 
+/** The main provider may be signed in to later, while the agent runs. Another one is passed over until then. */
+const isPrimary = (config: Config, kind: ResolvedBrain) => resolveBrainKind(config) === kind;
+
 function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: string): Brain {
   switch (kind) {
     case "mock":
@@ -58,8 +64,8 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
       });
     case "openai":
       if (config.openaiAuth === "chatgpt") {
-        if (!chatGptAccount(config.chatgptAuthPath)) {
-          throw new Error("OPENAI_AUTH=chatgpt needs a ChatGPT sign-in. Run `always-on chatgpt login`");
+        if (!isPrimary(config, kind) && !chatGptAccount(config.chatgptAuthPath)?.signedIn) {
+          throw new SignInNeeded("OPENAI_AUTH=chatgpt needs a ChatGPT sign-in");
         }
         return createChatGptBrain({ authPath: config.chatgptAuthPath, model: model ?? config.openaiModel });
       }
@@ -76,6 +82,9 @@ function createUnlabeledBrain(config: Config, kind: ResolvedBrain, model?: strin
         model: model ?? config.geminiModel,
         ...(config.geminiBaseUrl ? { baseUrl: config.geminiBaseUrl } : {}),
       });
+    case "openrouter":
+      if (!isPrimary(config, kind)) openRouterKey(config);
+      return createOpenRouterBrain(config, model ?? config.openrouterModel);
     default: {
       const unknown: never = kind;
       throw new Error(`Unknown brain: ${String(unknown)}`);
@@ -158,6 +167,17 @@ function wholeCharacters(args: Record<string, unknown>): Record<string, unknown>
   return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, fix(value)]));
 }
 
+/** The main brain, looked up for each call, so that a new choice reaches whoever holds it. */
+export function currentBrain(brainFor: BrainResolver): Brain {
+  return {
+    get label() {
+      const { label } = brainFor();
+      return label ?? { provider: "unknown", model: "unknown" };
+    },
+    complete: (input) => brainFor().complete(input),
+  };
+}
+
 export type BrainResolver = (model?: string) => Brain;
 
 /**
@@ -166,19 +186,27 @@ export type BrainResolver = (model?: string) => Brain;
  */
 export function createBrainResolver(config: Config, injected?: Brain): BrainResolver {
   const cache = new Map<string, Brain>();
+  let settings = "";
   return (model) => {
     if (injected) return injected;
+    // The operator can choose another provider or model while the agent runs.
+    const current = modelFingerprint(config);
+    if (current !== settings) cache.clear();
+    settings = current;
     const key = model ?? "";
     let brain = cache.get(key);
     if (!brain) {
       const primary = resolveBrainKind(config);
       let kind = model ? (providerForModel(model) ?? primary) : primary;
       let first: Brain;
+      // Such a brain is built again for the next run, which may find the provider signed in.
+      let signedOut = false;
       try {
         first = createBrainOfKind(config, kind, model);
       } catch (error) {
         // An agent asks for a provider with no API key: use the primary brain and its model.
         if (kind === primary) throw error;
+        signedOut = error instanceof SignInNeeded;
         log.error("brain.model_unavailable", { model, error: errorMessage(error) });
         kind = primary;
         first = createBrainOfKind(config, kind);
@@ -188,12 +216,13 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
         if (fallback === kind) continue;
         try {
           chain.push(createBrainOfKind(config, fallback));
-        } catch {
+        } catch (error) {
           // A fallback without a key is skipped.
+          if (error instanceof SignInNeeded) signedOut = true;
         }
       }
       brain = sendingWholeCharacters(withFallback(chain));
-      cache.set(key, brain);
+      if (!signedOut) cache.set(key, brain);
     }
     return brain;
   };

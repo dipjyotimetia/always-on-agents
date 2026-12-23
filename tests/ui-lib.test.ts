@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { eventsPrompt } from "../src/agent/injection.js";
-import type { ActiveRun, LiveEvent, LiveEventType, PublicMcpServer } from "../src/http/ui/types.js";
+import type {
+  ActiveRun,
+  LiveEvent,
+  LiveEventType,
+  ModelProviderStatus,
+  PublicMcpServer,
+} from "../src/http/ui/types.js";
 import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
 import { decidedBy, describeCall, eventSummary, summaryText } from "../ui/src/lib/describe-call.js";
 import { draftFrom, elicitationAnswers, saveBody, webUrl } from "../ui/src/lib/mcp-form.js";
@@ -34,6 +40,7 @@ import {
   type LiveState,
 } from "../ui/src/lib/live-reducer.js";
 import { formatRoute, parseHash, sessionHref, VIEWS, type Route } from "../ui/src/lib/route.js";
+import { providerState, switchCommand } from "../ui/src/lib/models.js";
 import { createSseParser, parseSseFrame } from "../ui/src/lib/sse.js";
 import { clearDrafts, readDraft, writeDraft } from "../ui/src/lib/drafts.js";
 import { createLiveStore } from "../ui/src/lib/live-store.js";
@@ -237,7 +244,7 @@ describe("hash routes", () => {
 
   it("gives every view a unique shortcut letter", () => {
     expect(new Set(VIEWS.map((view) => view.key)).size).toBe(VIEWS.length);
-    expect(VIEWS.length).toBe(19);
+    expect(VIEWS.length).toBe(20);
   });
 });
 
@@ -515,6 +522,7 @@ describe("notices", () => {
     pendingSkills: 0,
     plugins: [],
     webhookProblems: [],
+    signInTo: null,
   });
 
   it("lists what waits and links to where it is handled", () => {
@@ -549,6 +557,39 @@ describe("notices", () => {
       ["webhooks", "warn", "#/webhooks"],
     ]);
     expect(items[0]?.title).toBe("1 skill waits for your review");
+    expect(attention({ ...snapshot(), signInTo: "OpenAI" })[0]).toMatchObject({ id: "sign-in", href: "#/models" });
+  });
+
+  it("tells whether a model provider can answer, and how to use a sign-in", () => {
+    const signIn = {
+      id: "openrouter",
+      signedIn: false,
+      account: null,
+      problem: null,
+      pending: null,
+      settings: ["BRAIN=openrouter", "ENGINE=native"],
+      modelSetting: "OPENROUTER_MODEL",
+    } as const satisfies ModelProviderStatus["signIn"];
+    const row: ModelProviderStatus = {
+      id: "openrouter",
+      name: "OpenRouter",
+      inUse: false,
+      fallback: false,
+      model: "a/b",
+      access: "none",
+      ways: [],
+      needsNative: false,
+      signIn: { ...signIn, settings: [...signIn.settings] },
+    };
+    const on = { ...signIn, settings: [...signIn.settings], signedIn: true };
+    expect(providerState(row).label).toBe("not set up");
+    expect(providerState({ ...row, access: "sign-in", inUse: true })).toEqual({ label: "sign in needed", tone: "bad" });
+    expect(providerState({ ...row, access: "sign-in", signIn: on }).label).toBe("signed in");
+    expect(providerState({ ...row, access: "api-key" }).label).toBe("ready");
+    expect(switchCommand(on, "openai/gpt-5.5:nitro")).toBe(
+      "always-on config set BRAIN=openrouter ENGINE=native OPENROUTER_MODEL=openai/gpt-5.5:nitro",
+    );
+    expect(switchCommand(on, "a; rm -rf /")).toEndWith("OPENROUTER_MODEL='a; rm -rf /'");
   });
 
   it("says why nothing runs", () => {

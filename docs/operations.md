@@ -146,6 +146,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent as a systemd user service. See [In the background](#in-the-background). |
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
+| `openrouter login\|status\|models\|logout` | Sign in to OpenRouter, for models of many providers. See [API key or subscription](configuration.md#api-key-or-subscription). |
 | `config list\|get\|set\|unset\|path` | Read and change the settings file. See [Change a setting](configuration.md#change-a-setting). |
 | `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.aoa`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
 | `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |

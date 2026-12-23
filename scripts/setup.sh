@@ -59,9 +59,11 @@ Installs always-on-agents with Docker Compose: writes .env with generated
 secrets, starts the stack and waits until the agent is ready.
 
 Options:
-  --provider NAME        anthropic | openai | gemini | mock (offline demo, no key).
-                         The key is read from ANTHROPIC_API_KEY, OPENAI_API_KEY or
-                         GEMINI_API_KEY in the environment, or asked for (hidden).
+  --provider NAME        anthropic | openai | gemini | openrouter | mock (offline demo, no key).
+                         The key is read from ANTHROPIC_API_KEY, OPENAI_API_KEY,
+                         GEMINI_API_KEY or OPENROUTER_API_KEY in the environment,
+                         or asked for (hidden). For openrouter you can leave it out
+                         and sign in on the dashboard.
   --with-observability   Grafana, Tempo, Prometheus and Loki in one container
                          (otel-lgtm), with the agent's OpenTelemetry pointed at it.
   --with-langfuse        Self-hosted Langfuse (compose.langfuse.yaml, 6 containers).
@@ -414,6 +416,7 @@ provider_key_var() {
     anthropic) printf 'ANTHROPIC_API_KEY' ;;
     openai) printf 'OPENAI_API_KEY' ;;
     gemini) printf 'GEMINI_API_KEY' ;;
+    openrouter) printf 'OPENROUTER_API_KEY' ;;
     *) printf '' ;;
   esac
 }
@@ -424,6 +427,7 @@ provider_key_from_env() {
     anthropic) printf '%s' "${ANTHROPIC_API_KEY:-}" ;;
     openai) printf '%s' "${OPENAI_API_KEY:-}" ;;
     gemini) printf '%s' "${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}" ;;
+    openrouter) printf '%s' "${OPENROUTER_API_KEY:-}" ;;
   esac
 }
 
@@ -433,10 +437,10 @@ choose_provider() {
   if [ -n "$p" ]; then PROVIDER_EXPLICIT=true; fi
   if [ -z "$p" ]; then
     brain="$(env_get BRAIN)"
-    case "$brain" in anthropic | openai | gemini | mock) p="$brain" ;; esac
+    case "$brain" in anthropic | openai | gemini | openrouter | mock) p="$brain" ;; esac
   fi
   if [ -z "$p" ]; then
-    for answer in anthropic openai gemini; do
+    for answer in anthropic openai gemini openrouter; do
       if [ -n "$(env_get "$(provider_key_var "$answer")")" ] || [ -n "$(provider_key_from_env "$answer")" ]; then
         p="$answer"
         break
@@ -447,22 +451,23 @@ choose_provider() {
     if tty_ok; then
       say ""
       say "Which model provider should the agent use?"
-      say "  1) Anthropic   2) OpenAI   3) Gemini   4) mock (offline demo, no key)"
-      answer="$(ask "Choose [1-4, default 1]: ")"
+      say "  1) Anthropic   2) OpenAI   3) Gemini   4) OpenRouter   5) mock (offline demo, no key)"
+      answer="$(ask "Choose [1-5, default 1]: ")"
       case "$answer" in
         "" | 1 | anthropic) p=anthropic ;;
         2 | openai) p=openai ;;
         3 | gemini) p=gemini ;;
-        4 | mock) p=mock ;;
+        4 | openrouter) p=openrouter ;;
+        5 | mock) p=mock ;;
         *) die "Unknown choice: $answer" ;;
       esac
       PROVIDER_EXPLICIT=true
     else
       p=mock
-      warn "No model key found and no terminal to ask on: using the offline mock model. Re-run with --provider anthropic|openai|gemini and the key in the environment to use a real model."
+      warn "No model key found and no terminal to ask on: using the offline mock model. Re-run with --provider anthropic|openai|gemini|openrouter and the key in the environment to use a real model."
     fi
   fi
-  case "$p" in anthropic | openai | gemini | mock) ;; *) die "--provider must be anthropic, openai, gemini or mock" ;; esac
+  case "$p" in anthropic | openai | gemini | openrouter | mock) ;; *) die "--provider must be anthropic, openai, gemini, openrouter or mock" ;; esac
   PROVIDER="$p"
 }
 
@@ -480,6 +485,10 @@ configure_provider() {
   # Strip surrounding whitespace from a pasted key.
   key="${key#"${key%%[![:space:]]*}"}"
   key="${key%"${key##*[![:space:]]}"}"
+  if [ -z "$key" ] && [ "$PROVIDER" = openrouter ]; then
+    say "No key given. Sign in to OpenRouter on the dashboard's Models screen once the agent is up."
+    return 0
+  fi
   [ -n "$key" ] || die "$var is not set. Export it before running this script, or run it in a terminal to be asked."
   case "$key" in *[[:space:]]*) die "$var contains whitespace; check the value." ;; esac
   env_write "$var" "$key"

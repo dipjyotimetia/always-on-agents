@@ -21,6 +21,7 @@ import { checkRateLimit } from "./ratelimit.js";
 import { handleMcpOauthCallback } from "../mcp/http.js";
 import { Health } from "../ops/health.js";
 import type { BrowserManager } from "../tools/browser.js";
+import type { ModelSignIns } from "../agent/brains/sign-ins.js";
 import type { PluginHost } from "../plugins/host.js";
 import { countIncident, parseTraceParent, span } from "../ops/telemetry.js";
 import type { SecretBroker } from "../secrets/broker.js";
@@ -51,6 +52,8 @@ export type HandlerDeps = {
   plugins?: PluginHost;
   /** The agent's browser, for the Browser view. */
   browser?: BrowserManager;
+  /** Sign-ins to model providers, for the Models view. */
+  signIns?: ModelSignIns;
   /** Loop heartbeats for GET /ready; without it /ready checks only the database. */
   health?: Health;
   /** Host and process sampler for GET /api/system; without it each request samples afresh. */

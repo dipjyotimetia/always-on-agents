@@ -1,7 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { knownSettings, loadConfig, type Config } from "../core/config.js";
+import { knownSettings, loadConfig, resolveDirs, type Config } from "../core/config.js";
+import { CHOICE_SETTINGS } from "../core/model-choice.js";
 import { prompt } from "../operator/cli.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath, readEnvFile, updateEnvFile } from "./env-file.js";
@@ -166,6 +167,15 @@ function loadError(changes: ReadonlyMap<string, string | undefined>): string | u
   });
 }
 
+/** The later change wins: a provider or model chosen in the control UI ends when its settings are set here. */
+function dropOlderChoice(changes: ReadonlyMap<string, string | undefined>): void {
+  if (![...changes.keys()].some((name) => CHOICE_SETTINGS.has(name))) return;
+  const file = path.join(resolveDirs({}).dataDir, "model.json");
+  if (!existsSync(file)) return;
+  rmSync(file);
+  console.log("This replaces the model chosen on the control UI's Models screen.");
+}
+
 /** Save CHANGES only if the runtime can start with them, so a typo is caught here and not at the next restart. */
 export async function applySettings(changes: ReadonlyMap<string, string | undefined>): Promise<void> {
   const file = settingsFile();
@@ -174,6 +184,7 @@ export async function applySettings(changes: ReadonlyMap<string, string | undefi
   if (problem && problem !== loadError(new Map())) throw new Error(`not saved: ${problem}`);
   updateEnvFile(file, changes);
   console.log(`Saved to ${file}.`);
+  dropOlderChoice(changes);
   if (problem) console.error(`warning: another setting still needs fixing: ${problem}`);
   console.log(
     serviceActive() ? "Apply it with: always-on service restart" : "It applies the next time the agent starts.",

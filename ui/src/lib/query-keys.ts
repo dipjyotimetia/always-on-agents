@@ -28,6 +28,8 @@ export const keys = {
   goals: ["goals"],
   outreach: ["outreach"],
   system: ["system"],
+  models: ["models"],
+  offeredModels: (id: string, access: string) => ["models", "offered", id, access],
   plugins: ["plugins"],
   webhooks: ["webhooks"],
   checkpoints: ["checkpoints"],

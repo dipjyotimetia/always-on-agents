@@ -21,6 +21,7 @@ const operator = () => import("../operator/cli.js");
 const service = () => import("./service.js");
 const settings = () => import("./settings.js");
 const chatgpt = () => import("./chatgpt.js");
+const openrouter = () => import("./openrouter.js");
 
 function integer(label: string, min = 0) {
   return (value: string): number => {
@@ -215,6 +216,24 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .command("logout")
     .description("end the sign-in")
     .action(async () => (await chatgpt()).chatGptLogoutCommand());
+
+  const router = program.command("openrouter").description("sign in to OpenRouter, for models of many providers");
+  router
+    .command("login")
+    .description("sign in in a browser, on any device, instead of setting OPENROUTER_API_KEY")
+    .action(async () => (await openrouter()).openRouterLoginCommand());
+  router
+    .command("status")
+    .description("whether the sign-in or key works, and whether the agent uses it")
+    .action(async () => (await openrouter()).openRouterStatusCommand());
+  router
+    .command("models")
+    .description("the models that can call tools")
+    .action(async () => (await openrouter()).openRouterModelsCommand());
+  router
+    .command("logout")
+    .description("forget the sign-in")
+    .action(async () => (await openrouter()).openRouterLogoutCommand());
 
   program
     .command("stop")

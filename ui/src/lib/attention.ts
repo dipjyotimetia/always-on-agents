@@ -27,6 +27,7 @@ export type AttentionSource = {
   pendingSkills: number;
   plugins: readonly PluginProblem[];
   webhookProblems: readonly string[];
+  signInTo: string | null;
 };
 
 const link = (view: Route["view"], param: string | null = null) => formatRoute({ view, param });
@@ -69,6 +70,16 @@ export function blockers(d: AttentionSource): Notice[] {
 export function attention(d: AttentionSource): Notice[] {
   const out: Notice[] = [];
   const dead = deadEvents(d);
+  if (d.signInTo) {
+    out.push({
+      id: "sign-in",
+      tone: "bad",
+      title: `Sign in to ${d.signInTo}`,
+      detail: "The agent cannot work until you do. New work waits.",
+      href: link("models"),
+      action: "Sign in",
+    });
+  }
   for (const item of d.mcp.elicitations) {
     out.push({
       id: item.id,

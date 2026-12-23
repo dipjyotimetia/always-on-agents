@@ -802,6 +802,7 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
       "agents",
       "memory/notes/vendors.md",
       "mcp",
+      "models",
       "plugins",
       "secrets",
       "logs",
@@ -812,6 +813,10 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
       for (const route of routes) {
         await page.goto(`${stage.base}/ui#/${route}`);
         await settle(page);
+        if (route === "models") {
+          await page.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+          await page.getByRole("link", { name: "Open the sign-in page" }).waitFor({ timeout: 4_000 });
+        }
         await still(page, `${route.split("/")[0]}-${theme}`);
       }
       await page.context().close();

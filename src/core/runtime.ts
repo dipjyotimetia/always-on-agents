@@ -3,7 +3,8 @@ import type { Server } from "node:http";
 import { loadConfig, type Config } from "./config.js";
 import { openDb, type Db } from "./db.js";
 import { ensureMemoryLayout } from "../memory/store.js";
-import { createBrain, createBrainResolver } from "../agent/brains/factory.js";
+import { createBrainResolver, currentBrain } from "../agent/brains/factory.js";
+import { ModelSignIns } from "../agent/brains/sign-ins.js";
 import { brainLabel } from "../agent/brains/label.js";
 import type { Brain } from "../agent/types.js";
 import { createIngressServer } from "../http/server.js";
@@ -100,7 +101,10 @@ export function createRuntime(
 ): Runtime {
   const config = loadConfig(opts.config ?? {});
   ensureMemoryLayout(config.memoryDir);
-  const brain = opts.brain ?? createBrain(config);
+  const brainFor = createBrainResolver(config, opts.brain);
+  // Built now, so a missing key stops the start and not the first run.
+  brainFor();
+  const brain = opts.brain ?? currentBrain(brainFor);
   const db = openDb(config.dbPath);
   bindSealing(db, config);
   const wake = new WakeBus();
@@ -133,7 +137,6 @@ export function createRuntime(
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
   const deliver =
     opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
-  const brainFor = createBrainResolver(config, opts.brain);
   const mcpConfig = loadMcpConfig(config.mcpConfigPath);
   const mcp = Object.keys(mcpConfig.servers).length > 0 ? new McpManager(mcpConfig) : undefined;
   const browser = config.browser
@@ -148,6 +151,7 @@ export function createRuntime(
     config.host === "tailscale";
   const tailscale = opts.tailscale ?? (usesTailscale ? createTailscaleClient(config.tailscaleSocket) : undefined);
   const system = new SystemMonitor();
+  const signIns = new ModelSignIns(config);
   const ingress = (serveListener = false) =>
     createIngressServer({
       db,
@@ -160,6 +164,7 @@ export function createRuntime(
       health,
       system,
       plugins,
+      signIns,
       ...(browser ? { browser } : {}),
       ...(tailscale ? { tailscale } : {}),
     });
@@ -401,6 +406,7 @@ export function createRuntime(
     },
     async close() {
       system.close();
+      signIns.close();
       changes.close();
       dbOpen = false;
       db.close();

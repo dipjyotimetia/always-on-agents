@@ -853,7 +853,58 @@ export type DashboardSnapshot = {
   pendingSkills: number;
   plugins: PluginProblem[];
   webhookProblems: string[];
+  /** The main provider, when the agent cannot work until the operator signs in to it. */
+  signInTo: string | null;
 };
+
+/* ---------- model providers ---------- */
+
+export const MODEL_PROVIDERS = ["anthropic", "openai", "gemini", "openrouter"] as const;
+export type ModelProviderId = (typeof MODEL_PROVIDERS)[number];
+/** Providers whose own terms let an app like this offer a sign-in. */
+export const SIGN_IN_PROVIDERS = ["openai", "openrouter"] as const satisfies readonly ModelProviderId[];
+export type SignInProviderId = (typeof SIGN_IN_PROVIDERS)[number];
+
+/** How calls are paid. plan: a Claude subscription's token. sign-in: an account signed in to from here. */
+export const MODEL_ACCESS = ["api-key", "plan", "sign-in"] as const;
+export type ModelAccess = (typeof MODEL_ACCESS)[number];
+
+export type ModelProviderStatus = {
+  id: ModelProviderId;
+  name: string;
+  /** The agent's main provider. */
+  inUse: boolean;
+  /** Tried when the main one fails. */
+  fallback: boolean;
+  model: string;
+  access: ModelAccess | "none";
+  /** The ways the agent could use it now. */
+  ways: ModelAccess[];
+  /** Only ENGINE=native runs this provider, and changing the engine takes a restart. */
+  needsNative: boolean;
+  signIn: {
+    id: SignInProviderId;
+    signedIn: boolean;
+    account: string | null;
+    /** Why the last attempt failed, or the stored sign-in cannot be read. */
+    problem: string | null;
+    pending: { url: string; expiresAt: string } | null;
+    /** NAME=VALUE settings that make the agent use the sign-in, besides the model's. */
+    settings: string[];
+    modelSetting: string;
+  } | null;
+};
+
+export type ModelProvidersResponse = {
+  providers: ModelProviderStatus[];
+  /** The provider and model were chosen here, in place of the settings. */
+  chosen: boolean;
+};
+/** ok is false when the provider refused the model; nothing changed then. */
+export type UseModelResponse = ModelProvidersResponse & { ok: boolean; message: string };
+export type OfferedModelsResponse = { models: { id: string; name: string }[] };
+export type ModelCheckResponse = { ok: boolean; message: string };
+export type ModelSignOutResponse = { ok: true; note: string | null };
 
 /* ---------- plugins ---------- */
 
