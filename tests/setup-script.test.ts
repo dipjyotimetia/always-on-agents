@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const SCRIPT = path.resolve("scripts/setup.sh");
-const REPO = "ghcr.io/dipjyotimetia/always-on-agents";
+const REPO = "ghcr.io/dipjyotimetia/nightporter";
 
 const FAKE_DOCKER = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$FAKE_LOG"
@@ -30,10 +30,10 @@ case "$1" in
     done
     case "$1" in
       version) echo 2.30.0 ;;
-      build) printf 'build-tag %s\n' "$(grep '^AOA_IMAGE=' .env | tail -n 1)" >> "$FAKE_LOG"; [ -z "$FAKE_BUILD_FAIL" ] || exit 1 ;;
+      build) printf 'build-tag %s\n' "$(grep '^NIGHTPORTER_IMAGE=' .env | tail -n 1)" >> "$FAKE_LOG"; [ -z "$FAKE_BUILD_FAIL" ] || exit 1 ;;
       ps) [ -z "$FAKE_RUNNING" ] || echo cid1 ;;
       exec) case "$*" in
-          *"cli.js backup"*) [ -z "$FAKE_BACKUP_FAIL" ] || exit 1; printf '{\n  "out": "/data/backups/b.aoa",\n  "bytes": 1\n}\n' ;;
+          *"cli.js backup"*) [ -z "$FAKE_BACKUP_FAIL" ] || exit 1; printf '{\n  "out": "/data/backups/b.npbak",\n  "bytes": 1\n}\n' ;;
           *) echo '{"passwordConfigured":true}' ;;
         esac ;;
       *) : ;;
@@ -55,7 +55,7 @@ let dir: string;
 let log: string;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-setup-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-setup-"));
   bin = path.join(root, "bin");
   dir = path.join(root, "install");
   log = path.join(root, "docker.log");
@@ -86,7 +86,7 @@ async function setup(
       PATH: `${bin}:/usr/bin:/bin`,
       HOME: root,
       NO_COLOR: "1",
-      AOA_WAIT_SECONDS: "5",
+      NIGHTPORTER_WAIT_SECONDS: "5",
       FAKE_LOG: log,
       FAKE_PULLABLE: (fake.pullable ?? []).join(" "),
       FAKE_CACHED: (fake.cached ?? []).join(" "),
@@ -117,7 +117,7 @@ function saved(key: string): string | undefined {
 async function existing(image: string, extra: string[] = []) {
   const result = await setup(["--provider", "mock", "--no-start", "--image", image, ...extra]);
   expect(result.code).toBe(0);
-  expect(saved("AOA_IMAGE")).toBe(image);
+  expect(saved("NIGHTPORTER_IMAGE")).toBe(image);
 }
 
 describe("setup.sh image selection", () => {
@@ -130,21 +130,21 @@ describe("setup.sh image selection", () => {
     expect(result.calls).not.toContain(`pull ${REPO}:edge`);
     expect(result.calls).not.toMatch(/compose .*build/);
     expect(result.calls).not.toMatch(/compose .*up/);
-    expect(saved("AOA_IMAGE")).toBeUndefined();
+    expect(saved("NIGHTPORTER_IMAGE")).toBeUndefined();
   });
 
   it("offers the matching browser-free development channel", async () => {
     const result = await setup(["--provider", "mock", "--no-browser"]);
     expect(result.code).not.toBe(0);
     expect(result.output).toContain(`--image ${REPO}:edge-nobrowser`);
-    expect(saved("AOA_IMAGE")).toBe(`${REPO}:latest-nobrowser`);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:latest-nobrowser`);
   });
 
   it("uses a cached stable image when the registry is offline", async () => {
     const result = await setup(["--provider", "mock"], { cached: [`${REPO}:latest`] });
     expect(result.code).toBe(0);
     expect(result.output).toContain("using the copy already on this machine");
-    expect(saved("AOA_IMAGE")).toBe(`${REPO}:latest`);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:latest`);
     expect(result.calls).toMatch(/compose .*up -d --no-build/);
   });
 
@@ -153,7 +153,7 @@ describe("setup.sh image selection", () => {
       pullable: [`${REPO}:0.1.0-nobrowser`],
     });
     expect(result.code).toBe(0);
-    expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0-nobrowser`);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:0.1.0-nobrowser`);
   });
 
   it("keeps the previous pin when an explicit version cannot be pulled", async () => {
@@ -162,7 +162,7 @@ describe("setup.sh image selection", () => {
     expect(result.code).not.toBe(0);
     expect(result.output).toContain(`Could not pull ${REPO}:0.2.0`);
     expect(result.output).toContain(`saved image (${REPO}:0.1.0)`);
-    expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0`);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:0.1.0`);
     expect(result.calls).not.toMatch(/compose .*(build|up)/);
   });
 
@@ -171,7 +171,7 @@ describe("setup.sh image selection", () => {
     const result = await setup(["--provider", "mock", "--image", digest], { cached: [digest, `${REPO}:latest`] });
     expect(result.code).not.toBe(0);
     expect(result.output).toContain(`Could not pull ${digest}`);
-    expect(saved("AOA_IMAGE")).toBeUndefined();
+    expect(saved("NIGHTPORTER_IMAGE")).toBeUndefined();
     expect(result.calls).not.toMatch(/compose .*build/);
   });
 
@@ -181,25 +181,25 @@ describe("setup.sh image selection", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("follows the development channel");
     expect(result.output).toContain(`--image ${REPO}:latest`);
-    expect(saved("AOA_IMAGE")).toBe(`${REPO}:edge`);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:edge`);
   });
 
   it("records the source revision and browser choice of a local build", async () => {
     const result = await setup(["--provider", "mock", "--build", "--no-browser"]);
     expect(result.code).toBe(0);
     expect(result.calls).toMatch(/compose .*build agent/);
-    // Compose tags the build with AOA_IMAGE: it must be the local tag, never a published one.
-    expect(result.calls).toContain("build-tag AOA_IMAGE=always-on-agents:local");
-    expect(saved("AOA_IMAGE")).toBe("always-on-agents:local");
+    // Compose tags the build with NIGHTPORTER_IMAGE: it must be the local tag, never a published one.
+    expect(result.calls).toContain("build-tag NIGHTPORTER_IMAGE=nightporter:local");
+    expect(saved("NIGHTPORTER_IMAGE")).toBe("nightporter:local");
     expect(saved("INSTALL_BROWSER")).toBe("false");
-    expect(saved("AOA_BUILD_REVISION")).toMatch(/^([0-9a-f]{40}(-dirty)?|unknown)$/);
+    expect(saved("NIGHTPORTER_BUILD_REVISION")).toMatch(/^([0-9a-f]{40}(-dirty)?|unknown)$/);
   });
 
   it("restores the previous pin when a source build fails", async () => {
     await existing(`${REPO}:0.1.0`);
     const result = await setup(["update", "--build"], { buildFails: true });
     expect(result.code).not.toBe(0);
-    expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0`);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:0.1.0`);
   });
 });
 
@@ -210,7 +210,7 @@ describe("setup.sh update", () => {
     await existing(latest);
     const result = await setup(["update"], { pullable: [latest], running: true });
     expect(result.code).toBe(0);
-    expect(result.output).toContain("/data/backups/b.aoa");
+    expect(result.output).toContain("/data/backups/b.npbak");
     expect(result.calls.indexOf("cli.js backup")).toBeGreaterThan(-1);
     expect(result.calls.indexOf("cli.js backup")).toBeLessThan(result.calls.indexOf(`pull ${latest}`));
   });
@@ -234,7 +234,7 @@ describe("setup.sh update", () => {
     expect(result.output).toContain("previous version is running again");
     expect(result.calls).toContain(`tag sha256:old ${latest}`);
     expect(result.calls.match(/up -d/g)?.length).toBe(2);
-    expect(saved("AOA_IMAGE")).toBe(latest);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(latest);
     expect(readFileSync(compose, "utf8")).toBe("services: {} # old\n");
   }, 20_000);
 
@@ -247,6 +247,6 @@ describe("setup.sh update", () => {
     });
     expect(result.code).not.toBe(0);
     expect(result.output).toContain("did not come back either");
-    expect(saved("AOA_IMAGE")).toBe(`${REPO}:0.1.0`);
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:0.1.0`);
   }, 30_000);
 });

@@ -25,7 +25,7 @@ let root: string;
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-sandboxes-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-sandboxes-"));
   saved = Object.fromEntries(PROXY_KEYS.map((key) => [key, process.env[key]]));
   for (const key of PROXY_KEYS) Reflect.deleteProperty(process.env, key);
 });
@@ -55,7 +55,7 @@ describe("starting in a sandbox", () => {
     for (const env of [
       { KUBERNETES_SERVICE_HOST: "10.0.0.1" },
       { container: "lxc" },
-      { AOA_VERSION: "0.1.0" },
+      { NIGHTPORTER_VERSION: "0.1.0" },
       { IS_SANDBOX: "1", SANDBOX_ID: "sbx-1" },
     ])
       expect(runningInContainer(env)).toBe(true);

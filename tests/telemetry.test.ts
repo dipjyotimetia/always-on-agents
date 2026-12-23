@@ -152,7 +152,7 @@ let dataDir: string;
 let runtime: Runtime | undefined;
 
 beforeEach(() => {
-  dataDir = mkdtempSync(path.join(tmpdir(), "aoa-telemetry-"));
+  dataDir = mkdtempSync(path.join(tmpdir(), "nightporter-telemetry-"));
   received.length = 0;
 });
 
@@ -246,7 +246,7 @@ describe("telemetry", () => {
     expect(root.name.startsWith("invoke_agent")).toBe(true);
     expect(root.attributes["gen_ai.conversation.id"]).toBe("chat:telemetry");
     expect(root.attributes["langfuse.session.id"]).toBe("chat:telemetry");
-    expect(root.attributes["aoa.event.count"]).toBe(1);
+    expect(root.attributes["nightporter.event.count"]).toBe(1);
 
     const chats = spans.filter((item) => item.attributes["gen_ai.operation.name"] === "chat");
     expect(chats.length).toBe(1);
@@ -258,7 +258,7 @@ describe("telemetry", () => {
     }
     expect(chats[0]?.attributes["gen_ai.usage.input_tokens"]).toBe(120);
     expect(chats[0]?.attributes["gen_ai.usage.output_tokens"]).toBe(30);
-    expect(root.attributes["aoa.outcome"]).toBe("notified");
+    expect(root.attributes["nightporter.outcome"]).toBe("notified");
 
     const tool = spans.find((item) => item.attributes["gen_ai.operation.name"] === "execute_tool");
     expect(tool?.name).toBe("execute_tool notify_user");
@@ -288,8 +288,8 @@ describe("telemetry", () => {
     const metrics = metricNames("/otlp");
     expect(metrics).toContain("gen_ai.client.token.usage");
     expect(metrics).toContain("gen_ai.client.operation.duration");
-    expect(metrics).toContain("aoa.runs");
-    expect(metrics).toContain("aoa.tool.calls");
+    expect(metrics).toContain("nightporter.runs");
+    expect(metrics).toContain("nightporter.tool.calls");
   });
 
   it("keeps content off destinations without capture, and redacts and cuts it where captured", async () => {
@@ -615,7 +615,7 @@ describe("telemetry content privacy", () => {
     expect(args).toContain(ORDINARY);
     // Nested string leaves are masked, the structure stays.
     expect(args).toContain('"contact"');
-    expect(tool?.attributes["aoa.content.withheld"]).toBeUndefined();
+    expect(tool?.attributes["nightporter.content.withheld"]).toBeUndefined();
   });
 
   it("withholds the content of a run started by an untrusted event, unless TELEMETRY_CAPTURE_UNTRUSTED is on", async () => {
@@ -629,7 +629,7 @@ describe("telemetry content privacy", () => {
     const root = spans.find(
       (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
     );
-    expect(root?.attributes["aoa.content.withheld"]).toBe("untrusted_session");
+    expect(root?.attributes["nightporter.content.withheld"]).toBe("untrusted_session");
     const chat = spans.find((item) => item.attributes["gen_ai.operation.name"] === "chat");
     const output = String(chat?.attributes["gen_ai.output.messages"] ?? "");
     // Structure stays: the role, the tool name and the call id.
@@ -678,7 +678,7 @@ describe("telemetry content privacy", () => {
     const spans = spansAt("/lf");
     expect(allAttributeText(spans)).not.toContain(PAGE_WORD);
     const fetch = spans.find((item) => item.attributes["gen_ai.tool.name"] === "web_fetch");
-    expect(fetch?.attributes["aoa.content.withheld"]).toBe("untrusted_session");
+    expect(fetch?.attributes["nightporter.content.withheld"]).toBe("untrusted_session");
     expect(String(fetch?.attributes["gen_ai.tool.call.result"])).toMatch(
       /^\[withheld: untrusted content, \d+ chars\]$/,
     );
@@ -778,13 +778,13 @@ describe("telemetry content gate", () => {
     const spans = spansAt("/lf");
     expect(allAttributeText(spans)).not.toContain(UNTRUSTED_WORD);
     const tool = spans.find((item) => item.name === "execute_tool mcp__x__read");
-    expect(tool?.attributes["aoa.content.withheld"]).toBe("untrusted_source");
+    expect(tool?.attributes["nightporter.content.withheld"]).toBe("untrusted_source");
     const chat = spans.find((item) => item.name === "chat unit");
     const input = String(chat?.attributes["gen_ai.input.messages"]);
     expect(input).toContain("trusted question");
     expect(input).toContain('"type":"tool_call_response"');
     expect(input).toContain('"id":"t1"');
-    expect(chat?.attributes["aoa.content.withheld"]).toBe("untrusted_source");
+    expect(chat?.attributes["nightporter.content.withheld"]).toBe("untrusted_source");
   });
 
   it("redacts known secret values before masking, so a secret shaped like an address is still [redacted]", async () => {
@@ -837,12 +837,12 @@ describe("telemetry cost attributes", () => {
     const chat = spans.find((item) => item.attributes["gen_ai.operation.name"] === "chat");
     expect(chat?.attributes["gen_ai.request.model"]).toBe("claude-sonnet-5-5");
     expect(chat?.attributes["gen_ai.response.model"]).toBe("gpt-5.5");
-    expect(chat?.attributes["aoa.fallback"]).toBe(true);
-    expect(chat?.attributes["aoa.price.source"]).toBe("builtin");
+    expect(chat?.attributes["nightporter.fallback"]).toBe(true);
+    expect(chat?.attributes["nightporter.price.source"]).toBe("builtin");
     expect(String(chat?.attributes["langfuse.observation.cost_details"])).toBe(JSON.stringify({ total: 0.008 }));
     const root = spans.find(
       (item) => item.attributes["gen_ai.operation.name"] === "invoke_agent" && !item.parentSpanId,
     );
-    expect(root?.attributes["aoa.cost.estimated_usd"]).toBeCloseTo(0.008, 6);
+    expect(root?.attributes["nightporter.cost.estimated_usd"]).toBeCloseTo(0.008, 6);
   });
 });

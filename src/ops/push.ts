@@ -26,7 +26,7 @@ const TOKEN_SECONDS = 12 * 60 * 60;
 const RETRY_AFTER_MS: readonly number[] = [2_000, 15_000];
 const TIMEOUT_MS = 10_000;
 /** Push services want a way to reach whoever wrote the sender. It is the project, never the operator. */
-const CONTACT = "https://github.com/dipjyotimetia/always-on-agents";
+const CONTACT = "https://github.com/dipjyotimetia/nightporter";
 
 /** The push services of the browsers. The address comes from a browser, so nothing else is ever called. */
 const PUSH_HOSTS =

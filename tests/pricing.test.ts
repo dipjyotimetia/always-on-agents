@@ -26,7 +26,7 @@ function writePricing(value: unknown): void {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-pricing-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-pricing-"));
   dataDir = path.join(root, "data");
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(path.join(root, "workspace"), { recursive: true });

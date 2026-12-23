@@ -148,7 +148,7 @@ export class McpManager {
             ...(spec.cwd ? { cwd: spec.cwd } : {}),
             stderr: "ignore",
           });
-          const client = new Client({ name: "always-on-agents", version: "0.2.0" });
+          const client = new Client({ name: "nightporter", version: "0.2.0" });
           await client.connect(transport);
           // A server that exits is started again on its next use, not kept as a dead connection.
           client.onclose = () => {

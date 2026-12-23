@@ -3,14 +3,14 @@
  * Compile the CLI into a standalone executable with the control UI embedded.
  *
  *   bun run build:ui
- *   bun scripts/build-native.ts [--target bun-linux-x64] [--outfile dist/native/always-on]
+ *   bun scripts/build-native.ts [--target bun-linux-x64] [--outfile dist/native/nightporter]
  *                               [--version 0.1.0] [--commit <sha>] [--ui-dir dist/ui]
  *
  * The UI is read from dist/ui (Vite output). Every file under dist/ui/assets is
  * embedded, and every asset referenced from index.html, a stylesheet or a script
  * chunk must be among them, so a missing font, icon or lazy chunk fails the
  * build rather than a request after release. The version and source revision
- * are stamped into the executable (always-on --version, always-on version).
+ * are stamped into the executable (nightporter --version, nightporter version).
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -117,7 +117,7 @@ function main(): void {
       path.join(
         ROOT,
         "dist/native",
-        `always-on-${target
+        `nightporter-${target
           .replace(/^bun-/, "")
           .replace(/-baseline$/, "")
           .replace("x64", "amd64")}`,

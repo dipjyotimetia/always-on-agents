@@ -13,7 +13,7 @@ let root: string;
 let runtime: Runtime | undefined;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-plugins-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-plugins-"));
   mkdirSync(path.join(root, "data"), { recursive: true, mode: 0o700 });
 });
 

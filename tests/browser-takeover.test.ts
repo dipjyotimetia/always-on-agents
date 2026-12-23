@@ -46,7 +46,7 @@ const brain: Brain & { results: string[]; prompt: string } = {
 };
 
 beforeEach(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-takeover-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-takeover-"));
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",

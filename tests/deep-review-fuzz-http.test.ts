@@ -23,7 +23,7 @@ let runtime: Runtime;
 let servers: Server[];
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-fuzz-http-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-fuzz-http-"));
   mkdirSync(path.join(root, "workspace"));
   servers = [];
   runtime = createRuntime({

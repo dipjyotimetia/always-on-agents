@@ -19,7 +19,7 @@ let runtime: Runtime;
 const stops: AbortController[] = [];
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-deep-plugins-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-deep-plugins-"));
   mkdirSync(path.join(root, "data"), { recursive: true, mode: 0o700 });
   runtime = createRuntime({
     config: {

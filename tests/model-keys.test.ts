@@ -52,7 +52,7 @@ beforeEach(() => {
     saved.set(name, process.env[name]);
     delete process.env[name];
   }
-  root = mkdtempSync(path.join(tmpdir(), "aoa-keys-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-keys-"));
   runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"),
@@ -229,7 +229,7 @@ describe("a stored key and the settings", () => {
     const telemetry = configureTelemetry(config);
     try {
       storeKey(config, "openaiApiKey", "plain-looking-value");
-      spanSync("test", {}, (span) => span.content("aoa.note", "it is plain-looking-value"));
+      spanSync("test", {}, (span) => span.content("nightporter.note", "it is plain-looking-value"));
     } finally {
       await telemetry.shutdown();
       await receiver.stop(true);

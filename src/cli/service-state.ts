@@ -3,9 +3,9 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-/** What systemd says about the `always-on service` units. Changing them is in service.ts. */
-export const SERVICE = "always-on.service";
-export const UPDATE_TIMER = "always-on-update.timer";
+/** What systemd says about the `nightporter service` units. Changing them is in service.ts. */
+export const SERVICE = "nightporter.service";
+export const UPDATE_TIMER = "nightporter-update.timer";
 
 export function unitDir(): string {
   const base = process.env["XDG_CONFIG_HOME"];

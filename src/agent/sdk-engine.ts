@@ -115,7 +115,7 @@ export async function runSdkAgent(opts: SdkRunOptions): Promise<RunResult> {
   const { agent, fresh } = run;
   const model = agent?.model ?? config.anthropicModel;
   opts.runSpan?.set({
-    "aoa.tainted": run.taint.value,
+    "nightporter.tainted": run.taint.value,
     "gen_ai.provider.name": "anthropic",
     "gen_ai.request.model": model,
   });

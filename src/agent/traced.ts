@@ -55,10 +55,10 @@ export async function tracedComplete(
         "gen_ai.provider.name": requestProvider,
         "gen_ai.request.model": requestModel,
         "gen_ai.agent.name": meta.agent,
-        "aoa.model_call.purpose": meta.purpose,
-        ...(meta.turn !== undefined ? { "aoa.turn": meta.turn } : {}),
-        ...(meta.depth !== undefined ? { "aoa.depth": meta.depth } : {}),
-        "aoa.tools.offered": input.tools.length,
+        "nightporter.model_call.purpose": meta.purpose,
+        ...(meta.turn !== undefined ? { "nightporter.turn": meta.turn } : {}),
+        ...(meta.depth !== undefined ? { "nightporter.depth": meta.depth } : {}),
+        "nightporter.tools.offered": input.tools.length,
         "langfuse.observation.type": "generation",
       },
     },
@@ -95,13 +95,13 @@ export async function tracedComplete(
         "gen_ai.usage.input_tokens": usage.inputTokens,
         "gen_ai.usage.output_tokens": usage.outputTokens,
         "gen_ai.response.finish_reasons": [output.type === "tool_calls" ? "tool_call" : "stop"],
-        "aoa.usage.estimated": estimated,
-        "aoa.fallback": provider !== requestProvider || model !== requestModel,
-        "aoa.tool_calls": output.type === "tool_calls" ? output.toolCalls.length : 0,
+        "nightporter.usage.estimated": estimated,
+        "nightporter.fallback": provider !== requestProvider || model !== requestModel,
+        "nightporter.tool_calls": output.type === "tool_calls" ? output.toolCalls.length : 0,
         "langfuse.observation.model.name": model,
         "langfuse.observation.cost_details": JSON.stringify({ total: roundUsd(usd) }),
-        "aoa.cost.usd": roundUsd(usd),
-        "aoa.price.source": usage.costUsd === undefined ? listed.price.source : "provider",
+        "nightporter.cost.usd": roundUsd(usd),
+        "nightporter.price.source": usage.costUsd === undefined ? listed.price.source : "provider",
         ...(usage.cacheReadTokens ? { "gen_ai.usage.cache_read.input_tokens": usage.cacheReadTokens } : {}),
         ...(usage.cacheWriteTokens ? { "gen_ai.usage.cache_creation.input_tokens": usage.cacheWriteTokens } : {}),
       });
@@ -143,7 +143,7 @@ export async function tracedTool(
           "gen_ai.tool.call.id": call.id,
           "gen_ai.tool.type": call.name.startsWith("mcp") ? "extension" : "function",
           "gen_ai.agent.name": meta.agent,
-          "aoa.depth": meta.depth,
+          "nightporter.depth": meta.depth,
           "langfuse.observation.type": "tool",
         },
       },
@@ -152,10 +152,10 @@ export async function tracedTool(
         const result = await work(current);
         outcome = result.deferred ? "deferred" : result.ok ? "ok" : "failed";
         current.set({
-          "aoa.tool.ok": result.ok,
-          "aoa.tool.deferred": Boolean(result.deferred),
-          ...(result.deferredId ? { "aoa.deferred_id": result.deferredId } : {}),
-          "aoa.tool.outcome": outcome,
+          "nightporter.tool.ok": result.ok,
+          "nightporter.tool.deferred": Boolean(result.deferred),
+          ...(result.deferredId ? { "nightporter.deferred_id": result.deferredId } : {}),
+          "nightporter.tool.outcome": outcome,
         });
         // The message stays generic: tool output is content and only goes on the span when capture is on.
         if (!result.ok) current.fail("the tool returned an error", "tool_error");

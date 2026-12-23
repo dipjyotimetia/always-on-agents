@@ -87,17 +87,17 @@ export async function runBatch(run: BatchRun): Promise<BatchResult> {
         "gen_ai.conversation.id": sessionKey,
         "langfuse.session.id": sessionKey,
         "langfuse.trace.name": runName(sessionKey, sources),
-        "aoa.inbox.id": inboxId,
+        "nightporter.inbox.id": inboxId,
       },
       attributes: {
         "gen_ai.operation.name": "invoke_agent",
         "gen_ai.agent.name": "main",
         "gen_ai.provider.name": genAiProvider(brain.label?.provider),
         ...(brain.label ? { "gen_ai.request.model": brain.label.model } : {}),
-        "aoa.engine": engine,
-        "aoa.event.ids": batch.map((event) => String(event.id)),
-        "aoa.event.sources": sources,
-        "aoa.event.count": batch.length,
+        "nightporter.engine": engine,
+        "nightporter.event.ids": batch.map((event) => String(event.id)),
+        "nightporter.event.sources": sources,
+        "nightporter.event.count": batch.length,
         "langfuse.observation.type": "agent",
         "langfuse.trace.tags": sources,
       },
@@ -132,15 +132,15 @@ function endedAs(run: BatchRun, tally: Tally): string {
 function describeRun(runSpan: SpanHandle, tally: Tally, outcome: string, cost: number): void {
   const { committed, tokensIn, tokensOut } = tally;
   runSpan.set({
-    "aoa.outcome": outcome,
-    "aoa.tokens.total": tokensIn + tokensOut,
+    "nightporter.outcome": outcome,
+    "nightporter.tokens.total": tokensIn + tokensOut,
     "gen_ai.usage.input_tokens": tokensIn,
     "gen_ai.usage.output_tokens": tokensOut,
-    "aoa.cost.estimated_usd": cost,
-    "aoa.deferred_id": committed ? stringField(committed, "deferredId") : undefined,
+    "nightporter.cost.estimated_usd": cost,
+    "nightporter.deferred_id": committed ? stringField(committed, "deferredId") : undefined,
   });
   // Written by the model (record_silence), so it goes through the content rules.
-  runSpan.note("aoa.silence_reason", committed ? stringField(committed, "reason") : undefined);
+  runSpan.note("nightporter.silence_reason", committed ? stringField(committed, "reason") : undefined);
   if (outcome === "error") {
     runSpan.fail(tally.error ?? (committed ? stringField(committed, "error") : undefined) ?? "run failed", "run_error");
   }
@@ -163,14 +163,14 @@ function reserve(run: BatchRun, runSpan: SpanHandle, tally: Tally): boolean {
       }),
     );
     tally.holdId = hold.id;
-    runSpan.event("aoa.wallet.hold", {
-      "aoa.wallet.hold_id": hold.id,
-      "aoa.wallet.amount_usd": hold.amount / 1_000_000,
+    runSpan.event("nightporter.wallet.hold", {
+      "nightporter.wallet.hold_id": hold.id,
+      "nightporter.wallet.amount_usd": hold.amount / 1_000_000,
     });
     return true;
   } catch (error) {
     if (!(error instanceof LedgerError) || error.code !== "insufficient") throw error;
-    runSpan.event("aoa.wallet.insufficient");
+    runSpan.event("nightporter.wallet.insufficient");
     return false;
   }
 }
@@ -183,9 +183,9 @@ function charge(db: Db, holdId: number, costUsd: number, runSpan: SpanHandle): v
   const amount = costMicros(costUsd);
   try {
     settleHold(db, holdId, amount);
-    runSpan.event("aoa.wallet.settle", {
-      "aoa.wallet.hold_id": holdId,
-      "aoa.wallet.amount_usd": amount / 1_000_000,
+    runSpan.event("nightporter.wallet.settle", {
+      "nightporter.wallet.hold_id": holdId,
+      "nightporter.wallet.amount_usd": amount / 1_000_000,
     });
   } catch (error) {
     log.error("worker.wallet_settle_failed", { error: errorMessage(error) });

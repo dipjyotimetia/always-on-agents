@@ -28,22 +28,22 @@ This page is about the sandbox around the app. The sandbox the app puts around e
 
 ## Docker Sandboxes
 
-[Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) runs an agent in its own microVM with a network policy and a proxy that holds your keys. The kit in [`deploy/sandbox-kit/always-on-agents`](../../deploy/sandbox-kit/always-on-agents) packages this app for it. You need `sbx` 0.45 or later and a clone of this repository.
+[Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) runs an agent in its own microVM with a network policy and a proxy that holds your keys. The kit in [`deploy/sandbox-kit/nightporter`](../../deploy/sandbox-kit/nightporter) packages this app for it. You need `sbx` 0.45 or later and a clone of this repository.
 
 ```bash
 sbx secret set anthropic                                  # the key stays on your machine
-sbx run -d --name always-on ./deploy/sandbox-kit/always-on-agents
-sbx exec -it always-on always-on auth setup               # choose the dashboard password
-sbx port ls always-on                                     # where the control UI is
+sbx run -d --name nightporter ./deploy/sandbox-kit/nightporter
+sbx exec -it nightporter nightporter auth setup               # choose the dashboard password
+sbx port ls nightporter                                     # where the control UI is
 ```
 
-Open `http://localhost:<port>/ui` with the port from the last command. To fix the port, publish it yourself: `sbx port publish always-on 8787:8787`.
+Open `http://localhost:<port>/ui` with the port from the last command. To fix the port, publish it yourself: `sbx port publish nightporter 8787:8787`.
 
-- **Provider.** Add `--kit-arg always-on-agents.provider=openai` (secret `openai`) or `gemini` (secret `google`). `mock` needs no key.
-- **Version.** Add `--kit-arg always-on-agents.tag=0.1.0` to pin an image tag, or `edge` before the first release.
+- **Provider.** Add `--kit-arg nightporter.provider=openai` (secret `openai`) or `gemini` (secret `google`). `mock` needs no key.
+- **Version.** Add `--kit-arg nightporter.tag=0.1.0` to pin an image tag, or `edge` before the first release.
 - **Workspace.** The project folder you start it in is the agent's workspace. Its data is on a volume that survives `sbx rm`.
 - **Network.** The kit opens the three model providers only. Allow the rest in your sandbox's [network policy](https://docs.docker.com/sandboxes/network-access/): the sites the agent may read, `discord.com` and `gateway.discord.gg` for Discord, `api.agentmail.to` and `ws.agentmail.to` for email.
-- **CLI.** `sbx exec -it always-on always-on doctor`, and any other command the same way.
+- **CLI.** `sbx exec -it nightporter nightporter doctor`, and any other command the same way.
 
 Keep the port on this machine. The kit sets `DOCKER_LOOPBACK=true`, which trusts it to be published on loopback, as `sbx` does by default. In a cloud sandbox, whose ports get a public address, do not publish it.
 
@@ -66,34 +66,34 @@ Chromium and the inner bubblewrap sandbox both work under gVisor. Add `compose.s
 
 ## Kubernetes and other container runtimes
 
-Run the published image with a volume at `/var/lib/always-on-agents` and the two secrets it needs to listen beyond loopback:
+Run the published image with a volume at `/var/lib/nightporter` and the two secrets it needs to listen beyond loopback:
 
 ```yaml
 apiVersion: apps/v1
 kind: StatefulSet
-metadata: {name: always-on}
+metadata: {name: nightporter}
 spec:
-  serviceName: always-on
+  serviceName: nightporter
   replicas: 1                      # each replica would be another agent with its own volume
-  selector: {matchLabels: {app: always-on}}
+  selector: {matchLabels: {app: nightporter}}
   template:
-    metadata: {labels: {app: always-on}}
+    metadata: {labels: {app: nightporter}}
     spec:
       # runtimeClassName: gvisor
       automountServiceAccountToken: false
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: agent
-          image: ghcr.io/dipjyotimetia/always-on-agents:latest
-          envFrom: [{secretRef: {name: always-on}}]   # APPROVAL_SECRET, WEBHOOK_SECRET, a model key
+          image: ghcr.io/dipjyotimetia/nightporter:latest
+          envFrom: [{secretRef: {name: nightporter}}]   # APPROVAL_SECRET, WEBHOOK_SECRET, a model key
           ports: [{containerPort: 8787}]
           readinessProbe: {httpGet: {path: /ready, port: 8787, httpHeaders: [{name: Host, value: localhost}]}}
           livenessProbe: {httpGet: {path: /health, port: 8787, httpHeaders: [{name: Host, value: localhost}]}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts:
-            - {name: data, mountPath: /var/lib/always-on-agents}
+            - {name: data, mountPath: /var/lib/nightporter}
             - {name: tmp, mountPath: /tmp}
-            - {name: home, mountPath: /home/aoa}
+            - {name: home, mountPath: /home/nightporter}
             - {name: shm, mountPath: /dev/shm}
       volumes:
         - {name: tmp, emptyDir: {}}
@@ -104,7 +104,7 @@ spec:
       spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 20Gi}}}
 ```
 
-Do not give it a public Service. Use `kubectl port-forward statefulset/always-on 8787`, or [Tailscale](tailscale.md).
+Do not give it a public Service. Use `kubectl port-forward statefulset/nightporter 8787`, or [Tailscale](tailscale.md).
 
 ## The inner command sandbox
 

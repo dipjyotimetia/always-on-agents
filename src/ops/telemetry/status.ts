@@ -101,7 +101,7 @@ export async function sendTestTrace(): Promise<{
     },
     async (root) => {
       traceId = root.traceId;
-      root.content("langfuse.observation.input", "always-on telemetry test");
+      root.content("langfuse.observation.input", "nightporter telemetry test");
       await span(
         "chat mock",
         {

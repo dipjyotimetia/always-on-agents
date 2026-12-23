@@ -42,8 +42,8 @@ const CONTENT_TYPES: ReadonlyMap<string, string> = new Map([
 
 const MISSING_BUILD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>always-on control UI</title></head>
-<body><h1>The always-on control UI is not built</h1>
+<title>Nightporter control UI</title></head>
+<body><h1>The Nightporter control UI is not built</h1>
 <p>Run <code>bun run build</code> (or <code>bun run build:ui</code>) and restart the service. The control API under <code>/api/</code> works without it.</p>
 </body></html>
 `;

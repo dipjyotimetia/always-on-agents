@@ -130,7 +130,7 @@ export function reclaimStaleRunning(db: Db, inboxId: string): number {
            WHERE id = ?`,
         ).run(now, event.id);
         reportDead(db, event, "the runtime stopped during every attempt");
-        countIncident("aoa.events.dead_lettered", { source: event.source });
+        countIncident("nightporter.events.dead_lettered", { source: event.source });
       } else {
         // Crash reclaim is immediate; soft-fail backoff is applied in markEventsFailed.
         db.query(
@@ -238,7 +238,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string, kind: Fai
          WHERE id = ?`,
       ).run(error, now, id);
       reportDead(db, row, error);
-      countIncident("aoa.events.dead_lettered", { source: row.source });
+      countIncident("nightporter.events.dead_lettered", { source: row.source });
     }
   }
 }

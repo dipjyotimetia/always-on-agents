@@ -18,7 +18,7 @@ let root: string;
 let config: Config;
 let db: Db;
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-job-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-job-"));
   config = loadConfig({ dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock" });
   db = openDb(config.dbPath);
 });

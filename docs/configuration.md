@@ -5,20 +5,20 @@ The runtime reads its settings from environment variables when it starts (`src/c
 Annotated templates:
 
 - [`.env.example`](../.env.example) for local and Docker Compose use;
-- [`deploy/env.example`](../deploy/env.example) for the systemd unit (`/etc/always-on-agents/env`).
+- [`deploy/env.example`](../deploy/env.example) for the systemd unit (`/etc/nightporter/env`).
 
 ## Change a setting
 
-`always-on config` reads and changes the settings file, and saves a change only when the runtime can start with it:
+`nightporter config` reads and changes the settings file, and saves a change only when the runtime can start with it:
 
 ```bash
-always-on config list                       # what the file sets; secrets are hidden (--all: every setting)
-always-on config set MAX_RUNS_PER_DAY=100   # checked, then saved
-always-on config set ANTHROPIC_API_KEY      # a secret is asked for, never taken from the command line
-always-on config unset MAX_RUNS_PER_DAY     # back to the default
+nightporter config list                       # what the file sets; secrets are hidden (--all: every setting)
+nightporter config set MAX_RUNS_PER_DAY=100   # checked, then saved
+nightporter config set ANTHROPIC_API_KEY      # a secret is asked for, never taken from the command line
+nightporter config unset MAX_RUNS_PER_DAY     # back to the default
 ```
 
-Restart the agent to apply it (`always-on service restart`). A misspelled name in the file is reported by `always-on doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
+Restart the agent to apply it (`nightporter service restart`). A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
 
 ## Conventions
 
@@ -79,7 +79,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `CLAUDE_CODE_OAUTH_TOKEN` | unset | Token of your Claude subscription, for `ENGINE=claude-agent-sdk` only. That engine uses it instead of `ANTHROPIC_API_KEY` when both are set. See [API key or subscription](#api-key-or-subscription). |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL. |
-| `OPENAI_AUTH` | `api-key` | What pays for OpenAI calls: `api-key`, or `chatgpt` for your ChatGPT plan, after `always-on chatgpt login`. See [API key or subscription](#api-key-or-subscription). |
+| `OPENAI_AUTH` | `api-key` | What pays for OpenAI calls: `api-key`, or `chatgpt` for your ChatGPT plan, after `nightporter chatgpt login`. See [API key or subscription](#api-key-or-subscription). |
 | `OPENAI_API_KEY` | unset | OpenAI key. Not used with `OPENAI_AUTH=chatgpt`. |
 | `OPENAI_MODEL` | `gpt-5.5` | OpenAI model. |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI API base URL. |
@@ -87,7 +87,7 @@ Restart the agent to apply it (`always-on service restart`). A misspelled name i
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model. |
 | `GEMINI_BASE_URL` | unset | Gemini API base URL override. |
 | `OPENROUTER_API_KEY` | unset | OpenRouter key. Used instead of a sign-in when both exist. |
-| `OPENROUTER_MODEL` | `anthropic/claude-sonnet-5.5` | Model as OpenRouter names it. It must be able to call tools; `always-on openrouter models` lists those. |
+| `OPENROUTER_MODEL` | `anthropic/claude-sonnet-5.5` | Model as OpenRouter names it. It must be able to call tools; `nightporter openrouter models` lists those. |
 
 A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<digit>*`, `chatgpt-*`, `gemini-*`). If that provider has no key, the primary provider and model are used. With `BRAIN=openrouter`, an agent can name any OpenRouter model, such as `google/gemini-3.8-flash`.
 
@@ -103,7 +103,7 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 
 Sign in on the control UI's [Models screen](control-ui.md#models), from any device, or in the terminal. If the agent's main provider is signed out, new work waits instead of failing, and the overview says so. Signing in needs no restart.
 
-API keys and the Claude plan's token can be entered on the Models screen too, or set in the terminal with `always-on config set`. A key entered on the screen:
+API keys and the Claude plan's token can be entered on the Models screen too, or set in the terminal with `nightporter config set`. A key entered on the screen:
 
 - is checked with the provider, then used at once and after a restart. A Claude plan's token cannot be checked: the first run shows whether it works.
 - is stored in `DATA_DIR/model-keys.json` (mode `0600`), is never shown again, and is left out of backups.
@@ -123,9 +123,9 @@ The agent never moves from a subscription to an API key by itself. `BRAIN_FALLBA
 **ChatGPT plan.** OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) lets an open-source app that you run yourself use your plan.
 
 ```bash
-always-on chatgpt login     # prints an address to open, then offers to save the settings
-always-on chatgpt status    # the account, and the models your plan offers
-always-on chatgpt logout
+nightporter chatgpt login     # prints an address to open, then offers to save the settings
+nightporter chatgpt status    # the account, and the models your plan offers
+nightporter chatgpt logout
 ```
 
 - The browser may be on another machine. Its last page then does not load: paste that page's address into the terminal. An SSH tunnel (`ssh -L 1455:127.0.0.1:1455 your-server`) works too.
@@ -137,10 +137,10 @@ always-on chatgpt logout
 **OpenRouter.** One account gives models of many providers. [Its sign-in](https://openrouter.ai/docs/guides/overview/auth/oauth) makes an API key for this installation.
 
 ```bash
-always-on openrouter login     # prints an address; paste back the code it ends with
-always-on openrouter status    # whether it works, and whether the agent uses it
-always-on openrouter models    # the models that can call tools
-always-on openrouter logout
+nightporter openrouter login     # prints an address; paste back the code it ends with
+nightporter openrouter status    # whether it works, and whether the agent uses it
+nightporter openrouter models    # the models that can call tools
+nightporter openrouter logout
 ```
 
 - The key is stored in `DATA_DIR/openrouter.json` (mode `0600`), and backups leave it out. Signing out forgets it here; delete it in [OpenRouter's settings](https://openrouter.ai/settings/keys) too.
@@ -150,7 +150,7 @@ always-on openrouter logout
 **Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year.
 
 ```bash
-always-on config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN
+nightporter config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN
 ```
 
 Or paste it on the Models screen, under Anthropic, and choose **Use**.
@@ -165,7 +165,7 @@ Or paste it on the Models screen, under Anthropic, and choose **Use**.
 
 ### Budgets and limits
 
-The per-run and per-day limits must be above 0: `0` stops startup, since it would leave every message waiting. To pause the agent, use `always-on stop`.
+The per-run and per-day limits must be above 0: `0` stops startup, since it would leave every message waiting. To pause the agent, use `nightporter stop`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -190,7 +190,7 @@ The per-run and per-day limits must be above 0: `0` stops startup, since it woul
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SANDBOX` | `auto` | `auto` uses bubblewrap when it can create a sandbox, `bwrap` requires it (startup fails otherwise), `docker` requires an offline [Docker container per command](setup/docker-commands.md) with the native engine, `none` turns it off. Without a sandbox every `run_command` needs approval. |
-| `EXECUTOR_SOCKET` | `/run/aoa-executor/command.sock` | Absolute path to the [restricted Docker executor](setup/docker-commands.md) socket. |
+| `EXECUTOR_SOCKET` | `/run/nightporter-executor/command.sock` | Absolute path to the [restricted Docker executor](setup/docker-commands.md) socket. |
 | `SANDBOX_DOCKER_IMAGE` | `alpine:3.22` | Preloaded local BusyBox-compatible image. Pin an approved digest for long-lived deployments. |
 | `SANDBOX_NETWORK` | `false` | Give sandboxed commands network access. |
 | `SANDBOX_HIDE_PATHS` | empty | More paths to hide from file tools and sandboxed commands. Always hidden, whatever you set: `DATA_DIR`, `BACKUP_COPY_DIR`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/op`, the operator CLI config directory, `~/.op` and `~/.password-store`, the settings file and every `NAME_FILE` of a secret. |
@@ -221,7 +221,7 @@ Set one to offer `web_search` in the native engine. With both, SearXNG is used.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `HEARTBEAT_CRON` | unset | Cron for the `heartbeat` routine that advances active goals, such as `0 * * * *`. On start the runtime creates the routine, or gives it the new cron (and resumes it) when the value changed. With the same cron an existing routine is left alone, so a pause from `always-on heartbeat disable` survives restarts. Unset leaves an existing routine as it is. |
+| `HEARTBEAT_CRON` | unset | Cron for the `heartbeat` routine that advances active goals, such as `0 * * * *`. On start the runtime creates the routine, or gives it the new cron (and resumes it) when the value changed. With the same cron an existing routine is left alone, so a pause from `nightporter heartbeat disable` survives restarts. Unset leaves an existing routine as it is. |
 | `DREAM_CRON` | unset | Cron for the `dream` routine, provisioned the same way. When the cron changes, the routine's instruction is reset to the built-in one. |
 | `OUTREACH_MAX_PER_DAY` | `1` | Offers (`offer_help`) allowed in any 24 hours, 0 to 24. `0` turns offers off. |
 | `OUTREACH_HOURS` | `9-18` | Local hours when an offer may be sent, start inclusive and end exclusive, in the process time zone (`TZ`). Wraps past midnight, such as `22-6`. `0-24` allows any hour. An invalid value stops startup. |
@@ -279,7 +279,7 @@ Traces and metrics over OTLP/HTTP, and Langfuse as a second trace destination. E
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | unset | Full traces URL, used as given. Overrides the base for traces. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | unset | Full metrics URL, used as given. Metrics are exported only when this or the base is set. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | unset | `key=value,key=value` headers for the OTLP endpoint only (never sent to Langfuse). Accepts `_FILE`. Values may be URL-encoded. |
-| `OTEL_SERVICE_NAME` | `always-on-agents` | `service.name` resource attribute. |
+| `OTEL_SERVICE_NAME` | `nightporter` | `service.name` resource attribute. |
 | `OTEL_RESOURCE_ATTRIBUTES` | unset | Extra resource attributes, `key=value,key=value`. |
 | `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`. |
 | `OTEL_TRACES_SAMPLER_ARG` | unset | Ratio from 0 to 1 for the `traceidratio` samplers. |
@@ -301,19 +301,19 @@ Captured content always passes through secret redaction first, then personal-dat
 
 ### Backup and schema
 
-Read by `always-on backup`, `backup verify`, `restore` and on start. See [Backup and restore](backup-and-restore.md).
+Read by `nightporter backup`, `backup verify`, `restore` and on start. See [Backup and restore](backup-and-restore.md).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `BACKUP_KEEP` | `7` | The running agent makes one verified backup a day in `DATA_DIR/backups` and keeps this many. `0` turns the daily backup off. |
-| `BACKUP_COPY_DIR` | unset | A second place for each daily backup, such as another disk. The folder must exist (an unmounted disk is reported, not filled in) and lie outside `DATA_DIR` and the workspace. Copies go to `always-on-<instance>/` inside it, and the agent cannot read them. |
+| `BACKUP_COPY_DIR` | unset | A second place for each daily backup, such as another disk. The folder must exist (an unmounted disk is reported, not filled in) and lie outside `DATA_DIR` and the workspace. Copies go to `nightporter-<instance>/` inside it, and the agent cannot read them. |
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |
 | `BACKUP_PASSPHRASE` | unset | The passphrase itself, when no file is given. At least 12 characters. Pass it to `docker compose exec -e BACKUP_PASSPHRASE` by name; do not put it in `.env`, which the agent receives. |
-| `AOA_SERVER` | `http://localhost:8787` | The server that `login`, `whoami`, `logout` and `remote` talk to. |
-| `AOA_CREDENTIAL_STORE` | OS keyring | `file` keeps the CLI login in a private file instead. |
-| `AOA_VERSION` | set by the image | Build version recorded in backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
-| `AOA_COMMIT` | set by the image | Source revision reported by `always-on version` and `doctor`. |
-| `AOA_ENV_FILE` | `~/.config/always-on/agent.env` (`$XDG_CONFIG_HOME/always-on/agent.env`) | Settings file written by `always-on init`. Every command reads it on start and fills in variables that are not already set, so the environment always wins. `none` turns it off. |
+| `NIGHTPORTER_SERVER` | `http://localhost:8787` | The server that `login`, `whoami`, `logout` and `remote` talk to. |
+| `NIGHTPORTER_CREDENTIAL_STORE` | OS keyring | `file` keeps the CLI login in a private file instead. |
+| `NIGHTPORTER_VERSION` | set by the image | Build version recorded in backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
+| `NIGHTPORTER_COMMIT` | set by the image | Source revision reported by `nightporter version` and `doctor`. |
+| `NIGHTPORTER_ENV_FILE` | `~/.config/nightporter/agent.env` (`$XDG_CONFIG_HOME/nightporter/agent.env`) | Settings file written by `nightporter init`. Every command reads it on start and fills in variables that are not already set, so the environment always wins. `none` turns it off. |
 
 ### Docker Compose only
 
@@ -324,7 +324,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `INSTALL_BROWSER` | Build argument. `false` builds an image without Chromium (and sets `BROWSER=false`). |
 | `OP_TOKEN_FILE` | Host file holding the 1Password token, mounted as a Compose secret. |
 | `TS_AUTHKEY` | Auth key for the Tailscale sidecar. |
-| `TS_HOSTNAME` | Tailnet machine name of the sidecar (default `always-on-agents`). |
+| `TS_HOSTNAME` | Tailnet machine name of the sidecar (default `nightporter`). |
 
 ## DATA_DIR layout
 
@@ -354,13 +354,13 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `push.json` | The devices that get [approval alerts](control-ui.md#approvals) and the key that signs them (mode `0600`). Never in a backup. |
 | `model.json` | The provider, engine and model chosen on the Models screen. See [Switching while it runs](#switching-while-it-runs). |
 | `update.json` | The release that did not start here, so the nightly update skips it. |
-| `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
+| `backups/` | Mode `0700`. Default backup archives (`backup-<time>.npbak`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
 
-Like the rest of `DATA_DIR`, `backups/` is out of reach of the agent's file tools and hidden from sandboxed commands. Back up with `always-on backup`, not by copying `runtime.db` while the service runs: a copy without its `-wal` file can be missing recent writes. See [Backup and restore](backup-and-restore.md).
+Like the rest of `DATA_DIR`, `backups/` is out of reach of the agent's file tools and hidden from sandboxed commands. Back up with `nightporter backup`, not by copying `runtime.db` while the service runs: a copy without its `-wal` file can be missing recent writes. See [Backup and restore](backup-and-restore.md).
 
 ## Model prices
 
-Every model call is costed at the price of the provider and model that answered it: the main model, a `BRAIN_FALLBACK` provider that took over, a custom agent's or subagent's `model:`, and the compaction summary. Those costs are summed per run into `run_log.cost_usd`, the `usage` report, the spend wallet's charge (a run that costs more than its hold takes the rest from the wallet, down to zero), the `aoa.run.cost` metric and the span attributes. The Claude Agent SDK engine reports its own cost per run, and that number is used as is.
+Every model call is costed at the price of the provider and model that answered it: the main model, a `BRAIN_FALLBACK` provider that took over, a custom agent's or subagent's `model:`, and the compaction summary. Those costs are summed per run into `run_log.cost_usd`, the `usage` report, the spend wallet's charge (a run that costs more than its hold takes the rest from the wallet, down to zero), the `nightporter.run.cost` metric and the span attributes. The Claude Agent SDK engine reports its own cost per run, and that number is used as is.
 
 A price is found in this order:
 
@@ -386,9 +386,9 @@ A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-
 `since` and `until` (ISO dates, inclusive) limit a row to a period, for announced price changes. [`examples/pricing.json`](../examples/pricing.json) has this example.
 
 ```bash
-always-on pricing   # every row with its source (override or builtin), whether it applies now, the fallback rates,
+nightporter pricing   # every row with its source (override or builtin), whether it applies now, the fallback rates,
                     # and the models this configuration calls with the source of their price
-always-on doctor    # warns about configured models costed at the fallback rate, and pricing.json errors
+nightporter doctor    # warns about configured models costed at the fallback rate, and pricing.json errors
 ```
 
 ## policy.json
@@ -399,7 +399,7 @@ Every tool call is checked against the operator policy before it runs. Without a
 {
   "rules": [
     { "tool": "run_command", "command": "^(df|free|uptime)( [^;&|<>`$\\\\(){}\\n\\r]*)?$", "decision": "allow", "reason": "read-only inspection" },
-    { "tool": "write_file", "path": "/var/lib/always-on-agents/workspace/**/.env*", "decision": "deny" },
+    { "tool": "write_file", "path": "/var/lib/nightporter/workspace/**/.env*", "decision": "deny" },
     { "tool": "web_fetch", "host": "*.internal", "decision": "deny" },
     { "tool": "mcp__github__*", "decision": "ask" }
   ],
@@ -425,14 +425,14 @@ Allow rules for commands should match the whole command and refuse shell operato
 Check how a call would be decided, in a trusted and an untrusted session:
 
 ```bash
-always-on policy check run_command '{"command":"df -h"}'
+nightporter policy check run_command '{"command":"df -h"}'
 ```
 
 If an edited `policy.json` fails to load, the runtime logs the error and keeps the last good copy. After a restart there is none, so `serve` and `once` refuse to start until `policy.json` loads.
 
 ### Permission rules
 
-Rules you add in the control UI (**Policy**, or **Always allow** on an approval) or with `always-on rule` sit on top of `policy.json`. They live in the database and apply to the next tool call, in both engines.
+Rules you add in the control UI (**Policy**, or **Always allow** on an approval) or with `nightporter rule` sit on top of `policy.json`. They live in the database and apply to the next tool call, in both engines.
 
 | Decision | What it does | How it matches |
 | --- | --- | --- |
@@ -495,7 +495,7 @@ max_turns: 20
 You are a careful researcher. ...
 ```
 
-The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a list of tool names or globs, on one line separated by commas or one `- name` to a line; omit it for the full tool set. `model`, `max_turns` and `verify` are optional. The body is the agent's prompt. A file with an unknown key, an empty `tools` or a header that cannot be read is not used, so that no limit is dropped; the other agents work, and `always-on agents` and `doctor` say what is wrong.
+The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `-`, starting with a letter or digit. `tools` is a list of tool names or globs, on one line separated by commas or one `- name` to a line; omit it for the full tool set. `model`, `max_turns` and `verify` are optional. The body is the agent's prompt. A file with an unknown key, an empty `tools` or a header that cannot be read is not used, so that no limit is dropped; the other agents work, and `nightporter agents` and `doctor` say what is wrong.
 
 `verify` is a shell command, such as `bun run check` or `pytest -q`, that decides whether a delegated subagent's work is done. See [Verified completion](tools-and-agents.md#verified-completion).
 
@@ -503,9 +503,9 @@ The name defaults to the file name and must be 1 to 64 letters, digits, `_` or `
 
 A skill is a folder holding a `SKILL.md` with `name` and `description` frontmatter and instructions in the body. See [`examples/skills/daily-brief`](../examples/skills/daily-brief/SKILL.md). Folder names are lowercase letters, digits and hyphens.
 
-An optional `schedule:` field holds a five-field cron expression (for example `schedule: 30 7 * * 1-5`). `always-on skill schedule <name>` uses it as the default schedule; see [Scheduled skills](tools-and-agents.md#scheduled-skills).
+An optional `schedule:` field holds a five-field cron expression (for example `schedule: 30 7 * * 1-5`). `nightporter skill schedule <name>` uses it as the default schedule; see [Scheduled skills](tools-and-agents.md#scheduled-skills).
 
-Approved skills live in `DATA_DIR/skills/`; their names and descriptions are listed in the agent's system prompt and it loads one with `read_skill`. The agent can only propose skills, into `DATA_DIR/skills-pending/`. Review them with `always-on skill pending`, then `always-on skill approve <name>` or `always-on skill reject <name>`, or from the control UI.
+Approved skills live in `DATA_DIR/skills/`; their names and descriptions are listed in the agent's system prompt and it loads one with `read_skill`. The agent can only propose skills, into `DATA_DIR/skills-pending/`. Review them with `nightporter skill pending`, then `nightporter skill approve <name>` or `nightporter skill reject <name>`, or from the control UI.
 
 ## secrets.json
 

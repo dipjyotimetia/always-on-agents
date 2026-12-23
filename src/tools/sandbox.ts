@@ -134,7 +134,7 @@ export function bwrapArgs(
     "/var/tmp",
   );
   // /etc may hold the runtime's env file; hide the usual places it lives.
-  for (const secret of ["/etc/always-on-agents", "/etc/shadow", "/etc/gshadow", "/etc/sudoers.d", "/etc/ssh"]) {
+  for (const secret of ["/etc/nightporter", "/etc/shadow", "/etc/gshadow", "/etc/sudoers.d", "/etc/ssh"]) {
     hide(args, secret);
   }
   for (const root of config.readRoots) {
@@ -212,24 +212,24 @@ export type RunCommandOptions = {
   requireSandbox?: boolean;
 };
 
-/** Run a command in the workspace sandbox, as an `aoa.sandbox.command` span. */
+/** Run a command in the workspace sandbox, as an `nightporter.sandbox.command` span. */
 export async function runCommand(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
   return span(
-    "aoa.sandbox.command",
+    "nightporter.sandbox.command",
     {
       attributes: {
-        "aoa.sandbox.mode": resolveSandboxQuietly(config),
-        "aoa.sandbox.network": opts.network ?? config.sandboxNetwork,
+        "nightporter.sandbox.mode": resolveSandboxQuietly(config),
+        "nightporter.sandbox.network": opts.network ?? config.sandboxNetwork,
       },
     },
     async (traced) => {
-      traced.content("aoa.command", opts.command);
+      traced.content("nightporter.command", opts.command);
       const result = await runCommandInner(config, opts);
       traced.set({
         "process.exit.code": result.exitCode ?? undefined,
-        "aoa.command.timed_out": result.timedOut,
-        "aoa.command.truncated": result.truncated,
-        "aoa.command.sandboxed": result.sandboxed,
+        "nightporter.command.timed_out": result.timedOut,
+        "nightporter.command.truncated": result.truncated,
+        "nightporter.command.sandboxed": result.sandboxed,
       });
       if (result.exitCode !== 0)
         traced.fail(

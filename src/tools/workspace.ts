@@ -115,8 +115,8 @@ export function captureWorkspace(config: Config, skipped: string[] = []): Tree {
   return snapshot(config.workspaceDir, skipped);
 }
 
-const JOB_PREFIX = ".aoa-job-";
-const PROMOTE_PREFIX = ".aoa-promote-";
+const JOB_PREFIX = ".nightporter-job-";
+const PROMOTE_PREFIX = ".nightporter-promote-";
 /** Far longer than a run may last; the folder beside the workspace may hold another instance's jobs. */
 const ABANDONED_MS = 24 * 3_600_000;
 

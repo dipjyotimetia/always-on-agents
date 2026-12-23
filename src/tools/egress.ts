@@ -43,7 +43,7 @@ export async function startEgressProxy(allowPrivate: boolean): Promise<EgressPro
       }
       response.writeHead(status, {
         "content-type": "text/plain; charset=utf-8",
-        ...(status === 407 ? { "proxy-authenticate": 'Basic realm="always-on-agents"' } : {}),
+        ...(status === 407 ? { "proxy-authenticate": 'Basic realm="nightporter"' } : {}),
       });
       response.end(text);
     };
@@ -103,7 +103,7 @@ export async function startEgressProxy(allowPrivate: boolean): Promise<EgressPro
       client.end(`HTTP/1.1 ${status}\r\n${extra}content-length: 0\r\n\r\n`);
     };
     if (!authorized(request.headers["proxy-authorization"])) {
-      refuse("407 Proxy Authentication Required", 'proxy-authenticate: Basic realm="always-on-agents"\r\n');
+      refuse("407 Proxy Authentication Required", 'proxy-authenticate: Basic realm="nightporter"\r\n');
       return;
     }
     void (async () => {

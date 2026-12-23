@@ -18,14 +18,14 @@ export function ensurePrivateDir(dir: string): void {
 }
 
 export function defaultArchivePath(config: Pick<Config, "backupsDir">, now = new Date()): string {
-  return path.join(config.backupsDir, `backup-${fileTimestamp(now)}.aoa`);
+  return path.join(config.backupsDir, `backup-${fileTimestamp(now)}.npbak`);
 }
 
 /** Archives written to the default folder, newest first. */
 export function listArchives(config: Pick<Config, "backupsDir">): string[] {
   if (!existsSync(config.backupsDir)) return [];
   return readdirSync(config.backupsDir)
-    .filter((file) => /^backup-.+\.aoa$/.test(file))
+    .filter((file) => /^backup-.+\.npbak$/.test(file))
     .sort()
     .reverse()
     .map((file) => path.join(config.backupsDir, file));

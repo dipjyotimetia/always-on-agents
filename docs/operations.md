@@ -9,36 +9,36 @@ bun run start serve     # HTTP, worker, scheduler, dispatcher, chat and email, u
 bun run start once      # one scheduler, worker and dispatcher pass, then exit
 ```
 
-`bun run start` runs `bun dist/cli.js`; after `bun run build` you can also call `bun dist/cli.js`, or `always-on` when the package is linked. The examples below use `always-on`.
+`bun run start` runs `bun dist/cli.js`; after `bun run build` you can also call `bun dist/cli.js`, or `nightporter` when the package is linked. The examples below use `nightporter`.
 
 `serve` listens on `127.0.0.1:8787` by default. Stop a running service before running `once` against the same database, since both commands acquire the worker lease.
 
 ### Standalone executable
 
-A release executable (`always-on-X.Y.Z-<os>-<arch>` on the GitHub Release) contains the runtime and the dashboard; it needs no checkout, Bun or Node.js.
+A release executable (`nightporter-X.Y.Z-<os>-<arch>` on the GitHub Release) contains the runtime and the dashboard; it needs no checkout, Bun or Node.js.
 
 [`scripts/install.sh`](../scripts/install.sh) downloads the newest release for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin` and starts `init`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/install.sh | bash
-always-on init     # setup questions; run it again to complete or change the setup
-always-on chat     # talk to the agent
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
+nightporter init     # setup questions; run it again to complete or change the setup
+nightporter chat     # talk to the agent
 ```
 
-`AOA_VERSION=X.Y.Z` installs that version, `AOA_BIN_DIR` another folder, and `AOA_NO_INIT=1` skips the questions.
+`NIGHTPORTER_VERSION=X.Y.Z` installs that version, `NIGHTPORTER_BIN_DIR` another folder, and `NIGHTPORTER_NO_INIT=1` skips the questions.
 
 On a terminal `init` asks for the model provider and tests the key with it, optionally connects Discord, creates the dashboard password, and offers to run the agent in the background with nightly updates.
 
-`init` writes `~/.config/always-on/agent.env` (mode 0600; see `AOA_ENV_FILE` in [Configuration](configuration.md#backup-and-schema)) with generated `APPROVAL_SECRET` and `WEBHOOK_SECRET`, `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`, and keeps state in `~/.local/share/always-on/{data,workspace}` (`$XDG_DATA_HOME`), whatever the current directory. `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
+`init` writes `~/.config/nightporter/agent.env` (mode 0600; see `NIGHTPORTER_ENV_FILE` in [Configuration](configuration.md#backup-and-schema)) with generated `APPROVAL_SECRET` and `WEBHOOK_SECRET`, `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`, and keeps state in `~/.local/share/nightporter/{data,workspace}` (`$XDG_DATA_HOME`), whatever the current directory. `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
 
-`always-on` with no command serves when the settings file exists. On a terminal without one it runs `init` first. Without a terminal (a service manager) it never prompts: it exits with the missing file and the command to fix it.
+`nightporter` with no command serves when the settings file exists. On a terminal without one it runs `init` first. Without a terminal (a service manager) it never prompts: it exits with the missing file and the command to fix it.
 
 ### In the background
 
 ```bash
-always-on service install [--auto-update]   # start now and at every boot, restart after a crash
-always-on service status                     # also: start, stop, restart, uninstall
-always-on service logs -f
+nightporter service install [--auto-update]   # start now and at every boot, restart after a crash
+nightporter service status                     # also: start, stop, restart, uninstall
+nightporter service logs -f
 ```
 
 This writes a systemd user service, so it needs Linux with systemd and no root. The agent runs as you. For one under its own account, follow [Linux with systemd](setup/linux-systemd.md). Services of a user stop at logout unless lingering is on; the command turns it on, or prints the one `sudo loginctl` line to do it. Settings come from the settings file, not from the shell you ran it in; the command names any that exist in the shell only.
@@ -46,35 +46,35 @@ This writes a systemd user service, so it needs Linux with systemd and no root. 
 ### Updates
 
 ```bash
-always-on update --check      # is there a newer release?
-always-on update              # install it
-always-on update --rollback   # back to the version before
+nightporter update --check      # is there a newer release?
+nightporter update              # install it
+nightporter update --rollback   # back to the version before
 ```
 
-An update downloads the release, checks it against its published checksum, and asks it to open your settings and database before anything changes. Then it makes a verified backup, waits up to 15 minutes for running work, replaces the executable, restarts the background service and watches it. If the new version does not start, the old one is put back and started again. The previous executable stays next to the new one as `always-on.previous`; if the machine loses power halfway, `always-on.previous update --rollback` is the way back. A release that needs another database format is refused; its notes say how to move.
+An update downloads the release, checks it against its published checksum, and asks it to open your settings and database before anything changes. Then it makes a verified backup, waits up to 15 minutes for running work, replaces the executable, restarts the background service and watches it. If the new version does not start, the old one is put back and started again. The previous executable stays next to the new one as `nightporter.previous`; if the machine loses power halfway, `nightporter.previous update --rollback` is the way back. A release that needs another database format is refused; its notes say how to move.
 
-With `--auto-update` the same happens every night around 04:00 in its own systemd unit, and the agent tells you about each update or failure. A version that failed is not tried again until you run `always-on update` yourself. Turn it off with `always-on service install --no-auto-update`. The checksum protects against a damaged download, not against a compromised repository: leave nightly updates off if you want to review each release first.
+With `--auto-update` the same happens every night around 04:00 in its own systemd unit, and the agent tells you about each update or failure. A version that failed is not tried again until you run `nightporter update` yourself. Turn it off with `nightporter service install --no-auto-update`. The checksum protects against a damaged download, not against a compromised repository: leave nightly updates off if you want to review each release first.
 
 Docker installations update with `./scripts/setup.sh update`; see the [quick start](setup/quickstart.md#update).
 
 ### Optional programs
 
-Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine always-on`.
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine nightporter`.
 
 ## Operator login
 
-Run `always-on auth setup` as the service account with the same `DATA_DIR`. For Docker use `docker compose exec agent bun dist/cli.js auth setup`. From a source checkout replace `always-on` with `bun src/cli.ts`. Enter at least 15 characters and at most 1024 UTF-8 bytes. The prompt hides input and asks for confirmation. No restart is required.
+Run `nightporter auth setup` as the service account with the same `DATA_DIR`. For Docker use `docker compose exec agent bun dist/cli.js auth setup`. From a source checkout replace `nightporter` with `bun src/cli.ts`. Enter at least 15 characters and at most 1024 UTF-8 bytes. The prompt hides input and asks for confirmation. No restart is required.
 
-Use the password at <http://localhost:8787/ui> or in a separate CLI session. For a remote service set `AOA_SERVER` to the HTTPS origin of [Tailscale Serve](setup/tailscale.md) using its private socket. Alternatively, forward the port over SSH and connect to localhost. Each client command accepts `--server <origin>` in place of the environment setting. The default is `http://localhost:8787`.
+Use the password at <http://localhost:8787/ui> or in a separate CLI session. For a remote service set `NIGHTPORTER_SERVER` to the HTTPS origin of [Tailscale Serve](setup/tailscale.md) using its private socket. Alternatively, forward the port over SSH and connect to localhost. Each client command accepts `--server <origin>` in place of the environment setting. The default is `http://localhost:8787`.
 
 ```bash
-always-on login
-always-on whoami
-always-on remote status
-always-on remote approval list
-always-on remote approval approve <id>
-always-on remote approval deny <id> --reason "Ask Priya first"
-always-on logout
+nightporter login
+nightporter whoami
+nightporter remote status
+nightporter remote approval list
+nightporter remote approval approve <id>
+nightporter remote approval deny <id> --reason "Ask Priya first"
+nightporter logout
 ```
 
 Review the pending arguments and choose one decision per approval. Remote commands need `ENABLE_UI=true` on the server. They use the control API and do not open a client database. Existing local commands still rely on OS access to the data directory.
@@ -82,11 +82,11 @@ Review the pending arguments and choose one decision per approval. Remote comman
 - `auth status` reports whether a password is configured. `auth change-password` verifies the current password. For recovery run `auth reset-password` locally as the service owner.
 - Password changes and `auth revoke-all` end all browser and CLI sessions. Each session expires after 24 hours. Logout ends the current session. If the server is unreachable during CLI logout, the client forgets its token and you can revoke it on the server.
 - For automation pipe one password line from a secret manager into `login --password-stdin`, `auth setup --password-stdin` or `auth reset-password --password-stdin`. For `auth change-password --password-stdin`, supply the current and new passwords on separate lines. Keep credentials out of arguments and shell history.
-- The client stores a separate token per origin in the OS credential store. When unavailable, or when `AOA_CREDENTIAL_STORE=file`, it uses a mode 0600 file in `$XDG_CONFIG_HOME/always-on` (default `~/.config/always-on`). Keep that directory outside the agent workspace and read roots.
+- The client stores a separate token per origin in the OS credential store. When unavailable, or when `NIGHTPORTER_CREDENTIAL_STORE=file`, it uses a mode 0600 file in `$XDG_CONFIG_HOME/nightporter` (default `~/.config/nightporter`). Keep that directory outside the agent workspace and read roots.
 
 ## CLI reference
 
-`always-on --help` lists the commands by group; `always-on <command> --help` (or `always-on help <command>`) shows its arguments and options. Arguments are checked before anything runs: an unknown command, a missing or extra argument, a non-numeric count or an invalid choice prints the error and the usage hint and exits 1.
+`nightporter --help` lists the commands by group; `nightporter <command> --help` (or `nightporter help <command>`) shows its arguments and options. Arguments are checked before anything runs: an unknown command, a missing or extra argument, a non-numeric count or an invalid choice prints the error and the usage hint and exits 1.
 
 Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`, `usage` and others) print a table on a terminal, cut to its width, and JSON when the output is piped. `--json` prints JSON on a terminal too.
 
@@ -148,7 +148,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
 | `openrouter login\|status\|models\|logout` | Sign in to OpenRouter, for models of many providers. See [API key or subscription](configuration.md#api-key-or-subscription). |
 | `config list\|get\|set\|unset\|path` | Read and change the settings file. See [Change a setting](configuration.md#change-a-setting). |
-| `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.aoa`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
+| `backup [--out <file>\|-] [--passphrase-file <file>] [--include-workspace] [--include-vault-key] [--keep <n>]` | Write one archive with a consistent database snapshot, memory and operator files, safe while the service runs. Encrypted with a passphrase from a file or `BACKUP_PASSPHRASE[_FILE]`. Default `DATA_DIR/backups/backup-<time>.npbak`; `-` writes to stdout. See [Backup and restore](backup-and-restore.md). |
 | `backup verify <file\|->` | Decrypt, check every checksum and the database's `integrity_check`, print the manifest. Exits 1 on any problem. |
 | `restore <file\|-> [--passphrase-file <file>] [--force] [--no-stop]` | Restore with the service stopped. Moves the current data to `DATA_DIR/backups/pre-restore-<time>/`, marks in-flight sends uncertain and sets STOP. |
 | `db status` | Stored and supported schema version and `integrity_check`, without opening the database for writing. |
@@ -175,7 +175,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | --- | --- | --- |
 | `GET /health` | none | Liveness check. |
 | `GET /ready` | none | Readiness: 200 `{ok: true, checks}` or 503. The `checks` detail is only for callers on this machine and operators; tailnet callers get `{ok}`. See [Observability](observability.md#readiness-get-ready). |
-| `GET /metrics` | operator | The same backlog metrics as `always-on metrics`. |
+| `GET /metrics` | operator | The same backlog metrics as `nightporter metrics`. |
 | `POST /events` | `x-signature` (optionally with `x-timestamp`) or `x-approval-secret` | Ingest an event. A W3C `traceparent` header becomes the parent of the ingest span, and the run that handles the event links to it. |
 | `POST /hooks/<name>` | the service's own signature | Ingest an event from [another service](setup/webhooks.md) in `webhooks.json`. |
 | `POST /events/approval` | `x-approval-secret` header or `secret` in the body | Decide an approval. A denial can carry a `reason`. |
@@ -241,7 +241,7 @@ When a run asks for approval, it stores the exact action and arguments, queues a
 
 - the control UI, under **Approvals**;
 - Discord, with **Approve** and **Deny** buttons (see [Discord](setup/discord.md));
-- the CLI: `always-on approval list`, `approval show <id>`, `approval approve|deny <id>`, with `--reason <text>` to tell the agent why not;
+- the CLI: `nightporter approval list`, `approval show <id>`, `approval approve|deny <id>`, with `--reason <text>` to tell the agent why not;
 - HTTP:
 
 ```bash
@@ -257,18 +257,18 @@ In the control UI, a command or an MCP or plugin tool that asks only by default 
 
 ## Audit log
 
-The audit log records who decided or changed what: approvals, permission rules and each call an always-allow rule let through, routines, skills, MCP servers, goals, wallet credits, the pause switch, clearing a session's untrusted mark, browser takeovers and operator sign-ins. It never holds secret values, message text or the arguments of a call. Read it under **Audit log** in the control UI or with `always-on audit list`. It is never pruned.
+The audit log records who decided or changed what: approvals, permission rules and each call an always-allow rule let through, routines, skills, MCP servers, goals, wallet credits, the pause switch, clearing a session's untrusted mark, browser takeovers and operator sign-ins. It never holds secret values, message text or the arguments of a call. Read it under **Audit log** in the control UI or with `nightporter audit list`. It is never pruned.
 
-The database refuses to change or delete entries, and each entry's hash covers the one before it, so an entry edited or removed in the file shows up in `always-on audit verify`. Someone who can write the database file could still cut off the end or rewrite the whole chain consistently. To detect that too, note the head hash that verify prints (the control UI calls it the latest seal) somewhere outside this machine, and check against it later:
+The database refuses to change or delete entries, and each entry's hash covers the one before it, so an entry edited or removed in the file shows up in `nightporter audit verify`. Someone who can write the database file could still cut off the end or rewrite the whole chain consistently. To detect that too, note the head hash that verify prints (the control UI calls it the latest seal) somewhere outside this machine, and check against it later:
 
 ```bash
-always-on audit verify
-always-on audit verify --head <hash you noted>
+nightporter audit verify
+nightporter audit verify --head <hash you noted>
 ```
 
 ### Tool calls and suspicious activity
 
-Every tool call the agent makes or tries is logged too, in both engines and for subagents: when, in which conversation, the tool, what it acted on, whether it ran, failed, was refused, waited for you or was cut off, and why. See **Audit log**, **Tool calls** in the control UI, or `always-on audit calls`. The log keeps the command, path or address, with known credentials masked and an address's query left out. It does not keep other arguments or results; those are in the conversation. It is hash-chained like the audit log and checked with it. With `RETENTION_DAYS` set, old calls are dropped and the audit log notes where the log was cut.
+Every tool call the agent makes or tries is logged too, in both engines and for subagents: when, in which conversation, the tool, what it acted on, whether it ran, failed, was refused, waited for you or was cut off, and why. See **Audit log**, **Tool calls** in the control UI, or `nightporter audit calls`. The log keeps the command, path or address, with known credentials masked and an address's query left out. It does not keep other arguments or results; those are in the conversation. It is hash-chained like the audit log and checked with it. With `RETENTION_DAYS` set, old calls are dropped and the audit log notes where the log was cut.
 
 These calls are flagged:
 
@@ -289,36 +289,36 @@ A message goes out at most once an hour for each kind, and Overview shows the co
 A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`. With both a day of the month and a weekday, it runs when either matches, or only when both do if one of them starts with `*`, as in classic cron. When the clocks change, a routine with set hours runs once if its hour repeats, and right after the change if its time is skipped; one with `*` in the hour field, such as `*/15 * * * *`, keeps its pace. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
 
 ```bash
-always-on routine save release-digest 3600 "Review release notes and report actionable changes."
-always-on routine save --agent researcher weekday-brief "cron:30 8 * * 1-5" "Brief me on overnight changes."
-always-on routine test release-digest
-always-on routine history release-digest
-always-on routine pause release-digest
-always-on routine resume release-digest
-always-on routine list
+nightporter routine save release-digest 3600 "Review release notes and report actionable changes."
+nightporter routine save --agent researcher weekday-brief "cron:30 8 * * 1-5" "Brief me on overnight changes."
+nightporter routine test release-digest
+nightporter routine history release-digest
+nightporter routine pause release-digest
+nightporter routine resume release-digest
+nightporter routine list
 ```
 
 A routine can run an approved skill instead of, or as well as, an instruction. The skill's `SKILL.md` is put in the run prompt as operator-approved instructions, so the agent does not have to remember to load it. If the skill is later removed, the next run does not call the model: it pauses the routine and sends you one notice.
 
 ```bash
-always-on routine save --skill daily-brief morning "cron:30 7 * * 1-5"
-always-on skill schedule daily-brief            # uses schedule: from the skill's frontmatter
-always-on skill schedule daily-brief "0 8 * * *"
+nightporter routine save --skill daily-brief morning "cron:30 7 * * 1-5"
+nightporter skill schedule daily-brief            # uses schedule: from the skill's frontmatter
+nightporter skill schedule daily-brief "0 8 * * *"
 ```
 
-Use `serve` to process routine events continuously, or run `always-on once` after queuing a test when the service is stopped.
+Use `serve` to process routine events continuously, or run `nightporter once` after queuing a test when the service is stopped.
 
 ### Heartbeat and goals
 
-The heartbeat is a routine named `heartbeat` that advances the agent's active goals. Turn it on with `HEARTBEAT_CRON` (provisioned on every start) or with `always-on heartbeat enable [cron]` or under **Schedules** in the control UI, and pause it with `always-on heartbeat disable`. While `HEARTBEAT_CRON` is set, only that setting changes the time. Its instruction is fixed in code; the routine's stored instruction is not used. When it fires with no active goals and no offer allowed, it records a quiet outcome without calling the model, so an idle heartbeat costs nothing but a run-log row (it still counts toward `MAX_RUNS_PER_DAY`).
+The heartbeat is a routine named `heartbeat` that advances the agent's active goals. Turn it on with `HEARTBEAT_CRON` (provisioned on every start) or with `nightporter heartbeat enable [cron]` or under **Schedules** in the control UI, and pause it with `nightporter heartbeat disable`. While `HEARTBEAT_CRON` is set, only that setting changes the time. Its instruction is fixed in code; the routine's stored instruction is not used. When it fires with no active goals and no offer allowed, it records a quiet outcome without calling the model, so an idle heartbeat costs nothing but a run-log row (it still counts toward `MAX_RUNS_PER_DAY`).
 
 ```bash
-always-on heartbeat enable "0 9-18 * * 1-5"
-always-on goal list
-always-on goal show renew-passport
-always-on goal pause renew-passport
-always-on offers
-always-on offers reopen tidy-downloads
+nightporter heartbeat enable "0 9-18 * * 1-5"
+nightporter goal list
+nightporter goal show renew-passport
+nightporter goal pause renew-passport
+nightporter offers
+nightporter offers reopen tidy-downloads
 ```
 
 The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one.
@@ -328,9 +328,9 @@ The agent can schedule its own one-shot follow-ups with `set_followup`, at least
 A routine can start on incoming events instead of a schedule: an email, a plugin's event, or an event your webhook sends under its own `source`. Create one under **Schedules** in the control UI, or:
 
 ```bash
-always-on routine save --on email --where "from=@vendor.example" --where "subject~invoice" \
+nightporter routine save --on email --where "from=@vendor.example" --where "subject~invoice" \
   invoices "Save the attached invoice and add a line to invoices.md."
-always-on routine save --on github --where "data.issue.labels.name=bug" triage "Suggest a severity and an owner."
+nightporter routine save --on github --where "data.issue.labels.name=bug" triage "Suggest a severity and an owner."
 ```
 
 - `field=value` is an exact match and `field~value` means contains; both ignore case. All conditions must hold, at most five. A dot reaches into the payload, and a list matches when any of its items does.
@@ -361,17 +361,17 @@ If `/ui` says the UI is not built, run `bun run build` (or `bun run build:ui`) a
 ```bash
 curl --fail-with-body http://127.0.0.1:8787/health
 curl --fail-with-body http://127.0.0.1:8787/ready
-always-on remote status  # after login
-always-on system         # host CPU, memory, disk, this process and remote-access posture
-always-on stop          # pause: no new runs, active calls are told to stop
-always-on resume
-always-on silences      # quiet outcomes, for checking the agent stays quiet for the right reasons
-always-on usage 7
+nightporter remote status  # after login
+nightporter system         # host CPU, memory, disk, this process and remote-access posture
+nightporter stop          # pause: no new runs, active calls are told to stop
+nightporter resume
+nightporter silences      # quiet outcomes, for checking the agent stays quiet for the right reasons
+nightporter usage 7
 ```
 
 `stop` and `resume` are also available as `!stop` and `!resume` in Discord and as the switch in the control UI. The agent's own tools can never create or remove the STOP file.
 
-`always-on doctor` lists each check with ✓, ! (works, but look at it) or ✗ (fix it) and the command that fixes it: whether the agent runs, the model and key, misspelled settings, database, last backup, disk space, sandbox, browser, dashboard password and what is reachable from outside. `--json` adds the full report: engine, sandbox probe, workspace and read roots, secrets, chat adapters and connectors, custom agents and skills, Tailscale and telemetry settings.
+`nightporter doctor` lists each check with ✓, ! (works, but look at it) or ✗ (fix it) and the command that fixes it: whether the agent runs, the model and key, misspelled settings, database, last backup, disk space, sandbox, browser, dashboard password and what is reachable from outside. `--json` adds the full report: engine, sandbox probe, workspace and read roots, secrets, chat adapters and connectors, custom agents and skills, Tailscale and telemetry settings.
 
 `GET /health` answers as long as the process serves HTTP. `GET /ready` also checks the database, that the worker holds and renews its inbox lease, and that the scheduler and dispatcher loops are running; use it for container health checks and load balancers. `GET /metrics` stays a JSON snapshot; for time series and traces, export to OpenTelemetry or Langfuse as described in [Observability](observability.md).
 

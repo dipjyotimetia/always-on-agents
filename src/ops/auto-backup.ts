@@ -41,7 +41,7 @@ export type ManagedBackup = {
 
 function archivesIn(dir: string): string[] {
   return readdirSync(dir)
-    .filter((name) => /^backup-.+\.aoa$/.test(name))
+    .filter((name) => /^backup-.+\.npbak$/.test(name))
     .sort()
     .reverse()
     .map((name) => path.join(dir, name));
@@ -58,7 +58,7 @@ function prune(archives: string[], keep: number, written: string): string[] {
 function sweepLeftovers(dir: string, now = Date.now()): void {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (!/^\.(snapshot|verify)-|^backup-.+\.aoa\.partial-\d+$/.test(name)) continue;
+    if (!/^\.(snapshot|verify)-|^backup-.+\.npbak\.partial-\d+$/.test(name)) continue;
     const file = path.join(dir, name);
     if (now - statSync(file).mtimeMs > 2 * CHILD_TIMEOUT_MS) rmSync(file, { recursive: true, force: true });
   }
@@ -98,7 +98,7 @@ function copyArchive(root: string, instanceId: string | null, archive: string, k
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     throw new BackupError(`BACKUP_COPY_DIR ${root} does not exist; is the disk mounted?`);
   }
-  const dir = path.join(root, `always-on-${(instanceId ?? "unknown").slice(0, 8)}`);
+  const dir = path.join(root, `nightporter-${(instanceId ?? "unknown").slice(0, 8)}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const target = path.join(dir, path.basename(archive));
   const partial = `${target}.partial`;
@@ -208,7 +208,7 @@ export async function backupTick(opts: {
     log.error("backup.failed", { error: message });
     enqueueOutbox(db, {
       channel: "notification",
-      body: `The daily backup failed: ${message.slice(0, 300)}\nI try again every hour. Run \`always-on backup\` to see the full error.`,
+      body: `The daily backup failed: ${message.slice(0, 300)}\nI try again every hour. Run \`nightporter backup\` to see the full error.`,
       idempotencyKey: `backup-failed:${new Date().toISOString().slice(0, 10)}`,
     });
     return "failed";

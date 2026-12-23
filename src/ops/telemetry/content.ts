@@ -25,8 +25,8 @@ const IDENTIFIER_KEYS = new Set([
   "langfuse.user.id",
   "langfuse.trace.name",
   "langfuse.trace.tags",
-  "aoa.event.sources",
-  "aoa.session_key",
+  "nightporter.event.sources",
+  "nightporter.session_key",
   "gen_ai.tool.name",
 ]);
 

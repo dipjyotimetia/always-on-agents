@@ -11,7 +11,7 @@ export function Gate() {
   const allowed =
     whoami?.loginAllowed &&
     (location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname));
-  const name = whoami?.agentName ?? "always-on";
+  const name = whoami?.agentName ?? "Nightporter";
   return (
     <main className="gate">
       <form
@@ -32,7 +32,7 @@ export function Gate() {
                 ? "Sign in through localhost or Tailscale Serve."
                 : password
                   ? "Sign in to the control panel."
-                  : "Use APPROVAL_SECRET or run always-on auth setup to create a password."}
+                  : "Use APPROVAL_SECRET or run nightporter auth setup to create a password."}
           </p>
         </div>
         {error ? (

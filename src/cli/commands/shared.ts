@@ -29,7 +29,10 @@ export function integer(label: string, min = 0) {
 export const words = (parts: string[] | undefined) => (parts ?? []).join(" ");
 
 export function serverOption(command: Command): Command {
-  return command.option("--server <origin>", "control API origin (default $AOA_SERVER, else http://localhost:8787)");
+  return command.option(
+    "--server <origin>",
+    "control API origin (default $NIGHTPORTER_SERVER, else http://localhost:8787)",
+  );
 }
 
 /** For commands that print a table on a terminal. */

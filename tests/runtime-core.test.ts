@@ -28,7 +28,7 @@ let dir: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(tmpdir(), "aoa-"));
+  dir = mkdtempSync(path.join(tmpdir(), "nightporter-"));
   runtime = createRuntime({
     config: {
       dataDir: dir,
@@ -50,7 +50,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("always-on architecture acceptance", () => {
+describe("nightporter architecture acceptance", () => {
   it("dedupes the same webhook twice into one inbox row", () => {
     const a = insertEvent(runtime.db, {
       source: "webhook",
@@ -455,7 +455,7 @@ describe("always-on architecture acceptance", () => {
     mkdirSync(path.join(uiDir, "assets"), { recursive: true });
     writeFileSync(
       path.join(uiDir, "index.html"),
-      '<!doctype html><title>always-on</title><script type="module" src="/ui/assets/index-abc.js"></script>',
+      '<!doctype html><title>Nightporter</title><script type="module" src="/ui/assets/index-abc.js"></script>',
     );
     writeFileSync(path.join(uiDir, "assets", "index-abc.js"), "fetch('/api/dashboard')");
     const server = createIngressServer({
@@ -471,7 +471,7 @@ describe("always-on architecture acceptance", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("content-type")).toMatch(/text\/html/);
     const html = await page.text();
-    expect(html).toContain("always-on");
+    expect(html).toContain("Nightporter");
     const script = await fetch(`${base}/ui/assets/index-abc.js`);
     expect(await script.text()).toContain("/api/dashboard");
 

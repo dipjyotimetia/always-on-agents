@@ -4,7 +4,7 @@
 
 ```text
 src/
-  cli.ts            CLI entry point (built to dist/cli.js, the `always-on` binary)
+  cli.ts            CLI entry point (built to dist/cli.js, the `nightporter` binary)
   index.ts          library exports
   core/             config, SQLite schema, STOP switch, budgets
   runtime/          builds and connects every service
@@ -73,7 +73,7 @@ bun run start <cmd>  # run dist/cli.js
 bun scripts/ui-smoke.ts  # drive the built UI in Chromium (see below)
 bun scripts/readme-media.ts [scene ...]  # record the README GIFs and screenshots again (needs ffmpeg)
 bun run build:native     # Vite build, then a standalone executable in dist/native with the UI embedded
-bun run smoke:native dist/native/always-on-linux-arm64   # release checks for an executable
+bun run smoke:native dist/native/nightporter-linux-arm64   # release checks for an executable
 scripts/image-smoke.sh <image> full|nobrowser [version]  # release checks for an image
 ```
 

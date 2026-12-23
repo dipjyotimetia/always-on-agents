@@ -27,7 +27,7 @@ export class DiscordClient {
       headers: {
         authorization: `Bot ${this.token}`,
         "content-type": "application/json",
-        "user-agent": "DiscordBot (https://github.com/dipjyotimetia/always-on-agents, 0.2)",
+        "user-agent": "DiscordBot (https://github.com/dipjyotimetia/nightporter, 0.2)",
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: "error",

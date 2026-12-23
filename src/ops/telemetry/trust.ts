@@ -1,6 +1,6 @@
 import { createContextKey } from "@opentelemetry/api";
 
-export const TRUST_KEY = createContextKey("aoa.telemetry.trust");
+export const TRUST_KEY = createContextKey("nightporter.telemetry.trust");
 
 /** The wrapper src/policy/untrusted.ts puts around untrusted data (web pages, MCP output, event payloads). */
 export const UNTRUSTED_MARKER = "<<<UNTRUSTED_EVENT_DATA>>>";

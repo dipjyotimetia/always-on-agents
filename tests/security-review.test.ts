@@ -52,7 +52,7 @@ function call(name: string, args: Record<string, unknown> = {}): ToolCall {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-security-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-security-"));
   workspace = path.join(root, "workspace");
   mkdirSync(workspace, { recursive: true });
   runtime = createRuntime({ config: config() });

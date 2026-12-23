@@ -62,7 +62,7 @@ export async function runWorker(opts: WorkerOptions): Promise<{ batches: number 
       }
       opts.health?.beat("worker");
     } catch (error) {
-      countIncident("aoa.lease.lost");
+      countIncident("nightporter.lease.lost");
       log.error("worker.lease_lost", { inboxId, error: errorMessage(error) });
       ownership.abort(error);
     }

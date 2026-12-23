@@ -170,7 +170,7 @@ export interface InitResult {
   running: boolean;
 }
 
-/** True when this user has a settings file, so a bare `always-on` can start serving. */
+/** True when this user has a settings file, so a bare `nightporter` can start serving. */
 export function isInitialized(): boolean {
   const file = envFilePath();
   return Boolean(file && existsSync(file));
@@ -312,7 +312,7 @@ async function createPassword(config: Config): Promise<void> {
     while (!saved) {
       const { password } = await passwords(false, "setup").catch((error: unknown) => {
         if (error instanceof Error && error.name === "AbortError")
-          throw new Error("cancelled; run `always-on init` again to finish");
+          throw new Error("cancelled; run `nightporter init` again to finish");
         console.error(errorMessage(error));
         return { password: undefined };
       });
@@ -339,7 +339,7 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   const flags = checkOptions(options);
   const interactive = options.interactive !== false && interactiveTerminal();
   const file = envFilePath();
-  if (!file) throw new Error("AOA_ENV_FILE=none: there is no settings file to initialize.");
+  if (!file) throw new Error("NIGHTPORTER_ENV_FILE=none: there is no settings file to initialize.");
   const existing = readEnvFile(file);
   const draft = new SettingsDraft(existing);
 
@@ -398,18 +398,19 @@ export function describeInit(result: InitResult): string {
   for (const key of result.missing) {
     lines.push(
       key === CHATGPT_SIGN_IN
-        ? `Missing:   ${key}. Run \`always-on chatgpt login\` before serving.`
+        ? `Missing:   ${key}. Run \`nightporter chatgpt login\` before serving.`
         : key === OPENROUTER_SIGN_IN
-          ? `Missing:   ${key}. Sign in on the dashboard's Models screen, or run \`always-on openrouter login\`.`
+          ? `Missing:   ${key}. Sign in on the dashboard's Models screen, or run \`nightporter openrouter login\`.`
           : `Missing:   ${key}. Add it to ${result.file} or the environment before serving.`,
     );
   }
   lines.push(
     result.passwordConfigured
       ? `Dashboard: ${result.url}`
-      : `Dashboard: ${result.url} after running: always-on auth setup`,
+      : `Dashboard: ${result.url} after running: nightporter auth setup`,
   );
-  if (result.running) lines.push("Running in the background. Talk to it: always-on chat    Check it: always-on doctor");
-  else lines.push("Start:     always-on serve   (or in the background: always-on service install)");
+  if (result.running)
+    lines.push("Running in the background. Talk to it: nightporter chat    Check it: nightporter doctor");
+  else lines.push("Start:     nightporter serve   (or in the background: nightporter service install)");
   return lines.join("\n");
 }

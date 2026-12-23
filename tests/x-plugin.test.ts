@@ -66,7 +66,7 @@ const fetchImpl = Object.assign(
 );
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-x-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-x-"));
   mkdirSync(path.join(root, "data"), { recursive: true, mode: 0o700 });
   posts = [{ id: "100", author: "11", text: "old news" }];
   requests = [];

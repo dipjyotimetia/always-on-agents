@@ -550,7 +550,7 @@ export const webhookList = (options: OutputOptions) =>
         { header: "EVENTS", value: (row) => row.events.join(", ") || "all" },
         { header: "ADDRESS", value: (row) => row.url, fill: true },
       ],
-      { ...options, empty: "no webhooks yet; add one with `always-on webhook add`" },
+      { ...options, empty: "no webhooks yet; add one with `nightporter webhook add`" },
     );
     for (const problem of problems) console.error(`Not in use: ${problem}`);
     if (problems.length > 0) process.exitCode = 1;

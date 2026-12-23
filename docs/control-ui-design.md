@@ -109,7 +109,7 @@ src/http/ui/
   `dangerouslySetInnerHTML` anywhere, no `eval`-style source maps.
 - Static assets are served without authentication, as the page is today. They
   contain no operator data.
-- Sign-in creates an HttpOnly session cookie. Every write carries `x-aoa-csrf: 1`.
+- Sign-in creates an HttpOnly session cookie. Every write carries `x-nightporter-csrf: 1`.
   `/api/whoami` selects the gate or shell. A 401 returns to the gate.
 - The agent name comes from `/api/whoami` and is set as `document.title` in
   code. Nothing is templated into HTML.
@@ -146,7 +146,7 @@ today (memory file, session) moves into the route so the back button works.
 
 Top bar: view title and one-line description, live-feed status pill, runtime
 status pill (running count, or paused), Pause/Resume agent button, theme toggle
-(system, light, dark; stored in `localStorage` as `aoa_theme`, applied as
+(system, light, dark; stored in `localStorage` as `nightporter_theme`, applied as
 `data-theme` on `<html>`).
 
 Mobile (`max-width: 760px`): the sidebar becomes a fixed bottom tab bar with

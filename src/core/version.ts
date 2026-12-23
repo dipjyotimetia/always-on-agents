@@ -6,7 +6,7 @@ let cached: string | undefined;
 
 /**
  * The running build: the version stamped into a standalone executable, else
- * AOA_VERSION when the release image stamped one, else the version in
+ * NIGHTPORTER_VERSION when the release image stamped one, else the version in
  * package.json (one directory above src/ and dist/).
  */
 export function appVersion(): string {
@@ -16,8 +16,8 @@ export function appVersion(): string {
     cached = built.version;
     return cached;
   }
-  const { AOA_VERSION } = process.env;
-  const stamped = AOA_VERSION?.trim();
+  const { NIGHTPORTER_VERSION } = process.env;
+  const stamped = NIGHTPORTER_VERSION?.trim();
   if (stamped && stamped !== "dev") {
     cached = stamped;
     return cached;
@@ -33,19 +33,19 @@ export function appVersion(): string {
   return cached;
 }
 
-/** Source revision: stamped into an executable, or AOA_COMMIT from the image. */
+/** Source revision: stamped into an executable, or NIGHTPORTER_COMMIT from the image. */
 function appCommit(): string | undefined {
-  return buildInfo()?.commit ?? (process.env["AOA_COMMIT"]?.trim() || undefined);
+  return buildInfo()?.commit ?? (process.env["NIGHTPORTER_COMMIT"]?.trim() || undefined);
 }
 
 /** How this process was packaged. */
 export function packaging(): "executable" | "container" | "source" {
   if (buildInfo()) return "executable";
-  if (process.env["AOA_VERSION"] !== undefined) return "container";
+  if (process.env["NIGHTPORTER_VERSION"] !== undefined) return "container";
   return "source";
 }
 
-/** Version, revision and packaging, for `always-on version` and `doctor`. */
+/** Version, revision and packaging, for `nightporter version` and `doctor`. */
 export function buildReport() {
   const built = buildInfo();
   return {

@@ -1,19 +1,19 @@
 [Unit]
-Description=Restricted Docker command executor for always-on-agents
+Description=Restricted Docker command executor for Nightporter
 After=docker.service
 Requires=docker.service
 
 [Service]
 Type=simple
-User=aoa-executor
-Group=aoa-jobs
+User=nightporter-executor
+Group=nightporter-jobs
 SupplementaryGroups=docker
-WorkingDirectory=/opt/always-on-agents
+WorkingDirectory=/opt/nightporter
 ExecStart=/usr/local/bin/bun --no-env-file dist/executor.js
-EnvironmentFile=-/etc/aoa-executor/image
-RuntimeDirectory=aoa-executor
+EnvironmentFile=-/etc/nightporter-executor/image
+RuntimeDirectory=nightporter-executor
 RuntimeDirectoryMode=0750
-StateDirectory=aoa-executor
+StateDirectory=nightporter-executor
 StateDirectoryMode=0700
 UMask=0077
 Restart=on-failure
@@ -23,7 +23,7 @@ PrivateDevices=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-InaccessiblePaths=-/etc/always-on-agents -/var/lib/always-on-agents
+InaccessiblePaths=-/etc/nightporter -/var/lib/nightporter
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

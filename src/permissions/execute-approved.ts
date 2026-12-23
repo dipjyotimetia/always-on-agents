@@ -101,9 +101,9 @@ function ruledCall(
   const { method, params } = recordOrEmpty(args["prepared"]);
   const remote =
     method === "resources/read"
-      ? "aoa_read_resource"
+      ? "nightporter_read_resource"
       : method === "prompts/get"
-        ? "aoa_get_prompt"
+        ? "nightporter_get_prompt"
         : (stringField(recordOrEmpty(params), "name") ?? "");
   const server = loadMcpRuntime(db, stringField(args, "serverId") ?? "")?.name ?? "";
   return { name: localToolName(server, remote), arguments: recordOrEmpty(recordOrEmpty(params)["arguments"]) };

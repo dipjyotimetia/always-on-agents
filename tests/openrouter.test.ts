@@ -27,7 +27,7 @@ let runtime: Runtime;
 let config: Config;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-openrouter-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-openrouter-"));
   runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"),

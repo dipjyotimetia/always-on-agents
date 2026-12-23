@@ -9,9 +9,9 @@ import { addSecretCommands } from "./commands/secrets.js";
 import { addSetupCommands } from "./commands/setup.js";
 import { loadEnvFile } from "./env-file.js";
 
-/** The always-on command tree (commander), one file per group of commands in ./commands. */
+/** The nightporter command tree (commander), one file per group of commands in ./commands. */
 export function createProgram(): Command {
-  const program = new Command("always-on")
+  const program = new Command("nightporter")
     .description("Always-on personal agent runtime: durable inbox, timers, memory, approvals and outbox.")
     .version(appVersion(), "-v, --version", "print the version")
     .helpOption("-h, --help", "show help")
@@ -22,13 +22,13 @@ export function createProgram(): Command {
       "after",
       `
 Start here:
-  always-on init        set up: model, key, password, background service
-  always-on chat        talk to the agent
-  always-on doctor      check that everything works, and how to fix what does not
+  nightporter init        set up: model, key, password, background service
+  nightporter chat        talk to the agent
+  nightporter doctor      check that everything works, and how to fix what does not
 
-With no command, \`always-on\` runs init the first time and serves after that.
-Settings come from the environment (see .env.example). Values in the \`always-on init\` file
-(AOA_ENV_FILE, default ~/.config/always-on/agent.env) fill in variables that are not already set.`,
+With no command, \`nightporter\` runs init the first time and serves after that.
+Settings come from the environment (see .env.example). Values in the \`nightporter init\` file
+(NIGHTPORTER_ENV_FILE, default ~/.config/nightporter/agent.env) fill in variables that are not already set.`,
     )
     .hook("preAction", () => {
       loadEnvFile();
@@ -45,7 +45,7 @@ Settings come from the environment (see .env.example). Values in the \`always-on
 }
 
 /**
- * Command line for a bare `always-on`: serve when initialized; on a terminal,
+ * Command line for a bare `nightporter`: serve when initialized; on a terminal,
  * run init first; under a service manager, never prompt.
  */
 export async function defaultCommand(): Promise<string[]> {
@@ -59,8 +59,8 @@ export async function defaultCommand(): Promise<string[]> {
   }
   if (!interactiveTerminal()) {
     const { envFilePath } = await import("./env-file.js");
-    console.error(`No settings at ${envFilePath() ?? "(AOA_ENV_FILE=none)"}.
-Run \`always-on init\` once, or set APPROVAL_SECRET, WEBHOOK_SECRET, BRAIN and DATA_DIR and run \`always-on serve\`.`);
+    console.error(`No settings at ${envFilePath() ?? "(NIGHTPORTER_ENV_FILE=none)"}.
+Run \`nightporter init\` once, or set APPROVAL_SECRET, WEBHOOK_SECRET, BRAIN and DATA_DIR and run \`nightporter serve\`.`);
     process.exit(1);
   }
   console.error("Welcome. A few questions, then your agent is ready.");

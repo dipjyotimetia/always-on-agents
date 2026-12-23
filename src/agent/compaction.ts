@@ -21,9 +21,9 @@ export async function compactWithSummary(
   const plain = withSummary(plan, buildSummary(dropped));
   if (!summarizer || dropped.length === 0) return plain;
   return span(
-    "aoa.compaction",
+    "nightporter.compaction",
     {
-      attributes: { "aoa.compaction.dropped_messages": dropped.length, "langfuse.observation.type": "chain" },
+      attributes: { "nightporter.compaction.dropped_messages": dropped.length, "langfuse.observation.type": "chain" },
     },
     async (traced) => {
       try {
@@ -48,14 +48,14 @@ export async function compactWithSummary(
         // The summary is a model call like any other: it counts against the budget and is costed.
         onUsage?.(usage);
         if (output.type !== "message" || !output.content.trim()) {
-          traced.set({ "aoa.compaction.summary": "snippets" });
+          traced.set({ "nightporter.compaction.summary": "snippets" });
           return plain;
         }
-        traced.set({ "aoa.compaction.summary": "model" });
+        traced.set({ "nightporter.compaction.summary": "model" });
         return withSummary(plan, output.content.trim().slice(0, 4000), "; model summary");
       } catch (error) {
         if (signal.aborted) throw error;
-        traced.set({ "aoa.compaction.summary": "snippets", "aoa.compaction.model_error": true });
+        traced.set({ "nightporter.compaction.summary": "snippets", "nightporter.compaction.model_error": true });
         return plain;
       }
     },

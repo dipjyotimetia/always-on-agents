@@ -45,7 +45,7 @@ let data: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  root = realResolve(mkdtempSync(path.join(tmpdir(), "aoa-deep-policy-")));
+  root = realResolve(mkdtempSync(path.join(tmpdir(), "nightporter-deep-policy-")));
   ws = path.join(root, "ws");
   data = path.join(root, "data");
   mkdirSync(ws);

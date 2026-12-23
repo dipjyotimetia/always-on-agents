@@ -11,11 +11,11 @@ Once, in the Tailscale admin console, enable MagicDNS and HTTPS certificates. Th
 ```bash
 TAILSCALE_USERS=you@example.com                           # tailnet logins allowed in without the secret
 TAILSCALE_HOSTNAME=auto                                   # accept <machine>.<tailnet>.ts.net as Host
-TAILSCALE_SERVE_SOCKET=/run/always-on-agents/ui.sock      # private socket for serve (unit's RuntimeDirectory)
+TAILSCALE_SERVE_SOCKET=/run/nightporter/ui.sock      # private socket for serve (unit's RuntimeDirectory)
 ```
 
 ```bash
-sudo tailscale serve --bg unix:/run/always-on-agents/ui.sock
+sudo tailscale serve --bg unix:/run/nightporter/ui.sock
 tailscale serve status                   # `sudo tailscale serve reset` undoes it
 bun dist/cli.js doctor                   # prints the URL, the serve command and any warnings
 ```
@@ -28,7 +28,7 @@ Open `https://<machine>.<tailnet>.ts.net/ui`. You are signed in as your tailnet 
 
 `tailscale serve` strips any `Tailscale-User-*` headers a client sends and adds its own, plus the client's tailnet address in `X-Forwarded-For`. For a `unix:` target it also replaces the `Host` header with `localhost` and puts the name you opened in `X-Forwarded-Host`, which the runtime reads on this socket alone. Those headers are only as trustworthy as the connection they arrive on. Any local process can reach TCP loopback, including the commands the agent runs and MCP servers, so a header on loopback could be forged by the agent itself.
 
-The runtime therefore listens on a second, private socket for `serve`. It creates `TAILSCALE_SERVE_SOCKET` with mode `0000`, so only root (`tailscaled`) can connect: not the agent, the commands it runs or MCP servers. Under systemd the socket lives in the unit's `RuntimeDirectory` (`/run/always-on-agents`, mode 0700).
+The runtime therefore listens on a second, private socket for `serve`. It creates `TAILSCALE_SERVE_SOCKET` with mode `0000`, so only root (`tailscaled`) can connect: not the agent, the commands it runs or MCP servers. Under systemd the socket lives in the unit's `RuntimeDirectory` (`/run/nightporter`, mode 0700).
 
 ## Identity trust rules
 
@@ -41,7 +41,7 @@ The runtime believes a Tailscale identity only when all of these hold:
 - the device is not tagged and is not this machine (checked by node ID and by address), so the agent cannot approve its own actions by calling the API from here;
 - the request is not Funnel traffic.
 
-Writes made with a Tailscale identity also need an `x-aoa-csrf: 1` header, on top of the existing Host, Origin and JSON checks, so another website cannot ride on your sign-in. The control UI sends it. Failed sign-ins are rate-limited.
+Writes made with a Tailscale identity also need an `x-nightporter-csrf: 1` header, on top of the existing Host, Origin and JSON checks, so another website cannot ride on your sign-in. The control UI sends it. Failed sign-ins are rate-limited.
 
 Actions taken through the UI are recorded with the Tailscale login (for example in the STOP file and in operator messages).
 

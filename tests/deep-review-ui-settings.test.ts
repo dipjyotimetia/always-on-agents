@@ -17,7 +17,7 @@ let base: string;
 let server: ReturnType<typeof createIngressServer>;
 
 beforeEach(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-settings-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-settings-"));
   runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"),

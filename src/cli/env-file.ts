@@ -4,12 +4,12 @@ import path from "node:path";
 import { operatorConfigDir } from "../core/config.js";
 
 /**
- * The per-user settings file written by `always-on init`: KEY=VALUE lines,
+ * The per-user settings file written by `nightporter init`: KEY=VALUE lines,
  * mode 0600, in the operator config directory (hidden from sandboxed commands).
- * AOA_ENV_FILE selects another file; AOA_ENV_FILE=none turns loading off.
+ * NIGHTPORTER_ENV_FILE selects another file; NIGHTPORTER_ENV_FILE=none turns loading off.
  */
 export function envFilePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const raw = env["AOA_ENV_FILE"];
+  const raw = env["NIGHTPORTER_ENV_FILE"];
   if (raw === "none" || raw === "") return undefined;
   return raw ? path.resolve(raw) : path.join(operatorConfigDir(), "agent.env");
 }
@@ -44,7 +44,7 @@ function envLine(key: string, value: string): string {
   return parseEnvFile(plain).get(key) === value ? plain : `${key}="${value}"`;
 }
 
-const HEADER = "# always-on settings written by `always-on init`. Keep private (mode 0600).";
+const HEADER = "# Nightporter settings written by `nightporter init`. Keep private (mode 0600).";
 
 /**
  * Set KEYs in FILE, keeping every other line (comments, `export` lines, unknown

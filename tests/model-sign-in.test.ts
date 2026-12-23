@@ -24,7 +24,7 @@ let root: string;
 let config: Config;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-signin-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-signin-"));
   config = loadConfig({
     dataDir: path.join(root, "data"),
     workspaceDir: path.join(root, "workspace"),
@@ -243,7 +243,7 @@ describe("ChatGPT sign-in", () => {
     expect(chatGptAccount(config.chatgptAuthPath)?.signedIn).toBe(true);
     openai.tokenStatus = 200;
     openai.refresh = "used elsewhere";
-    await expect(chatGptToken(config.chatgptAuthPath, openai.fetch)).rejects.toThrow("always-on chatgpt login");
+    await expect(chatGptToken(config.chatgptAuthPath, openai.fetch)).rejects.toThrow("nightporter chatgpt login");
     expect(chatGptAccount(config.chatgptAuthPath)).toEqual({ signedIn: false, email: "me@example.com" });
   });
 
@@ -418,7 +418,9 @@ describe("which credential pays", () => {
   it("never uses the API key in place of the plan", async () => {
     expect(resolveBrainKind({ ...config, brain: "auto" })).toBe("openai");
     // Signed out, the agent still starts: the operator signs in from its control UI.
-    await expect(createBrain(config).complete({ messages: [], tools: [] })).rejects.toThrow("always-on chatgpt login");
+    await expect(createBrain(config).complete({ messages: [], tools: [] })).rejects.toThrow(
+      "nightporter chatgpt login",
+    );
   });
 
   it("sends subscription credentials to their own provider only", () => {

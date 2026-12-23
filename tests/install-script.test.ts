@@ -10,7 +10,7 @@ const PROGRAM = "#!/bin/sh\necho 1.2.3\n";
 let root: string;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-install-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-install-"));
   mkdirSync(path.join(root, "bin"));
   mkdirSync(path.join(root, "release"));
   // Serves URLs from the release directory; `latest` redirects unless there is no release.
@@ -41,7 +41,7 @@ async function install(env: Record<string, string> = {}) {
       PATH: `${path.join(root, "bin")}:/usr/bin:/bin`,
       HOME: root,
       RELEASE: path.join(root, "release"),
-      AOA_NO_INIT: "1",
+      NIGHTPORTER_NO_INIT: "1",
       ...env,
     },
     stdin: "ignore",
@@ -52,7 +52,7 @@ async function install(env: Record<string, string> = {}) {
   return { code, output };
 }
 
-const target = () => path.join(root, ".local", "bin", "always-on");
+const target = () => path.join(root, ".local", "bin", "nightporter");
 
 describe("install.sh", () => {
   it("installs the newest release and says how to go on", async () => {

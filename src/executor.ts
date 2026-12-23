@@ -96,8 +96,8 @@ if (import.meta.main) {
   if (process.platform !== "linux") throw new Error("Run the Docker executor on Linux");
   process.umask(0o077);
   startExecutor({
-    socket: process.env["EXECUTOR_SOCKET"] ?? "/run/aoa-executor/command.sock",
-    jobs: process.env["EXECUTOR_JOBS"] ?? "/var/lib/aoa-executor",
+    socket: process.env["EXECUTOR_SOCKET"] ?? "/run/nightporter-executor/command.sock",
+    jobs: process.env["EXECUTOR_JOBS"] ?? "/var/lib/nightporter-executor",
     image: process.env["SANDBOX_DOCKER_IMAGE"] ?? "alpine:3.22",
   });
 }

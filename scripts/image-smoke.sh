@@ -12,8 +12,8 @@ set -euo pipefail
 ref="${1:?image reference}"
 variant="${2:?full or nobrowser}"
 expect_version="${3:-}"
-name="aoa-smoke-$$"
-port="${AOA_SMOKE_PORT:-28787}"
+name="nightporter-smoke-$$"
+port="${NIGHTPORTER_SMOKE_PORT:-28787}"
 password="image-smoke-password-0123456789"
 approval="$(openssl rand -hex 32)"
 base="http://127.0.0.1:$port"
@@ -36,17 +36,17 @@ start() {
   docker run -d --name "$name" --init \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --tmpfs /tmp:size=512m,mode=1777 \
-    --tmpfs /home/aoa:size=64m,uid=10001,gid=10001,mode=0700 \
+    --tmpfs /home/nightporter:size=64m,uid=10001,gid=10001,mode=0700 \
     --shm-size 1g --pids-limit 512 \
     -p "127.0.0.1:$port:8787" \
-    -v "$name:/var/lib/always-on-agents" \
+    -v "$name:/var/lib/nightporter" \
     -e BRAIN=mock -e APPROVAL_SECRET="$approval" -e WEBHOOK_SECRET="$webhook" \
     -e DOCKER_LOOPBACK=true "$ref" >/dev/null
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$base/ready" >/dev/null
 }
 
 login() { # -> session token on stdout
-  curl -fsS -H 'content-type: application/json' -H 'x-aoa-csrf: 1' \
+  curl -fsS -H 'content-type: application/json' -H 'x-nightporter-csrf: 1' \
     -d "{\"password\":\"$password\",\"client\":\"cli\"}" "$base/api/auth/login" | grep -oE '[0-9a-f]{64}' | head -n 1
 }
 

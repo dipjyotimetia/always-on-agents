@@ -105,14 +105,14 @@ export async function runDispatcher(opts: {
         }
         // Each attempt is its own short trace; the message id and channel tie attempts together.
         const delivered = await span(
-          "aoa.outbox.deliver",
+          "nightporter.outbox.deliver",
           {
             kind: "client",
             root: true,
             attributes: {
-              "aoa.outbox.id": row.id,
-              "aoa.outbox.channel": row.channel,
-              "aoa.outbox.attempt": row.attempts,
+              "nightporter.outbox.id": row.id,
+              "nightporter.outbox.channel": row.channel,
+              "nightporter.outbox.attempt": row.attempts,
             },
           },
           async (traced) => {
@@ -135,18 +135,18 @@ export async function runDispatcher(opts: {
                     channel: row.channel,
                     body: row.body,
                     meta: deliveryMeta,
-                    idempotencyKey: `aoa:${instance.value}:${row.id}`,
+                    idempotencyKey: `nightporter:${instance.value}:${row.id}`,
                   },
                   deliverySignal,
                 ),
               );
-              traced.set({ "aoa.outbox.status": "sent" });
+              traced.set({ "nightporter.outbox.status": "sent" });
               return finishOutboxAttempt(db, row, { type: "sent" });
             } catch (error) {
               if (!(error instanceof DeliveryRejected)) {
-                traced.set({ "aoa.outbox.status": "uncertain" });
+                traced.set({ "nightporter.outbox.status": "uncertain" });
                 traced.fail("Delivery outcome unknown", "delivery_uncertain");
-                countIncident("aoa.delivery.failures", { channel: row.channel });
+                countIncident("nightporter.delivery.failures", { channel: row.channel });
                 finishOutboxAttempt(db, row, {
                   type: "uncertain",
                   reason: "No definitive acknowledgement. Check the receiver.",
@@ -159,9 +159,9 @@ export async function runDispatcher(opts: {
               const refusals =
                 (numberField(recordOrEmpty(tryParseJson(row.meta)), "refusals") ?? 0) + (unreachable ? 0 : 1);
               const retry = unreachable ? row.attempts < UNREACHABLE_ATTEMPTS : refusals < REJECTED_ATTEMPTS;
-              traced.set({ "aoa.outbox.status": retry ? "retry" : "failed" });
+              traced.set({ "nightporter.outbox.status": retry ? "retry" : "failed" });
               traced.fail(reason, "delivery_failed");
-              countIncident("aoa.delivery.failures", { channel: row.channel });
+              countIncident("nightporter.delivery.failures", { channel: row.channel });
               finishOutboxAttempt(db, row, { type: "failed", reason, retry, refusals });
               return false;
             } finally {

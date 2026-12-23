@@ -102,7 +102,7 @@ function signed(body: string, timestamp?: string): Record<string, string> {
 const now = () => String(Math.floor(Date.now() / 1000));
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-remote-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-remote-"));
   mkdirSync(path.join(root, "data"), { recursive: true });
   runtime = createRuntime({ config: config() });
 });
@@ -140,7 +140,7 @@ describe("Tailscale device allow-list", () => {
       tailscaleUsers: ["me@example.com"],
       tailscaleNodes: ["laptop"],
       tailscaleHostname: "atlas.tail1234.ts.net",
-      tailscaleServeSocket: "/run/aoa/ui.sock",
+      tailscaleServeSocket: "/run/nightporter/ui.sock",
     };
     const { base, close } = await serve(tailnet, true, fakeTailscale);
     try {
@@ -294,7 +294,7 @@ describe("behind a reverse proxy", () => {
             host: "agent.example.com",
             origin: "https://agent.example.com",
             "content-type": "application/json",
-            "x-aoa-csrf": "1",
+            "x-nightporter-csrf": "1",
             "content-length": String(body.length),
             "x-forwarded-proto": "https",
             "x-forwarded-for": "203.0.113.9",
@@ -386,14 +386,14 @@ describe("exposure check", () => {
     expect(ids({ tailscaleUsers: ["me@example.com"] })).toEqual(
       expect.arrayContaining(["warn:tailscale.serve_socket", "info:tailscale.devices"]),
     );
-    const socket = { tailscaleUsers: ["me@example.com"], tailscaleServeSocket: "/run/aoa/ui.sock" };
+    const socket = { tailscaleUsers: ["me@example.com"], tailscaleServeSocket: "/run/nightporter/ui.sock" };
     const served = (target: string) => ({
       tailscale: { reachable: true, serve: { funnel: [], web: [], targets: [target] } },
     });
     expect(ids(socket, served("http://127.0.0.1:8787"))).toEqual(
       expect.arrayContaining(["warn:tailscale.serve_target", "warn:tailscale.hostname"]),
     );
-    const right = ids({ ...socket, tailscaleHostname: "auto" }, served("unix:/run/aoa/ui.sock"));
+    const right = ids({ ...socket, tailscaleHostname: "auto" }, served("unix:/run/nightporter/ui.sock"));
     expect(right.filter((id) => id.startsWith("warn:tailscale"))).toEqual([]);
     const report = assessExposure(loadConfig({ ...config(), host: "0.0.0.0", allowPublicBind: true }));
     expect(report.posture).toBe("exposed");

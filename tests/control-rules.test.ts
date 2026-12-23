@@ -107,7 +107,7 @@ function pending(): Array<{ id: string; tool_name: string }> {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-rules-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-rules-"));
   workspace = path.join(root, "workspace");
   mkdirSync(path.join(workspace, "app"), { recursive: true });
   runtime = createRuntime({ config: config() });
@@ -518,7 +518,7 @@ describe("routines that start on an event", () => {
       DATA_DIR: path.join(root, "cli"),
       WORKSPACE_DIR: path.join(root, "cli-ws"),
       BRAIN: "mock",
-      AOA_ENV_FILE: "none",
+      NIGHTPORTER_ENV_FILE: "none",
     };
     const cli = (...args: string[]) =>
       Bun.spawnSync([process.execPath, "src/cli.ts", ...args], { cwd: path.join(import.meta.dir, ".."), env });

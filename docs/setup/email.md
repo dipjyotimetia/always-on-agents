@@ -15,7 +15,7 @@ AGENTMAIL_INBOX_ID=my-agent@agentmail.to
 
 For the EU region, also set `AGENTMAIL_BASE_URL=https://api.agentmail.eu` and `AGENTMAIL_WEBSOCKET_URL=wss://ws.agentmail.eu`. `AGENTMAIL_API_KEY_FILE` reads the key from a file.
 
-Restart the service. `always-on doctor --json` shows the inbox, whether the websocket is on, the poll interval and the allowed senders.
+Restart the service. `nightporter doctor --json` shows the inbox, whether the websocket is on, the poll interval and the allowed senders.
 
 ## How mail arrives
 

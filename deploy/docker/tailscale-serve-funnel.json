@@ -6,12 +6,12 @@
   "Web": {
     "${TS_CERT_DOMAIN}:443": {
       "Handlers": {
-        "/": { "Proxy": "unix:/run/always-on-agents/ui.sock" }
+        "/": { "Proxy": "unix:/run/nightporter/ui.sock" }
       }
     },
     "${TS_CERT_DOMAIN}:8443": {
       "Handlers": {
-        "/": { "Proxy": "unix:/run/always-on-agents/ui.sock" }
+        "/": { "Proxy": "unix:/run/nightporter/ui.sock" }
       }
     }
   },

@@ -223,7 +223,7 @@ function identify({ token, guilds }: GatewayOptions, state: GatewayState): unkno
     d: {
       token,
       intents: guilds ? GUILD_INTENTS : DIRECT_MESSAGES,
-      properties: { os: "linux", browser: "always-on-agents", device: "always-on-agents" },
+      properties: { os: "linux", browser: "nightporter", device: "nightporter" },
     },
   };
 }

@@ -269,7 +269,8 @@ async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSig
     recordMcpStatus(db, server.id, null, describe(client));
     if (server.features.tools) {
       for (const tool of (await client.listTools(undefined, { signal })).tools) {
-        if (tool.name === "aoa_read_resource" || tool.name === "aoa_get_prompt" || defs.length >= 64) continue;
+        if (tool.name === "nightporter_read_resource" || tool.name === "nightporter_get_prompt" || defs.length >= 64)
+          continue;
         if (!/^[A-Za-z0-9_./-]{1,128}$/.test(tool.name)) continue;
         const name = localToolName(server.name, tool.name);
         // Providers refuse a list that names a tool twice.
@@ -293,7 +294,7 @@ async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSig
         .map((item: { uri: string }) => item.uri)
         .join(", ");
       defs.push({
-        name: localToolName(server.name, "aoa_read_resource"),
+        name: localToolName(server.name, "nightporter_read_resource"),
         description:
           `[MCP ${server.name}] Read a resource. ${known ? `Known: ${known}` : "No names were advertised."}`.slice(
             0,
@@ -314,7 +315,7 @@ async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSig
         .map((item: { name: string }) => item.name)
         .join(", ");
       defs.push({
-        name: localToolName(server.name, "aoa_get_prompt"),
+        name: localToolName(server.name, "nightporter_get_prompt"),
         description:
           `[MCP ${server.name}] Fetch a prompt template. ${known ? `Known: ${known}` : "No names were advertised."}`.slice(
             0,
@@ -343,13 +344,13 @@ async function prepare(
   args: JsonObject,
   signal: AbortSignal,
 ): Promise<PreparedCall> {
-  if (remoteName === "aoa_read_resource") {
+  if (remoteName === "nightporter_read_resource") {
     if (!server.features.resources) throw new McpConfigError("resources are disabled for this server");
     const uri = stringField(args, "uri") ?? "";
     if (!uri) throw new McpConfigError("uri is required");
     return { method: "resources/read", params: { uri }, label: uri, readOnly: true };
   }
-  if (remoteName === "aoa_get_prompt") {
+  if (remoteName === "nightporter_get_prompt") {
     if (!server.features.prompts) throw new McpConfigError("prompts are disabled for this server");
     const name = stringField(args, "name") ?? "";
     if (!name) throw new McpConfigError("name is required");

@@ -129,8 +129,8 @@ export function secretFiles(): Map<string, string> {
     const file = secret ? envPath(`${name}_FILE`) : undefined;
     if (file) files.set(`${name}_FILE`, file);
   }
-  const { AOA_ENV_FILE: settings } = process.env;
-  if (settings && settings !== "none") files.set("AOA_ENV_FILE", path.resolve(settings));
+  const { NIGHTPORTER_ENV_FILE: settings } = process.env;
+  if (settings && settings !== "none") files.set("NIGHTPORTER_ENV_FILE", path.resolve(settings));
   return files;
 }
 

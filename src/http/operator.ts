@@ -15,12 +15,12 @@ import * as z from "zod/mini";
 import { authRoutes } from "./ui/contract.js";
 import type { AuthStatusResponse, LoginResponse } from "./ui/types.js";
 
-const cookieName = "aoa_session";
+const cookieName = "nightporter_session";
 
 function credential(req: IncomingMessage) {
   const header = req.headers.authorization;
   if (header !== undefined) return { cli: true, token: /^Bearer ([a-f0-9]{64})$/i.exec(header)?.[1] };
-  const token = /(?:^|;\s*)aoa_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? "")?.[1];
+  const token = /(?:^|;\s*)nightporter_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? "")?.[1];
   return { cli: false, token };
 }
 
@@ -97,7 +97,7 @@ export async function requestOperator(deps: HandlerDeps, req: IncomingMessage): 
   const tailscale = fromTrustedProxy(deps.config, req) ? undefined : deps.tailscale;
   const operator = await tailnetOperator(deps.config, req, tailscale, deps.serveListener);
   if (!operator && refused) {
-    countIncident("aoa.http.rate_limited", { route: "operator" });
+    countIncident("nightporter.http.rate_limited", { route: "operator" });
     throw new HttpError(429, "too many failed sign-ins");
   }
   return operator;
@@ -124,7 +124,7 @@ export async function authRoute(
     return reply(404, { error: "not found" });
   }
   if (!safeTransport(deps, req)) return reply(403, { error: "Use localhost, Tailscale Serve or PUBLIC_ORIGIN." });
-  if (req.headers["x-aoa-csrf"] !== "1") return reply(403, { error: "missing x-aoa-csrf header" });
+  if (req.headers["x-nightporter-csrf"] !== "1") return reply(403, { error: "missing x-nightporter-csrf header" });
   const cookie = (value: string, age: number) =>
     res.setHeader(
       "Set-Cookie",

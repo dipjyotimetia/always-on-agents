@@ -238,12 +238,10 @@ function startState(
   };
   return {
     settings: config,
-    tracer: provider?.getTracer("always-on-agents", appVersion()),
+    tracer: provider?.getTracer("nightporter", appVersion()),
     provider,
     meterProvider,
-    instruments: meterProvider
-      ? createInstruments(meterProvider.getMeter("always-on-agents", appVersion()))
-      : undefined,
+    instruments: meterProvider ? createInstruments(meterProvider.getMeter("nightporter", appVersion())) : undefined,
     traceTransports,
     metricTransport,
     captureContent,
@@ -252,7 +250,7 @@ function startState(
     masker: createMasker({
       pii: config.telemetryRedactPii,
       extra: patterns.rules,
-      hashKey: `aoa-telemetry:${config.approvalSecret}`,
+      hashKey: `nightporter-telemetry:${config.approvalSecret}`,
     }),
     base: {
       ...(config.langfuseEnvironment ? { "langfuse.environment": config.langfuseEnvironment } : {}),

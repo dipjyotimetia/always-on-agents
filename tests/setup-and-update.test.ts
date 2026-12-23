@@ -48,11 +48,11 @@ let root: string;
 let env: NodeJS.ProcessEnv;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-setup-update-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-setup-update-"));
   env = { ...process.env };
   process.env["DATA_DIR"] = path.join(root, "data");
   process.env["WORKSPACE_DIR"] = path.join(root, "workspace");
-  process.env["AOA_ENV_FILE"] = path.join(root, "agent.env");
+  process.env["NIGHTPORTER_ENV_FILE"] = path.join(root, "agent.env");
   process.env["XDG_CONFIG_HOME"] = path.join(root, "config");
   process.env["BRAIN"] = "mock";
 });
@@ -110,7 +110,7 @@ describe("settings", () => {
     const hidden = withSetting("SANDBOX_HIDE_PATHS", "/srv/private")().sandboxHidePaths;
     expect(hidden).toContain("/srv/private");
     expect(hidden).toContain(path.join(homedir(), ".ssh"));
-    expect(hidden).toContain(path.join(root, "config", "always-on"));
+    expect(hidden).toContain(path.join(root, "config", "nightporter"));
   });
 
   it("keeps the backup copy away from the agent", () => {
@@ -137,7 +137,7 @@ describe("settings", () => {
     expect(undocumented).toEqual([]);
     const listed = [...example.matchAll(/^#?\s?([A-Z][A-Z0-9_]+)=/gm)].map((match) => match[1] ?? "");
     const compose =
-      /^(AOA_|COMPOSE_|INSTALL_BROWSER|GRAFANA_|LANGFUSE_(PORT|INIT|POSTGRES|CLICKHOUSE|REDIS|MINIO|SALT|ENCRYPTION|NEXTAUTH)|TS_|TAILSCALE_|OP_|DOCKER_)/;
+      /^(NIGHTPORTER_|COMPOSE_|INSTALL_BROWSER|GRAFANA_|LANGFUSE_(PORT|INIT|POSTGRES|CLICKHOUSE|REDIS|MINIO|SALT|ENCRYPTION|NEXTAUTH)|TS_|TAILSCALE_|OP_|DOCKER_)/;
     expect(listed.filter((name) => !names.has(name) && !compose.test(name))).toEqual([]);
   });
 });
@@ -228,7 +228,7 @@ describe("doctor", () => {
     db.close();
     expect(result.find((check) => check.name === "Model")).toMatchObject({ status: "fail" });
     expect(result.find((check) => check.name === "Backup")).toMatchObject({ status: "fail" });
-    expect(result.find((check) => check.name === "Agent")?.fix).toContain("always-on service install");
+    expect(result.find((check) => check.name === "Agent")?.fix).toContain("nightporter service install");
     const text = describeChecks(result);
     expect(text).toContain("✗ Model");
     expect(text).toContain("Fix: ");
@@ -294,7 +294,7 @@ describe("daily backup", () => {
     mkdirSync(copies);
     const config = seeded({ backupCopyDir: copies });
     for (const day of ["01", "02"]) {
-      const old = path.join(config.backupsDir, `backup-2026-01-${day}T00-00-00-000Z.aoa`);
+      const old = path.join(config.backupsDir, `backup-2026-01-${day}T00-00-00-000Z.npbak`);
       mkdirSync(config.backupsDir, { recursive: true });
       writeFileSync(old, "old");
     }
@@ -302,7 +302,7 @@ describe("daily backup", () => {
     expect(listArchives(config)).toHaveLength(2);
     expect(listArchives(config)[0]).toBe(result.out);
     expect(result.pruned).toHaveLength(1);
-    expect(result.copy).toStartWith(path.join(copies, "always-on-"));
+    expect(result.copy).toStartWith(path.join(copies, "nightporter-"));
     expect(readFileSync(result.copy ?? "")).toEqual(readFileSync(result.out));
     const verified = await verifyBackup({ input: result.copy ?? "", tmpDir: config.backupsDir });
     expect(verified.manifest.files.map((file) => file.path)).toContain("data/pricing.json");
@@ -348,13 +348,13 @@ describe("daily backup", () => {
     const config = seeded();
     mkdirSync(config.backupsDir, { recursive: true });
     const old = new Date(Date.now() - 86_400_000);
-    for (const name of [".snapshot-dead", "backup-x.aoa.partial-1", "my-notes.txt"]) {
+    for (const name of [".snapshot-dead", "backup-x.npbak.partial-1", "my-notes.txt"]) {
       const file = path.join(config.backupsDir, name);
       writeFileSync(file, "x");
       utimesSync(file, old, old);
     }
     await managedBackup(config, undefined);
-    expect(readdirSync(config.backupsDir).filter((name) => !name.endsWith(".aoa"))).toEqual(["my-notes.txt"]);
+    expect(readdirSync(config.backupsDir).filter((name) => !name.endsWith(".npbak"))).toEqual(["my-notes.txt"]);
   });
 });
 
@@ -362,17 +362,17 @@ describe("background service", () => {
   it("quotes paths for systemd and passes on where the settings are", () => {
     expect(systemdQuote("/a b/$x%y", true)).toBe('"/a b/$$x%%y"');
     expect(() => systemdQuote("a\nExecStart=evil")).toThrow("line break");
-    const units = renderUnits(["/home/me/.local/bin/always-on"], {
+    const units = renderUnits(["/home/me/.local/bin/nightporter"], {
       PATH: "/usr/bin",
-      AOA_ENV_FILE: "/x/agent.env",
+      NIGHTPORTER_ENV_FILE: "/x/agent.env",
       OPENAI_API_KEY: "sk-secret",
     });
-    const text = units["always-on.service"];
-    expect(text).toContain('ExecStart="/home/me/.local/bin/always-on" "serve"');
-    expect(text).toContain('Environment="AOA_ENV_FILE=/x/agent.env"');
+    const text = units["nightporter.service"];
+    expect(text).toContain('ExecStart="/home/me/.local/bin/nightporter" "serve"');
+    expect(text).toContain('Environment="NIGHTPORTER_ENV_FILE=/x/agent.env"');
     expect(text).toContain("Restart=always");
     expect(text).not.toContain("sk-secret");
-    expect(units["always-on-update.service"]).toContain('"update" "--scheduled"');
+    expect(units["nightporter-update.service"]).toContain('"update" "--scheduled"');
   });
 });
 
@@ -425,9 +425,9 @@ describe("release checks", () => {
   });
 
   it("acts on the installed program also when the previous one runs it", () => {
-    const file = path.join(root, "always-on");
+    const file = path.join(root, "nightporter");
     writeFileSync(previousPath(file), "");
-    expect(installedExecutable(previousPath(file))).toBe(path.join(realpathSync(root), "always-on"));
+    expect(installedExecutable(previousPath(file))).toBe(path.join(realpathSync(root), "nightporter"));
   });
 
   it("runs one update at a time and takes over a dead one's lock", async () => {
@@ -450,7 +450,7 @@ describe("update command", () => {
   let steps: string[];
 
   beforeEach(() => {
-    executable = path.join(root, "always-on");
+    executable = path.join(root, "nightporter");
     steps = [];
     writeFileSync(executable, "old", { mode: 0o755 });
     spyOn(console, "log").mockImplementation((line: unknown) => {
@@ -474,7 +474,7 @@ describe("update command", () => {
     },
     backup: () => {
       steps.push("backup");
-      return Promise.resolve({ out: "b.aoa" });
+      return Promise.resolve({ out: "b.npbak" });
     },
     serviceActive: () => true,
     restart: () => {

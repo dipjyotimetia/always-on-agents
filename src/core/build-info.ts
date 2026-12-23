@@ -1,7 +1,7 @@
 /**
  * Metadata stamped into a standalone executable by scripts/build-native.ts.
- * Source and Docker runs register nothing and fall back to AOA_VERSION,
- * AOA_COMMIT and package.json (see version.ts).
+ * Source and Docker runs register nothing and fall back to NIGHTPORTER_VERSION,
+ * NIGHTPORTER_COMMIT and package.json (see version.ts).
  */
 export interface BuildInfo {
   version: string;

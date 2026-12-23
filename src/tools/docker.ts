@@ -42,14 +42,14 @@ export function dockerCommand(
   const uid = process.getuid?.();
   const gid = process.getgid?.();
   if (!uid || !gid) throw new Error("Docker executor requires a non-root user and group");
-  const name = `aoa-command-${randomUUID()}`;
+  const name = `nightporter-command-${randomUUID()}`;
   const argv = [
     "run",
     "--rm",
     "--name",
     name,
     "--label",
-    "always-on-agents.sandbox=true",
+    "nightporter.sandbox=true",
     "--pull=never",
     "--init",
     "--no-healthcheck",

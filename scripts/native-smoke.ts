@@ -31,12 +31,12 @@ const expectVersion = option("--expect-version");
 const expectCommit = option("--expect-commit");
 const PASSWORD = "native-smoke-password-0123456789";
 
-const root = mkdtempSync(path.join(tmpdir(), "aoa-native-"));
+const root = mkdtempSync(path.join(tmpdir(), "nightporter-native-"));
 const home = path.join(root, "home");
 const bin = path.join(root, "bin");
 mkdirSync(home, { recursive: true });
 mkdirSync(bin, { recursive: true });
-const exe = path.join(bin, "always-on");
+const exe = path.join(bin, "nightporter");
 copyFileSync(path.resolve(source), exe);
 chmodSync(exe, 0o755);
 
@@ -111,12 +111,12 @@ try {
   const unconfigured = await run([], workA);
   check(
     "bare start without settings fails clearly",
-    unconfigured.code !== 0 && unconfigured.stderr.includes("always-on init"),
+    unconfigured.code !== 0 && unconfigured.stderr.includes("nightporter init"),
   );
 
   const init = await run(["init", "--non-interactive", "--provider", "mock", "--port", String(port), "--json"], workA);
   check("init", init.code === 0, init.stderr.trim());
-  const envFile = path.join(env["XDG_CONFIG_HOME"] ?? "", "always-on", "agent.env");
+  const envFile = path.join(env["XDG_CONFIG_HOME"] ?? "", "nightporter", "agent.env");
   const first = readFileSync(envFile, "utf8");
   check("settings file is private", (statSync(envFile).mode & 0o077) === 0);
   check("init output has no secrets", !/[0-9a-f]{64}/.test(init.stdout + init.stderr));
@@ -154,7 +154,7 @@ try {
 
     const login = await fetch(`${base}/api/auth/login`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-aoa-csrf": "1" },
+      headers: { "content-type": "application/json", "x-nightporter-csrf": "1" },
       body: JSON.stringify({ password: PASSWORD, client: "cli" }),
     });
     const token = login.ok ? String(Reflect.get(Object(await login.json()), "token")) : "";

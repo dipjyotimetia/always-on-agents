@@ -461,7 +461,7 @@ input{border:1px solid #cfc8ba;padding:0 14px;letter-spacing:6px}button{margin-t
 
 /** Frames as Chromium paints them, each with its time, turned into one GIF. */
 class Recorder {
-  private readonly dir = mkdtempSync(path.join(tmpdir(), "aoa-frames-"));
+  private readonly dir = mkdtempSync(path.join(tmpdir(), "nightporter-frames-"));
   private readonly frames: Array<{ file: string; at: number }> = [];
   private stopAt = 0;
   private readonly page: Page;

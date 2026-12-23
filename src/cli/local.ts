@@ -31,7 +31,7 @@ export function setStopCommand(stop: boolean): void {
   if (!existsSync(config.dbPath)) {
     // Another user, folder or settings file than the agent's: it would go on while this says stopped.
     console.error(
-      `No agent has run with its data in ${config.dataDir}. If yours keeps it elsewhere, this did not reach it: run this as the agent's user, with the same DATA_DIR or AOA_ENV_FILE.`,
+      `No agent has run with its data in ${config.dataDir}. If yours keeps it elsewhere, this did not reach it: run this as the agent's user, with the same DATA_DIR or NIGHTPORTER_ENV_FILE.`,
     );
     process.exitCode = 1;
     return;
@@ -118,7 +118,7 @@ export function outboxListCommand(uncertain: boolean, options: OutputOptions): v
         .query<DeliveryRow, [number]>(
           `SELECT id, channel, status, attempts, created_at, updated_at, json_extract(meta, '$.error') AS error,
       json_extract(meta, '$.uncertain') AS uncertain,
-      'aoa:' || (SELECT value FROM schema_meta WHERE key='instance_id') || ':' || id AS delivery_key
+      'nightporter:' || (SELECT value FROM schema_meta WHERE key='instance_id') || ':' || id AS delivery_key
       FROM outbox ${uncertain ? "WHERE status='failed' AND json_extract(meta, '$.uncertain')=1" : ""}
       ORDER BY id DESC LIMIT ?`,
         )

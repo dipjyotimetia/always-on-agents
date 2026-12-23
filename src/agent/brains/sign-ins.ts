@@ -270,7 +270,7 @@ export class ModelSignIns {
     }
     const problem = await chatGptSignOut(this.#config.chatgptAuthPath, this.fetcher);
     return problem
-      ? `The tokens are gone from here, but OpenAI was not told (${problem}). Disconnect always-on-agents in ChatGPT's settings.`
+      ? `The tokens are gone from here, but OpenAI was not told (${problem}). Disconnect Nightporter in ChatGPT's settings.`
       : null;
   }
 

@@ -1,6 +1,6 @@
 name: Release
 
-# Builds, tests and publishes always-on-agents. See docs/release-and-distribution.md.
+# Builds, tests and publishes Nightporter. See docs/release-and-distribution.md.
 #
 #   main          CI checks -> candidate images (sha-<short>, and
 #                 sha-<short>-X.Y.Z for a tag) -> image and native
@@ -147,7 +147,7 @@ jobs:
           tags: |
             type=raw,value=${{ needs.prepare.outputs.candidate }}
           labels: |
-            org.opencontainers.image.title=always-on-agents
+            org.opencontainers.image.title=nightporter
             org.opencontainers.image.description=Always-on personal agent runtime (Bun, TypeScript)${{ matrix.variant == 'nobrowser' && ', without Chromium' || '' }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
@@ -164,8 +164,8 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
             INSTALL_BROWSER=${{ matrix.install_browser }}
-            AOA_VERSION=${{ needs.prepare.outputs.version }}
-            AOA_COMMIT=${{ github.sha }}
+            NIGHTPORTER_VERSION=${{ needs.prepare.outputs.version }}
+            NIGHTPORTER_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=image-${{ matrix.variant }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.variant }}
           provenance: mode=max
@@ -259,7 +259,7 @@ jobs:
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      ASSET: always-on-${{ needs.prepare.outputs.version }}-${{ matrix.asset }}
+      ASSET: nightporter-${{ needs.prepare.outputs.version }}-${{ matrix.asset }}
     strategy:
       fail-fast: false
       matrix:
@@ -370,8 +370,8 @@ jobs:
         run: |
           set -euo pipefail
           ls -l
-          test "$(find . -maxdepth 1 -type f -name 'always-on-*' | wc -l)" -eq 4
-          sha256sum always-on-* > SHA256SUMS
+          test "$(find . -maxdepth 1 -type f -name 'nightporter-*' | wc -l)" -eq 4
+          sha256sum nightporter-* > SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - name: Attest the executables
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -389,7 +389,7 @@ jobs:
         run: |
           set -euo pipefail
           cat > notes.md <<EOF
-          ## always-on-agents $VERSION
+          ## Nightporter $VERSION
 
           Source revision: \`$GITHUB_SHA\`
 
@@ -404,20 +404,20 @@ jobs:
 
           | Platform | Asset | Tested on |
           | --- | --- | --- |
-          | Linux x86-64 (glibc, x86-64 baseline CPU) | \`always-on-$VERSION-linux-amd64\` | Ubuntu (GitHub ubuntu-latest) |
-          | Linux ARM64 (glibc) | \`always-on-$VERSION-linux-arm64\` | Ubuntu 24.04 ARM |
-          | macOS Intel | \`always-on-$VERSION-darwin-amd64\` | macOS 15 |
-          | macOS Apple Silicon | \`always-on-$VERSION-darwin-arm64\` | macOS 15 |
+          | Linux x86-64 (glibc, x86-64 baseline CPU) | \`nightporter-$VERSION-linux-amd64\` | Ubuntu (GitHub ubuntu-latest) |
+          | Linux ARM64 (glibc) | \`nightporter-$VERSION-linux-arm64\` | Ubuntu 24.04 ARM |
+          | macOS Intel | \`nightporter-$VERSION-darwin-amd64\` | macOS 15 |
+          | macOS Apple Silicon | \`nightporter-$VERSION-darwin-arm64\` | macOS 15 |
 
           The macOS executables are not signed or notarized. After verifying the
-          checksum, clear the download quarantine: \`xattr -d com.apple.quarantine always-on\`.
+          checksum, clear the download quarantine: \`xattr -d com.apple.quarantine nightporter\`.
           Alpine/musl and Windows are not supported yet. Chromium is not bundled with
           the executables; set \`BROWSER_EXECUTABLE\` or keep \`BROWSER=false\`.
 
           ### Verify
 
           \`\`\`sh
-          asset=always-on-$VERSION-linux-arm64
+          asset=nightporter-$VERSION-linux-arm64
           grep -F "  \$asset" SHA256SUMS | sha256sum -c -
           gh attestation verify "\$asset" --repo $GITHUB_REPOSITORY
           gh attestation verify oci://$IMAGE:$VERSION --repo $GITHUB_REPOSITORY
@@ -503,8 +503,8 @@ jobs:
             gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA"
           done < SHA256SUMS
           case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
-          chmod +x "always-on-$VERSION-linux-$arch"
-          [ "$("./always-on-$VERSION-linux-$arch" --version)" = "$VERSION" ]
+          chmod +x "nightporter-$VERSION-linux-$arch"
+          [ "$("./nightporter-$VERSION-linux-$arch" --version)" = "$VERSION" ]
 
   aliases:
     name: Move stable aliases

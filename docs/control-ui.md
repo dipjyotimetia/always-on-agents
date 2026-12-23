@@ -28,7 +28,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
-In the terminal: `always-on metrics`.
+In the terminal: `nightporter metrics`.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/overview-light.webp"><img src="assets/overview-dark.webp" alt="The overview page" width="100%"></picture>
 
@@ -42,7 +42,7 @@ Every model turn, assistant message and tool call as it happens, including fan-o
 
 Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). The search box looks through every conversation, not only the ones on the page: its name, its first message and everything said in it. A result shows the words around the match. The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A conversation that read untrusted content can be marked as trusted here.
 
-In the terminal: `always-on chat`.
+In the terminal: `nightporter chat`.
 
 <img src="assets/sessions-dark.webp" alt="A conversation and the list of sessions" width="100%">
 
@@ -52,7 +52,7 @@ Approve or deny deferred actions, or always allow a safe one. Each card says wha
 
 **Alerts on your devices** makes a phone or computer show a notification when an action waits, also while the page is closed. Press **Alert this device** on each device that should get them, then **Send a test**. The notification says how many actions wait, never what they are. It needs an `https` address, such as [Tailscale Serve](setup/remote-access.md), or `localhost`. On an iPhone or iPad, first add the page to the Home Screen from the Share menu and open it from there. See [Security](security.md#known-limits) for what leaves the machine.
 
-In the terminal: `always-on approval list`.
+In the terminal: `nightporter approval list`.
 
 <img src="assets/approvals-dark.webp" alt="A command waiting for approval" width="100%">
 
@@ -68,7 +68,7 @@ The pages the agent has open. Watch one, or [take it over](tools-and-agents.md#t
 
 Long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat that works on them, with a button to turn it on, and the outreach budget: whether an offer is allowed now, and why not, with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
 
-In the terminal: `always-on goal list`, `always-on offers`.
+In the terminal: `nightporter goal list`, `nightporter offers`.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/goals-light.webp"><img src="assets/goals-dark.webp" alt="The goals page" width="100%"></picture>
 
@@ -76,7 +76,7 @@ In the terminal: `always-on goal list`, `always-on offers`.
 
 Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it, and its times are in the agent's time zone (`TZ`), which the page names. The heartbeat and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on here; when `HEARTBEAT_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers and follow-ups are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
 
-In the terminal: `always-on routine list`, `always-on heartbeat enable`, `always-on dream enable`.
+In the terminal: `nightporter routine list`, `nightporter heartbeat enable`, `nightporter dream enable`.
 
 <img src="assets/schedules-dark.webp" alt="Routines and timers" width="100%">
 
@@ -86,7 +86,7 @@ In the terminal: `always-on routine list`, `always-on heartbeat enable`, `always
 
 Custom agents, installed skills, and skills the agent proposed, which you read and then install or reject. Agent files that cannot be loaded are named.
 
-In the terminal: `always-on skill pending`.
+In the terminal: `nightporter skill pending`.
 
 <img src="assets/agents-dark.webp" alt="A skill waiting for review, and the custom agents" width="100%">
 
@@ -108,7 +108,7 @@ Which provider and model answer now, then every provider and how it is paid. **S
 
 When the browser runs on another machine than the agent, the last page of the ChatGPT sign-in does not load: paste its address into the form. Anthropic and Google do not let apps offer a sign-in for their plans, but you can enter the token of your own Claude plan; see [API key or subscription](configuration.md#api-key-or-subscription).
 
-In the terminal: `always-on chatgpt` and `always-on openrouter`.
+In the terminal: `nightporter chatgpt` and `nightporter openrouter`.
 
 <img src="assets/models-dark.webp" alt="Model providers, one with a sign-in open" width="100%">
 
@@ -116,7 +116,7 @@ In the terminal: `always-on chatgpt` and `always-on openrouter`.
 
 What [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now.
 
-In the terminal: `always-on plugin list`.
+In the terminal: `nightporter plugin list`.
 
 <img src="assets/plugins-dark.webp" alt="A plugin with its last and next check" width="100%">
 
@@ -124,7 +124,7 @@ In the terminal: `always-on plugin list`.
 
 [Services that send events](setup/webhooks.md): add one, choose its events, and copy its address and secret. Each shows when the last event came, whether its secret can be read, and which routines start on it, with a shortcut to make one. Entries with a mistake are listed under **Not in use**. A secret made here is shown once.
 
-In the terminal: `always-on webhook add`, `list` and `remove`.
+In the terminal: `nightporter webhook add`, `list` and `remove`.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/webhooks-light.webp"><img src="assets/webhooks-dark.webp" alt="A GitHub webhook with its address and events" width="100%"></picture>
 
@@ -138,7 +138,7 @@ Connecting a service takes a minute:
 
 Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it.
 
-In the terminal: `always-on usage 7`.
+In the terminal: `nightporter usage 7`.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/usage-light.webp"><img src="assets/usage-dark.webp" alt="Spend by day and agent" width="100%"></picture>
 
@@ -152,7 +152,7 @@ In the terminal: `always-on usage 7`.
 
 The catalog the agent may use, the local vault with expiry dates, and every use. Values are never shown, and they are not entered here.
 
-In the terminal: `always-on vault put`.
+In the terminal: `nightporter vault put`.
 
 <img src="assets/secrets-dark.webp" alt="The secret catalog and the local vault" width="100%">
 
@@ -160,7 +160,7 @@ In the terminal: `always-on vault put`.
 
 Who changed what, [every tool call](operations.md#tool-calls-and-suspicious-activity) with the suspicious ones marked, and whether the logs are intact, with a Copy button for the latest seal.
 
-In the terminal: `always-on audit verify`.
+In the terminal: `nightporter audit verify`.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/audit-light.webp"><img src="assets/audit-dark.webp" alt="Tool calls, one of them refused" width="100%"></picture>
 
@@ -174,7 +174,7 @@ A search box looks through all events and messages, not only the ones on the pag
 
 What the agent changed in its [workspace](tools-and-agents.md#memory-skills-and-checkpoints) since each checkpoint. Restore one file or all of it. The workspace is saved first, so a restore can be undone. It does not undo commands, messages or anything outside the workspace.
 
-In the terminal: `always-on checkpoint list`, `diff` and `rollback`.
+In the terminal: `nightporter checkpoint list`, `diff` and `rollback`.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/checkpoints-light.webp"><img src="assets/checkpoints-dark.webp" alt="What changed in the workspace since a checkpoint" width="100%"></picture>
 
@@ -186,7 +186,7 @@ Bringing back a file a command deleted:
 
 Host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 
-In the terminal: `always-on system`, `always-on doctor`.
+In the terminal: `nightporter system`, `nightporter doctor`.
 
 <img src="assets/system-dark.webp" alt="Host resources and remote access. This one warns that the agent runs as root" width="100%">
 
@@ -194,7 +194,7 @@ In the terminal: `always-on system`, `always-on doctor`.
 
 These need a terminal on the machine, so a browser session alone cannot do them:
 
-- secret values (`always-on vault put` and `reveal`), except a webhook's signing secret, which you can set but not read back;
-- the operator password and the settings in `.env` (`always-on config`);
-- [backups and restores](backup-and-restore.md), and updates (`always-on update`);
+- secret values (`nightporter vault put` and `reveal`), except a webhook's signing secret, which you can set but not read back;
+- the operator password and the settings in `.env` (`nightporter config`);
+- [backups and restores](backup-and-restore.md), and updates (`nightporter update`);
 - `policy.json`, `plugins.json`, custom agents and the secret catalog, which are files in `DATA_DIR`.

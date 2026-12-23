@@ -4,7 +4,7 @@ const CALLBACK_PATH = "/auth/callback";
 export const SIGN_IN_MS = 15 * 60_000;
 
 /** A page for the browser once the sign-in is over. TEXT is ours, never what the request held. */
-const page = (text: string) => `<!doctype html><meta charset="utf-8"><title>always-on</title><p>${text}</p>`;
+const page = (text: string) => `<!doctype html><meta charset="utf-8"><title>Nightporter</title><p>${text}</p>`;
 
 export type CallbackListener = {
   redirectUri: string;
@@ -32,7 +32,7 @@ export async function listenForCallback(wanted = 1455): Promise<CallbackListener
       "cache-control": "no-store",
       connection: "close",
     });
-    res.end(page(ours ? "Done here. You can close this page and go back to always-on." : "Not found."));
+    res.end(page(ours ? "Done here. You can close this page and go back to Nightporter." : "Not found."));
     if (ours) arrived.resolve(url);
   });
   const listen = (port: number) =>

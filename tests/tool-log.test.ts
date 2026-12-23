@@ -32,7 +32,7 @@ let workspace: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-tool-log-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-tool-log-"));
   workspace = path.join(root, "workspace");
   mkdirSync(workspace, { recursive: true });
   runtime = createRuntime({

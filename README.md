@@ -1,14 +1,14 @@
-<p align="center"><img src="docs/assets/banner.svg" alt="always-on-agents: a personal agent that keeps working when you close the laptop, and asks before it does anything risky" width="100%"></p>
+<p align="center"><img src="docs/assets/banner.svg" alt="Nightporter: a personal agent that keeps working when you close the laptop, and asks before it does anything risky" width="100%"></p>
 
 <p align="center">
-<a href="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml"><img src="https://github.com/dipjyotimetia/always-on-agents/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/dipjyotimetia/nightporter/actions/workflows/ci.yml"><img src="https://github.com/dipjyotimetia/nightporter/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 <img src="https://img.shields.io/badge/Bun-1.5%2B-3a3e43?logo=bun&logoColor=white&labelColor=17191c" alt="Bun 1.5 or later">
 <img src="https://img.shields.io/badge/TypeScript-strict-3a3e43?logo=typescript&logoColor=white&labelColor=17191c" alt="Strict TypeScript">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a3e43?labelColor=17191c" alt="MIT license"></a>
 </p>
 
 <p align="center">
-<a href="#install">Install</a> · <a href="#see-it-work">See it work</a> · <a href="#features">Features</a> · <a href="#run-it-in-any-sandbox">Sandboxes</a> · <a href="#how-it-works">How it works</a> · <a href="#documentation">Docs</a> · <a href="https://dipjyotimetia.github.io/always-on-agents/">Website</a>
+<a href="#install">Install</a> · <a href="#see-it-work">See it work</a> · <a href="#features">Features</a> · <a href="#run-it-in-any-sandbox">Sandboxes</a> · <a href="#how-it-works">How it works</a> · <a href="#documentation">Docs</a> · <a href="https://dipjyotimetia.github.io/nightporter/">Website</a>
 </p>
 
 One Bun and TypeScript process that runs a personal agent around the clock. It reacts to Discord, email, webhooks and schedules. It works with files, commands, the web, MCP servers and secrets it never sees, and hands work out to subagents. Each model call is a short, bounded run, and SQLite keeps everything that matters between them, so a crash or a restart loses nothing. The design follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
@@ -79,36 +79,36 @@ The control UI works on a phone, over [Tailscale](docs/setup/tailscale.md) with 
 One file, for Linux or macOS, with no root, Bun or Docker. The agent works with your machine: it reads the folders you allow and runs commands in a sandbox (on Linux, install `bubblewrap`, `git` and `ripgrep` first).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
 ```
 
-[The script](scripts/install.sh) checks the download against the release's checksums and starts `always-on init`, which asks for a model provider, tests the key, sets your dashboard password and offers to run the agent in the background with nightly updates. Then:
+[The script](scripts/install.sh) checks the download against the release's checksums and starts `nightporter init`, which asks for a model provider, tests the key, sets your dashboard password and offers to run the agent in the background with nightly updates. Then:
 
 ```bash
-always-on chat        # talk to it
-always-on doctor      # is everything all right, and how to fix what is not
-always-on config      # change a setting, checked before it is saved
-always-on update      # newest release: backup first, and undone if it does not start
+nightporter chat        # talk to it
+nightporter doctor      # is everything all right, and how to fix what is not
+nightporter config      # change a setting, checked before it is saved
+nightporter update      # newest release: backup first, and undone if it does not start
 ```
 
-It needs a published [release](https://github.com/dipjyotimetia/always-on-agents/releases); until the first one is out, use Docker or [run it from source](#run-it-from-source). More in [Operating the service](docs/operations.md#standalone-executable).
+It needs a published [release](https://github.com/dipjyotimetia/nightporter/releases); until the first one is out, use Docker or [run it from source](#run-it-from-source). More in [Operating the service](docs/operations.md#standalone-executable).
 
 ### With Docker
 
-You need Docker with Compose 2.24 or later. This installs into `~/always-on-agents`, asks for a model provider and key (or uses an offline mock model), and starts the agent:
+You need Docker with Compose 2.24 or later. This installs into `~/nightporter`, asks for a model provider and key (or uses an offline mock model), and starts the agent:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/always-on-agents/main/scripts/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/setup.sh | bash
 ```
 
 Or from a clone:
 
 ```bash
-git clone https://github.com/dipjyotimetia/always-on-agents.git && cd always-on-agents
+git clone https://github.com/dipjyotimetia/nightporter.git && cd nightporter
 ./scripts/setup.sh
 ```
 
-Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/always-on-agents` (if that fails it asks what to do, or stops without a terminal), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Create a password when prompted, then open <http://localhost:8787/ui>. If you skip setup, the dashboard accepts `APPROVAL_SECRET` from `.env` until you configure a password. Re-running it is safe; `./scripts/setup.sh update` upgrades (it backs up first, and returns to the old version if the new one does not start) and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
+Read [the script](scripts/setup.sh) before you pipe it into a shell. It generates the operator and webhook secrets into `.env` (mode 0600), pulls the published multi-arch image from `ghcr.io/dipjyotimetia/nightporter` (if that fails it asks what to do, or stops without a terminal), starts the hardened container (non-root, read-only root filesystem, no capabilities, UI on `127.0.0.1` only) and waits until it reports ready. Create a password when prompted, then open <http://localhost:8787/ui>. If you skip setup, the dashboard accepts `APPROVAL_SECRET` from `.env` until you configure a password. Re-running it is safe; `./scripts/setup.sh update` upgrades (it backs up first, and returns to the old version if the new one does not start) and `./scripts/setup.sh uninstall` removes it. Flags, generated files and troubleshooting: [Quick start](docs/setup/quickstart.md).
 
 ### See what it is doing
 
@@ -136,7 +136,7 @@ Every run, model call and tool call becomes an OpenTelemetry trace, and the cont
 - **An audit log that shows tampering.** Every tool call with what became of it, and every approval, rule, routine and control change, with who made it, in append-only hash chains you can verify. Suspicious calls, such as a try at credential files, are flagged and sent to you.
 - **Host access with a sandbox.** File tools limited to a workspace and read roots, and commands in bubblewrap or [disposable Docker containers](docs/setup/docker-commands.md) with networking off by default. Workspace checkpoints you can diff and roll back.
 - **Untrusted content is tracked.** Sessions that read webhooks, email, web pages or MCP output are marked untrusted, and their risky actions need approval.
-- **Local secret vault.** `always-on vault put` seals a value on disk. A catalog entry with `vault:name` uses it the same way as a 1Password or env secret: the agent never sees the value.
+- **Local secret vault.** `nightporter vault put` seals a value on disk. A catalog entry with `vault:name` uses it the same way as a 1Password or env secret: the agent never sees the value.
 - **Spend wallet.** An optional purse. Until you fund it, the daily caps work as before. Once funded, each run reserves the per-run budget and then charges the estimated token cost. The agent can read the balance and cannot add credits.
 
 ### Gets work done
@@ -152,7 +152,7 @@ The whole agent runs inside a sandbox with no privileges, no kernel features and
 
 | Sandbox | How |
 | --- | --- |
-| [Docker Sandboxes](docs/setup/sandboxes.md#docker-sandboxes) | `sbx run -d --name always-on ./deploy/sandbox-kit/always-on-agents` |
+| [Docker Sandboxes](docs/setup/sandboxes.md#docker-sandboxes) | `sbx run -d --name nightporter ./deploy/sandbox-kit/nightporter` |
 | [gVisor](docs/setup/sandboxes.md#gvisor) | `runtime: runsc` in a Compose override |
 | [Kubernetes and containerd](docs/setup/sandboxes.md) | Any non-root user, a read-only root and a volume |
 | [Hardened Docker](docs/setup/docker.md) | What `setup.sh` starts: non-root, read-only, no capabilities |

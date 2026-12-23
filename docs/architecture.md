@@ -1,6 +1,6 @@
 # Architecture
 
-always-on-agents is a single Bun process that keeps a personal agent available around the clock. The service itself never stops: it accepts events, fires timers and delivers messages continuously. Model calls happen in short, bounded runs that a leased worker starts when there is work. SQLite and a file-backed memory store hold everything that must survive a run or a restart.
+Nightporter is a single Bun process that keeps a personal agent available around the clock. The service itself never stops: it accepts events, fires timers and delivers messages continuously. Model calls happen in short, bounded runs that a leased worker starts when there is work. SQLite and a file-backed memory store hold everything that must survive a run or a restart.
 
 The design follows Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents).
 
@@ -104,7 +104,7 @@ flowchart TB
 ```
 
 - **`DATA_DIR` is on the service's side only.** File tools refuse it and no command sandbox mounts it, so the agent cannot change its own policy, approvals or keys.
-- **Commands have one inner sandbox at most.** It is bubblewrap (`SANDBOX=bwrap`) or a container started by [`src/executor.ts`](../src/executor.ts) under another account (`SANDBOX=docker`). When neither is available, nothing is lost quietly: every command waits for your approval, and `always-on doctor` says why.
+- **Commands have one inner sandbox at most.** It is bubblewrap (`SANDBOX=bwrap`) or a container started by [`src/executor.ts`](../src/executor.ts) under another account (`SANDBOX=docker`). When neither is available, nothing is lost quietly: every command waits for your approval, and `nightporter doctor` says why.
 - **The whole service can run inside somebody else's sandbox.** It needs one writable folder, one port and a way to the model provider, directly or through `HTTPS_PROXY`. See [Run it inside a sandbox](setup/sandboxes.md).
 - **Plugins and local MCP servers are code you chose to trust.** They are not sandboxed. What they return is still treated as untrusted.
 
@@ -130,7 +130,7 @@ The same test keeps each outside package behind one module (a provider's SDK in 
 
 ## Module map
 
-All source lives under `src/`. `src/cli.ts` is the command-line entry point (built to `dist/cli.js`, installed as `always-on`), and `src/index.ts` re-exports the library API. A new file needs a phrase here.
+All source lives under `src/`. `src/cli.ts` is the command-line entry point (built to `dist/cli.js`, installed as `nightporter`), and `src/index.ts` re-exports the library API. A new file needs a phrase here.
 
 | Folder | What it holds |
 | --- | --- |
@@ -194,7 +194,7 @@ Goals feed a trusted routine, so `set_goal` needs approval in untrusted sessions
 
 ## Event lifecycle
 
-1. **Ingest.** An event arrives from `POST /events`, a service's webhook (`POST /hooks/<name>`), a plugin, `always-on ingest`, a Discord message, an email, a control UI message, a fired timer or routine, an approval decision, or a background task. It is written to the inbox in one transaction. A second event with the same inbox ID, source and source ID is not inserted again. An event that matches a [routine's trigger](operations.md#start-on-an-event) is tied to that routine in the same transaction, delayed if the routine is at its hourly limit, and later runs in a batch of its own.
+1. **Ingest.** An event arrives from `POST /events`, a service's webhook (`POST /hooks/<name>`), a plugin, `nightporter ingest`, a Discord message, an email, a control UI message, a fired timer or routine, an approval decision, or a background task. It is written to the inbox in one transaction. A second event with the same inbox ID, source and source ID is not inserted again. An event that matches a [routine's trigger](operations.md#start-on-an-event) is tied to that routine in the same transaction, delayed if the routine is at its hourly limit, and later runs in a batch of its own.
 2. **Claim.** The worker holds a lease on the inbox and renews it while a model call is active. It claims ready events grouped by session and keeps up to `WORKER_CONCURRENCY` sessions running at once. A free slot takes the next waiting session right away, also while others are busy. Events within one session run in order, and a failed event holds back the later ones in its session until it is retried.
 3. **Run.** The run loads the session transcript and the memory prefix, calls the model, and executes tool calls through the operator policy. Runs are bounded by wall time (`MAX_WALL_MS_PER_RUN`), turns (`MAX_TURNS_PER_RUN`, or the `max_turns` of the custom agent the run works as) and tokens (`MAX_TOKENS_PER_RUN`, native engine; the SDK engine has a spend cap), and the worker stops starting runs once a daily budget (`MAX_RUNS_PER_DAY`, `MAX_TOKENS_PER_DAY`) is spent. Daily budgets are tracked in UTC. When a spend wallet has been funded, the worker also reserves `MAX_BUDGET_USD_PER_RUN` before the run and charges the estimated token cost when it finishes. An unfunded wallet does not change this step.
 4. **Commit.** Results are written in transactions that first check the worker still owns its lease (a fenced lease), so a worker that lost the lease cannot overwrite its successor's work. If the worker exits mid-run, its successor can reclaim the event. The new run is told that an earlier attempt was cut off and its steps may have taken effect, since a command that already ran cannot be undone or detected. A worker whose machine slept keeps its lease unless another process took it. Creating the STOP file aborts active runs. Processing failures back off before retrying and move to the dead-letter state after three attempts. A provider outage is told apart: the event waits with growing delays (15 seconds to 15 minutes, about six hours in total) without using its attempts or the day's runs, and you get one message a day about it. Nothing ends in silence: a run that reaches its turn limit says so, an event that is given up on is reported, and a background task reports to the session that started it.
@@ -230,7 +230,7 @@ sequenceDiagram
 
 The decision and its audit entry are written in the same transaction, as is the permission rule when you choose **Always allow**. A routine's run that resumes after an approval keeps the routine's instruction, skill and agent.
 
-You can decide from the control UI, Discord buttons, the CLI (`always-on approval approve|deny <id>`) or `POST /events/approval`. A denial can carry a reason, which the agent gets as your own words when it carries on. Pending approvals expire after 24 hours; the service sweeps expired ones periodically.
+You can decide from the control UI, Discord buttons, the CLI (`nightporter approval approve|deny <id>`) or `POST /events/approval`. A denial can carry a reason, which the agent gets as your own words when it carries on. Pending approvals expire after 24 hours; the service sweeps expired ones periodically.
 
 ### Outbox delivery states
 
@@ -251,7 +251,7 @@ If a receiver accepts a request just before STOP or a network failure, it can st
 
 Adapters report an explicit rejection when the receiver answered and nothing reached you: a Discord 4xx before the first chunk was posted, any AgentMail HTTP error (sends carry an idempotency key), an error status from your webhook receiver, or no configured route. Those rows go back to `pending` with backoff. A Discord 5xx stays uncertain, because the message may have been posted. When the receiver was never reached (DNS, refused connection), or answers that it cannot take the message now (HTTP 429 from any of them, 408, 425, 502, 503 or 504 from a webhook receiver, any 5xx from AgentMail), the row is retried up to 50 times instead of 5, and those attempts do not count toward the 5 that a refusal gets. A plugin reports a refusal with [`notSent`](plugins.md#write-your-own).
 
-A restore, stale claim or ambiguous transport failure moves affected rows to `failed` with `meta.uncertain` set, because delivery may have succeeded. The dispatcher never picks them up again; `always-on outbox reconcile <id> missing` queues one after you have checked, as does **Logs → Outbox** in the control UI. See [Backup and restore](backup-and-restore.md).
+A restore, stale claim or ambiguous transport failure moves affected rows to `failed` with `meta.uncertain` set, because delivery may have succeeded. The dispatcher never picks them up again; `nightporter outbox reconcile <id> missing` queues one after you have checked, as does **Logs → Outbox** in the control UI. See [Backup and restore](backup-and-restore.md).
 
 ## Engines
 
@@ -301,6 +301,6 @@ What you send (chat, terminal, control UI, routines) reaches the model as a requ
 - a web address is opened without asking only if the run was given it or read it on a page (`src/agent/seen-links.ts`); one the model composed asks (see [Reading the web](tools-and-agents.md#reading-the-web));
 - secrets cannot be used in requests or commands, even with approval. Signing in to a website with one is possible, on the secret's own sites and with approval each time.
 
-The mark is saved as soon as a run reads untrusted content, so it holds even if the run then fails. It is sticky: injected text stays in the transcript, so later runs in that session stay untrusted. Once you have checked the session, clear the mark with `always-on untaint <session-key>`, `!untaint` in Discord, or the control UI.
+The mark is saved as soon as a run reads untrusted content, so it holds even if the run then fails. It is sticky: injected text stays in the transcript, so later runs in that session stay untrusted. Once you have checked the session, clear the mark with `nightporter untaint <session-key>`, `!untaint` in Discord, or the control UI.
 
 Prompt-injection screening is a hint, not a boundary. The boundaries are the policy, the untrusted-session escalation, the sandbox and your approvals. See [Security model](security.md).

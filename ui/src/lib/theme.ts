@@ -2,7 +2,7 @@
 
 export type ThemeChoice = "system" | "light" | "dark";
 
-const KEY = "aoa_theme";
+const KEY = "nightporter_theme";
 
 export function readTheme(): ThemeChoice {
   try {

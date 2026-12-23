@@ -31,7 +31,7 @@ let root: string;
 let runtime: Runtime;
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-contract-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-contract-"));
   mkdirSync(path.join(root, "data"), { recursive: true });
   runtime = createRuntime({
     config: {

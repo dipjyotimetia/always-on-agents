@@ -51,7 +51,7 @@ The first page an agent reads makes its session untrusted. It can still read on 
 The browser tools use Playwright with Chromium. On a native install, install the browser once as the service user, then its system libraries as root:
 
 ```sh
-sudo -u aoa env PLAYWRIGHT_BROWSERS_PATH=/var/lib/always-on-agents/ms-playwright bunx playwright-core install chromium
+sudo -u nightporter env PLAYWRIGHT_BROWSERS_PATH=/var/lib/nightporter/ms-playwright bunx playwright-core install chromium
 sudo bunx playwright-core install-deps chromium
 ```
 
@@ -88,7 +88,7 @@ Put agent definitions in `DATA_DIR/agents/*.md` (examples in [`examples/agents`]
 - **In-run fan-out.** The main agent calls `delegate` with up to 10 tasks. Subagents run in parallel (`SUBAGENT_CONCURRENCY`, default 5), each with a fresh context, its own tool list and optionally a cheaper model, and only their final reports return. Subagents cannot message you, request approval, use secrets, write memory, set goals, make offers or touch the dreaming buffer; a call that needs approval is reported back to the parent. Subagents cannot spawn their own.
 - **Durable fan-out.** `spawn_task` queues a task event in its own session. It survives restarts, can pause for approvals, and posts a `task_result` event back to the parent session when done.
 - **Parallel sessions.** The worker keeps up to `WORKER_CONCURRENCY` sessions running at once (default 3), so a long task does not block chat.
-- **Routines with agents.** `always-on routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
+- **Routines with agents.** `nightporter routine save --agent sysadmin health "cron:0 8 * * *" "Check machine health"`.
 - **Fresh-eyes review.** [`examples/agents/reviewer.md`](../examples/agents/reviewer.md) is a read-only reviewer (read, outline, search and memory tools only). Delegate a draft, plan or diff to it before it goes out; it reports concrete problems with evidence and cannot change anything.
 
 ### Stopping a task
@@ -139,7 +139,7 @@ Native writable delegates, verification checks, background task batches and Dock
 
 Snapshots support 16 MiB of ordinary file contents and 8,192 entries, including directories. The top-level `.git`, nested repositories, links, special files and `node_modules` folders are left out of the copy and never touched on publication; the job is told which paths it cannot see. Use a dedicated workspace with a writable parent directory on the same filesystem. Keep dependencies in the toolchain image for large projects.
 
-Publication compares contents and modes against the original base under the runtime lock, path by path. Jobs that changed different files both publish. A path that another job changed in a different way causes a conflict; rerun that job against the updated base. Changed files are staged and swapped, with every earlier swap undone on an I/O error. This is single-host coordination. Keep other writers out during publication. If the runtime is killed during one, you get a message that names the leftover `.aoa-promote-*` directory, which holds the files it had replaced. Job copies a killed runtime left behind (`.aoa-job-*`) are deleted after a day. The staging mechanism does not isolate unsandboxed host commands or external tool side effects.
+Publication compares contents and modes against the original base under the runtime lock, path by path. Jobs that changed different files both publish. A path that another job changed in a different way causes a conflict; rerun that job against the updated base. Changed files are staged and swapped, with every earlier swap undone on an I/O error. This is single-host coordination. Keep other writers out during publication. If the runtime is killed during one, you get a message that names the leftover `.nightporter-promote-*` directory, which holds the files it had replaced. Job copies a killed runtime left behind (`.nightporter-job-*`) are deleted after a day. The staging mechanism does not isolate unsandboxed host commands or external tool side effects.
 
 ### Stall guard
 
@@ -152,10 +152,10 @@ A custom agent that narrows its tool list still keeps the core tools a main run 
 - **Memory.** `DATA_DIR/memory/` holds `instructions.md` (yours; the agent must not edit it), a memory index, notes and progress files. The stable part is loaded at the start of every run and cached by Anthropic models.
 - **Session search.** Every run is indexed in SQLite FTS5; the agent finds earlier conversations with `search_sessions`.
 - **Compaction.** A long session is compacted when its next run starts, with a model-written summary, or with snippets of what was asked, said and returned when that model call fails. An earlier summary is carried into the next one. The agent is told to save what it needs to memory first.
-- **Dreaming.** `always-on dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
-- **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `always-on skill pending` and `always-on skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. If you reject one and the agent proposes another under that name, a control UI page that still shows the old text cannot install the new one. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
-- **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `always-on checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`, or [**Checkpoints**](control-ui.md#checkpoints) in the control UI. A rollback saves the workspace as it is first, and stops if it cannot.
-- **Usage.** `always-on usage 7` shows runs, tokens and estimated cost per day and agent.
+- **Dreaming.** `nightporter dream enable` (or `DREAM_CRON`) adds a nightly routine that merges the [dreaming buffer](#dreaming-buffer) into notes, reviews recent sessions and curates notes.
+- **Skills.** Skills are `DATA_DIR/skills/<name>/SKILL.md`. The agent can only propose skills into `skills-pending/`; review them with `nightporter skill pending` and `nightporter skill approve <name>`. A proposal never overwrites one of the same name already waiting for review, so the text you approve is the text you read. If you reject one and the agent proposes another under that name, a control UI page that still shows the old text cannot install the new one. The review lists whether a proposal would replace an installed skill and whether it came from a session that had read untrusted content.
+- **Checkpoints.** Before each file write, and before commands that look like they change files, the workspace is snapshotted into a shadow git store in `DATA_DIR/checkpoints`. Use `nightporter checkpoint list`, `checkpoint diff <id>` and `checkpoint rollback <id> [file]`, or [**Checkpoints**](control-ui.md#checkpoints) in the control UI. A rollback saves the workspace as it is first, and stops if it cannot.
+- **Usage.** `nightporter usage 7` shows runs, tokens and estimated cost per day and agent.
 
 ## Goals and the heartbeat
 
@@ -164,9 +164,9 @@ A goal is a long-horizon outcome the agent works toward across many runs, such a
 - frontmatter: `status` (`active`, `paused`, `completed` or `abandoned`), `created`, `updated` and `provenance`;
 - sections: `## Outcome`, `## Done when` (completion criteria the agent can check), `## Current state` and `## Next step`.
 
-The agent changes goals only with `set_goal`, which creates a goal (outcome and done-when required) or updates the fields it is given; `write_memory` refuses `goals/`. At most 20 goals can be active, and each field has a size cap. `list_goals` returns active goals in full and the rest as one line each. You manage them with `always-on goal list|show|pause|resume|abandon|complete`.
+The agent changes goals only with `set_goal`, which creates a goal (outcome and done-when required) or updates the fields it is given; `write_memory` refuses `goals/`. At most 20 goals can be active, and each field has a size cap. `list_goals` returns active goals in full and the rest as one line each. You manage them with `nightporter goal list|show|pause|resume|abandon|complete`.
 
-Recurring work, such as a daily brief, is a routine, not a goal. Goals have no timers of their own: they are advanced by the **heartbeat**, a routine named `heartbeat` that code provisions from `HEARTBEAT_CRON` or `always-on heartbeat enable` (see [Heartbeat and goals](operations.md#heartbeat-and-goals)). The agent may still use `set_followup` for one specific timed check.
+Recurring work, such as a daily brief, is a routine, not a goal. Goals have no timers of their own: they are advanced by the **heartbeat**, a routine named `heartbeat` that code provisions from `HEARTBEAT_CRON` or `nightporter heartbeat enable` (see [Heartbeat and goals](operations.md#heartbeat-and-goals)). The agent may still use `set_followup` for one specific timed check.
 
 On each heartbeat the runtime reads, outside the cached prompt prefix, every active goal file (labelled as notes, not instructions or authorization) and whether an offer is allowed right now. The fixed instruction tells the agent to take each goal's next step within existing approvals and follow-up timing, update the goal with `set_goal`, mark it completed only when the done-when criteria are verifiably met, report only meaningful progress, completion or a blocker with `notify_user`, make suggestions only through `offer_help`, and otherwise finish with `record_silence`. When there are no active goals and no offer is allowed, the heartbeat finishes without calling the model. This check runs in both engines.
 
@@ -178,10 +178,10 @@ On each heartbeat the runtime reads, outside the cached prompt prefix, every act
 
 - at most `OUTREACH_MAX_PER_DAY` offers in any 24 hours (default 1; `0` turns offers off);
 - only within `OUTREACH_HOURS` local time (default `9-18`; wraparound such as `22-6` works);
-- never on a topic you declined, until you run `always-on offers reopen <topic>`;
+- never on a topic you declined, until you run `nightporter offers reopen <topic>`;
 - not while the last offer is unanswered (still `sent`, with no chat, CLI or control UI message from you since), until seven days have passed.
 
-Topics are normalised to lowercase hyphenated words. The offer row and its outbox message are written in one transaction, so nothing is sent unless the offer is recorded. `resolve_offer(topic, accepted|declined)` records your answer. Offers are refused in untrusted sessions and in background tasks, and subagents do not get the tool. `always-on offers` shows recent offers and whether one is allowed now.
+Topics are normalised to lowercase hyphenated words. The offer row and its outbox message are written in one transaction, so nothing is sent unless the offer is recorded. `resolve_offer(topic, accepted|declined)` records your answer. Offers are refused in untrusted sessions and in background tasks, and subagents do not get the tool. `nightporter offers` shows recent offers and whether one is allowed now.
 
 ## Dreaming buffer
 
@@ -199,4 +199,4 @@ The dream routine reads the buffer first, merges notes into topic notes (what yo
 
 ## Scheduled skills
 
-A routine can run an approved skill: `always-on routine save --skill <skill> <name> <schedule> [instruction]`. The skill's `SKILL.md` goes into the run prompt as operator-approved instructions (skills only reach `DATA_DIR/skills` through your approval), so the agent does not need to call `read_skill`. A skill may carry a default schedule in its frontmatter (`schedule: 30 7 * * 1-5`), and `always-on skill schedule <skill> [cron]` creates or updates a routine named after the skill. If a scheduled skill is removed, the next run pauses its routine and sends you one notice instead of failing and retrying.
+A routine can run an approved skill: `nightporter routine save --skill <skill> <name> <schedule> [instruction]`. The skill's `SKILL.md` goes into the run prompt as operator-approved instructions (skills only reach `DATA_DIR/skills` through your approval), so the agent does not need to call `read_skill`. A skill may carry a default schedule in its frontmatter (`schedule: 30 7 * * 1-5`), and `nightporter skill schedule <skill> [cron]` creates or updates a routine named after the skill. If a scheduled skill is removed, the next run pauses its routine and sends you one notice instead of failing and retrying.

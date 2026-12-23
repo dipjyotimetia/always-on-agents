@@ -51,7 +51,7 @@ const configWith = (extra: Partial<Config> = {}): Config =>
   loadConfig({ dataDir: path.join(root, "data"), workspaceDir: path.join(root, "workspace"), brain: "mock", ...extra });
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), "aoa-durability-"));
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-durability-"));
   config = configWith();
   db = openDb(config.dbPath);
 });
@@ -600,10 +600,10 @@ describe("what a killed process leaves on disk", () => {
       age(path.join(root, name), ms);
       return path.join(root, name);
     };
-    const old = make(".aoa-job-old", 2 * 86_400_000);
-    const live = make(".aoa-job-live", 60_000);
-    const cut = make(".aoa-promote-cut", 120_000);
-    make(".aoa-promote-now", 0);
+    const old = make(".nightporter-job-old", 2 * 86_400_000);
+    const live = make(".nightporter-job-live", 60_000);
+    const cut = make(".nightporter-promote-cut", 120_000);
+    make(".nightporter-promote-now", 0);
     expect(sweepAbandonedJobs(config)).toEqual([cut]);
     expect([old, live, cut].map((dir) => existsSync(dir))).toEqual([false, true, true]);
   });
@@ -727,7 +727,7 @@ describe("years of data", () => {
   it("does not let an archive from a wrong clock stop the daily backup or push out the new one", async () => {
     const config = configWith({ backupKeep: 1 });
     mkdirSync(config.backupsDir, { recursive: true });
-    const wrong = path.join(config.backupsDir, "backup-2099-01-01T00-00-00-000Z.aoa");
+    const wrong = path.join(config.backupsDir, "backup-2099-01-01T00-00-00-000Z.npbak");
     writeFileSync(wrong, "x");
     utimesSync(wrong, new Date("2099-01-01"), new Date("2099-01-01"));
     expect(latestBackupAge(config)).toBeNull();
@@ -757,7 +757,7 @@ describe("years of data", () => {
       token: "value",
     });
     await source.close();
-    const input = path.join(root, "backup.aoa");
+    const input = path.join(root, "backup.npbak");
     await createBackup({ config: source.config, out: input });
     const target = configWith({ dataDir: path.join(root, "target") });
     const own = openDb(target.dbPath);

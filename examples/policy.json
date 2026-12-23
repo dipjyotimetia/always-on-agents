@@ -3,7 +3,7 @@
     { "tool": "run_command", "command": "^(df|free|uptime|uname|journalctl)( [^;&|<>`$\\\\(){}\\n\\r]*)?$", "decision": "allow", "reason": "read-only system inspection (one program, no shell operators)" },
     { "tool": "run_command", "command": "^(npm|bun|pnpm|yarn) (test|run (test|lint|typecheck|build))( [^;&|<>`$\\\\(){}\\n\\r]*)?$", "decision": "allow", "reason": "project checks" },
     { "tool": "run_command", "command": "^git (push|reset --hard|clean)", "decision": "ask", "reason": "changes history or remotes" },
-    { "tool": "write_file", "path": "/var/lib/always-on-agents/workspace/**/.env*", "decision": "deny", "reason": "no secrets files" },
+    { "tool": "write_file", "path": "/var/lib/nightporter/workspace/**/.env*", "decision": "deny", "reason": "no secrets files" },
     { "tool": "web_fetch", "host": "*.internal", "decision": "deny" },
     { "tool": "browser_navigate", "host": "*.bank.*", "decision": "deny", "reason": "no banking sites" },
     { "tool": "mcp__github__*", "decision": "ask" }
