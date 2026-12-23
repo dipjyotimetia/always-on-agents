@@ -26,7 +26,7 @@ export type Rates = {
   output: number;
   /** Cached input read (Anthropic cache hits, OpenAI cached input, Gemini context caching). */
   cacheRead?: number;
-  /** Anthropic 5-minute cache writes. */
+  /** Cache writes: Anthropic's 5-minute ones (an hour costs twice the input rate), and OpenAI's from GPT-5.6 on. */
   cacheWrite?: number;
 };
 
@@ -58,12 +58,14 @@ export type ResolvedPrice = Rates & {
  * List prices, standard tier, checked 2026-12-20 on the providers' own pages:
  *
  *   Anthropic  https://platform.claude.com/docs/en/about-claude/pricing (model pricing table;
- *              cacheWrite is the 5-minute write, which is what the runtime's cache_control uses)
+ *              cacheWrite is the 5-minute write; a 1-hour write is 2x input for every model)
  *              Model ids: https://platform.claude.com/docs/en/about-claude/models/overview and
  *              https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions
  *   OpenAI     https://developers.openai.com/api/docs/models/gpt-5.5, .../gpt-5.5-pro, .../gpt-5.4,
  *              .../gpt-5.4-mini (per-model pages) and https://developers.openai.com/api/docs/pricing
  *              (gpt-6.x). Over 272K input tokens the request pays 2x input, 1.5x output.
+ *              From GPT-5.6 on a cache write is 1.25x input (checked 2026-12-23):
+ *              https://developers.openai.com/api/docs/guides/prompt-caching
  *   Google     https://ai.google.dev/gemini-api/docs/pricing and
  *              https://ai.google.dev/gemini-api/docs/whats-new-gemini-3.8 (paid tier, text input;
  *              context-cache storage per hour is not modelled).
@@ -122,32 +124,36 @@ const BUILTIN_PRICES: readonly PriceRow[] = [
     model: "gpt-6.3-astra",
     input: 8,
     output: 40,
+    cacheWrite: 10,
     cacheRead: 0.4,
-    long: { aboveInputTokens: OPENAI_LONG, input: 16, output: 60, cacheRead: 0.8 },
+    long: { aboveInputTokens: OPENAI_LONG, input: 16, output: 60, cacheWrite: 20, cacheRead: 0.8 },
   },
   {
     provider: "openai",
     model: "gpt-6.2-sol",
     input: 2,
     output: 10,
+    cacheWrite: 2.5,
     cacheRead: 0.1,
-    long: { aboveInputTokens: OPENAI_LONG, input: 4, output: 15, cacheRead: 0.2 },
+    long: { aboveInputTokens: OPENAI_LONG, input: 4, output: 15, cacheWrite: 5, cacheRead: 0.2 },
   },
   {
     provider: "openai",
     model: "gpt-6.1-terra",
     input: 1,
     output: 5,
+    cacheWrite: 1.25,
     cacheRead: 0.05,
-    long: { aboveInputTokens: OPENAI_LONG, input: 2, output: 7.5, cacheRead: 0.1 },
+    long: { aboveInputTokens: OPENAI_LONG, input: 2, output: 7.5, cacheWrite: 2.5, cacheRead: 0.1 },
   },
   {
     provider: "openai",
     model: "gpt-6-luna",
     input: 0.1,
     output: 0.5,
+    cacheWrite: 0.125,
     cacheRead: 0.01,
-    long: { aboveInputTokens: OPENAI_LONG, input: 0.2, output: 0.75, cacheRead: 0.02 },
+    long: { aboveInputTokens: OPENAI_LONG, input: 0.2, output: 0.75, cacheWrite: 0.25, cacheRead: 0.02 },
   },
   // Google Gemini. 3.8 and 3.6 Flash are at an introductory price through 2026-12-31.
   { provider: "gemini", model: "gemini-3.8-flash", input: 0.75, output: 3.75, cacheRead: 0.075, until: "2026-12-31" },
@@ -380,11 +386,13 @@ export function costOf(usage: TokenUsage, price: ResolvedPrice): number {
   const rates: Rates = price.long && usage.inputTokens > price.long.aboveInputTokens ? price.long : price;
   const cacheRead = clampTokens(usage.cacheReadTokens);
   const cacheWrite = clampTokens(usage.cacheWriteTokens);
+  const hourWrite = Math.min(cacheWrite, clampTokens(usage.cacheWriteHourTokens));
   const input = Math.max(0, clampTokens(usage.inputTokens) - cacheRead - cacheWrite);
   const usd =
     (input * rates.input +
       cacheRead * (rates.cacheRead ?? rates.input) +
-      cacheWrite * (rates.cacheWrite ?? rates.input) +
+      (cacheWrite - hourWrite) * (rates.cacheWrite ?? rates.input) +
+      hourWrite * 2 * rates.input +
       clampTokens(usage.outputTokens) * rates.output) /
     1_000_000;
   return Number.isFinite(usd) && usd > 0 ? usd : 0;

@@ -40,6 +40,7 @@ export async function compactWithSummary(
                 { role: "user", content: renderForSummary(dropped) },
               ],
               tools: [],
+              resent: "never",
               signal,
             },
             { config, agent: "compaction", purpose: "compaction" },

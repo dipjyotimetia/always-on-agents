@@ -204,7 +204,7 @@ export function searchNotes(
 /** Measured: docs/architecture.md, "Why there is no vector or graph store". */
 const RECALL_LIMIT = 8;
 const RECALL_CHARS = 4_000;
-const RECALLED = /\n*<<<RECALLED_NOTES>>>[\s\S]*?<<<END_RECALLED_NOTES>>>/g;
+const RECALLED = /\n*<<<(RECALLED_NOTES|RUNTIME_NOTES)>>>[\s\S]*?<<<END_\1>>>/g;
 
 /**
  * Notes that match what the operator wrote, for the run's prompt. SEEN is the
@@ -234,7 +234,7 @@ export function recallNotes(db: Db, memoryDir: string, said: string, seen: reado
   ].join("\n");
 }
 
-/** A message without the notes recalled for it, so that session search finds what was said and not what was looked up. */
+/** A message without the notes recalled for it and what the runtime added, so that session search finds what was said and not what was looked up. */
 export function withoutRecall(text: string): string {
   return text.replace(RECALLED, "");
 }

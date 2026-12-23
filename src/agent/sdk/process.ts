@@ -47,6 +47,8 @@ export function sdkEnv(config: Config, sdkHome: string): Record<string, string> 
         ? { ANTHROPIC_API_KEY: config.anthropicApiKey }
         : {}),
     ...(config.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: config.anthropicBaseUrl } : {}),
+    // On a Claude plan the SDK chooses: an hour while the plan lasts, then five minutes.
+    ...(config.claudeOauthToken ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: config.promptCacheTtl }),
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(config.subagentMaxDepth),
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(config.subagentConcurrency),
   };

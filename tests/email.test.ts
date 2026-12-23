@@ -533,8 +533,8 @@ describe("agentmail connector", () => {
     await connector.poll();
     await connector.poll();
     await runtime.runOnce();
-    const system = steps[0]!.messages[0]!.content;
-    expect(system).toContain("inReplyTo");
+    const [, notes] = steps[0]!.messages[1]!.content.split("<<<RUNTIME_NOTES>>>");
+    expect(notes).toContain("inReplyTo");
     const deferred = runtime.db
       .query<{ id: string; tool_name: string }, []>("SELECT id, tool_name FROM deferred_calls")
       .get()!;

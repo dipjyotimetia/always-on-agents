@@ -89,6 +89,9 @@ describe("price resolution", () => {
     expect(
       costOf({ inputTokens: 1000, outputTokens: 0, cacheReadTokens: 600, cacheWriteTokens: 100 }, sonnet),
     ).toBeCloseTo((300 * 2 + 600 * 0.1 + 100 * 2.5) / 1e6, 12);
+    // Of 100 written, 60 are kept for an hour, at twice the input price.
+    const written = { inputTokens: 100, outputTokens: 0, cacheWriteTokens: 100, cacheWriteHourTokens: 60 };
+    expect(costOf(written, sonnet)).toBeCloseTo((40 * 2.5 + 60 * 4) / 1e6, 12);
   });
 
   it("lets pricing.json override, by prefix and longest match, and keeps the last good copy", () => {

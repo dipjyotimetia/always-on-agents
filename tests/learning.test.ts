@@ -213,7 +213,7 @@ describe("learning", () => {
     expect(text(learned?.messages, "user")).toContain("operator: My sister Mira visits on Friday");
     expect(lastRun(rt)).toMatchObject({ outcome: "silence", agent: "memory" });
     await say(rt, "chat:b", "hi");
-    expect(text(inputs.at(-1)?.messages, "system")).toContain("The operator's sister is Mira");
+    expect(text(inputs.at(-1)?.messages, "user")).toContain("The operator's sister is Mira");
   });
 
   it("reads each message once, and calls no model when nothing is new", async () => {

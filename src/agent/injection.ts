@@ -56,6 +56,21 @@ export function currentTime(now = new Date()): string {
   return `Current time: ${part({ weekday: "long" })} ${date} ${clock} (${timeZone}).`;
 }
 
+/**
+ * What the runtime itself has to say about this run. It stands next to the events and not in the system
+ * prompt, which must stay the same for the provider to find the conversation in its cache.
+ */
+export function runtimeNotes(notes: readonly string[]): string {
+  const said = notes.filter(Boolean);
+  if (said.length === 0) return "";
+  return [
+    "<<<RUNTIME_NOTES>>>",
+    "From the runtime you work in, about the events above. Follow these.",
+    ...said,
+    "<<<END_RUNTIME_NOTES>>>",
+  ].join("\n");
+}
+
 /** The agent's notes that match what the operator wrote in these events. Nothing else can choose what is recalled. */
 export function recalledFor(
   db: Db,

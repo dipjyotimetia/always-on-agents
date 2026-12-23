@@ -224,7 +224,7 @@ describe("goals", () => {
     expect(evaluatePolicy(DEFAULT_POLICY, { tool: "set_goal", args: {}, tainted: true }).decision).toBe("ask");
     expect(evaluatePolicy(DEFAULT_POLICY, { tool: "set_goal", args: {}, tainted: false }).decision).toBe("allow");
     const brain = scripted((input) => {
-      if (systemText(input).includes("An operator decision")) return silence("goal saved");
+      if (lastUser(input).includes("An operator decision")) return silence("goal saved");
       return { type: "tool_calls", toolCalls: [call("set_goal", { slug: "from-web", outcome: "o", done_when: "d" })] };
     });
     const rt = start({}, brain);
@@ -595,7 +595,7 @@ describe("forked tasks", () => {
     const brain = scripted((input) => {
       const system = systemText(input);
       if (system.includes("background task")) return { type: "message", content: "fork report" };
-      if (system.includes("An operator decision")) return silence("fork queued");
+      if (lastUser(input).includes("An operator decision")) return silence("fork queued");
       const results = input.messages.filter((m) => m.role === "tool").length;
       if (results === 0) return { type: "tool_calls", toolCalls: [call("read_memory", { path: "index.md" })] };
       return {

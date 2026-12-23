@@ -79,6 +79,7 @@ Restart the agent to apply it (`nightporter service restart`). A misspelled name
 | `CLAUDE_CODE_OAUTH_TOKEN` | unset | Token of your Claude subscription, for `ENGINE=claude-agent-sdk` only. That engine uses it instead of `ANTHROPIC_API_KEY` when both are set. See [API key or subscription](#api-key-or-subscription). |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-6` | Anthropic model. `claude-opus-5-6` is stronger at twice the price, and needs an Anthropic organization with 30-day data retention. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic API base URL. |
+| `PROMPT_CACHE_TTL` | `1h` | How long Claude's prompt cache keeps a conversation between messages: `1h` or `5m`. See [Prompt caching](#prompt-caching). |
 | `OPENAI_AUTH` | `api-key` | What pays for OpenAI calls: `api-key`, or `chatgpt` for your ChatGPT plan, after `nightporter chatgpt login`. See [API key or subscription](#api-key-or-subscription). |
 | `OPENAI_API_KEY` | unset | OpenAI key. Not used with `OPENAI_AUTH=chatgpt`. |
 | `OPENAI_MODEL` | `gpt-5.5` | OpenAI model. |
@@ -360,6 +361,23 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 
 Like the rest of `DATA_DIR`, `backups/` is out of reach of the agent's file tools and hidden from sandboxed commands. Back up with `nightporter backup`, not by copying `runtime.db` while the service runs: a copy without its `-wal` file can be missing recent writes. See [Backup and restore](backup-and-restore.md).
 
+## Prompt caching
+
+Each model call sends the whole conversation again. Providers charge much less for the part of a prompt they have just seen, from its start up to the first change: for Claude Sonnet 5.6, a twentieth of the input price. The runtime therefore keeps everything before the newest message the same from call to call, and asks for caching where a provider wants to be asked:
+
+| Provider | What is cached | What the runtime sends |
+| --- | --- | --- |
+| Anthropic | Tools, memory, instructions and conversation | A cache breakpoint at the end of each |
+| OpenAI, API key | The same | A fixed `prompt_cache_key`, and from GPT-5.6 on a breakpoint after the memory and after the instructions. OpenAI marks the end of the conversation itself. Neither is sent to another `OPENAI_BASE_URL` |
+| OpenAI, ChatGPT plan | Whatever OpenAI caches by itself | Nothing |
+| Gemini | Whatever Gemini caches by itself, from 2,048 or 4,096 tokens on, depending on the model | Nothing |
+| OpenRouter | Depends on the model's provider | A fixed `prompt_cache_key`, which keeps a model's calls at one provider, and breakpoints for `anthropic/` models |
+| Claude Agent SDK engine | The same as for Anthropic | The SDK sets the breakpoints |
+
+`PROMPT_CACHE_TTL` applies to Claude: directly, through OpenRouter, and in the Agent SDK engine with an API key. Writing to the cache costs 1.25 times the input price for five minutes (`5m`) and twice the input price for an hour (`1h`, the default). Each use starts the time again. An hour pays off when you answer after more than five minutes. Choose `5m` if messages come either within minutes or hours apart. Subagents, background tasks and memory routines always use five minutes, because nothing continues their conversation later. The summary call that shortens a long conversation is not cached. With a Claude plan, the SDK chooses the time itself.
+
+The cache starts over when the model, the tools (an MCP server added or offline), the profile or the list of notes changes, and when a long conversation is shortened. To see what was read from the cache, look at the cache token counts on the `chat` spans in your [traces](observability.md).
+
 ## Model prices
 
 Every model call is costed at the price of the provider and model that answered it: the main model, a `BRAIN_FALLBACK` provider that took over, a custom agent's or subagent's `model:`, and the compaction summary. Those costs are summed per run into `run_log.cost_usd`, the `usage` report, the spend wallet's charge (a run that costs more than its hold takes the rest from the wallet, down to zero), the `nightporter.run.cost` metric and the span attributes. The Claude Agent SDK engine reports its own cost per run, and that number is used as is.
@@ -370,7 +388,7 @@ A price is found in this order:
 2. the built-in table in [`src/ops/pricing.ts`](../src/ops/pricing.ts): list prices for current Anthropic, OpenAI and Gemini models, with the pages they came from and the date they were checked (the mock brain is free);
 3. for any other model, a cautious fallback of $3 per million input tokens and $15 per million output tokens. Add the model to `pricing.json` for exact figures.
 
-A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-4-5-20251001`, `gpt-5.5-2026-04-23`), or, when the id ends in `*`, by prefix; the longest match wins. An unlisted variant does not borrow a sibling's price (`gpt-5.4-nano` is not priced as `gpt-5.4`): it uses the fallback, and `doctor` warns about it. Cached input is priced at the cache rate when the provider reports it (Anthropic cache reads and writes, OpenAI cached input, Gemini cached content), and rows can carry a higher long-prompt tier. Batch, priority, fast-mode and data-residency surcharges are not modelled.
+A row matches a model by its exact id, by a dated snapshot of it (`claude-haiku-4-5-20251001`, `gpt-5.5-2026-04-23`), or, when the id ends in `*`, by prefix; the longest match wins. An unlisted variant does not borrow a sibling's price (`gpt-5.4-nano` is not priced as `gpt-5.4`): it uses the fallback, and `doctor` warns about it. Cached input is priced at the cache rate when the provider reports it (Anthropic and OpenAI cache reads and writes, Gemini cached content; `cacheWrite` is Anthropic's five-minute rate, and a one-hour write counts as twice `input`), and rows can carry a higher long-prompt tier. Batch, priority, fast-mode and data-residency surcharges are not modelled.
 
 `pricing.json` is re-read whenever it changes, like `policy.json`. A broken edit is logged and the last good copy stays in use. Prices are USD per million tokens; keys are `model`, `model*`, `provider/model` or `provider/model*`:
 

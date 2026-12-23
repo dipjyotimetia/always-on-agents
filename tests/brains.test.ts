@@ -100,8 +100,8 @@ describe("official SDK brains", () => {
       text: PREFIX,
       cache_control: { type: "ephemeral" },
     });
-    expect(system[1]).toMatchObject({ type: "text" });
-    expect(JSON.stringify(system[1])).not.toContain("cache_control");
+    expect(system[1]).toMatchObject({ type: "text", cache_control: { type: "ephemeral" } });
+    expect(customTools.filter((tool) => tool.cache_control)).toEqual(customTools.slice(-1));
     expect(String(system[1]?.text)).toContain("already told the user");
     expect(String(system[1]?.text)).not.toContain(PREFIX);
 
@@ -112,6 +112,7 @@ describe("official SDK brains", () => {
     if (!Array.isArray(toolResult?.content)) throw new Error("tool results not merged");
     expect(toolResult.content).toHaveLength(2);
     expect(toolResult.content.every((part) => part.type === "tool_result")).toBe(true);
+    expect(toolResult.content.map((part) => "cache_control" in part)).toEqual([false, true]);
 
     expect(output).toMatchObject({
       type: "tool_calls",

@@ -333,7 +333,7 @@ async function completeSubagentTurn(attempt: Attempt, turn: number): Promise<Bra
   const { output, usage } = await abortable(parent.signal, () =>
     tracedComplete(
       brain,
-      { messages, tools, signal: parent.signal },
+      { messages, tools, signal: parent.signal, resent: "run" },
       { config: parent.config, agent: def.name, purpose: "subagent", turn, depth: child.depth },
     ),
   );

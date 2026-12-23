@@ -45,6 +45,8 @@ export const PROVIDER_KEY_ENV = {
   openrouter: "OPENROUTER_API_KEY",
 } as const satisfies Record<Exclude<ResolvedBrain, "mock">, string>;
 const OPENAI_AUTHS = ["api-key", "chatgpt"] as const;
+/** The two lifetimes Anthropic offers. */
+const PROMPT_CACHE_TTLS = ["5m", "1h"] as const;
 const ENGINES = MODEL_ENGINES;
 const SANDBOX_MODES = ["auto", "bwrap", "docker", "none"] as const;
 const DISCORD_APPROVAL_MODES = ["on", "deny-only", "off"] as const;
@@ -58,6 +60,7 @@ function envBrainList(name: string): ResolvedBrain[] {
 }
 
 export type OpenAiAuth = (typeof OPENAI_AUTHS)[number];
+export type PromptCacheTtl = (typeof PROMPT_CACHE_TTLS)[number];
 export type EngineKind = (typeof ENGINES)[number];
 export type SandboxMode = (typeof SANDBOX_MODES)[number];
 /** What the Discord approval buttons may do: approve and deny, only deny, or nothing. */
@@ -179,6 +182,8 @@ export interface ModelConfig {
   brainFallback: ResolvedBrain[];
   maxBudgetUsdPerRun: number;
   compactWithModel: boolean;
+  /** How long Anthropic keeps a cached conversation. An hour costs more to write and outlasts pauses between messages. */
+  promptCacheTtl: PromptCacheTtl;
   /** Fallback USD per million input tokens, for models with no specific price (see src/ops/pricing.ts). */
   costPerMTokIn: number;
   /** Fallback USD per million output tokens. */
@@ -528,8 +533,16 @@ function modelConfig(overrides: Partial<Config>, dataDir: string): ModelConfig {
     openrouterModel: overrides.openrouterModel ?? envString("OPENROUTER_MODEL") ?? "anthropic/claude-sonnet-5.6",
     engine: overrides.engine ?? envEnum("ENGINE", ENGINES, "native"),
     brainFallback: overrides.brainFallback ?? envBrainList("BRAIN_FALLBACK"),
+    ...costConfig(overrides, dataDir),
+  };
+}
+
+/** What decides the price of model calls, whichever provider answers. */
+function costConfig(overrides: Partial<Config>, dataDir: string) {
+  return {
     maxBudgetUsdPerRun: overrides.maxBudgetUsdPerRun ?? envBudget("MAX_BUDGET_USD_PER_RUN", 2),
     compactWithModel: overrides.compactWithModel ?? true,
+    promptCacheTtl: overrides.promptCacheTtl ?? envEnum("PROMPT_CACHE_TTL", PROMPT_CACHE_TTLS, "1h"),
     costPerMTokIn: overrides.costPerMTokIn ?? 3,
     costPerMTokOut: overrides.costPerMTokOut ?? 15,
     pricingPath: path.join(dataDir, "pricing.json"),

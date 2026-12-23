@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
+import type { PromptCacheTtl } from "../../core/config.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 import { parseJsonObject, recordOrEmpty } from "../../util/json.js";
+import { cacheControl } from "./anthropic.js";
 import { calledToolName } from "./tool-name.js";
 
 export type OpenAiBrainOptions = {
@@ -10,11 +12,23 @@ export type OpenAiBrainOptions = {
   baseUrl?: string | undefined;
   /** The reply says what the call cost, as OpenRouter's does. */
   billsUsage?: boolean;
-  /** Marks the end of the stable prefix, for a server that caches nothing without a mark. */
-  markPrefix?: boolean;
+  caching?: OpenAiCaching;
   /** Injected for tests. Production builds an official OpenAI client. */
   client?: OpenAiChatClient;
 };
+
+/**
+ * How the server caches prompts. Any server may do it on its own; a field it does not know can make it refuse
+ * the request, so by default none is sent.
+ * - `openai`: calls with one key go where the prompt was cached. From GPT-5.6 on, breakpoints can be set as well.
+ * - `openrouter`: the key keeps a model's calls at one provider, which holds the cache.
+ * - `openrouter-claude`: Claude there also caches nothing without a mark. `ttl` as in the Anthropic brain.
+ */
+export type OpenAiCaching =
+  { style: "openai" } | { style: "openrouter" } | { style: "openrouter-claude"; ttl: PromptCacheTtl };
+
+/** One key for the whole agent, because its conversations start with the same prompt. It names no one. */
+const CACHE_KEY = "nightporter";
 
 export interface OpenAiChatClient {
   chat: {
@@ -40,7 +54,8 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
       const response = await client.chat.completions.create(
         {
           model: opts.model,
-          messages: toOpenAiMessages(input, opts.markPrefix === true),
+          messages: toOpenAiMessages(input, systemMark(input, opts)),
+          ...cacheFields(input, opts),
           ...(input.tools.length > 0
             ? {
                 tools: input.tools.map((tool) => ({
@@ -59,10 +74,12 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
 
       const choice = response.choices[0]?.message;
       const cached = response.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+      const written = response.usage?.prompt_tokens_details?.cache_write_tokens ?? 0;
       const usage = {
         inputTokens: response.usage?.prompt_tokens ?? 0,
         outputTokens: response.usage?.completion_tokens ?? 0,
         ...(cached > 0 ? { cacheReadTokens: cached } : {}),
+        ...(written > 0 ? { cacheWriteTokens: written } : {}),
         ...(opts.billsUsage ? billed(response.usage) : {}),
       };
       const toolCalls: ToolCall[] = (choice?.tool_calls ?? []).flatMap((call) => {
@@ -116,17 +133,43 @@ function billed(usage: unknown): { costUsd?: number } {
   return { costUsd: cost + (ownKey === true && typeof upstream === "number" ? upstream : 0) };
 }
 
-function toOpenAiMessages(input: BrainInput, markPrefix: boolean): OpenAI.Chat.ChatCompletionMessageParam[] {
+/** GPT-5.6 and later bill cache writes and take breakpoints. Earlier models refuse the fields. */
+const takesBreakpoints = (model: string) => /^gpt-(5\.([6-9]|\d\d)|[6-9])/.test(model);
+
+type SystemMark = Pick<OpenAI.Chat.ChatCompletionContentPartText, "prompt_cache_breakpoint"> &
+  ReturnType<typeof cacheControl>;
+
+/** Marks the end of each system message. The server marks the end of the conversation itself. */
+function systemMark(input: BrainInput, { caching, model }: OpenAiBrainOptions): SystemMark | undefined {
+  if (input.resent === "never") return undefined;
+  if (caching?.style === "openrouter-claude") return cacheControl(input, caching.ttl);
+  if (caching?.style === "openai" && takesBreakpoints(model)) return { prompt_cache_breakpoint: { mode: "explicit" } };
+  return undefined;
+}
+
+function cacheFields(input: BrainInput, { caching, model }: OpenAiBrainOptions) {
+  if (!caching) return {};
+  if (input.resent === "never")
+    // Explicit breakpoints only, and there are none: nothing is written.
+    return caching.style === "openai" && takesBreakpoints(model)
+      ? { prompt_cache_options: { mode: "explicit" as const } }
+      : {};
+  return {
+    prompt_cache_key: CACHE_KEY,
+    ...(caching.style === "openrouter-claude" ? cacheControl(input, caching.ttl) : {}),
+  };
+}
+
+function toOpenAiMessages(input: BrainInput, mark: SystemMark | undefined): OpenAI.Chat.ChatCompletionMessageParam[] {
   const out: OpenAI.Chat.ChatCompletionMessageParam[] = [];
   const prefix = input.cacheableSystemPrefix?.trim();
-  if (prefix) {
-    const marked = { type: "text" as const, text: prefix, cache_control: { type: "ephemeral" } };
-    out.push({ role: "system", content: markPrefix ? [marked] : prefix });
-  }
+  const pushSystem = (text: string) =>
+    out.push({ role: "system", content: mark && text.trim() ? [{ type: "text", text, ...mark }] : text });
+  if (prefix) pushSystem(prefix);
 
   for (const message of input.messages) {
     if (message.role === "system") {
-      out.push({ role: "system", content: message.content });
+      pushSystem(message.content);
       continue;
     }
     if (message.role === "user") {

@@ -126,7 +126,7 @@ describe("empty replies", () => {
     await brain.complete({ messages, tools: [] });
     expect(list(bodies[0], "messages")).toEqual([
       { role: "user", content: "a" },
-      { role: "user", content: "b" },
+      { role: "user", content: [{ type: "text", text: "b", cache_control: { type: "ephemeral" } }] },
     ]);
   });
 });
@@ -440,7 +440,12 @@ describe("a retry after an attempt that failed", () => {
         return prompts.length === 1 ? Promise.reject(first) : Promise.resolve({ type: "message", content: "done" });
       },
     };
-    insertEvent(runtime.db, { source: "cli", sourceId: `r${++seq}`, sessionKey: "s", payload: { text: "hello" } });
+    insertEvent(runtime.db, {
+      source: "cli",
+      sourceId: `r${++seq}`,
+      sessionKey: `s${seq}`,
+      payload: { text: "hello" },
+    });
     const pass = () => runWorker({ db: runtime.db, config: runtime.config, brain, once: true });
     await pass();
     runtime.db.run("UPDATE events SET next_attempt_at = NULL");
