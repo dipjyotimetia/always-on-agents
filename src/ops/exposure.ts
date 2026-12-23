@@ -1,5 +1,5 @@
 import { isLoopbackHost, isWildcardHost, runningInContainer, type Config } from "../core/config.js";
-import { isTailnetAddress, type TailnetSelf, type TailnetServe, type TailscaleClient } from "../http/tailscale.js";
+import { isTailnetAddress, type TailnetSelf, type TailnetServe, type TailscaleClient } from "./tailscale.js";
 import type { ExposureFinding, ExposureReport, ListenerView } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 

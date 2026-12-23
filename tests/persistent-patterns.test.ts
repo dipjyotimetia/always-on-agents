@@ -22,7 +22,7 @@ import { findRoutine, saveRoutine, setRoutinePaused, testRoutine } from "../src/
 import { skillSchedule } from "../src/memory/skills.js";
 import { resolveDeferredCall } from "../src/permissions/defer.js";
 import { completeExchanges, parseTranscript } from "../src/agent/transcript.js";
-import { HEARTBEAT_ROUTINE } from "../src/agent/heartbeat.js";
+import { HEARTBEAT_ROUTINE } from "../src/timers/heartbeat.js";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
 
 let root: string;

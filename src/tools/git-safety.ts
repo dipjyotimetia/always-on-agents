@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
-import { realResolve } from "./fs.js";
+import { realResolve } from "../util/paths.js";
 import { workspaceCwd } from "./sandbox.js";
 
 /**

@@ -10,7 +10,7 @@ import type { ExposureReport } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
 import { liveLeases } from "../ops/backup.js";
-import type { installationDoctor } from "../ops/installation.js";
+import type { installationDoctor } from "./installation.js";
 import type { ExportStatus } from "../ops/otlp.js";
 import { checkProvider } from "../ops/provider-check.js";
 import { diskUsage } from "../ops/system.js";

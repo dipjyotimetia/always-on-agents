@@ -12,7 +12,7 @@ import { freshTimestamp } from "../src/webhooks/verify.js";
 import { nodeAllowed } from "../src/http/auth.js";
 import { clientKey } from "../src/http/operator.js";
 import { setPassword } from "../src/operator/sessions.js";
-import { parseServeConfig, type TailnetIdentity, type TailscaleClient } from "../src/http/tailscale.js";
+import { parseServeConfig, type TailnetIdentity, type TailscaleClient } from "../src/ops/tailscale.js";
 import { assessExposure } from "../src/ops/exposure.js";
 import { parseMeminfo, SystemMonitor } from "../src/ops/system.js";
 import { createDiscordAdapter } from "../src/gateway/discord.js";

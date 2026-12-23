@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
-import { screenForInjection } from "../agent/injection.js";
+import { screenForInjection } from "../policy/untrusted.js";
 import type { Config } from "../core/config.js";
 import { nowIso, withTransaction, type Db } from "../core/db.js";
 import type { SuspicionFlag, ToolCallOutcome } from "../http/ui/types.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { hardlineViolation } from "../policy/policy.js";
-import { realResolve } from "../tools/fs.js";
+import { realResolve } from "../util/paths.js";
 import { isPrivateAddress } from "../tools/web.js";
 import { recordOrEmpty, stringField } from "../util/json.js";
 import { checkChain, GENESIS, recordAudit, verifyAudit, type AuditCheck } from "./audit.js";

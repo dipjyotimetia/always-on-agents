@@ -1,4 +1,4 @@
-import type { Db } from "../core/db.js";
+import type { Db } from "./db.js";
 
 type RateLimitRow = { window_start: number; count: number };
 

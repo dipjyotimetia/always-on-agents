@@ -11,7 +11,7 @@ import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { isSessionTainted } from "../src/core/db.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { assessExposure } from "../src/ops/exposure.js";
-import { installationDoctor } from "../src/ops/installation.js";
+import { installationDoctor } from "../src/cli/installation.js";
 import { submitApproval } from "../src/permissions/defer.js";
 
 let root: string;

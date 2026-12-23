@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { Db } from "../core/db.js";
+import { type Db, nowIso } from "../core/db.js";
 import type {
   DiscoveredServer,
   ElicitationField,
@@ -8,7 +8,6 @@ import type {
   PublicElicitation,
   PublicMcpServer,
 } from "../http/ui/types.js";
-import { nowIso } from "../core/db.js";
 import { openText, sealText } from "../vault/seal.js";
 import {
   asRecord,

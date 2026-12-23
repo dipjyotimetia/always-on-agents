@@ -4,7 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Config } from "../core/config.js";
-import { realResolve } from "./fs.js";
+import { realResolve } from "../util/paths.js";
 
 const exec = promisify(execFile);
 

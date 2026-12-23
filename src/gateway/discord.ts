@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config, DiscordApprovalMode } from "../core/config.js";
-import { checkRateLimit } from "../http/ratelimit.js";
+import { checkRateLimit } from "../core/ratelimit.js";
 import { webSocketProxy } from "../tools/proxy.js";
 import type { Db } from "../core/db.js";
 import { insertEvent } from "../inbox/store.js";

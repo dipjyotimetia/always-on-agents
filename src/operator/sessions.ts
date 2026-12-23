@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { log } from "../ops/log.js";
-import { secretsEqual } from "../http/auth.js";
+import { secretsEqual } from "../util/secrets-equal.js";
 
 export const PASSWORD_FILE = "operator.argon2";
 export const SESSION_SECONDS = 24 * 60 * 60;

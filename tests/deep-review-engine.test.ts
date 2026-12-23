@@ -6,7 +6,7 @@ import { createAnthropicBrain } from "../src/agent/brains/anthropic.js";
 import { sendingWholeCharacters, withFallback } from "../src/agent/brains/factory.js";
 import { createGeminiBrain } from "../src/agent/brains/gemini.js";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
-import { wrapUntrusted } from "../src/agent/injection.js";
+import { wrapUntrusted } from "../src/policy/untrusted.js";
 import { compactWithSummary, runAgent, type RunResult } from "../src/agent/loop.js";
 import { buildSummary, compactMessages, parseTranscript } from "../src/agent/transcript.js";
 import type { AgentMessage, Brain, BrainInput, BrainOutput } from "../src/agent/types.js";

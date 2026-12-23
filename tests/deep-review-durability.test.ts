@@ -16,7 +16,7 @@ import { PRUNE_BATCH, pruneHistory } from "../src/ops/retention.js";
 import { runDispatcher } from "../src/outbox/dispatcher.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
-import { nextCronTime } from "../src/timers/cron.js";
+import { nextCronTime } from "../src/util/cron.js";
 import { createFollowup, createSchedule, fireDueTimers } from "../src/timers/store.js";
 import {
   fundAccount,

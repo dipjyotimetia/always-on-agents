@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { parseFrontmatter } from "../agent/custom-agents.js";
+import { parseFrontmatter } from "../util/frontmatter.js";
 import { GOAL_SLUG, GOAL_STATUSES, type Goal, type GoalStatus } from "../http/ui/types.js";
 import { ensureMemoryLayout, GOALS_DIR, readProvenance, writeMemoryFile, type MemoryProvenance } from "./store.js";
 import { InputError } from "../util/errors.js";

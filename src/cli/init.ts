@@ -6,7 +6,7 @@ import { openDb } from "../core/db.js";
 import { buildInfo } from "../core/build-info.js";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { checkProvider } from "../ops/provider-check.js";
-import { passwords, prompt } from "../operator/cli.js";
+import { passwords, prompt } from "./remote.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";

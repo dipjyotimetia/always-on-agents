@@ -2,12 +2,12 @@ import { randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { BrainKind, ResolvedBrain } from "../agent/brains/label.js";
+import type { BrainKind, ResolvedBrain } from "../agent/types.js";
 import { MODEL_ENGINES } from "../http/ui/types.js";
-import { proxyList } from "../http/proxy-trust.js";
+import { proxyList } from "../util/ip.js";
 import { applyStoredChoice } from "./model-choice.js";
 import { applyStoredKeys } from "./stored-keys.js";
-import { nextCronTime } from "../timers/cron.js";
+import { nextCronTime } from "../util/cron.js";
 
 /**
  * Every variable the runtime has asked for, and whether it holds a secret.

@@ -1,5 +1,5 @@
-import { log } from "../ops/log.js";
-import { errorMessage } from "./errors.js";
+import { log } from "./log.js";
+import { errorMessage } from "../util/errors.js";
 
 /** Below TimeoutStopSec in the systemd unit (cli/service.ts), so the log says why. */
 const STOP_LIMIT_MS = 30_000;

@@ -11,7 +11,7 @@ import { inboxAccount, walletView } from "../wallet/ledger.js";
 import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
 import { databaseSummary } from "./data.js";
-import { installationDoctor } from "../ops/installation.js";
+import { installationDoctor } from "./installation.js";
 import { describeChecks, healthChecks } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/control.js";

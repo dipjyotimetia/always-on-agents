@@ -29,7 +29,7 @@ import { appVersion } from "../src/core/version.js";
 import { BACKUP_EVERY_MS, backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
 import { listArchives, verifyBackup } from "../src/ops/backup.js";
 import { assessExposure } from "../src/ops/exposure.js";
-import { installationDoctor } from "../src/ops/installation.js";
+import { installationDoctor } from "../src/cli/installation.js";
 import { checkProvider } from "../src/ops/provider-check.js";
 import {
   assetName,

@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { Brain, BrainInput, BrainOutput } from "../src/agent/types.js";
 import { sdkEnv } from "../src/agent/sdk-engine.js";
 import { withFallback } from "../src/agent/brains/factory.js";
-import { wrapUntrusted } from "../src/agent/injection.js";
+import { wrapUntrusted } from "../src/policy/untrusted.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";

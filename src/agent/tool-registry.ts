@@ -16,7 +16,7 @@ import { listTasks, stopTask, taskLine } from "../inbox/tasks.js";
 import { proposeSkill, readSkill } from "../memory/skills.js";
 import { searchTranscripts } from "../memory/search.js";
 import type { AgentMessage, ToolCall, ToolDef, ToolInputSchema, ToolResult } from "./types.js";
-import { wrapUntrusted } from "./injection.js";
+import { wrapUntrusted } from "../policy/untrusted.js";
 import {
   goalLine,
   GOAL_LIMITS,

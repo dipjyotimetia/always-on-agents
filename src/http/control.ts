@@ -3,7 +3,7 @@ import { HttpError } from "./errors.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Config } from "../core/config.js";
+import { type Config, assertRunnable } from "../core/config.js";
 import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import { listTasks, stopTask } from "../inbox/tasks.js";
@@ -47,7 +47,7 @@ import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
-import type { TailscaleClient } from "./tailscale.js";
+import type { TailscaleClient } from "../ops/tailscale.js";
 import type { Health } from "../ops/health.js";
 import { databaseSize, diskUsage, loopStatus, queueStatus, SystemMonitor } from "../ops/system.js";
 import { latestBackupAge } from "../ops/auto-backup.js";
@@ -83,7 +83,6 @@ import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { sdkSandboxProblem } from "../agent/sdk-engine.js";
 import { resolveSandbox } from "../tools/sandbox.js";
 import { defaultModel } from "../agent/brains/label.js";
-import { assertRunnable } from "../core/config.js";
 import {
   chooseModel,
   dropModelChoice,

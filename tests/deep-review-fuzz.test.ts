@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DEFAULT_POLICY, evaluatePolicy, hardlineViolation, loadPolicy } from "../src/policy/policy.js";
 import { SecretBroker } from "../src/secrets/broker.js";
-import { nextCronTime, parseCron } from "../src/timers/cron.js";
+import { nextCronTime, parseCron } from "../src/util/cron.js";
 import { outlineText } from "../src/tools/outline.js";
 import { htmlToText } from "../src/tools/web.js";
 

@@ -1,10 +1,8 @@
 import type { Config } from "../../core/config.js";
+import type { ResolvedBrain } from "../types.js";
 
 // Which provider and model a config means, without loading any provider's SDK:
 // the control API and most CLI commands only need the name.
-
-export type BrainKind = "auto" | "mock" | "anthropic" | "openai" | "gemini" | "openrouter";
-export type ResolvedBrain = Exclude<BrainKind, "auto">;
 
 /**
  * auto prefers Anthropic, then OpenAI, Gemini and OpenRouter, and otherwise the offline mock.

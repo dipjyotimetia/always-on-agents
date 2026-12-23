@@ -7,7 +7,7 @@ import path from "node:path";
 import { readEnvFile, updateEnvFile } from "../src/cli/env-file.js";
 import { renderUnits } from "../src/cli/service.js";
 import { updateCommand } from "../src/cli/update.js";
-import { createTailscaleClient } from "../src/http/tailscale.js";
+import { createTailscaleClient } from "../src/ops/tailscale.js";
 import { previousPath } from "../src/ops/update.js";
 import { SecretBroker } from "../src/secrets/broker.js";
 import { loadSecretCatalog } from "../src/secrets/catalog.js";

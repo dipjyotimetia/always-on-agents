@@ -10,7 +10,8 @@ import { resolveDeferredCall, getDeferredCall } from "../src/permissions/defer.j
 import { acquireLease, heartbeatLease } from "../src/worker/lease.js";
 import { claimPendingOutbox } from "../src/outbox/store.js";
 import { compactMessages } from "../src/agent/loop.js";
-import { screenForInjection, eventsPrompt, wrapUntrusted } from "../src/agent/injection.js";
+import { eventsPrompt } from "../src/agent/injection.js";
+import { screenForInjection, wrapUntrusted } from "../src/policy/untrusted.js";
 import { verifyProgressFile } from "../src/memory/verify.js";
 import { writeMemoryFile } from "../src/memory/store.js";
 import { createIngressServer } from "../src/http/server.js";

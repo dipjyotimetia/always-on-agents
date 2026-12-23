@@ -11,7 +11,35 @@ import { loadPolicy, type Policy } from "../../policy/policy.js";
 import { describeRule, standingRuleFor, type RuleDraft, type StandingRule } from "../../policy/rules.js";
 import { resolveSandbox } from "../../tools/sandbox.js";
 import { listAudit } from "../../ops/audit.js";
-import { SUSPICION_FLAGS } from "./types.js";
+import {
+  SUSPICION_FLAGS,
+  type ToolCallRow,
+  type ApprovalContext,
+  type ApprovalRow,
+  type AuditRow,
+  type CatalogResponse,
+  type EventRow,
+  type GoalsResponse,
+  type MemoryFileResponse,
+  type MemoryFileRow,
+  type OutboxRow,
+  type OutreachResponse,
+  type PolicyView,
+  type RoutineRow,
+  type RoutineRunRow,
+  type RoutineWithLastRun,
+  type SchedulesResponse,
+  type StandingRuleRow,
+  type SecretsView,
+  type SessionDetail,
+  type SessionEventRow,
+  type SessionListRow,
+  type SessionRunRow,
+  type TimerRow,
+  type TranscriptEntry,
+  type UsageResponse,
+  type WalletView,
+} from "./types.js";
 import { listToolCalls, type ToolCallFilter } from "../../ops/tool-log.js";
 import { canTrigger, readTrigger } from "../../timers/triggers.js";
 import { listSecretAccess, type SecretBroker } from "../../secrets/broker.js";
@@ -24,37 +52,9 @@ import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../
 import { errorMessage, InputError } from "../../util/errors.js";
 import { traceUrl } from "../../ops/telemetry.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
-import { HEARTBEAT_ROUTINE } from "../../agent/heartbeat.js";
+import { HEARTBEAT_ROUTINE } from "../../timers/heartbeat.js";
 import { listGoals, MAX_ACTIVE_GOALS } from "../../memory/goals.js";
 import { listOffers, outreachState } from "../../outbox/offers.js";
-import type {
-  ToolCallRow,
-  ApprovalContext,
-  ApprovalRow,
-  AuditRow,
-  CatalogResponse,
-  EventRow,
-  GoalsResponse,
-  MemoryFileResponse,
-  MemoryFileRow,
-  OutboxRow,
-  OutreachResponse,
-  PolicyView,
-  RoutineRow,
-  RoutineRunRow,
-  RoutineWithLastRun,
-  SchedulesResponse,
-  StandingRuleRow,
-  SecretsView,
-  SessionDetail,
-  SessionEventRow,
-  SessionListRow,
-  SessionRunRow,
-  TimerRow,
-  TranscriptEntry,
-  UsageResponse,
-  WalletView,
-} from "./types.js";
 
 export type {
   ApprovalRow,

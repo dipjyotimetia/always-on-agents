@@ -9,7 +9,7 @@ import type { Config } from "../src/core/config.js";
 import { isSessionTainted, markSessionTainted } from "../src/core/db.js";
 import { claimSessionBatch, insertEvent, type InboxEvent } from "../src/inbox/store.js";
 import { executeTool, type ToolContext } from "../src/agent/tool-registry.js";
-import { wrapUntrusted } from "../src/agent/injection.js";
+import { wrapUntrusted } from "../src/policy/untrusted.js";
 import { indexMessages } from "../src/memory/search.js";
 import { writeMemoryFile } from "../src/memory/store.js";
 import { createDiscordAdapter } from "../src/gateway/discord.js";

@@ -15,7 +15,7 @@ import {
 import path from "node:path";
 import { z } from "zod";
 import type { Config } from "../core/config.js";
-import { realResolve } from "./fs.js";
+import { realResolve } from "../util/paths.js";
 
 // Only relative, ordinary files and directories cross the executor boundary.
 const MAX_BYTES = 16 * 1024 * 1024;

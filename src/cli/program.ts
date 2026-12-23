@@ -15,9 +15,9 @@ import { loadEnvFile } from "./env-file.js";
 
 const runtime = () => import("./runtime.js");
 const store = () => import("./store.js");
-const local = () => import("../operator/local.js");
+const local = () => import("./local.js");
 const data = () => import("./data.js");
-const operator = () => import("../operator/cli.js");
+const operator = () => import("./remote.js");
 const service = () => import("./service.js");
 const settings = () => import("./settings.js");
 const chatgpt = () => import("./chatgpt.js");
@@ -119,7 +119,7 @@ Settings come from the environment (see .env.example). Values in the \`always-on
     .description("start HTTP, worker, scheduler, dispatcher, chat adapters and connectors")
     .action(async () => {
       const { serve } = await runtime();
-      await (await import("../util/service-process.js")).guardProcess(serve);
+      await (await import("../ops/service-process.js")).guardProcess(serve);
     });
 
   program

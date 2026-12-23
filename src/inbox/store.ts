@@ -1,5 +1,4 @@
-import type { Db } from "../core/db.js";
-import { isSessionTainted, nowIso, withTransaction } from "../core/db.js";
+import { type Db, isSessionTainted, nowIso, withTransaction } from "../core/db.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import type { FailureKind } from "../util/failures.js";
 import { asRecord, stringField, tryParseJson, textOf } from "../util/json.js";

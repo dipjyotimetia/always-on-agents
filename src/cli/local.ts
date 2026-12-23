@@ -7,8 +7,8 @@ import { getDeferredCall, submitApproval } from "../permissions/defer.js";
 import { recordAudit } from "../ops/audit.js";
 import { errorMessage } from "../util/errors.js";
 import { parseJson } from "../util/json.js";
-import { print, printRows, when, type OutputOptions } from "../cli/output.js";
-import { clearTaint, setStopped } from "./control.js";
+import { print, printRows, when, type OutputOptions } from "./output.js";
+import { clearTaint, setStopped } from "../operator/control.js";
 
 /**
  * Commands that work on DATA_DIR directly, without starting the runtime, so

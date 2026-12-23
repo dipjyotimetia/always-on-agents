@@ -25,7 +25,7 @@ import {
   skillFromUntrusted,
   skillSchedule,
 } from "../memory/skills.js";
-import { HEARTBEAT_ROUTINE } from "../agent/heartbeat.js";
+import { HEARTBEAT_ROUTINE } from "../timers/heartbeat.js";
 import { goalLine, listGoals, readGoalText, setGoalStatus } from "../memory/goals.js";
 import { listOffers, outreachState, reopenTopic } from "../outbox/offers.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";

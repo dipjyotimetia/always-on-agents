@@ -1,5 +1,4 @@
-import type { Db } from "../core/db.js";
-import { nowIso, withTransaction } from "../core/db.js";
+import { type Db, nowIso, withTransaction } from "../core/db.js";
 import { recordOrEmpty, tryParseJson } from "../util/json.js";
 
 export type OutboxMessage = {

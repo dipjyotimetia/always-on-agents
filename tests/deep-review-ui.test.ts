@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
-import type {
-  WebhookRow,
-  BrowserTab,
-  RoutineRow,
-  SchedulesResponse,
-  SessionEventRow,
-  TranscriptEntry,
+import {
+  type WebhookRow,
+  type BrowserTab,
+  type RoutineRow,
+  type SchedulesResponse,
+  type SessionEventRow,
+  type TranscriptEntry,
+  SESSION_KEY,
 } from "../src/http/ui/types.js";
-import { SESSION_KEY } from "../src/http/ui/contract.js";
 import { describeCall } from "../ui/src/lib/describe-call.js";
 import {
   clearDeposit,

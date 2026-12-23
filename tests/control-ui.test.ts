@@ -6,8 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { z } from "zod";
 import { createRuntime, resolveTailnet, type Runtime } from "../src/core/runtime.js";
-import type { Config } from "../src/core/config.js";
-import { loadConfig } from "../src/core/config.js";
+import { type Config, loadConfig } from "../src/core/config.js";
 import { createIngressServer } from "../src/http/server.js";
 import { tailnetOperator } from "../src/http/auth.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
@@ -19,7 +18,7 @@ import {
   parseWhois,
   type TailnetIdentity,
   type TailscaleClient,
-} from "../src/http/tailscale.js";
+} from "../src/ops/tailscale.js";
 import type { LiveEvent } from "../src/ops/live.js";
 import type { Brain, BrainOutput } from "../src/agent/types.js";
 import { UI_CSP } from "../src/http/ui/static.js";

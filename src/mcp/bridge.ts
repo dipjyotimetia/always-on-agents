@@ -12,8 +12,8 @@ import {
   parseLocalToolName,
   stripHeaderAnnotations,
 } from "./protocol.js";
-import type { Client } from "./sdk.js";
 import {
+  type Client,
   CONNECT_FIRST,
   UnauthorizedError,
   createMcpClient,

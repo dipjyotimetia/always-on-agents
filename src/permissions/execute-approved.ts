@@ -1,4 +1,4 @@
-import type { Db } from "../core/db.js";
+import { type Db, isSessionTainted } from "../core/db.js";
 import { type DeferredCall, getDeferredCall, markDeferredExecuted, markDeferredFailed } from "./defer.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
@@ -26,7 +26,6 @@ import {
   type SecretBroker,
 } from "../secrets/broker.js";
 import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
-import { isSessionTainted } from "../core/db.js";
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { executeApprovedMcp } from "../mcp/bridge.js";

@@ -4,7 +4,7 @@ import path from "node:path";
 import { knownSettings, loadConfig, resolveDirs, type Config } from "../core/config.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
 import { forgetReplacedKeys } from "../core/stored-keys.js";
-import { prompt } from "../operator/cli.js";
+import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath, readEnvFile, updateEnvFile } from "./env-file.js";
 import { serviceActive } from "./service-state.js";

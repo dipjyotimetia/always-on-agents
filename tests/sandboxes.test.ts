@@ -9,7 +9,7 @@ import { sdkEnv } from "../src/agent/sdk-engine.js";
 import { healthChecks } from "../src/cli/doctor.js";
 import { databaseSummary } from "../src/cli/data.js";
 import { assessExposure } from "../src/ops/exposure.js";
-import { installationDoctor } from "../src/ops/installation.js";
+import { installationDoctor } from "../src/cli/installation.js";
 import { pricingDoctor } from "../src/ops/pricing-report.js";
 import { loadConfig, runningInContainer, type Config } from "../src/core/config.js";
 import { createRuntime } from "../src/core/runtime.js";

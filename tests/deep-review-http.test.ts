@@ -10,7 +10,7 @@ import { print } from "../src/cli/output.js";
 import type { Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
-import type { TailscaleClient } from "../src/http/tailscale.js";
+import type { TailscaleClient } from "../src/ops/tailscale.js";
 import { executeMcpTool, mcpToolDefinitions, submitElicitation, testMcpServer } from "../src/mcp/bridge.js";
 import {
   listPendingElicitations,

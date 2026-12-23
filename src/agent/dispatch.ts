@@ -3,24 +3,15 @@ import { enqueueOutbox } from "../outbox/store.js";
 import { createDeferredCall } from "../permissions/defer.js";
 import { allowsUntrustedRead, evaluatePolicy, globMatch, type Policy, type PolicyVerdict } from "../policy/policy.js";
 import { applyStandingRules, noteRuleUse, targetRefusal, type RuleInput } from "../policy/rules.js";
-import type { AgentDefinition } from "./custom-agents.js";
-import { GENERAL_AGENT } from "./custom-agents.js";
+import { type AgentDefinition, GENERAL_AGENT } from "./custom-agents.js";
 import type { McpManager } from "../tools/mcp.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { stageWorkspace } from "../tools/workspace.js";
 import { checkpoint } from "../tools/checkpoint.js";
-import {
-  editFileTool,
-  listDirTool,
-  lockWorkspace,
-  readFileTool,
-  realResolve,
-  searchFilesTool,
-  within,
-  writeFileTool,
-} from "../tools/fs.js";
+import { editFileTool, listDirTool, lockWorkspace, readFileTool, searchFilesTool, writeFileTool } from "../tools/fs.js";
+import { realResolve, within } from "../util/paths.js";
 import { outlineFileTool } from "../tools/outline.js";
 import {
   commandsReachNetwork,
@@ -65,7 +56,7 @@ import {
 import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets/use.js";
 import { describeRoutineRequest, routineRequestProblem } from "../timers/routine-request.js";
 import { abortable } from "../util/abort.js";
-import { wrapUntrusted } from "./injection.js";
+import { wrapUntrusted } from "../policy/untrusted.js";
 import type { BrainResolver } from "./brains/factory.js";
 import type { LiveRun } from "../ops/live.js";
 import { recordToolCall } from "../ops/tool-log.js";

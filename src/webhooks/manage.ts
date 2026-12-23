@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
-import { createTailscaleClient, type TailscaleClient } from "../http/tailscale.js";
+import { createTailscaleClient, type TailscaleClient } from "../ops/tailscale.js";
 import {
   OWN_SECRET_TYPES,
   type WebhookEncoding,

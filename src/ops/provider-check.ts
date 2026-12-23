@@ -3,7 +3,7 @@ import { checkOpenRouterKey, OpenRouterError, openRouterModels } from "../agent/
 import { providerForModel } from "../agent/brains/label.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import type { ModelProviderId } from "../http/ui/types.js";
-import type { ResolvedBrain } from "../agent/brains/label.js";
+import type { ResolvedBrain } from "../agent/types.js";
 import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
 

@@ -14,9 +14,8 @@ import {
   requireKey,
   resolveBrainKind,
   usesClaudeSubscription,
-  type ResolvedBrain,
 } from "./label.js";
-import type { Brain } from "../types.js";
+import { type ResolvedBrain, type Brain } from "../types.js";
 import { modelFingerprint } from "../../core/model-choice.js";
 import { KEY_FIELDS } from "../../core/stored-keys.js";
 import { errorMessage } from "../../util/errors.js";

@@ -39,7 +39,8 @@ export { isStopped } from "./core/stop.js";
 export { getBacklogMetrics } from "./ops/metrics.js";
 export { listSilences, silenceStats } from "./ops/silence.js";
 export { verifyProgressFile } from "./memory/verify.js";
-export { eventsPrompt, screenForInjection, wrapUntrusted } from "./agent/injection.js";
+export { eventsPrompt } from "./agent/injection.js";
+export { screenForInjection, wrapUntrusted } from "./policy/untrusted.js";
 export { getDashboardSnapshot } from "./http/ui/snapshot.js";
 export { listMcpServers, saveMcpServer, deleteMcpServer } from "./mcp/store.js";
 export { MCP_PROTOCOL_VERSION } from "./mcp/protocol.js";
@@ -74,4 +75,4 @@ export {
   resolveOffer,
   type OutreachState,
 } from "./outbox/offers.js";
-export { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "./agent/heartbeat.js";
+export { HEARTBEAT_INSTRUCTION, HEARTBEAT_ROUTINE } from "./timers/heartbeat.js";

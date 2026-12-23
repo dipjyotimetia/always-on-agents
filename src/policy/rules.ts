@@ -1,7 +1,7 @@
 import path from "node:path";
 import { nowIso, withTransaction, type Db } from "../core/db.js";
 import { recordAudit } from "../ops/audit.js";
-import { realResolve } from "../tools/fs.js";
+import { realResolve } from "../util/paths.js";
 import { InputError } from "../util/errors.js";
 import { stringField } from "../util/json.js";
 import {

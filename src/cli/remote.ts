@@ -7,9 +7,9 @@ import { loadConfig, operatorConfigDir } from "../core/config.js";
 import { openDb } from "../core/db.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord, parseJsonObject, stringField } from "../util/json.js";
-import { cell, print, printRows, when, type OutputOptions } from "../cli/output.js";
+import { cell, print, printRows, when, type OutputOptions } from "./output.js";
 import { recordAudit } from "../ops/audit.js";
-import { revoke, setPassword, verifier } from "./sessions.js";
+import { revoke, setPassword, verifier } from "../operator/sessions.js";
 import * as z from "zod/mini";
 import { api, issueText, routeUrl, type CallArgs, type Route } from "../http/ui/contract.js";
 
