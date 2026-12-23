@@ -187,6 +187,15 @@ describe("OpenRouter brain", () => {
 });
 
 describe("signing in while the agent runs", () => {
+  // CI sets BRAIN=mock, and these tests read the settings the way a new process does.
+  const brain = process.env["BRAIN"];
+  beforeEach(() => {
+    delete process.env["BRAIN"];
+  });
+  afterEach(() => {
+    if (brain !== undefined) process.env["BRAIN"] = brain;
+  });
+
   it("lets work wait until the operator has signed in", async () => {
     expect(resolveBrainKind(config)).toBe("openrouter");
     insertEvent(runtime.db, { source: "operator", sourceId: "1", payload: { text: "hi" } });
