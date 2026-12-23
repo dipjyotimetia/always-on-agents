@@ -1,0 +1,73 @@
+import type { McpServerConfig, Options } from "@anthropic-ai/claude-agent-sdk";
+import type { Config } from "../../core/config.js";
+import { expandEnv, type McpServerSpec } from "../../tools/mcp.js";
+import { networkEnv } from "../../tools/proxy.js";
+import { resolveSandbox, scrubbedEnv } from "../../tools/sandbox.js";
+
+/** The variables that sign the SDK in. Nothing it starts may see them. */
+const SDK_CREDENTIALS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
+
+/** Why the SDK cannot start its sandbox although bubblewrap works. It then refuses every run. */
+export function sdkSandboxProblem(config: Config, sandbox: string): string | undefined {
+  if (config.engine !== "claude-agent-sdk" || sandbox !== "bwrap") return undefined;
+  if (Bun.which("socat", { PATH: process.env["PATH"] ?? "" })) return undefined;
+  return "ENGINE=claude-agent-sdk needs socat as well as bubblewrap, and socat is not installed";
+}
+
+/**
+ * A server from mcp.json, as the SDK starts it: with the SDK's own environment underneath, so the model
+ * key is blanked unless the server lists it, and in the SDK's folder, so a shell moves to the server's.
+ */
+export function sdkMcpServer(spec: McpServerSpec): McpServerConfig {
+  const args = spec.args ?? [];
+  const env = { ...Object.fromEntries(SDK_CREDENTIALS.map((name) => [name, ""])), ...expandEnv(spec.env) };
+  if (spec.cwd === undefined) return { type: "stdio", command: spec.command, args, env };
+  return {
+    type: "stdio",
+    command: "/bin/sh",
+    args: ["-c", 'cd -- "$1" && shift && exec "$@"', "sh", spec.cwd, spec.command, ...args],
+    env,
+  };
+}
+
+/**
+ * The environment the Claude Agent SDK process gets: the scrubbed allowlist,
+ * its own HOME, and the one credential it needs: the subscription token when set,
+ * else the API key. With both, the SDK would bill the key. Runtime secrets such as
+ * Langfuse keys and OTLP headers are never in it.
+ */
+export function sdkEnv(config: Config, sdkHome: string): Record<string, string> {
+  return {
+    ...scrubbedEnv(config),
+    ...networkEnv({ credentials: true }),
+    HOME: sdkHome,
+    ...(config.claudeOauthToken
+      ? { CLAUDE_CODE_OAUTH_TOKEN: config.claudeOauthToken }
+      : config.anthropicApiKey
+        ? { ANTHROPIC_API_KEY: config.anthropicApiKey }
+        : {}),
+    ...(config.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: config.anthropicBaseUrl } : {}),
+    CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(config.subagentMaxDepth),
+    CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(config.subagentConcurrency),
+  };
+}
+
+/** The SDK's own sandbox, set up like the native engine's: no network by default, and DATA_DIR out of sight. */
+export function sdkSandbox(config: Config): Pick<Options, "sandbox"> {
+  if (resolveSandbox(config) === "none" && config.sandbox !== "bwrap") return {};
+  return {
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: false,
+      network: config.sandboxNetwork ? {} : { allowedDomains: [], strictAllowlist: true },
+      filesystem: {
+        allowWrite: [config.workspaceDir],
+        denyRead: [config.dataDir, ...config.sandboxHidePaths],
+      },
+      // The SDK process needs its credential; commands it runs must not see it.
+      credentials: { envVars: SDK_CREDENTIALS.map((name) => ({ name, mode: "deny" as const })) },
+    },
+  };
+}

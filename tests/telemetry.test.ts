@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { Brain, BrainInput, BrainOutput } from "../src/agent/types.js";
-import { sdkEnv } from "../src/agent/sdk-engine.js";
+import { sdkEnv } from "../src/agent/sdk/process.js";
 import { withFallback } from "../src/agent/brains/factory.js";
 import { wrapUntrusted } from "../src/policy/untrusted.js";
 import { loadConfig, type Config } from "../src/core/config.js";

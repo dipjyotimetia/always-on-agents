@@ -80,7 +80,7 @@ import type { BrowserManager } from "../tools/browser.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
 import { inUse, type ModelSignIns } from "../agent/brains/sign-ins.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
-import { sdkSandboxProblem } from "../agent/sdk-engine.js";
+import { sdkSandboxProblem } from "../agent/sdk/process.js";
 import { resolveSandbox } from "../tools/sandbox.js";
 import { defaultModel } from "../agent/brains/label.js";
 import {

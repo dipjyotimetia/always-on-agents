@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { dispatchTool, policyVerdict, type DispatchContext } from "../src/agent/dispatch.js";
-import { createPermissionGate, createPolicyHook } from "../src/agent/sdk-engine.js";
+import { createPermissionGate, createPolicyHook } from "../src/agent/sdk/gate.js";
 import type { ToolCall } from "../src/agent/types.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";

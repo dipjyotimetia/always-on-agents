@@ -18,7 +18,7 @@ export { createOpenAiBrain } from "./agent/brains/openai.js";
 export { createGeminiBrain } from "./agent/brains/gemini.js";
 export { createBrain } from "./agent/brains/factory.js";
 export { resolveBrainKind, brainLabel } from "./agent/brains/label.js";
-export { compactMessages } from "./agent/loop.js";
+export { compactMessages } from "./agent/transcript.js";
 export { runWorker } from "./worker/worker.js";
 export { runScheduler } from "./timers/scheduler.js";
 export { runDispatcher, createWebhookDelivery, type Delivery, type DeliverFn } from "./outbox/dispatcher.js";

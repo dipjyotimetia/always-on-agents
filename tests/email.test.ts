@@ -7,7 +7,7 @@ import type { Config } from "../src/core/config.js";
 import { createAgentMailConnector } from "../src/gateway/agentmail.js";
 import { emailAddress, fromMatches } from "../src/util/email.js";
 import { routeDelivery } from "../src/gateway/index.js";
-import { eventsTainted } from "../src/agent/loop.js";
+import { eventsTainted } from "../src/agent/event-trust.js";
 import type { InboxEvent } from "../src/inbox/store.js";
 import { getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { formatExternal, parseExternalArgs } from "../src/outbox/external.js";

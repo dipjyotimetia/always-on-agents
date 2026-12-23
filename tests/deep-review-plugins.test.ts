@@ -351,7 +351,7 @@ describe("the service process", () => {
     const file = path.join(root, "serve.ts");
     writeFileSync(
       file,
-      `import { guardProcess } from ${JSON.stringify(path.join(import.meta.dir, "../src/util/service-process.ts"))};
+      `import { guardProcess } from ${JSON.stringify(path.join(import.meta.dir, "../src/ops/service-process.ts"))};
       await guardProcess(async () => { ${serve} }, { ${options} });`,
     );
     return Bun.spawn([process.execPath, file], { stdout: "pipe", stderr: "pipe" });

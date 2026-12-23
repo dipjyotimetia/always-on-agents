@@ -7,7 +7,9 @@ import { sendingWholeCharacters, withFallback } from "../src/agent/brains/factor
 import { createGeminiBrain } from "../src/agent/brains/gemini.js";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
 import { wrapUntrusted } from "../src/policy/untrusted.js";
-import { compactWithSummary, runAgent, type RunResult } from "../src/agent/loop.js";
+import { runAgent } from "../src/agent/loop.js";
+import { compactWithSummary } from "../src/agent/compaction.js";
+import { type RunResult } from "../src/agent/run.js";
 import { buildSummary, compactMessages, parseTranscript } from "../src/agent/transcript.js";
 import type { AgentMessage, Brain, BrainInput, BrainOutput } from "../src/agent/types.js";
 import type { Config } from "../src/core/config.js";

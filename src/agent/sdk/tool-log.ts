@@ -1,8 +1,8 @@
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
-import type { Config } from "../core/config.js";
-import type { Db } from "../core/db.js";
-import type { ToolCallOutcome } from "../http/ui/types.js";
-import { recordToolCall } from "../ops/tool-log.js";
+import type { Config } from "../../core/config.js";
+import type { Db } from "../../core/db.js";
+import type { ToolCallOutcome } from "../../http/ui/types.js";
+import { recordToolCall } from "../../ops/tool-log.js";
 
 type OpenCall = {
   tool: string;

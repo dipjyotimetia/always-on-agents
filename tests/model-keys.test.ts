@@ -8,7 +8,8 @@ import { createBrainResolver, currentBrain } from "../src/agent/brains/factory.j
 import { createMockBrain } from "../src/agent/brains/mock.js";
 import { ModelSignIns } from "../src/agent/brains/sign-ins.js";
 import { runAgent } from "../src/agent/loop.js";
-import { runSdkAgent, sdkEnv } from "../src/agent/sdk-engine.js";
+import { runSdkAgent } from "../src/agent/sdk-engine.js";
+import { sdkEnv } from "../src/agent/sdk/process.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { chooseModel } from "../src/core/model-choice.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";

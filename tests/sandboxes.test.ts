@@ -5,7 +5,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { sdkEnv } from "../src/agent/sdk-engine.js";
+import { sdkEnv } from "../src/agent/sdk/process.js";
 import { healthChecks } from "../src/cli/doctor.js";
 import { databaseSummary } from "../src/cli/data.js";
 import { assessExposure } from "../src/ops/exposure.js";

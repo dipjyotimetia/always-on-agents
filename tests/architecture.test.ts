@@ -9,7 +9,7 @@ import { createFollowup, fireDueTimers } from "../src/timers/store.js";
 import { resolveDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { acquireLease, heartbeatLease } from "../src/worker/lease.js";
 import { claimPendingOutbox } from "../src/outbox/store.js";
-import { compactMessages } from "../src/agent/loop.js";
+import { compactMessages } from "../src/agent/transcript.js";
 import { eventsPrompt } from "../src/agent/injection.js";
 import { screenForInjection, wrapUntrusted } from "../src/policy/untrusted.js";
 import { verifyProgressFile } from "../src/memory/verify.js";

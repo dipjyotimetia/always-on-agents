@@ -1,0 +1,82 @@
+import type { Config } from "../core/config.js";
+import { span } from "../ops/telemetry.js";
+import { abortable } from "../util/abort.js";
+import { tracedComplete } from "./traced.js";
+import { buildSummary, earlierSummary, planCompaction, withSummary } from "./transcript.js";
+import type { AgentMessage, Brain, ModelUsage } from "./types.js";
+
+/**
+ * Compact like compactMessages, but let the model write the summary of the dropped
+ * messages. Falls back to the snippet summary if the model call fails.
+ */
+export async function compactWithSummary(
+  messages: AgentMessage[],
+  config: Config,
+  summarizer: Brain | undefined,
+  signal: AbortSignal,
+  onUsage?: (usage: ModelUsage) => void,
+): Promise<AgentMessage[]> {
+  const plan = planCompaction(messages, config.sessionMaxMessages, config.sessionKeepRecent);
+  const { dropped } = plan;
+  const plain = withSummary(plan, buildSummary(dropped));
+  if (!summarizer || dropped.length === 0) return plain;
+  return span(
+    "aoa.compaction",
+    {
+      attributes: { "aoa.compaction.dropped_messages": dropped.length, "langfuse.observation.type": "chain" },
+    },
+    async (traced) => {
+      try {
+        const { output, usage } = await abortable(signal, () =>
+          tracedComplete(
+            summarizer,
+            {
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "Summarize this earlier part of an agent's conversation for its own future reference. Keep decisions, open tasks, facts about the user, file paths, commands run and their results. Under 300 words. Plain text.",
+                },
+                { role: "user", content: renderForSummary(dropped) },
+              ],
+              tools: [],
+              signal,
+            },
+            { config, agent: "compaction", purpose: "compaction" },
+          ),
+        );
+        // The summary is a model call like any other: it counts against the budget and is costed.
+        onUsage?.(usage);
+        if (output.type !== "message" || !output.content.trim()) {
+          traced.set({ "aoa.compaction.summary": "snippets" });
+          return plain;
+        }
+        traced.set({ "aoa.compaction.summary": "model" });
+        return withSummary(plan, output.content.trim().slice(0, 4000), "; model summary");
+      } catch (error) {
+        if (signal.aborted) throw error;
+        traced.set({ "aoa.compaction.summary": "snippets", "aoa.compaction.model_error": true });
+        return plain;
+      }
+    },
+  );
+}
+
+function renderForSummary(messages: AgentMessage[]): string {
+  // An earlier summary stands for everything before it, so it goes in whole.
+  const earlier = messages.map(earlierSummary).filter((text) => text !== undefined);
+  const rest = messages
+    .filter((message) => earlierSummary(message) === undefined)
+    .map((message) => {
+      if (message.role === "assistant") {
+        const calls = message.toolCalls
+          ?.map((call) => `  -> ${call.name} ${JSON.stringify(call.arguments).slice(0, 300)}`)
+          .join("\n");
+        return `assistant: ${message.content.slice(0, 1500)}${calls ? `\n${calls}` : ""}`;
+      }
+      return `${message.role}: ${message.content.slice(0, 1500)}`;
+    })
+    .join("\n")
+    .slice(-60_000);
+  return [...earlier.map((text) => `summary of what came before:\n${text}`), rest].join("\n");
+}

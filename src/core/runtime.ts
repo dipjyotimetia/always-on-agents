@@ -14,8 +14,10 @@ import { createWebhookDelivery, runDispatcher, type DeliverFn } from "../outbox/
 import { bindSealing } from "../vault/seal.js";
 import { expireDeferredCalls, hasPendingHandover } from "../permissions/defer.js";
 import { WakeBus } from "../worker/wake.js";
-import { type RunServices, runAgent } from "../agent/loop.js";
-import { runSdkAgent, sdkSandboxProblem } from "../agent/sdk-engine.js";
+import { runAgent } from "../agent/loop.js";
+import { type RunServices } from "../agent/run.js";
+import { runSdkAgent } from "../agent/sdk-engine.js";
+import { sdkSandboxProblem } from "../agent/sdk/process.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { pruneHistory } from "../ops/retention.js";
 import {

@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.js";
-import { sdkSandboxProblem } from "../agent/sdk-engine.js";
+import { sdkSandboxProblem } from "../agent/sdk/process.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
