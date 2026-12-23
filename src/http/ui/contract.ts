@@ -15,6 +15,7 @@ import {
   GOAL_SLUG,
   GOAL_STATUSES,
   MAX_PRESS_MS,
+  MODEL_ACCESS,
   MODEL_PROVIDERS,
   SIGN_IN_PROVIDERS,
   WEBHOOK_ENCODINGS,
@@ -71,6 +72,7 @@ import {
   type SystemStatus,
   type TasksResponse,
   type UsageResponse,
+  type UseModelResponse,
   type WalletView,
   type WebhookSavedResponse,
   type WebhooksResponse,
@@ -164,6 +166,7 @@ const paging = {
 
 const segment = (error: string) => z.string().check(z.minLength(1, error), z.maxLength(200, error));
 const name = z.object({ name: segment("invalid name") });
+const modelProvider = z.object({ id: z.enum(MODEL_PROVIDERS, "unknown provider") });
 const signInProvider = z.object({ id: z.enum(SIGN_IN_PROVIDERS, "this provider has no sign-in") });
 const rowId = (error: string) =>
   z.object({
@@ -309,17 +312,31 @@ export const controlRoutes = {
   }),
 
   modelProviders: route({ method: "GET", path: "/api/models", returns: returns<ModelProvidersResponse>() }),
+  useModel: route({
+    method: "POST",
+    path: "/api/models/:id/use",
+    params: modelProvider,
+    body: z.object({
+      access: z.enum(MODEL_ACCESS, "unknown way to pay"),
+      model: z.string().check(z.trim(), z.minLength(1, "name a model"), z.maxLength(200, "that name is too long")),
+      /** Switch even if the provider does not confirm the model, as for a server without a model list. */
+      unchecked: z.optional(z.boolean()),
+    }),
+    returns: returns<UseModelResponse>(),
+  }),
+  resetModel: route({ method: "POST", path: "/api/models/reset", returns: returns<ModelProvidersResponse>() }),
   /** Asks the provider, so it is read only when the operator chooses a model. */
   offeredModels: route({
     method: "GET",
     path: "/api/models/:id/offered",
-    params: signInProvider,
+    params: modelProvider,
+    query: z.object({ access: z.enum(MODEL_ACCESS, "unknown way to pay") }),
     returns: returns<OfferedModelsResponse>(),
   }),
   checkModel: route({
     method: "POST",
     path: "/api/models/:id/check",
-    params: z.object({ id: z.enum(MODEL_PROVIDERS, "unknown provider") }),
+    params: modelProvider,
     returns: returns<ModelCheckResponse>(),
   }),
   startModelSignIn: route({

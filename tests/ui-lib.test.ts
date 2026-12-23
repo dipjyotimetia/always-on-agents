@@ -577,6 +577,8 @@ describe("notices", () => {
       fallback: false,
       model: "a/b",
       access: "none",
+      ways: [],
+      needsNative: false,
       signIn: { ...signIn, settings: [...signIn.settings] },
     };
     const on = { ...signIn, settings: [...signIn.settings], signedIn: true };

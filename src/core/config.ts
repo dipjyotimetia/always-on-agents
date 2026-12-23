@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/brains/label.js";
 import { proxyList } from "../http/proxy-trust.js";
+import { applyStoredChoice } from "./model-choice.js";
 import { nextCronTime } from "../timers/cron.js";
 
 /**
@@ -294,6 +295,8 @@ export interface PathsConfig {
   chatgptAuthPath: string;
   /** The key from the OpenRouter sign-in; never backed up. */
   openrouterAuthPath: string;
+  /** The provider and model chosen in the control UI (src/core/model-choice.ts). */
+  modelChoicePath: string;
 }
 
 /** Model provider, engine, and spend estimates. */
@@ -588,7 +591,7 @@ function makeDir(dir: string, setting: "DATA_DIR" | "WORKSPACE_DIR"): void {
   }
 }
 
-function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
+export function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
   const dataDir = path.resolve(overrides.dataDir ?? envPath("DATA_DIR") ?? "./data");
   makeDir(dataDir, "DATA_DIR");
   closeToOthers(dataDir);
@@ -629,6 +632,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     sdkHomeDir: path.join(dataDir, "sdk-home"),
     chatgptAuthPath: path.join(dataDir, "chatgpt.json"),
     openrouterAuthPath: path.join(dataDir, "openrouter.json"),
+    modelChoicePath: path.join(dataDir, "model.json"),
   };
 }
 
@@ -981,6 +985,12 @@ function assertEngine(config: Config, overrides: Partial<Config>): void {
 }
 
 /** A subscription's token opens the whole plan, so it goes to the provider that issued it and to no gateway. */
+/** A plan's tokens go to OpenAI and nowhere else. */
+export function assertPlanHost(config: Pick<Config, "openaiAuth" | "openaiBaseUrl">): void {
+  if (config.openaiAuth === "chatgpt")
+    assertOwnHost("OPENAI_AUTH=chatgpt", "OPENAI_BASE_URL", config.openaiBaseUrl, OPENAI_API);
+}
+
 function assertOwnHost(credential: string, name: string, value: string, own: string): void {
   if (value.replace(/\/+$/, "") === own) return;
   throw new Error(`${credential} works only with ${own}, and ${name} is ${value}. Remove ${name}, or use an API key`);
@@ -1052,8 +1062,7 @@ function assertPaths(config: Config): void {
 function assertServices(config: Config): void {
   assertHttpUrl("ANTHROPIC_BASE_URL", config.anthropicBaseUrl);
   assertHttpUrl("OPENAI_BASE_URL", config.openaiBaseUrl);
-  if (config.openaiAuth === "chatgpt")
-    assertOwnHost("OPENAI_AUTH=chatgpt", "OPENAI_BASE_URL", config.openaiBaseUrl, OPENAI_API);
+  assertPlanHost(config);
   assertHttpUrl("GEMINI_BASE_URL", config.geminiBaseUrl);
   assertHttpUrl("AGENTMAIL_BASE_URL", config.agentmailBaseUrl);
 }
@@ -1203,6 +1212,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...(config.backupCopyDir ? [config.backupCopyDir] : []),
     ...secretFiles().values(),
   ];
+  // A caller that names the provider means it.
+  if (overrides.brain === undefined && overrides.engine === undefined) applyStoredChoice(config);
   assertConfig(config, overrides);
   return config;
 }

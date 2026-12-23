@@ -17,6 +17,7 @@ import {
   type ResolvedBrain,
 } from "./label.js";
 import type { Brain } from "../types.js";
+import { modelFingerprint } from "../../core/model-choice.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind, SignInNeeded } from "../../util/failures.js";
 import { isRecord } from "../../util/json.js";
@@ -166,6 +167,17 @@ function wholeCharacters(args: Record<string, unknown>): Record<string, unknown>
   return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, fix(value)]));
 }
 
+/** The main brain, looked up for each call, so that a new choice reaches whoever holds it. */
+export function currentBrain(brainFor: BrainResolver): Brain {
+  return {
+    get label() {
+      const { label } = brainFor();
+      return label ?? { provider: "unknown", model: "unknown" };
+    },
+    complete: (input) => brainFor().complete(input),
+  };
+}
+
 export type BrainResolver = (model?: string) => Brain;
 
 /**
@@ -174,8 +186,13 @@ export type BrainResolver = (model?: string) => Brain;
  */
 export function createBrainResolver(config: Config, injected?: Brain): BrainResolver {
   const cache = new Map<string, Brain>();
+  let settings = "";
   return (model) => {
     if (injected) return injected;
+    // The operator can choose another provider or model while the agent runs.
+    const current = modelFingerprint(config);
+    if (current !== settings) cache.clear();
+    settings = current;
     const key = model ?? "";
     let brain = cache.get(key);
     if (!brain) {

@@ -1,5 +1,8 @@
 import { ChatGptAuthError, chatGptModels } from "../agent/brains/chatgpt-auth.js";
 import { checkOpenRouterKey, OpenRouterError, openRouterModels } from "../agent/brains/openrouter-auth.js";
+import { providerForModel } from "../agent/brains/label.js";
+import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import type { ModelProviderId } from "../http/ui/types.js";
 import type { ResolvedBrain } from "../agent/brains/label.js";
 import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
@@ -97,4 +100,36 @@ export async function checkProvider(
   if (response.status === 404)
     return { ok: false, reason: "model", message: `${provider} does not offer the model ${model} to this key` };
   return { ok: false, reason: "unreachable", message: `${provider} answered HTTP ${response.status}` };
+}
+
+/** The models a key or sign-in can use, to choose from. Empty when the provider has no way to list them. */
+export async function listModels(
+  config: Config,
+  provider: ModelProviderId,
+  fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
+): Promise<{ id: string; name: string }[]> {
+  if (provider === "openrouter") return await openRouterModels(config, fetcher);
+  if (provider === "openai" && config.openaiAuth === "chatgpt")
+    return await chatGptModels(config.chatgptAuthPath, fetcher);
+  const { url, headers } = modelRequest(config, provider);
+  // Without the model at its end, the address of one model is that of the list.
+  const list = new URL(url.slice(0, url.lastIndexOf("/")));
+  if (provider === "anthropic") list.searchParams.set("limit", "1000");
+  if (provider === "gemini") list.searchParams.set("pageSize", "1000");
+  let response: Response;
+  try {
+    response = await fetcher(list.toString(), { headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
+  } catch {
+    return [];
+  }
+  const { data, models } = recordOrEmpty(tryParseJson(await response.text().catch(() => "")));
+  const items: unknown[] = Array.isArray(data) ? data : Array.isArray(models) ? models : [];
+  const own = provider !== "openai" || providerForModel(config.openaiModel) === "openai";
+  return items.flatMap((item) => {
+    const row = recordOrEmpty(item);
+    const id = stringField(row, "id") ?? stringField(row, "name")?.replace(/^models\//, "");
+    // The lists of OpenAI and Google also hold models for speech, images and search.
+    if (!id || (own && providerForModel(id) !== provider)) return [];
+    return [{ id, name: stringField(row, "display_name") ?? stringField(row, "displayName") ?? id }];
+  });
 }

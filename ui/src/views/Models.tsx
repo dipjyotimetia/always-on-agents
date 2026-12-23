@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
-import type { ModelProviderStatus, SignInProviderId } from "../../../src/http/ui/types.js";
+import type { ModelAccess, ModelProviderStatus, SignInProviderId } from "../../../src/http/ui/types.js";
 import { Copy } from "../components/Copy.js";
 import { QueryView } from "../components/ErrorState.js";
-import { Field } from "../components/form.js";
+import { Field, Select } from "../components/form.js";
 import { Badge, Button, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { webUrl } from "../lib/mcp-form.js";
@@ -17,6 +17,7 @@ export function Models() {
     <QueryView query={providers} skeleton={<Skeleton lines={8} />}>
       {(view) => (
         <div className="grid">
+          {view.chosen ? <Chosen /> : null}
           {view.providers.map((provider) => (
             <ProviderPanel key={provider.id} provider={provider} />
           ))}
@@ -30,6 +31,22 @@ export function Models() {
   );
 }
 
+function Chosen() {
+  const reset = useAction({
+    run: () => call(api.resetModel, {}),
+    success: "Back to the settings",
+    invalidates: [keys.models],
+  });
+  return (
+    <div className="actions">
+      <p className="hint wrap">The model was chosen here, in place of the one in the agent's settings.</p>
+      <Button size="small" disabled={reset.isPending} onClick={() => reset.mutate(undefined)}>
+        Use the settings
+      </Button>
+    </div>
+  );
+}
+
 const PAID_BY: Record<Exclude<ModelProviderStatus["access"], "none">, string> = {
   "api-key": "API key",
   plan: "Claude subscription",
@@ -37,6 +54,7 @@ const PAID_BY: Record<Exclude<ModelProviderStatus["access"], "none">, string> = 
 };
 
 function ProviderPanel({ provider }: { provider: ModelProviderStatus }) {
+  const [switching, setSwitching] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const check = useAction({
     run: () => call(api.checkModel, { params: { id: provider.id } }),
@@ -56,11 +74,16 @@ function ProviderPanel({ provider }: { provider: ModelProviderStatus }) {
         </>
       }
       actions={
-        usable ? (
-          <Button disabled={check.isPending} onClick={() => check.mutate(undefined)}>
-            {check.isPending ? "Testing…" : "Test"}
-          </Button>
-        ) : null
+        <>
+          {usable ? (
+            <Button disabled={check.isPending} onClick={() => check.mutate(undefined)}>
+              {check.isPending ? "Testing…" : "Test"}
+            </Button>
+          ) : null}
+          {provider.ways.length > 0 && !switching ? (
+            <Button onClick={() => setSwitching(true)}>{provider.inUse ? "Change model" : "Use"}</Button>
+          ) : null}
+        </>
       }
     >
       <div className="stack">
@@ -76,6 +99,7 @@ function ProviderPanel({ provider }: { provider: ModelProviderStatus }) {
             {result.message}
           </p>
         ) : null}
+        {switching ? <Switch provider={provider} onDone={() => setSwitching(false)} /> : null}
         {provider.signIn ? <SignIn id={provider.signIn.id} signIn={provider.signIn} provider={provider} /> : null}
       </div>
     </Panel>
@@ -114,9 +138,14 @@ function SignIn({
         <Finish id={id} url={signIn.pending.url} />
       ) : signIn.signedIn ? (
         <>
-          {(provider.inUse || provider.fallback) && provider.access === "sign-in" ? null : (
-            <UseIt id={id} provider={provider} signIn={signIn} />
-          )}
+          {provider.needsNative ? (
+            <>
+              <p>
+                The Claude Agent SDK engine runs Claude only. To use this, run on the agent's machine, then restart it:
+              </p>
+              <Copy label="the command" value={switchCommand(signIn, provider.model)} />
+            </>
+          ) : null}
           <div className="actions">
             <Button disabled={signOut.isPending} onClick={() => signOut.mutate(undefined)}>
               Sign out
@@ -199,39 +228,68 @@ function Finish({ id, url }: { id: SignInProviderId; url: string }) {
   );
 }
 
-/** Settings are read at the start and live on the agent's machine, so this gives the command. */
-function UseIt({
-  id,
-  provider,
-  signIn,
-}: {
-  id: SignInProviderId;
-  provider: ModelProviderStatus;
-  signIn: NonNullable<ModelProviderStatus["signIn"]>;
-}) {
+const WAY_LABELS: Record<ModelAccess, string> = {
+  "api-key": "API key",
+  plan: "Claude subscription",
+  "sign-in": "Your sign-in",
+};
+
+/** Choose the model, and with it the provider that answers from the next run on. */
+function Switch({ provider, onDone }: { provider: ModelProviderStatus; onDone(): void }) {
+  const current = provider.ways.find((way) => way === provider.access) ?? provider.ways[0] ?? "api-key";
+  const [access, setAccess] = useState<ModelAccess>(current);
+  const [model, setModel] = useState(provider.model);
   const offered = useQuery({
-    queryKey: keys.offeredModels(id),
-    queryFn: ({ signal }) => call(api.offeredModels, { params: { id } }, signal),
+    queryKey: keys.offeredModels(provider.id, access),
+    queryFn: ({ signal }) => call(api.offeredModels, { params: { id: provider.id }, query: { access } }, signal),
+    enabled: access !== "plan",
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const [chosen, setChosen] = useState("");
+  const use = useAction({
+    run: (unchecked: boolean) =>
+      call(api.useModel, { params: { id: provider.id }, body: { access, model, unchecked } }),
+    success: (answer) => (answer.ok ? answer.message : "Not switched"),
+    invalidates: [keys.models],
+    onSuccess: (answer) => {
+      if (answer.ok) onDone();
+    },
+  });
   const models = offered.data?.models ?? [];
-  const listed = models.some((model) => model.id === provider.model);
-  const model = chosen.trim() || (listed ? provider.model : (models[0]?.id ?? provider.model));
+  const refused = use.data?.ok === false ? use.data.message : null;
+  const list = `offered-${provider.id}`;
   return (
-    <>
-      <p>Signed in. The agent does not use it yet.</p>
-      <Field label="Model" hint={models.length > 0 ? `${models.length} to choose from` : undefined}>
+    <form
+      className="signin"
+      onSubmit={(event) => {
+        event.preventDefault();
+        use.mutate(false);
+      }}
+    >
+      {provider.ways.length > 1 ? (
+        <Field label="Pay with">
+          <Select<ModelAccess> value={access} options={provider.ways} labels={WAY_LABELS} onChange={setAccess} />
+        </Field>
+      ) : null}
+      <Field
+        label="Model"
+        hint={
+          offered.isLoading
+            ? "Reading the models you can use…"
+            : models.length > 0
+              ? `${models.length} to choose from. Clear the field to see them all.`
+              : "Type the model's id."
+        }
+      >
         <input
-          list={`offered-${id}`}
-          placeholder={model}
-          value={chosen}
-          onChange={(event) => setChosen(event.target.value)}
+          list={list}
+          value={model}
+          onChange={(event) => setModel(event.target.value)}
           autoComplete="off"
+          autoCapitalize="none"
           spellCheck={false}
         />
-        <datalist id={`offered-${id}`}>
+        <datalist id={list}>
           {models.map((item) => (
             <option key={item.id} value={item.id}>
               {item.name}
@@ -239,8 +297,23 @@ function UseIt({
           ))}
         </datalist>
       </Field>
-      <p className="hint">Run this on the agent's machine, then restart the agent:</p>
-      <Copy label="the command" value={switchCommand(signIn, model)} />
-    </>
+      {refused ? (
+        <p className="banner banner-bad wrap" role="status">
+          {refused}
+        </p>
+      ) : null}
+      <div className="actions">
+        <Button type="submit" variant="primary" disabled={use.isPending || !model.trim()}>
+          {use.isPending ? "Checking…" : provider.inUse ? "Use this model" : `Switch to ${provider.name}`}
+        </Button>
+        {refused ? (
+          <Button disabled={use.isPending || !model.trim()} onClick={() => use.mutate(true)}>
+            Switch anyway
+          </Button>
+        ) : null}
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
+      <p className="hint">New work uses it at once. A run that has started keeps its model.</p>
+    </form>
   );
 }

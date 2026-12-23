@@ -101,7 +101,15 @@ A custom agent can name a model from another provider (`claude-*`, `gpt-*`, `o<d
 | Claude, `ENGINE=native` | `ANTHROPIC_API_KEY` | Not possible: a plan's token works only through the Agent SDK |
 | Gemini | `GEMINI_API_KEY` | Not supported here |
 
-Sign in on the control UI's [Models screen](control-ui.md#models), from any device, or in the terminal. If the agent's main provider is signed out, new work waits instead of failing, and the overview says so. Signing in needs no restart; changing the provider or model does.
+Sign in on the control UI's [Models screen](control-ui.md#models), from any device, or in the terminal. If the agent's main provider is signed out, new work waits instead of failing, and the overview says so. Signing in needs no restart.
+
+### Switching while it runs
+
+The Models screen can change the provider and model without a restart. A run that has started keeps its model. The model is checked with the provider first, and you can switch anyway if the provider has no list to check against.
+
+- The choice is kept in `DATA_DIR/model.json` and wins over `BRAIN`, `OPENAI_AUTH` and the `*_MODEL` settings, also after a restart. It ends when you change one of those settings, or `ENGINE`, later: the last change counts.
+- `ENGINE=claude-agent-sdk` runs Claude only, so there only the Claude model can be changed. Set `ENGINE=native` and restart to use another provider.
+- API keys are still set in the terminal.
 
 The agent never moves from a subscription to an API key by itself. `BRAIN_FALLBACK` does so only if you list another provider.
 
@@ -333,6 +341,7 @@ These are read by [`compose.yaml`](../compose.yaml), not by the runtime.
 | `sdk-home/` | Home directory of Claude Agent SDK runs. |
 | `chatgpt.json` | Your ChatGPT sign-in. See [API key or subscription](#api-key-or-subscription). |
 | `openrouter.json` | The key from your OpenRouter sign-in. See [API key or subscription](#api-key-or-subscription). |
+| `model.json` | The provider and model chosen on the Models screen. See [Switching while it runs](#switching-while-it-runs). |
 | `update.json` | The release that did not start here, so the nightly update skips it. |
 | `backups/` | Mode `0700`. Default backup archives (`backup-<time>.aoa`) and the data a restore replaced (`pre-restore-<time>/`). Never in a backup. |
 

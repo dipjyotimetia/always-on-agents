@@ -724,6 +724,20 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast("Sign-in cancelled");
   await page.getByRole("button", { name: "Sign in with OpenRouter" }).waitFor({ timeout: 4_000 });
 
+  // Switch provider: the check fails, nothing changes until it is forced, and the settings come back.
+  await page.getByRole("button", { name: "Use", exact: true }).click();
+  await page.getByRole("combobox", { name: /^Model/ }).fill("gemini-smoke");
+  await page.getByRole("button", { name: "Switch to Google Gemini" }).click();
+  await page.getByText("could not reach 127.0.0.1:9").waitFor({ timeout: 8_000 });
+  if (runtime.brain.label?.provider !== "mock") fail("models: switched to a provider that does not answer");
+  await shot(page, "action-model-switch", true);
+  await page.getByRole("button", { name: "Switch anyway" }).click();
+  await toast("New work uses gemini-smoke");
+  if (runtime.brain.label?.model !== "gemini-smoke") fail("models: the agent did not switch");
+  await page.getByRole("button", { name: "Use the settings" }).click();
+  await toast("Back to the settings");
+  if (runtime.brain.label?.provider !== "mock") fail("models: the settings did not come back");
+
   // Restore one file, then everything.
   const files = (name: string) => path.join(runtime.config.workspaceDir, name);
   await page.goto(`${base}/ui#/checkpoints/${ids.checkpointId}`);
@@ -977,6 +991,8 @@ async function main(): Promise<number> {
       dataDir: path.join(root, "data"),
       workspaceDir: path.join(root, "workspace"),
       brain: "mock",
+      geminiApiKey: "made-up",
+      geminiBaseUrl: "http://127.0.0.1:9",
       approvalSecret: SECRET,
       port,
       host: "127.0.0.1",

@@ -29,7 +29,7 @@ export const keys = {
   outreach: ["outreach"],
   system: ["system"],
   models: ["models"],
-  offeredModels: (id: string) => ["models", "offered", id],
+  offeredModels: (id: string, access: string) => ["models", "offered", id, access],
   plugins: ["plugins"],
   webhooks: ["webhooks"],
   checkpoints: ["checkpoints"],

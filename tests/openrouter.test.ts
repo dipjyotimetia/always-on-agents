@@ -4,19 +4,20 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createBrainResolver } from "../src/agent/brains/factory.js";
+import { createBrainResolver, currentBrain } from "../src/agent/brains/factory.js";
 import { resolveBrainKind } from "../src/agent/brains/label.js";
 import { createOpenRouterBrain } from "../src/agent/brains/openrouter.js";
 import { openRouterSignedIn } from "../src/agent/brains/openrouter-auth.js";
 import { ModelSignIns } from "../src/agent/brains/sign-ins.js";
 import { tracedComplete } from "../src/agent/traced.js";
 import { signInWithOpenRouter } from "../src/cli/openrouter.js";
-import type { Config } from "../src/core/config.js";
+import { loadConfig, type Config } from "../src/core/config.js";
+import { chooseModel, dropModelChoice } from "../src/core/model-choice.js";
 import { createRuntime, type Runtime } from "../src/core/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { DashboardSnapshot, ModelProvidersResponse } from "../src/http/ui/types.js";
 import { insertEvent } from "../src/inbox/store.js";
-import { checkProvider } from "../src/ops/provider-check.js";
+import { checkProvider, listModels } from "../src/ops/provider-check.js";
 import { failureKind } from "../src/util/failures.js";
 import { parseJsonObject } from "../src/util/json.js";
 
@@ -122,6 +123,26 @@ describe("OpenRouter sign-in", () => {
   });
 });
 
+describe("listing models", () => {
+  it("shows the chat models of a provider paid by key", async () => {
+    const seen: string[] = [];
+    const answer = (body: unknown) => (url: string) => {
+      seen.push(url);
+      return Promise.resolve(Response.json(body));
+    };
+    const openai = answer({ data: [{ id: "gpt-5.5" }, { id: "text-embedding-3-small" }] });
+    expect(await listModels(config, "openai", openai)).toEqual([{ id: "gpt-5.5", name: "gpt-5.5" }]);
+    const gemini = answer({
+      models: [{ name: "models/gemini-3.8-flash", displayName: "Flash" }, { name: "models/x" }],
+    });
+    expect(await listModels(config, "gemini", gemini)).toEqual([{ id: "gemini-3.8-flash", name: "Flash" }]);
+    expect(seen).toEqual([
+      "https://api.openai.com/v1/models",
+      "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+    ]);
+  });
+});
+
 describe("OpenRouter brain", () => {
   const input = { cacheableSystemPrefix: "rules", messages: [{ role: "user" as const, content: "hi" }], tools: [] };
 
@@ -183,6 +204,30 @@ describe("signing in while the agent runs", () => {
     expect(brainFor()).toBe(after);
   });
 
+  it("switches provider and model while running, and after a restart until the settings change", async () => {
+    const load = (extra: Partial<Config> = {}) =>
+      loadConfig({ dataDir: config.dataDir, workspaceDir: config.workspaceDir, geminiApiKey: "g", ...extra });
+    const running = load();
+    const brainFor = createBrainResolver(running);
+    const main = currentBrain(brainFor);
+    expect(main.label).toEqual({ provider: "gemini", model: running.geminiModel });
+
+    chooseModel(running, { provider: "openrouter", access: "sign-in", model: "openai/gpt-5.5" });
+    expect(main.label).toEqual({ provider: "openrouter", model: "openai/gpt-5.5" });
+    chooseModel(running, { provider: "gemini", access: "api-key", model: "gemini-x" });
+    expect(running.openrouterModel).toBe("anthropic/claude-sonnet-5.5");
+
+    expect(load()).toMatchObject({ brain: "gemini", geminiModel: "gemini-x" });
+    // A changed setting, a lost key and a caller that names the provider all end or skip the choice.
+    expect(load({ openaiModel: "other" }).geminiModel).toBe("gemini-3.8-flash");
+    expect(load({ geminiApiKey: "" }).geminiModel).toBe("gemini-3.8-flash");
+    expect(load({ brain: "mock" }).brain).toBe("mock");
+
+    dropModelChoice(running);
+    expect(main.label).toEqual({ provider: "gemini", model: "gemini-3.8-flash" });
+    expect(load().brain).toBe("auto");
+  });
+
   it("signs in, reports and signs out through the control API", async () => {
     const router = new FakeOpenRouter();
     const signIns = new ModelSignIns(config, { fetcher: router.fetch, port: 0 });
@@ -220,13 +265,31 @@ describe("signing in while the agent runs", () => {
       expect(await row()).toMatchObject({ inUse: true, signIn: { signedIn: true, pending: null, problem: null } });
       expect(JSON.stringify(await row())).not.toContain("sk-or");
       expect((await ask<DashboardSnapshot>("dashboard")).body.signInTo).toBeNull();
-      expect((await ask<{ models: unknown[] }>("models/openrouter/offered")).body.models).toHaveLength(1);
+      expect((await ask<{ models: unknown[] }>("models/openrouter/offered?access=sign-in")).body.models).toHaveLength(
+        1,
+      );
+
+      const use = (id: string, body: unknown) =>
+        ask<{ ok: boolean; chosen: boolean; error?: string }>(`models/${id}/use`, body);
+      expect((await use("gemini", { access: "api-key", model: "x" })).status).toBe(409);
+      expect((await use("openrouter", { access: "sign-in", model: "no/model" })).body).toMatchObject({ ok: false });
+      expect((await row())?.model).toBe("anthropic/claude-sonnet-5.5");
+      const forced = await use("openrouter", { access: "sign-in", model: "no/model", unchecked: true });
+      expect(forced.body).toMatchObject({ ok: true, chosen: true });
+      expect((await ask<DashboardSnapshot>("dashboard")).body.model).toBe("no/model");
+      expect((await ask<{ chosen: boolean }>("models/reset", {})).body.chosen).toBe(false);
+      expect((await row())?.model).toBe("anthropic/claude-sonnet-5.5");
 
       await ask("models/openrouter/sign-out", {});
       expect(openRouterSignedIn(config)).toBe(false);
       expect(existsSync(config.openrouterAuthPath)).toBe(false);
       const actions = runtime.db.query<{ action: string }, []>("SELECT action FROM audit_log ORDER BY id").all();
-      expect(actions.map((item) => item.action)).toEqual(["model.sign_in", "model.sign_out"]);
+      expect(actions.map((item) => item.action)).toEqual([
+        "model.sign_in",
+        "model.use",
+        "model.reset",
+        "model.sign_out",
+      ]);
     } finally {
       signIns.close();
       server.closeAllConnections();

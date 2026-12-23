@@ -99,7 +99,7 @@ Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.m
 
 ### Models
 
-The model providers, how each is paid, and which one the agent uses. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. Once signed in to a provider the agent does not use, pick a model and copy the command that switches to it.
+The model providers, how each is paid, and which one the agent uses. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. **Use** and **Change model** switch provider and model: pick one of the models your key or sign-in offers, and new work uses it at once. **Use the settings** goes back. See [Switching while it runs](configuration.md#switching-while-it-runs).
 
 When the browser runs on another machine than the agent, the last page of the ChatGPT sign-in does not load: paste its address into the form. Anthropic and Google do not let apps offer a sign-in for their plans; see [API key or subscription](configuration.md#api-key-or-subscription).
 

@@ -1,14 +1,19 @@
 import { mkdirSync } from "node:fs";
 import type { Config } from "../../core/config.js";
-import type { ModelProviderId, ModelProviderStatus, SignInProviderId } from "../../http/ui/types.js";
+import type {
+  ModelProviderId,
+  ModelProvidersResponse,
+  ModelProviderStatus,
+  SignInProviderId,
+} from "../../http/ui/types.js";
+import { accessWays, modelChosen } from "../../core/model-choice.js";
 import { errorMessage, InputError } from "../../util/errors.js";
 import { log } from "../../ops/log.js";
 import { listenForCallback, SIGN_IN_MS } from "./chatgpt-callback.js";
-import { chatGptAccount, chatGptModels, chatGptSignOut, startSignIn, type Fetcher } from "./chatgpt-auth.js";
+import { chatGptAccount, chatGptSignOut, startSignIn, type Fetcher } from "./chatgpt-auth.js";
 import { defaultModel, resolveBrainKind, usesClaudeSubscription, type ResolvedBrain } from "./label.js";
 import {
   OPENROUTER_KEYS_PAGE,
-  openRouterModels,
   openRouterSignedIn,
   openRouterSignOut,
   startOpenRouterSignIn,
@@ -35,6 +40,8 @@ export const SIGN_IN_SETTINGS: Record<SignInProviderId, readonly (readonly [name
     ["ENGINE", "native"],
   ],
 };
+
+const isSignIn = (id: ModelProviderId): id is SignInProviderId => id === "openai" || id === "openrouter";
 
 type Stored = { signedIn: boolean; account: string | null; problem: string | null };
 
@@ -89,7 +96,8 @@ type Pending = {
 
 export class ModelSignIns {
   readonly #config: Config;
-  readonly #fetcher: Fetcher;
+  /** Reaches the providers; tests replace it. */
+  readonly fetcher: Fetcher;
   readonly #port: number | undefined;
   readonly #pending = new Map<SignInProviderId, Pending>();
   /** Why the last attempt failed: the browser's return has no other place to say it. */
@@ -97,8 +105,12 @@ export class ModelSignIns {
 
   constructor(config: Config, opts: { fetcher?: Fetcher; port?: number } = {}) {
     this.#config = config;
-    this.#fetcher = opts.fetcher ?? fetch;
+    this.fetcher = opts.fetcher ?? fetch;
     this.#port = opts.port;
+  }
+
+  view(): ModelProvidersResponse {
+    return { providers: this.list(), chosen: modelChosen(this.#config) };
   }
 
   list(): ModelProviderStatus[] {
@@ -111,7 +123,9 @@ export class ModelSignIns {
       fallback: main !== id && config.engine === "native" && config.brainFallback.includes(id),
       model: defaultModel(config, id),
       access: access(config, id),
-      signIn: id === "openai" || id === "openrouter" ? this.#signIn(id) : null,
+      ways: accessWays(config, id).filter((way) => way !== "sign-in" || (isSignIn(id) && stored(config, id).signedIn)),
+      needsNative: config.engine === "claude-agent-sdk" && id !== "anthropic",
+      signIn: isSignIn(id) ? this.#signIn(id) : null,
     });
     const rows = [status("anthropic"), status("openai"), status("gemini"), status("openrouter")];
     // The one that answers comes first.
@@ -152,7 +166,7 @@ export class ModelSignIns {
   }
 
   #startOpenRouter(done: () => void): Pending {
-    const { url, finish } = startOpenRouterSignIn(this.#config.openrouterAuthPath, this.#fetcher);
+    const { url, finish } = startOpenRouterSignIn(this.#config.openrouterAuthPath, this.fetcher);
     return {
       url,
       expiresAt: Date.now() + SIGN_IN_MS,
@@ -170,7 +184,7 @@ export class ModelSignIns {
     try {
       const { url, matches, finish } = startSignIn(this.#config.chatgptAuthPath, listener.redirectUri, {
         newAccount,
-        fetcher: this.#fetcher,
+        fetcher: this.fetcher,
       });
       listener.expect(matches);
       const attempt: Pending = {
@@ -245,16 +259,10 @@ export class ModelSignIns {
       openRouterSignOut(this.#config.openrouterAuthPath);
       return `The key is gone from here. Delete it at OpenRouter too: ${OPENROUTER_KEYS_PAGE}`;
     }
-    const problem = await chatGptSignOut(this.#config.chatgptAuthPath, this.#fetcher);
+    const problem = await chatGptSignOut(this.#config.chatgptAuthPath, this.fetcher);
     return problem
       ? `The tokens are gone from here, but OpenAI was not told (${problem}). Disconnect always-on-agents in ChatGPT's settings.`
       : null;
-  }
-
-  async offered(id: SignInProviderId): Promise<{ id: string; name: string }[]> {
-    return id === "openai"
-      ? await chatGptModels(this.#config.chatgptAuthPath, this.#fetcher)
-      : await openRouterModels(this.#config, this.#fetcher);
   }
 
   close(): void {

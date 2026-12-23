@@ -865,6 +865,10 @@ export type ModelProviderId = (typeof MODEL_PROVIDERS)[number];
 export const SIGN_IN_PROVIDERS = ["openai", "openrouter"] as const satisfies readonly ModelProviderId[];
 export type SignInProviderId = (typeof SIGN_IN_PROVIDERS)[number];
 
+/** How calls are paid. plan: a Claude subscription's token. sign-in: an account signed in to from here. */
+export const MODEL_ACCESS = ["api-key", "plan", "sign-in"] as const;
+export type ModelAccess = (typeof MODEL_ACCESS)[number];
+
 export type ModelProviderStatus = {
   id: ModelProviderId;
   name: string;
@@ -873,8 +877,11 @@ export type ModelProviderStatus = {
   /** Tried when the main one fails. */
   fallback: boolean;
   model: string;
-  /** How calls are paid. plan: a Claude subscription's token. sign-in: the account below. */
-  access: "api-key" | "plan" | "sign-in" | "none";
+  access: ModelAccess | "none";
+  /** The ways the agent could use it now. */
+  ways: ModelAccess[];
+  /** Only ENGINE=native runs this provider, and changing the engine takes a restart. */
+  needsNative: boolean;
   signIn: {
     id: SignInProviderId;
     signedIn: boolean;
@@ -888,7 +895,13 @@ export type ModelProviderStatus = {
   } | null;
 };
 
-export type ModelProvidersResponse = { providers: ModelProviderStatus[] };
+export type ModelProvidersResponse = {
+  providers: ModelProviderStatus[];
+  /** The provider and model were chosen here, in place of the settings. */
+  chosen: boolean;
+};
+/** ok is false when the provider refused the model; nothing changed then. */
+export type UseModelResponse = ModelProvidersResponse & { ok: boolean; message: string };
 export type OfferedModelsResponse = { models: { id: string; name: string }[] };
 export type ModelCheckResponse = { ok: boolean; message: string };
 export type ModelSignOutResponse = { ok: true; note: string | null };

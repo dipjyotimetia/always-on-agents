@@ -638,6 +638,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
       config.pricingPath,
       config.pluginsConfigPath,
       config.webhooksConfigPath,
+      config.modelChoicePath,
     ];
     const dirs = [
       config.memoryDir,
