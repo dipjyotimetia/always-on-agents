@@ -100,9 +100,6 @@ function edits(items: readonly unknown[]): NonNullable<CallSummary["parts"]> {
   });
 }
 
-/** Tools whose whole purpose is to open an address. For any other tool, a url is one argument among others. */
-const OPENS = new Set(["web_fetch", "WebFetch", "browser_navigate"]);
-
 /**
  * What a call does, with nothing in it hidden or reordered by the characters it is written in.
  * `servers` names MCP servers by id; a call through one stores only the id.
@@ -121,107 +118,147 @@ export function describeCall(
   };
 }
 
+type Args = Record<string, unknown>;
+
+/** The words for one kind of call, or undefined when its arguments are not what the tool takes. */
+type Describe = (args: Args, name: string, servers: ReadonlyMap<string, string>) => CallSummary | undefined;
+
+const pathKeyOf = (args: Args) => (str(args, "path") === undefined ? "file_path" : "path");
+
+const describeWrite: Describe = (args) => {
+  const pathKey = pathKeyOf(args);
+  const path = str(args, pathKey);
+  return path ? { title: `Write ${path}`, ...read(args, "content", true, [pathKey]) } : undefined;
+};
+
+const describeEdit: Describe = (args) => {
+  const pathKey = pathKeyOf(args);
+  const path = str(args, pathKey);
+  return path ? { title: `Edit ${path}`, ...edit(args, pathKey) } : undefined;
+};
+
+const describeMultiEdit: Describe = (args, ...others) => {
+  const pathKey = pathKeyOf(args);
+  const path = str(args, pathKey);
+  if (!path || !Array.isArray(args["edits"])) return describeEdit(args, ...others);
+  return { title: `Edit ${path}`, ...rest(args, [pathKey, "edits"]), parts: edits(args["edits"]) };
+};
+
+const describeMessage: Describe = (args) => {
+  const to = list(args["to"]);
+  const cc = list(args["cc"]);
+  const others = read(args, "body", false, [...(to ? ["to"] : []), ...(cc ? ["cc"] : [])]);
+  return {
+    title: `Send a message to ${to || "someone outside"}`,
+    ...others,
+    facts: [...(cc ? [{ term: "cc", value: cc }] : []), ...others.facts],
+  };
+};
+
+const describeMcpTool: Describe = (args, _name, servers) => {
+  const prepared = parse(args["prepared"]);
+  const params = parse(prepared["params"]);
+  const server = servers.get(str(args, "serverId") ?? "") ?? "an MCP server";
+  const { arguments: inner, name: _tool, ...outer } = params;
+  return { title: `Use ${str(prepared, "label") ?? "a tool"} on ${server}`, ...rest({ ...outer, ...parse(inner) }) };
+};
+
+const describeSignIn: Describe = (args, ...others) => {
+  const page = str(args, "page");
+  if (!page) return describeBrowser(args, ...others);
+  const fields = Array.isArray(args["fields"]) ? args["fields"].map((field) => str(parse(field), "secret") ?? "?") : [];
+  const elements = Array.isArray(args["elements"]) ? args["elements"].map(String) : [];
+  return {
+    title: `Sign in with ${fields.join(", ")}`,
+    facts: [
+      { term: "page", value: page },
+      ...fields.map((secret, at) => ({ term: secret, value: `into ${elements[at] ?? "an unknown field"}` })),
+      ...(args["submit"] === true ? [{ term: "then", value: "press Enter" }] : []),
+      ...rest(args, ["page", "fields", "elements", "submit"]).facts,
+    ],
+  };
+};
+
+const describeBrowser: Describe = (args, name) => {
+  const page = str(args, "page");
+  if (!page) return undefined;
+  const action = words(name.slice("browser_".length));
+  const element = str(args, "element");
+  // The page comes first, in full: the element's name is the page's own claim.
+  const others = rest(args, ["page", ...(element ? ["element", "ref"] : [])]);
+  return {
+    title: `${action.charAt(0).toUpperCase()}${action.slice(1)}${element ? ` ${element}` : " in the browser"}`,
+    ...others,
+    facts: [{ term: "page", value: page }, ...others.facts],
+  };
+};
+
+/** When a routine starts by itself, as facts. */
+function startsOn(event: Args, source: string): CallSummary["facts"] {
+  const where = Array.isArray(event["where"]) ? event["where"].map(parse) : [];
+  return [
+    { term: "starts on", value: `each ${source} event` },
+    ...where.map((condition) => ({
+      term: "only when",
+      value: `${str(condition, "field") ?? "?"} ${str(condition, "op") ?? "contains"} “${str(condition, "value") ?? ""}”`,
+    })),
+    { term: "at most", value: `${typeof event["maxPerHour"] === "number" ? event["maxPerHour"] : 6} runs an hour` },
+  ];
+}
+
+const describeRoutine: Describe = (args) => {
+  const event = parse(args["on_event"]);
+  const source = str(event, "source");
+  const others = read(args, "instruction", false, ["name", ...(source === undefined ? [] : ["on_event"])]);
+  return {
+    title: `Save the routine ${str(args, "name") ?? "?"}`,
+    ...others,
+    facts: [...(source === undefined ? [] : startsOn(event, source)), ...others.facts],
+  };
+};
+
+/** A call whose whole purpose is an address. For any other tool, a url is one argument among others. */
+function describeAddress(args: Args, verb: string, used: readonly string[]): CallSummary | undefined {
+  const url = str(args, "url");
+  if (!url) return undefined;
+  const cut = url.length > 90;
+  return { title: `${verb} ${cut ? `${url.slice(0, 90)}…` : url}`, ...rest(args, [...(cut ? [] : ["url"]), ...used]) };
+}
+
+const describeRequest: Describe = (args) => {
+  const method = str(args, "method");
+  return describeAddress(args, method ?? "POST", method ? ["method"] : []);
+};
+
+const describeCommand: Describe = (args) => ({ title: "Run a command", ...read(args, "command", true) });
+const describeOpen: Describe = (args) => describeAddress(args, "Open", []);
+
+const DESCRIBE: ReadonlyMap<string, Describe> = new Map<string, Describe>([
+  ["run_command", describeCommand],
+  ["Bash", describeCommand],
+  ["run_with_secret", (args) => ({ title: "Run a command with a secret", ...read(args, "command", true) })],
+  ["send_external", describeMessage],
+  ["mcp_tool", describeMcpTool],
+  ["write_file", describeWrite],
+  ["Write", describeWrite],
+  ["edit_file", describeEdit],
+  ["Edit", describeEdit],
+  ["MultiEdit", describeMultiEdit],
+  ["browser_fill_secrets", describeSignIn],
+  ["browser_handover", (args) => ({ title: "Your turn in the browser", ...read(args, "reason", false) })],
+  ["browser_navigate", (args, ...others) => describeBrowser(args, ...others) ?? describeOpen(args, ...others)],
+  ["save_routine", describeRoutine],
+  ["proxied_request", describeRequest],
+  ["web_fetch", describeOpen],
+  ["WebFetch", describeOpen],
+]);
+
 function summarize(toolName: string, rawArgs: unknown, servers: ReadonlyMap<string, string>): CallSummary {
   const args = parse(rawArgs);
   const name = toolName.replace(/^sdk:/, "");
-  const pathKey = str(args, "path") === undefined ? "file_path" : "path";
-  const path = str(args, pathKey);
-
-  if (name === "run_command" || name === "Bash") {
-    return { title: "Run a command", ...read(args, "command", true) };
-  }
-  if (name === "run_with_secret") {
-    return { title: "Run a command with a secret", ...read(args, "command", true) };
-  }
-  if (name === "send_external") {
-    const to = list(args["to"]);
-    const cc = list(args["cc"]);
-    const others = read(args, "body", false, [...(to ? ["to"] : []), ...(cc ? ["cc"] : [])]);
-    return {
-      title: `Send a message to ${to || "someone outside"}`,
-      ...others,
-      facts: [...(cc ? [{ term: "cc", value: cc }] : []), ...others.facts],
-    };
-  }
-  if (name === "mcp_tool") {
-    const prepared = parse(args["prepared"]);
-    const params = parse(prepared["params"]);
-    const server = servers.get(str(args, "serverId") ?? "") ?? "an MCP server";
-    const { arguments: inner, name: _name, ...outer } = params;
-    return { title: `Use ${str(prepared, "label") ?? "a tool"} on ${server}`, ...rest({ ...outer, ...parse(inner) }) };
-  }
-  if ((name === "write_file" || name === "Write") && path) {
-    return { title: `Write ${path}`, ...read(args, "content", true, [pathKey]) };
-  }
-  if (name === "MultiEdit" && path && Array.isArray(args["edits"])) {
-    return { title: `Edit ${path}`, ...rest(args, [pathKey, "edits"]), parts: edits(args["edits"]) };
-  }
-  if ((name === "edit_file" || name === "Edit" || name === "MultiEdit") && path) {
-    return { title: `Edit ${path}`, ...edit(args, pathKey) };
-  }
-  const page = str(args, "page");
-  if (name === "browser_fill_secrets" && page) {
-    const fields = Array.isArray(args["fields"])
-      ? args["fields"].map((field) => str(parse(field), "secret") ?? "?")
-      : [];
-    const elements = Array.isArray(args["elements"]) ? args["elements"].map(String) : [];
-    return {
-      title: `Sign in with ${fields.join(", ")}`,
-      facts: [
-        { term: "page", value: page },
-        ...fields.map((secret, at) => ({ term: secret, value: `into ${elements[at] ?? "an unknown field"}` })),
-        ...(args["submit"] === true ? [{ term: "then", value: "press Enter" }] : []),
-        ...rest(args, ["page", "fields", "elements", "submit"]).facts,
-      ],
-    };
-  }
-  if (name === "browser_handover") {
-    return { title: "Your turn in the browser", ...read(args, "reason", false) };
-  }
-  if (name.startsWith("browser_") && page) {
-    const action = words(name.slice("browser_".length));
-    const element = str(args, "element");
-    // The page comes first, in full: the element's name is the page's own claim.
-    const others = rest(args, ["page", ...(element ? ["element", "ref"] : [])]);
-    return {
-      title: `${action.charAt(0).toUpperCase()}${action.slice(1)}${element ? ` ${element}` : " in the browser"}`,
-      ...others,
-      facts: [{ term: "page", value: page }, ...others.facts],
-    };
-  }
-  if (name === "save_routine") {
-    const event = parse(args["on_event"]);
-    const source = str(event, "source");
-    const where = Array.isArray(event["where"]) ? event["where"].map(parse) : [];
-    const starts =
-      source === undefined
-        ? []
-        : [
-            { term: "starts on", value: `each ${source} event` },
-            ...where.map((condition) => ({
-              term: "only when",
-              value: `${str(condition, "field") ?? "?"} ${str(condition, "op") ?? "contains"} “${str(condition, "value") ?? ""}”`,
-            })),
-            {
-              term: "at most",
-              value: `${typeof event["maxPerHour"] === "number" ? event["maxPerHour"] : 6} runs an hour`,
-            },
-          ];
-    const others = read(args, "instruction", false, ["name", ...(source === undefined ? [] : ["on_event"])]);
-    return { title: `Save the routine ${str(args, "name") ?? "?"}`, ...others, facts: [...starts, ...others.facts] };
-  }
-  const url = str(args, "url");
-  const request = name === "proxied_request";
-  if (url && (request || OPENS.has(name))) {
-    const method = request ? str(args, "method") : undefined;
-    const cut = url.length > 90;
-    return {
-      title: `${request ? (method ?? "POST") : "Open"} ${cut ? `${url.slice(0, 90)}…` : url}`,
-      ...rest(args, [...(cut ? [] : ["url"]), ...(method ? ["method"] : [])]),
-    };
-  }
+  const describe = DESCRIBE.get(name) ?? (name.startsWith("browser_") ? describeBrowser : undefined);
   const title = words(name.replace(/^mcp_{1,2}/, "").replace("__", ": "));
-  return { title: title.charAt(0).toUpperCase() + title.slice(1), ...rest(args) };
+  return describe?.(args, name, servers) ?? { title: title.charAt(0).toUpperCase() + title.slice(1), ...rest(args) };
 }
 
 /** Who decided an approval, in words. */
