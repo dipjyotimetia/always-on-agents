@@ -212,7 +212,7 @@ export type RunCommandOptions = {
   requireSandbox?: boolean;
 };
 
-/** Run a command in the workspace sandbox, as an `nightporter.sandbox.command` span. */
+/** Run a command in the workspace sandbox, as a `nightporter.sandbox.command` span. */
 export async function runCommand(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
   return span(
     "nightporter.sandbox.command",
