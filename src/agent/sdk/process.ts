@@ -1,7 +1,7 @@
 import type { McpServerConfig, Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "../../core/config.js";
 import { serverEnv, type McpServerSpec } from "../../tools/mcp.js";
-import { networkEnv } from "../../tools/proxy.js";
+import { networkEnv } from "../../core/proxy.js";
 import { resolveSandbox, scrubbedEnv } from "../../tools/sandbox.js";
 
 /** The variables that sign the SDK in. Nothing it starts may see them. */

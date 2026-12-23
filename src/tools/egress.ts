@@ -1,9 +1,10 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
 import type { Duplex } from "node:stream";
-import { proxyFor } from "./proxy.js";
+import { proxyFor } from "../core/proxy.js";
 import { assertPublicUrl } from "./web.js";
 import { errorMessage } from "../util/errors.js";
 
@@ -77,11 +78,12 @@ export async function startEgressProxy(allowPrivate: boolean, gate?: EgressGate)
     void check(url)
       .then((addresses) => {
         const upstream = proxyFor(url);
-        const outgoing = http.request(
+        const outgoing = (upstream?.protocol === "https:" ? https : http).request(
           upstream
             ? {
                 host: bare(upstream.hostname),
                 port: portOf(upstream),
+                ...(upstream.protocol === "https:" ? { servername: bare(upstream.hostname) } : {}),
                 method: request.method,
                 path: url.href,
                 headers: { ...headers, ...upstreamAuth(upstream) },

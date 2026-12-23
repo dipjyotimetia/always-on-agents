@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { log } from "../../ops/log.js";
-import { webSocketProxy } from "../../tools/proxy.js";
+import { webSocketProxy } from "../../core/proxy.js";
 import { errorMessage } from "../../util/errors.js";
 import { tryParseJson } from "../../util/json.js";
 import type { GatewaySocket, GatewaySocketFactory } from "../types.js";

@@ -15,7 +15,7 @@ import { loadConfig, type Config } from "../src/core/config.js";
 import { runningInContainer } from "../src/core/hosts.js";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
-import { networkEnv, proxyFor, webSocketProxy } from "../src/tools/proxy.js";
+import { networkEnv, proxyFor, webSocketProxy } from "../src/core/proxy.js";
 import { runCommand } from "../src/tools/sandbox.js";
 import { assertPublicUrl, webFetch } from "../src/tools/web.js";
 

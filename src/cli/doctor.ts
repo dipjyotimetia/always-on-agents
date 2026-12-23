@@ -5,6 +5,7 @@ import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.
 import { sdkSandboxProblem } from "../agent/sdk/process.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
+import { describeProxy, proxyHasPassword } from "../core/proxy.js";
 import { isStopped } from "../core/stop.js";
 import type { ExposureReport } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
@@ -150,6 +151,23 @@ function settingsChecks(config: Config): Check[] {
   return checks.length ? checks : [{ status: "ok", name: "Settings", detail: file }];
 }
 
+/** Which proxy the agent goes out through, and whether commands can use it. */
+function proxyChecks(config: Config): Check[] {
+  const proxy = describeProxy();
+  if (proxy === undefined) return [];
+  const name = "Proxy";
+  if (config.sandboxNetwork && proxyHasPassword())
+    return [
+      {
+        status: "warn",
+        name,
+        detail: `${proxy}. Commands are not given its password, so they cannot use it`,
+        fix: "list the hosts they need in SANDBOX_ALLOWED_HOSTS instead of SANDBOX_NETWORK=true",
+      },
+    ];
+  return [{ status: "ok", name, detail: proxy }];
+}
+
 /** Startup closes DATA_DIR to other accounts; this reports a mount or owner where it could not. */
 function dataDirChecks(config: Config): Check[] {
   if ((statSync(config.dataDir).mode & 0o007) === 0) return [];
@@ -236,6 +254,7 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
     runningCheck(config),
     model,
     ...settingsChecks(config),
+    ...proxyChecks(config),
     ...dataDirChecks(config),
     ...(facts.setupProblem && model.status !== "fail"
       ? [{ status: "fail", name: "Setup", detail: facts.setupProblem } as const]

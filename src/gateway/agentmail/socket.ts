@@ -1,5 +1,5 @@
 import { log } from "../../ops/log.js";
-import { webSocketProxy } from "../../tools/proxy.js";
+import { webSocketProxy } from "../../core/proxy.js";
 import { errorMessage } from "../../util/errors.js";
 import { asRecord, stringField, tryParseJson } from "../../util/json.js";
 import { sleep } from "../../util/sleep.js";

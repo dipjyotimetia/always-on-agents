@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import type { Config } from "../core/config.js";
 import { UntrustedError } from "../util/errors.js";
 import { neverConnected } from "../util/failures.js";
-import { proxyFor } from "./proxy.js";
+import { proxyFor } from "../core/proxy.js";
 
 /** True for loopback, private, link-local, CGNAT, multicast, metadata and other non-public addresses. */
 export function isPrivateAddress(address: string): boolean {
@@ -101,6 +101,8 @@ export async function assertPublicUrl(url: URL, allowPrivate: boolean): Promise<
  * Fetch from an address that was just checked. Fetching by name would look the
  * name up again, and a hostile DNS server could answer that second lookup with a
  * private address. The Host header and the TLS name stay the original ones.
+ * A name that NO_PROXY sends around the proxy is fetched by name: Bun would send
+ * its bare address to the proxy. The operator listed that name.
  */
 export async function fetchChecked(url: URL, addresses: readonly string[], init: RequestInit): Promise<Response> {
   const name = url.hostname.replace(/^\[|\]$/g, "");
@@ -109,6 +111,7 @@ export async function fetchChecked(url: URL, addresses: readonly string[], init:
   for (const address of addresses) {
     const pinned = new URL(url);
     pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
+    if (proxyFor(pinned)) return fetch(url, init);
     const headers = new Headers(init.headers);
     headers.set("host", url.host);
     try {

@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { type BlockList, isIP } from "node:net";
 import type { Config } from "../core/config.js";
-import { proxyList } from "../util/ip.js";
+import { addressList } from "../util/ip.js";
 
 /**
  * Requests that a reverse proxy the operator runs (Caddy, nginx, cloudflared)
@@ -22,7 +22,7 @@ export function fromTrustedProxy(config: ProxyConfig, req: ProxiedRequest): bool
   if (!version) return false;
   let list = lists.get(config.trustedProxies);
   if (!list) {
-    list = proxyList(config.trustedProxies);
+    list = addressList("TRUSTED_PROXIES", config.trustedProxies);
     lists.set(config.trustedProxies, list);
   }
   return list.check(peer, version === 4 ? "ipv4" : "ipv6");

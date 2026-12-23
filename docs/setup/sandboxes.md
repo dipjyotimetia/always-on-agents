@@ -120,11 +120,23 @@ The outer sandbox does not replace it. It protects your machine from the agent; 
 
 ## Behind a proxy
 
-With `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` set, everything uses the proxy: model calls, `web_fetch`, the browser, Discord, email, telemetry, MCP servers and the Claude Agent SDK. Commands get it when they may use the network, unless its address holds a password. With `SANDBOX_ALLOWED_HOSTS` they never see it: the runtime passes on what the list allows. `NO_PROXY` takes `*` or names; a name covers its subdomains.
+Set the proxy in the environment, `agent.env` or `.env`:
+
+```bash
+HTTPS_PROXY=http://proxy.example:3128
+HTTP_PROXY=http://proxy.example:3128
+NO_PROXY=.corp.example,10.0.0.0/8
+```
+
+`nightporter doctor --probe` shows the proxy and tries the model provider through it. Each variable is explained in [Configuration](../configuration.md#outbound-proxy).
+
+With these set, everything uses the proxy: model calls, `web_fetch`, the browser, Discord, email, telemetry, MCP servers and the Claude Agent SDK. Commands get it when they may use the network, unless its address holds a password. With `SANDBOX_ALLOWED_HOSTS` they never see it: the runtime passes on what the list allows. This machine is always reached directly, so a local model server or SearXNG on `localhost` needs no exception. Other services on your network, such as `langfuse-web` in Compose, do: put them in `NO_PROXY`.
+
+Node.js programs, such as many MCP servers, follow the proxy from Node.js 22.21 or 24.5; the runtime sets the `NODE_USE_ENV_PROXY` they need. SOCKS proxies are not supported.
 
 A name that cannot be looked up inside is left to the proxy to resolve, so sandboxes with no DNS work. Single-word names and private suffixes (`.local`, `.internal`, `.lan` and similar) are not, but only the proxy knows where any other name leads. If it can reach your private network, restrict it there.
 
-If the proxy opens TLS with its own certificate, point the app at that certificate with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. Chromium ignores that variable and needs the certificate in the user's own store, once, as the user that runs the app:
+If the proxy opens TLS with its own certificate, point the app at that certificate with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. Bun reads it before the app reads `agent.env`, so export it in the shell that runs `nightporter`. `nightporter service install` copies it into the service; run it again after a change. Chromium ignores that variable and needs the certificate in the user's own store, once, as the user that runs the app:
 
 ```bash
 # certutil is in Debian's libnss3-tools

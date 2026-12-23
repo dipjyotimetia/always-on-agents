@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod";
-import { networkEnv } from "./proxy.js";
+import { networkEnv } from "../core/proxy.js";
 import type { ToolDef } from "../agent/types.js";
 import { mcpFetch } from "../mcp/fetch.js";
 import {

@@ -1,10 +1,11 @@
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { nextCronTime } from "../util/cron.js";
-import { proxyList } from "../util/ip.js";
+import { addressList } from "../util/ip.js";
 import type { Config } from "./config.js";
 import { envPath, envSecret, envString, knownSettings, parseHourRange } from "./env.js";
 import { isLoopbackHost, isWildcardHost, runningInContainer } from "./hosts.js";
+import { assertProxy } from "./proxy.js";
 
 /** The providers' own addresses, the only ones a subscription's token may go to. */
 export const ANTHROPIC_API = "https://api.anthropic.com";
@@ -287,7 +288,7 @@ function assertHttp(config: Config, overrides: Partial<Config>): void {
   if (!Number.isSafeInteger(config.discordRateLimitPerMinute) || config.discordRateLimitPerMinute < 1) {
     throw new Error("discordRateLimitPerMinute must be 1 or more");
   }
-  proxyList(config.trustedProxies);
+  addressList("TRUSTED_PROXIES", config.trustedProxies);
   if (config.publicOrigin !== undefined) {
     if (
       !URL.canParse(config.publicOrigin) ||
@@ -329,6 +330,7 @@ function assertHttp(config: Config, overrides: Partial<Config>): void {
 export function assertConfig(config: Config, overrides: Partial<Config>): void {
   assertTelemetry(config);
   assertTimeZone();
+  assertProxy();
   assertEngine(config, overrides);
   assertPaths(config);
   assertServices(config);

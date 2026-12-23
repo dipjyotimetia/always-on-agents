@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { applyProxy } from "../core/proxy.js";
 import { appVersion } from "../core/version.js";
 import { addAccessCommands } from "./commands/access.js";
 import { addAgentCommands } from "./commands/agents.js";
@@ -32,6 +33,7 @@ Settings come from the environment (see .env.example). Values in the \`nightport
     )
     .hook("preAction", () => {
       loadEnvFile();
+      applyProxy();
     });
 
   addSetupCommands(program);
