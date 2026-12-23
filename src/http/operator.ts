@@ -10,7 +10,7 @@ import { HttpError } from "./errors.js";
 import { checkRateLimit, rateLimitExhausted } from "../core/ratelimit.js";
 import { isLoopbackAddress, isTailnetAddress } from "../ops/tailscale.js";
 import { fromTrustedProxy, proxiedClient, viaPublicOrigin } from "./proxy-trust.js";
-import type { HandlerDeps } from "./server.js";
+import type { HandlerDeps } from "./deps.js";
 import * as z from "zod/mini";
 import { authRoutes } from "./ui/contract.js";
 import type { AuthStatusResponse, LoginResponse } from "./ui/types.js";

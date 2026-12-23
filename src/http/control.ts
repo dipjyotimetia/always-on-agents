@@ -1,5 +1,6 @@
 import { activeSession } from "./operator.js";
 import { HttpError } from "./errors.js";
+import type { Reply } from "./respond.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -112,8 +113,6 @@ export type ControlDeps = {
   browser?: BrowserManager | undefined;
   signIns?: ModelSignIns | undefined;
 };
-
-type Reply = (status: number, body: unknown) => void;
 
 type Ctx = {
   deps: ControlDeps;
@@ -793,6 +792,18 @@ function match(segments: readonly string[], parts: readonly string[]): Record<st
   return params;
 }
 
+/** One authenticated request to the control API. */
+export type ControlRequest = {
+  req: IncomingMessage;
+  res: ServerResponse;
+  url: URL;
+  operator: Operator;
+  body: () => Promise<Record<string, unknown>>;
+  reply: Reply;
+  /** This server's address as the caller sees it, for links that lead back here. */
+  origin: () => string;
+};
+
 /**
  * The authenticated control API behind the UI, dispatched through the route
  * table in ./ui/contract.ts. Returns false when the path is not one of its
@@ -801,13 +812,7 @@ function match(segments: readonly string[], parts: readonly string[]): Record<st
  */
 export async function handleControl(
   deps: ControlDeps,
-  req: IncomingMessage,
-  res: ServerResponse,
-  url: URL,
-  operator: Operator,
-  body: () => Promise<Record<string, unknown>>,
-  reply: Reply,
-  origin: () => string,
+  { req, res, url, operator, body, reply, origin }: ControlRequest,
 ): Promise<boolean> {
   const { db, config } = deps;
   const method = req.method ?? "GET";
