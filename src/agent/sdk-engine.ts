@@ -19,7 +19,7 @@ import { loadMcpConfig } from "../tools/mcp.js";
 import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { usesClaudeSubscription } from "./brains/label.js";
+import { providerForModel, usesClaudeSubscription } from "./brains/label.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
@@ -139,7 +139,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const session = loadSdkSession(db, inboxId, sessionKey);
   const run = await openRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
   const { agent, fresh } = run;
-  const model = agent?.model ?? config.anthropicModel;
+  const model = claudeModel(agent) ?? config.anthropicModel;
   opts.runSpan?.set({
     "nightporter.tainted": run.taint.value,
     "gen_ai.provider.name": "anthropic",
@@ -208,6 +208,15 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
     opts.signal?.removeEventListener("abort", onAbort);
   }
   return commitRun(run, conversation, prompt, earlier);
+}
+
+/** The model an agent file names. For one of another provider the main model answers, as in the native engine without its key. */
+function claudeModel(agent: AgentDefinition | undefined): string | undefined {
+  const model = agent?.model;
+  if (!model) return undefined;
+  // OpenRouter's names begin with the vendor.
+  const provider = providerForModel(model) ?? (model.includes("/") ? "openrouter" : "anthropic");
+  return provider === "anthropic" ? model : undefined;
 }
 
 function loadSdkSession(
@@ -347,7 +356,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
           description: item.description,
           prompt: item.prompt,
           ...(item.tools ? { tools: sdkTools(item.tools, toolset.forSubagents) } : {}),
-          ...(item.model ? { model: item.model } : {}),
+          model: claudeModel(item) ?? "inherit",
           ...(item.maxTurns ? { maxTurns: item.maxTurns } : {}),
         },
       ]),

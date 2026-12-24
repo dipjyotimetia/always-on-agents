@@ -289,11 +289,11 @@ describe("an approved command and its folder", () => {
 });
 
 describe("a custom agent's tools list", () => {
-  function task(tools: string) {
+  function task(tools: string, model = "") {
     mkdirSync(runtime.config.agentsDir, { recursive: true });
     writeFileSync(
       path.join(runtime.config.agentsDir, "reader.md"),
-      `---\nname: reader\ndescription: d\ntools: ${tools}\n---\nread only`,
+      `---\nname: reader\ndescription: d\ntools: ${tools}\n${model && `model: ${model}\n`}---\nread only`,
     );
     const { event } = insertEvent(runtime.db, {
       source: "task",
@@ -327,6 +327,21 @@ describe("a custom agent's tools list", () => {
       ).toMatchObject({ behavior: "deny" });
       yield result(0);
     }, task("read_file, Grep"));
+  });
+
+  it.each([
+    ["claude-haiku-5-5", "claude-haiku-5-5"],
+    ["gpt-5.5", undefined],
+    ["deepseek/deepseek-v4", undefined],
+  ])("works on the agent's model %s, or on the main one when that is not Claude's", async (named, used) => {
+    await run(
+      async function* (_use, { options }) {
+        expect(options.model).toBe(used ?? runtime.config.anthropicModel);
+        expect(options.agents?.["reader"]?.model).toBe(used ?? "inherit");
+        yield result(0);
+      },
+      task("Read", named),
+    );
   });
 
   it("offers a delegating agent's subagents their tools but not the agent itself", async () => {
