@@ -761,6 +761,22 @@ mark {
   font-size: 12px;
 }
 
+/* Written by people and the agent: each paragraph goes the way its own language does. Commands and code stay as they are. */
+.msg-user,
+.msg-queued,
+.md p,
+.md h3,
+.md h4,
+.md th,
+.md td,
+.prose,
+.list-title,
+.list-summary,
+.chat-title h2,
+#composer {
+  unicode-bidi: plaintext;
+}
+
 /* ---------- what the agent wrote ---------- */
 
 .md {
