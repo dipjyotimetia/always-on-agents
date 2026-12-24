@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import type { CommandResult } from "./sandbox.js";
 
 type ProcessOptions = {
@@ -134,4 +134,10 @@ export async function runProcess(
       } else resolve(result);
     });
   });
+}
+
+/** What a program says its version is, or undefined when it does not say. */
+export function programVersion(file: string, env: Record<string, string>): string | undefined {
+  const { stdout } = spawnSync(file, ["--version"], { env, encoding: "utf8", timeout: 10_000 });
+  return /\d+\.\d+\.\d+/.exec(stdout ?? "")?.[0];
 }

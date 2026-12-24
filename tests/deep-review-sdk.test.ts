@@ -485,6 +485,12 @@ describe("the standalone executable, which has no Claude Code in it", () => {
       expect(claudeCodeProblem(runtime.config, true)).toBeUndefined();
       expect(claudeCode(true)).toEqual({ pathToClaudeCodeExecutable: claude });
       expect(claudeCode(false)).toEqual({});
+      // One that is too old for the SDK's options, until it is updated in place.
+      const says = (version: string) => writeFileSync(claude, `#!/bin/sh\necho "${version} (Claude Code)"\n`);
+      says("2.1.99");
+      expect(claudeCodeProblem(runtime.config, true)).toContain(`${claude} is 2.1.99. Run \`claude update\``);
+      says("2.1.1326");
+      expect(claudeCodeProblem(runtime.config, true)).toBeUndefined();
     } finally {
       process.env["PATH"] = before;
     }
