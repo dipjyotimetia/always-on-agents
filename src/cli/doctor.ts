@@ -13,6 +13,7 @@ import { brokenLinks, linkStates } from "../gateway/links.js";
 import type { ExposureReport, LocalMcpServer } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
+import { passphraseProblem } from "../ops/backup/crypto.js";
 import { liveLeases } from "../ops/backup/restore.js";
 import type { installationDoctor } from "./installation.js";
 import type { ExportStatus } from "../ops/otlp.js";
@@ -285,6 +286,14 @@ function backupCheck({ config, db }: DoctorFacts): Check {
       fix: "mount the disk, or change BACKUP_COPY_DIR",
     };
   }
+  const unusable = passphraseProblem();
+  if (unusable)
+    return {
+      status: "fail",
+      name,
+      detail: `every backup fails: ${unusable}`,
+      fix: "nightporter config set BACKUP_PASSPHRASE_FILE=<a file with a passphrase you also keep elsewhere>",
+    };
   const place = config.backupCopyDir
     ? `copied to ${config.backupCopyDir}`
     : "on this disk only; set BACKUP_COPY_DIR to also keep them elsewhere";

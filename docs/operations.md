@@ -155,7 +155,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
 | `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. It starts each server of [`mcp.json`](configuration.md#mcpjson) once, waits up to 15 seconds for it, and ends it again. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
-| `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent in the background: a systemd user service on Linux, a launchd agent on macOS. See [In the background](#in-the-background). |
+| `service install\|uninstall\|start\|stop\|restart\|status\|logs [--follow] [--lines <n>]` | Run the agent in the background: a systemd user service on Linux, a launchd agent on macOS. See [In the background](#in-the-background). |
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
 | `openrouter login\|status\|models\|logout` | Sign in to OpenRouter, for models of many providers. See [API key or subscription](configuration.md#api-key-or-subscription). |

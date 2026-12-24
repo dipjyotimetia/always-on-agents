@@ -8,6 +8,7 @@ import { CHOICE_SETTINGS } from "../core/model-choice.js";
 import { asGiven } from "../core/proxy.js";
 import { loadVaultKey } from "../core/sealed-file.js";
 import { forgetReplacedKeys } from "../core/stored-keys.js";
+import { passphraseProblem } from "../ops/backup/crypto.js";
 import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath, isSecretName, readSettings, saveSettings, settingsFile } from "./env-file.js";
@@ -216,6 +217,12 @@ export async function applySettings(changes: ReadonlyMap<string, string | undefi
   // A setting that was already wrong must not block fixing another one.
   if (problem && problem !== loadError(new Map())) throw new Error(`not saved: ${problem}`);
   assertSameKey(changes);
+  // The runtime starts with one that does not work, and then every backup fails.
+  const unusable =
+    changes.has("BACKUP_PASSPHRASE") || changes.has("BACKUP_PASSPHRASE_FILE")
+      ? withEnv(changes, passphraseProblem)
+      : undefined;
+  if (unusable) throw new Error(`not saved: ${unusable}`);
   const moved = leavesData(changes);
   saveSettings(file, changes);
   const sealed = [...changes].filter(([name, value]) => value !== undefined && isSecretName(name)).length;

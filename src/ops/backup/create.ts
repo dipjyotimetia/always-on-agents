@@ -20,7 +20,7 @@ import type { Config } from "../../core/config.js";
 import { vaultKeyPath } from "../../core/sealed-file.js";
 import { storedSchemaVersion } from "../../core/schema-version.js";
 import { appVersion } from "../../core/version.js";
-import { deriveKey, encryptFrames, keyCheck } from "./crypto.js";
+import { assertPassphrase, deriveKey, encryptFrames, keyCheck } from "./crypto.js";
 import { assertIntact, defaultArchivePath, ensurePrivateDir, fileTimestamp, listArchives } from "./files.js";
 import {
   type BackupCounts,
@@ -37,8 +37,6 @@ import {
   entryHead,
 } from "./format.js";
 import { readExactly, throughTransform } from "./streams.js";
-
-const MIN_PASSPHRASE = 12;
 
 /** scrypt cost: N = 2^17, r = 8, p = 1 needs 128 MiB and takes about half a second. */
 const DEFAULT_SCRYPT_N = 2 ** 17;
@@ -393,9 +391,7 @@ export async function createBackup(opts: BackupOptions): Promise<BackupResult> {
   const { config } = opts;
   const now = opts.now ?? new Date();
   if (!existsSync(config.dbPath)) throw new BackupError(`no database at ${config.dbPath}; nothing to back up`);
-  if (opts.passphrase !== undefined && opts.passphrase.length < MIN_PASSPHRASE) {
-    throw new BackupError(`the backup passphrase must be at least ${MIN_PASSPHRASE} characters`);
-  }
+  assertPassphrase(opts.passphrase);
 
   ensurePrivateDir(config.backupsDir);
   const snapshot = path.join(config.backupsDir, `.snapshot-${fileTimestamp(now)}-${process.pid}.db`);

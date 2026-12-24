@@ -179,12 +179,9 @@ describe("config command", () => {
   });
 
   it("saves a path that means the same folder from everywhere", async () => {
-    await configSetCommand(
-      ["BACKUP_PASSPHRASE_FILE=pass, 1.txt", "FS_READ_ROOTS=docs:/srv,more", "AGENT_NAME=a/b"],
-      {},
-    );
+    await configSetCommand(["BACKUP_COPY_DIR=my, disk", "FS_READ_ROOTS=docs:/srv,more", "AGENT_NAME=a/b"], {});
     const here = process.cwd();
-    expect(file()).toContain(`BACKUP_PASSPHRASE_FILE=${here}/pass, 1.txt\n`);
+    expect(file()).toContain(`BACKUP_COPY_DIR=${here}/my, disk\n`);
     expect(file()).toContain(`FS_READ_ROOTS=${here}/docs:/srv,${here}/more\n`);
     expect(file()).toContain("AGENT_NAME=a/b\n");
     await expect(configSetCommand(["WORKSPACE_DIR=~/work"], {})).rejects.toThrow("~ is not expanded");
@@ -236,6 +233,14 @@ describe("config command", () => {
       delete process.env["NIGHTPORTER_VERSION"];
       process.env["NIGHTPORTER_ENV_FILE"] = before;
     }
+  });
+
+  it("refuses a backup passphrase that no backup could use", async () => {
+    const missing = path.join(root, "nope");
+    await expect(configSetCommand([`BACKUP_PASSPHRASE_FILE=${missing}`], {})).rejects.toThrow("not saved: cannot read");
+    writeFileSync(missing, "a long passphrase\n");
+    await configSetCommand([`BACKUP_PASSPHRASE_FILE=${missing}`], {});
+    expect(file()).toContain(`BACKUP_PASSPHRASE_FILE=${missing}`);
   });
 
   it("points out names that nothing reads", () => {
@@ -300,6 +305,18 @@ describe("doctor", () => {
     expect(text).toContain("✗ Model");
     expect(text).toContain("Fix: ");
     expect(text).toMatch(/2 problems to fix/);
+  });
+
+  it("reports a backup passphrase that no backup can use", async () => {
+    process.env["BACKUP_PASSPHRASE"] = "short";
+    const config = loadConfig({ browser: false });
+    const db = openDb(config.dbPath);
+    const result = await checks(config, db);
+    db.close();
+    expect(result.find((check) => check.name === "Backup")).toMatchObject({
+      status: "fail",
+      detail: "every backup fails: the backup passphrase must be at least 12 characters",
+    });
   });
 
   it("has no failures on a fresh, valid setup", async () => {
