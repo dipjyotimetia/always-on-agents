@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { resolveBrainKind } from "../agent/brains/label.js";
 import { loadConfig, resolveDirs, secretStore, type Config } from "../core/config.js";
 import { knownSettings } from "../core/env.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
@@ -169,7 +170,8 @@ export function configListCommand(options: { all?: boolean }): void {
 function loadError(changes: ReadonlyMap<string, string | undefined>): string | undefined {
   return withEnv(changes, () => {
     try {
-      loadConfig();
+      // A provider without its key stops the agent as surely as a bad value does.
+      resolveBrainKind(loadConfig());
       return undefined;
     } catch (error) {
       return errorMessage(error);

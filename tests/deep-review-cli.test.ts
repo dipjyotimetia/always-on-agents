@@ -1,6 +1,6 @@
 /** Round 5: the command line, the settings file, the systemd unit and the secret broker, as a new operator meets them. */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-async function cli(args: string[], env: Record<string, string> = {}, stdin = "") {
+async function cli(args: string[], env: Record<string, string | undefined> = {}, stdin = "") {
   const { PATH = "" } = process.env;
   const proc = Bun.spawn([process.execPath, path.join(REPO, "src/cli.ts"), ...args], {
     cwd: root,
@@ -98,6 +98,27 @@ describe("commands", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("missing required argument 'label'");
   });
+});
+
+describe("a home set up with init", () => {
+  const data = () => path.join(root, ".nightporter", "data");
+  /** The provider comes from the settings file here, not from the environment. */
+  const run = (args: string[], stdin = "") => cli(args, { BRAIN: undefined }, stdin);
+  const init = (provider: string) =>
+    run(["init", "--non-interactive", "--provider", provider, "--port", "18787"]).then((result) => {
+      expect(result.code).toBe(0);
+    });
+
+  it("does not save a provider whose key is missing, and saves it once the key is there", async () => {
+    await init("mock");
+    const refused = await run(["config", "set", "BRAIN=openai", "OPENAI_MODEL=x"]);
+    expect(refused).toMatchObject({ code: 1, stdout: "" });
+    expect(refused.stderr).toContain("not saved: OPENAI_API_KEY is required when BRAIN=openai");
+    expect((await run(["config", "get", "BRAIN"])).stdout).toBe("mock\n");
+    expect((await run(["config", "set", "OPENAI_API_KEY", "--stdin"], "sk-x\n")).code).toBe(0);
+    expect((await run(["config", "set", "BRAIN=openai", "OPENAI_MODEL=x"])).code).toBe(0);
+    expect((await run(["config", "unset", "OPENAI_API_KEY"])).stderr).toContain("not saved: OPENAI_API_KEY");
+  }, 30_000);
 });
 
 describe("update", () => {
