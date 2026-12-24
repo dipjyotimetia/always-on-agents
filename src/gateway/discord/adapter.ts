@@ -321,15 +321,41 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   };
 }
 
+const FENCE = "```";
+
+/** The line that opened the code block a text ends in, if it ends in one. */
+function openFence(text: string): string | undefined {
+  let open: string | undefined;
+  for (const line of text.split("\n")) {
+    if (open !== undefined) {
+      if (line.trimEnd().endsWith(FENCE)) open = undefined;
+      continue;
+    }
+    const fence = /^\s*```([\w+#.-]{0,30})(.*)$/.exec(line);
+    if (fence && !fence[2]?.includes(FENCE)) open = `${FENCE}${fence[1]}`;
+  }
+  return open;
+}
+
 /** A long text as several messages, with a note when its end is left out. */
 function splitText(text: string): string[] {
   const parts: string[] = [];
   let at = 0;
+  // Discord formats each message by itself, so a code block that goes on is opened again.
+  let reopen = "";
   while (at < Math.min(text.length, MAX_POSTED)) {
-    let end = at + MESSAGE_LENGTH;
-    // Not between the two halves of an emoji.
-    if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
-    parts.push(text.slice(at, end));
+    let end = text.length;
+    if (reopen.length + end - at > MESSAGE_LENGTH) {
+      end = at + MESSAGE_LENGTH - reopen.length - FENCE.length - 1;
+      const line = text.lastIndexOf("\n", end - 1) + 1;
+      if (line > at + MESSAGE_LENGTH / 2) end = line;
+      // Not between the two halves of an emoji.
+      else if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
+    }
+    const part = `${reopen}${text.slice(at, end)}`;
+    const open = end < text.length ? openFence(part) : undefined;
+    parts.push(open === undefined ? part : `${part.replace(/\n$/, "")}\n${FENCE}`);
+    reopen = open === undefined ? "" : `${open}\n`;
     at = end;
   }
   if (at < text.length)

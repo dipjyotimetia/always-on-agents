@@ -15,6 +15,7 @@ import { secretsEqual } from "../src/util/secrets-equal.js";
 import { nextCronTime, parseCron } from "../src/util/cron.js";
 import { saveRoutine } from "../src/timers/routines.js";
 import { fireDueTimers } from "../src/timers/store.js";
+import { recordOrEmpty, stringField } from "../src/util/json.js";
 import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { createPermissionGate, createPolicyHook, grantKey } from "../src/agent/sdk/gate.js";
@@ -500,6 +501,39 @@ describe("discord gateway", () => {
       .query<{ session_key: string; source: string }, []>("SELECT session_key, source FROM events")
       .all();
     expect(events).toEqual([{ session_key: "chat:discord:c1", source: "chat" }]);
+  });
+
+  it("splits a long answer at line ends, and keeps a code block a code block in every part", async () => {
+    const sent: Array<{ url: string; body: unknown }> = [];
+    const discord = adapter(sent);
+    const code = Array.from({ length: 120 }, (_, at) => `const value${at} = compute(${at}); // a line`).join("\n");
+    const deliver = (body: string) =>
+      discord.deliver(
+        {
+          id: 1,
+          inboxId: "default",
+          channel: "notification",
+          body,
+          meta: { sessionKey: "chat:discord:42" },
+          idempotencyKey: "k",
+        },
+        new AbortController().signal,
+      );
+    const texts = () => sent.splice(0).map(({ body }) => stringField(recordOrEmpty(body), "content") ?? "");
+
+    await deliver(`Here is the file:\n\n\`\`\`ts\n${code}\n\`\`\`\nThat is all.`);
+    const parts = texts();
+    expect(parts.length).toBeGreaterThan(2);
+    for (const part of parts) {
+      expect(part.length).toBeLessThanOrEqual(2000);
+      expect(part.match(/^```/gm)).toHaveLength(2);
+    }
+    expect(parts.slice(1).every((part) => /^```ts\nconst value\d+ = /.test(part))).toBe(true);
+    expect(parts.join("\n").replaceAll("\n```\n```ts", "")).toContain(code);
+
+    // Text without line ends or code blocks loses nothing either.
+    await deliver("🌙".repeat(2_500));
+    expect(texts().join("")).toBe("🌙".repeat(2_500));
   });
 
   it("sends approvals with buttons and records a button press from the owner only", async () => {
