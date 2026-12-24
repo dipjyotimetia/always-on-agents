@@ -120,7 +120,7 @@ export function addSetupCommands(program: Command): void {
     .command("set")
     .description("check and save settings; asks for the value when only a name is given")
     .argument("<name[=value]...>")
-    .option("--stdin", "read one value from stdin")
+    .option("--stdin", "read the values from stdin, one line for each setting without one")
     .action(async (items: string[], options: { stdin?: boolean }) =>
       (await settings()).configSetCommand(items, options),
     );
