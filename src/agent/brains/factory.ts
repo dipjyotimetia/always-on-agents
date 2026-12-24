@@ -36,10 +36,24 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
   return {
     label: { provider, model },
     async complete(input) {
-      const output = await brain.complete(input);
+      const output = await brain.complete(input).catch((error: unknown) => {
+        throw withoutPage(error);
+      });
       return { ...output, provider: output.provider ?? provider, model: output.model ?? model };
     },
   };
+}
+
+/**
+ * What stands in front of a provider answers an outage with a web page, and the SDKs put all of it in the
+ * message, which the operator reads in the chat. Its title says what matters. The error stays the same one.
+ */
+function withoutPage(error: unknown): unknown {
+  if (!(error instanceof Error) || !/<(!doctype html|html)\b/i.test(error.message)) return error;
+  const title = /<title[^>]*>([^<]{1,200})/i.exec(error.message)?.[1]?.replaceAll(/\s+/g, " ").trim();
+  const status = "status" in error && typeof error.status === "number" ? `${error.status} ` : "";
+  error.message = `${status}the server answered with a web page${title ? `: ${title}` : ""}`;
+  return error;
 }
 
 /** A brain for one provider, with an optional model override. */

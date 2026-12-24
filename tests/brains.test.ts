@@ -318,6 +318,25 @@ describe("answers that are none", () => {
     }
   });
 
+  it("gives the title of a web page sent as an error, and not the page", async () => {
+    const page = `<!DOCTYPE html>\n<html><head><title>api.example.com |\n 502: Bad gateway</title>${"<p>x</p>".repeat(500)}`;
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () =>
+        new Response(page, { status: 502, headers: { "content-type": "text/html", "x-should-retry": "false" } }),
+    });
+    const openaiBaseUrl = `http://127.0.0.1:${server.port}`;
+    try {
+      const brain = createBrainResolver(loadConfig({ brain: "openai", openaiApiKey: "k", openaiBaseUrl }))();
+      const error: unknown = await brain.complete(ask).catch((caught: unknown) => caught);
+      expect(errorMessage(error)).toBe("502 the server answered with a web page: api.example.com | 502: Bad gateway");
+      expect(failureKind(error)).toBe("outage");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   it("lets one provider go on with a conversation that another began, whatever ids it gave the calls", async () => {
     const paths: string[] = [];
     let sent = "";
