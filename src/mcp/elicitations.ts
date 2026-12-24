@@ -165,6 +165,7 @@ function responseTo(request: unknown, answer: JsonObject): JsonObject {
 
 function formContent(schema: unknown, answer: JsonObject): JsonObject {
   const content: JsonObject = {};
+  const { properties } = recordOrEmpty(schema);
   for (const field of fieldsFor(schema)) {
     const value = answer[field.name];
     if (value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) {
@@ -172,9 +173,22 @@ function formContent(schema: unknown, answer: JsonObject): JsonObject {
       // An unticked box that the server did not require is no answer, not "no".
       if (!field.required) continue;
     }
-    content[field.name] = coerceField(field, value);
+    const given = coerceField(field, value);
+    checkLimits(field.name, recordOrEmpty(recordOrEmpty(properties)[field.name]), given);
+    content[field.name] = given;
   }
   return content;
+}
+
+/** Said while the operator can still correct it: a server that gets such an answer fails the whole call. */
+function checkLimits(name: string, property: JsonObject, value: unknown): void {
+  const { minimum, maximum, minLength, maxLength } = property;
+  const outside = (size: number, least: unknown, most: unknown, unit: string) => {
+    if (typeof least === "number" && size < least) throw new McpConfigError(`${name} must be at least ${least}${unit}`);
+    if (typeof most === "number" && size > most) throw new McpConfigError(`${name} must be at most ${most}${unit}`);
+  };
+  if (typeof value === "number") outside(value, minimum, maximum, "");
+  if (typeof value === "string") outside(Array.from(value).length, minLength, maxLength, " characters long");
 }
 
 function coerceField(field: ElicitationField, value: unknown): unknown {
