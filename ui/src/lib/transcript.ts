@@ -41,17 +41,20 @@ function decisionText(result: Record<string, unknown>): string {
   return `You ${decision} the pending action${reason ? `: ${reason}` : failure ? `, but it failed: ${failure}` : "."}`;
 }
 
-/** What approved calls gave, by approval id. It arrives with the decision, in a later message than the call. */
-function approvedResults(entries: readonly TranscriptEntry[]): Map<string, string> {
+/** What calls that waited for approval gave, by approval id. It arrives with the decision, in a later message than the call. */
+function decidedResults(entries: readonly TranscriptEntry[]): Map<string, string> {
   const results = new Map<string, string>();
   for (const { role, content } of entries) {
     if (role !== "user" || !content.includes('"approval_result"')) continue;
     for (const match of content.matchAll(BLOCK)) {
       const parsed = tryJson(match[2] ?? "");
       if (!isRecord(parsed) || parsed["type"] !== "approval_result") continue;
-      const { deferredId, result } = parsed;
-      if (typeof deferredId !== "string" || !isRecord(result)) continue;
-      results.set(deferredId, str(result, "output") ?? str(result, "error") ?? JSON.stringify(result));
+      const { deferredId, decision, result } = parsed;
+      if (typeof deferredId !== "string") continue;
+      if (decision === "denied" || decision === "expired")
+        results.set(deferredId, `Not run: the approval ${decision === "denied" ? "was denied" : "expired"}.`);
+      else if (isRecord(result))
+        results.set(deferredId, str(result, "output") ?? str(result, "error") ?? JSON.stringify(result));
     }
   }
   return results;
@@ -67,12 +70,12 @@ function tryJson(text: string): unknown {
 
 export function buildTranscript(entries: readonly TranscriptEntry[]): TranscriptItem[] {
   const results = new Map<string, string>();
-  const approved = approvedResults(entries);
+  const decided = decidedResults(entries);
   for (const entry of entries) {
     const id = str(entry, "toolCallId");
     // A call that waited for approval holds only a note that it waits, also after it ran.
     const deferred = /^deferred:([0-9a-f-]+)/.exec(entry.content)?.[1];
-    if (entry["role"] === "tool" && id) results.set(id, approved.get(deferred ?? "") ?? entry.content);
+    if (entry["role"] === "tool" && id) results.set(id, decided.get(deferred ?? "") ?? entry.content);
   }
   const out: TranscriptItem[] = [];
   entries.forEach((entry, index) => {

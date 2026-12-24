@@ -351,7 +351,7 @@ describe("transcript", () => {
       ...asked("c4", "a4"),
     ]);
     expect(items.map((item) => (item.kind === "tool" ? item.result : item.text))).toEqual([
-      expect.stringContaining("waiting for operator approval"),
+      "Not run: the approval was denied.",
       "You denied the pending action: Use printf",
       "exit: 0\nstdout:\nhi",
       "You approved the pending action.",
