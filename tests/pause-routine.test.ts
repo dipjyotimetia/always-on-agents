@@ -98,6 +98,10 @@ describe("pause_routine", () => {
     expect(decide("operator")).toBe("allow");
     expect(decide("operator", true)).toBe("ask");
     expect(decide("runtime")).toBe("ask");
+    // Also when policy.json has a list of its own that does not name it.
+    const own = { ...DEFAULT_POLICY, escalateWhenTainted: ["write_file"] };
+    const call = { tool: "pause_routine", args: {}, tainted: true, startedBy: "operator" as const };
+    expect(evaluatePolicy(own, call).decision).toBe("ask");
     const permission = async (startedBy: "operator" | "runtime") => {
       const hook = createPolicyHook({ config: rt.config, policy: DEFAULT_POLICY, taint: { value: false }, startedBy });
       const input = {

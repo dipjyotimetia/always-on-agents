@@ -266,8 +266,6 @@ export const DEFAULT_POLICY: Policy = {
     "spawn_task",
     "proxied_request",
     "set_goal",
-    // A page or an email must not be able to switch off the operator's alerts.
-    "pause_routine",
     "browser_navigate",
     "browser_click",
     "browser_type",
@@ -367,10 +365,13 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
       escalated: true,
     };
   }
-  if (input.tool === "pause_routine" && input.startedBy !== undefined && input.startedBy !== "operator") {
+  // A page or an email must not be able to switch off the operator's alerts. This does not depend on
+  // escalateWhenTainted, because a policy.json with a list of its own would lose it.
+  const asksFirst = input.tainted || (input.startedBy !== undefined && input.startedBy !== "operator");
+  if (input.tool === "pause_routine" && asksFirst) {
     return {
       decision: "ask",
-      reason: `${verdict.reason}; raised to ask because the operator did not ask for it in this run`,
+      reason: `${verdict.reason}; raised to ask because ${input.tainted ? "this run read untrusted content" : "the operator did not ask for it in this run"}`,
       escalated: true,
     };
   }
