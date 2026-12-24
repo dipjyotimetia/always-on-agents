@@ -39,10 +39,10 @@ sbx port ls nightporter                                     # where the control 
 
 Open `http://localhost:<port>/ui` with the port from the last command. To fix the port, publish it yourself: `sbx port publish nightporter 8787:8787`.
 
-- **Provider.** Add `--kit-arg nightporter.provider=openai` (secret `openai`) or `gemini` (secret `google`). `mock` needs no key.
-- **Version.** Add `--kit-arg nightporter.tag=0.1.0` to pin an image tag, or `edge` before the first release.
+- **Provider.** Add `--kit-arg nightporter.provider=openai` (secret `openai`), `gemini` (secret `google`) or `openrouter` (secret `openrouter`). `mock` needs no key.
+- **Version.** Add `--kit-arg nightporter.tag=0.1.0` to pin an image tag, or `edge` for the latest development build.
 - **Workspace.** The project folder you start it in is the agent's workspace. Its data is on a volume that survives `sbx rm`.
-- **Network.** The kit opens the three model providers only. Allow the rest in your sandbox's [network policy](https://docs.docker.com/sandboxes/network-access/): the sites the agent may read, `discord.com` and `gateway.discord.gg` for Discord, `api.agentmail.to` and `ws.agentmail.to` for email.
+- **Network.** The kit opens the four model providers only. Allow the rest in your sandbox's [network policy](https://docs.docker.com/sandboxes/network-access/): the sites the agent may read, `discord.com` and `gateway.discord.gg` for Discord, `api.agentmail.to` and `ws.agentmail.to` for email.
 - **CLI.** `sbx exec -it nightporter nightporter doctor`, and any other command the same way.
 
 Keep the port on this machine. The kit sets `DOCKER_LOOPBACK=true`, which trusts it to be published on loopback, as `sbx` does by default. In a cloud sandbox, whose ports get a public address, do not publish it.

@@ -45,7 +45,7 @@ Interactive installation offers password setup after the service becomes ready. 
 
 | Option | What it does |
 | --- | --- |
-| `--provider NAME` | `anthropic`, `openai`, `gemini`, or `mock` (offline demo, no key). Sets `BRAIN` and stores the key in `.env`. |
+| `--provider NAME` | `anthropic`, `openai`, `gemini`, `openrouter`, or `mock` (offline demo, no key). Sets `BRAIN` and stores the key in `.env`. |
 | `--with-observability` | Adds the `observability` profile: one `otel-lgtm` container with Grafana, Tempo, Prometheus and Loki, and points the agent's OpenTelemetry at it. Grafana on <http://localhost:3000>. |
 | `--with-langfuse` | Adds [`compose.langfuse.yaml`](../../compose.langfuse.yaml): self-hosted Langfuse (6 containers) with a project, API keys and a login created on first start. UI on <http://localhost:3100>. |
 | `--with-sandbox` | Adds [`compose.sandbox.yaml`](../../compose.sandbox.yaml) so `run_command` runs in bubblewrap. Read [Command sandbox](docker.md#command-sandbox) first. |
@@ -87,12 +87,12 @@ By default the published `ghcr.io/dipjyotimetia/nightporter:latest` (or `latest-
 
 | Situation | What the script does |
 | --- | --- |
-| `latest` cannot be pulled (no release yet, or the registry is offline) | In a terminal it offers: retry, the copy already on this machine, the development channel (`edge`), a source build, or stop. Without a terminal, or with `--yes`, it uses a local copy of the same tag if there is one and otherwise stops with an error. It never switches to `edge` or builds on its own. |
+| `latest` cannot be pulled (for example, the registry is offline) | In a terminal it offers: retry, the copy already on this machine, the development channel (`edge`), a source build, or stop. Without a terminal, or with `--yes`, it uses a local copy of the same tag if there is one and otherwise stops with an error. It never switches to `edge` or builds on its own. |
 | An explicit `--image` (a version such as `:0.1.0`, a digest or `edge`) cannot be pulled | Reports the reference and the error, then stops. The previous `NIGHTPORTER_IMAGE` and the running containers stay as they were. |
 | `--build` | Builds `nightporter:local` and records `NIGHTPORTER_BUILD_REVISION` (the source commit, with `-dirty` for local changes) and `INSTALL_BROWSER` in `.env`. Outside a clone the build uses the GitHub repository at `NIGHTPORTER_REF`, which needs Git access from the Docker daemon. |
 | The saved image is `edge` | Keeps following `edge` and prints the command that moves to stable releases (`update --image ghcr.io/dipjyotimetia/nightporter:latest`). |
 
-The files the script downloads (compose files and the script itself) match the image: the `v0.1.0` tag for a versioned `--image` such as `:0.1.0`, the newest release for `latest`, and `main` for anything else or when there is no release. `NIGHTPORTER_REF` overrides that. On later `update` runs outside a clone after a local build, the script switches back to the published image once it can be pulled. See [Published image](docker.md#published-image).
+The files the script downloads (compose files and the script itself) match the image: the `v0.1.0` tag for a versioned `--image` such as `:0.1.0`, the newest release for `latest`, and `main` for anything else. `NIGHTPORTER_REF` overrides that. On later `update` runs outside a clone after a local build, the script switches back to the published image once it can be pulled. See [Published image](docker.md#published-image).
 
 ## Day to day
 
@@ -150,7 +150,7 @@ What is traced and what content is captured is described in [Observability](../o
 | `Docker Compose X is too old` | Install a current Compose plugin (`docker-compose-plugin` from Docker's repository, or Docker Desktop). |
 | `permission denied` talking to the daemon | `sudo usermod -aG docker $USER`, then log out and in; or use rootless Docker. |
 | `Port 8787 is already in use` | `--port 8790`. For Grafana or Langfuse: `GRAFANA_PORT=3005 ./scripts/setup.sh`, `LANGFUSE_PORT=3105 ./scripts/setup.sh`. |
-| `denied` when pulling `ghcr.io/...` | No release published yet, or the package is still private. The script offers `edge` or a source build, or stops without a terminal: choose with `--image` or `--build`. |
+| `denied` when pulling `ghcr.io/...` | The tag does not exist, or the image is in a private package of your own fork. The script offers `edge` or a source build, or stops without a terminal: choose with `--image` or `--build`. |
 | Build fails at `apt-get` or `playwright install` | The build needs network access to Debian mirrors and Playwright's CDN. Use `--no-browser` to skip Chromium, or pull the published image. |
 | The agent does not become ready | The script prints the last log lines. `docker compose logs agent` shows the rest; `docker compose exec agent bun dist/cli.js doctor` checks the configuration. A model key that is set but wrong shows up here. |
 | `otel-lgtm: set GRAFANA_ADMIN_PASSWORD` in its logs | The observability profile is on without a password in `.env`. Re-run the script with `--with-observability`. |

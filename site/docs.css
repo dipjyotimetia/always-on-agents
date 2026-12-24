@@ -1,0 +1,79 @@
+/* The docs pages, built from docs/*.md by scripts/build-site.ts. Colours and type come from styles.css. */
+
+.docs { --wrap: 1360px; }
+.docs :is(h1, h2, h3, h4, h5) { scroll-margin-top: 84px; }
+
+.docs-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr) 210px; gap: 48px; align-items: start; padding-block: 32px 40px; }
+
+/* Lists of links on both sides */
+.docs-nav, .docs-toc { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow-y: auto; padding-block: 8px 24px; font-size: 0.9rem; line-height: 1.45; scrollbar-width: thin; }
+.docs-grid nav h2, .docs-toc h2 { margin: 0 0 6px; max-width: none; font-size: 0.86rem; font-weight: 550; line-height: 1.4; letter-spacing: 0; }
+.docs-grid nav ul, .docs-toc ul { list-style: none; margin: 0; padding: 0; }
+.docs-grid nav ul + h2 { margin-top: 22px; }
+.docs-grid nav li a, .docs-toc a { display: block; padding: 5px 0; color: var(--muted); text-decoration: none; }
+.docs-grid nav li a:hover, .docs-toc a:hover { color: var(--ink); }
+.docs-grid nav li a[aria-current] { color: var(--ink); font-weight: 550; }
+.docs-toc ul ul { padding-left: 14px; }
+
+/* On a phone the list is a menu above the page */
+.docs-menu { display: none; margin-bottom: 28px; border-radius: 12px; background: var(--solid); box-shadow: 0 0 0 1px var(--line); }
+.docs-menu summary { padding: 12px 16px; font-weight: 500; cursor: pointer; }
+.docs-menu nav { padding: 4px 16px 16px; }
+.docs-menu nav li a { padding: 10px 0; }
+
+@media (max-width: 1180px) { .docs-grid { grid-template-columns: 220px minmax(0, 1fr); } .docs-toc { display: none; } }
+@media (max-width: 860px) {
+  .docs-grid { grid-template-columns: minmax(0, 1fr); padding-top: 16px; }
+  .docs-nav { display: none; }
+  .docs-menu { display: block; }
+}
+
+/* Text */
+.prose { color: var(--soft); overflow-wrap: break-word; }
+.prose > * { margin: 0; }
+.prose > * + * { margin-top: 18px; }
+.prose :is(h1, h2, h3, h4, h5) { max-width: none; color: var(--ink); }
+.prose h1 { font-size: clamp(2rem, 1.5rem + 1.8vw, 2.75rem); line-height: 1.1; }
+.prose h2 { margin-top: 52px; font-size: 1.6rem; line-height: 1.2; letter-spacing: -0.025em; }
+.prose h3 { margin-top: 36px; font-size: 1.18rem; }
+.prose :is(h4, h5) { margin-top: 28px; font-size: 1rem; font-weight: 550; }
+.prose strong { color: var(--ink); font-weight: 550; }
+.prose :is(ul, ol) { padding-left: 1.4em; }
+.prose li + li { margin-top: 8px; }
+.prose li > :is(ul, ol, p, .code-wrap, .code) { margin-top: 8px; }
+.prose li > p:first-child { margin-top: 0; }
+.prose .task-list-item { list-style: none; margin-left: -1.4em; }
+.prose blockquote { margin-inline: 0; padding-left: 18px; border-left: 2px solid var(--line-2); }
+.prose hr { border: 0; border-top: 1px solid var(--line-2); }
+.prose img { border-radius: 12px; }
+.prose sub { vertical-align: baseline; font-size: 0.9em; color: var(--muted); }
+
+.anchor { margin-left: 0.35em; color: var(--muted); text-decoration: none; opacity: 0; }
+.anchor:focus-visible, :is(h2, h3, h4, h5):hover > .anchor { opacity: 1; }
+
+/* The copy button would cover the end of a long line */
+@media (hover: hover) {
+  .prose .copy { opacity: 0; }
+  .prose .code-wrap:hover .copy, .prose .copy:focus-visible { opacity: 1; }
+}
+
+/* Wide tables scroll on their own, never the page */
+.table { overflow-x: auto; }
+.table table { width: 100%; border-collapse: collapse; font-size: 0.93rem; line-height: 1.5; }
+.table :is(th, td) { padding: 10px 20px 10px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 7.5rem; }
+.table :is(th, td)[align="right"] { text-align: right; }
+.table th { border-top: 0; color: var(--ink); font-weight: 550; }
+.table td:last-child { min-width: 14rem; padding-right: 0; }
+.table code { overflow-wrap: break-word; }
+
+/* Diagrams: the source until diagrams.js has drawn it */
+pre.mermaid { padding: 20px; border-radius: var(--radius); overflow-x: auto; background: var(--solid); box-shadow: 0 0 0 1px var(--line); color: var(--muted); font: 13px/1.6 var(--mono); }
+pre.mermaid.drawn { font: inherit; white-space: normal; }
+pre.mermaid svg { display: block; margin-inline: auto; height: auto; }
+/* Too small to read when it is fitted to a phone: scroll instead. */
+@media (max-width: 860px) { pre.mermaid svg { max-width: none !important; } }
+
+.docs-turn { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--line-2); }
+.docs-turn a { font-weight: 500; }
+.docs-turn a:last-child { margin-left: auto; text-align: right; }
+.docs-turn span { display: block; color: var(--muted); font-size: 0.86rem; font-weight: 400; }

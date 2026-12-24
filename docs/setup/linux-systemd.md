@@ -12,7 +12,7 @@ Host access is safe only with the agent separated from its own runtime data. Run
 - [Bun](https://bun.sh) 1.5 or later.
 - bubblewrap, git (for checkpoints) and ripgrep.
 - socat, if you use `ENGINE=claude-agent-sdk` or `SANDBOX_ALLOWED_HOSTS`: both need it next to bubblewrap.
-- An API key for Anthropic, OpenAI or Gemini.
+- An API key for Anthropic, OpenAI, Gemini or OpenRouter, or a [subscription](../configuration.md#api-key-or-subscription).
 
 ## Install
 

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Nightporter docs</title>
+<meta name="description" content="{{description}}">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eceeee" media="(prefers-color-scheme: light)">
+<meta property="og:type" content="article">
+<meta property="og:title" content="{{title}} · Nightporter docs">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{canonical}}">
+<link rel="canonical" href="{{canonical}}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='9' fill='%2317191c' stroke='%233a3e43'/%3E%3Crect x='9.5' y='11.5' width='9' height='9' rx='2' transform='rotate(45 14 16)' fill='none' stroke='%23d3ee8a' stroke-width='1.6'/%3E%3Crect x='13.5' y='11.5' width='9' height='9' rx='2' transform='rotate(45 18 16)' fill='none' stroke='%23d3ee8a' stroke-width='1.6'/%3E%3C/svg%3E">
+<link rel="preload" href="{{root}}assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{root}}styles.css">
+<link rel="stylesheet" href="{{root}}docs.css">
+</head>
+<body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="{{root}}index.html" aria-label="Nightporter home">
+      <svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="9" fill="#17191c" stroke="#3a3e43"/><rect x="9.5" y="11.5" width="9" height="9" rx="2" transform="rotate(45 14 16)" fill="none" stroke="#d3ee8a" stroke-width="1.6"/><rect x="13.5" y="11.5" width="9" height="9" rx="2" transform="rotate(45 18 16)" fill="none" stroke="#d3ee8a" stroke-width="1.6"/></svg>
+      <span>Nightporter</span>
+    </a>
+    <nav aria-label="Site">
+      <ul class="nav nav-short">
+        <li><a href="{{root}}docs/index.html">Docs</a></li>
+        <li><a href="{{root}}docs/architecture.html">Architecture</a></li>
+        <li><a href="https://github.com/dipjyotimetia/nightporter">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs-grid">
+  <nav class="docs-nav" aria-label="Documents">
+{{nav}}
+  </nav>
+
+  <main id="main" class="docs-main">
+    <details class="docs-menu">
+      <summary>All documents</summary>
+      <nav aria-label="All documents">
+{{nav}}
+      </nav>
+    </details>
+    <article class="prose">
+{{content}}
+    </article>
+    <nav class="docs-turn" aria-label="Previous and next document">
+{{turn}}
+    </nav>
+    <p class="note"><a href="https://github.com/dipjyotimetia/nightporter/edit/main/{{source}}">Edit this page on GitHub</a></p>
+  </main>
+
+{{toc}}
+</div>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <p>Nightporter is released under the <a href="https://github.com/dipjyotimetia/nightporter/blob/main/LICENSE">MIT License</a>.</p>
+    <ul class="foot-links">
+      <li><a href="https://github.com/dipjyotimetia/nightporter">Repository</a></li>
+      <li><a href="https://github.com/dipjyotimetia/nightporter/releases">Releases</a></li>
+      <li><a href="https://github.com/dipjyotimetia/nightporter/issues">Issues</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="{{root}}script.js" defer></script>
+{{diagrams}}
+</body>
+</html>

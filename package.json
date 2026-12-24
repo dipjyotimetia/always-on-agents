@@ -21,6 +21,7 @@
     "build": "bun run build:server && bun run build:ui",
     "build:server": "tsc -p tsconfig.json",
     "build:ui": "vite build --config ui/vite.config.ts",
+    "build:site": "bun scripts/build-site.ts",
     "build:native": "bun run build:ui && bun scripts/build-native.ts",
     "smoke:native": "bun scripts/native-smoke.ts",
     "start": "bun dist/cli.js",

@@ -38,6 +38,8 @@
         <li><a href="#safety">Safety</a></li>
         <li><a href="#screens">Screens</a></li>
         <li><a href="#deploy">Deploy</a></li>
+        <li class="nav-keep"><a href="docs/architecture.html">Architecture</a></li>
+        <li class="nav-keep"><a href="docs/index.html">Docs</a></li>
       </ul>
     </nav>
   </div>
@@ -55,12 +57,12 @@
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
           View on GitHub
         </a>
-        <a class="btn btn-quiet" href="https://github.com/dipjyotimetia/nightporter/tree/main/docs">Read the docs</a>
+        <a class="btn btn-quiet" href="docs/index.html">Read the docs</a>
       </div>
       <ul class="facts" aria-label="At a glance">
         <li>Anthropic, OpenAI, Gemini, OpenRouter or a mock model</li>
         <li>Optional Claude Agent SDK engine</li>
-        <li>systemd or Docker</li>
+        <li>One executable, Docker or systemd</li>
         <li>MIT licensed</li>
       </ul>
     </div>
@@ -116,7 +118,7 @@
         </div>
       </div>
     </div>
-    <p class="note">Failed events back off and retry, then move to a dead-letter state you can retry from the UI. A <code>STOP</code> file in the data directory pauses everything. <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/architecture.md">Read the architecture notes</a>.</p>
+    <p class="note">Failed events back off and retry, then move to a dead-letter state you can retry from the UI. A <code>STOP</code> file in the data directory pauses everything. <a href="docs/architecture.html">Read about the architecture</a>.</p>
   </div>
 </section>
 
@@ -126,7 +128,7 @@
     <ul class="grid features">
       <li class="item">
         <h3>Files and checkpoints</h3>
-        <p>Reads the workspace and folders you allow, edits files in its workspace, and snapshots the workspace into a shadow git store before each write so you can diff and roll back.</p>
+        <p>Reads the workspace and folders you allow, edits files in its workspace, and snapshots the workspace into a shadow git store before each write and command, so you can diff and roll back.</p>
       </li>
       <li class="item">
         <h3>Sandboxed shell</h3>
@@ -138,7 +140,7 @@
       </li>
       <li class="item">
         <h3>MCP servers</h3>
-        <p>Connects to the MCP servers listed in <code>mcp.json</code>. Their tools ask for approval by default and never receive the runtime's API keys.</p>
+        <p>Connects to the MCP servers you add in the control UI or list in <code>mcp.json</code>. Their tools ask for approval by default and never receive the runtime's API keys.</p>
       </li>
       <li class="item">
         <h3>Custom agents and fan-out</h3>
@@ -158,7 +160,7 @@
       </li>
       <li class="item">
         <h3>Control UI</h3>
-        <p>One self-contained page at <code>/ui</code> for live runs, conversations, approvals, schedules, memory, usage, policy and logs, with a pause switch for the whole agent.</p>
+        <p>One self-contained page at <code>/ui</code> for live runs, conversations, approvals, the browser, schedules, memory, models, usage, policy and logs, with a pause switch for the whole agent.</p>
       </li>
     </ul>
   </div>
@@ -183,17 +185,17 @@
       </article>
       <article class="item">
         <div class="item-head"><h3>Secrets broker</h3><span class="tag">op://</span></div>
-        <p>Secrets come from 1Password (or the environment) and are injected into an HTTPS header or one sandboxed command. The model sees names only. Values and their common encodings are redacted from every result, and each use is audited.</p>
+        <p>Secrets come from 1Password, a vault on disk or the environment, and are injected into an HTTPS header or one sandboxed command. The model sees names only. Values and their common encodings are redacted from every result, and each use is audited.</p>
       </article>
     </div>
-    <p class="note"><a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/security.md">Security model and limits</a> · <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/1password.md">Set up 1Password</a></p>
+    <p class="note"><a href="docs/security.html">Security model and limits</a> · <a href="docs/setup/1password.html">Set up 1Password</a></p>
   </div>
 </section>
 
 <section id="screens" aria-labelledby="screens-title">
   <div class="wrap">
     <h2 id="screens-title">See every run as it happens</h2>
-    <p class="section-lede">The control UI ships with the runtime and is served by it, with no CDN. Sign in with a password or with your Tailscale identity. The <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/control-ui.md">guide</a> shows all 19 screens.</p>
+    <p class="section-lede">The control UI ships with the runtime and is served by it, with no CDN. Sign in with a password or with your Tailscale identity. The <a href="docs/control-ui.html">guide</a> shows all 20 screens.</p>
     <div class="gallery">
       <figure class="shot shot-wide">
         <a href="assets/live.png"><img src="assets/live.png" width="1440" height="950" loading="lazy" alt="The Live runs page. A timestamped activity stream lists runs that started and finished, and tool calls such as notify_user, each marked ok. Side panels show what is running and three background tasks."></a>
@@ -220,35 +222,46 @@
     <h2 id="deploy-title">Run it the way your machine already runs things</h2>
     <div class="grid deploy">
       <article class="item">
+        <h3>One executable</h3>
+        <p>For a personal machine: Linux, macOS or Windows (in WSL 2), with no root, Bun or Docker. It runs in the background, backs itself up and can update itself at night.</p>
+        <a class="more" href="docs/operations.html#standalone-executable">Executable guide</a>
+      </article>
+      <article class="item">
         <h3>systemd</h3>
         <p>Runs natively as a dedicated user with <code>ProtectSystem=strict</code>, no capabilities and bubblewrap for commands. Choose this when the agent should look after the host itself.</p>
-        <a class="more" href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/linux-systemd.md">Linux and systemd guide</a>
+        <a class="more" href="docs/setup/linux-systemd.html">Linux and systemd guide</a>
       </article>
       <article class="item">
         <h3>Docker Compose</h3>
         <p>A non-root container with a read-only root filesystem, every capability dropped and headless Chromium included. An overlay file turns on the bubblewrap sandbox inside it.</p>
-        <a class="more" href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/docker.md">Docker guide</a>
+        <a class="more" href="docs/setup/docker.html">Docker guide</a>
       </article>
       <article class="item">
         <h3>Tailscale</h3>
         <p>Keep the runtime on loopback and publish the control UI to your tailnet with <code>tailscale serve</code>. Your tailnet login signs you in, so you can approve from your phone.</p>
-        <a class="more" href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/tailscale.md">Tailscale guide</a>
+        <a class="more" href="docs/setup/tailscale.html">Tailscale guide</a>
       </article>
     </div>
 
     <div class="quick">
       <div class="quick-head">
-        <h3 id="quick-title">Quick start with Docker</h3>
-        <p>Needs Docker with Compose. The script asks for a model and key, creates the secrets and starts the agent.</p>
+        <h3 id="quick-title">Install on Linux or macOS</h3>
+        <p>Checks the download against the release's checksums, asks for a model provider and a password, and offers to run in the background. On <a href="docs/setup/windows.html">Windows</a> it installs into WSL 2.</p>
       </div>
-      <pre class="code" role="region" aria-labelledby="quick-title" tabindex="0"><code>git clone https://github.com/dipjyotimetia/nightporter
+      <pre class="code" role="region" aria-labelledby="quick-title" tabindex="0"><code>curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
+nightporter doctor
+# then open http://127.0.0.1:8787/ui</code></pre>
+      <div class="quick-head">
+        <h3 id="docker-title">Or with Docker</h3>
+        <p>Needs Docker with Compose 2.24 or later. The script asks for a model and key, creates the secrets and starts the agent. More in the <a href="docs/setup/quickstart.html">quick start</a>.</p>
+      </div>
+      <pre class="code" role="region" aria-labelledby="docker-title" tabindex="0"><code>git clone https://github.com/dipjyotimetia/nightporter
 cd nightporter
 ./scripts/setup.sh
-docker compose exec agent bun dist/cli.js doctor
-# then open http://127.0.0.1:8787/ui</code></pre>
+docker compose exec agent bun dist/cli.js doctor</code></pre>
     </div>
 
-    <p class="note">Connect chat and mail: <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/discord.md">Discord</a> · <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/email.md">Email with AgentMail</a> · <a href="https://github.com/dipjyotimetia/nightporter/blob/main/docs/setup/1password.md">1Password</a></p>
+    <p class="note">Connect chat and mail: <a href="docs/setup/discord.html">Discord</a> · <a href="docs/setup/email.html">Email with AgentMail</a> · <a href="docs/setup/1password.html">1Password</a></p>
   </div>
 </section>
 
@@ -259,7 +272,7 @@ docker compose exec agent bun dist/cli.js doctor
     <p>Nightporter is released under the <a href="https://github.com/dipjyotimetia/nightporter/blob/main/LICENSE">MIT License</a>.</p>
     <ul class="foot-links">
       <li><a href="https://github.com/dipjyotimetia/nightporter">Repository</a></li>
-      <li><a href="https://github.com/dipjyotimetia/nightporter/tree/main/docs">Documentation</a></li>
+      <li><a href="docs/index.html">Documentation</a></li>
       <li><a href="https://github.com/dipjyotimetia/nightporter/issues">Issues</a></li>
     </ul>
   </div>

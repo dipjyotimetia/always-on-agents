@@ -149,13 +149,13 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `vault list` | List sealed entries (names, kinds, versions). Values are not shown. |
 | `vault reveal <name>` | Print one value to stdout. |
 | `vault retire <name>` | Stop using an entry. The ciphertext stays for the record. |
-| `wallet balance [account]` | Available, held and spent USD. The default account is `inbox:default`. |
+| `wallet balance [account]` | Available, held and spent USD, with the last 20 ledger entries (`wallet ledger` is the same). The default account is `inbox:default`. |
 | `wallet fund <account> <usd> <idempotencyKey> [note]` | Add credits. The same key does not add them twice. |
 | `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
 | `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. It starts each server of [`mcp.json`](configuration.md#mcpjson) once, waits up to 15 seconds for it, and ends it again. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
-| `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent as a systemd user service. See [In the background](#in-the-background). |
+| `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent in the background: a systemd user service on Linux, a launchd agent on macOS. See [In the background](#in-the-background). |
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
 | `openrouter login\|status\|models\|logout` | Sign in to OpenRouter, for models of many providers. See [API key or subscription](configuration.md#api-key-or-subscription). |
@@ -198,7 +198,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `POST /api/auth/login` | password | Exchange credentials for a browser cookie or CLI token. |
 | `POST /api/auth/logout` | current session | Revoke the current session and clear the browser cookie. |
 | `GET /api/whoami` | none | Who is signed in, if anyone. |
-| `/api/*` | operator | Control API used by the UI. |
+| `/api/*` | operator | Control API used by the UI. The most useful routes follow; [`src/http/ui/contract.ts`](../src/http/ui/contract.ts) lists all of them with their inputs and answers. |
 | `POST /api/messages` | operator | Send the agent a message. JSON body: `text`, `sessionKey` (left out: a new conversation), `id` (a UUID you make; the same one again does not queue the message twice), `stopRun` (true: stop what runs in this conversation first; `stopped` in the answer says whether something was). |
 | `POST /api/runs/stop` | operator | Stop the run of one conversation. JSON body: `sessionKey`. 409 when nothing runs there. Background tasks have their own route, `/api/tasks/<id>/stop`. |
 | `POST /api/sessions/eval-draft` | operator | Draft an [eval task](evals.md#start-from-a-real-conversation) from a conversation. JSON body: `sessionKey`, `suite`, `problem`. Nothing is stored. |
@@ -365,7 +365,7 @@ When Discord is configured, notifications and approval requests go there instead
 
 ## Control UI
 
-Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite into `dist/ui` by `bun run build` and served by the agent itself: no second server, no CDN, no third-party origin. [Control UI, screen by screen](control-ui.md) shows all 19 screens, what you can do on each, and the few things that stay in the terminal.
+Open `http://127.0.0.1:8787/ui`. The control UI is a React app built with Vite into `dist/ui` by `bun run build` and served by the agent itself: no second server, no CDN, no third-party origin. [Control UI, screen by screen](control-ui.md) shows all 20 screens, what you can do on each, and the few things that stay in the terminal.
 
 Sign in with your [operator password](#operator-login) or [Tailscale identity](setup/tailscale.md). Until you configure a password, the dashboard accepts `APPROVAL_SECRET`. The dashboard exchanges the credential for an HttpOnly cookie and clears the old tab storage entry. Existing scripts can continue sending `x-approval-secret` after password setup. Rotate that secret separately if exposed.
 
