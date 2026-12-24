@@ -359,7 +359,7 @@ The agent can propose a routine with `save_routine`. That always waits for your 
 
 ## Webhook delivery
 
-Set `DELIVERY_WEBHOOK_URL` to a trusted HTTPS receiver. Loopback HTTP endpoints are supported for local development. The runtime POSTs JSON containing the message ID, inbox ID, channel, body, metadata and idempotency key. Return a 2xx response after accepting the message, and deduplicate retries using the `Idempotency-Key` header. Approved sends arrive on the `external` channel, and the receiver owns final delivery to the destination.
+Set `DELIVERY_WEBHOOK_URL` to a trusted HTTPS receiver. Loopback HTTP endpoints are supported for local development. The runtime POSTs JSON containing the message ID, inbox ID, channel, body, metadata and idempotency key. Return a 2xx response after accepting the message (a redirect is not followed), and deduplicate retries using the `Idempotency-Key` header. Approved sends arrive on the `external` channel, and the receiver owns final delivery to the destination.
 
 When Discord is configured, notifications and approval requests go there instead, and the webhook receives only approved external sends that no connector handles. Without any receiver, messages stay queued.
 

@@ -703,6 +703,28 @@ describe("delivery", () => {
     }
     expect(claimPendingOutbox(runtime.db)).toHaveLength(0);
   });
+
+  it("does not follow a redirect, and says that the address has to change", async () => {
+    const asked: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        asked.push(new URL(req.url).pathname);
+        return new Response(null, { status: 308, headers: { location: "/hook/" } });
+      },
+    });
+    enqueueOutbox(runtime.db, { body: "hello" });
+    try {
+      const deliver = createWebhookDelivery(`http://127.0.0.1:${server.port}/hook`);
+      await runDispatcher({ db: runtime.db, config: runtime.config, once: true, deliver });
+    } finally {
+      await server.stop(true);
+    }
+    expect(asked).toEqual(["/hook"]);
+    expect(outbox()[0]?.status).toBe("pending");
+    expect(outbox()[0]?.meta).toContain("set DELIVERY_WEBHOOK_URL to the address it leads to");
+  });
 });
 
 describe("web_fetch", () => {
