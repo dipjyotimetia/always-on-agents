@@ -11,7 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ActiveRuns } from "../core/active-runs.js";
 import type { Config } from "../core/config.js";
 import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
-import { insertEvent, reopenDead } from "../inbox/store.js";
+import { insertEvent, reopenDead, retryOutages } from "../inbox/store.js";
 import { listTasks, stopTask } from "../inbox/tasks.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
 import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval, tooLate } from "../permissions/defer.js";
@@ -271,14 +271,16 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     }
     chooseModel(config, choice);
     recordAudit(db, { actor, action: "model.use", target: params.id, detail: `${model}, ${access}, ${engine}` });
+    retryOutages(db);
     deps.onEvent?.();
     return { ...signIns.view(), ok: true, message: `New work uses ${model}` };
   },
-  resetModel: (_, { config, deps }) => {
+  resetModel: (_, { db, config, deps }) => {
     const settings = withoutChoice(config);
     runnable(settings);
     if (inUse(settings) === undefined) throw new HttpError(409, "the provider in the settings has no key any more");
     dropModelChoice(config);
+    retryOutages(db);
     deps.onEvent?.();
     return signInsOf(deps).view();
   },
@@ -305,6 +307,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     // BRAIN=auto takes the first provider with a key. Entering one must not move the agent to it.
     if (before && inUse(config) !== before.provider) chooseModel(config, before);
     recordAudit(db, { actor, action: "model.key_set", target: params.id, detail: body.kind });
+    retryOutages(db);
     deps.onEvent?.();
     return { ...signIns.view(), ok: true, message: "Key saved", canForce: false };
   },
@@ -346,6 +349,7 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
         // The browser can finish it without another request to this API.
         done: () => {
           recordAudit(db, { actor, action: "model.sign_in", target: params.id });
+          retryOutages(db);
           deps.onEvent?.();
         },
       }),

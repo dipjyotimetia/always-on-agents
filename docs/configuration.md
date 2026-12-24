@@ -226,7 +226,7 @@ Or paste it on the Models screen, under Anthropic, and choose **Use**.
 - The [differences between the engines](architecture.md#engines) apply. For example, only the native engine offers secret tools, plugin tools and remote MCP servers.
 - `ANTHROPIC_BASE_URL` must stay at its default.
 
-**When a plan is used up**, the message waits and is tried again for about six hours, as in any outage. After that it is in the dead-letter list, where you can retry it. The costs shown for a subscription are what the same tokens would cost with an API key; you are not billed for them, but the budgets still count them.
+**When a plan is used up**, the message waits and is tried again for about six hours, as in any outage. After that it is in the dead-letter list, where you can retry it. It is the same when Claude no longer accepts your plan's token, because it ran out after a year or you revoked it: enter a new one. What waits is tried again at once when you sign in, enter a key or choose another model on the Models screen. The costs shown for a subscription are what the same tokens would cost with an API key; you are not billed for them, but the budgets still count them.
 
 **Gemini** has no subscription option: Google [does not let](https://www.geminicli.com/docs/resources/tos-privacy) other software use the sign-in of its own tools, and may suspend an account over it.
 
