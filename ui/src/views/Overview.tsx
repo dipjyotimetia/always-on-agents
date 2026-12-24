@@ -176,15 +176,17 @@ function Attention({ items }: { items: readonly Notice[] }) {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
   // One more than the cut is shown as is: a button would take the same room.
-  const cut = !all && items.length > SHOWN_NOTICES + 1;
+  const long = items.length > SHOWN_NOTICES + 1;
+  const cut = long && !all;
   return (
     <Panel
       title="Needs attention"
       flush
       actions={
-        cut ? (
-          <Button variant="ghost" size="small" onClick={() => setAll(true)}>
-            Show all {items.length}
+        // It stays after a press: a keyboard that pressed it would otherwise start again at the top of the page.
+        long ? (
+          <Button variant="ghost" size="small" aria-expanded={all} onClick={() => setAll(cut)}>
+            {cut ? `Show all ${items.length}` : "Show fewer"}
           </Button>
         ) : null
       }
