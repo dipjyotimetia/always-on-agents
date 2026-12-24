@@ -81,13 +81,13 @@ One file, with no root, Bun or Docker. The agent works with your machine: it rea
 Linux and [macOS](docs/setup/macos.md):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
+curl -fsSL https://dipjyotimetia.github.io/nightporter/install.sh | bash
 ```
 
 [Windows](docs/setup/windows.md), in PowerShell. It installs into WSL 2, where the agent has all it has on Linux:
 
 ```powershell
-irm https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.ps1 | iex
+irm https://dipjyotimetia.github.io/nightporter/install.ps1 | iex
 ```
 
 [The script](scripts/install.sh) checks the download against the release's checksums and starts `nightporter init`, which asks for a model provider, tests the key, sets your dashboard password and offers to run the agent in the background with nightly updates. Then:
@@ -106,7 +106,7 @@ What changed in each version is on the [releases page](https://github.com/dipjyo
 You need Docker with Compose 2.24 or later. This installs into `~/nightporter`, asks for a model provider and key (or uses an offline mock model), and starts the agent:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/setup.sh | bash
+curl -fsSL https://dipjyotimetia.github.io/nightporter/setup.sh | bash
 ```
 
 Or from a clone:

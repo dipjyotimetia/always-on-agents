@@ -20,7 +20,7 @@ A release executable (`nightporter-X.Y.Z-<os>-<arch>` on the GitHub Release) con
 [`scripts/install.sh`](../scripts/install.sh) downloads the newest release for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin` and starts `init`. It needs glibc, which nearly every Linux but Alpine has. On Windows use [`install.ps1`](setup/windows.md):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
+curl -fsSL https://dipjyotimetia.github.io/nightporter/install.sh | bash
 nightporter init     # setup questions; run it again to complete or change the setup
 nightporter chat     # talk to the agent
 ```

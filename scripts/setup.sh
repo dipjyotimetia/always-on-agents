@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command install of Nightporter with Docker Compose.
 #
-#   curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/setup.sh | bash
+#   curl -fsSL https://dipjyotimetia.github.io/nightporter/setup.sh | bash
 #   ./scripts/setup.sh [options]            # from a clone
 #   ./scripts/setup.sh update               # backup, new image, undo if it does not start
 #   ./scripts/setup.sh uninstall

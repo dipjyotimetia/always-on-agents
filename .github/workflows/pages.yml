@@ -8,6 +8,9 @@ on:
       - "docs/**"
       - "scripts/build-site.ts"
       - "scripts/check-site.ts"
+      - "scripts/install.sh"
+      - "scripts/install.ps1"
+      - "scripts/setup.sh"
       - ".github/workflows/pages.yml"
   pull_request:
     branches: [main]
@@ -16,6 +19,9 @@ on:
       - "docs/**"
       - "scripts/build-site.ts"
       - "scripts/check-site.ts"
+      - "scripts/install.sh"
+      - "scripts/install.ps1"
+      - "scripts/setup.sh"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

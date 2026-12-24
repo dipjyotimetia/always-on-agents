@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the nightporter executable for this user. No root, Bun or Docker needed.
 #
-#   curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
+#   curl -fsSL https://dipjyotimetia.github.io/nightporter/install.sh | bash
 #
 # It downloads the newest release for this machine, checks it against the
 # release's SHA256SUMS, puts it in ~/.local/bin and starts `nightporter init`.
@@ -39,7 +39,7 @@ main() {
   case "$(uname -s)" in
     Linux) os=linux profile=.profile ;;
     Darwin) os=darwin profile=.zprofile ;;
-    MINGW* | MSYS* | CYGWIN*) die "on Windows the agent runs in WSL 2. In PowerShell: irm https://raw.githubusercontent.com/$REPO/main/scripts/install.ps1 | iex" ;;
+    MINGW* | MSYS* | CYGWIN*) die "on Windows the agent runs in WSL 2. In PowerShell: irm https://dipjyotimetia.github.io/nightporter/install.ps1 | iex" ;;
     *) die "there is no release for $(uname -s); see docs/setup/quickstart.md for Docker" ;;
   esac
   # The executable is linked against glibc. Without it the failure would only say "not found".

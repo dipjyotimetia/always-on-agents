@@ -288,6 +288,7 @@ bun run build:site && bun scripts/check-site.ts
 
 - Write in Markdown as for GitHub: links between documents become links between pages, and links to other files in the repository go to GitHub.
 - A new document needs a line in [`docs/README.md`](README.md): the sidebar is made from that list, and the build stops when a document is missing from it.
+- `install.sh`, `install.ps1` and `setup.sh` are copied from `scripts/` to the root of the site, which gives the install commands their short address. A change to one reaches users when the Pages workflow has published it.
 - The site loads nothing from another origin and works without JavaScript, except that diagrams then show as their source.
 
 ## Publish a release
