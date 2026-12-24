@@ -3,7 +3,7 @@ import { executeApprovedCall } from "../../permissions/execute-approved.js";
 import type { HookContext } from "../../plugins/bundle/run-hooks.js";
 import type { Policy } from "../../policy/policy.js";
 import { commandFolder } from "../../policy/rules.js";
-import { wrapUntrusted } from "../../policy/untrusted.js";
+import { cutText, wrapUntrusted } from "../../policy/untrusted.js";
 import { storedTarget, type BrowserTarget } from "../../tools/browser.js";
 import { errorMessage } from "../../util/errors.js";
 import { parseJson, parseJsonObject, recordOrEmpty, stringField } from "../../util/json.js";
@@ -77,8 +77,8 @@ async function runRuntimeAction(ctx: DecisionContext, row: DeferredCall, { conte
     context.push(...(execution.context ?? []));
     const { untrusted } = recordOrEmpty(execution.result);
     if (untrusted === true) ctx.taint.value = true;
-    const text = JSON.stringify(execution.result ?? null).slice(0, 4000);
-    const result = untrusted === true ? wrapUntrusted(text) : text;
+    const text = JSON.stringify(execution.result ?? null);
+    const result = untrusted === true ? wrapUntrusted(text) : cutText(text);
     return execution.ok
       ? `The operator approved ${toolName} (${id}); the runtime ran the stored call. Do not repeat it. Result:\n${result}\n`
       : `The operator approved ${toolName} (${id}) but it failed. Result:\n${result}\n`;

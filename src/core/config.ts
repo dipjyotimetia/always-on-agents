@@ -213,6 +213,8 @@ export interface LimitsConfig {
   maxTokensPerDay: number;
   /** The part of both daily limits that only the operator's own messages and decisions may use. */
   operatorReservePercent: number;
+  /** Tokens per hour for work the operator is not waiting for; 0 turns the limit off. */
+  maxBackgroundTokensPerHour: number;
   minFollowupSeconds: number;
   maxActiveFollowups: number;
   /** Days of finished history to keep; 0 keeps everything. See src/ops/retention.ts. */
@@ -596,6 +598,8 @@ function limitsConfig(overrides: Partial<Config>): LimitsConfig {
     maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200, 1, NO_ZERO),
     maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000, 1, NO_ZERO),
     operatorReservePercent: overrides.operatorReservePercent ?? envInt("OPERATOR_RESERVE_PERCENT", 20),
+    maxBackgroundTokensPerHour:
+      overrides.maxBackgroundTokensPerHour ?? envInt("MAX_BACKGROUND_TOKENS_PER_HOUR", 1_000_000),
     minFollowupSeconds: overrides.minFollowupSeconds ?? 60,
     maxActiveFollowups: overrides.maxActiveFollowups ?? 20,
     retentionDays: overrides.retentionDays ?? envInt("RETENTION_DAYS", 0),
