@@ -4,12 +4,13 @@ import type { GatewaySocketFactory } from "../../src/gateway/types.js";
 type Message = {
   id: string;
   channel_id: string;
+  type: number;
   content: string;
   timestamp: string;
   author: { id: string; username: string; bot?: boolean };
   attachments?: { filename: string }[];
 };
-type Written = { by?: string; ageMs?: number; file?: string; bot?: boolean; guild?: string };
+type Written = { by?: string; ageMs?: number; file?: string; bot?: boolean; guild?: string; type?: number };
 
 /** The parts of Discord the adapter uses, in memory: channels with a history, the REST API and the gateway. */
 export class FakeDiscord {
@@ -36,11 +37,12 @@ export class FakeDiscord {
   }
 
   /** Someone writes a message. It arrives live when there is a connection. */
-  write(channel: string, content: string, { by = "111", ageMs = 0, file, bot, guild }: Written = {}): string {
+  write(channel: string, content: string, { by = "111", ageMs = 0, file, bot, guild, type = 0 }: Written = {}): string {
     const at = Date.now() - ageMs;
     const message: Message = {
       id: String(BigInt(idAt(at)) + BigInt(++this.count)),
       channel_id: channel,
+      type,
       content,
       timestamp: new Date(at).toISOString(),
       author: { id: by, username: `user-${by}`, ...(bot ? { bot } : {}) },

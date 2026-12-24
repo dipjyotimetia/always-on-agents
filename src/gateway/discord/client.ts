@@ -10,8 +10,8 @@ export const MESSAGE_LENGTH = 1990;
 /** The longest pause Discord may ask for before a message is given up, and how often it may ask. */
 const LONGEST_PAUSE_MS = 10_000;
 const MAX_PAUSES = 5;
-/** The pauses before a message is sent again whose fate is not known. Discord recognises it by its nonce. */
-const DOUBT_PAUSES_MS = [500, 1_500, 4_000];
+/** The pauses before a message is sent again whose fate is not known, in `retryMs`. Discord recognises it by its nonce. */
+const DOUBT_PAUSES = [0.5, 1.5, 4];
 /** The most messages one request for history returns. */
 const HISTORY_PAGE = 100;
 
@@ -23,11 +23,18 @@ export class DiscordClient {
   private readonly token: string;
   private readonly apiBase: string;
   private readonly doFetch: typeof fetch;
+  private readonly retryMs: number;
 
-  constructor(opts: { token: string; apiBase?: string | undefined; fetchImpl?: typeof fetch | undefined }) {
+  constructor(opts: {
+    token: string;
+    apiBase?: string | undefined;
+    fetchImpl?: typeof fetch | undefined;
+    retryMs?: number | undefined;
+  }) {
     this.token = opts.token;
     this.apiBase = opts.apiBase ?? API;
     this.doFetch = opts.fetchImpl ?? fetch;
+    this.retryMs = opts.retryMs ?? 1_000;
   }
 
   /** Call the REST API; the parsed JSON body is returned unvalidated, so callers check its shape. */
@@ -87,7 +94,7 @@ export class DiscordClient {
         const failure = doubt ?? error;
         // A channel takes about five messages in five seconds, fewer than a long answer has parts.
         const askedMs = error instanceof DiscordHttpError ? (error.retryAfter ?? Infinity) * 1000 : Infinity;
-        const pauseMs = unsure ? (DOUBT_PAUSES_MS[doubts++] ?? Infinity) : askedMs;
+        const pauseMs = unsure ? (DOUBT_PAUSES[doubts++] ?? Infinity) * this.retryMs : askedMs;
         const again = patient || doubt !== undefined;
         if (!again || signal?.aborted || pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw failure;
         await delay(pauseMs, undefined, signal ? { signal } : {}).catch(() => {

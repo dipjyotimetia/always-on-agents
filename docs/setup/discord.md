@@ -42,7 +42,7 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 ## Using it
 
 - Your messages become `chat` events, in one session per channel (`chat:discord:<channel-id>`). Chat is a trusted source.
-- The agent cannot open files you attach, and Discord turns a message of more than 2,000 characters into a file. A message with only a file gets a reply that says so; next to a text, the agent sees the file's name.
+- The agent cannot open files you attach, and Discord turns a message of more than 2,000 characters into a file. A message with only a file gets a reply that says so; next to a text, the agent sees the file's name. The same goes for a forwarded message, a sticker or a poll.
 - Notifications are posted back to that channel, or to the default channel or DM.
 - Approval requests arrive with **Approve** and **Deny** buttons and include the full stored arguments. Keep the bot in a DM or a private channel for that reason. When the arguments are too long for one Discord message, only **Deny** is offered; approve with `nightporter approval show <id>` and `nightporter approval approve <id>`, or from the control UI.
 - Commands (with a `!` or `/` prefix):

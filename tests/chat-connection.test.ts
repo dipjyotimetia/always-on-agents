@@ -317,6 +317,23 @@ describe("what was written while the agent was not connected to Discord", () => 
   });
 });
 
+describe("a message without text", () => {
+  it("gets an answer when it was forwarded or is a sticker, and a notice of Discord's own gets none", async () => {
+    const first = await online();
+    // Someone pinned a message.
+    discord.write(DM, "", { type: 6 });
+    discord.write(DM, "");
+    await until(() => discord.posted.length === 1);
+    await first.stop();
+    discord.write(DM, "", { type: 6 });
+    discord.write(DM, "");
+    await online();
+    const answer = { channel: DM, content: expect.stringContaining("Only text reaches me here") };
+    expect(discord.posted).toEqual([answer, answer]);
+    expect(events()).toEqual([]);
+  });
+});
+
 describe("what the agent sends while Discord has trouble", () => {
   const notify = (body: string, sessionKey?: string) =>
     enqueueOutbox(db, { channel: "notification", body, meta: sessionKey ? { sessionKey } : {} });
@@ -328,6 +345,7 @@ describe("what the agent sends while Discord has trouble", () => {
       allowedUserIds: ["111"],
       defaultChannelId: "5",
       fetchImpl: discord.fetch,
+      retryMs: 1,
     });
     return runDispatcher({ db, config, once: true, deliver: adapter.deliver });
   };

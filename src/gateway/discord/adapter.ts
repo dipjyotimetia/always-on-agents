@@ -13,7 +13,7 @@ import { CatchUp, REQUEST_MS } from "./catch-up.js";
 import { definitelyRefused, DiscordClient, DiscordHttpError, MESSAGE_LENGTH } from "./client.js";
 import { handleCommand } from "./commands.js";
 import { runGateway } from "./gateway.js";
-import { commandIn, discordUserSchema, isBareFile, messageSchema, type DiscordMessage } from "./message.js";
+import { commandIn, discordUserSchema, hasNoText, isWritten, messageSchema, type DiscordMessage } from "./message.js";
 import type { ChatAdapter, GatewaySocketFactory } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
 import { expectShape, stringField } from "../../util/json.js";
@@ -67,7 +67,7 @@ export type DiscordOptions = {
   apiBase?: string;
   fetchImpl?: typeof fetch;
   webSocketImpl?: GatewaySocketFactory;
-  /** The first wait before connecting again; it doubles up to a minute. */
+  /** The first wait before connecting again; it doubles up to a minute. Other tries wait in proportion. */
   retryMs?: number;
 };
 
@@ -101,7 +101,7 @@ function targetChannel(message: Delivery): string | undefined {
 export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   handleDispatch(type: string, data: unknown): Promise<void>;
 } {
-  const client = new DiscordClient({ token: opts.token, apiBase: opts.apiBase, fetchImpl: opts.fetchImpl });
+  const client = new DiscordClient(opts);
   const allowed = new Set(opts.allowedUserIds.map(String));
   const channels = new Set([
     ...(opts.allowedChannelIds ?? []),
@@ -147,14 +147,16 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   function accepts(message: DiscordMessage): boolean {
     if (message.author.bot || !allowed.has(message.author.id)) return false;
     if (!channelAllowed(message.channel_id, message.guild_id)) return false;
-    return !isBareFile(message) || Boolean(message.attachments?.length);
+    return !hasNoText(message) || isWritten(message);
   }
 
   /** Queue an accepted message. */
   async function take(message: DiscordMessage, late = false): Promise<void> {
     // Discord also turns a long paste into a file. Without an answer it would look as if the agent had read it.
-    if (isBareFile(message)) {
-      const answer = "I cannot open files sent here. Send me what matters in it as text.";
+    if (hasNoText(message)) {
+      const answer = message.attachments?.length
+        ? "I cannot open files sent here. Send me what matters in it as text."
+        : "Only text reaches me here, no forwarded messages, stickers or polls. Send me what matters in it as text.";
       // Newer messages may wait for this.
       const limit = AbortSignal.timeout(REQUEST_MS);
       await client.send(message.channel_id, answer, {}, stop ? AbortSignal.any([stop, limit]) : limit);
@@ -174,7 +176,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const command = commandIn(message);
     // Stopping the agent always works, above all when it is flooded.
     if (!withinRate(message.author.id) && command !== "stop" && command !== "cancel") return;
-    if (command !== undefined || isBareFile(message)) {
+    if (command !== undefined || hasNoText(message)) {
       // Seen from here on, whatever becomes of the answer.
       await Promise.all([
         catchUp.answered(message),
