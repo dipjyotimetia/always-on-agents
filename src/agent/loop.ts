@@ -52,7 +52,7 @@ import { type Originals, sendFitting } from "./context-size.js";
 import { compactWithSummary } from "./compaction.js";
 import { closingWords, earlierAttempt } from "./cut-off.js";
 import { loadSession, saveSession } from "./saved-session.js";
-import { eventLinks, eventsTainted, startedBy } from "./event-trust.js";
+import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import {
   addUsage,
   callServices,
@@ -504,6 +504,8 @@ function recentNotifications(db: Db, inboxId: string, sessionKey: string): strin
 type Ending = {
   finalText?: string;
   silenceReason?: string;
+  /** The operator reads the last words of the run in the conversation. */
+  answered?: true;
   notified?: string;
   /** What the operator was told before plugins sent the agent back to work. */
   toldEarlier?: string;
@@ -651,6 +653,8 @@ function endWithText(run: PreparedRun, content: string, turn: number, ending: En
     const result = notifyOperator(run, `auto-${turn}`, text);
     if (result.content === "enqueued") ending.notified = text;
     if (result.content.startsWith("suppressed")) ending.silenceReason = result.content;
+  } else if (text && readsReply(run.events)) {
+    ending.answered = true;
   } else {
     ending.silenceReason ??= text ? "bare assistant text not auto-notified (start quiet)" : "empty assistant message";
   }
@@ -694,6 +698,7 @@ function outcomeOf({ approval }: PreparedRun, ending: Ending): RunOutcome {
   }
   const told = ending.notified ?? ending.toldEarlier;
   if (told) return { type: "notified", body: told };
+  if (ending.answered) return { type: "answered" };
   return { type: "silence", reason: ending.silenceReason ?? "no message produced" };
 }
 
