@@ -43,6 +43,8 @@ Each message becomes an `email` event in a session per email thread, with the se
 
 The agent replies with `request_approval` using the `send_external` action and `{ to, cc, subject, body, inReplyTo }`. You see the full message in Discord or the control UI. Once approved, it goes out from the inbox, as a reply in the same thread when `inReplyTo` names the message. Each send carries an `Idempotency-Key`, so a retried delivery never sends the same email twice.
 
+When an email that was sent bounces, is refused by AgentMail or is marked as spam by whoever got it, you get a message that says which one and why. AgentMail reports this over its websocket, so it needs `AGENTMAIL_WEBSOCKET_URL`, and what it reports while the agent is not connected is only in the AgentMail console.
+
 The connector sends only approved external messages whose recipients are all email addresses. Other external sends still go to `DELIVERY_WEBHOOK_URL` or the chat.
 
 ## Other providers

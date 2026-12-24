@@ -218,7 +218,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `/api/browser` and below | operator | The agent's open pages, a picture of one, and [taking it over](tools-and-agents.md#take-over-the-browser). |
 | `GET /api/security` | operator | The remote-access posture alone: listeners, sign-in methods, Tailscale and Funnel state, and findings. |
 
-Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none` (except when an MCP sign-in sends your browser back to `/mcp/oauth/callback`); and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
+Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none` (except when an MCP sign-in sends your browser back to `/mcp/oauth/callback`); and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent. For the same reason a link to the control UI on another website answers with a page that asks you to open the address yourself, in a new tab.
 
 ## Ingest events
 

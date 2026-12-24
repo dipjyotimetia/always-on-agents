@@ -10,6 +10,7 @@ import { Link } from "../links.js";
 import type { Connector, GatewaySocketFactory } from "../types.js";
 import { AgentMailClient, AgentMailHttpError } from "./client.js";
 import { createMailReceiver } from "./receiver.js";
+import { reportReturned } from "./returned.js";
 import { listenForMail } from "./socket.js";
 import { MailState } from "./state.js";
 
@@ -29,7 +30,8 @@ import { MailState } from "./state.js";
  *
  * Outbound: only approved send_external messages whose recipients are all email
  * addresses. A reply (inReplyTo) stays in its thread. Each send carries an
- * Idempotency-Key, so an outbox retry never sends the same email twice.
+ * Idempotency-Key, so an outbox retry never sends the same email twice. When AgentMail
+ * reports later that one came back, the operator is told (returned.ts).
  */
 
 export type AgentMailOptions = {
@@ -123,7 +125,18 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       link.down();
       const listener = config.agentmailWebsocketUrl
         ? listenForMail(
-            { url: config.agentmailWebsocketUrl, apiKey, inboxId, onMail: nudge, webSocketImpl: opts.webSocketImpl },
+            {
+              url: config.agentmailWebsocketUrl,
+              apiKey,
+              inboxId,
+              onMail: nudge,
+              onReturned: (event) => {
+                reportReturned(db, client, event, signal).catch((error: unknown) => {
+                  log.error("agentmail.returned_not_reported", { error: errorMessage(error) });
+                });
+              },
+              webSocketImpl: opts.webSocketImpl,
+            },
             signal,
           )
         : undefined;

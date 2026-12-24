@@ -45,6 +45,8 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 - The agent cannot open files you attach, and Discord turns a message of more than 2,000 characters into a file. A message with only a file gets a reply that says so; next to a text, the agent sees the file's name. The same goes for a forwarded message, a sticker or a poll.
 - Notifications are posted back to that channel, or to the default channel or DM.
 - Approval requests arrive with **Approve** and **Deny** buttons and include the full stored arguments. Keep the bot in a DM or a private channel for that reason. When the arguments are too long for one Discord message, only **Deny** is offered; approve with `nightporter approval show <id>` and `nightporter approval approve <id>`, or from the control UI.
+- When a remote MCP server asks you something in the middle of a call, you get a message that says so. The answer goes into the form in the control UI, under **MCP servers**.
+- A thread counts as a channel of its own: list its ID in `DISCORD_ALLOWED_CHANNEL_IDS` to talk to the agent in it. Editing or deleting a message after you sent it changes nothing for the agent.
 - Commands (with a `!` or `/` prefix):
   - `!status`: running or stopped, event counts, pending approvals, and today's runs and tokens.
   - `!cancel`: stop what the agent is doing in this channel. Everything else goes on.
@@ -58,6 +60,7 @@ Discord repeats what was missed only after a short interruption. After a restart
 - The same people and channels count as for a live message. The limit of 20 a minute does not apply, so a long list of missed messages is not cut.
 - It goes back one day and at most 200 messages in a channel, whoever wrote them. When there is more than that, it tells you once.
 - The first start reads nothing, and neither does a channel that you have just added.
+- **Buttons.** Discord drops a button that you press while the agent is not connected, and only says that the interaction failed. After the agent is back, an approval request that still waits says so: press the button again, or decide in the control UI or with `nightporter approval`. After a short interruption Discord may hand the press over late; then it counts, and the request shows it.
 - **Old commands do nothing.** You may have paused, resumed or decided in the control UI since, so a missed `!stop`, `!resume` or `!untaint` is not carried out; the agent tells you, and you can send it again. A missed `!stop` or `!cancel` still takes back what you wrote before it: those messages are not queued. To pause an agent that Discord cannot reach, use the control UI or `nightporter stop`.
 - Without **Read Message History** in a server channel, the messages missed there are lost. The log says so once (`discord.history_empty` or `discord.history_refused`), and everything else works.
 - After you [restore a backup](../backup-and-restore.md), it starts from now: what you wrote since the backup may have been done already.

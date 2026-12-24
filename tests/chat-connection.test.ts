@@ -19,6 +19,7 @@ import { Health } from "../src/ops/health.js";
 import { pricingDoctor } from "../src/ops/pricing-report.js";
 import { runDispatcher } from "../src/outbox/dispatcher.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
+import { createDeferredCall, getDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { acquireLease } from "../src/worker/lease.js";
 import { attention } from "../ui/src/lib/attention.js";
 import { topicKeys } from "../ui/src/lib/query-keys.js";
@@ -317,6 +318,68 @@ describe("what was written while the agent was not connected to Discord", () => 
   });
 });
 
+describe("an approval card, when a button is pressed while the agent is not connected to Discord", () => {
+  /** Posts the card of a new approval, as the dispatcher does. */
+  async function ask() {
+    const { id } = createDeferredCall(db, {
+      sessionKey: "chat:discord:5",
+      toolName: "run_command",
+      args: { command: "ls" },
+    });
+    enqueueOutbox(db, { channel: "approval", body: "Approval required for run_command", meta: { deferredId: id } });
+    const { deliver } = createDiscordAdapter({
+      db,
+      config,
+      token: TOKEN,
+      allowedUserIds: ["111"],
+      defaultChannelId: "5",
+      fetchImpl: discord.fetch,
+    });
+    await runDispatcher({ db, config, once: true, deliver });
+    const card = [...discord.shown.values()].at(-1);
+    if (!card) throw new Error("no card");
+    return { id, card };
+  }
+
+  it("says after a restart that the press was lost, and takes a new one", async () => {
+    const service = await online();
+    const { id, card } = await ask();
+    const decided = await ask();
+    await service.stop();
+    discord.press("Approve");
+    submitApproval(db, decided.id, "denied", "cli");
+    discord.requests.length = 0;
+    let refusals = 1;
+    discord.answer = (method) =>
+      method === "PATCH" && refusals-- > 0
+        ? Response.json({ message: "You are being rate limited.", retry_after: 0.01 }, { status: 429 })
+        : undefined;
+    await online();
+    expect(getDeferredCall(db, id)?.status).toBe("pending");
+    expect(card.content).toContain("press it again");
+    expect(JSON.stringify(card.components)).toContain(`a:${id}`);
+    expect(discord.requests.filter((item) => item.startsWith("PATCH"))).toHaveLength(2);
+
+    discord.shown.delete([...discord.shown.keys()].at(-1) ?? "");
+    discord.press("Approve");
+    await until(() => card.components.length === 0);
+    expect(getDeferredCall(db, id)?.status).toBe("approved");
+    expect(card.content).toMatch(/\*\*Approved\*\* by <@111>$/);
+    expect(card.content).not.toContain("press it again");
+  });
+
+  it("shows a decision that Discord repeats too late to be answered", async () => {
+    await online();
+    const { id, card } = await ask();
+    discord.resumable = true;
+    discord.hangUp();
+    discord.press("Deny");
+    await until(() => card.components.length === 0);
+    expect(getDeferredCall(db, id)?.status).toBe("denied");
+    expect(card.content).toContain("**Denied** by <@111>");
+  });
+});
+
 describe("a message without text", () => {
   it("gets an answer when it was forwarded or is a sticker, and a notice of Discord's own gets none", async () => {
     const first = await online();
@@ -479,6 +542,14 @@ describe("the state of a chat connection", () => {
     expect(shown()).toEqual([
       expect.objectContaining({ id: "connection-discord", tone: "bad", detail: expect.stringContaining(says) }),
     ]);
+  });
+
+  it("stays up while Discord acknowledges each heartbeat", async () => {
+    discord.heartbeatMs = 10;
+    await online();
+    await Bun.sleep(80);
+    expect(discord.requests.filter((item) => item === "GET /gateway/bot")).toHaveLength(1);
+    expect(linkStates(db)[0]).toMatchObject({ connected: true, reason: null });
   });
 
   it("calls a token that the REST API refuses a bad token", async () => {

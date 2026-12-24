@@ -128,7 +128,10 @@ export function nextCronTime(expression: string | CronSpec, after: Date): Date {
     } else if (!dayMatches(spec, wall)) {
       at = new Date(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() + 1).getTime();
     } else if (!spec.hours.has(wall.getUTCHours())) {
-      at += (60 - wall.getUTCMinutes()) * MINUTE_MS;
+      const nextHour = at + (60 - wall.getUTCMinutes()) * MINUTE_MS;
+      // Not past a clock change inside the hour, as on the Chatham Islands: matchesInGap looks at that very minute.
+      const changes = new Date(nextHour).getTimezoneOffset() !== new Date(at).getTimezoneOffset();
+      at = changes ? at + MINUTE_MS : nextHour;
     } else if (!spec.minutes.has(wall.getUTCMinutes()) || (spec.hourRestricted && isRepeated(at))) {
       at += MINUTE_MS;
     } else {

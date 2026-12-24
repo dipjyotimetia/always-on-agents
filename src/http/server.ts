@@ -14,7 +14,7 @@ import { ingestApproval, ingestEvent, ingestWebhook } from "./ingest.js";
 import { authRoute, clientKey, requestOperator, safeTransport, viaFunnel } from "./operator.js";
 import { checkRequestOrigin, localCaller, requestOrigin } from "./request-origin.js";
 import { json, parseBody, readRawBody } from "./respond.js";
-import { createUiHandler, type UiHandler } from "./ui/static.js";
+import { BASE_HEADERS, createUiHandler, type UiHandler } from "./ui/static.js";
 import type { Operator, WhoamiResponse } from "./ui/types.js";
 
 const OAUTH_CALLBACK = "/mcp/oauth/callback";
@@ -83,7 +83,8 @@ async function route(exchange: Exchange, serveUi: UiHandler | undefined): Promis
 function refused({ deps, req, res }: Exchange, oauthCallback: boolean, event: boolean): boolean {
   const rejection = checkRequestOrigin(deps, req, oauthCallback);
   if (rejection) {
-    json(res, 403, { error: rejection });
+    if (req.method === "GET" && req.headers["sec-fetch-mode"] === "navigate") refusedPage(res, rejection);
+    else json(res, 403, { error: rejection });
     return true;
   }
   // Some services name their own kind of JSON, such as application/cloudevents+json. A page cannot send that either without a preflight.
@@ -100,6 +101,17 @@ function refused({ deps, req, res }: Exchange, oauthCallback: boolean, event: bo
     return true;
   }
   return false;
+}
+
+/** For the person who followed a link here: what happened, and how to get in all the same. */
+function refusedPage(res: ServerResponse, rejection: string): void {
+  const help = rejection.startsWith("cross-site")
+    ? "You came here by a link on another website. The agent opens no page that way, so that no website can use " +
+      "your sign-in.\n\nTo go on, copy the address, open a new tab and paste it there. A bookmark works too."
+    : "The agent does not know the name you reached it by. Use one that it knows, such as localhost on its own " +
+      "machine, or add this name to ALLOWED_HOSTS and restart the agent.";
+  res.writeHead(403, { ...BASE_HEADERS, "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+  res.end(`Nightporter did not open this page: ${rejection}.\n\n${help}\n`);
 }
 
 /** Readiness for orchestrators: database, worker lease, scheduler and dispatcher loops. */

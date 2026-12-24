@@ -11,12 +11,16 @@ export type ListenOptions = {
   inboxId: string;
   /** Mail arrived, or may have while there was no connection. */
   onMail: () => void;
+  /** Mail that was sent came back, was refused or was called spam. */
+  onReturned: (event: Record<string, unknown>) => void;
   webSocketImpl?: GatewaySocketFactory | undefined;
 };
 
+const RETURNED = ["message.bounced", "message.rejected", "message.complained"];
+
 /** One websocket session; resolves when it closes. New mail only triggers a poll. */
 async function listen(
-  { url, apiKey, inboxId, onMail, webSocketImpl }: ListenOptions,
+  { url, apiKey, inboxId, onMail, onReturned, webSocketImpl }: ListenOptions,
   signal: AbortSignal,
 ): Promise<void> {
   const Socket: GatewaySocketFactory = webSocketImpl ?? WebSocket;
@@ -36,14 +40,18 @@ async function listen(
     };
     signal.addEventListener("abort", onAbort, { once: true });
     ws.addEventListener("open", () => {
-      ws.send(JSON.stringify({ type: "subscribe", inbox_ids: [inboxId], event_types: ["message.received"] }));
+      ws.send(
+        JSON.stringify({ type: "subscribe", inbox_ids: [inboxId], event_types: ["message.received", ...RETURNED] }),
+      );
       onMail(); // catch up on anything sent while disconnected
     });
     ws.addEventListener("message", (raw: MessageEvent) => {
       const event = asRecord(tryParseJson(String(raw.data)));
       if (!event) return;
       const type = stringField(event, "type");
-      if (type === "event" && stringField(event, "event_type") === "message.received") onMail();
+      const eventType = stringField(event, "event_type") ?? "";
+      if (type === "event" && eventType === "message.received") onMail();
+      if (type === "event" && RETURNED.includes(eventType)) onReturned(event);
       if (type === "error") {
         log.error("agentmail.websocket_error", { detail: String(raw.data).slice(0, 200) });
       }

@@ -195,10 +195,15 @@ describe("webhook signatures", () => {
     "webhook-timestamp": t,
     "webhook-signature": `v1,bm90IHRoaXM= v1,${mac(Buffer.from("standard-webhooks-key-24b"), `msg_1.${t}.${body}`, "base64")}`,
   });
+  const svixHeaders = (t: string) =>
+    Object.fromEntries(
+      Object.entries(standardHeaders(t)).map(([name, value]) => [name.replace("webhook", "svix"), value]),
+    );
   const cases: [string, Record<string, unknown>, string, (t: string) => Record<string, string>, timed: boolean][] = [
     ["GitLab secret token", { type: "gitlab" }, SECRET, () => ({ "x-gitlab-token": SECRET }), false],
     ["GitLab signing token", { type: "gitlab" }, STANDARD, standardHeaders, true],
     ["Standard Webhooks", { type: "standard" }, STANDARD, standardHeaders, true],
+    ["Svix, with its own header names", { type: "standard" }, STANDARD, svixHeaders, true],
     [
       "Stripe, with an old secret's signature first",
       { type: "stripe" },
@@ -252,6 +257,14 @@ describe("webhook signatures", () => {
       if (timed) expect(check(entry, secret, headers(stale), body)).toBe(false);
     });
   }
+
+  it("keeps the signed id of a Svix delivery, which repeats it when it tries again", () => {
+    const hook = parseWebhook("test", { type: "standard", secret: "vault:hook" });
+    const request = { headers: svixHeaders(now()), raw: Buffer.from(body) };
+    expect(readWebhook(hook, request, { type: "user.created" })).toMatchObject({
+      event: { id: "msg_1", event: "user.created" },
+    });
+  });
 
   it("ignores Stripe's test scheme", () => {
     const t = now();
