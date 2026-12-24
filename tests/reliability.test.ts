@@ -24,6 +24,7 @@ import { createDeferredCall, expireDeferredCalls, getDeferredCall, submitApprova
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
+import { rollback } from "../src/tools/checkpoint.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { runCommand } from "../src/tools/sandbox.js";
 import { fetchChecked } from "../src/tools/web.js";
@@ -288,6 +289,49 @@ describe("a workspace with files the agent cannot use", () => {
     const [found = ""] = await results(call("search_files", { pattern: "needle", path: "many" }));
     expect(found).toContain(":1:needle");
     expect(found).toContain("[truncated");
+  });
+
+  it("takes checkpoints beside a new repository that has no commit yet", async () => {
+    writeFileSync(file("plan.md"), "first");
+    expect(Bun.spawnSync(["git", "init", "-q", file("project")]).exitCode).toBe(0);
+    const [written = ""] = await results(call("write_file", { path: "plan.md", content: "second" }));
+    const id = /checkpoint ([0-9a-f]+)/.exec(written)?.[1] ?? "none";
+    expect((await rollback(runtime.config, id)).savedAs).toBeString();
+    expect(readFileSync(file("plan.md"), "utf8")).toBe("first");
+  });
+
+  // Root can read every file.
+  it.skipIf(process.getuid?.() === 0)("works around a file it may not read", async () => {
+    writeFileSync(file("open.txt"), "needle");
+    writeFileSync(file("closed.txt"), "needle");
+    writeFileSync(file("later.txt"), "v1");
+    chmodSync(file("closed.txt"), 0);
+    mkdirSync(file("private"), { mode: 0 });
+    try {
+      const [found = "", written = ""] = await results(
+        call("search_files", { pattern: "needle" }),
+        call("write_file", { path: "new.txt", content: "x" }),
+      );
+      expect(found).toContain("open.txt:1:needle");
+      expect(found).toContain("some files could not be read");
+      const id = /checkpoint ([0-9a-f]+)/.exec(written)?.[1] ?? "none";
+
+      insertEvent(runtime.db, {
+        source: "task",
+        sourceId: "t1",
+        sessionKey: "task:t1",
+        payload: { taskId: "t1", goal: "x", parentSessionKey: "main" },
+      });
+      await runtime.runOnce();
+      expect(events().find((event) => event.source === "task")?.status).toBe("done");
+
+      expect((await rollback(runtime.config, id)).savedAs).toBeString();
+      // The only copy of what cannot be saved must not be replaced by an older one.
+      chmodSync(file("later.txt"), 0);
+      await expect(rollback(runtime.config, id)).rejects.toThrow("not readable: later.txt");
+    } finally {
+      chmodSync(file("private"), 0o700);
+    }
   });
 });
 

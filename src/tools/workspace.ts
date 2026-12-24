@@ -1,5 +1,7 @@
 import {
+  accessSync,
   chmodSync,
+  constants,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +11,7 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  type Stats,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -48,11 +51,20 @@ export function validateName(name: string) {
 /** Installed dependencies: large, full of links, and rebuilt from a lockfile. Never copied or published. */
 const DEPENDENCIES = "node_modules";
 
+function readable(file: string, stat: Stats): boolean {
+  try {
+    accessSync(file, stat.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read a folder into a tree. A job's result is read strictly: a link or special
  * file in it is refused. The original workspace is read with `skipped`, which
  * collects what a copy cannot hold (links, special files, nested repositories'
- * .git, dependencies) and leaves those paths alone instead of failing the job.
+ * .git, dependencies, what this account may not read) and leaves those paths alone instead of failing the job.
  */
 export function snapshot(root: string, skipped?: string[]): Tree {
   const entries: Tree = [];
@@ -63,7 +75,7 @@ export function snapshot(root: string, skipped?: string[]): Tree {
       const file = path.join(root, name);
       const stat = lstatSync(file);
       const ordinary = stat.isDirectory() || (stat.isFile() && stat.nlink === 1);
-      if (item === DEPENDENCIES || (skipped && (!ordinary || item.toLowerCase() === ".git"))) {
+      if (item === DEPENDENCIES || (skipped && (!ordinary || item.toLowerCase() === ".git" || !readable(file, stat)))) {
         skipped?.push(name);
         continue;
       }
