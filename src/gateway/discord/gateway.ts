@@ -23,7 +23,8 @@ const MAX_RESUME_MISSES = 3;
 
 const gatewayPacketSchema = z.object({
   op: z.number(),
-  d: z.unknown(),
+  // Discord's own example of a heartbeat ACK is only { "op": 11 }.
+  d: z.unknown().optional(),
   s: z.number().nullish(),
   t: z.string().nullish(),
 });
