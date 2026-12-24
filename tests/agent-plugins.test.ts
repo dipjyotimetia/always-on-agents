@@ -502,7 +502,7 @@ describe("hooks in a run", () => {
   });
 
   it("asks every plugin, and one refusal is enough", async () => {
-    const brain = brainOf(command("git push --force"));
+    const brain = brainOf(command("git push origin main --force"));
     put({ "plugins.json": { plugins: { demo: {}, "careful-shell": {} } } }, path.join(root, "data"));
     cpSync("examples/plugins/careful-shell", path.join(root, "data/plugins/careful-shell"), { recursive: true });
     start({ PreToolUse: { decision: "allow" } }, brain);
