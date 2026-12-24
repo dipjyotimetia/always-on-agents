@@ -14,6 +14,7 @@ import { createElicitation, listPendingElicitations } from "../src/mcp/elicitati
 import { listMcpServers, saveMcpServer } from "../src/mcp/store.js";
 import { readDecisions } from "../src/agent/sdk/approvals.js";
 import { claimSessionBatch } from "../src/inbox/store.js";
+import { listAudit } from "../src/ops/audit.js";
 import { loadPolicy } from "../src/policy/policy.js";
 
 type RpcParams = {
@@ -291,6 +292,7 @@ describe("MCP servers", () => {
     });
     expect(submitted.pending).toBe(false);
     expect((await asked)?.content).toBe("hello Ada");
+    expect(listAudit(runtime.db, 1)[0]).toMatchObject({ action: "mcp.answer", target: "demo", detail: "session" });
   });
 
   it("still knows how many tools a server has after a run has asked for them", async () => {

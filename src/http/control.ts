@@ -83,6 +83,7 @@ import { enableManagedRoutine } from "../timers/managed.js";
 import { describeCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
 import { listWebhooks, removeWebhook, saveWebhook } from "../webhooks/manage.js";
 import { testMcpServer } from "../mcp/bridge.js";
+import { listPendingElicitations } from "../mcp/elicitations.js";
 import { submitElicitation } from "../mcp/operator-requests.js";
 import { beginOauth } from "../mcp/sign-in.js";
 import type { BrowserManager } from "../tools/browser.js";
@@ -598,9 +599,12 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
       recordAudit(db, { actor, action: "mcp.sign_in", target: mcpName(db, body.id) });
       return { ok: true, url: started.url, redirectUri };
     }),
-  answerMcpElicitation: ({ body }, { db, deps }) =>
+  answerMcpElicitation: ({ body }, { db, deps, actor }) =>
     mcp(() => {
+      // Read first, for the audit log: an answered question is no longer listed.
+      const asked = listPendingElicitations(db).find((item) => item.id === body.id);
       const result = submitElicitation(db, body.id, body.answers);
+      recordAudit(db, { actor, action: "mcp.answer", target: asked?.serverName, detail: asked?.sessionKey });
       deps.onEvent?.();
       return { ok: true, pending: result.pending };
     }),
@@ -642,7 +646,8 @@ const AUDITED: Changes = {
   addAlertDevice: null,
   removeAlertDevice: null,
   startModelSignIn: null,
-  startMcpOauth: null, // These write their own entry.
+  startMcpOauth: null,
+  answerMcpElicitation: null, // These write their own entry.
   sendMessage: null,
   draftEval: null,
   checkPlugin: null,
@@ -708,7 +713,6 @@ const AUDITED: Changes = {
       .join(", "),
   }),
   startLocalMcpServer: ({ params }) => ({ action: "mcp.start", target: params.name }),
-  answerMcpElicitation: ({ body }) => ({ action: "mcp.answer", target: body.id }),
 };
 
 function auditOf<K extends ControlRouteName>(name: K): ((input: HandlerInput<ControlRoutes[K]>) => AuditLine) | null {
