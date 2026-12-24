@@ -58,11 +58,13 @@ function plainOption(program: string, option: string): boolean {
 /** The words of a command as the shell reads them. Undefined when it would make something else of them. */
 function shellWords(command: string): string[] | undefined {
   // Printable ASCII, letters and digits: no tab, line break or other space, which programs and shells split differently.
-  if (!/^[\x20-\x7e\p{L}\p{M}\p{N}]*$/u.test(command) || /[*?[\]!\\$`]/.test(command)) return undefined;
+  if (!/^[\x20-\x7e\p{L}\p{M}\p{N}]*$/u.test(command) || /[!\\$`]/.test(command)) return undefined;
   if (!/^(?:[^'"]|'[^']*'|"[^"]*")*$/.test(command)) return undefined;
+  // In quotes these are only themselves, as in a pattern for grep.
+  if (/[*?[\]]/.test(command.replace(/'[^']*'|"[^"]*"/g, ""))) return undefined;
   const raw = command.match(/(?:[^ '"]|'[^']*'|"[^"]*")+/g) ?? [];
-  // `~` and, in zsh, `=` name another path; `#` begins a comment. `HEAD~2` is only itself.
-  if (raw.some((word) => /^[#=+]|(?<!\w)~/.test(word))) return undefined;
+  // `~` and, in zsh, `=` name another path; `#` begins a comment. `HEAD~2` is only itself, and `+2` a line for tail.
+  if (raw.some((word) => /^(?:[#=]|\+(?!\d+$))|(?<!\w)~/.test(word))) return undefined;
   return raw.map((word) => word.replace(/'([^']*)'|"([^"]*)"/g, "$1$2"));
 }
 

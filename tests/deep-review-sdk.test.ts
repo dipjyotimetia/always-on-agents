@@ -724,6 +724,11 @@ describe("a read-only command", () => {
       "grep -rn -i 'al pha' build a.md",
       "grep -A 2 --include=a.md -r alpha",
       "head -- a.md",
+      // In quotes a pattern is only that.
+      'grep -rn "al.*a" build',
+      "grep -n '^[a-z]?' a.md",
+      'grep -rn --include="*.md" alpha build',
+      "tail -n +2 a.md",
     ];
     expect(await outcomes(fine)).toEqual(allRun(fine));
   });
@@ -751,6 +756,8 @@ describe("a read-only command", () => {
       "cat *",
       "cat lin?",
       "cat [l]ink",
+      'cat "lin"?',
+      "cat 'x'*'y'",
       "cat a.md\u00a0link",
       "cat a.md\u3000link",
       "cat a.md\u2028link",
@@ -856,6 +863,9 @@ describe("a read-only command", () => {
     const alternates = path.join(repo, ".git", "objects", "info", "alternates");
     writeFileSync(alternates, path.join(root, "objects"));
     expect(await status()).toContain("takes objects from another one");
+    // The SDK's own sandbox leaves an empty one behind after any command.
+    writeFileSync(alternates, "");
+    expect(await status()).toBe("runs");
     rmSync(alternates);
     writeFileSync(path.join(repo, ".git", "hooks", "post-index-change"), "#!/bin/sh\n");
     expect(await status()).toContain("hooks that git may run");
