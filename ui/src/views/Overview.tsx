@@ -55,7 +55,7 @@ function Summary({ d }: { d: DashboardSnapshot }) {
   const offline = useStreamStatus() === "offline";
   const works = running > 0 && !m.stopped && !offline;
   const waiting = (m.events["pending"] ?? 0) + (m.events["running"] ?? 0);
-  const retrying = m.events["failed"] ?? 0;
+  const retrying = m.eventsRetrying;
   const headline = m.stopped
     ? "Paused"
     : m.budgetReached

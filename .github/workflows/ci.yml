@@ -55,6 +55,8 @@ jobs:
         run: bunx playwright-core install --with-deps chromium
       - name: Run tests
         run: bun run test
+      - name: Walk through the control UI in Chromium
+        run: bun scripts/ui-smoke.ts
 
   setup-script:
     name: Setup script and Compose files

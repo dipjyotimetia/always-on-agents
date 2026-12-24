@@ -210,7 +210,9 @@ describe("what stays the same between runs", () => {
 
 describe("the Claude Agent SDK", () => {
   it("gets the lifetime with an API key, and chooses it itself on a plan", () => {
-    const dataDir = path.join(tmpdir(), "nightporter-cache-none");
+    using temp = new DisposableStack();
+    const dataDir = mkdtempSync(path.join(tmpdir(), "nightporter-cache-none-"));
+    temp.defer(() => rmSync(dataDir, { recursive: true, force: true }));
     const config = loadConfig({ dataDir, brain: "mock", anthropicApiKey: "k" });
     expect(sdkEnv(config, "/h")["CLAUDE_CODE_PROMPT_CACHE_TTL"]).toBe("1h");
     expect(sdkEnv({ ...config, claudeOauthToken: "t" }, "/h")["CLAUDE_CODE_PROMPT_CACHE_TTL"]).toBeUndefined();

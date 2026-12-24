@@ -96,9 +96,10 @@ export function startScriptedModel(port = 0): ScriptedModel {
     const messages = Array.isArray(body["messages"]) ? body["messages"].map(recordOrEmpty) : [];
     const at = messages.findLastIndex((message) => message["role"] === "user");
     const asked = contentOf(messages[at] ?? {});
-    const script = spoken(asked)
-      .map(parseScript)
-      .find((item) => item !== undefined);
+    // What a routine asks for is in the system prompt, also of the run that goes on after a decision.
+    const decided = asked.includes('"approval_result"');
+    const systems = decided ? [] : messages.filter((message) => message["role"] === "system").map(contentOf);
+    const script = [...spoken(asked), ...systems].map(parseScript).find((item) => item !== undefined);
     if (!script) {
       if (messages.at(-1)?.["role"] === "tool") return reply({ content: "Done." }, "stop");
       return reply({ content: `Echo: ${spoken(asked).at(-1)?.slice(0, 300) ?? ""}` }, "stop");

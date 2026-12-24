@@ -1,3 +1,4 @@
+import { getBacklogMetrics } from "../src/ops/metrics.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
@@ -467,6 +468,7 @@ describe("control API", () => {
       markEventsFailed(runtime.db, [dead.id], "boom");
       expect(await listed("failed")).toEqual([{ id: dead.id, status: "failed" }]);
       expect((await listed("pending")).map((event) => event.id)).not.toContain(dead.id);
+      expect(getBacklogMetrics(runtime.db, runtime.config).eventsRetrying).toBe(1);
       expect((await fetch(`${base}/api/%zz`, { headers: operator })).status).toBe(400);
       const ghost = await fetch(`${base}/api/approvals/nope`, {
         method: "POST",

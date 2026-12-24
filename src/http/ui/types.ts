@@ -909,6 +909,8 @@ export type BacklogMetrics = {
   stopped: boolean;
   stopPath: string;
   events: Record<string, number>;
+  /** Pending events that failed before and wait for their next try. */
+  eventsRetrying: number;
   outboxPending: number;
   outboxSending: number;
   /** Deliveries that gave up or whose outcome is unknown; both wait for the operator. */

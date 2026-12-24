@@ -506,6 +506,7 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         `${type} shows you the signing secret when you add the webhook there: pass it with --secret-stdin`,
       );
     }
+    const replaced = (await listWebhooks(store)).webhooks.some((row) => row.name === name);
     const { secret } = saveWebhook(store, {
       name,
       type,
@@ -528,7 +529,10 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         url: saved?.url,
         ...(saved?.events.length ? { events: saved.events } : {}),
         ...(secret
-          ? { secret, note: "Give the service this secret now: it is sealed in the vault and not shown again." }
+          ? {
+              secret,
+              note: `Give the service this secret now: it is sealed in the vault and not shown again.${replaced ? " The one it has no longer works." : ""}`,
+            }
           : {}),
         ...(store.config.allowFunnelEvents
           ? {}

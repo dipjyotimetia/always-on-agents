@@ -97,7 +97,7 @@ export function addSetupCommands(program: Command): void {
     .command("update")
     .description("install the newest release: backup first, automatic undo when it does not start")
     .option("--check", "only say whether there is a newer release")
-    .option("--rollback", "go back to the version before the last update")
+    .addOption(new Option("--rollback", "go back to the version before the last update").conflicts("check"))
     .addOption(new Option("--scheduled").hideHelp())
     .addOption(new Option("--updated-from <version>").hideHelp())
     .action(async (options: { check?: boolean; rollback?: boolean; scheduled?: boolean; updatedFrom?: string }) =>

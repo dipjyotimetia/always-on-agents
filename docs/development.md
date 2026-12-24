@@ -171,6 +171,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | File | Covers |
 | --- | --- |
 | `architecture.test.ts` | The [structure rules](#structure-rules): layers, reserved packages, table owners, dead code, documentation |
+| `end-to-end.test.ts` | The program as an operator runs it: the command line and `serve` in processes of their own, with a scripted model provider ([`helpers/scripted-model.ts`](../tests/helpers/scripted-model.ts)) and a delivery receiver. Setup, approvals, a signed webhook, a crash, provider errors, background tasks, backup and restore |
 | `runtime-core.test.ts` | Inbox deduplication and retries, timers, batching, leases, approvals, outbox claims, compaction, silence, STOP, HMAC ingest, injection screening, progress verification, the UI routes |
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |
@@ -255,7 +256,7 @@ After the first release that is not good enough: `nightporter update` refuses a 
 
 [GitHub Actions](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`, and is called by the [release workflow](../.github/workflows/release.yml) for the commit it publishes (see [Release and distribution](release-and-distribution.md#build-and-publishing-flow)):
 
-- **Bun checks:** install with the lockfile, then typecheck, lint, build (server and UI) and test, with `BRAIN=mock`.
+- **Bun checks:** install with the lockfile, then typecheck, lint, build (server and UI) and test, with `BRAIN=mock`, and `scripts/ui-smoke.ts` in Chromium.
 - **Linux service (systemd)** and **macOS tests and service (launchd):** run [`scripts/service-smoke.ts`](../scripts/service-smoke.ts) on the executable, which installs the real background service, kills it, and restarts, stops and removes it. On macOS the whole test suite runs too.
 - **Executable on other Linux distributions:** `install.sh`, `init` and `doctor` in containers of older and other distributions.
 - **Windows (WSL 2):** [`scripts/install.ps1`](../scripts/install.ps1) with a real Ubuntu in WSL, then two minutes without a terminal, then the agent must still answer Windows.
