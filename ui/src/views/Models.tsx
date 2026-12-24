@@ -129,8 +129,15 @@ function ProviderPanel({ provider, engine }: { provider: ModelProviderStatus; en
             {result.message}
           </p>
         ) : null}
-        {switching ? <Switch provider={provider} engine={engine} onDone={() => setSwitching(false)} /> : null}
-        <Keys provider={provider} />
+        {switching ? (
+          <Switch
+            provider={provider}
+            engine={engine}
+            onDone={() => setSwitching(false)}
+            onChanged={() => setResult(null)}
+          />
+        ) : null}
+        <Keys provider={provider} onChanged={() => setResult(null)} />
         {provider.signIn ? <SignIn id={provider.signIn.id} signIn={provider.signIn} provider={provider} /> : null}
       </div>
     </Panel>
@@ -268,12 +275,13 @@ const KEY_HINTS: Record<ModelKeyKind, string> = {
 };
 
 /** Enter, replace or remove the keys of one provider. */
-function Keys({ provider }: { provider: ModelProviderStatus }) {
+function Keys({ provider, onChanged }: { provider: ModelProviderStatus; onChanged(): void }) {
   const [entering, setEntering] = useState<ModelKeyKind | null>(null);
   const remove = useAction({
     run: (kind: ModelKeyKind) => call(api.removeModelKey, { params: { id: provider.id }, body: { kind } }),
     success: "Key removed",
     invalidates: [keys.models],
+    onSuccess: onChanged,
   });
   const confirm = useConfirm();
   const askRemove = async (kind: ModelKeyKind) => {
@@ -286,7 +294,8 @@ function Keys({ provider }: { provider: ModelProviderStatus }) {
     });
     if (ok) remove.mutate(kind);
   };
-  if (entering) return <KeyForm provider={provider} kind={entering} onDone={() => setEntering(null)} />;
+  if (entering)
+    return <KeyForm provider={provider} kind={entering} onDone={() => setEntering(null)} onChanged={onChanged} />;
   return (
     <div className="actions">
       {provider.keys.map(({ kind, from }) => (
@@ -305,7 +314,18 @@ function Keys({ provider }: { provider: ModelProviderStatus }) {
   );
 }
 
-function KeyForm({ provider, kind, onDone }: { provider: ModelProviderStatus; kind: ModelKeyKind; onDone(): void }) {
+function KeyForm({
+  provider,
+  kind,
+  onDone,
+  onChanged,
+}: {
+  provider: ModelProviderStatus;
+  kind: ModelKeyKind;
+  onDone(): void;
+  /** What a test said before is about the key that was there. */
+  onChanged(): void;
+}) {
   const [key, setKey] = useState("");
   const save = useAction({
     run: (unchecked: boolean) =>
@@ -314,7 +334,9 @@ function KeyForm({ provider, kind, onDone }: { provider: ModelProviderStatus; ki
     refused: (answer) => !answer.ok,
     invalidates: [keys.models],
     onSuccess: (answer) => {
-      if (answer.ok) onDone();
+      if (!answer.ok) return;
+      onChanged();
+      onDone();
     },
   });
   const refused = save.data?.ok === false ? save.data.message : null;
@@ -357,7 +379,17 @@ function KeyForm({ provider, kind, onDone }: { provider: ModelProviderStatus; ki
 }
 
 /** Choose the model, and with it the provider that answers from the next run on. */
-function Switch({ provider, engine, onDone }: { provider: ModelProviderStatus; engine: ModelEngine; onDone(): void }) {
+function Switch({
+  provider,
+  engine,
+  onDone,
+  onChanged,
+}: {
+  provider: ModelProviderStatus;
+  engine: ModelEngine;
+  onDone(): void;
+  onChanged(): void;
+}) {
   const current = provider.ways.find((way) => way.access === provider.access && way.engine === engine);
   const [chosen, setChosen] = useState(() => wayId(current ?? provider.ways[0] ?? { access: "api-key", engine }));
   const way = provider.ways.find((item) => wayId(item) === chosen) ?? { access: "api-key", engine };
@@ -377,7 +409,9 @@ function Switch({ provider, engine, onDone }: { provider: ModelProviderStatus; e
     refused: (answer) => !answer.ok,
     invalidates: [keys.models],
     onSuccess: (answer) => {
-      if (answer.ok) onDone();
+      if (!answer.ok) return;
+      onChanged();
+      onDone();
     },
   });
   const models = offered.data?.models ?? [];
