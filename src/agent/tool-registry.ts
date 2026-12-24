@@ -28,6 +28,7 @@ const INPUT_SCHEMAS = new Map(TOOL_DEFS.map((def) => [def.name, def.inputSchema]
  * objects are left to the tool, which knows their items.
  */
 export function argumentProblem(call: ToolCall): string | undefined {
+  if (call.unreadable) return "not run: the arguments are not a valid JSON object. Send the call again.";
   const schema = INPUT_SCHEMAS.get(call.name);
   if (!schema) return undefined;
   const missing = (schema.required ?? []).filter(

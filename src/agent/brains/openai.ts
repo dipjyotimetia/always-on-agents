@@ -3,9 +3,9 @@ import OpenAI from "openai";
 import type { PromptCacheTtl } from "../../core/config.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 import { RequestDeclined } from "../../util/failures.js";
-import { parseJsonObject, recordOrEmpty, stringField } from "../../util/json.js";
+import { recordOrEmpty, stringField } from "../../util/json.js";
 import { cacheControl } from "./anthropic.js";
-import { calledToolName } from "./tool-name.js";
+import { calledArguments, calledToolName } from "./tool-name.js";
 
 export type OpenAiBrainOptions = {
   apiKey?: string | undefined;
@@ -90,7 +90,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           {
             id: call.id || randomUUID(),
             name: calledToolName(input.tools, call.function.name),
-            arguments: parseJsonObject(call.function.arguments),
+            ...calledArguments(call.function.arguments),
           },
         ];
       });

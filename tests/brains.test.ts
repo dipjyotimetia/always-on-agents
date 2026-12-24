@@ -20,6 +20,7 @@ import { loadConfig } from "../src/core/config.js";
 import { getTokensToday } from "../src/core/budgets.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { createRuntime } from "../src/runtime/runtime.js";
+import { startScriptedModel } from "./helpers/scripted-model.js";
 import { errorMessage } from "../src/util/errors.js";
 import { failureKind, RequestDeclined } from "../src/util/failures.js";
 
@@ -359,6 +360,42 @@ describe("answers that are none", () => {
       },
     });
     await expect(filtered.complete(ask)).rejects.toThrow(RequestDeclined);
+  });
+});
+
+describe("a call whose arguments are no JSON", () => {
+  it("does not run with what is left of them", async () => {
+    const model = startScriptedModel();
+    const root = mkdtempSync(path.join(tmpdir(), "nightporter-brain-"));
+    const runtime = createRuntime({
+      config: {
+        dataDir: path.join(root, "data"),
+        workspaceDir: path.join(root, "workspace"),
+        brain: "openai",
+        openaiApiKey: "k",
+        openaiBaseUrl: model.url,
+        openaiModel: "scripted",
+        sandbox: "none",
+      },
+    });
+    try {
+      const text = [
+        'CALL set_followup {"inSeconds": 86400, "note": "renew the passport}',
+        "CALL list_goals",
+        "SAY done",
+      ].join("\n");
+      insertEvent(runtime.db, { source: "cli", sourceId: "1", sessionKey: "s", payload: { text } });
+      await runtime.runOnce();
+      expect(model.toolResults()).toEqual([
+        "not run: the arguments are not a valid JSON object. Send the call again.",
+        "no goals",
+      ]);
+      expect(runtime.db.query("SELECT id FROM timers WHERE kind = 'followup'").all()).toEqual([]);
+    } finally {
+      await runtime.close();
+      await model.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
