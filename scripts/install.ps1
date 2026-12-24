@@ -73,7 +73,9 @@ function Install-Nightporter {
   if (-not (Test-Path $quiet)) { throw "This WSL is too old to keep the agent running. Run: wsl --update -- then run this again." }
   $arguments = "-d $name -- sleep infinity"
   $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-  Set-ItemProperty -Path $run -Name 'Nightporter' -Value "`"$quiet`" $arguments"
+  # A new Windows account does not have this key yet.
+  if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }
+  Set-ItemProperty -Path $run -Name 'Nightporter' -Value "`"$quiet`" $arguments" -ErrorAction Stop
   Start-Process -FilePath $quiet -ArgumentList $arguments
   Write-Host 'The agent runs in the background and starts when you sign in to Windows.'
 }

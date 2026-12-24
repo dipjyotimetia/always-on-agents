@@ -7,7 +7,7 @@
  * It installs the service for the current user, so it refuses to run where one exists.
  * Settings and data are in a temporary NIGHTPORTER_HOME, and the service is removed at the end.
  */
-import { chmodSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { serviceInstalled } from "../src/cli/service-state.js";
@@ -23,7 +23,8 @@ if (serviceInstalled()) {
   process.exit(2);
 }
 
-const root = mkdtempSync(path.join(tmpdir(), "nightporter-service-"));
+// Without links, which the temporary folder of macOS is behind: the service runs under its true path.
+const root = realpathSync(mkdtempSync(path.join(tmpdir(), "nightporter-service-")));
 const exe = path.join(root, "nightporter");
 copyFileSync(path.resolve(source), exe);
 chmodSync(exe, 0o755);

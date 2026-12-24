@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
+import { freemem, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { z } from "zod";
@@ -476,6 +476,18 @@ describe("system status", () => {
       expect(host.cpuPercent).toBeLessThanOrEqual(100);
       const proc = monitor.process();
       expect(proc.cpuPercent).toBeGreaterThanOrEqual(0);
+    } finally {
+      monitor.close();
+    }
+  });
+
+  // GitHub's Macs have most of their memory in caches, which are not in use.
+  it.if(process.platform === "darwin")("counts the caches of macOS as available memory", () => {
+    const monitor = new SystemMonitor();
+    try {
+      const { memory } = monitor.host();
+      expect(memory.availableBytes).toBeGreaterThan(freemem());
+      expect(memory.availableBytes).toBeLessThanOrEqual(memory.totalBytes);
     } finally {
       monitor.close();
     }
