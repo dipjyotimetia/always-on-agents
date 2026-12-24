@@ -21,6 +21,7 @@ import { openDb } from "../core/db.js";
 import { inspectSchema, SCHEMA_VERSION } from "../core/schema-version.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { processAlive } from "../util/process-alive.js";
 
 /**
  * Self-update of the standalone executable from GitHub Releases. The new file
@@ -276,7 +277,8 @@ export async function withUpdateLock<T>(executable: string, work: () => Promise<
     const pid = Number(readFileSync(lock, "utf8"));
     // After a power cut another program can have the same pid, and no update takes this long.
     const stale = Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS;
-    if (!stale && Number.isInteger(pid) && pid > 0 && alive(pid)) throw new UpdateError("another update is running");
+    if (!stale && Number.isInteger(pid) && pid > 0 && processAlive(pid))
+      throw new UpdateError("another update is running");
     rmSync(lock, { force: true });
     take();
   }
@@ -284,14 +286,5 @@ export async function withUpdateLock<T>(executable: string, work: () => Promise<
     return await work();
   } finally {
     rmSync(lock, { force: true });
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
   }
 }
