@@ -18,7 +18,7 @@ import { passwords, prompt, PromptCancelled } from "./remote.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { envFilePath, isSecretName, loadEnvFile, readSettings, saveSettings } from "./env-file.js";
+import { envFilePath, isSecretName, loadEnvFile, readSettings, saveSettings, settingsFile } from "./env-file.js";
 import { chooseChatGptModel, signInWithChatGpt } from "./chatgpt.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { signInWithOpenRouter } from "./openrouter.js";
@@ -348,8 +348,7 @@ async function createPassword(config: Config): Promise<void> {
 export async function initCommand(options: InitOptions = {}): Promise<InitResult> {
   const flags = checkOptions(options);
   const interactive = options.interactive !== false && interactiveTerminal();
-  const file = envFilePath();
-  if (!file) throw new Error("NIGHTPORTER_ENV_FILE=none: there is no settings file to initialize.");
+  const file = settingsFile();
   const existing = existsSync(file) ? readSettings(file) : undefined;
   if (existing?.problem) throw new Error(existing.problem);
   const draft = new SettingsDraft(existing?.all);

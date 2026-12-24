@@ -24,6 +24,7 @@ import { renderUnits, systemdQuote } from "../src/cli/service-systemd.js";
 import { unsupportedSystem } from "../src/cli/platform.js";
 import { serviceManager } from "../src/cli/service-state.js";
 import { applySettings, configSetCommand, settingNames, unknownSettings } from "../src/cli/settings.js";
+import { initCommand } from "../src/cli/init.js";
 import { updateCommand, type UpdateDeps } from "../src/cli/update.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb } from "../src/core/db.js";
@@ -202,6 +203,29 @@ describe("config command", () => {
     expect(file()).toContain("BACKUP_KEEP=3");
     await configSetCommand(["PORT=9000"], {});
     expect(file()).toContain("PORT=9000");
+  });
+
+  it("saves nothing inside a container, whose settings come from its environment", async () => {
+    const before = process.env["NIGHTPORTER_ENV_FILE"];
+    process.env["NIGHTPORTER_VERSION"] = "1.2.3";
+    delete process.env["NIGHTPORTER_ENV_FILE"];
+    try {
+      await expect(configSetCommand(["BACKUP_KEEP=3"], {})).rejects.toThrow("change .env beside compose.yaml");
+      await expect(initCommand({ interactive: false })).rejects.toThrow("change .env beside compose.yaml");
+      const text = describeChecks([
+        { status: "warn", name: "Model", detail: "x", fix: "nightporter config set BRAIN=openai OPENAI_API_KEY" },
+        { status: "warn", name: "Dashboard", detail: "x", fix: "nightporter auth setup" },
+      ]);
+      expect(text).toContain("Fix: set BRAIN=openai OPENAI_API_KEY in the container's environment (.env");
+      expect(text).toContain("Fix: docker compose exec agent bun dist/cli.js auth setup");
+      // A file that was mounted on purpose is still changed.
+      process.env["NIGHTPORTER_ENV_FILE"] = path.join(root, "agent.env");
+      await configSetCommand(["BACKUP_KEEP=3"], {});
+      expect(file()).toContain("BACKUP_KEEP=3");
+    } finally {
+      delete process.env["NIGHTPORTER_VERSION"];
+      process.env["NIGHTPORTER_ENV_FILE"] = before;
+    }
   });
 
   it("points out names that nothing reads", () => {

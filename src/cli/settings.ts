@@ -10,7 +10,7 @@ import { loadVaultKey } from "../core/sealed-file.js";
 import { forgetReplacedKeys } from "../core/stored-keys.js";
 import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
-import { envFilePath, isSecretName, readSettings, saveSettings } from "./env-file.js";
+import { envFilePath, isSecretName, readSettings, saveSettings, settingsFile } from "./env-file.js";
 import { serviceActive } from "./service-state.js";
 import { ask, interactiveTerminal } from "./terminal.js";
 
@@ -107,13 +107,6 @@ export function shellOnlySettings(): string[] {
     (name) =>
       asGiven(name) && asGiven(name) !== values.get(name) && !["TZ", "BROWSER"].includes(name) && !PLATFORM.test(name),
   );
-}
-
-function settingsFile(): string {
-  const file = envFilePath();
-  if (!file)
-    throw new Error("NIGHTPORTER_ENV_FILE=none: settings come from the environment alone, so change them there");
-  return file;
 }
 
 function setting(name: string): Setting {

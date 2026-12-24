@@ -5,6 +5,7 @@ import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.
 import { claudeCodeProblem, sdkSandboxProblem } from "../agent/sdk/process.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
+import { packaging } from "../core/version.js";
 import { checkSealedFiles, vaultKeyPath } from "../core/sealed-file.js";
 import { describeProxy, proxyHasPassword } from "../core/proxy.js";
 import { isStopped } from "../core/stop.js";
@@ -557,11 +558,21 @@ function passwordSet(config: Config): boolean {
 
 const MARK = { ok: "✓", warn: "!", fail: "✗" } as const;
 
+/** FIX as it is done from outside the container, where the operator is. */
+function fixForContainer(fix: string): string {
+  const [, names] = /^nightporter config set (.*)$/.exec(fix) ?? [];
+  if (names)
+    return `set ${names.replace(/^with the name of /, "")} in the container's environment (.env with Docker Compose, then docker compose up -d)`;
+  if (/^nightporter service (install|start)/.test(fix)) return "docker compose up -d";
+  return fix.replace(/^nightporter /, "docker compose exec agent bun dist/cli.js ");
+}
+
 export function describeChecks(checks: readonly Check[]): string {
+  const shown = (fix: string) => (packaging() === "container" ? fixForContainer(fix) : fix);
   const width = Math.max(...checks.map((check) => check.name.length));
   const lines = checks.flatMap(({ status, name, detail, fix }) => [
     `${MARK[status]} ${name.padEnd(width)}  ${detail}`,
-    ...(fix ? [`  ${" ".repeat(width)}  Fix: ${fix}`] : []),
+    ...(fix ? [`  ${" ".repeat(width)}  Fix: ${shown(fix)}`] : []),
   ]);
   const count = (status: Check["status"]) => checks.filter((check) => check.status === status).length;
   const [failed, warned] = [count("fail"), count("warn")];

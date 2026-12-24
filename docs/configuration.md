@@ -20,7 +20,7 @@ nightporter config get WEBHOOK_SECRET --reveal   # print a secret, for example t
 nightporter config seal                       # encrypt secrets that were typed into the file by hand
 ```
 
-Restart the agent to apply it (`nightporter service restart`). A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
+Restart the agent to apply it (`nightporter service restart`). A folder or file is saved as a full path. In a container these commands refuse to save: change `.env` beside `compose.yaml` and run `docker compose up -d`. A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
 
 ## Where files are kept
 
