@@ -23,6 +23,9 @@ import { realResolve } from "../util/paths.js";
 // Only relative, ordinary files and directories cross the executor boundary.
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRIES = 8192;
+const TOO_LARGE =
+  `the workspace is too large to copy for a job of its own: it may hold ${MAX_BYTES / 1024 / 1024} MiB in ${MAX_ENTRIES} files and folders, ` +
+  "without .git and node_modules. Move what the job does not need out of it, or do the work in the conversation itself";
 export const treeSchema = z
   .array(
     z
@@ -82,7 +85,7 @@ export function snapshot(root: string, skipped?: string[]): Tree {
       validateName(name);
       if (!ordinary) throw new Error("Snapshots reject links and special files");
       if (stat.isFile()) bytes += stat.size;
-      if (bytes > MAX_BYTES || entries.length >= MAX_ENTRIES) throw new Error("Workspace snapshot exceeds limits");
+      if (bytes > MAX_BYTES || entries.length >= MAX_ENTRIES) throw new Error(TOO_LARGE);
       entries.push({
         name,
         mode: stat.mode & 0o777,

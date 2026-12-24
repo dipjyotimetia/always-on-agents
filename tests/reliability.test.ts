@@ -215,6 +215,19 @@ describe("workspace copies", () => {
     }
   });
 
+  it("tells the session that a task's workspace is too large, and what fits", async () => {
+    writeFileSync(path.join(workspace, "data.bin"), Buffer.alloc(17 * 1024 * 1024));
+    insertEvent(runtime.db, {
+      source: "task",
+      sourceId: "t1",
+      sessionKey: "task:t1",
+      payload: { taskId: "t1", goal: "x", parentSessionKey: "main" },
+    });
+    for (let attempt = 0; attempt < 3; attempt++) await runDue();
+    const report = events().find((event) => event.source === "task_result")?.payload;
+    expect(report).toContain("may hold 16 MiB in 8192 files and folders");
+  });
+
   it("runs a background task in a workspace with a nested repository", async () => {
     mkdirSync(path.join(workspace, "repo", ".git"), { recursive: true });
     let system = "";
