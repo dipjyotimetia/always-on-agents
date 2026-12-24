@@ -37,6 +37,12 @@ export interface RunServices {
   readAttachment?: AttachmentReader;
 }
 
+/** Why a run that used up its wall time ended. It names the setting, because it reads like a network problem otherwise. */
+export function outOfTime({ maxWallMsPerRun: limit }: Pick<Config, "maxWallMsPerRun">): Error {
+  const time = limit % 60_000 === 0 ? `${limit / 60_000} min` : `${limit / 1000} s`;
+  return new Error(`the run did not finish within ${time}, the limit in MAX_WALL_MS_PER_RUN`);
+}
+
 /** A run's summed usage; costUsd adds each call at the price of the model that answered it. */
 export interface RunUsage extends TokenUsage {
   costUsd: number;

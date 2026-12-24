@@ -122,6 +122,10 @@ describe("runtime reliability", () => {
       .get();
     expect(event?.status).toBe("pending");
     expect(event?.next_attempt_at).toBeTruthy();
+    // "The operation timed out" would send the operator looking at their network.
+    expect(runtime.db.query<{ last_error: string }, []>("SELECT last_error FROM events").get()?.last_error).toBe(
+      "the run did not finish within 0.04 s, the limit in MAX_WALL_MS_PER_RUN",
+    );
   });
 
   it("preserves editable routines, pause state and per-routine history", async () => {
