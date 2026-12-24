@@ -68,6 +68,33 @@ describe("commands on DATA_DIR", () => {
     expect(JSON.parse(run("audit", "list", "--json").stdout)).toMatchObject([{ action: "routine.save" }]);
   });
 
+  it("list and cancel timers, but not those of a routine", () => {
+    const raised: unknown = JSON.parse(run("followup", "5", "water the plants").stdout);
+    expect(raised).toMatchObject({ id: 1, message: "raised from 5 to 60 seconds, the shortest follow-up" });
+    expect(run("followup", "60").stdout).not.toContain("raised");
+    run("schedule", "7200");
+    run("routine", "save", "daily", "3600", "say hello");
+    const list = (): unknown => JSON.parse(run("timer", "list").stdout);
+    expect(list()).toMatchObject([{ id: 1, kind: "followup" }, { id: 2 }, { id: 3, kind: "schedule", every_s: 7200 }]);
+
+    expect(JSON.parse(run("timer", "cancel", "1").stdout)).toEqual({ cancelled: 1 });
+    expect(list()).toMatchObject([{ id: 2 }, { id: 3 }]);
+    expect(JSON.parse(run("audit", "list", "--json").stdout)).toMatchObject([
+      { actor: "cli", action: "timer.cancel", target: "timer 1" },
+      { action: "routine.save" },
+    ]);
+    const refused = (id: string) => {
+      const { status, stderr } = run("timer", "cancel", id);
+      expect(status).toBe(1);
+      return stderr;
+    };
+    expect(refused("1")).toContain("already fired or was cancelled");
+    expect(refused("4")).toContain("nightporter routine pause daily");
+    expect(refused("99")).toContain("unknown timer");
+    expect(refused("two")).toContain("whole number");
+    expect(list()).toHaveLength(2);
+  }, 30_000);
+
   it("do not load the model providers", () => {
     // store.ts must stay free of the runtime: that import is most of a command's start-up time.
     const probe = `await import(${JSON.stringify(path.resolve(import.meta.dir, "../src/cli/store.ts"))});

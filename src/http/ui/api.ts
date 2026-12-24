@@ -37,7 +37,6 @@ import {
   type SessionEventRow,
   type SessionListRow,
   type SessionRunRow,
-  type TimerRow,
   type TranscriptEntry,
   type UsageResponse,
   type WalletView,
@@ -51,6 +50,7 @@ import { listVault } from "../../vault/store.js";
 import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../../timers/routines.js";
+import { listTimers } from "../../timers/store.js";
 import { errorMessage, InputError } from "../../util/errors.js";
 import { traceUrl } from "../../ops/telemetry/spans.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
@@ -352,15 +352,17 @@ export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly =
 }
 
 export function listSchedules(db: Db, config: Config): SchedulesResponse {
-  const timers = db
-    .query<TimerRow, []>(
-      `SELECT t.id, t.kind, t.due_at AS dueAt, t.every_s AS everySeconds, t.cron, t.status,
-            t.session_key AS sessionKey, substr(t.payload, 1, 600) AS payload, t.updated_at AS updatedAt
-     FROM timers t LEFT JOIN routines r ON r.timer_id = t.id
-     WHERE r.name IS NULL AND t.status = 'active'
-     ORDER BY t.due_at ASC LIMIT 100`,
-    )
-    .all();
+  const timers = listTimers(db, 100).map((timer) => ({
+    id: timer.id,
+    kind: timer.kind,
+    dueAt: timer.due_at,
+    everySeconds: timer.every_s,
+    cron: timer.cron ?? null,
+    status: timer.status,
+    sessionKey: timer.session_key,
+    payload: timer.payload.slice(0, 600),
+    updatedAt: timer.updated_at,
+  }));
   const routines = listRoutines(db).map((routine) => withLastRun(db, routine));
   // Steps from one source to the next in the events index; DISTINCT would read every event.
   const seen = db

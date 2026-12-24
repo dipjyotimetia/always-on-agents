@@ -110,13 +110,28 @@ export function createSchedule(
   return insertedTimer(db, Number(result.lastInsertRowid));
 }
 
-/** Stop a timer the agent set. A routine's timer and a background task's follow-up have their own controls. */
+/** What still waits to fire, soonest first, without the timers of routines. */
+export function listTimers(db: Db, limit = -1): TimerRow[] {
+  return db
+    .query<TimerRow, [number]>(
+      `SELECT t.* FROM timers t LEFT JOIN routines r ON r.timer_id = t.id
+       WHERE r.name IS NULL AND t.status = 'active'
+       ORDER BY t.due_at ASC LIMIT ?`,
+    )
+    .all(limit);
+}
+
+/** Stop a timer set by the agent or on the command line. A routine's timer and a background task's follow-up have their own controls. */
 export function cancelTimer(db: Db, id: number): void {
   withTransaction(db, () => {
     const timer = getTimer(db, id);
     if (!timer) throw new InputError("unknown timer", 404);
-    if (db.query("SELECT 1 FROM routines WHERE timer_id = ?").get(id))
-      throw new InputError("this timer belongs to a routine; pause the routine", 409);
+    const routine = db.query<{ name: string }, [number]>("SELECT name FROM routines WHERE timer_id = ?").get(id);
+    if (routine)
+      throw new InputError(
+        `this timer belongs to the routine ${routine.name}; pause or delete the routine (nightporter routine pause ${routine.name})`,
+        409,
+      );
     if (timer.session_key?.startsWith("task:"))
       throw new InputError("a background task waits for this timer; stop the task instead", 409);
     if (timer.status !== "active") throw new InputError("this timer has already fired or was cancelled", 409);

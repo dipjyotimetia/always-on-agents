@@ -108,8 +108,10 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `serve` | Start HTTP, worker, scheduler, dispatcher and any chat adapters and connectors. |
 | `once` | Fire due timers, process one worker batch, drain the outbox. |
 | `ingest <json>` | Insert an inbox event. Fields: `source` (default `cli`), `sourceId` (or `id`), `sessionKey`, `payload`. |
-| `followup <secs> [note]` | Create a one-shot follow-up timer. |
+| `followup <secs> [note]` | Create a one-shot follow-up timer. A time under a minute is raised to one minute, and the output says so. |
 | `schedule <secs>` | Create a recurring timer every `<secs>` seconds. |
+| `timer list` | Timers that still have to fire: those of `followup` and `schedule`, and the agent's own follow-ups. Routines are in `routine list`. |
+| `timer cancel <id>` | Cancel one. A routine's timer is refused: pause or delete the routine. |
 | `routine save [--agent <name>] [--skill <skill>] <name> <secs\|cron:EXPR\|@daily> [instruction]` | Create or update a named routine. With `--on <source> [--where <field=value\|field~value>]... [--max-per-hour <n>]` in place of the schedule, it [starts on an event](#start-on-an-event). With `--skill`, the approved skill's instructions go in the run prompt and the instruction is optional. The name `heartbeat` is reserved: use `heartbeat enable`. |
 | `routine list` | List routines. |
 | `routine pause\|resume\|test\|history <name>` | Pause, resume, queue a run now, or show recent runs. |
@@ -334,7 +336,7 @@ nightporter offers
 nightporter offers reopen tidy-downloads
 ```
 
-The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one.
+The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one, as do `nightporter timer list` and `nightporter timer cancel <id>`.
 
 ### Start on an event
 

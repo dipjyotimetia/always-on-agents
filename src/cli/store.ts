@@ -45,7 +45,7 @@ import { enableManagedRoutine } from "../timers/managed.js";
 import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
 import { getUsageReport } from "../ops/metrics.js";
 import { pricingReport } from "../ops/pricing-report.js";
-import { createFollowup, createSchedule } from "../timers/store.js";
+import { cancelTimer, createFollowup, createSchedule, listTimers } from "../timers/store.js";
 import { listSilences, silenceStats } from "../ops/silence.js";
 import { listSecretAccess } from "../secrets/broker.js";
 import { listVault, putVault, retireVault, revealVault } from "../vault/store.js";
@@ -87,13 +87,17 @@ export const ingest = (raw: string) =>
 
 export const followup = (secs: number, note: string) =>
   withStore((store) => {
+    const { minFollowupSeconds, maxActiveFollowups } = store.config;
+    const timer = createFollowup(store.db, {
+      dueAt: new Date(Date.now() + secs * 1000),
+      note,
+      minFollowupSeconds,
+      maxActiveFollowups,
+    });
     print(
-      createFollowup(store.db, {
-        dueAt: new Date(Date.now() + secs * 1000),
-        note,
-        minFollowupSeconds: store.config.minFollowupSeconds,
-        maxActiveFollowups: store.config.maxActiveFollowups,
-      }),
+      secs < minFollowupSeconds
+        ? { ...timer, message: `raised from ${secs} to ${minFollowupSeconds} seconds, the shortest follow-up` }
+        : timer,
     );
   });
 
@@ -108,11 +112,38 @@ export const schedule = (every: number) =>
     );
   });
 
-/** "cron 0 9 * * *", "every 3600s" or "on email events". */
+export const timerList = (options: OutputOptions) =>
+  withStore((store) => {
+    printRows(
+      listTimers(store.db),
+      [
+        { header: "ID", value: (row) => row.id, right: true },
+        { header: "KIND", value: (row) => row.kind },
+        { header: "NEXT", value: (row) => when(row.due_at) },
+        { header: "REPEATS", value: (row) => (row.kind === "schedule" ? repeats(row) : "") },
+        { header: "SESSION", value: (row) => row.session_key },
+        { header: "NOTE", value: (row) => stringField(recordOrEmpty(parseJson(row.payload)), "note"), fill: true },
+      ],
+      { ...options, empty: "no timers; for routines see nightporter routine list" },
+    );
+  });
+
+export const timerCancel = (id: number) =>
+  withStore((store) => {
+    cancelTimer(store.db, id);
+    audit(store, "timer.cancel", `timer ${id}`);
+    print({ cancelled: id });
+  });
+
+/** "cron 0 9 * * *" or "every 3600s". */
+const repeats = (timer: { cron?: string | null; every_s: number | null }): string =>
+  timer.cron ? `cron ${timer.cron}` : `every ${timer.every_s ?? "?"}s`;
+
+/** When a routine starts: as `repeats` says, or "on email events". */
 function startsOn(routine: Routine): string {
   if (routine.trigger_json)
     return `on ${stringField(recordOrEmpty(parseJson(routine.trigger_json)), "source") ?? "event"} events`;
-  return routine.cron ? `cron ${routine.cron}` : `every ${routine.every_s ?? "?"}s`;
+  return repeats(routine);
 }
 
 export const routineList = (options: OutputOptions) =>
