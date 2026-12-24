@@ -1,12 +1,29 @@
 # Architecture review of Nightporter
 
-Scope covers the single-host runtime at 331a001 and the Docker changes in this branch. This is a source review. Production load, disaster recovery and host configuration need separate validation.
+This is a record of two source reviews from December 2026 and of what became of their findings. [Architecture](architecture.md) describes the system as it is now, and [Security model and limits](security.md) its boundaries. Neither review covered production load or host configuration.
 
-## Implementation update
+## Where things stand
 
-The review below describes earlier revisions. Current deployments use [operator login](operations.md#operator-login), a [separate Docker executor](setup/docker-commands.md), [workspace snapshots](tools-and-agents.md#workspace-snapshots), and [delivery reconciliation](architecture.md#outbox-delivery-states). The agent no longer launches Docker directly. An operator must explicitly resolve uncertain deliveries. Dedicated execution VMs, cross-host coordination and automatic reconciliation with third-party receivers remain outside the single-host design.
+Checked against the code on 24 December 2026.
 
-## Keep the current control plane
+| Finding | State |
+| --- | --- |
+| Commands in an account of their own, without giving the agent Docker | Done: a [separate executor service](setup/docker-commands.md), and the agent never launches Docker. A separate worker VM is not planned for one host. |
+| Commands share a writable workspace | Done in Docker mode, where each command works on a [snapshot](tools-and-agents.md#workspace-snapshots) and its changes are checked. In bubblewrap they work on the workspace itself, after a checkpoint. |
+| Sends whose outcome is unknown after a crash | Done: they are [marked uncertain](architecture.md#outbox-delivery-states) and you decide. |
+| Containers left over after a crash | Mostly done: only the executor starts them, each has a time limit inside and removes itself. After a hard crash of the host, [look for leftovers](setup/docker-commands.md). |
+| Web and browser destinations | Done: addresses are checked when the connection is made. Browser profiles per trust domain are still open. |
+| Backup and recovery | Done: [encrypted backups](backup-and-restore.md) every day, verified, and a restore that starts paused. |
+| Queue, lease and delivery metrics | Done: [metrics and a dashboard](observability.md). |
+| Schema changes | Open: a build refuses data with another schema version and [no release may change it](development.md#change-the-schema) without a way to move the data. |
+| Telemetry stack on the agent's network | Open, see the end of this page. |
+| Tool names in metric labels | Partly done, see the end of this page. |
+
+## Review of the single-host runtime
+
+This review covered commit 331a001 and the Docker changes made with it. Current deployments use [operator login](operations.md#operator-login), a [separate Docker executor](setup/docker-commands.md), [workspace snapshots](tools-and-agents.md#workspace-snapshots), and [delivery reconciliation](architecture.md#outbox-delivery-states). The agent no longer launches Docker directly. An operator must explicitly resolve uncertain deliveries. Dedicated execution VMs, cross-host coordination and automatic reconciliation with third-party receivers remain outside the single-host design.
+
+### Keep the current control plane
 
 The SQLite inbox, timers, lease and outbox are a good fit for one personal agent. A durable inbox absorbs bursts while providers are slow. The worker renews its lease and propagates cancellation. Approval records keep exact arguments and the outbox separates delivery retries from model spend. Retain these boundaries. Split privileged execution first if stronger isolation is needed.
 
@@ -31,11 +48,13 @@ flowchart TD
   B --> K[(SQLite outbox)]
 ```
 
-## Changes in this branch
+### Changes made with the review
 
 The original Compose profile isolates the service as a whole. Its optional nested bubblewrap profile relaxes seccomp, AppArmor and system path masking. The [new native Docker mode](setup/docker-commands.md) avoids those overrides for command execution. It leaves the existing deployments unchanged. The runtime checks the backend before listening. Verification uses the same runner, secret commands are refused before requesting approval, and command output is capped in bytes per stream. Host file writes now check protected paths as reads already did.
 
-## Remaining work in priority order
+### Work it asked for, in priority order
+
+The table is as it was written. [Where things stand](#where-things-stand) says what became of it.
 
 | Priority and component | Failure mode | Next change and acceptance test |
 | --- | --- | --- |
@@ -47,7 +66,7 @@ The original Compose profile isolates the service as a whole. Its optional neste
 | P1 — storage and recovery | Database state, memory, checkpoints and the vault key have separate recovery requirements. Restoring only SQLite can lose access to secrets or restore stale approvals. | Take consistent encrypted backups, protect the key separately and restore into an offline instance. Verify decryption, pending approvals, timers and outbox reconciliation before reconnecting. |
 | P2 — operations | A successful startup probe says little about later daemon health or queue pressure. | Track queue age, lease loss, sandbox startup latency, timeouts, OOM exits, cleanup errors and disk capacity. Exercise alerts during a stopped daemon and a stalled receiver. Keep command text out of metric labels. |
 
-## Rollout decision
+### Rollout decision
 
 Use a dedicated host with a throwaway workspace for the first Docker deployment. Keep approvals on mutating actions. Exercise timeout, cancellation, worker restart and restore before unattended operation. The container boundary covers individual commands. Policies, session taint, secret handling, the SDK, MCP and the browser still require their own controls.
 
@@ -78,4 +97,4 @@ Scope covers the runtime at ce65198. The question was what stops someone else fr
 | --- | --- | --- |
 | P2 — observability stack on the agent's network | In Compose the agent container can reach Grafana and the Langfuse API. Both need credentials, and the agent already holds the Langfuse keys, but an injected agent with network access could write misleading traces. | Put the collector on a separate network that only the runtime's exporter needs, or front it with a write-only collector. |
 | P2 — single process | One SQLite file and one lease mean no second replica. That is the right trade for a personal agent, and `/ready` plus `restart: unless-stopped` now covers recovery. | No change planned. Revisit only for shared use, together with the P0 items above. |
-| P3 — metric labels | The tool name on `nightporter.tool.calls` comes from the model. A model that invents tool names can grow the label set. | Map names that are not registered tools to `unknown` before recording. |
+| P3 — metric labels | The tool name on `nightporter.tool.calls` comes from the model. Names with characters no tool has are counted as `unknown`, but a well-formed invented name still becomes a label. | Map every name that is not a registered tool to `unknown` before recording. |

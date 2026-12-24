@@ -20,6 +20,7 @@ bun test tests/mcp.test.ts -t "pattern"  # one test by name
 bun run build        # tsc -> dist/, Vite -> dist/ui
 bun run dev <cmd>    # run src/cli.ts without building (e.g. `bun run dev serve`)
 bun run evals containment  # scripted attacks, no key; `live` scores a real model and costs money (docs/evals.md)
+bun run build:site   # the website, with docs/ as pages, in dist/site (needs `bun install` in site/ once); then `bun scripts/check-site.ts`
 bun scripts/ui-smoke.ts   # Chromium smoke test of the built UI; run `bun run build` first
 ```
 
@@ -61,4 +62,4 @@ Key cross-cutting ideas:
 
 ## Docs
 
-`openwiki/` (if present) is generated; don't hand-edit it. When behavior changes, update the matching page in `docs/` (configuration, tools-and-agents, operations, etc.) and `.env.example` for new variables.
+Every file in `docs/` is also a page of the website and needs a line in `docs/README.md`, which is the sidebar. `openwiki/` (if present) is generated; don't hand-edit it. When behavior changes, update the matching page in `docs/` (configuration, tools-and-agents, operations, etc.) and `.env.example` for new variables.

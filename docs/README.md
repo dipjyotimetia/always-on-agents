@@ -1,11 +1,12 @@
 # Documentation
 
-Start with the [project README](../README.md) for the quick start.
+Everything about Nightporter, on [GitHub](https://github.com/dipjyotimetia/nightporter/tree/main/docs) and on the [website](https://dipjyotimetia.github.io/nightporter/docs/). New here? Start with the [project README](../README.md) or the [quick start](setup/quickstart.md).
 
 ## Understand it
 
 - [Architecture](architecture.md): how the runtime works, where each part runs, the module map, the event lifecycle, engines, and the trust and taint model.
 - [Security model and limits](security.md): the boundaries, what the agent cannot reach, and known limits.
+- [Architecture review](architecture-review.md): what earlier reviews found, what was done about it and what is still open.
 
 ## Set it up
 
@@ -14,6 +15,7 @@ Start with the [project README](../README.md) for the quick start.
 - [Windows](setup/windows.md): one command that installs it into WSL 2 and keeps it running.
 - [Linux with systemd](setup/linux-systemd.md): native install as a dedicated user with the bubblewrap sandbox.
 - [Docker](setup/docker.md): the published image, Compose, the sandbox override, the Tailscale sidecar, and the observability and Langfuse add-ons.
+- [Docker for commands](setup/docker-commands.md): a separate service that runs each of the agent's commands in a throwaway container.
 - [Run it inside a sandbox](setup/sandboxes.md): Docker Sandboxes, gVisor, Kubernetes and proxy-only networks, and what happens to the command sandbox in each.
 - [Remote access](setup/remote-access.md): run it on a laptop or homelab box and reach it safely from anywhere, with Tailscale, Discord or a webhook tunnel.
 - [Tailscale](setup/tailscale.md): reach the control UI from your devices with your tailnet identity.
@@ -38,4 +40,5 @@ Start with the [project README](../README.md) for the quick start.
 
 - [Development](development.md): layout, scripts, typing and lint rules, tests, extending the runtime, CI.
 - [Evals](evals.md): score the agent with a real model, and what the runtime prevents when a model has been taken over.
-- [Release and distribution plan](release-and-distribution.md): Docker images, standalone binaries and release acceptance checks.
+- [Release and distribution](release-and-distribution.md): publish a release, what is in one, how it is tested, and how to verify and upgrade it.
+- [Control UI design](control-ui-design.md): why the UI is built the way it is, and the rules for its look.

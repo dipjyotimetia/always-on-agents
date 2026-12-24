@@ -1,7 +1,6 @@
 # Control UI design (React)
 
-Status: accepted. Where a later section differs from an earlier one, the later one wins (section 14, then 15, then 16). This replaces the single-file page in
-`src/http/ui/page.ts` (809 lines of string-embedded HTML, CSS and JS).
+Status: built. Sections 1 to 3 give the decisions and their reasons, sections 4 to 12 describe the UI as it is, and sections 14 to 17 the rules for its look and behaviour. Where a later section differs from an earlier one, the later one wins. It replaced one page of HTML, CSS and JS embedded in a string.
 
 ## 1. Decision: React + Vite SPA, not Next.js
 
@@ -25,7 +24,7 @@ gains only files.
 
 Goals
 
-1. Feature parity with the current page: every view, action and keyboard shortcut.
+1. Feature parity with the page it replaced: every view, action and keyboard shortcut.
 2. Add **Goals & outreach** (goals, heartbeat, offers and the outreach budget from PR 15).
 3. Real components, typed end to end against the server's read models.
 4. Keep the security posture: no inline code, no third-party origins, same auth and CSRF header, data rendered as text.
@@ -44,7 +43,7 @@ component library or CSS framework, server-side rendering, i18n.
 | Routing | Hash routes with a small `useRoute()` hook (no router dependency) | Works at `/` and `/ui` with no server fallback; keeps today's `#/sessions/<key>` links |
 | Styling | Plain CSS files with design tokens as custom properties | No runtime style injection, so `style-src 'self'` holds. Dynamic sizes (chart bars) are set through the `style` prop, which React writes through the CSSOM and CSP allows |
 | Icons | Inline SVG React components in `ui/src/components/icons.tsx` | No icon font or CDN |
-| Types | `import type` from `src/http/ui/api.ts`, `snapshot.ts`, `ops/live.ts` | One definition for server and client; type-only imports are erased |
+| Types | `src/http/ui/types.ts` (response shapes, no code) and `contract.ts` (the route table) | One definition for server, UI and remote CLI |
 | Tests | `bun test` for pure logic; a Playwright smoke script for the built app | No second test runner |
 
 No other runtime packages. Fonts are bundled (section 16).
@@ -60,27 +59,28 @@ ui/
     main.tsx              createRoot, QueryClientProvider, <App/>
     App.tsx               auth gate or shell
     styles/               tokens.css, base.css, components.css, views.css
-    lib/
-      api.ts              fetch wrapper: headers, 401 handling, typed get/post
+    sw.ts                 service worker: approval alerts while no page is open
+    theme-boot.ts         sets the theme before the first paint
+    view-registry.ts      one lazy import per view, fetched ahead
+    lib/                  no components; the main ones:
+      api.ts              call(api.<route>, ...): headers, 401 handling, typed by the contract
       auth.tsx            AuthProvider: session, whoami, sign in/out
-      stream.ts           SSE-over-fetch client (reconnect, watchdog, since=)
-      sse.ts              pure SSE frame parser
-      live.tsx            LiveProvider: feed reducer, active runs, connection state
-      route.ts            hash parsing/formatting and useRoute()
+      stream.ts, sse.ts   SSE-over-fetch client (reconnect, watchdog, since=) and its frame parser
+      live.tsx            LiveProvider; live-reducer.ts and live-store.ts hold the feed and active runs
+      route.ts            the list of views, hash parsing/formatting; use-route.ts is the hook
       format.ts           relative time, tokens, money, bytes, JSON pretty-print
-      queries.ts          query keys and useQuery/useMutation hooks per endpoint
-    components/           Shell, Sidebar, MobileNav, TopBar, Panel, Stat, Badge, DataTable,
-                          Button, Tabs, EmptyState, ErrorState, Skeleton, JsonBlock, Disclosure,
-                          ConfirmDialog, Toasts, ApprovalCard, RunCard, FeedItem, BarChart, KeyValue
-    views/                Overview, Live, Conversations, Approvals, Goals, Schedules, Agents,
-                          Memory, Usage, Policy, Secrets, Logs
+      queries.ts          useQuery/useMutation hooks per endpoint; query-keys.ts names them
+      attention.ts        what waits for the operator; describe-call.ts puts a tool call in words
+    components/           Shell (sidebar, tab bar, top bar), primitives.tsx (panel, badge, button, ...),
+                          form.tsx, DataTable, ConfirmDialog, Toasts, ApprovalCard, RunCard, FeedItem,
+                          Markdown, Notices, JumpBox, StopRun, TaskList, ...
+    views/                one file for each of the 20 views in section 7
 src/http/ui/
-  api.ts                  read models (adds goals and outreach)
-  snapshot.ts             dashboard snapshot (adds goal and offer counts)
-  static.ts               serves dist/ui with CSP and cache headers (replaces page.ts)
+  types.ts, contract.ts   response shapes and the route table, shared with the UI
+  api.ts                  read models
+  snapshot.ts             dashboard snapshot
+  static.ts               serves dist/ui with CSP and cache headers
 ```
-
-`src/http/ui/page.ts` is deleted.
 
 ## 5. Serving and security
 
@@ -98,33 +98,33 @@ src/http/ui/
 - The UI directory is found relative to the module: `dist/ui` beside the
   compiled server, or `../../dist/ui` when running from `src` with `bun run dev`.
   An optional `UI_DIR` setting overrides it. If no build is present, `/ui`
-  answers with a short static page that says to run `bun run build`.
+  answers with a short static page that says to run `bun run build`. The standalone
+  executable has the same files embedded.
 - CSP for the document:
   `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
-  This is stricter than the nonce policy it replaces, because there is no inline
-  code left to allow. `x-frame-options: DENY`, `x-content-type-options: nosniff`
-  and `referrer-policy: no-referrer` stay as today (BASE_HEADERS).
+  `x-frame-options: DENY`, `x-content-type-options: nosniff`
+  and `referrer-policy: no-referrer` come from `BASE_HEADERS`.
 - Vite settings that keep this true: `build.modulePreload.polyfill: false`,
   `build.assetsInlineLimit: 0`, `build.cssCodeSplit: false`, no
   `dangerouslySetInnerHTML` anywhere, no `eval`-style source maps.
-- Static assets are served without authentication, as the page is today. They
+- Static assets are served without authentication, as the page is. They
   contain no operator data.
 - Sign-in creates an HttpOnly session cookie. Every write carries `x-nightporter-csrf: 1`.
   `/api/whoami` selects the gate or shell. A 401 returns to the gate.
 - The agent name comes from `/api/whoami` and is set as `document.title` in
   code. Nothing is templated into HTML.
 
-## 6. API changes
+## 6. API
 
-Existing routes and shapes are unchanged. Added:
+Every route is in `src/http/ui/contract.ts`. Goals and outreach use these:
 
 | Route | Returns / does |
 | --- | --- |
 | `GET /api/goals` | `{ goals: Goal[], maxActive, heartbeat: { cron, routine } }` from `listGoals(config.memoryDir)`; `routine` is the heartbeat routine row with its last run, or null |
 | `POST /api/goals/<slug>/status` | body `{ status }`, one of `GOAL_STATUSES`; validates slug with `GOAL_SLUG`; calls `setGoalStatus`; 404 for an unknown goal, 400 for a bad status |
-| `GET /api/outreach` | `{ state: OutreachState, config: { maxPerDay, hours, backoffDays }, sentToday, offers: Offer[] }` from `outreachState` and `listOffers` |
+| `GET /api/outreach` | `{ state: OutreachState, config: { maxPerDay, hours, backoffDays }, sentLast24h, offers: Offer[] }` from `outreachState` and `listOffers` |
 | `POST /api/outreach/reopen` | body `{ topic }`; calls `reopenTopic`; returns `{ ok, reopened }` |
-| `GET /api/dashboard` | gains `goals: { active, total }` and `offers: { open }` |
+| `GET /api/dashboard` | includes `goals: { active, total }` and `offers: { open }` |
 
 The operator may pause, resume, complete or abandon a goal and reopen a declined
 topic. Creating and editing goal text stays with the agent (code owns the file
@@ -134,15 +134,14 @@ format); the UI shows a hint to ask the agent in a conversation.
 
 Sidebar groups (desktop), in order:
 
-- **Operate**: Overview, Live runs, Conversations, Approvals (badge: pending count)
-- **Plan**: Goals & outreach (new), Schedules
-- **Capabilities**: Agents & skills, Memory, MCP servers (badge: open questions), Plugins, Webhooks (badges: what does not work); Agents & skills has a badge for skills to review
+- **Operate**: Overview, Live runs, Conversations, Approvals (badge: pending count), Browser
+- **Plan**: Goals & outreach, Schedules
+- **Capabilities**: Agents & skills, Memory, MCP servers (badge: open questions), Models, Plugins, Webhooks (badges: what does not work); Agents & skills has a badge for skills to review
 - **Govern**: Usage, Policy, Audit log, Secrets, Logs (badge: given-up events and unconfirmed deliveries), Checkpoints, System
 
-Routes: `#/overview`, `#/live`, `#/sessions[/<key>|/new conversation]`, `#/approvals`, `#/goals[/<slug>]`,
-`#/schedules`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/audit`, `#/secrets`,
-`#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/plugins`, `#/webhooks[/<name>|/new webhook]`, `#/checkpoints[/<id>]`, `#/system`. Unknown hashes go to Overview. Selection that is in component state
-today (memory file, session) moves into the route so the back button works.
+Routes: `#/overview`, `#/live`, `#/sessions[/<key>|/new conversation]`, `#/approvals`, `#/browser[/<page>]`, `#/goals[/<slug>]`,
+`#/schedules[/<routine>]`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/audit`, `#/secrets`,
+`#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/models`, `#/plugins`, `#/webhooks[/<name>|/new webhook]`, `#/checkpoints[/<id>]`, `#/system`. Unknown hashes go to Overview. What is selected is part of the route, so the back button works.
 
 Top bar: view title and one-line description, live-feed status pill, runtime
 status pill (running count, or paused), Pause/Resume agent button, theme toggle
@@ -168,6 +167,7 @@ say what would make the list non-empty.
 | Live runs | Active run cards with turns, tokens, tool calls, current step; full feed with filters (all, tools, text, errors), pause-scroll toggle, subagent items indented by depth | Clear feed, open session |
 | Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Mark as trusted (confirm dialog) |
 | Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command, message or new text of an edit open (and what it replaces under a label) and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
+| Browser | The agent's open pages and a picture of the chosen one | Open a page, take over, click and type, hand it back, close it |
 | Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
 | Schedules | Routines table (when it runs, in words; status, next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, Save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
 | Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
@@ -178,8 +178,11 @@ say what would make the list non-empty.
 | Secrets | 1Password status, catalog, vault entries, access audit | none |
 | Logs | Inbox events in words with a status filter and the last error; outbox with the reason a delivery failed | Retry a given-up event; send a failed message again; say whether an uncertain one arrived |
 | MCP servers | Server list with state; detail with what the server offers and its settings (stored secrets are never shown); open questions | Add, save, test, sign in, remove (confirm), answer, decline |
+| Models | Providers with how each signs in and which one answers | Check, use, change the model, enter or remove a key, sign in with ChatGPT or OpenRouter, sign out |
+| Plugins | What is on, its state, last check and what is wrong with it | Check now |
 | Webhooks | Services with state and last event; detail with the address, how to set it up, the routines that start on it and its settings; a new secret once; entries with a mistake | Add, save, turn off, remove (confirm), new routine |
 | Checkpoints | Saved states of the workspace; files that differ from now, with their patch | Restore a file or everything (confirm; saves the current state first) |
+| System | Version and updates with release notes, host, storage, loops, queues, and who can reach the service, with findings | Check for updates |
 
 Refresh model: the Overview and Approvals queries refetch every 10 seconds and
 whenever a `run.end` or `tool.end` with `deferred` arrives on the live stream;
@@ -188,7 +191,7 @@ invalidate the affected query keys and show a toast.
 
 ## 9. Live stream
 
-`lib/stream.ts` keeps today's protocol: `GET /api/stream?since=<seq>` read with
+`lib/stream.ts` speaks this protocol: `GET /api/stream?since=<seq>` read with
 `fetch` (so the auth header applies), `hello` events carry `epoch`, `seq` and
 `active`; a changed epoch resets the feed and sequence; a 45 second watchdog
 drops a silent connection; reconnect backs off from 1 to 15 seconds; 401 signs
@@ -244,11 +247,11 @@ Shortcuts are ignored while typing in an input.
 
 ## 12. Tests
 
-- `tests/control-ui.test.ts`: the page test now checks the stricter CSP, that
+- `tests/control-ui.test.ts`: checks the CSP, that
   `index.html` has no inline script, style or event handler, that a hashed asset
   is served with an immutable cache header, and that traversal and unknown
-  names are 404. New cases cover the goals and outreach routes, including auth
-  and validation.
+  names are 404, and the goals and outreach routes with their auth and
+  validation.
 - `tests/ui-lib.test.ts`: SSE parser (split frames, CRLF, comments), live
   reducer (epoch reset, cap, active-run updates), route parse/format round trip,
   formatters.
@@ -256,12 +259,12 @@ Shortcuts are ignored while typing in an input.
   UI in Chromium through `playwright-core`, signs in, visits every route at
   desktop, tablet and phone sizes, fails on any console error, CSP violation,
   overflow or touch target that is too small, and
-  writes screenshots. It is run by hand and skipped when no browser is installed.
+  writes screenshots. It also walks through approving, stopping a run, taking over
+  the browser and other tasks. CI runs it on every pull request.
 
 ## 13. Rollout
 
-One pull request. The old page is removed in the same change; there is no flag,
-because the API is unchanged and a missing build is reported by `/ui` itself.
+Done. The old page was removed in the pull request that added this one.
 
 ## 14. Design review amendments
 
@@ -343,7 +346,7 @@ Rendering
 3. `Disclosure` renders its content on the first opening. Do not rely on closed
    content being in the page.
 4. A conversation opens with its last 150 messages; "Show earlier messages" adds more.
-5. Each view is its own file, loaded through `lib/views.ts` and fetched ahead
+5. Each view is its own file, loaded through `view-registry.ts` and fetched ahead
    once the first view is up. If an update removed a file this page still wants,
    the page reloads once. The old view stays until the next is ready.
 6. A `select` for a query is a function outside the hook, or it runs on every render.

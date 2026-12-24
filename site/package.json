@@ -1,0 +1,8 @@
+{
+  "name": "nightporter-site",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "mermaid": "13.0.0"
+  }
+}

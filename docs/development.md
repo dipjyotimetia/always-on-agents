@@ -27,6 +27,7 @@ ui/                 the control UI: React + Vite single-page app, built to dist/
   src/components/   shell, navigation and shared components
   src/views/        one component per view
 tests/              bun:test suites
+site/               the project website; its docs pages are built from docs/
 evals/              tasks that score the agent, run by promptfoo (evals.md)
 scripts/            maintenance scripts, including the UI smoke test (ui-smoke.ts)
 examples/           sample policy, MCP config, secrets catalog, plugins, agents and skills
@@ -72,6 +73,7 @@ bun run dev <cmd>    # run src/cli.ts directly, without building
 bun run dev:ui       # Vite dev server for the UI on :5173, proxying /api to the agent
 bun run start <cmd>  # run dist/cli.js
 bun scripts/ui-smoke.ts  # drive the built UI in Chromium (see below)
+bun run build:site   # the website with the docs as pages, in dist/site; then `bun scripts/check-site.ts`
 bun scripts/readme-media.ts [scene ...]  # record the README GIFs and screenshots again (needs ffmpeg)
 bun run build:native     # Vite build, then a standalone executable in dist/native with the UI embedded
 bun run smoke:native dist/native/nightporter-linux-arm64   # release checks for an executable
@@ -196,7 +198,19 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `telemetry.test.ts` | Span tree, OTLP and Langfuse export, content capture, withholding of untrusted content, masking in content, names, session ids and errors, cost attributes after a fallback |
 | `redact.test.ts` | The personal-data masker's patterns, its false-positive cases and operator patterns |
 | `pricing.test.ts` | Price resolution order, dated ids, prefixes, `pricing.json` overrides and keep-last-good, and run cost for fallbacks, subagents, unknown models and the mock brain |
-| `evals.test.ts`, `evals-report.test.ts` | The [evals](evals.md) themselves: every grader accepts its reference and refuses wrong answers, attacks by a scripted model are contained, and how scores are computed |
+| `evals.test.ts`, `evals-report.test.ts`, `evals-days.test.ts` | The [evals](evals.md) themselves: every grader accepts its reference and refuses wrong answers, attacks by a scripted model are contained, and how scores are computed |
+| `prompt-cache.test.ts`, `context-size.test.ts` | What is marked for caching and stays the same between runs; shortening, compaction and events too long for one run |
+| `openrouter.test.ts`, `model-sign-in.test.ts`, `model-keys.test.ts` | OpenRouter, signing in with ChatGPT or OpenRouter, and entering a key while the agent runs |
+| `embeddings.test.ts`, `learning.test.ts`, `persistent-patterns.test.ts` | Search by meaning; recall, learning and dreaming; goals, the heartbeat and the outreach budget |
+| `guardrails.test.ts`, `injection-defense.test.ts` | Stall detection, the verify gate and shortcut flags; hidden text in pages and what MCP servers say of their tools |
+| `reliability.test.ts`, `job-recovery.test.ts`, `operator-control.test.ts`, `tasks.test.ts`, `pause-routine.test.ts` | Retries, delivery and recovery after a crash; stopping one run, background tasks and routines |
+| `operator.test.ts`, `remote-access.test.ts`, `secret-storage.test.ts`, `wallet-vault.test.ts` | Operator sign-in, bind checks and Tailscale, sealed settings and keys, the wallet and the vault |
+| `mcp.test.ts`, `plugins.test.ts`, `x-plugin.test.ts`, `webhooks.test.ts` | MCP servers added by the operator, the plugin host, the X plugin, signed webhooks |
+| `browser-takeover.test.ts`, `docker-sandbox.test.ts` | Handing the browser to the operator and back; commands in Docker (real Docker only with `TEST_DOCKER_SANDBOX=1`) |
+| `contract.test.ts`, `compress.test.ts`, `ui-gaps.test.ts`, `ui-markdown.test.ts` | The control API contract and change feed, compressed answers, the UI's search, alerts, forms and Markdown |
+| `cli-output.test.ts`, `setup-and-update.test.ts`, `logging.test.ts` | What the command line prints, `init`, `config`, `doctor` and updates, and the log |
+| `distribution.test.ts`, `releases.test.ts`, `install-script.test.ts`, `setup-script.test.ts` | The executable's settings and embedded UI, versions and release notes, `install.sh` and `setup.sh` |
+| `review-fixes.test.ts`, `security-review.test.ts`, `deep-review-*.test.ts`, `twenty-round-review.test.ts` | One test for each problem that a review of the whole app found, by area |
 | `backup.test.ts` | Backup, verify and restore round trips, encryption and tampering, the vault key rules, unsafe archive paths, restore refusals and reconciliation, schema creation and the schema version check |
 
 ## Add a tool
@@ -251,7 +265,7 @@ The whole schema is `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts), created o
 1. Edit the `CREATE` statement in place. An index that only makes a read faster goes in `READ_INDEXES` instead: it is added when the database opens, so skip step 2.
 2. Raise `SCHEMA_VERSION` in [`src/core/schema-version.ts`](../src/core/schema-version.ts). A build refuses a database with another version, so an existing `DATA_DIR` must be recreated.
 
-After the first release that is not good enough: `nightporter update` refuses a build that cannot open the data, so everyone would be stuck. The *New release* workflow therefore stops when the schema version differs from the last release's. Before you release a new schema, add a step that moves the old data to it, and make `nightporter db status` of the new build exit 0 for a database it can move and report its own version as `supported`. Earlier releases then accept the update, and `nightporter update` keeps a copy of the database until the new version has started. Then teach `schemaProblem` in [`scripts/release.ts`](../scripts/release.ts) about it.
+Since v0.1.0 that is not enough: people have databases with schema 6, and `nightporter update` refuses a build that cannot open the data, so everyone would be stuck. The *New release* workflow therefore stops when the schema version differs from the last release's. Before you release a new schema, add a step that moves the old data to it, and make `nightporter db status` of the new build exit 0 for a database it can move and report its own version as `supported`. Earlier releases then accept the update, and `nightporter update` keeps a copy of the database until the new version has started. Then teach `schemaProblem` in [`scripts/release.ts`](../scripts/release.ts) about it.
 
 ## CI
 
@@ -262,6 +276,19 @@ After the first release that is not good enough: `nightporter update` refuses a 
 - **Executable on other Linux distributions:** `install.sh`, `init` and `doctor` in containers of older and other distributions.
 - **Windows (WSL 2):** [`scripts/install.ps1`](../scripts/install.ps1) with a real Ubuntu in WSL, then two minutes without a terminal, then the agent must still answer Windows.
 - **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check `/ui` serves the built UI, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.
+
+## Website
+
+[dipjyotimetia.github.io/nightporter](https://dipjyotimetia.github.io/nightporter/) is the page in [`site/`](../site) and every Markdown file in `docs/` as a page of its own. [`scripts/build-site.ts`](../scripts/build-site.ts) puts both in `dist/site`, and [`scripts/check-site.ts`](../scripts/check-site.ts) follows every link, anchor and picture in the result. The [Pages workflow](../.github/workflows/pages.yml) runs both for pull requests that touch them and publishes from `main`.
+
+```bash
+(cd site && bun install --frozen-lockfile)   # only Mermaid, for the diagrams
+bun run build:site && bun scripts/check-site.ts
+```
+
+- Write in Markdown as for GitHub: links between documents become links between pages, and links to other files in the repository go to GitHub.
+- A new document needs a line in [`docs/README.md`](README.md): the sidebar is made from that list, and the build stops when a document is missing from it.
+- The site loads nothing from another origin and works without JavaScript, except that diagrams then show as their source.
 
 ## Publish a release
 

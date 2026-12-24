@@ -43,7 +43,7 @@ Each image carries OCI labels (source, version, license), an SBOM and a build pr
 
 `compose.yaml` uses `${NIGHTPORTER_IMAGE:-ghcr.io/dipjyotimetia/nightporter:latest}`. Pin a version with `NIGHTPORTER_IMAGE=ghcr.io/dipjyotimetia/nightporter:1.2.3` in `.env`.
 
-**One-time step for the repository owner.** GHCR creates the package as private on the first push. Make it public once under the repository's *Packages* → *nightporter* → *Package settings* → *Change visibility*, or nobody else can pull it. Until a first `v*` release exists there is no `latest` tag; `setup.sh` then asks whether to use `edge` or build (and stops without a terminal). See [Which image it runs](quickstart.md#which-image-it-runs).
+**In a fork.** GHCR creates your package as private on the first push. Make it public once under the repository's *Packages* → *nightporter* → *Package settings* → *Change visibility*, or nobody else can pull it. Until your first release there is no `latest` tag; `setup.sh` then asks whether to use `edge` or build (and stops without a terminal). See [Which image it runs](quickstart.md#which-image-it-runs).
 
 ## Build from source
 

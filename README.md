@@ -24,7 +24,7 @@ One Bun and TypeScript process that runs a personal agent around the clock. It r
 <td width="50%" valign="top"><img src="docs/assets/browser.gif" alt="Taking over the agent's browser to type a sign-in code, then handing it back" width="100%"><br><b>Take over the browser</b><br>The agent meets a sign-in code. You type it into its browser, hand the page back, and it carries on. What you type is not stored.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/assets/undo.gif" alt="Restoring a deleted draft from a checkpoint" width="100%"><br><b>Undo what it did to your files</b><br>The workspace is saved before each command and file change. See what a script deleted or overwrote, and bring back one file or everything. [What is not saved](docs/tools-and-agents.md#memory-skills-and-checkpoints).</td>
+<td width="50%" valign="top"><img src="docs/assets/undo.gif" alt="Restoring a deleted draft from a checkpoint" width="100%"><br><b>Undo what it did to your files</b><br>The workspace is saved before each command and file change. See what a script deleted or overwrote, and bring back one file or everything. <a href="docs/tools-and-agents.md#memory-skills-and-checkpoints">What is not saved</a>.</td>
 <td width="50%" valign="top"><img src="docs/assets/webhook.gif" alt="Adding a GitLab webhook, copying its secret, and starting a routine on its events" width="100%"><br><b>Let your services wake it</b><br>Pick GitHub, GitLab, Stripe or another service, paste the address and secret there, and start a routine on its events.</td>
 </tr>
 </table>
@@ -99,7 +99,7 @@ nightporter config      # change a setting, checked before it is saved
 nightporter update      # newest release: backup first, and undone if it does not start
 ```
 
-It needs a published [release](https://github.com/dipjyotimetia/nightporter/releases); until the first one is out, use Docker or [run it from source](#run-it-from-source). More in [Operating the service](docs/operations.md#standalone-executable).
+What changed in each version is on the [releases page](https://github.com/dipjyotimetia/nightporter/releases). More in [Operating the service](docs/operations.md#standalone-executable).
 
 ### With Docker
 
@@ -149,7 +149,7 @@ Every run, model call and tool call becomes an OpenTelemetry trace, and the cont
 
 ### Gets work done
 
-- **Several models.** Anthropic, OpenAI or Gemini through their official SDKs, with fallback, or the Claude Agent SDK as an alternative engine. A deterministic mock model for tests.
+- **Several models.** Anthropic, OpenAI or Gemini through their official SDKs, or any model on OpenRouter, with fallback, or the Claude Agent SDK as an alternative engine. A deterministic mock model for tests.
 - **Custom agents and skills.** Markdown agent definitions for parallel subagents, durable background tasks that you or the agent can stop, operator-approved skills, session search and nightly memory curation.
 - **Chat and email.** A Discord adapter with approval buttons, and an AgentMail inbox where every outbound email is approved.
 - **Control UI.** A React app served by the agent itself, with live runs, conversations, approvals, goals and outreach, schedules, memory, usage, policy, secrets and logs. It works on a phone and is reachable over Tailscale with your tailnet identity.
@@ -190,7 +190,7 @@ flowchart TB
     end
 
     Shell["Command sandbox<br/>bubblewrap or Docker, offline by default"]
-    Model(["Model provider<br/>Anthropic, OpenAI, Gemini"])
+    Model(["Model provider<br/>Anthropic, OpenAI, Gemini, OpenRouter"])
     Out(["Discord, email, your webhook"])
 
     You -->|"trusted"| Inbox
@@ -244,11 +244,11 @@ To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`
 
 | Setup | Use it when | Guide |
 | --- | --- | --- |
-| Linux with a dedicated user | As above, with the agent under its own system account and a hardened systemd unit. | [Linux with systemd](docs/setup/linux-systemd.md) |
-| Docker Compose | You want an isolated container that sees only its volume and what you mount. | [Quick start](docs/setup/quickstart.md), [Docker](docs/setup/docker.md) |
 | Standalone executable | One file that runs as you on Linux, macOS or Windows (in WSL 2), in the background if you like. The simplest for a personal machine. | [Standalone executable](docs/operations.md#standalone-executable), [macOS](docs/setup/macos.md), [Windows](docs/setup/windows.md), [Release and distribution](docs/release-and-distribution.md) |
+| Docker Compose | You want an isolated container that sees only its volume and what you mount. | [Quick start](docs/setup/quickstart.md), [Docker](docs/setup/docker.md) |
+| Linux with a dedicated user | The agent should have its own system account and a hardened systemd unit. | [Linux with systemd](docs/setup/linux-systemd.md) |
 
-Add-ons for either setup:
+Add-ons for any of them:
 
 | Add-on | What it gives you | Guide |
 | --- | --- | --- |
@@ -259,6 +259,8 @@ Add-ons for either setup:
 | Observability | OpenTelemetry traces and metrics in Grafana, or LLM traces in Langfuse. | [Observability](docs/observability.md) |
 
 ## Documentation
+
+Read it here, or on the [website](https://dipjyotimetia.github.io/nightporter/docs/).
 
 - [Architecture](docs/architecture.md): diagrams, primitives, module map, event lifecycle, engines, trust and taint.
 - [Plugins](docs/plugins.md): follow accounts on [X](docs/setup/x.md), add [Agent Plugins](https://agent-plugins.org/), or write your own.
