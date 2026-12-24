@@ -340,6 +340,8 @@ describe("a workspace with files the agent cannot use", () => {
     const job = stageWorkspace(runtime.config);
     try {
       expect(await executeSystemTool(job.config, "run_command", { command: "sh tidy.sh" })).not.toContain("checkpoint");
+      symlinkSync("tidy.sh", path.join(job.config.workspaceDir, "link"));
+      expect(job.promote).toThrow("link is a link or a special file, which a job of its own cannot hand over");
     } finally {
       job.close();
     }

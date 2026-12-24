@@ -87,7 +87,11 @@ export function snapshot(root: string, skipped?: string[]): Tree {
         continue;
       }
       validateName(name);
-      if (!ordinary) throw new Error("Snapshots reject links and special files");
+      if (!ordinary)
+        throw new Error(
+          `${name} is a link or a special file, which a job of its own cannot hand over, so none of its changes were kept. ` +
+            "Do the work without it, or in the conversation itself",
+        );
       if (stat.isFile()) bytes += stat.size;
       if (bytes > MAX_BYTES || entries.length >= MAX_ENTRIES) throw new Error(TOO_LARGE);
       entries.push({
