@@ -61,7 +61,9 @@ function assertSlug(slug: string): void {
 }
 
 function renderGoal(goal: Goal): string {
-  const sections = SECTIONS.map(([key, title]) => `## ${title}\n${goal[key].trim() || "(none)"}`);
+  // A heading of a section inside a field would end the field when the file is read again.
+  const field = (text: string) => text.trim().replace(/^##(?=[ \t])/gm, "###");
+  const sections = SECTIONS.map(([key, title]) => `## ${title}\n${field(goal[key]) || "(none)"}`);
   return [
     "---",
     `status: ${goal.status}`,

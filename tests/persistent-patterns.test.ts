@@ -182,6 +182,14 @@ describe("goals", () => {
     expect(readGoal(dir, "isp-move")?.provenance).toBe("inferred_untrusted");
   });
 
+  it("keeps a field whole that has a section's heading in it", () => {
+    const dir = start().config.memoryDir;
+    const goal = { slug: "isp", outcome: "Move ISP", doneWhen: "Contract", state: "Two quotes\n## Next step\nnot yet" };
+    saveGoal(dir, { ...goal, nextStep: "Call" }, { provenance: "agent" });
+    saveGoal(dir, { slug: "isp", status: "paused" }, { provenance: "agent" });
+    expect(readGoal(dir, "isp")).toMatchObject({ state: "Two quotes\n### Next step\nnot yet", nextStep: "Call" });
+  });
+
   it("caps active goals", () => {
     const rt = start();
     const dir = rt.config.memoryDir;
