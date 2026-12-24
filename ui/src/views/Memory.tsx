@@ -134,7 +134,11 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
             </Button>
           </div>
         ) : null}
-        {path?.startsWith("goals/") ? <span className="hint hide-mobile">Change its status under Goals.</span> : null}
+        {path?.startsWith("goals/") ? (
+          <span className="hint hide-mobile">Change its status under Goals.</span>
+        ) : file.data && version === null ? (
+          <span className="hint">Too large to change here.</span>
+        ) : null}
       </header>
       <div className="panel-body">
         {path === null ? <EmptyState>No memory files yet.</EmptyState> : null}
