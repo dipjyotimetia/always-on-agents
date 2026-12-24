@@ -20,6 +20,7 @@ import { runDispatcher } from "../src/outbox/dispatcher.js";
 import { enqueueOutbox } from "../src/outbox/store.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
 import { nextCronTime } from "../src/util/cron.js";
+import { runScheduler } from "../src/timers/scheduler.js";
 import { createFollowup, createSchedule, fireDueTimers } from "../src/timers/store.js";
 import {
   fundAccount,
@@ -166,6 +167,23 @@ describe("cron across clock changes", () => {
       fired += fireDueTimers(db, new Date(at));
     }
     expect(fired).toBe(24);
+  });
+
+  it("moves the next run when the service starts in another time zone", async () => {
+    const due = () => db.query<{ due_at: string }, []>("SELECT due_at FROM timers ORDER BY id").all();
+    process.env.TZ = "UTC";
+    createSchedule(db, { cron: "0 9 * * *", payload: {} });
+    createSchedule(db, { everyS: 3600, payload: {} });
+    const [morning, hourly] = due();
+    await runScheduler({ db, config, once: true });
+    expect(due()).toEqual([morning!, hourly!]);
+    process.env.TZ = "Asia/Tokyo";
+    await runScheduler({ db, config, once: true });
+    expect(due()[0]?.due_at).toEndWith("T00:00:00.000Z"); // nine in Tokyo
+    expect(due()[1]).toEqual(hourly);
+    // What came due while the service was down still runs.
+    db.run("UPDATE timers SET due_at = '2026-01-01T09:00:00.000Z' WHERE id = 1");
+    expect(await runScheduler({ db, config, once: true })).toBe(1);
   });
 
   it("runs a set hour that is skipped right after the gap, once", () => {
