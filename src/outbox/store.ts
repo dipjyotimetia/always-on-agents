@@ -45,12 +45,18 @@ export function enqueueOutbox(
   return row;
 }
 
-/** Tried, and the receiver could not be reached; a refused message holds back no other. */
-const unreached = (row: string) => `(${row}.attempts > 0 AND json_extract(${row}.meta, '$.refusals') IS NULL)`;
-/** Goes to the same place in the same conversation. */
-const together = (row: string) =>
-  `(${row}.inbox_id = outbox.inbox_id AND (${row}.channel = 'external') = (outbox.channel = 'external')
-    AND json_extract(${row}.meta, '$.sessionKey') IS json_extract(outbox.meta, '$.sessionKey'))`;
+/**
+ * Pending messages with their conversation, and for each conversation its `head`: the oldest message whose
+ * receiver could not be reached at the last try. A refused message holds back no other.
+ */
+const WAITING = `WITH waiting AS (
+    SELECT id, attempts, updated_at, created_at,
+      json_array(inbox_id, channel = 'external', json_extract(meta, '$.sessionKey')) AS conversation,
+      attempts > 0 AND json_extract(meta, '$.refusals') IS NULL AS unreached
+    FROM outbox WHERE status = 'pending'),
+  heads AS (
+    SELECT conversation, MIN(CASE WHEN unreached THEN id END) AS head, MAX(created_at) AS newest
+    FROM waiting GROUP BY conversation)`;
 
 /**
  * Atomically claim pending messages by moving them to `sending`. A conversation keeps its order: while
@@ -61,13 +67,12 @@ export function claimPendingOutbox(db: Db, limit = 20): OutboxMessage[] {
   return withTransaction(db, () => {
     const pending = db
       .query<OutboxMessage, [number]>(
-        `SELECT * FROM outbox WHERE status = 'pending'
-         AND (attempts = 0 OR julianday(updated_at) + (1 << MIN(attempts, 8)) / 86400.0 <= julianday('now')
-           OR (${unreached("outbox")} AND EXISTS (SELECT 1 FROM outbox newer WHERE newer.status = 'pending'
-             AND newer.id > outbox.id AND julianday(newer.created_at) > julianday(outbox.updated_at)
-             AND ${together("newer")})))
-         AND NOT EXISTS (SELECT 1 FROM outbox older WHERE older.status = 'pending'
-           AND older.id < outbox.id AND ${unreached("older")} AND ${together("older")})
+        `${WAITING}
+         SELECT outbox.* FROM waiting JOIN heads USING (conversation) JOIN outbox USING (id)
+         WHERE (head IS NULL OR id <= head)
+           AND (waiting.attempts = 0
+             OR julianday(waiting.updated_at) + (1 << MIN(waiting.attempts, 8)) / 86400.0 <= julianday('now')
+             OR (id = head AND julianday(newest) > julianday(waiting.updated_at)))
          ORDER BY id ASC LIMIT ?`,
       )
       .all(limit);
