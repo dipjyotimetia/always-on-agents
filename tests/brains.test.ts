@@ -337,6 +337,22 @@ describe("answers that are none", () => {
     }
   });
 
+  it("gives what Gemini says about an error, and not its JSON", async () => {
+    const send = globalThis.fetch;
+    const error = { code: 429, message: "You exceeded your current quota.", status: "RESOURCE_EXHAUSTED" };
+    globalThis.fetch = Object.assign(() => Promise.resolve(Response.json({ error }, { status: 429 })), {
+      preconnect: send.preconnect,
+    });
+    try {
+      const brain = createBrainResolver(loadConfig({ brain: "gemini", geminiApiKey: "k" }))();
+      const caught: unknown = await brain.complete(ask).catch((thrown: unknown) => thrown);
+      expect(errorMessage(caught)).toBe("429 RESOURCE_EXHAUSTED You exceeded your current quota.");
+      expect(failureKind(caught)).toBe("outage");
+    } finally {
+      globalThis.fetch = send;
+    }
+  });
+
   it("lets one provider go on with a conversation that another began, whatever ids it gave the calls", async () => {
     const paths: string[] = [];
     let sent = "";
