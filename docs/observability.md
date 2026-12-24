@@ -264,7 +264,7 @@ What the agent did and who allowed it is not in these logs but in the database, 
 | `database` | `SELECT 1` against SQLite fails. |
 | `worker` | The worker has not renewed its inbox lease within 30 seconds, or the lease row has expired. Also reports `lease: held`. |
 | `scheduler` | No scheduler tick for 15 seconds. |
-| `dispatcher` | No dispatcher loop for 20 seconds. With no delivery receiver configured it reports idle and passes. |
+| `dispatcher` | No dispatcher loop for 60 seconds. With no delivery receiver configured it reports idle and passes. |
 | `stop` | Never: it reports `stopped: true` while the STOP file exists, since pausing is an operator decision. |
 
 The loop checks apply under `nightporter serve`. Use `/health` for liveness (restart when it fails) and `/ready` for readiness and container health checks.

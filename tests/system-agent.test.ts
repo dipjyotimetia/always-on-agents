@@ -15,7 +15,7 @@ import { secretsEqual } from "../src/util/secrets-equal.js";
 import { nextCronTime, parseCron } from "../src/util/cron.js";
 import { saveRoutine } from "../src/timers/routines.js";
 import { fireDueTimers } from "../src/timers/store.js";
-import { recordOrEmpty, stringField } from "../src/util/json.js";
+import { recordOrEmpty, stringField, textOf } from "../src/util/json.js";
 import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
 import { routeDelivery } from "../src/gateway/index.js";
 import { createPermissionGate, createPolicyHook, grantKey } from "../src/agent/sdk/gate.js";
@@ -534,6 +534,38 @@ describe("discord gateway", () => {
     // Text without line ends or code blocks loses nothing either.
     await deliver("🌙".repeat(2_500));
     expect(texts().join("")).toBe("🌙".repeat(2_500));
+  });
+
+  it("waits when Discord asks it to between the parts of a long answer, so that none is lost", async () => {
+    const posted: string[] = [];
+    let asked = 0;
+    const fetchImpl = async (_url: unknown, init?: RequestInit) => {
+      if (posted.length === 2 && asked++ < 2)
+        return Response.json({ message: "You are being rate limited.", retry_after: 0.05 }, { status: 429 });
+      posted.push(stringField(recordOrEmpty(JSON.parse(textOf(init?.body))), "content") ?? "");
+      return Response.json({ id: "1" });
+    };
+    const discord = createDiscordAdapter({
+      db: runtime.db,
+      config: runtime.config,
+      token: "t",
+      allowedUserIds: ["111"],
+      fetchImpl: Object.assign(fetchImpl, { preconnect: fetch.preconnect }),
+    });
+    const body = Array.from({ length: 900 }, (_, at) => `line ${at}`).join("\n");
+    await discord.deliver(
+      {
+        id: 1,
+        inboxId: "default",
+        channel: "notification",
+        body,
+        meta: { sessionKey: "chat:discord:42" },
+        idempotencyKey: "k",
+      },
+      new AbortController().signal,
+    );
+    expect(asked).toBe(3);
+    expect(posted.join("")).toBe(body);
   });
 
   it("sends approvals with buttons and records a button press from the owner only", async () => {

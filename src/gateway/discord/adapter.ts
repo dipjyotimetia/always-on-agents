@@ -343,10 +343,11 @@ function splitText(text: string): string[] {
   let at = 0;
   // Discord formats each message by itself, so a code block that goes on is opened again.
   let reopen = "";
+  const closing = text.includes(FENCE) ? FENCE.length + 1 : 0;
   while (at < Math.min(text.length, MAX_POSTED)) {
     let end = text.length;
     if (reopen.length + end - at > MESSAGE_LENGTH) {
-      end = at + MESSAGE_LENGTH - reopen.length - FENCE.length - 1;
+      end = at + MESSAGE_LENGTH - reopen.length - closing;
       const line = text.lastIndexOf("\n", end - 1) + 1;
       if (line > at + MESSAGE_LENGTH / 2) end = line;
       // Not between the two halves of an emoji.
