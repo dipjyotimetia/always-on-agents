@@ -65,6 +65,7 @@ const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
   catalog: [keys.catalog, keys.dashboard],
   webhooks: [keys.webhooks, keys.dashboard, keys.schedules],
   checkpoints: [keys.checkpoints],
+  connections: [keys.dashboard, keys.system],
 };
 
 export function topicKeys(topics: readonly ChangeTopic[]): QueryKey[] {

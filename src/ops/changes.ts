@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
+import { brokenLinks, linkStates } from "../gateway/links.js";
 import { checkpointRefs } from "../tools/checkpoint.js";
 import type { Db } from "../core/db.js";
 import { CHANGE_TOPICS, type ChangeTopic } from "../http/ui/types.js";
@@ -116,6 +117,8 @@ export class ChangeWatcher {
     versions.set("catalog", Math.max(newestMtime(config.skillsDir), newestMtime(config.skillsPendingDir)));
     versions.set("webhooks", fileMtime(config.webhooksConfigPath));
     versions.set("checkpoints", newestMtime(checkpointRefs(config)));
+    // The broken ones on their own too: one becomes broken by nothing but the time that passes.
+    versions.set("connections", Bun.hash.crc32(JSON.stringify([linkStates(this.db), brokenLinks(this.db)])));
     return versions;
   }
 }

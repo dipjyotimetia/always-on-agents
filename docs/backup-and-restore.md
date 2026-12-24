@@ -128,6 +128,7 @@ A restore:
 
 | Restored state | After restore | Why |
 | --- | --- | --- |
+| What was last read on Discord | Forgotten | Messages since the backup may have been handled already; the agent reads new ones only. |
 | Events `running` | `pending` again, or `dead` once out of attempts (the same rule as crash recovery) | No run survives a restore. |
 | Outbox `sending` | `failed`, with `meta.uncertain = true` and an explanation | The message may have been delivered after the backup was taken. It is never re-sent on its own. Check the receiver, then `nightporter outbox reconcile <id> missing` the ones that did not arrive. |
 | Outbox ids | New messages get much higher ids (they continue from the time of the restore) | A receiver recognises repeats by the id. A message sent after the backup may have used the next one, and a new message under it would be dropped. |

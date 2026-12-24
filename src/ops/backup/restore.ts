@@ -5,6 +5,7 @@ import type { Config } from "../../core/config.js";
 import { openDb } from "../../core/db.js";
 import { replaceKeyFile, vaultKeyPath } from "../../core/sealed-file.js";
 import { isDamaged, SCHEMA_VERSION } from "../../core/schema-version.js";
+import { forgetDiscordPlaces } from "../../gateway/discord/catch-up.js";
 import { reclaimStaleRunning } from "../../inbox/store.js";
 import { markSendingUncertain } from "../../outbox/store.js";
 import { expireDeferredCalls } from "../../permissions/defer.js";
@@ -145,6 +146,7 @@ function skipUsedOutboxIds(db: Database, now = Date.now()): void {
  */
 function reconcileAfterRestore(db: Database): ReconcileReport {
   db.run("DELETE FROM operator_sessions");
+  forgetDiscordPlaces(db);
   skipUsedOutboxIds(db);
   const inboxes = db
     .query<{ inbox_id: string }, []>("SELECT DISTINCT inbox_id FROM events WHERE status = 'running'")

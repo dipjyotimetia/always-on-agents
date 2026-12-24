@@ -267,6 +267,8 @@ What the agent did and who allowed it is not in these logs but in the database, 
 | `dispatcher` | No dispatcher loop for 60 seconds. With no delivery receiver configured it reports idle and passes. |
 | `stop` | Never: it reports `stopped: true` while the STOP file exists, since pausing is an operator decision. |
 
+A lost connection to Discord or AgentMail does not count, because a restart would not bring it back. The control UI and `nightporter doctor` report it.
+
 The loop checks apply under `nightporter serve`. Use `/health` for liveness (restart when it fails) and `/ready` for readiness and container health checks.
 
 ## Troubleshooting

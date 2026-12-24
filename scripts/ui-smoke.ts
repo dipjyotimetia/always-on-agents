@@ -13,6 +13,7 @@ import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { setPassword } from "../src/operator/sessions.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
+import { Link } from "../src/gateway/links.js";
 import { readGoal, saveGoal } from "../src/memory/goals.js";
 import { readMemoryFile, writeMemoryFile } from "../src/memory/store.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
@@ -922,7 +923,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   if (!checked.ok || !checked.toolCalls.ok) fail("audit: the log does not check out");
   // A kept seal is often pasted with a space.
   await page.getByText("Check against a seal I kept").click();
-  await page.getByLabel("Seal").fill(` ${checked.head ?? ""} `);
+  await page.getByLabel("Seal", { exact: true }).fill(` ${checked.head ?? ""} `);
   await page.getByRole("button", { name: "Check the log" }).click();
   await page.locator(".toast", { hasText: "The log is intact" }).nth(1).waitFor({ timeout: 8_000 });
   if (await page.locator(".banner-bad").count()) fail("audit: a good seal with a space does not check out");
@@ -1052,6 +1053,31 @@ async function findUpdate(page: Page, base: string): Promise<void> {
   await page.goto(`${base}/ui#/overview`);
   await page.getByText("Version 99.1.0 is available").waitFor({ timeout: 8_000 });
   await page.locator(".sidebar").getByText("Update available").waitFor({ timeout: 4_000 });
+}
+
+/** Discord refuses the bot: Overview says so and leads to the reason, until the connection is back. */
+async function loseDiscord(page: Page, base: string, { db }: Runtime): Promise<void> {
+  const discord = new Link(db, { id: "discord", name: "Discord", secret: "smoke-discord-token" });
+  new Link(db, { id: "agentmail", name: "Email", secret: "smoke-mail-key" }).up();
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  discord.down("Discord does not accept the bot token. Set DISCORD_BOT_TOKEN again and restart the agent.", true);
+  const notice = page.locator(".notice", { hasText: "Discord is not connected" });
+  await notice.waitFor({ timeout: 8_000 });
+  await shot(page, "action-connection-lost", false);
+  await notice.getByRole("link", { name: "See details" }).click();
+  const refused = page.locator("#connections").getByText("refused", { exact: true });
+  await refused.waitFor({ timeout: 8_000 });
+  await settle(page);
+  await checkLayout(page, "connections");
+  await shot(page, "action-connections", false);
+  discord.up();
+  await refused.waitFor({ state: "detached", timeout: 8_000 });
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  await notice
+    .waitFor({ state: "detached", timeout: 8_000 })
+    .catch(() => fail("connections: the notice stays after Discord is back"));
 }
 
 /** What the agent's own browser shows: a sign-in only the operator can finish. */
@@ -1336,7 +1362,10 @@ async function main(): Promise<number> {
       } else {
         await signIn(page, base);
       }
-      if (theme === "dark" && size.name === "desktop") await findUpdate(page, base);
+      if (theme === "dark" && size.name === "desktop") {
+        await findUpdate(page, base);
+        await loseDiscord(page, base, runtime);
+      }
       if (size.name === "phone") shared ??= await context.storageState();
       const extra = [
         "sessions/ui%3Avendor",

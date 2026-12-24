@@ -336,6 +336,20 @@ describe("backup and restore", () => {
     expect(existsSync(path.join(target.workspaceDir, "old.txt"))).toBe(false);
   });
 
+  it("does not let the agent do again what was written on Discord since the backup", async () => {
+    const { config } = await seed();
+    const seen = "SELECT count(*) AS n FROM schema_meta WHERE key LIKE 'discord_seen:%'";
+    const db = openDb(config.dbPath);
+    db.run("INSERT INTO schema_meta (key, value) VALUES ('discord_seen:5', '1')");
+    db.close();
+    const { out } = await createBackup({ config });
+    const target = configFor("dst");
+    await restoreBackup({ config: target, input: out, force: true });
+    const restored = openDb(target.dbPath);
+    expect(restored.query<{ n: number }, []>(seen).get()?.n).toBe(0);
+    restored.close();
+  });
+
   it("replaces a damaged database, which doctor explains", async () => {
     const { config } = await seed();
     const { out } = await createBackup({ config });

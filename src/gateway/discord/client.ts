@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+import { messageSchema, type DiscordMessage } from "./message.js";
 import { expectShape, numberField, parseJson, recordOrEmpty, tryParseJson } from "../../util/json.js";
 
 const API = "https://discord.com/api/v10";
@@ -8,6 +9,8 @@ export const MESSAGE_LENGTH = 1990;
 /** The longest pause Discord may ask for before a message is given up, and how often it may ask. */
 const LONGEST_PAUSE_MS = 10_000;
 const MAX_PAUSES = 5;
+/** The most messages one request for history returns. */
+const HISTORY_PAGE = 100;
 
 const channelSchema = z.object({ id: z.string() });
 const gatewayBotSchema = z.object({ url: z.string() });
@@ -84,6 +87,26 @@ export class DiscordClient {
   async directChannel(userId: string, signal?: AbortSignal): Promise<string> {
     const found = await this.call("POST", "/users/@me/channels", { recipient_id: userId }, signal);
     return expectShape(channelSchema, found, "discord DM channel").id;
+  }
+
+  /** The newest messages of a channel, or those before one, newest first. */
+  async history(
+    channelId: string,
+    before: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{ messages: DiscordMessage[]; more: boolean }> {
+    const query = new URLSearchParams({ limit: String(HISTORY_PAGE), ...(before === undefined ? {} : { before }) });
+    const found = expectShape(
+      z.array(z.unknown()),
+      await this.call("GET", `/channels/${channelId}/messages?${query.toString()}`, undefined, signal),
+      "discord channel history",
+    );
+    // One message that cannot be read must not hide the others.
+    const messages = found.flatMap((item) => {
+      const parsed = messageSchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    });
+    return { messages, more: found.length === HISTORY_PAGE };
   }
 
   async gatewayUrl(signal: AbortSignal): Promise<string> {

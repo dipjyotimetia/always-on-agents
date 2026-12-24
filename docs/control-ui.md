@@ -26,7 +26,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 ### Overview
 
-What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins, MCP servers or webhooks that do not work. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
+What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, plugins, MCP servers or webhooks that do not work, and Discord or email when the connection is lost for more than two minutes or refused. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
 In the terminal: `nightporter metrics`.
 
@@ -186,7 +186,7 @@ Bringing back a file a command deleted:
 
 ### System
 
-Host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
+Host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log, loop health and the queue, whether Discord and email are connected, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 
 In the terminal: `nightporter system`, `nightporter doctor`.
 

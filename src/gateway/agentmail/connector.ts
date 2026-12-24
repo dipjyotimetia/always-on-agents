@@ -6,6 +6,7 @@ import { externalFromDelivery, isEmailAddress } from "../../outbox/external.js";
 import type { Attachment } from "../../tools/attachments.js";
 import { errorMessage } from "../../util/errors.js";
 import { sleep } from "../../util/sleep.js";
+import { Link } from "../links.js";
 import type { Connector, GatewaySocketFactory } from "../types.js";
 import { AgentMailClient, AgentMailHttpError } from "./client.js";
 import { createMailReceiver } from "./receiver.js";
@@ -59,6 +60,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
     fetchImpl: opts.fetchImpl,
   });
   const state = new MailState(db, inboxId);
+  const link = new Link(db, { id: "agentmail", name: "Email", secret: apiKey });
   const receiver = createMailReceiver({ db, config, inboxId, client, state, onEvent: opts.onEvent });
   // Set by the websocket when mail arrives; the poll loop checks it before sleeping.
   let nudged = false;
@@ -118,6 +120,7 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
       return email !== undefined && [...email.to, ...email.cc].every(isEmailAddress);
     },
     async start(signal) {
+      link.down();
       const listener = config.agentmailWebsocketUrl
         ? listenForMail(
             { url: config.agentmailWebsocketUrl, apiKey, inboxId, onMail: nudge, webSocketImpl: opts.webSocketImpl },
@@ -128,9 +131,17 @@ export function createAgentMailConnector(opts: AgentMailOptions): AgentMailConne
         nudged = false;
         try {
           await receiver.poll(signal);
+          link.up();
         } catch (error) {
           if (signal.aborted) break;
           log.error("agentmail.poll_failed", { error: errorMessage(error) });
+          const badKey = error instanceof AgentMailHttpError && [401, 403].includes(error.status);
+          link.down(
+            badKey
+              ? "AgentMail does not accept the API key for this inbox. Check AGENTMAIL_API_KEY and AGENTMAIL_INBOX_ID, then restart the agent."
+              : errorMessage(error),
+            badKey,
+          );
         }
         if (nudged) continue;
         await sleep(config.agentmailPollSeconds * 1000, signal, (done) => {
