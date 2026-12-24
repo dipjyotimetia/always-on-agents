@@ -68,7 +68,9 @@ function Check() {
                 className="mono"
                 autoComplete="off"
                 spellCheck={false}
-                maxLength={64}
+                maxLength={200}
+                pattern="\s*[0-9a-f]{64}\s*"
+                title="A seal has 64 characters: digits and the letters a to f."
                 value={head}
                 onChange={(event) => setHead(event.target.value)}
               />
