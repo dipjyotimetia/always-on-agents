@@ -10,6 +10,7 @@ import {
   statSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -502,6 +503,62 @@ describe("a workspace with files the agent cannot use", () => {
     rmSync(file("project/plan.md"));
     await rollback(runtime.config, id);
     expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v1");
+  });
+
+  it("restores over what .gitignore names now and over a folder in the place of a file, and can undo that", async () => {
+    mkdirSync(file("dist"));
+    writeFileSync(file("dist/app.js"), "built once");
+    writeFileSync(file("notes"), "a file");
+    const id = (await checkpoint(runtime.config, "first")) ?? "none";
+    rmSync(file("dist"), { recursive: true });
+    rmSync(file("notes"));
+    writeFileSync(file(".gitignore"), "dist\nraw\n");
+    mkdirSync(file("notes"));
+    writeFileSync(file("notes/today.md"), "in a folder");
+    await checkpoint(runtime.config, "second");
+    mkdirSync(file("dist"));
+    writeFileSync(file("dist/app.js"), "built again");
+    writeFileSync(file("notes/raw"), "ignored");
+
+    const { savedAs } = await rollback(runtime.config, id);
+    expect(readFileSync(file("dist/app.js"), "utf8")).toBe("built once");
+    expect(readFileSync(file("notes"), "utf8")).toBe("a file");
+    await rollback(runtime.config, savedAs ?? "none");
+    expect(readFileSync(file("dist/app.js"), "utf8")).toBe("built again");
+    expect(readFileSync(file("notes/today.md"), "utf8")).toBe("in a folder");
+    expect(readFileSync(file("notes/raw"), "utf8")).toBe("ignored");
+
+    // The history of a repository is never saved, so nothing may take its place.
+    mkdirSync(file("notes/.git"));
+    writeFileSync(file("notes/.git/HEAD"), "ref: refs/heads/main");
+    await expect(rollback(runtime.config, id)).rejects.toThrow("not in a checkpoint: notes/.git)");
+    expect(existsSync(file("notes/.git/HEAD"))).toBe(true);
+  });
+
+  it("says when a checkpoint holds nothing to restore", async () => {
+    const id = (await checkpoint(runtime.config, "empty")) ?? "none";
+    writeFileSync(file("a.md"), "x");
+    await expect(rollback(runtime.config, id)).rejects.toThrow("the workspace was empty at checkpoint");
+    await expect(rollback(runtime.config, id, "a.md")).rejects.toThrow(`checkpoint ${id} does not hold a.md`);
+    expect(await listCheckpoints(runtime.config)).toHaveLength(1);
+  });
+
+  it("waits for another process in the store, and clears what a killed git left there", async () => {
+    writeFileSync(file("a.md"), "one");
+    await checkpoint(runtime.config, "first");
+    const store = path.join(runtime.config.checkpointsDir, "store.git");
+    const lock = path.join(store, "index.lock");
+    writeFileSync(lock, "");
+    setTimeout(() => rmSync(lock), 300);
+    writeFileSync(file("a.md"), "two");
+    expect(await checkpoint(runtime.config, "beside another")).toBeString();
+
+    const [old, recent] = ["tmp_pack_old", "tmp_pack_new"].map((name) => path.join(store, "objects", "pack", name));
+    for (const name of [old!, recent!]) writeFileSync(name, "half a file");
+    const before = new Date(Date.now() - 10 * 60_000);
+    utimesSync(old!, before, before);
+    await checkpoint(runtime.config, "later");
+    expect([old!, recent!].map((name) => existsSync(name))).toEqual([false, true]);
   });
 
   it("says that a folder to search does not exist, instead of that nothing matches", async () => {
