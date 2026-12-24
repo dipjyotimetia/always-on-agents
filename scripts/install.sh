@@ -33,12 +33,12 @@ sha256() {
 }
 
 main() {
-  local os arch version asset dir target expected existed=false
+  local os profile arch version asset dir target expected existed=false
   command -v curl >/dev/null 2>&1 || die "curl is needed"
   if [ "$(id -u)" = 0 ]; then die "do not install as root: the agent runs as the user who installs it"; fi
   case "$(uname -s)" in
-    Linux) os=linux ;;
-    Darwin) os=darwin ;;
+    Linux) os=linux profile=.profile ;;
+    Darwin) os=darwin profile=.zprofile ;;
     MINGW* | MSYS* | CYGWIN*) die "on Windows the agent runs in WSL 2. In PowerShell: irm https://raw.githubusercontent.com/$REPO/main/scripts/install.ps1 | iex" ;;
     *) die "there is no release for $(uname -s); see docs/setup/quickstart.md for Docker" ;;
   esac
@@ -82,7 +82,7 @@ main() {
 
   case ":$PATH:" in
     *":$dir:"*) ;;
-    *) say "Add it to your PATH, for example in $([ "$os" = darwin ] && echo '~/.zprofile' || echo '~/.profile'): export PATH=\"$dir:\$PATH\"" ;;
+    *) say "Add it to your PATH, for example in ~/$profile: export PATH=\"$dir:\$PATH\"" ;;
   esac
 
   # Under `curl | bash` stdin is the script, so the questions read the terminal.

@@ -326,6 +326,16 @@ function diskChecks(config: Config): Check[] {
   return checks;
 }
 
+/** How to install NAME with what this system has. Its name is the same everywhere. */
+function installWith(name: string): string {
+  if (process.platform === "darwin") return name === "git" ? "xcode-select --install" : `brew install ${name}`;
+  if (Bun.which("dnf")) return `sudo dnf install ${name}`;
+  if (Bun.which("pacman")) return `sudo pacman -S ${name}`;
+  if (Bun.which("zypper")) return `sudo zypper install ${name}`;
+  if (Bun.which("apk")) return `sudo apk add ${name}`;
+  return `sudo apt install ${name}`;
+}
+
 function sandboxChecks({ config, installation, sandbox, sandboxProbe }: DoctorFacts): Check[] {
   const checks: Check[] = [];
   if (sandbox === "none") {
@@ -342,7 +352,7 @@ function sandboxChecks({ config, installation, sandbox, sandboxProbe }: DoctorFa
         : config.sandbox === "none"
           ? "set SANDBOX=auto"
           : installation.platform === "linux"
-            ? "install bubblewrap (sudo apt install bubblewrap)"
+            ? `install bubblewrap (${installWith("bubblewrap")})`
             : "keep approving commands, or run the agent in Docker with SANDBOX=bwrap: docs/setup/macos.md",
     });
   } else {
@@ -360,7 +370,7 @@ function sandboxChecks({ config, installation, sandbox, sandboxProbe }: DoctorFa
       status: "fail",
       name: "Sandbox",
       detail: `${socatProblem}, so ${sdkProblem ? "every run fails" : "the agent does not start"}`,
-      fix: "sudo apt install socat",
+      fix: installWith("socat"),
     });
   return checks;
 }
@@ -373,14 +383,14 @@ function toolChecks(installation: DoctorFacts["installation"]): Check[] {
       status: "warn",
       name: "Git",
       detail: "not found, so file changes cannot be undone",
-      fix: "sudo apt install git",
+      fix: installWith("git"),
     });
   if (installation.ripgrep === null)
     checks.push({
       status: "warn",
       name: "Search",
       detail: "ripgrep not found, so the agent cannot search files",
-      fix: "sudo apt install ripgrep",
+      fix: installWith("ripgrep"),
     });
   if (installation.browser.enabled) {
     checks.push(

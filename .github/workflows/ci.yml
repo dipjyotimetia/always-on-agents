@@ -179,7 +179,7 @@ jobs:
       - name: install.sh and first setup as a normal user
         run: |
           set -euo pipefail
-          for image in ubuntu:20.04 debian:11 debian:13 fedora:latest archlinux:latest opensuse/leap:latest; do
+          for image in ubuntu:20.04 debian:12 debian:13 fedora:latest archlinux:latest opensuse/leap:latest; do
             echo "::group::$image"
             docker run --rm -v "$PWD:/repo:ro" "$image" sh -euc '
               if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -qq -y curl ca-certificates >/dev/null
@@ -236,17 +236,19 @@ jobs:
           $said
           if ($said -notmatch 'wsl --install') { exit 1 }
           exit 0
-      - name: Ubuntu in WSL 2, as wsl --install leaves it
+      - name: Install Ubuntu in WSL 2
+        timeout-minutes: 10
         run: |
-          wsl --update
           wsl --version
           wsl --install -d Ubuntu --no-launch --web-download
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          ubuntu.exe install --root 2>$null
+      - name: Give it a normal user, as its first start does
+        timeout-minutes: 5
+        run: |
           wsl -d Ubuntu -u root --exec useradd -m -s /bin/bash -G sudo me
           wsl --manage Ubuntu --set-default-user me
           wsl --shutdown
-          wsl -l -v
+          wsl --list --verbose
           wsl -d Ubuntu --exec id
           wsl -d Ubuntu --exec cat /etc/wsl.conf
       - name: Build the executable and lay it out like a release
@@ -256,6 +258,7 @@ jobs:
           bun scripts/build-native.ts --target bun-linux-x64-baseline --version 9.9.9 --outfile release/download/v9.9.9/nightporter-9.9.9-linux-amd64
           cd release/download/v9.9.9 && sha256sum nightporter-* > SHA256SUMS
       - name: Install with install.ps1, run in the background and reach it from Windows
+        timeout-minutes: 8
         run: |
           $repo = "$(wsl -d Ubuntu --exec wslpath ($PWD.Path -replace '\\', '/'))".Trim()
           $env:NIGHTPORTER_INSTALL_URL = "file://$repo/scripts/install.sh"
@@ -276,6 +279,7 @@ jobs:
           wsl -d Ubuntu --cd '~' --exec .local/bin/nightporter doctor
       - name: Show the logs of the agent
         if: failure()
+        timeout-minutes: 2
         run: wsl -d Ubuntu --cd '~' --exec .local/bin/nightporter service logs
 
   docker:

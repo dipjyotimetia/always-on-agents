@@ -201,7 +201,7 @@ flowchart TD
     Release --> Public
     Public --> Stable["Promote stable Docker aliases"]
     Release -. later .-> Packages["Homebrew and installer"]
-    Native -. later .-> Windows["Windows AMD64 evaluation"]
+    Linux --> Windows["Windows, in WSL 2"]
 ```
 
 ### Artifact names and channel policy
@@ -277,7 +277,7 @@ Complete these before recommending the new installation paths to general users.
 ### P2 — Additional channels
 
 - [x] Add a version-aware installer that selects the correct architecture, verifies downloads and preserves configuration: [`scripts/install.sh`](../scripts/install.sh). Homebrew is still open.
-- [ ] Evaluate Windows AMD64 after validating filesystem permissions, paths, subprocesses, shutdown, sandbox behavior and native dependencies.
+- [x] Evaluate Windows AMD64. On 2026-12-24 it compiled there, but 162 of 1,552 tests failed: among other things, file modes do not keep other accounts out, path rules in the policy match nothing, and there is no `/bin/sh` or command sandbox. So Windows uses the Linux executable [in WSL 2](setup/windows.md), and the agent refuses to run directly on Windows.
 - [x] Add opt-in updates that back up and check schema compatibility before replacing an installation: `nightporter update` and `service install --auto-update` ([Updates](operations.md#updates)), and `setup.sh update` for Docker.
 
 ## Release checks and publication

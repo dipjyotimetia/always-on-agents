@@ -10,6 +10,8 @@ Start with the [project README](../README.md) for the quick start.
 ## Set it up
 
 - [Quick start](setup/quickstart.md): one command (`scripts/setup.sh`) that installs and starts it with Docker Compose, with optional Grafana and Langfuse.
+- [macOS](setup/macos.md): the standalone executable on a Mac, and what is different there.
+- [Windows](setup/windows.md): one command that installs it into WSL 2 and keeps it running.
 - [Linux with systemd](setup/linux-systemd.md): native install as a dedicated user with the bubblewrap sandbox.
 - [Docker](setup/docker.md): the published image, Compose, the sandbox override, the Tailscale sidecar, and the observability and Langfuse add-ons.
 - [Run it inside a sandbox](setup/sandboxes.md): Docker Sandboxes, gVisor, Kubernetes and proxy-only networks, and what happens to the command sandbox in each.

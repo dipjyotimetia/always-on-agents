@@ -17,7 +17,7 @@ bun run start once      # one scheduler, worker and dispatcher pass, then exit
 
 A release executable (`nightporter-X.Y.Z-<os>-<arch>` on the GitHub Release) contains the runtime and the dashboard; it needs no checkout, Bun or Node.js.
 
-[`scripts/install.sh`](../scripts/install.sh) downloads the newest release for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin` and starts `init`:
+[`scripts/install.sh`](../scripts/install.sh) downloads the newest release for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin` and starts `init`. It needs glibc, which nearly every Linux but Alpine has. On Windows use [`install.ps1`](setup/windows.md):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
@@ -36,12 +36,19 @@ On a terminal `init` asks for the model provider and tests the key with it, opti
 ### In the background
 
 ```bash
-nightporter service install [--auto-update]   # start now and at every boot, restart after a crash
+nightporter service install [--auto-update]   # start now and with this computer, restart after a crash
 nightporter service status                     # also: start, stop, restart, uninstall
 nightporter service logs -f
 ```
 
-This writes a systemd user service, so it needs Linux with systemd and no root. The agent runs as you. For one under its own account, follow [Linux with systemd](setup/linux-systemd.md). Services of a user stop at logout unless lingering is on; the command turns it on, or prints the one `sudo loginctl` line to do it. Settings come from the settings file, not from the shell you ran it in; the command names any that exist in the shell only.
+This needs no root, and the agent runs as you. Which program keeps it running depends on the system:
+
+| System | What it writes | When it runs |
+| --- | --- | --- |
+| Linux, and [Windows](setup/windows.md) in WSL 2 | A systemd user service. For one under its own account, follow [Linux with systemd](setup/linux-systemd.md). | From boot, when lingering is on; the command turns it on, or prints the one `sudo loginctl` line to do it. In WSL, from sign-in to Windows. |
+| [macOS](setup/macos.md) | A launchd agent in `~/Library/LaunchAgents` | From login to logout |
+
+Settings come from the settings file, not from the shell you ran it in; the command names any that exist in the shell only.
 
 ### Updates
 
@@ -55,13 +62,13 @@ The control UI shows the running version at the bottom of the sidebar. When a ne
 
 An update downloads the release, checks it against its published checksum, and asks it to open your settings and database before anything changes. Then it makes a verified backup, waits up to 15 minutes for running work, replaces the executable, restarts the background service and watches it. If the new version does not start, the old one is put back and started again. The previous executable stays next to the new one as `nightporter.previous`; if the machine loses power halfway, `nightporter.previous update --rollback` is the way back. A release that cannot open your data is refused, and the control UI says so before you try. If a new version has already moved the data to a new format and then does not start, the database from just before the update is put back with the old version.
 
-With `--auto-update` the same happens every night around 04:00 in its own systemd unit, and the agent tells you about each update or failure. A version that failed is not tried again until you run `nightporter update` yourself. Turn it off with `nightporter service install --no-auto-update`. The checksum protects against a damaged download, not against a compromised repository: leave nightly updates off if you want to review each release first.
+With `--auto-update` the same happens every night around 04:00 apart from the agent, which tells you about each update or failure. A version that failed is not tried again until you run `nightporter update` yourself. Turn it off with `nightporter service install --no-auto-update`. The checksum protects against a damaged download, not against a compromised repository: leave nightly updates off if you want to review each release first.
 
 Docker installations update with `./scripts/setup.sh update`; see the [quick start](setup/quickstart.md#update).
 
 ### Optional programs
 
-Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine nightporter`.
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux only) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine nightporter`.
 
 ## Operator login
 

@@ -8,7 +8,7 @@
 - Your user can run `docker` (member of the `docker` group, rootless Docker, or Docker Desktop).
 - `curl` (or `wget`) for the clone-free install, and to wait for the agent.
 - Free loopback ports: 8787 for the agent, 3000 for Grafana, 3100 for Langfuse (only the ones you enable).
-- Linux (amd64 or arm64) or macOS. On Windows use WSL 2.
+- Linux (amd64 or arm64) or macOS. On Windows, WSL 2 with Docker Desktop: see [Windows](windows.md#with-docker-instead).
 
 ## Install
 
