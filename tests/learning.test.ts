@@ -118,6 +118,20 @@ describe("recall", () => {
     expect(asked.indexOf("- ship:")).toBeGreaterThan(asked.indexOf("<<<END_UNTRUSTED_EVENT_DATA>>>"));
   });
 
+  it("finds the notes not yet filed that are too many to show, and repeats none", async () => {
+    const rt = start();
+    const add = (said: string) =>
+      appendBufferNote(rt.config.memoryDir, { text: said, kind: "context", source: "said" });
+    add("The spare key is with Priya");
+    for (let i = 0; i < 20; i++) add(`Remark ${i} ${"and so on ".repeat(30)}`);
+    add("The garage key is blue");
+    expect(searchNotes(rt.db, rt.config.memoryDir, "Priya", 5).hits.map((hit) => hit.path)).toEqual(["buffer.md"]);
+    await say(rt, "ui:a", "who has the key?");
+    const asked = text(inputs[0]?.messages, "user");
+    expect(asked.match(/The spare key is with Priya/g)).toHaveLength(1);
+    expect(asked.match(/The garage key is blue/g)).toHaveLength(1);
+  });
+
   it("starts every run with the profile and a list of the notes", async () => {
     const rt = start();
     note(rt, "notes/profile.md", "# About the operator\nLives in Leeds. Wants short answers.");

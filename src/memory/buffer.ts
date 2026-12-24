@@ -30,6 +30,8 @@ const UNTRUSTED_FILE = "notes/inferred.md";
 
 const LINE = /^- \[([a-z0-9]{6})\] /;
 
+export const isBufferLine = (line: string): boolean => LINE.test(line);
+
 export type BufferNote = { id: string; line: string };
 
 function bufferPath(memoryDir: string): string {

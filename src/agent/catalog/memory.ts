@@ -285,7 +285,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "search_memory",
-    "Search your own notes, goals and progress files. Returns the matching facts with their file. Try other words when nothing fits: a note may use a different one. Use it before you say you do not know something about the operator, and before you write a new note.",
+    "Search your own notes, also those not yet filed, goals and progress files. Returns the matching facts with their file. Try other words when nothing fits: a note may use a different one. Use it before you say you do not know something about the operator, and before you write a new note.",
     { query: { type: "string", description: "Words the note may use." } },
     ["query"],
     (ctx, call) => {

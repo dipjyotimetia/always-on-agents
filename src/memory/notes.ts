@@ -2,6 +2,7 @@ import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Db } from "../core/db.js";
 import { withoutFences } from "../policy/untrusted.js";
+import { isBufferLine, pendingNotes } from "./buffer.js";
 import {
   BUFFER_FILE,
   GOALS_DIR,
@@ -31,7 +32,7 @@ type Note = {
 };
 
 /** Files with a job of their own, and those every run is given anyway. */
-const NOT_NOTES: ReadonlySet<string> = new Set(["instructions.md", "index.md", "reported.md", BUFFER_FILE]);
+const NOT_NOTES: ReadonlySet<string> = new Set(["instructions.md", "index.md", "reported.md"]);
 const ALWAYS_SHOWN: ReadonlySet<string> = new Set([PREFERENCES_FILE, PROFILE_FILE]);
 const MAX_FILES = 1_000;
 const MAX_FILE_CHARS = 100_000;
@@ -85,8 +86,15 @@ function textOfNote(file: NoteFile): string {
   }
 }
 
+const dayOf = (file: NoteFile) => new Date(file.mtimeMs).toISOString().slice(0, 10);
+
 function readNote(file: NoteFile): Note {
   const text = textOfNote(file);
+  if (file.path === BUFFER_FILE) {
+    // Each run is shown the newest of these alone, so the others have to be found like any fact.
+    const body = text.split("\n").filter(isBufferLine).join("\n");
+    return { path: file.path, title: "Not yet filed", about: "", updated: dayOf(file), trusted: true, body };
+  }
   const body = bodyOf(text);
   const lines = body.split("\n").map((line) => line.trim());
   const heading = lines.find((line) => /^#\s/.test(line));
@@ -94,7 +102,7 @@ function readNote(file: NoteFile): Note {
     path: file.path,
     title: heading?.replace(/^#\s+/, "") ?? path.basename(file.path, ".md"),
     about: lines.find((line) => line && !line.startsWith("#")) ?? "",
-    updated: new Date(file.mtimeMs).toISOString().slice(0, 10),
+    updated: dayOf(file),
     trusted: readProvenance(text) !== "inferred_untrusted",
     body,
   };
@@ -364,10 +372,11 @@ export function recallNotes(
   seen: readonly string[],
   meaning?: Meaning,
 ): string {
+  const pending = pendingNotes(memoryDir, []);
   const hits = searchNotes(db, memoryDir, said, RECALL_PARTS, meaning)
     .hits.filter((hit) => !ALWAYS_SHOWN.has(hit.path) && !hit.path.startsWith(`${GOALS_DIR}/`))
     .map((hit) => ({ ...hit, heading: withoutFences(hit.heading), text: withoutFences(hit.text) }))
-    .filter((hit) => !seen.some((item) => item.includes(hit.text)));
+    .filter((hit) => !pending.includes(hit.text) && !seen.some((item) => item.includes(hit.text)));
   const shown = shownHits(hits, RECALL_CHARS);
   if (!shown) return "";
   return [
