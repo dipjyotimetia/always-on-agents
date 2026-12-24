@@ -227,7 +227,7 @@ function readMeminfo() {
 function macAvailable(totalBytes: number): number | undefined {
   if (process.platform !== "darwin") return undefined;
   const result = spawnSync("/usr/sbin/sysctl", ["-n", "kern.memorystatus_level"], { encoding: "utf8", timeout: 2_000 });
-  const percent = /^\d+$/.test(result.stdout?.trim() ?? "") ? Number(result.stdout) : NaN;
+  const percent = /^\d+$/.test(result.stdout?.trim() ?? "") ? Number(result.stdout) : Number.NaN;
   return percent <= 100 ? Math.round((totalBytes * percent) / 100) : undefined;
 }
 
