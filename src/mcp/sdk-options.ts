@@ -20,3 +20,18 @@ export const uncheckedOutput: jsonSchemaValidator = {
         ? { valid: true, data: input, errorMessage: undefined }
         : { valid: false, data: undefined, errorMessage: "" },
 };
+
+/** Without news for this long, a request is given up. */
+const REQUEST_TIMEOUT_MS = 120_000;
+/** With progress reports, a request may take this long. */
+const LONGEST_REQUEST_MS = 30 * 60_000;
+
+/** For a request to a server, remote or local. */
+export const requestOptions = (signal?: AbortSignal) => ({
+  ...(signal ? { signal } : {}),
+  timeout: REQUEST_TIMEOUT_MS,
+  maxTotalTimeout: LONGEST_REQUEST_MS,
+  resetTimeoutOnProgress: true,
+  // Asking for progress is what makes a server report it, and each report extends the wait.
+  onprogress: () => undefined,
+});

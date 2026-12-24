@@ -3,6 +3,7 @@ import { CONNECT_FIRST } from "./auth.js";
 import { installHandlers, type McpSession } from "./operator-requests.js";
 import { MCP_PROTOCOL_VERSION, McpConfigError } from "./protocol.js";
 import { connectMcp, refusedScope, type McpConnection } from "./sdk.js";
+import { requestOptions } from "./sdk-options.js";
 import { rememberRefusedScope } from "./sign-in.js";
 import type { RuntimeMcpServer } from "./store.js";
 
@@ -12,20 +13,6 @@ export type OpenServer = McpConnection & {
   signal: AbortSignal;
   options: ReturnType<typeof requestOptions>;
 };
-
-/** Without news for this long, a request is given up. */
-const REQUEST_TIMEOUT_MS = 120_000;
-/** With progress reports, a request may take this long. */
-const LONGEST_REQUEST_MS = 30 * 60_000;
-
-const requestOptions = (signal: AbortSignal) => ({
-  signal,
-  timeout: REQUEST_TIMEOUT_MS,
-  maxTotalTimeout: LONGEST_REQUEST_MS,
-  resetTimeoutOnProgress: true,
-  // Asking for progress is what makes a server report it, and each report extends the wait.
-  onprogress: () => undefined,
-});
 
 /** A server that needs a sign-in the operator has not done yet. */
 export function needsSignIn(server: RuntimeMcpServer): boolean {

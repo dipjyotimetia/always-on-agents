@@ -248,6 +248,23 @@ describe("config command", () => {
     }
   });
 
+  it("says how to save two settings that need each other, whichever comes first", async () => {
+    const [publicKey, secretKey, token, users] = [
+      "LANGFUSE_PUBLIC_KEY",
+      "LANGFUSE_SECRET_KEY",
+      "DISCORD_BOT_TOKEN",
+      "DISCORD_ALLOWED_USER_IDS",
+    ];
+    for (const [first, other] of [
+      [publicKey, secretKey],
+      [secretKey, publicKey],
+      [token, users],
+    ] as const)
+      await expect(applySettings(new Map([[first, "x"]]))).rejects.toThrow(`nightporter config set ${first} ${other}`);
+    await applySettings(new Map([publicKey, secretKey].map((name) => [name, "x"])));
+    await expect(configSetCommand(["PORT=99999"], {})).rejects.toThrow(/65535$/);
+  });
+
   it("refuses a backup passphrase that no backup could use", async () => {
     const missing = path.join(root, "nope");
     await expect(configSetCommand([`BACKUP_PASSPHRASE_FILE=${missing}`], {})).rejects.toThrow("not saved: cannot read");

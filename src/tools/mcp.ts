@@ -24,7 +24,7 @@ import {
 } from "../mcp/listings.js";
 import { CLIENT_NAME, CLIENT_VERSION, McpConfigError } from "../mcp/protocol.js";
 import { resultText } from "../mcp/render.js";
-import { quiet, uncheckedOutput } from "../mcp/sdk-options.js";
+import { quiet, requestOptions, uncheckedOutput } from "../mcp/sdk-options.js";
 import { toolDescription } from "../policy/untrusted.js";
 import { abortable } from "../util/abort.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
@@ -151,8 +151,6 @@ export function mcpToolName(server: string, tool: string, servers: readonly stri
   const hash = createHash("sha256").update(plain).digest("hex").slice(0, 8);
   return `${name.slice(0, MAX_NAME - hash.length - 1)}_${hash}`;
 }
-
-const MCP_CALL_TIMEOUT_MS = 120_000;
 
 /**
  * How long a server may take to say whether it knows the current protocol. The SDK asks a
@@ -416,7 +414,7 @@ export class McpManager {
     if (!connected) throw new Error(`MCP server ${server} is unavailable`);
     const tool = connected.remote.get(fullName);
     const listing = connected.listings.get(fullName);
-    const options = { timeout: MCP_CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) };
+    const options = requestOptions(signal);
     try {
       if (listing) {
         const request = listingRequest(listing, args);
