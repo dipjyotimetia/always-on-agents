@@ -29,7 +29,7 @@ import {
 } from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary, summaryText } from "../lib/describe-call.js";
-import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
+import { count, eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
 import {
   moveNewDraft,
   readDraft,
@@ -494,6 +494,10 @@ function EventsTable({ events }: { events: SessionDetail["events"] }) {
   );
 }
 
+function Newest({ shown, of }: { shown: number; of: number }) {
+  return shown < of ? <p className="hint-block">The newest {shown} are listed.</p> : null;
+}
+
 /** What a conversation ran on, whether it is trusted, and how much is in it. */
 function DetailMeta({ detail }: { detail: SessionDetail }) {
   return (
@@ -502,7 +506,7 @@ function DetailMeta({ detail }: { detail: SessionDetail }) {
       <Badge tone="info">{detail.engine}</Badge>
       {detail.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
       <span>
-        {plural(detail.runs.length, "run")}
+        {plural(detail.runCount, "run")}
         {detail.updatedAt ? (
           <>
             {" "}
@@ -619,8 +623,8 @@ function Detail({
             onChange={setTab}
             options={[
               { value: "transcript", label: "Transcript" },
-              { value: "runs", label: `Runs (${data.runs.length})` },
-              { value: "events", label: `Events (${data.events.length})` },
+              { value: "runs", label: `Runs (${count(data.runCount)})` },
+              { value: "events", label: `Events (${count(data.eventCount)})` },
             ]}
           />
           <SaveAsEval sessionKey={sessionKey} />
@@ -647,11 +651,13 @@ function Detail({
       {data && tab === "runs" ? (
         <div className="chat-table">
           <RunsTable runs={data.runs} />
+          <Newest shown={data.runs.length} of={data.runCount} />
         </div>
       ) : null}
       {data && tab === "events" ? (
         <div className="chat-table">
           <EventsTable events={data.events} />
+          <Newest shown={data.events.length} of={data.eventCount} />
         </div>
       ) : null}
       <Composer

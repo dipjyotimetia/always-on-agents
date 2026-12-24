@@ -148,8 +148,11 @@ export type SessionDetail = {
   summary: string | null;
   engine: "claude-agent-sdk" | "native";
   transcript: TranscriptEntry[];
+  /** The newest runs and events; the counts say how many there are. */
   runs: SessionRunRow[];
+  runCount: number;
   events: SessionEventRow[];
+  eventCount: number;
 };
 
 export type SessionsResponse = { sessions: SessionListRow[]; nextCursor: string | null };
