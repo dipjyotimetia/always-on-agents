@@ -117,6 +117,8 @@ it.skipIf(!INSTALLED)(
     profile("Lives in Hobart.");
     expect((await say("ui:a", "hello")).outcome.type).toBe("answered");
     expect(systems.at(-1)).toContain("Lives in Hobart.");
+    // Claude Code has a memory of its own, in a folder that the policy lets nothing write to.
+    expect(systems.at(-1)).not.toContain("sdk-home");
     profile("Lives in Perth.");
     await say("ui:a", "and now?");
     expect(systems.at(-1)).toContain("Lives in Perth.");
