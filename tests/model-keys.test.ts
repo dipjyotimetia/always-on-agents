@@ -16,7 +16,7 @@ import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { forgetReplacedKeys, storeKey } from "../src/core/stored-keys.js";
 import { createIngressServer } from "../src/http/server.js";
 import type { ModelProvidersResponse, SaveModelKeyResponse } from "../src/http/ui/types.js";
-import { insertEvent } from "../src/inbox/store.js";
+import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
 import { configureTelemetry } from "../src/ops/telemetry/state.js";
 import { spanSync } from "../src/ops/telemetry/spans.js";
 
@@ -133,6 +133,22 @@ describe("entering a key while the agent runs", () => {
 
     const log = runtime.db.query<{ action: string; detail: string }, []>("SELECT action, detail FROM audit_log").all();
     expect(log).toEqual([{ action: "model.key_set", detail: "api-key" }]);
+  });
+
+  it("tries what waits out a failure again at once, and nothing else", async () => {
+    const waiting = (sourceId: string, kind: "outage" | "error") => {
+      const { event } = insertEvent(runtime.db, { source: "operator", sourceId, sessionKey: sourceId, payload: {} });
+      runtime.db.query("UPDATE events SET status = 'running', attempts = 1 WHERE id = ?").run(event!.id);
+      markEventsFailed(runtime.db, [event!.id], "529 Overloaded", kind);
+    };
+    waiting("down", "outage");
+    waiting("broken", "error");
+    good.add("gemini-real-key");
+    await enter("gemini", "gemini-real-key");
+    const due = runtime.db
+      .query<{ source_id: string }, []>("SELECT source_id FROM events WHERE next_attempt_at IS NULL")
+      .all();
+    expect(due).toEqual([{ source_id: "down" }]);
   });
 
   it("does not move the agent to the provider whose key was entered", async () => {

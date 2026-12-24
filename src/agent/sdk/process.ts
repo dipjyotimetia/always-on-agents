@@ -1,8 +1,10 @@
+import { statSync } from "node:fs";
 import type { McpServerConfig, Options } from "@anthropic-ai/claude-agent-sdk";
 import { buildInfo } from "../../core/build-info.js";
 import type { Config } from "../../core/config.js";
 import { serverEnv, type McpServerSpec } from "../../tools/mcp.js";
 import { networkEnv } from "../../core/proxy.js";
+import { programVersion } from "../../tools/process.js";
 import { resolveSandbox, scrubbedEnv } from "../../tools/sandbox.js";
 
 /** The variables that sign the SDK in. Nothing it starts may see them. */
@@ -21,10 +23,28 @@ export function claudeCode(standalone = buildInfo() !== undefined): Pick<Options
   return installed ? { pathToClaudeCodeExecutable: installed } : {};
 }
 
+/** The first version that takes the options this version of the SDK starts it with. */
+const OLDEST_CLAUDE_CODE = "2.1.326";
+/** By path and time of change, so that it is asked once, and again after an update. */
+const versions = new Map<string, string | undefined>();
+
+function claudeCodeVersion(config: Config, file: string): string | undefined {
+  const { ino, mtimeMs } = statSync(file);
+  const key = `${file}:${ino}:${mtimeMs}`;
+  if (!versions.has(key)) versions.set(key, programVersion(file, scrubbedEnv(config)));
+  return versions.get(key);
+}
+
 /** Why every run with the SDK would fail here. */
 export function claudeCodeProblem(config: Config, standalone = buildInfo() !== undefined): string | undefined {
-  if (config.engine !== "claude-agent-sdk" || !standalone || claudeCode(standalone).pathToClaudeCodeExecutable) return;
-  return "ENGINE=claude-agent-sdk needs Claude Code, and there is no `claude` on the PATH of the agent. Install version 2.1.326 or later (https://code.claude.com), run `nightporter service install` again if the agent is a service, because it keeps the PATH of that time, or set ENGINE=native";
+  if (config.engine !== "claude-agent-sdk" || !standalone) return undefined;
+  const { pathToClaudeCodeExecutable: file } = claudeCode(standalone);
+  if (file !== undefined) {
+    const version = claudeCodeVersion(config, file);
+    if (version === undefined || Bun.semver.order(version, OLDEST_CLAUDE_CODE) >= 0) return undefined;
+    return `ENGINE=claude-agent-sdk needs Claude Code ${OLDEST_CLAUDE_CODE} or later, and ${file} is ${version}. Run \`claude update\`, or set ENGINE=native`;
+  }
+  return `ENGINE=claude-agent-sdk needs Claude Code, and there is no \`claude\` on the PATH of the agent. Install version ${OLDEST_CLAUDE_CODE} or later (https://code.claude.com), run \`nightporter service install\` again if the agent is a service, because it keeps the PATH of that time, or set ENGINE=native`;
 }
 
 /**

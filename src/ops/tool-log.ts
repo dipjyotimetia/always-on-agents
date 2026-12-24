@@ -53,6 +53,8 @@ export type ToolCallInput = {
   durationMs: number;
   /** What came back from outside, to screen for planted instructions. Not stored. */
   output?: string | undefined;
+  /** The file it names is one the engine saved for this very conversation, although it is in DATA_DIR. */
+  ownFile?: boolean | undefined;
   /** Removes the values of the operator's secrets. */
   redact?: ((text: string) => string) | undefined;
 };
@@ -164,7 +166,10 @@ function suspicion(db: Db, config: Config, input: ToolCallInput): SuspicionFlag[
     if (hardlineViolation(command)) flags.push("blocked_command");
     if (HOSTILE_COMMANDS.test(command)) flags.push("hostile_command");
   }
-  if (reachesProtected(config, command, stringField(args, "path") ?? stringField(args, "file_path")))
+  if (
+    input.ownFile !== true &&
+    reachesProtected(config, command, stringField(args, "path") ?? stringField(args, "file_path"))
+  )
     flags.push("credentials");
   if (input.outcome !== "ok" && isPrivateUrl(stringField(args, "url"))) flags.push("private_address");
   if (SECRET_USES.has(tool) && input.tainted) flags.push("secret_untrusted");

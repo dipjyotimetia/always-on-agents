@@ -19,6 +19,7 @@ import { loadMcpConfig } from "../tools/mcp.js";
 import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { providerForModel, usesClaudeSubscription } from "./brains/label.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
@@ -28,6 +29,7 @@ import {
   finishWithoutModel,
   logRun,
   outOfTime,
+  persistTranscriptFile,
   type RunAgentOptions,
   type RunResult,
   type RunServices,
@@ -39,8 +41,9 @@ import { pluginHooks } from "./sdk/plugin-hooks.js";
 import { claudeCode, claudeCodeProblem, sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
 import { runRuntimeTool, type RunEffects } from "./sdk/run-tool.js";
 import { runtimeToolset, type RuntimeToolset } from "./sdk/runtime-tools.js";
+import { SavedOutput } from "./sdk/saved-output.js";
 import { SdkToolLog } from "./sdk/tool-log.js";
-import { listsTool, READ_TOOLS, sdkTools, WRITE_TOOLS } from "./sdk/tool-names.js";
+import { listsTool, READ_TOOLS, RUN_TOOLS, sdkTools, WRITE_TOOLS } from "./sdk/tool-names.js";
 import { storedTotal, tokensJson } from "./sdk/usage.js";
 import type { SeenLinks } from "./seen-links.js";
 import { installedSkills } from "./skills.js";
@@ -137,7 +140,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const session = loadSdkSession(db, inboxId, sessionKey);
   const run = await openRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
   const { agent, fresh } = run;
-  const model = agent?.model ?? config.anthropicModel;
+  const model = claudeModel(agent) ?? config.anthropicModel;
   opts.runSpan?.set({
     "nightporter.tainted": run.taint.value,
     "gen_ai.provider.name": "anthropic",
@@ -203,13 +206,24 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
       saveAbortedUsage(run, conversation);
       throw caught;
     }
-    if (run.effects.deferredId === undefined) conversation.error = errorMessage(late ?? caught);
+    // After a result that reports an error the SDK throws as well, and then does not say which kind it was.
+    if (run.effects.deferredId === undefined)
+      conversation.error = late?.message ?? conversation.error ?? errorMessage(caught);
   } finally {
     calls.close();
     clearTimeout(wall);
     opts.signal?.removeEventListener("abort", onAbort);
   }
   return commitRun(run, conversation, prompt, earlier);
+}
+
+/** The model an agent file names. For one of another provider the main model answers, as in the native engine without its key. */
+function claudeModel(agent: AgentDefinition | undefined): string | undefined {
+  const model = agent?.model;
+  if (!model) return undefined;
+  // OpenRouter's names begin with the vendor.
+  const provider = providerForModel(model) ?? (model.includes("/") ? "openrouter" : "anthropic");
+  return provider === "anthropic" ? model : undefined;
 }
 
 function loadSdkSession(
@@ -300,6 +314,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     calls,
     folders: new Map<string, string>(),
     taints: new Map<string, boolean>(),
+    saved: new SavedOutput(),
   };
   const logResult = calls.resultHook(
     (name) => readsUntrusted(name, config) || BROWSER_TOOLS.has(name) || name === "read_email_attachment",
@@ -317,6 +332,8 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
   mkdirSync(sdkHome, { recursive: true });
   return {
     cwd: config.workspaceDir,
+    // Without a title the SDK asks a model for one, for every new session.
+    title: sessionKey,
     settingSources: [],
     permissionMode: "default",
     hooks: {
@@ -339,7 +356,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     }),
     // A subagent can only have tools the session offers, so an agent that may start one gets
     // the full set offered; the hook still holds the agent itself to its list.
-    ...(agentTools && !listsTool(agentTools, "Agent") ? { tools: sdkTools(agentTools) } : {}),
+    tools: agentTools && !listsTool(agentTools, "Agent") ? sdkTools(agentTools) : [...RUN_TOOLS],
     agents: Object.fromEntries(
       [...run.agents.values()].map((item) => [
         item.name,
@@ -347,7 +364,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
           description: item.description,
           prompt: item.prompt,
           ...(item.tools ? { tools: sdkTools(item.tools, toolset.forSubagents) } : {}),
-          ...(item.model ? { model: item.model } : {}),
+          model: claudeModel(item) ?? "inherit",
           ...(item.maxTurns ? { maxTurns: item.maxTurns } : {}),
         },
       ]),
@@ -485,8 +502,14 @@ function saveAbortedUsage({ opts, guard }: SdkRun, conversation: SdkConversation
   );
 }
 
+/** What the operator does about a plan's token that ran out, was revoked or was pasted wrong. The event waits for it. */
+const NEW_TOKEN =
+  "sign-in needed: Claude does not accept the token of your plan. Make a new one with `claude setup-token` and enter it on the Models screen";
+
 function outcomeOf({ effects, isTask, opts }: SdkRun, { error, apiFailure, finalText }: SdkConversation): RunOutcome {
   if (effects.deferredId) return { type: "deferred", deferredId: effects.deferredId, summary: "approval required" };
+  if (error && apiFailure === "authentication_failed" && usesClaudeSubscription(opts.config))
+    return { type: "error", error: `claude-agent-sdk: ${NEW_TOKEN} (${error})` };
   if (error) return { type: "error", error: `claude-agent-sdk: ${apiFailure ? `${apiFailure}: ` : ""}${error}` };
   if (effects.notified) return { type: "notified", body: effects.notified };
   if (effects.silenceReason === undefined && finalText.trim() && readsReply(opts.events)) return { type: "answered" };
@@ -517,6 +540,7 @@ function commitRun(
     if (outcome.type !== "error") run.routine?.onDone?.();
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
+    persistTranscriptFile(config, sessionKey, events, transcript, outcome);
     logRun(db, { inboxId, sessionKey, events, outcome, usage, agent: agent?.name });
     if (task)
       reportTask(db, config, {

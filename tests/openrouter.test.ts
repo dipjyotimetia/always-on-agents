@@ -190,6 +190,21 @@ describe("OpenRouter brain", () => {
       );
     expect(failures).toEqual(["outage", "error", "outage"]);
   });
+
+  it("says what the provider behind OpenRouter answered, inside a reply and with a status of its own", async () => {
+    const router = new FakeOpenRouter();
+    await signIn(router);
+    const error = {
+      code: 400,
+      message: "Provider returned error",
+      metadata: { provider_name: "DeepSeek", raw: JSON.stringify({ error: { message: "Tool name is too long" } }) },
+    };
+    const told = "Provider returned error (DeepSeek: Tool name is too long)";
+    router.replies.push({ error });
+    await expect(createOpenRouterBrain(config, "a/b", router.fetch).complete(input)).rejects.toThrow(told);
+    const refuse = () => Promise.resolve(Response.json({ error }, { status: 400 }));
+    await expect(createOpenRouterBrain(config, "a/b", refuse).complete(input)).rejects.toThrow(told);
+  });
 });
 
 describe("signing in while the agent runs", () => {

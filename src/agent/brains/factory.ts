@@ -22,7 +22,7 @@ import { OPENAI_API } from "../../core/config-checks.js";
 import { KEY_FIELDS } from "../../core/stored-keys.js";
 import { errorMessage } from "../../util/errors.js";
 import { failureKind, SignInNeeded } from "../../util/failures.js";
-import { isRecord } from "../../util/json.js";
+import { isRecord, parseJsonObject, recordOrEmpty } from "../../util/json.js";
 import { log } from "../../ops/log.js";
 import { countIncident } from "../../ops/telemetry/metrics.js";
 import { spanEvent } from "../../ops/telemetry/spans.js";
@@ -37,7 +37,7 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
     label: { provider, model },
     async complete(input) {
       const output = await brain.complete(input).catch((error: unknown) => {
-        throw withoutPage(error);
+        throw readable(error);
       });
       return { ...output, provider: output.provider ?? provider, model: output.model ?? model };
     },
@@ -46,13 +46,21 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
 
 /**
  * What stands in front of a provider answers an outage with a web page, and the SDKs put all of it in the
- * message, which the operator reads in the chat. Its title says what matters. The error stays the same one.
+ * message, which the operator reads in the chat. Its title says what matters. Gemini's SDK does the same with
+ * the JSON of an error, whose own message says what matters. The error stays the same one.
  */
-function withoutPage(error: unknown): unknown {
-  if (!(error instanceof Error) || !/<(!doctype html|html)\b/i.test(error.message)) return error;
+function readable(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const { error: answer } = parseJsonObject(error.message);
+  const { code, status, message } = recordOrEmpty(answer);
+  if (typeof message === "string") {
+    error.message = [code, status, message].filter(Boolean).join(" ");
+    return error;
+  }
+  if (!/<(!doctype html|html)\b/i.test(error.message)) return error;
   const title = /<title[^>]*>([^<]{1,200})/i.exec(error.message)?.[1]?.replaceAll(/\s+/g, " ").trim();
-  const status = "status" in error && typeof error.status === "number" ? `${error.status} ` : "";
-  error.message = `${status}the server answered with a web page${title ? `: ${title}` : ""}`;
+  const number = "status" in error && typeof error.status === "number" ? `${error.status} ` : "";
+  error.message = `${number}the server answered with a web page${title ? `: ${title}` : ""}`;
   return error;
 }
 

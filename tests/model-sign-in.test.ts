@@ -452,14 +452,26 @@ describe("which credential pays", () => {
     });
   });
 
-  it("lets a message wait when the Claude plan is used up", async () => {
+  it.each([
+    {
+      why: "is used up",
+      error: "rate_limit",
+      text: "You've hit your session limit · resets 3pm",
+      told: "session limit",
+    },
+    {
+      why: "has a token that Claude no longer accepts",
+      error: "authentication_failed",
+      text: "Failed to authenticate. API Error: 401 OAuth token has expired.",
+      told: "claude setup-token",
+    },
+  ])("lets a message wait when the Claude plan $why", async ({ error, text, told }) => {
     const runtime = createRuntime({ config: { dataDir: path.join(root, "sdk"), brain: "mock" } });
     try {
       const { event } = insertEvent(runtime.db, { source: "operator", sourceId: "1", payload: { text: "hi" } });
-      const text = "You've hit your session limit · resets 3pm";
       const { outcome } = await runSdkAgent({
         db: runtime.db,
-        config: runtime.config,
+        config: { ...runtime.config, engine: "claude-agent-sdk", claudeOauthToken: "sk-ant-oat01-x" },
         brain: runtime.brain,
         services: runtime.services(),
         inboxId: "default",
@@ -470,13 +482,13 @@ describe("which credential pays", () => {
           yield {
             type: "assistant",
             parent_tool_use_id: null,
-            error: "rate_limit",
+            error,
             message: { id: "m", model: "<synthetic>", content: [{ type: "text", text }], usage: {} },
           } as unknown as SDKMessage;
           throw new Error(`Claude Code returned an error result: ${text}`);
         },
       });
-      expect(outcome).toMatchObject({ type: "error", error: expect.stringContaining("rate_limit") });
+      expect(outcome).toMatchObject({ type: "error", error: expect.stringContaining(told) });
       expect(failureKind(outcome.type === "error" ? outcome.error : "")).toBe("outage");
     } finally {
       await runtime.close();

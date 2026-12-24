@@ -9,6 +9,8 @@ type OpenCall = {
   args: Record<string, unknown>;
   agent: string;
   tainted: boolean;
+  /** Reads what the SDK saved for this conversation, which is in DATA_DIR. */
+  savedOutput?: boolean;
   started: number;
   reason?: string | undefined;
 };
@@ -41,7 +43,7 @@ export class SdkToolLog {
 
   open(
     id: string,
-    call: { tool: string; args: Record<string, unknown>; agent?: string | undefined; tainted: boolean },
+    call: Pick<OpenCall, "tool" | "args" | "tainted" | "savedOutput"> & { agent?: string | undefined },
   ): void {
     this.#open.set(id, { ...call, agent: call.agent ?? this.#opts.agent, started: Date.now() });
   }
@@ -69,6 +71,7 @@ export class SdkToolLog {
       durationMs: Date.now() - call.started,
       output,
       redact,
+      ownFile: call.savedOutput,
     });
   }
 
