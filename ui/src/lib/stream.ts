@@ -7,13 +7,14 @@ import { createSseParser } from "./sse.js";
 import { routeUrl, streamRoute } from "../../../src/http/ui/contract.js";
 
 /**
- * The live feed: GET /api/stream?since=<seq> read with fetch, so the auth
+ * The live feed: GET /api/stream?since=<seq>&epoch=<epoch> read with fetch, so the auth
  * header applies. The server pings every 15 seconds; 45 seconds of silence
  * drops the connection, and so does a connect that takes over 15. Reconnects back off from 1 to 15 seconds.
  */
 
 export type StreamHandlers = {
-  since(): number;
+  /** The last event seen, and the epoch it was counted in (empty before the first hello). */
+  since(): { since: number; epoch: string };
   onHello(hello: StreamHello): void;
   onEvent(event: LiveEvent): void;
   onChanged(topics: ChangeTopic[]): void;
@@ -63,7 +64,7 @@ export function openStream(handlers: StreamHandlers): () => void {
   };
 
   const read = async (attempt: AbortSignal, arm: () => void): Promise<"again" | "stop"> => {
-    const res = await fetch(routeUrl(streamRoute, { query: { since: handlers.since() } }), {
+    const res = await fetch(routeUrl(streamRoute, { query: handlers.since() }), {
       headers: authHeaders(),
       signal: attempt,
       cache: "no-store",

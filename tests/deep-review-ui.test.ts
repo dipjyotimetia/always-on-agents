@@ -396,7 +396,7 @@ describe("a lost connection", () => {
     const seen: string[] = [];
     const none = () => undefined;
     const stop = openStream({
-      since: () => 0,
+      since: () => ({ since: 0, epoch: "" }),
       onHello: none,
       onEvent: none,
       onChanged: none,

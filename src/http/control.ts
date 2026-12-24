@@ -852,7 +852,7 @@ export async function handleControl(
         : "operator-secret";
 
   if (method === "GET" && url.pathname === streamRoute.path) {
-    const { since } = parse(streamRoute.query, Object.fromEntries(url.searchParams));
+    const { since, epoch } = parse(streamRoute.query, Object.fromEntries(url.searchParams));
     stream(
       deps.live,
       changeWatcher(deps),
@@ -861,7 +861,7 @@ export async function handleControl(
       operator.via !== "tailscale" && operator.expiresAt !== undefined
         ? () => Boolean(activeSession(deps, req))
         : undefined,
-      since,
+      epoch === undefined || epoch === deps.live?.epoch ? since : 0,
     );
     return true;
   }

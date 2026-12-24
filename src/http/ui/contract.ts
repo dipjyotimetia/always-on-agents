@@ -817,7 +817,8 @@ export function isControlRouteName(value: string): value is ControlRouteName {
 export const streamRoute = route({
   method: "GET",
   path: "/api/stream",
-  query: z.object({ since: int(0, Number.MAX_SAFE_INTEGER, 0) }),
+  /** `epoch` is the one `since` was counted in: after a restart the numbers begin again, so everything is new. */
+  query: z.object({ since: int(0, Number.MAX_SAFE_INTEGER, 0), epoch: optionalText }),
   returns: returns<StreamHello>(),
 });
 
