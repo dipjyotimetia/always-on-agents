@@ -344,8 +344,7 @@ export function useAction<TArgs, TResult>(options: {
     onError: (error) => {
       toast(errorText(error), true);
       // Refused because it changed or went away meanwhile: show what is there now, also where no change is announced.
-      if (error instanceof ApiError && (error.status === 404 || error.status === 409))
-        invalidate(client, [keys.dashboard, ...options.invalidates]);
+      if (error instanceof ApiError && error.status < 500) invalidate(client, [keys.dashboard, ...options.invalidates]);
     },
   });
   const { isPending } = mutation;
