@@ -5,7 +5,7 @@ The [standalone executable](../operations.md#standalone-executable) runs on Appl
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
+curl -fsSL https://dipjyotimetia.github.io/nightporter/install.sh | bash
 ```
 
 It asks for a model provider and offers to run the agent in the background with nightly updates. For checkpoints and file search, also install git and ripgrep:

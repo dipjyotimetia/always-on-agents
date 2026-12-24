@@ -18,7 +18,7 @@ It does not run as a plain Windows program, and says so when you try. Its protec
 In PowerShell, not as administrator:
 
 ```powershell
-irm https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.ps1 | iex
+irm https://dipjyotimetia.github.io/nightporter/install.ps1 | iex
 ```
 
 [The script](../../scripts/install.ps1) checks that WSL is ready and says what to do when it is not. Then it runs [`install.sh`](../operations.md#standalone-executable) in your default distribution, which asks for a model provider and offers to run the agent in the background. Say yes to that. `$env:NIGHTPORTER_WSL_DISTRO = 'NAME'` chooses another distribution.

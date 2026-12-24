@@ -1,7 +1,7 @@
 <#
 Install Nightporter on Windows, inside WSL 2.
 
-  irm https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.ps1 | iex
+  irm https://dipjyotimetia.github.io/nightporter/install.ps1 | iex
 
 The agent needs a Unix system for its protections, so on Windows it lives in a WSL 2
 distribution. This checks that one is ready, runs scripts/install.sh in it, and keeps the
@@ -52,7 +52,7 @@ function Install-Nightporter {
 
   Write-Host "Installing in the WSL distribution $name..."
   if (-not $env:NIGHTPORTER_INSTALL_URL) {
-    $env:NIGHTPORTER_INSTALL_URL = 'https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh'
+    $env:NIGHTPORTER_INSTALL_URL = 'https://dipjyotimetia.github.io/nightporter/install.sh'
   }
   $before = $env:WSLENV
   $env:WSLENV = (@($before, 'NIGHTPORTER_INSTALL_URL', 'NIGHTPORTER_VERSION', 'NIGHTPORTER_NO_INIT', 'NIGHTPORTER_RELEASE_BASE') |

@@ -15,13 +15,13 @@
 Without cloning the repository:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/setup.sh | bash
+curl -fsSL https://dipjyotimetia.github.io/nightporter/setup.sh | bash
 ```
 
 Read the script first if you prefer: download it, look at it, then run it with `bash setup.sh`. Pass options after `bash -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/setup.sh | bash -s -- --with-observability
+curl -fsSL https://dipjyotimetia.github.io/nightporter/setup.sh | bash -s -- --with-observability
 ```
 
 From a clone:

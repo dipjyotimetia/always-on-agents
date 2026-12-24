@@ -13,6 +13,8 @@ const REPOSITORY = "https://github.com/dipjyotimetia/nightporter";
 const WEBSITE = "https://dipjyotimetia.github.io/nightporter";
 /** What site/ gives to the website as it is. The rest of it is for the build. */
 const COPIED = ["index.html", "styles.css", "docs.css", "script.js", "assets"];
+/** Scripts from scripts/ at the root of the website, which gives the install commands a short address. */
+const INSTALLERS = ["install.sh", "install.ps1", "setup.sh"];
 
 type Heading = { level: number; id: string; html: string };
 type Doc = { source: string; page: string; label: string };
@@ -197,6 +199,7 @@ async function buildDiagrams(): Promise<void> {
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 for (const name of COPIED) cpSync(join(ROOT, "site", name), join(OUT, name), { recursive: true });
+for (const name of INSTALLERS) cpSync(join(ROOT, "scripts", name), join(OUT, name));
 cpSync(join(ROOT, "docs", "assets"), join(OUT, "docs", "assets"), { recursive: true });
 const pages = buildDocs();
 await buildDiagrams();
