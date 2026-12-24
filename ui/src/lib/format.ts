@@ -90,6 +90,7 @@ export function tone(status: string | null | undefined): Tone {
       "executed_approval",
       "active",
       "notified",
+      "answered",
       "approved",
       "completed",
       "allow",

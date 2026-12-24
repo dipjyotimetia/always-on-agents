@@ -5,7 +5,7 @@ type ProcessOptions = {
   cwd: string;
   env: Record<string, string>;
   timeoutMs: number;
-  /** Bytes kept of each stream. */
+  /** Bytes kept of each stream, half from its start and half from its end. */
   outputLimit: number;
   /** Only reported in the result: the caller builds the sandbox into the command. */
   sandboxed: boolean;
@@ -15,6 +15,53 @@ type ProcessOptions = {
   /** Runs when the process was cut off, for what killing it leaves behind. */
   cleanup?: () => Promise<void>;
 };
+
+/** The first and the last bytes of a stream, within a limit: what a program says about its errors comes last. */
+class StartAndEnd {
+  /** How many bytes are left out so far. */
+  left = 0;
+  private readonly limit: number;
+  private readonly start: Buffer[] = [];
+  private readonly end: Buffer[] = [];
+  private startSize = 0;
+  private endSize = 0;
+
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  add(chunk: Buffer): void {
+    const head = chunk.subarray(0, Math.max(0, Math.ceil(this.limit / 2) - this.startSize));
+    const rest = chunk.subarray(head.length);
+    this.startSize += head.length;
+    this.endSize += rest.length;
+    if (head.length > 0) this.start.push(head);
+    if (rest.length > 0) this.end.push(rest);
+    for (let over = this.endSize - Math.floor(this.limit / 2); over > 0;) {
+      const oldest = this.end.shift();
+      if (!oldest) break;
+      if (oldest.length > over) this.end.unshift(oldest.subarray(over));
+      const dropped = Math.min(over, oldest.length);
+      this.left += dropped;
+      this.endSize -= dropped;
+      over -= dropped;
+    }
+  }
+
+  text(): string {
+    const start = Buffer.concat(this.start);
+    const end = Buffer.concat(this.end);
+    // Joined first, so that a character on the boundary stays whole.
+    if (this.left === 0) return Buffer.concat([start, end]).toString("utf8");
+    // Whole lines only: half of one can read as something else, and half of a secret is not recognised as one.
+    const lastBreak = start.lastIndexOf(10);
+    const firstBreak = end.indexOf(10);
+    const head = lastBreak === -1 ? start : start.subarray(0, lastBreak + 1);
+    const tail = firstBreak === -1 ? end : end.subarray(firstBreak + 1);
+    const left = this.left + start.length - head.length + end.length - tail.length;
+    return `${head.toString("utf8")}\n[${left} bytes left out here]\n${tail.toString("utf8")}`;
+  }
+}
 
 export async function runProcess(
   file: string,
@@ -33,16 +80,13 @@ export async function runProcess(
     child.stdin?.on("error", () => undefined).end(input);
     let truncated = false;
     let timedOut = false;
-    // Bound bytes per stream, including when UTF-8 spans multiple chunks.
     const capture = (stream: typeof child.stdout) => {
-      const chunks: Buffer[] = [];
-      let remaining = outputLimit;
+      const kept = new StartAndEnd(outputLimit);
       stream?.on("data", (chunk: Buffer) => {
-        if (chunk.length > remaining) truncated = true;
-        if (remaining > 0) chunks.push(chunk.subarray(0, remaining));
-        remaining = Math.max(0, remaining - chunk.length);
+        kept.add(chunk);
+        if (kept.left > 0) truncated = true;
       });
-      return () => Buffer.concat(chunks).toString("utf8");
+      return () => kept.text();
     };
     const stdout = capture(child.stdout);
     const stderr = capture(child.stderr);

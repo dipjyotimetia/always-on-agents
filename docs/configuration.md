@@ -239,7 +239,7 @@ The per-run and per-day limits must be above 0: `0` stops startup, since it woul
 | `MAX_TURNS_PER_RUN` | `40` | Model turns per run. |
 | `MAX_TOKENS_PER_RUN` | `400000` | Tokens per run. Every model call sends the conversation again, and each time counts. |
 | `CONTEXT_MAX_TOKENS` | `80000` | About how many tokens of conversation one model call may carry, at least 4000, counted as four characters each. The instructions and tools come on top, and code or languages other than English take more tokens than counted, so keep it near half of what the model can read. Lower it for a small local model. Native engine only; see [Compaction](tools-and-agents.md#memory-skills-and-checkpoints). |
-| `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds, at least 1000. |
+| `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds, at least 1000. A run that uses it up is not tried again by itself: you get a message, and the conversation keeps what it did, so you can tell the agent to go on. When the model never answered in that time, the run is tried again. |
 | `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. When this or the token limit is used up, queued work waits until midnight UTC; you get one message about it and the control UI shows it. |
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `OPERATOR_RESERVE_PERCENT` | `20` | The part of both daily limits that is kept for you, from 0 to 90. Once background work (routines, webhooks, email, tasks) has used the rest, it waits until midnight UTC and you get one message about it, while your own messages and approvals still run. Your messages count toward the limits too. `0` shares the whole day. A spend wallet has no such reserve. |

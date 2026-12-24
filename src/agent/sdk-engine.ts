@@ -20,7 +20,7 @@ import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
-import { eventLinks, eventsTainted, startedBy } from "./event-trust.js";
+import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { contextNote, withPromptHooks } from "./plugin-hooks.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
@@ -478,10 +478,11 @@ function saveAbortedUsage({ opts, guard }: SdkRun, conversation: SdkConversation
   );
 }
 
-function outcomeOf({ effects, isTask }: SdkRun, { error, apiFailure }: SdkConversation): RunOutcome {
+function outcomeOf({ effects, isTask, opts }: SdkRun, { error, apiFailure, finalText }: SdkConversation): RunOutcome {
   if (effects.deferredId) return { type: "deferred", deferredId: effects.deferredId, summary: "approval required" };
   if (error) return { type: "error", error: `claude-agent-sdk: ${apiFailure ? `${apiFailure}: ` : ""}${error}` };
   if (effects.notified) return { type: "notified", body: effects.notified };
+  if (effects.silenceReason === undefined && finalText.trim() && readsReply(opts.events)) return { type: "answered" };
   const quiet = isTask ? "task report delivered to the parent session" : "no message produced";
   return { type: "silence", reason: effects.silenceReason ?? quiet };
 }

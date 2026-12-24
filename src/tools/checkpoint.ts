@@ -23,6 +23,8 @@ function gitOptions(config: Config, maxBuffer = 16_000_000) {
     encoding: "utf8" as const,
     timeout: 60_000,
     maxBuffer,
+    // git takes "." and the names it lists from here. Someone may call it from a folder inside the workspace.
+    cwd: existsSync(config.workspaceDir) ? config.workspaceDir : "/",
     env: {
       PATH: systemPath,
       GIT_AUTHOR_NAME: "nightporter",
@@ -38,9 +40,18 @@ function gitOptions(config: Config, maxBuffer = 16_000_000) {
 type GitResult = { ok: boolean; code: number | string | null; out: string; stdout: string };
 
 /** Never synchronous: a large workspace can take seconds, and a blocked event loop would miss lease renewals. */
-function git(config: Config, args: string[], input = ""): Promise<GitResult> {
-  return runGit(config, gitArgs(config, args), args, input);
+async function git(config: Config, args: string[], input = ""): Promise<GitResult> {
+  const until = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    const result = await runGit(config, gitArgs(config, args), args, input);
+    if (result.ok || !LOCKED.test(result.out) || Date.now() > until) return result;
+    await Bun.sleep(100);
+  }
 }
+
+/** Another process is at work in the store, such as `nightporter checkpoint diff` beside the service: it soon ends. */
+const LOCKED = /\.lock': File exists/;
+const LOCK_WAIT_MS = 3_000;
 
 function runGit(config: Config, argv: string[], args: string[], input = ""): Promise<GitResult> {
   return new Promise((resolve) => {
@@ -194,22 +205,32 @@ function tooLarge(config: Config, names: string[]): LeftOut {
 }
 
 /** Longer than any git call here may take (see gitOptions). */
-const STALE_LOCK_MS = 90_000;
+const STALE_MS = 90_000;
 
-/** A git killed with the runtime, or by a power cut, leaves its lock files, and every later checkpoint would fail on them. */
-function clearStaleLocks(config: Config): void {
-  for (const dir of [storeDir(config), checkpointRefs(config)]) {
-    if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir).filter((item) => item.endsWith(".lock"))) {
+/**
+ * A git killed with the runtime, by a power cut or because it took too long leaves files behind. Every later
+ * checkpoint would fail on its locks, and the half-written copy of a large file stays for each try.
+ */
+function clearLeftovers(config: Config): void {
+  const objects = path.join(storeDir(config), "objects");
+  const kinds: [dir: string, leftover: RegExp][] = [
+    [storeDir(config), /\.lock$/],
+    [checkpointRefs(config), /\.lock$/],
+    ...namesIn(objects).map((name): [string, RegExp] => [path.join(objects, name), /^\.?tmp_/]),
+  ];
+  for (const [dir, leftover] of kinds) {
+    for (const name of namesIn(dir).filter((item) => leftover.test(item))) {
       const file = path.join(dir, name);
       const stat = statSync(file, { throwIfNoEntry: false });
-      if (stat && Date.now() - stat.mtimeMs > STALE_LOCK_MS) rmSync(file, { force: true });
+      if (stat?.isFile() && Date.now() - stat.mtimeMs > STALE_MS) rmSync(file, { force: true });
     }
   }
 }
 
+const namesIn = (dir: string) => (statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(dir) : []);
+
 async function stage(config: Config): Promise<LeftOut | undefined> {
-  clearStaleLocks(config);
+  clearLeftovers(config);
   const steps = updateIndex(config);
   let next = steps.next();
   while (!next.done) next = steps.next(await git(config, ...next.value));
@@ -325,8 +346,8 @@ async function findCheckpoint(config: Config, id: string): Promise<CheckpointRow
 }
 
 /**
- * Files that a restore would replace although the checkpoint just taken does not hold them as they are: git may
- * not read them, or they are in a repository that was left out. That copy is the only one.
+ * What a restore would replace although the checkpoint just taken does not hold it as it is: `.gitignore` names it,
+ * git may not read it, or it is in a repository that was left out. That copy is the only one.
  */
 async function unsavedFiles(config: Config, id: string, file: string | undefined): Promise<string[]> {
   const only = file === undefined ? [] : ["--", file];
@@ -336,26 +357,57 @@ async function unsavedFiles(config: Config, id: string, file: string | undefined
   if (!changed.ok || !restored.ok || !listed.ok) throw new InputError("the workspace could not be compared", 409);
   const saved = new Set(listed.stdout.split("\0").map((line) => line.slice(line.indexOf("\t") + 1)));
   // A deleted file counts as modified, and there is nothing of it to lose.
-  return [...fields(changed.stdout), ...fields(restored.stdout).filter((name) => !saved.has(name))].filter((name) =>
-    inTheWay(config, name, saved),
-  );
+  const names = [...fields(changed.stdout), ...fields(restored.stdout).filter((name) => !saved.has(name))];
+  return [...new Set(names.flatMap((name) => inTheWay(config, name, saved)))];
 }
 
-/** Whether something is at a path, or in place of a folder on the way to it, that is not saved. */
-function inTheWay(config: Config, name: string, saved: ReadonlySet<string>): boolean {
+/** What is at a path, in it, or in place of a folder on the way to it, and is not saved. */
+function inTheWay(config: Config, name: string, saved: ReadonlySet<string>): string[] {
   const parts = name.split("/");
   for (let depth = 1; depth <= parts.length; depth++) {
     const at = parts.slice(0, depth).join("/");
     try {
       const stat = lstatSync(path.join(config.workspaceDir, at), { throwIfNoEntry: false });
-      if (!stat) return false;
-      if (depth < parts.length && !stat.isDirectory()) return !saved.has(at);
+      if (!stat) return [];
+      if (depth === parts.length) return stat.isDirectory() ? unsavedIn(config, at, saved) : [name];
+      if (!stat.isDirectory()) return saved.has(at) ? [] : [at];
     } catch {
-      return true; // a folder that may not be opened
+      return [name]; // a folder that may not be opened
     }
   }
-  return true;
+  return [];
 }
+
+/** git replaces a folder by a file with all that is in it. */
+function unsavedIn(config: Config, folder: string, saved: ReadonlySet<string>): string[] {
+  return readdirSync(path.join(config.workspaceDir, folder), { withFileTypes: true }).flatMap((entry) => {
+    const name = `${folder}/${entry.name}`;
+    // A checkpoint never holds these two, and naming their files would help nobody.
+    if (entry.name === ".git" || entry.name === "node_modules" || !entry.isDirectory())
+      return saved.has(name) ? [] : [name];
+    return unsavedIn(config, name, saved);
+  });
+}
+
+/** Add files that `.gitignore` names to the checkpoint just taken, so that a restore may replace them. */
+async function saveAsWell(config: Config, names: string[]): Promise<string | undefined> {
+  const from = ["--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"];
+  const files = names.filter((name) => !/(^|\/)(\.git|node_modules)$/.test(name));
+  await git(config, ["--literal-pathspecs", "add", "--force", ...from], lines(files));
+  const steps = dropSubmodules();
+  let next = steps.next();
+  while (!next.done) next = steps.next(await git(config, ...next.value));
+  if (next.value === undefined) return undefined;
+  if (!(await git(config, ["commit", "--quiet", "--amend", "--no-edit", "--allow-empty", "--no-verify"])).ok)
+    return undefined;
+  const head = await git(config, ["rev-parse", "--short", "HEAD"]);
+  return head.ok ? head.out : undefined;
+}
+
+const nothingToRestore = (id: string, file: string | undefined) =>
+  file === undefined
+    ? `the workspace was empty at checkpoint ${id}, so there is nothing to restore; files made since then stay`
+    : `checkpoint ${id} does not hold ${file || "a file without a name"}, so nothing was restored`;
 
 /**
  * Restore the workspace (or one file) to a checkpoint. A new checkpoint is taken first,
@@ -364,16 +416,26 @@ function inTheWay(config: Config, name: string, saved: ReadonlySet<string>): boo
 export function rollback(config: Config, id: string, file?: string): Promise<{ savedAs: string | null }> {
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
-    const saved = config.checkpoints ? await snapshot(config, `before rollback to ${id}`) : null;
-    const unsaved = saved ? await unsavedFiles(config, id, file) : [];
+    const held = await git(config, ["ls-tree", "-r", "--name-only", "-z", id, "--", file ?? "."]);
+    if (!held.stdout) throw new InputError(nothingToRestore(id, file), 409);
+    let saved = config.checkpoints ? (await snapshot(config, `before rollback to ${id}`))?.id : null;
+    let unsaved = saved ? await unsavedFiles(config, id, file) : [];
+    if (unsaved.length > 0) {
+      saved = await saveAsWell(config, unsaved);
+      unsaved = await unsavedFiles(config, id, file);
+    }
     if (saved === undefined || unsaved.length > 0)
       throw new InputError(
         `the workspace as it is now could not be saved first, so nothing was restored${unsaved.length > 0 ? ` (not in a checkpoint: ${unsaved.join(", ").slice(0, 300)})` : ""}`,
         409,
       );
     const result = await git(config, ["--literal-pathspecs", "checkout", id, "--", file ?? "."]);
-    if (!result.ok) throw new InputError(result.out || "the checkpoint could not be restored", 409);
-    return { savedAs: saved?.id ?? null };
+    if (!result.ok)
+      throw new InputError(
+        `not everything could be restored: ${result.out.slice(0, 500)}${saved ? `\nThe workspace as it was before this is checkpoint ${saved}` : ""}`,
+        409,
+      );
+    return { savedAs: saved };
   });
 }
 
@@ -381,7 +443,9 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
 export function diffCheckpoint(config: Config, id: string): Promise<string> {
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
-    return (await stage(config)) ? (await git(config, ["diff", ...PLAIN_DIFF, "--stat", id])).out : "";
+    const diff = (await stage(config)) ? await git(config, ["diff", ...PLAIN_DIFF, "--stat", id]) : undefined;
+    if (!diff?.ok) throw new InputError("the workspace could not be compared with this checkpoint", 409);
+    return diff.stdout.trimEnd();
   });
 }
 

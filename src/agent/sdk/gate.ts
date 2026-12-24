@@ -279,11 +279,13 @@ export function readsUntrusted(name: string, config: Config): boolean {
   );
 }
 
-/** Save the workspace before a call that may change files in it. */
-async function saveBefore(config: Config, name: string, input: Record<string, unknown>): Promise<void> {
+/** Save the workspace before a call that may change files in it. Returns what it could not save, if anything. */
+async function saveBefore(config: Config, name: string, input: Record<string, unknown>): Promise<string> {
   const command = name === "Bash" ? argText(input, "command") : undefined;
-  if (command === undefined ? !WRITE_TOOLS.has(name) : onlyReads(command)) return;
-  await checkpointNote(config, `before ${name} ${command?.slice(0, 120) ?? argText(input, "file_path")}`);
+  if (command === undefined ? !WRITE_TOOLS.has(name) : onlyReads(command)) return "";
+  const label = `before ${name} ${command?.slice(0, 120) ?? argText(input, "file_path")}`;
+  const note = await checkpointNote(config, label);
+  return /^\(checkpoint \w+\)$/.test(note) ? "" : note;
 }
 
 /**
@@ -337,9 +339,9 @@ export function createPolicyHook(opts: {
     }
     if (verdict.decision === "allow") {
       // Here and not in the gate, which the SDK may skip for a sandboxed command.
-      if (name === "Bash") await saveBefore(opts.config, name, args);
+      const unsaved = name === "Bash" ? await saveBefore(opts.config, name, args) : "";
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
-      return {};
+      return unsaved ? { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: unsaved } } : {};
     }
     if (verdict.decision === "deny") opts.calls?.end(input.tool_use_id, "denied", verdict.reason);
     return {

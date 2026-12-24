@@ -4,11 +4,20 @@ import { noteFileWritten, readsUntrustedFile } from "../policy/untrusted-files.j
 import { readsAttachments } from "../tools/attachments.js";
 import { onlyReads } from "../policy/policy.js";
 import { checkpointNote } from "../tools/checkpoint.js";
-import { editFileTool, listDirTool, lockWorkspace, readFileTool, searchFilesTool, writeFileTool } from "../tools/fs.js";
+import {
+  editFileTool,
+  listDirTool,
+  lockWorkspace,
+  readFileTool,
+  resolveForWrite,
+  searchFilesTool,
+  writeFileTool,
+} from "../tools/fs.js";
 import { outlineFileTool } from "../tools/outline.js";
-import { commandsReachNetwork, formatCommandResult, runCommand } from "../tools/sandbox.js";
+import { commandsReachNetwork, formatCommandResult, runCommand, workspaceCwd } from "../tools/sandbox.js";
 import { webSearch } from "../tools/search.js";
 import { webFetch } from "../tools/web.js";
+import { errorMessage } from "../util/errors.js";
 import { numberField, stringField } from "../util/json.js";
 import { isSystemTool, type SystemToolName } from "./tool-sets.js";
 import type { TargetCheck } from "./verdict.js";
@@ -62,6 +71,22 @@ export async function executeSystemTool(
     signal?.throwIfAborted();
     return runSystemTool(config, name, args, signal, refused);
   });
+}
+
+/** Why a call fails however the operator decides, so that they are not asked about it. */
+export function neverRuns(config: Config, name: string, args: Record<string, unknown>): string | undefined {
+  const str = (key: string) => stringField(args, key) ?? "";
+  try {
+    if (name === "write_file" || name === "edit_file") resolveForWrite(config, str("path"));
+    if (name === "run_command") {
+      if (!str("command").trim()) return "command is required";
+      workspaceCwd(config, str("cwd") || ".");
+    }
+    if (name === "web_fetch" && !/^https?:$/.test(new URL(str("url")).protocol)) return "only http and https URLs";
+    return undefined;
+  } catch (error) {
+    return errorMessage(error);
+  }
 }
 
 async function runSystemTool(

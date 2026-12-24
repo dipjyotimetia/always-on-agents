@@ -25,7 +25,7 @@ import {
 import { dispatchSecretFill, dispatchSecretUse } from "./dispatch-secrets.js";
 import { contextNote } from "./plugin-hooks.js";
 import { runDelegation } from "./subagents.js";
-import { executeSystemTool, noteWrite, returnsUntrusted } from "./system-tools.js";
+import { executeSystemTool, neverRuns, noteWrite, returnsUntrusted } from "./system-tools.js";
 import { argumentProblem, executeTool, withMeaning } from "./tool-registry.js";
 import { ALWAYS_DEFERS, SECRET_TOOLS, SYSTEM_TOOLS, WEB_RESULT_TOOLS } from "./tool-sets.js";
 import { tracedTool } from "./traced.js";
@@ -211,7 +211,10 @@ async function deferToOperator(ctx: DispatchContext, call: ToolCall, reason: str
   // Its subagents work inside this run, which ends when a call waits.
   if (call.name === "delegate")
     return fail(call.id, `denied by policy: ${reason}, and delegate cannot wait for approval`);
-  const problem = call.name === "save_routine" ? routineRequestProblem(ctx.config, call.arguments) : undefined;
+  const problem =
+    call.name === "save_routine"
+      ? routineRequestProblem(ctx.config, call.arguments)
+      : neverRuns(ctx.config, call.name, call.arguments);
   if (problem) return fail(call.id, problem);
   let target: Record<string, unknown> | undefined;
   try {

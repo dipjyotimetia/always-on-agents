@@ -29,6 +29,8 @@ export type AgentMessage =
 
 export type RunOutcome =
   | { type: "notified"; body: string }
+  /** The answer is in the conversation that the operator wrote in. */
+  | { type: "answered" }
   | { type: "silence"; reason: string }
   | { type: "deferred"; deferredId: string; summary: string }
   | { type: "executed_approval" | "failed_approval"; deferredId: string; result: unknown }

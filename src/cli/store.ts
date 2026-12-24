@@ -1,3 +1,4 @@
+import path from "node:path";
 import { loadConfig, type Config } from "../core/config.js";
 import { OWN_SECRET_TYPES, type WebhookType } from "../http/ui/types.js";
 import { listWebhooks, removeWebhook, saveWebhook } from "../webhooks/manage.js";
@@ -52,6 +53,7 @@ import { listSecretAccess } from "../secrets/broker.js";
 import { listVault, putVault, retireVault, revealVault } from "../vault/store.js";
 import { fundAccount, inboxAccount, parseUsd, transfer, walletView } from "../wallet/ledger.js";
 import { parseJson, recordOrEmpty, stringField, textOf } from "../util/json.js";
+import { realResolve, within } from "../util/paths.js";
 
 /** What a command that only reads or writes DATA_DIR needs. */
 type Store = { config: Config; db: Db };
@@ -384,7 +386,9 @@ export const checkpointDiff = (id: string) =>
   withStore(async (store) => console.log(await diffCheckpoint(store.config, id)));
 export const checkpointRollback = (id: string, file: string | undefined) =>
   withStore(async (store) => {
-    const { savedAs } = await rollback(store.config, id, file);
+    // Someone in a folder of the workspace names a file as every other program there would.
+    const inside = file !== undefined && within(process.cwd(), realResolve(store.config.workspaceDir));
+    const { savedAs } = await rollback(store.config, id, inside ? path.resolve(file) : file);
     console.log(`restored ${file ?? "workspace"} to ${id}${savedAs ? ` (previous state saved as ${savedAs})` : ""}`);
     audit(store, "checkpoint.rollback", id, file);
   });
