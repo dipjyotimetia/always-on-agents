@@ -584,12 +584,20 @@ describe("release checks", () => {
     expect(isNewer("0.2.0", "0.2.0-rc.1-dev.abc1234")).toBe(true);
   });
 
-  it("reads the latest release, and nothing when there is none", async () => {
-    expect(await latestVersion(() => Promise.resolve(new Response("{}", { status: 404 })))).toBeUndefined();
-    expect(await latestVersion(() => Promise.resolve(Response.json({ tag_name: "v1.4.0" })))).toBe("1.4.0");
-    await expect(latestVersion(() => Promise.resolve(Response.json({ tag_name: "nightly" })))).rejects.toThrow(
-      "unexpected tag",
-    );
+  it("reads the latest release from where the release page leads, and nothing when there is none", async () => {
+    const asked: string[] = [];
+    const page = (end: string) => (url: string) => {
+      asked.push(url);
+      const response = new Response(null);
+      Object.defineProperty(response, "url", { value: url.replace(/releases\/latest$/, end) });
+      return Promise.resolve(response);
+    };
+    expect(await latestVersion(page("releases/tag/v1.4.0"))).toBe("1.4.0");
+    expect(await latestVersion(page("releases"))).toBeUndefined();
+    expect(await latestVersion(() => Promise.resolve(new Response("", { status: 404 })))).toBeUndefined();
+    await expect(latestVersion(page("releases/tag/nightly"))).rejects.toThrow("unexpected tag");
+    // The API refuses an address, often one that many share, after 60 requests in an hour.
+    expect(asked.filter((url) => url.includes("api.github.com"))).toEqual([]);
   });
 
   it("downloads only what matches the checksum", async () => {
@@ -739,7 +747,18 @@ describe("update command", () => {
     expect(steps.join()).toContain(`Skipping ${next}`);
     // Asking for it by hand still tries again.
     await updateCommand({}, deps());
+    expect(readFileSync(previousPath(executable), "utf8")).toBe("old");
     expect(readFileSync(executable, "utf8")).toBe("new");
+  });
+
+  it("keeps the version to go back to when an update is undone", async () => {
+    writeFileSync(previousPath(executable), "older");
+    const restart = () => Promise.resolve(readFileSync(executable, "utf8") === "old");
+    await expect(updateCommand({}, deps({ restart }))).rejects.toThrow("was put back and is running");
+    expect(readFileSync(previousPath(executable), "utf8")).toBe("older");
+    await updateCommand({}, deps());
+    expect(readFileSync(previousPath(executable), "utf8")).toBe("old");
+    expect(readdirSync(root).filter((name) => name.includes("older"))).toEqual([]);
   });
 
   it("puts the data back too when the new version had already moved it", async () => {
