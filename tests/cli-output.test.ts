@@ -48,18 +48,15 @@ describe("tables", () => {
 });
 
 describe("commands on DATA_DIR", () => {
-  const run = (...args: string[]) =>
-    spawnSync(process.execPath, [cli, ...args], {
-      encoding: "utf8",
-      env: {
-        PATH: process.env["PATH"] ?? "",
-        HOME: dir,
-        DATA_DIR: path.join(dir, "data"),
-        BRAIN: "mock",
-        NIGHTPORTER_ENV_FILE: "none",
-        NIGHTPORTER_HOME: path.join(dir, "home"),
-      },
-    });
+  const env = () => ({
+    PATH: process.env["PATH"] ?? "",
+    HOME: dir,
+    DATA_DIR: path.join(dir, "data"),
+    BRAIN: "mock",
+    NIGHTPORTER_ENV_FILE: "none",
+    NIGHTPORTER_HOME: path.join(dir, "home"),
+  });
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", env: env() });
 
   it("print JSON when piped", () => {
     expect(run("routine", "save", "daily", "3600", "say hello").status).toBe(0);
@@ -67,6 +64,15 @@ describe("commands on DATA_DIR", () => {
     expect(JSON.parse(listed.stdout)).toMatchObject({ routines: [{ name: "daily" }] });
     expect(JSON.parse(run("rule", "list").stdout)).toEqual([]);
     expect(JSON.parse(run("audit", "list", "--json").stdout)).toMatchObject([{ action: "routine.save" }]);
+  });
+
+  it("end quietly when the reader of the output has gone", () => {
+    const put = spawnSync(process.execPath, [cli, "vault", "put", "k", "secret", "l"], { env: env(), input: "value" });
+    expect(put.status).toBe(0);
+    expect(run("vault", "reveal", "k").stdout).toBe("value\n");
+    const script = '"$1" "$2" vault reveal k | exec 0<&-';
+    const piped = spawnSync("bash", ["-c", script, "bash", process.execPath, cli], { encoding: "utf8", env: env() });
+    expect(piped.stderr).toBe("");
   });
 
   it("list and cancel timers, but not those of a routine", () => {
