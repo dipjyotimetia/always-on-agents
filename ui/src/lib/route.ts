@@ -201,7 +201,7 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "system",
     label: "System",
     short: "System",
-    description: "Host resources, this process and remote access",
+    description: "Version and updates, host resources and remote access",
     group: "Govern",
     key: "h",
   },

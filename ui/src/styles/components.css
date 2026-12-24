@@ -848,6 +848,10 @@
   --tone: var(--danger);
 }
 
+.notice-info {
+  --tone: var(--info);
+}
+
 /* In a view they are rows of a panel; above it, each stands alone. */
 .view .notices {
   gap: 0;
@@ -953,6 +957,22 @@
   display: grid;
   gap: 6px;
   margin-top: 6px;
+}
+
+/* ---------- releases ---------- */
+
+.update-install {
+  margin-top: var(--s4);
+}
+
+.releases {
+  display: grid;
+  margin-top: var(--s4);
+}
+
+.releases > .disclosure {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
 }
 
 /* ---------- key/value ---------- */

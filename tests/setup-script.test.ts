@@ -250,3 +250,39 @@ describe("setup.sh update", () => {
     expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:0.1.0`);
   }, 30_000);
 });
+
+describe("setup.sh without a checkout", () => {
+  it.each([
+    ["latest", "0.4.0", "v0.4.0"],
+    ["latest", "", "main"],
+    ["edge", "0.4.0", "main"],
+    ["0.3.0", "0.4.0", "v0.3.0"],
+  ])("takes the files that belong to %s when the newest release is '%s'", async (tag, newest, ref) => {
+    writeFileSync(
+      path.join(bin, "curl"),
+      `#!/usr/bin/env bash
+out="" url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; -w | --retry) shift ;; -*) ;; *) url="$1" ;; esac; shift; done
+echo "curl $url" >> "$FAKE_LOG"
+case "$url" in
+  */releases/latest) [ -n "$NEWEST" ] || exit 22; printf 'https://github.com/x/y/releases/tag/v%s' "$NEWEST" ;;
+  *) cp "$REPO_ROOT/\${url#*/nightporter/*/}" "$out" ;;
+esac
+`,
+    );
+    writeFileSync(log, "");
+    const proc = Bun.spawn(
+      ["bash", "-s", "--", "--provider", "mock", "--no-start", "--yes", "--dir", dir, "--image", `${REPO}:${tag}`],
+      {
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FAKE_LOG: log, NEWEST: newest, REPO_ROOT: path.resolve(".") },
+        cwd: root,
+        stdin: Bun.file(SCRIPT),
+        stdout: "ignore",
+        stderr: "pipe",
+      },
+    );
+    const [code, output] = await Promise.all([proc.exited, proc.stderr.text()]);
+    expect({ code, output }).toMatchObject({ code: 0 });
+    expect(readFileSync(log, "utf8")).toContain(`/nightporter/${ref}/compose.yaml`);
+  });
+});

@@ -384,6 +384,10 @@ describe("release checks", () => {
     expect(isNewer("0.1.0", "0.2.0")).toBe(false);
     expect(isNewer("0.2.0", "0.2.0-rc.1")).toBe(true);
     expect(isNewer("0.2.0-rc.2", "0.1.0")).toBe(false);
+    // Built from main after 0.2.0.
+    expect(isNewer("0.2.0", "0.2.0-dev.abc1234")).toBe(false);
+    expect(isNewer("0.3.0", "0.2.0-dev.abc1234")).toBe(true);
+    expect(isNewer("0.2.0", "0.2.0-rc.1-dev.abc1234")).toBe(true);
   });
 
   it("reads the latest release, and nothing when there is none", async () => {
@@ -420,6 +424,11 @@ describe("release checks", () => {
     script("current", 0);
     expect(() => checkCandidate(build, "1.4.0")).not.toThrow();
     expect(() => checkCandidate(build, "1.5.0")).toThrow("reports version 1.4.0");
+    writeFileSync(
+      build,
+      `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.4.0; else echo '{"state":"will be moved","exists":true,"supported":9999}'; fi\n`,
+    );
+    expect(checkCandidate(build, "1.4.0")).toBe(true);
     script("does not match this build", 1);
     expect(() => checkCandidate(build, "1.4.0")).toThrow("another database format");
   });
@@ -471,6 +480,7 @@ describe("update command", () => {
     },
     checkCandidate: () => {
       steps.push("checked");
+      return false;
     },
     backup: () => {
       steps.push("backup");
@@ -528,6 +538,25 @@ describe("update command", () => {
     // Asking for it by hand still tries again.
     await updateCommand({}, deps());
     expect(readFileSync(executable, "utf8")).toBe("new");
+  });
+
+  it("puts the data back too when the new version had already moved it", async () => {
+    const { dbPath } = loadConfig();
+    const restart = () => {
+      if (readFileSync(executable, "utf8") === "old") return Promise.resolve(true);
+      const db = openDb(dbPath);
+      db.run("DROP TABLE timers");
+      db.run("PRAGMA user_version = 9999");
+      db.close();
+      return Promise.resolve(false);
+    };
+    await expect(updateCommand({}, deps({ restart, checkCandidate: () => true }))).rejects.toThrow(
+      "was put back with the data from just before the update and is running",
+    );
+    const db = openDb(dbPath);
+    expect(db.query("SELECT count(*) AS n FROM timers").get()).toEqual({ n: 0 });
+    db.close();
+    expect(readdirSync(path.dirname(dbPath)).filter((name) => name.includes("before-update"))).toEqual([]);
   });
 
   it("tells the operator about a nightly update", async () => {

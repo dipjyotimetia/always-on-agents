@@ -247,7 +247,9 @@ An optional new part or context field keeps `PLUGIN_API_VERSION`. A change that 
 The whole schema is `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts), created once in an empty database. There are no migrations:
 
 1. Edit the `CREATE` statement in place. An index that only makes a read faster goes in `READ_INDEXES` instead: it is added when the database opens, so skip step 2.
-2. Raise `SCHEMA_VERSION` in [`src/core/schema-version.ts`](../src/core/schema-version.ts). A build refuses a database with another version, so an existing `DATA_DIR` must be recreated; say so in the release notes.
+2. Raise `SCHEMA_VERSION` in [`src/core/schema-version.ts`](../src/core/schema-version.ts). A build refuses a database with another version, so an existing `DATA_DIR` must be recreated.
+
+After the first release that is not good enough: `nightporter update` refuses a build that cannot open the data, so everyone would be stuck. The *New release* workflow therefore stops when the schema version differs from the last release's. Before you release a new schema, add a step that moves the old data to it, and make `nightporter db status` of the new build exit 0 for a database it can move and report its own version as `supported`. Earlier releases then accept the update, and `nightporter update` keeps a copy of the database until the new version has started. Then teach `schemaProblem` in [`scripts/release.ts`](../scripts/release.ts) about it.
 
 ## CI
 
@@ -255,6 +257,12 @@ The whole schema is `SCHEMA` in [`src/core/db.ts`](../src/core/db.ts), created o
 
 - **Bun checks:** install with the lockfile, then typecheck, lint, build (server and UI) and test, with `BRAIN=mock`.
 - **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check `/ui` serves the built UI, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.
+
+## Publish a release
+
+Open *Actions > New release > Run workflow* on GitHub, in a browser or the GitHub app, and choose what changed. Versions follow [semantic versioning](https://semver.org): *patch* for fixes only, *minor* for new features (and, below 1.0.0, for changes that break something), *major* for breaking changes. *Preview* shows the version and notes and publishes nothing. See [Publish a release](release-and-distribution.md#publish-a-release) for the steps behind it. Do not push a tag by hand or draft a release in GitHub's web page.
+
+Release notes are the titles of the merged pull requests, so write a title for the person who will read it there.
 
 ## Claude on GitHub
 

@@ -11,17 +11,20 @@ import { readPassphrase } from "../ops/backup/crypto.js";
 import { liveLeases } from "../ops/backup/restore.js";
 import {
   checkCandidate,
+  copyDatabase,
   downloadRelease,
   installedExecutable,
   isNewer,
   latestVersion,
   previousPath,
+  putDatabaseBack,
   restorePrevious,
   swapBack,
   swapIn,
   UpdateError,
   withUpdateLock,
 } from "../ops/update.js";
+import { UPDATE_COMMANDS } from "../ops/releases.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { restartAndWait } from "./service.js";
@@ -39,7 +42,7 @@ export interface UpdateDeps {
   executable: () => string;
   latest: () => Promise<string | undefined>;
   download: (version: string, target: string) => Promise<void>;
-  checkCandidate: (file: string, version: string) => void;
+  checkCandidate: (file: string, version: string) => boolean;
   backup: (config: Config) => Promise<{ out: string }>;
   serviceActive: () => boolean;
   restart: (config: Config) => Promise<boolean>;
@@ -103,14 +106,16 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
     return;
   }
   if (options.check) {
-    console.log(`Version ${latest} is available (you have ${current}). Install it with: nightporter update`);
+    console.log(
+      `Version ${latest} is available (you have ${current}). Install it with: ${UPDATE_COMMANDS[packaging()]}`,
+    );
     return;
   }
   if (!overrides.executable && packaging() !== "executable") {
     throw new UpdateError(
       packaging() === "container"
-        ? `version ${latest} is available. This runs in a container: update it on the host with ./scripts/setup.sh update`
-        : `version ${latest} is available. This is a source checkout: update it with git pull, bun install and bun run build`,
+        ? `version ${latest} is available. This runs in a container: update it on the host with ${UPDATE_COMMANDS.container}`
+        : `version ${latest} is available. This is a source checkout: update it with ${UPDATE_COMMANDS.source}`,
     );
   }
   const config = loadConfig();
@@ -166,22 +171,24 @@ async function install(
   try {
     console.log(`Downloading ${latest}...`);
     await deps.download(latest, next);
-    deps.checkCandidate(next, latest);
+    const movesData = deps.checkCandidate(next, latest);
     if (existsSync(config.dbPath)) {
       const { out } = await deps.backup(config);
       console.log(`Backed up to ${out}`);
     }
     const managed = deps.serviceActive();
     if (managed) await waitForIdle(config);
+    const copy = managed && movesData ? copyDatabase(config.dbPath) : undefined;
     swapIn(executable, next);
     if (managed && !(await deps.restart(config))) {
       restorePrevious(executable);
+      const dataBack = copy !== undefined && putDatabaseBack(config.dbPath, copy);
       writeFileSync(statePath(config), `${JSON.stringify({ failed: latest, at: new Date().toISOString() })}\n`, {
         mode: 0o600,
       });
       const recovered = await deps.restart(config);
       throw new UpdateError(
-        `${latest} did not start, so ${current} was put back${recovered ? " and is running" : ", but it is not running either; see `nightporter service logs`"}`,
+        `${latest} did not start, so ${current} was put back${dataBack ? " with the data from just before the update" : ""}${recovered ? " and is running" : ", but it is not running either; see `nightporter service logs`"}`,
       );
     }
     rmSync(statePath(config), { force: true });
@@ -190,6 +197,7 @@ async function install(
       console.log("The running agent still uses the old version; restart it to finish.");
   } finally {
     rmSync(next, { force: true });
+    rmSync(`${config.dbPath}.before-update`, { force: true });
   }
 }
 
@@ -204,7 +212,13 @@ async function rollbackCommand(deps: UpdateDeps): Promise<void> {
     const version = reportedVersion(previous) ?? "";
     // Not appVersion(): with a broken update, it is nightporter.previous that runs this.
     const left = reportedVersion(executable) ?? (await deps.latest().catch(() => undefined)) ?? appVersion();
-    deps.checkCandidate(previous, version);
+    try {
+      deps.checkCandidate(previous, version);
+    } catch (error) {
+      throw new UpdateError(
+        `cannot go back to ${version || "the previous version"}: ${errorMessage(error)}. To return to the time before an update, see docs/backup-and-restore.md`,
+      );
+    }
     const managed = deps.serviceActive();
     if (managed) await waitForIdle(config);
     swapBack(executable);

@@ -149,6 +149,8 @@ export interface PathsConfig {
   backupsDir: string;
   /** Daily backups to keep; 0 turns the daily backup off. */
   backupKeep: number;
+  /** Ask GitHub for new releases every few hours. */
+  updateCheck: boolean;
   /** Second place for the daily backup, such as another disk. Must exist; hidden from the agent. */
   backupCopyDir: string | undefined;
   /** Chromium profile of the browser tools; never backed up. */
@@ -537,6 +539,7 @@ function pathsConfig(overrides: Partial<Config>, dataDir: string, workspaceDir: 
     checkpointsDir: path.join(dataDir, "checkpoints"),
     backupsDir: path.join(dataDir, "backups"),
     backupKeep: overrides.backupKeep ?? envInt("BACKUP_KEEP", 7),
+    updateCheck: overrides.updateCheck ?? envBool("UPDATE_CHECK", true),
     backupCopyDir: overrides.backupCopyDir ?? envPath("BACKUP_COPY_DIR"),
     browserProfileDir: path.join(dataDir, "browser-profile"),
     sdkHomeDir: path.join(dataDir, "sdk-home"),

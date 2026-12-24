@@ -1,0 +1,123 @@
+name: New release
+
+# Start this from the Actions tab, on a computer or a phone, to publish a version.
+#
+#   1. Works out the next semantic version and the release notes (scripts/release.ts).
+#   2. Checks that the Release run for the newest commit on main passed.
+#   3. Writes the version into package.json on main and makes the tag vX.Y.Z, both or neither.
+#   4. Starts release.yml for the tag, which builds, tests and publishes it.
+#
+# Step 4 is a separate start because a tag pushed with the workflow's own token
+# does not trigger other workflows; workflow_dispatch is the exception to that.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "What changed since the last release (the first release uses the version in package.json)"
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+      summary:
+        description: "A sentence or two for the top of the release notes (optional)"
+        type: string
+      preview:
+        description: "Only show the version and notes; publish nothing"
+        type: boolean
+        default: false
+      prerelease:
+        description: "Release candidate (X.Y.Z-rc.N): published, but nobody is told to update"
+        type: boolean
+        default: false
+      new_database:
+        description: "People must start with an empty database (only when the database format changed)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: new-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Version, notes and tag
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The version commit and the tag, and GitHub's list of merged pull requests.
+      contents: write
+      # Reads the Release run of main and starts the one for the tag.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Next version and release notes
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+          RELEASE_SUMMARY: ${{ inputs.summary }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          NEW_DATABASE: ${{ inputs.new_database }}
+        run: |
+          set -euo pipefail
+          flags=(--bump "$BUMP" --notes "$RUNNER_TEMP/notes.md" --write)
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          if [ "$NEW_DATABASE" = true ]; then flags+=(--new-database); fi
+          bun scripts/release.ts "${flags[@]}"
+      - name: Show them on the run's page
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          { echo "## Nightporter $VERSION"; echo; cat "$RUNNER_TEMP/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The newest commit on main passed every release test
+        if: ${{ !inputs.preview }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          state="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$sha&per_page=1" \
+            --jq '.workflow_runs[0] | if . == null then "missing" elif .status != "completed" then "running" else .conclusion end')"
+          case "$state" in
+            success) ;;
+            running) echo "::error::The Release run for main ($sha) has not finished. Try again when it is green."; exit 1 ;;
+            missing) echo "::error::There is no Release run for main ($sha). Start the Release workflow on main first."; exit 1 ;;
+            *) echo "::error::The Release run for main ($sha) ended with: $state. Fix main first."; exit 1 ;;
+          esac
+      - name: Commit the version and tag it
+        if: ${{ !inputs.preview }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- package.json; then git commit -m "Release $VERSION" -- package.json; fi
+          { echo "Nightporter $VERSION"; echo; cat "$RUNNER_TEMP/notes.md"; } > "$RUNNER_TEMP/tag.md"
+          git tag --annotate --cleanup=verbatim --file "$RUNNER_TEMP/tag.md" "$TAG"
+          gh auth setup-git
+          # All or nothing: when main has moved on meanwhile, there is no tag either.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+      - name: Build, test and publish the tag
+        if: ${{ !inputs.preview }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "Started the [Release run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml) for $TAG. It publishes when every test has passed." >> "$GITHUB_STEP_SUMMARY"

@@ -9,8 +9,11 @@ name: Release
 #                 Release with four executables, SHA256SUMS and attestations;
 #                 X.Y.Z / X.Y.Z-nobrowser from the tested digests (no rebuild);
 #                 publish; verify anonymously; only then move X.Y, latest and
-#                 their -nobrowser forms. A prerelease (vX.Y.Z-rc.1) never moves
-#                 an alias.
+#                 their -nobrowser forms, and mark the GitHub Release as latest,
+#                 which is what offers it to installations. A prerelease
+#                 (vX.Y.Z-rc.1) never moves an alias.
+#
+# new-release.yml picks the version, makes the tag and starts this for it.
 #
 # Write permissions are granted per job: candidate builds can push only their
 # immutable sha-<short> tags; versioned tags, aliases and releases are written
@@ -60,14 +63,14 @@ jobs:
             printf 'version=%s\ncandidate=%s\nrelease=false\nstable=false\n' "$pkg-dev.$short" "sha-$short" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! [[ "$REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
-            echo "::error::Tag $REF_NAME is not vMAJOR.MINOR.PATCH[-PRERELEASE]"; exit 1
+          if ! [[ "$REF_NAME" =~ ^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?)$ ]]; then
+            echo "::error::Tag $REF_NAME is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-rc.N"; exit 1
           fi
           version="${BASH_REMATCH[1]}"
           if [ "$version" != "$pkg" ]; then
             echo "::error::Tag $REF_NAME does not match package.json version $pkg"; exit 1
           fi
-          if gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null | grep -qx false; then
+          if [ "$(gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft' 2>/dev/null)" = false ]; then
             echo "::error::Release $REF_NAME is already published. Publish a new patch version instead."; exit 1
           fi
           # To resume a release that stopped part-way, re-run its failed jobs: that skips
@@ -388,8 +391,17 @@ jobs:
           NOBROWSER: ${{ needs.candidates.outputs.nobrowser }}
         run: |
           set -euo pipefail
-          cat > notes.md <<EOF
-          ## Nightporter $VERSION
+          # What changed: the tag's message, from new-release.yml. A tag made by hand has none.
+          object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha')"
+          changes=""
+          if [ -n "$object" ]; then changes="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq .message | tail -n +2)"; fi
+          case "$changes" in
+            *"<!-- nightporter:notes-end -->"*) ;;
+            *) changes="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body)"$'\n\n<!-- nightporter:notes-end -->' ;;
+          esac
+          printf '%s\n\n' "$changes" > notes.md
+          cat >> notes.md <<EOF
+          ## Downloads
 
           Source revision: \`$GITHUB_SHA\`
 
@@ -460,7 +472,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release edit "$TAG" --draft=false
+        # Not the latest yet: installations are offered it once verify-public has passed.
+        run: gh release edit "$TAG" --draft=false --latest=false
 
   verify-public:
     name: Verify public artifacts (${{ matrix.runner }})
@@ -517,14 +530,10 @@ jobs:
       group: release-aliases-stable
       cancel-in-progress: false
     permissions:
-      contents: read
+      # Marks the release as the latest.
+      contents: write
       packages: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          fetch-tags: true
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -533,15 +542,19 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Point X.Y and latest at this release unless a newer one exists
         env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.prepare.outputs.version }}
           FULL: ${{ needs.candidates.outputs.full }}
           NOBROWSER: ${{ needs.candidates.outputs.nobrowser }}
         run: |
           set -euo pipefail
           minor="${VERSION%.*}"
-          stable_tags() { git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V; }
-          newest="$(stable_tags | tail -n 1)"
-          newest_minor="$(stable_tags | awk -F. -v m="$minor" '$1 "." $2 == m' | tail -n 1)"
+          # Published ones only: the tag of a release that failed must not hold back a later fix.
+          published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft or .prerelease | not) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")' | sort -V)"
+          newest="$(tail -n 1 <<<"$published")"
+          newest_minor="$(<<<"$published" awk -F. -v m="$minor" '$1 "." $2 == m' | tail -n 1)"
           aliases=()
           if [ "$newest_minor" = "$VERSION" ]; then aliases+=("$minor"); fi
           if [ "$newest" = "$VERSION" ]; then aliases+=(latest); fi
@@ -560,3 +573,4 @@ jobs:
             done
             echo "Moved ${tags[*]} to $digest" >> "$GITHUB_STEP_SUMMARY"
           done
+          if [ "$newest" = "$VERSION" ]; then gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest; fi

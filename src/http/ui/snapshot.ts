@@ -2,6 +2,7 @@ import { brainLabel } from "../../agent/brains/label.js";
 import { signInMissing } from "../../agent/brains/sign-ins.js";
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
+import { appVersion } from "../../core/version.js";
 import { getBacklogMetrics, getUsageTotals } from "../../ops/metrics.js";
 import { listApprovals } from "./api.js";
 import { listMcpServers } from "../../mcp/store.js";
@@ -9,16 +10,22 @@ import { listPendingElicitations } from "../../mcp/elicitations.js";
 import { listGoals } from "../../memory/goals.js";
 import { listSkills } from "../../memory/skills.js";
 import { loadWebhooks } from "../../webhooks/config.js";
-import type { DashboardSnapshot, PluginProblem, SnapshotRunRow } from "./types.js";
+import type { DashboardSnapshot, PluginProblem, SnapshotRunRow, UpdateStatus } from "./types.js";
 
 const RECENT_RUNS = 12;
 const SHOWN_APPROVALS = 20;
 const USAGE_DAYS = 14;
 
-export function getDashboardSnapshot(db: Db, config: Config, plugins: PluginProblem[] = []): DashboardSnapshot {
+export function getDashboardSnapshot(
+  db: Db,
+  config: Config,
+  { plugins = [], updates }: { plugins?: PluginProblem[] | undefined; updates?: UpdateStatus | undefined } = {},
+): DashboardSnapshot {
   return {
     at: new Date().toISOString(),
     agentName: config.agentName,
+    version: appVersion(),
+    update: updates?.available ? { latest: updates.latest, newDatabase: updates.newDatabase } : null,
     engine: config.engine,
     ...brainLabel(config),
     metrics: getBacklogMetrics(db, config),

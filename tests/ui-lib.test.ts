@@ -523,7 +523,15 @@ describe("notices", () => {
     plugins: [],
     webhookProblems: [],
     signInTo: null,
+    update: null,
     brain: "anthropic",
+  });
+
+  it("names a new version last, and warns when it cannot open the data", () => {
+    const last = (newDatabase: boolean) =>
+      attention({ ...snapshot(), update: { latest: "0.2.0", newDatabase } }).at(-1);
+    expect(last(false)).toMatchObject({ title: "Version 0.2.0 is available", tone: "info", href: "#/system/updates" });
+    expect(last(true)?.detail).toContain("cannot open your current data");
   });
 
   it("lists what waits and links to where it is handled", () => {

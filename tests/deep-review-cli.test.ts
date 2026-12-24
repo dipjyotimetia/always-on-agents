@@ -113,7 +113,7 @@ describe("update", () => {
     if (before === undefined) delete process.env["DATA_DIR"];
     else process.env["DATA_DIR"] = before;
   });
-  const common = () => ({ executable: () => executable, checkCandidate: () => undefined, serviceActive: () => false });
+  const common = () => ({ executable: () => executable, checkCandidate: () => false, serviceActive: () => false });
 
   it("removes the download of an interrupted update", async () => {
     writeFileSync(executable, "old", { mode: 0o755 });

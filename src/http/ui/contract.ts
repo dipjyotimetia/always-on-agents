@@ -78,6 +78,7 @@ import {
   type StreamHello,
   type SystemStatus,
   type TasksResponse,
+  type UpdateStatus,
   type UsageResponse,
   type SaveModelKeyResponse,
   type UseModelResponse,
@@ -335,6 +336,8 @@ export const controlRoutes = {
   }),
   secrets: route({ method: "GET", path: "/api/secrets", returns: returns<SecretsView>() }),
   system: route({ method: "GET", path: "/api/system", returns: returns<SystemStatus>() }),
+  updates: route({ method: "GET", path: "/api/updates", returns: returns<UpdateStatus>() }),
+  checkUpdates: route({ method: "POST", path: "/api/updates/check", returns: returns<UpdateStatus>() }),
   security: route({ method: "GET", path: "/api/security", returns: returns<ExposureReport>() }),
   events: route({
     method: "GET",

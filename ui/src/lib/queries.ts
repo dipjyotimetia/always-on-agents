@@ -228,6 +228,13 @@ export const useSystem = () =>
     refetchInterval: SYSTEM_POLL_MS,
   });
 
+/** The server asks GitHub every few hours by itself; the page only reads what it knows. */
+export const useUpdates = () =>
+  useQuery({
+    queryKey: keys.updates,
+    queryFn: ({ signal }) => call(api.updates, {}, signal),
+  });
+
 /** A sign-in can end in the browser alone, so it is watched while one waits. */
 export const useModelProviders = () =>
   useQuery({

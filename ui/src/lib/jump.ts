@@ -23,7 +23,7 @@ const ALSO: Partial<Record<Route["view"], string>> = {
   audit: "tool calls history security",
   logs: "events inbox outbox errors deliveries retry",
   checkpoints: "undo restore rollback files",
-  system: "cpu memory disk tailscale remote access backup",
+  system: "cpu memory disk tailscale remote access backup version update release notes",
   webhooks: "github stripe",
   mcp: "tools servers connectors",
 };

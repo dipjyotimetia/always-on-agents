@@ -1,3 +1,4 @@
+import { HttpError } from "./errors.js";
 import type { ModelSignIns } from "../agent/brains/sign-ins.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
@@ -5,6 +6,7 @@ import type { ChangeWatcher } from "../ops/changes.js";
 import type { Health } from "../ops/health.js";
 import type { LiveBus } from "../ops/live.js";
 import type { PushAlerts } from "../ops/push.js";
+import type { ReleaseWatcher } from "../ops/releases.js";
 import type { SystemMonitor } from "../ops/system.js";
 import type { TailscaleClient } from "../ops/tailscale.js";
 import type { PluginHost } from "../plugins/host.js";
@@ -34,8 +36,27 @@ export type HandlerDeps = {
   signIns?: ModelSignIns;
   /** Alerts on the operator's devices. */
   push?: PushAlerts;
+  /** New releases of this program. */
+  releases?: ReleaseWatcher;
   /** Loop heartbeats for GET /ready; without it /ready checks only the database. */
   health?: Health;
   /** Host and process sampler for GET /api/system; without it each request samples afresh. */
   system?: SystemMonitor;
 };
+
+/* What a server without that part answers. */
+
+export function releasesOf(deps: { releases?: ReleaseWatcher | undefined }): ReleaseWatcher {
+  if (!deps.releases) throw new HttpError(409, "release checks are not available here");
+  return deps.releases;
+}
+
+export function alertsOf(deps: { push?: PushAlerts | undefined }): PushAlerts {
+  if (!deps.push) throw new HttpError(409, "alerts are not available here");
+  return deps.push;
+}
+
+export function signInsOf(deps: { signIns?: ModelSignIns | undefined }): ModelSignIns {
+  if (!deps.signIns) throw new HttpError(409, "signing in is not available here");
+  return deps.signIns;
+}

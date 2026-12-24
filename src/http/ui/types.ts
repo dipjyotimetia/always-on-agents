@@ -614,6 +614,37 @@ export type ExposureReport = {
   findings: ExposureFinding[];
 };
 
+export type ReleaseNotes = {
+  version: string;
+  publishedAt: string | null;
+  url: string;
+  /** Markdown. */
+  notes: string;
+  /** Newer than the version that runs. */
+  newer: boolean;
+};
+
+export type UpdateStatus = {
+  version: string;
+  commit: string | null;
+  packaging: "executable" | "container" | "source";
+  /** False when UPDATE_CHECK is off: then only the operator asks. */
+  automatic: boolean;
+  /** The last check that got an answer. */
+  checkedAt: string | null;
+  /** Why the last check failed. */
+  error: string | null;
+  /** The newest release; null while unknown, or when nothing has been released. */
+  latest: string | null;
+  available: boolean;
+  /** Updating needs a new, empty database, so the update command refuses. */
+  newDatabase: boolean;
+  /** Updates an installation of this kind. */
+  command: string;
+  /** Newest first. */
+  releases: ReleaseNotes[];
+};
+
 export type SystemStatus = {
   at: string;
   host: HostStatus;
@@ -887,6 +918,9 @@ export type SnapshotRunRow = {
 export type DashboardSnapshot = {
   at: string;
   agentName: string;
+  /** What runs, and the newer release there is, if any. */
+  version: string;
+  update: Pick<UpdateStatus, "latest" | "newDatabase"> | null;
   engine: string;
   brain: string;
   model: string;

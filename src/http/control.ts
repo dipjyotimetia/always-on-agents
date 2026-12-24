@@ -2,6 +2,7 @@ import { activeSession } from "./operator.js";
 import { HttpError } from "./errors.js";
 import { mcp } from "./mcp-errors.js";
 import type { Reply } from "./respond.js";
+import { alertsOf, releasesOf, signInsOf } from "./deps.js";
 import { systemStatus } from "./system-status.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
@@ -59,6 +60,7 @@ import { gatherExposure } from "../ops/exposure.js";
 import type { ModelAccess, ModelKeyKind, ModelProviderId, StreamChanged } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import type { PushAlerts } from "../ops/push.js";
+import type { ReleaseWatcher } from "../ops/releases.js";
 import * as z from "zod/mini";
 import {
   controlRoutes,
@@ -117,6 +119,7 @@ export type ControlDeps = {
   browser?: BrowserManager | undefined;
   signIns?: ModelSignIns | undefined;
   push?: PushAlerts | undefined;
+  releases?: ReleaseWatcher | undefined;
 };
 
 type Ctx = {
@@ -131,7 +134,8 @@ type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf
 
 /** One handler per contract route; a missing route or a wrong response shape fails to compile. */
 const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
-  dashboard: (_, { db, config, deps }) => getDashboardSnapshot(db, config, deps.plugins?.notWorking()),
+  dashboard: (_, { db, config, deps }) =>
+    getDashboardSnapshot(db, config, { plugins: deps.plugins?.notWorking(), updates: deps.releases?.view() }),
   sessions: ({ query }, { db }) => {
     const { rows, nextCursor } = listSessions(db, query.limit, query.cursor, query.q);
     return { sessions: rows, nextCursor };
@@ -217,6 +221,8 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   },
   secrets: (_, { config, db, deps }) => getSecretsView(config, db, deps.secrets),
   system: (_, { deps }) => systemStatus(deps),
+  updates: (_, { deps }) => releasesOf(deps).view(),
+  checkUpdates: (_, { deps }) => releasesOf(deps).check(),
   security: (_, { config, deps }) => gatherExposure(config, deps.tailscale),
   events: ({ query }, { db }) => {
     const { rows, nextCursor } = listEvents(db, query, query.limit, query.cursor);
@@ -608,6 +614,7 @@ const AUDITED: Changes = {
   startMcpOauth: null, // These write their own entry.
   sendMessage: null,
   checkPlugin: null,
+  checkUpdates: null,
   testAlert: null,
   checkModel: null,
   useModel: null,
@@ -684,16 +691,6 @@ const webhookList = ({ config, db, deps }: Ctx) =>
     { config, db },
     { tailscale: deps.tailscale, ...(deps.secrets ? { onePassword: deps.secrets.onePassword } : {}) },
   );
-
-function alertsOf(deps: ControlDeps): PushAlerts {
-  if (!deps.push) throw new HttpError(409, "alerts are not available here");
-  return deps.push;
-}
-
-function signInsOf(deps: ControlDeps): ModelSignIns {
-  if (!deps.signIns) throw new HttpError(409, "signing in is not available here");
-  return deps.signIns;
-}
 
 /** A refusal is the operator's to act on (400); a provider that does not answer is a 502. */
 async function provider<T>(run: () => Promise<T>): Promise<T> {

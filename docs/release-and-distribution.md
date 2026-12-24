@@ -4,6 +4,7 @@
 
 **Recommendation.** Make Docker the first documented path for servers and NAS devices. Use a native executable for personal machines and system services where the agent needs access to host files. Keep the Bun runtime and TypeScript codebase. The compilation experiment below shows that the core service already runs as an executable.
 
+- [Publish a release](#publish-a-release)
 - [Implementation status](#implementation-status)
 - [What works today](#what-works-today)
 - [Run the published image](#run-the-published-image)
@@ -12,6 +13,24 @@
 - [Implementation plan](#implementation-plan)
 - [Release checks and publication](#release-checks-and-publication)
 - [Upgrade and recovery](#upgrade-and-recovery)
+
+## Publish a release
+
+*Actions > New release > Run workflow* ([`new-release.yml`](../.github/workflows/new-release.yml)). You choose patch, minor or major; the rest is automatic:
+
+1. [`scripts/release.ts`](../scripts/release.ts) works out the version from the newest stable tag. The first release takes the version in `package.json`. The notes are your summary and the pull requests merged since. It stops when nothing changed, or when the database format changed and people could not update.
+2. The Release run of the newest commit on `main` must have passed.
+3. The version goes into `package.json` in a commit on `main`, with an annotated tag `vX.Y.Z` that carries the notes. Both are pushed together or not at all.
+4. The [Release workflow](../.github/workflows/release.yml) starts for the tag: it builds, tests and publishes the images and executables, then downloads them as a stranger would and checks them. Only then does it mark the release as *latest* and move the `latest` image, so nobody is offered a release that failed.
+
+| When | Do |
+| --- | --- |
+| A job of the tag's Release run failed for a passing reason | *Re-run failed jobs* on that run. A full re-run is refused once the images are published. |
+| It failed because of the code | Fix it on `main` and start *New release* again with *patch*. The unused tag stays; it was never offered to anyone. |
+| A published release is bad | Fix it and publish a patch. Installations go back with `nightporter update --rollback`. To stop offering it meanwhile, mark the release before it as *latest* on GitHub. |
+| You want to try a version first | Tick *Release candidate*. It gets `X.Y.Z-rc.N`, moves no alias and is not offered. Run the workflow again without it to release the same commit. |
+
+`main` must accept the workflow's version commit. If you protect `main`, let GitHub Actions bypass the rule.
 
 ## Implementation status
 
@@ -23,7 +42,7 @@ Updated 20 December 2026. The P0 items and most of P1 are implemented. What has 
 | `scripts/image-smoke.sh` browser-free variant | Linux ARM64 (Docker Desktop), local build | Passed |
 | `tests/setup-script.test.ts` (fake `docker`: missing alias, offline cache, explicit version and digest, failed update, edge, `--build`) | macOS, local | Passed |
 | ShellCheck on `setup.sh` and `image-smoke.sh`, actionlint on the release workflow | local | Passed |
-| Release workflow end to end, Linux and Intel macOS executables, full image, anonymous verification | GitHub Actions | Not run yet: needs a push to `main`, then a `v0.1.0` tag |
+| Release workflow end to end, Linux and Intel macOS executables, full image, anonymous verification | GitHub Actions | Passed on `main`. The publishing jobs have not run yet: they need the first release |
 
 Still open: optional integrations in the executable (Playwright with `BROWSER_EXECUTABLE`, 1Password, MCP subprocesses, Claude Agent SDK, telemetry), macOS signing and notarization (release notes document the quarantine step), image size measurements, the systemd guide, and all of P2.
 
@@ -297,7 +316,7 @@ Stop on any verification failure. Compare the attested source revision with the 
 
 ## Upgrade and recovery
 
-`nightporter update` and `setup.sh update` do steps 1 to 3 and 5 below for you. A release that raises the schema version needs a way to move existing data, since `update` refuses it otherwise. The installer and `update` read the latest GitHub Release, so they start working with the first published `vX.Y.Z` tag.
+`nightporter update` and `setup.sh update` do steps 1 to 3 and 5 below for you. A release that raises the schema version needs a way to move existing data, since `update` refuses it otherwise ([Change the schema](development.md#change-the-schema)). The installer and `update` read the latest GitHub Release, so they start working with the first published `vX.Y.Z` tag.
 
 1. **Record the current installation.** Keep the working executable or image digest, matching Compose files, data paths and schema version from `nightporter db status`. For Docker, use `docker exec nightporter bun dist/cli.js db status`.
 2. **Back up before upgrading.** Follow [backup and restore](backup-and-restore.md). Use an encrypted backup to include the vault key and `--include-workspace` when workspace recovery is required. Keep a separate protected copy of the environment and backup passphrase. The archive excludes environment secrets and operator sessions.
