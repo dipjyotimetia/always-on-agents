@@ -5,7 +5,6 @@ import {
   exchangeAuthorization,
   type FetchLike,
   OAuthError,
-  OAuthErrorCode,
   refreshAuthorization,
   startAuthorization,
   type StoredOAuthTokens,
@@ -167,7 +166,7 @@ async function currentIdToken(db: Db, server: RuntimeMcpServer, fetchFn: FetchLi
     refreshToken,
     fetchFn,
   }).catch((error: unknown) => {
-    const refused = error instanceof OAuthError && error.code !== OAuthErrorCode.ServerError;
+    const refused = error instanceof OAuthError && error.code !== "server_error";
     throw new McpConfigError(refused ? SIGN_IN_AGAIN : RENEW_LATER);
   });
   if (!renewed?.id_token || !claimsOf(server, renewed.id_token)) throw new McpConfigError(SIGN_IN_AGAIN);
