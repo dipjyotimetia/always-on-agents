@@ -15,12 +15,23 @@ export async function openListeners(config: Config, ingress: (serveListener?: bo
   }
   const main = ingress();
   if (config.socketPath) await listenOnSocket(main, config.socketPath, 0o600);
-  else await listening(main, (done) => main.listen(config.port, config.host, done));
+  else
+    await listening(main, (done) => main.listen(config.port, config.host, done)).catch((error: unknown) => {
+      throw portTaken(error, config);
+    });
   if (!config.tailscaleServeSocket) return [main];
   const serve = ingress(true);
   // Only root (tailscaled) may connect: not the agent, its commands or MCP servers.
   await listenOnSocket(serve, config.tailscaleServeSocket, 0o000);
   return [main, serve];
+}
+
+function portTaken(error: unknown, { host, port }: Config): unknown {
+  if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) return error;
+  return new Error(
+    `another program already listens on port ${port} of ${host}. If it is this agent, it is running and there is nothing to do (\`nightporter doctor\`); otherwise set another PORT`,
+    { cause: error },
+  );
 }
 
 /** Stop listening and drop every open connection. */

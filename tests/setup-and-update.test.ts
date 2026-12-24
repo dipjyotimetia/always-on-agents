@@ -301,6 +301,21 @@ describe("doctor", () => {
   });
 });
 
+describe("serve", () => {
+  it("says what to look at when its port is taken", async () => {
+    const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("other") });
+    const runtime = createRuntime({ config: { ...loadConfig(), port: other.port ?? 0 } });
+    try {
+      await expect(runtime.startAll(new AbortController().signal)).rejects.toThrow(
+        `already listens on port ${other.port} of 127.0.0.1. If it is this agent`,
+      );
+    } finally {
+      await runtime.close();
+      await other.stop(true);
+    }
+  });
+});
+
 describe("chat", () => {
   it("returns the agent's answer and pending approvals from the inbox", async () => {
     const runtime = createRuntime({ config: { ...loadConfig(), minFollowupSeconds: 0 } });
