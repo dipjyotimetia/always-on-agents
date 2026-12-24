@@ -22,6 +22,7 @@ import {
   MODEL_ENGINES,
   MODEL_KEY_KINDS,
   MODEL_PROVIDERS,
+  NO_REPLY_SESSION,
   SESSION_KEY,
   SIGN_IN_PROVIDERS,
   WEBHOOK_ENCODINGS,
@@ -586,14 +587,13 @@ export const controlRoutes = {
         ),
       sessionKey: z.pipe(
         z.optional(
-          z
-            .string({ error: "invalid session key" })
-            .check(
-              z.refine(
-                (key) => key === "" || (SESSION_KEY.test(key) && !/^(task|ephemeral):/.test(key)),
-                "invalid session key",
-              ),
+          z.string({ error: "invalid session key" }).check(
+            z.refine(
+              (key) => !NO_REPLY_SESSION.test(key),
+              "a background task and a single event take no messages; write in another conversation",
             ),
+            z.refine((key) => key === "" || SESSION_KEY.test(key), "invalid session key"),
+          ),
         ),
         z.transform((key) => key || undefined),
       ),

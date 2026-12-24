@@ -686,6 +686,10 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast("Task stopped");
   if (!isTaskStopped(runtime.db, "default", "task:smoke-task-prices")) fail("tasks: the task was not stopped");
   await shot(page, "action-task-stopped", false);
+  // Its conversation takes no messages, so it offers no box for one.
+  await page.goto(`${base}/ui#/sessions/task%3Asmoke-task-prices`);
+  await page.getByText("A background task takes no messages.").waitFor({ timeout: 8_000 });
+  if (await page.getByLabel("Message", { exact: true }).count()) fail("tasks: a message box that cannot send");
 
   // An event between two tries is not listed with those that were never tried.
   await page.goto(`${base}/ui#/logs/failed`);

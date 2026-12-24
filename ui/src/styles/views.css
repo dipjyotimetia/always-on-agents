@@ -928,6 +928,12 @@ mark {
   border-top: 1px solid var(--line);
 }
 
+.composer-none {
+  padding: var(--s3) var(--pad);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
 .composer textarea {
   flex: 1;
   min-width: 0;

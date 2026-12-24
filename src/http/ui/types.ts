@@ -1103,3 +1103,5 @@ export type ErrorCode =
 
 /** Session keys the operator may write to. Task and ephemeral sessions belong to the runtime. */
 export const SESSION_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.#@/-]{0,199}$/;
+/** Those of the runtime: the work of a background task, and that of one event which named no conversation. */
+export const NO_REPLY_SESSION = /^(task|ephemeral):/;

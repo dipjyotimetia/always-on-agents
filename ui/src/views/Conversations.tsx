@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import {
   MATCH_END,
   MATCH_START,
+  NO_REPLY_SESSION,
   type SendMessageResponse,
   type SessionDetail,
   type SessionListRow,
@@ -393,6 +394,18 @@ function Composer({
   );
 }
 
+/** In place of the message box, where a message would be refused. */
+function NoReply({ sessionKey }: { sessionKey: string }) {
+  return (
+    <p className="composer-none">
+      {sessionKey.startsWith("task:")
+        ? "A background task takes no messages. Write in the conversation that started it, or in a new one."
+        : "This is what the agent did with one event, and it takes no messages. To follow it up, write in a new conversation."}{" "}
+      <a href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start one</a>
+    </p>
+  );
+}
+
 /** What this conversation waits for, which its messages do not say. */
 function Standing({ detail }: { detail: SessionDetail }) {
   const approvals = useApprovals().data?.approvals ?? [];
@@ -660,20 +673,24 @@ function Detail({
           <Newest shown={data.events.length} of={data.eventCount} />
         </div>
       ) : null}
-      <Composer
-        sessionKey={sessionKey}
-        working={working}
-        focus={focus}
-        onSent={(result, text) => {
-          updateQueued((current) =>
-            addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []),
-          );
-        }}
-        onShow={(key, typing) => {
-          setTab("transcript");
-          if (!sessionKey) onStart(key, typing);
-        }}
-      />
+      {sessionKey && NO_REPLY_SESSION.test(sessionKey) ? (
+        <NoReply sessionKey={sessionKey} />
+      ) : (
+        <Composer
+          sessionKey={sessionKey}
+          working={working}
+          focus={focus}
+          onSent={(result, text) => {
+            updateQueued((current) =>
+              addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []),
+            );
+          }}
+          onShow={(key, typing) => {
+            setTab("transcript");
+            if (!sessionKey) onStart(key, typing);
+          }}
+        />
+      )}
     </section>
   );
 }

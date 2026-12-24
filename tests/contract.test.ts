@@ -341,7 +341,12 @@ describe("API contract", () => {
       const cases: [string, unknown, string][] = [
         ["/api/messages", { text: "   " }, "text required"],
         ["/api/messages", { text: "x".repeat(20_001) }, "text too long: at most 20000 characters"],
-        ["/api/messages", { text: "hi", sessionKey: "task:1" }, "invalid session key"],
+        [
+          "/api/messages",
+          { text: "hi", sessionKey: "task:1" },
+          "a background task and a single event take no messages; write in another conversation",
+        ],
+        ["/api/messages", { text: "hi", sessionKey: "a b" }, "invalid session key"],
         ["/api/approvals/abc", { decision: "maybe" }, "decision must be approved or denied"],
         ["/api/events/1e3/retry", {}, "invalid event id"],
         ["/api/sessions/untaint", { sessionKey: "../x" }, "invalid session key"],
