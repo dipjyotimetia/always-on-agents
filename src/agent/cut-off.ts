@@ -55,9 +55,17 @@ export function closingWords(
   said: readonly AgentMessage[],
 ): string {
   const { calls } = callsSinceLastRun(run.db, run.inboxId, run.sessionKey, since(run.events));
-  const conversationHasCalls = said.some((message) => message.role === "tool");
+  // The conversation keeps the calls whose results it has; the others are told here.
+  const kept = completeExchanges([...said]).flatMap((message) =>
+    message.role === "assistant" ? (message.toolCalls ?? []).map((call) => call.name) : [],
+  );
+  const isKept = ({ tool }: LoggedCall) => {
+    const at = kept.indexOf(tool);
+    if (at !== -1) kept.splice(at, 1);
+    return at !== -1;
+  };
   const cut = calls.filter((call) => call.outcome === "stopped").map(callLine);
-  const done = conversationHasCalls ? [] : calls.filter((call) => call.outcome !== "stopped").map(callLine);
+  const done = calls.filter((call) => call.outcome !== "stopped" && !isKept(call)).map(callLine);
   return [
     `(${why})`,
     done.length > 0 ? `Done until then: ${done.join("; ")}.` : "",

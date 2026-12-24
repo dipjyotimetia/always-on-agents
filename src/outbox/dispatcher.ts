@@ -27,8 +27,12 @@ export class DeliveryRejected extends Error {}
 /** The receiver could not be reached or could not take the message now, so nothing was delivered. Retried for longer than a refusal. */
 export class DeliveryUnreachable extends DeliveryRejected {}
 
+/** The receiver answered, but not whether it took the message. */
+class DeliveryUnclear extends Error {}
+
 /** Answers that say "try again later", such as from a proxy whose receiver restarts. */
 const TRY_LATER = new Set([408, 425, 429, 502, 503, 504]);
+const TAKEN_OR_MOVED = new Set([301, 302, 303]);
 
 /** Rethrow an error that proves no connection was made as DeliveryUnreachable. */
 export function throwIfUnreachable(error: unknown): void {
@@ -75,7 +79,9 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
       moved ? ", a redirect, which is not followed: set DELIVERY_WEBHOOK_URL to the address it leads to" : ""
     }`;
     // The idempotency key makes a retry safe if the message had passed a proxy after all.
-    throw TRY_LATER.has(response.status) ? new DeliveryUnreachable(reason) : new DeliveryRejected(reason);
+    if (TRY_LATER.has(response.status)) throw new DeliveryUnreachable(reason);
+    // Many a form handler takes the message and then answers with one of these, so nobody knows if it arrived.
+    throw TAKEN_OR_MOVED.has(response.status) ? new DeliveryUnclear(reason) : new DeliveryRejected(reason);
   };
 }
 
@@ -158,7 +164,10 @@ export async function runDispatcher(opts: {
                 });
                 finishOutboxAttempt(db, row, {
                   type: "uncertain",
-                  reason: "No definitive acknowledgement. Check the receiver.",
+                  reason:
+                    error instanceof DeliveryUnclear
+                      ? `${error.message}. It may have arrived all the same: check the receiver.`
+                      : "No definitive acknowledgement. Check the receiver.",
                 });
                 return false;
               }

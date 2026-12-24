@@ -111,6 +111,15 @@ it("caps output by bytes on both streams, and keeps the end, where the errors ar
   expect(long.stdout).toEndWith("\n100000\n3 tests failed\n");
   expect(long.stderr).toEndWith("\n100000\nexit 7\n");
   expect(Buffer.byteLength(long.stdout)).toBeLessThan(1_050);
+  // One long line keeps what is known of it, and is not cut in the middle of a value.
+  const line = await run(
+    20_000,
+    `printf '{"n":['; for i in $(seq 1 9000); do printf '"value%s",' $i; done; printf '"last"]}'`,
+  );
+  expect(line.stdout.length).toBeGreaterThan(19_000);
+  expect(line.stdout).toMatch(/"value\d+",\n\[\d+ bytes left out here\]\n"value\d+",/);
+  expect(line.stdout).toEndWith('"last"]}');
+  expect((await run(10_000, "head -c 50000 /dev/zero | tr '\\0' x")).stdout.length).toBeGreaterThan(9_900);
   expect(await run(5, "printf 'ééx'")).toMatchObject({ stdout: "ééx", truncated: false });
 });
 

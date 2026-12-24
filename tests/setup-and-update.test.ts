@@ -23,7 +23,13 @@ import { renderAgents } from "../src/cli/service-launchd.js";
 import { renderUnits, systemdQuote } from "../src/cli/service-systemd.js";
 import { unsupportedSystem } from "../src/cli/platform.js";
 import { serviceManager } from "../src/cli/service-state.js";
-import { applySettings, configSetCommand, settingNames, unknownSettings } from "../src/cli/settings.js";
+import {
+  applySettings,
+  configListCommand,
+  configSetCommand,
+  settingNames,
+  unknownSettings,
+} from "../src/cli/settings.js";
 import { initCommand } from "../src/cli/init.js";
 import { updateCommand, type UpdateDeps } from "../src/cli/update.js";
 import { loadConfig, type Config } from "../src/core/config.js";
@@ -179,11 +185,15 @@ describe("config command", () => {
   });
 
   it("saves a path that means the same folder from everywhere", async () => {
-    await configSetCommand(["BACKUP_COPY_DIR=my, disk", "FS_READ_ROOTS=docs:/srv,more", "AGENT_NAME=a/b"], {});
+    await configSetCommand(
+      ["BACKUP_COPY_DIR=my, disk", "FS_READ_ROOTS=docs:/srv,more", "AGENT_NAME=a/b", "BROWSER_EXECUTABLE=bin/chrome"],
+      {},
+    );
     const here = process.cwd();
     expect(file()).toContain(`BACKUP_COPY_DIR=${here}/my, disk\n`);
     expect(file()).toContain(`FS_READ_ROOTS=${here}/docs:/srv,${here}/more\n`);
     expect(file()).toContain("AGENT_NAME=a/b\n");
+    expect(file()).toContain(`BROWSER_EXECUTABLE=${here}/bin/chrome\n`);
     await expect(configSetCommand(["WORKSPACE_DIR=~/work"], {})).rejects.toThrow("~ is not expanded");
   });
 
@@ -222,9 +232,12 @@ describe("config command", () => {
       const text = describeChecks([
         { status: "warn", name: "Model", detail: "x", fix: "nightporter config set BRAIN=openai OPENAI_API_KEY" },
         { status: "warn", name: "Dashboard", detail: "x", fix: "nightporter auth setup" },
+        { status: "warn", name: "Settings", detail: "x", fix: "nightporter config unset OLD_NAME" },
       ]);
       expect(text).toContain("Fix: set BRAIN=openai OPENAI_API_KEY in the container's environment (.env");
       expect(text).toContain("Fix: docker compose exec agent bun dist/cli.js auth setup");
+      expect(text).toContain("Fix: remove OLD_NAME from the container's environment (.env");
+      expect(() => configListCommand({})).not.toThrow();
       // A file that was mounted on purpose is still changed.
       process.env["NIGHTPORTER_ENV_FILE"] = path.join(root, "agent.env");
       await configSetCommand(["BACKUP_KEEP=3"], {});
@@ -677,11 +690,11 @@ describe("update command", () => {
 
   it("checks, backs up, replaces and restarts, in that order", async () => {
     // What an earlier update left when the power or the disk space went.
-    for (const name of [".new-0123abcd", ".previous.tmp"]) writeFileSync(`${executable}${name}`, "half");
+    for (const name of [".new-0123abcd", ".previous.tmp", ".rollback"]) writeFileSync(`${executable}${name}`, "half");
     // Fails before anything is replaced, and cleans up all the same.
     const late = deps({ backup: () => Promise.reject(new Error("no space")) });
     await expect(updateCommand({}, late)).rejects.toThrow("no space");
-    expect(readdirSync(root).filter((name) => /new-|lock|tmp/.test(name))).toEqual([]);
+    expect(readdirSync(root).filter((name) => /new-|lock|tmp|rollback/.test(name))).toEqual([]);
     steps.length = 0;
 
     await updateCommand({}, deps());

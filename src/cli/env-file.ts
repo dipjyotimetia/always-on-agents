@@ -19,15 +19,21 @@ export function envFilePath(env: NodeJS.ProcessEnv = process.env): string | unde
   return raw ? path.resolve(raw) : path.join(operatorConfigDir(), "agent.env");
 }
 
-/** The file for `init` and `config`, which change it. */
-export function settingsFile(): string {
+/** The file for commands that only show it. */
+export function existingSettingsFile(): string {
   const file = envFilePath();
   if (!file)
     throw new Error("NIGHTPORTER_ENV_FILE=none: settings come from the environment alone, so change them there");
+  return file;
+}
+
+/** The file for `init` and `config`, which change it. */
+export function settingsFile(): string {
+  const file = existingSettingsFile();
   // The home of a container is gone when it restarts, and the change with it.
   if (packaging() === "container" && !process.env["NIGHTPORTER_ENV_FILE"])
     throw new Error(
-      "a container takes its settings from its environment. With Docker Compose, change .env beside compose.yaml and run `docker compose up -d`",
+      "a container takes its settings from its environment. With Docker Compose, change .env beside compose.yaml and run `docker compose up -d`. To keep them in a file, set NIGHTPORTER_ENV_FILE to one on a volume",
     );
   return file;
 }

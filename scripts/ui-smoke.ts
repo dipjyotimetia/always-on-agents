@@ -619,7 +619,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nStays a while.\n");
   await page.goto(`${base}/ui#/memory/notes/old.md`);
   // The agent changes the file while it is edited: the save is refused, and what is there now can be edited.
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Edit" }).click();
   const contents = page.locator(".split-detail textarea");
   await contents.fill("# Old\n\nMine.\n");
   writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");

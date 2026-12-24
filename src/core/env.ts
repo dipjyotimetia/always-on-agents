@@ -17,6 +17,13 @@ const SETTINGS = new Map<string, Setting>([
   ["OP_SERVICE_ACCOUNT_TOKEN_FILE", { secret: false, path: "one" }],
   ["BACKUP_PASSPHRASE", { secret: true }],
   ["BACKUP_PASSPHRASE_FILE", { secret: false, path: "one" }],
+  // Read as they are, but `config set` still saves them in full.
+  ["BROWSER_EXECUTABLE", { secret: false, path: "one" }],
+  ["EXECUTOR_SOCKET", { secret: false, path: "one" }],
+  ["SOCKET_PATH", { secret: false, path: "one" }],
+  ["TAILSCALE_SERVE_SOCKET", { secret: false, path: "one" }],
+  ["TAILSCALE_SOCKET", { secret: false, path: "one" }],
+  ["TELEMETRY_REDACT_PATTERNS_FILE", { secret: false, path: "one" }],
   ["NIGHTPORTER_SERVER", { secret: false }],
   ["NIGHTPORTER_CREDENTIAL_STORE", { secret: false }],
 ]);

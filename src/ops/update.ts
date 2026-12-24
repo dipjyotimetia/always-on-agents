@@ -235,8 +235,12 @@ export function swapBack(executable: string): void {
   const previous = previousPath(executable);
   if (!existsSync(previous)) throw new UpdateError("there is no previous version to go back to");
   const next = `${executable}.rollback`;
-  copyProgram(previous, next);
-  swapIn(executable, next);
+  try {
+    copyProgram(previous, next);
+    swapIn(executable, next);
+  } finally {
+    rmSync(next, { force: true });
+  }
 }
 
 const LOCK_STALE_MS = 2 * 3_600_000;

@@ -11,7 +11,14 @@ import { forgetReplacedKeys } from "../core/stored-keys.js";
 import { passphraseProblem } from "../ops/backup/crypto.js";
 import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
-import { envFilePath, isSecretName, readSettings, saveSettings, settingsFile } from "./env-file.js";
+import {
+  envFilePath,
+  existingSettingsFile,
+  isSecretName,
+  readSettings,
+  saveSettings,
+  settingsFile,
+} from "./env-file.js";
 import { serviceActive } from "./service-state.js";
 import { ask, interactiveTerminal, tell } from "./terminal.js";
 
@@ -121,7 +128,7 @@ function setting(name: string): Setting {
 }
 
 export function configPathCommand(): void {
-  console.log(settingsFile());
+  console.log(existingSettingsFile());
 }
 
 export function configGetCommand(name: string, options: { reveal?: boolean } = {}): void {
@@ -135,7 +142,7 @@ export function configGetCommand(name: string, options: { reveal?: boolean } = {
 }
 
 export function configListCommand(options: { all?: boolean }): void {
-  const file = settingsFile();
+  const file = existingSettingsFile();
   const { plain, all: values, problem } = readSettings(file);
   const known = settingNames();
   const names = options.all ? [...new Set([...known.keys(), ...values.keys()])].sort() : [...values.keys()];
@@ -207,7 +214,7 @@ function leavesData(changes: ReadonlyMap<string, string | undefined>): string | 
   const from = resolveDirs({}).dataDir;
   const to = withEnv(changes, () => resolveDirs({}).dataDir);
   if (!existsSync(path.join(from, "runtime.db")) || existsSync(path.join(to, "runtime.db"))) return undefined;
-  return `note: the agent starts empty in ${to}. Its conversations, memory, password and other data stay in ${from}. To take them along, set DATA_DIR back, stop the agent, move the folder, and then set DATA_DIR to its new place.`;
+  return `note: the agent starts empty in ${to}. Its conversations, memory, password and other data stay in ${from}. To take them along, set DATA_DIR back, stop the agent, delete ${to} if it is there and empty, move the folder to that place, and then set DATA_DIR again.`;
 }
 
 /** Save CHANGES only if the runtime can start with them, so a typo is caught here and not at the next restart. */

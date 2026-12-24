@@ -47,11 +47,13 @@ export function enqueueOutbox(
 
 /**
  * Pending messages with their conversation, and for each conversation its `head`: the oldest message whose
- * receiver could not be reached at the last try. A refused message holds back no other.
+ * receiver could not be reached at the last try. A refused message holds back no other, and an email holds
+ * back only later ones to the same people.
  */
 const WAITING = `WITH waiting AS (
     SELECT id, attempts, updated_at, created_at,
-      json_array(inbox_id, channel = 'external', json_extract(meta, '$.sessionKey')) AS conversation,
+      json_array(inbox_id, channel = 'external', json_extract(meta, '$.sessionKey'),
+        json_extract(meta, '$.external.to')) AS conversation,
       attempts > 0 AND json_extract(meta, '$.refusals') IS NULL AS unreached
     FROM outbox WHERE status = 'pending'),
   heads AS (

@@ -50,7 +50,7 @@ async function git(config: Config, args: string[], input = ""): Promise<GitResul
 }
 
 /** Another process is at work in the store, such as `nightporter checkpoint diff` beside the service: it soon ends. */
-const LOCKED = /\.lock': File exists/;
+const LOCKED = /\.lock': File exists|cannot lock ref/;
 const LOCK_WAIT_MS = 3_000;
 
 function runGit(config: Config, argv: string[], args: string[], input = ""): Promise<GitResult> {
@@ -389,11 +389,12 @@ function unsavedIn(config: Config, folder: string, saved: ReadonlySet<string>): 
   });
 }
 
+const NEVER_SAVED = /(^|\/)(\.git|node_modules)$/;
+
 /** Add files that `.gitignore` names to the checkpoint just taken, so that a restore may replace them. */
 async function saveAsWell(config: Config, names: string[]): Promise<string | undefined> {
   const from = ["--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"];
-  const files = names.filter((name) => !/(^|\/)(\.git|node_modules)$/.test(name));
-  await git(config, ["--literal-pathspecs", "add", "--force", ...from], lines(files));
+  await git(config, ["--literal-pathspecs", "add", "--force", ...from], lines(names));
   const steps = dropSubmodules();
   let next = steps.next();
   while (!next.done) next = steps.next(await git(config, ...next.value));
@@ -403,6 +404,10 @@ async function saveAsWell(config: Config, names: string[]): Promise<string | und
   const head = await git(config, ["rev-parse", "--short", "HEAD"]);
   return head.ok ? head.out : undefined;
 }
+
+/** Later checkpoints leave these out again, as `.gitignore` says; a file it does not name is taken in anew. */
+const forget = (config: Config, names: string[]) =>
+  git(config, ["update-index", "-z", "--force-remove", "--stdin"], lines(names));
 
 const nothingToRestore = (id: string, file: string | undefined) =>
   file === undefined
@@ -418,24 +423,34 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
     await findCheckpoint(config, id);
     const held = await git(config, ["ls-tree", "-r", "--name-only", "-z", id, "--", file ?? "."]);
     if (!held.stdout) throw new InputError(nothingToRestore(id, file), 409);
-    let saved = config.checkpoints ? (await snapshot(config, `before rollback to ${id}`))?.id : null;
-    let unsaved = saved ? await unsavedFiles(config, id, file) : [];
-    if (unsaved.length > 0) {
-      saved = await saveAsWell(config, unsaved);
+    const before = config.checkpoints ? (await snapshot(config, `before rollback to ${id}`))?.id : null;
+    let saved = before;
+    let unsaved = before ? await unsavedFiles(config, id, file) : [];
+    const never = unsaved.filter((name) => NEVER_SAVED.test(name));
+    const added = never.length > 0 ? [] : unsaved;
+    if (never.length > 0) unsaved = never;
+    if (added.length > 0) {
+      saved = await saveAsWell(config, added);
       unsaved = await unsavedFiles(config, id, file);
     }
-    if (saved === undefined || unsaved.length > 0)
+    const refused = saved === undefined || unsaved.length > 0;
+    if (refused && before && added.length > 0) {
+      await forget(config, added);
+      await git(config, ["update-ref", "HEAD", before]);
+    }
+    if (refused)
       throw new InputError(
         `the workspace as it is now could not be saved first, so nothing was restored${unsaved.length > 0 ? ` (not in a checkpoint: ${unsaved.join(", ").slice(0, 300)})` : ""}`,
         409,
       );
     const result = await git(config, ["--literal-pathspecs", "checkout", id, "--", file ?? "."]);
+    if (added.length > 0) await forget(config, added);
     if (!result.ok)
       throw new InputError(
         `not everything could be restored: ${result.out.slice(0, 500)}${saved ? `\nThe workspace as it was before this is checkpoint ${saved}` : ""}`,
         409,
       );
-    return { savedAs: saved };
+    return { savedAs: saved ?? null };
   });
 }
 

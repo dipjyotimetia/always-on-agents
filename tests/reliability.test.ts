@@ -557,6 +557,35 @@ describe("a workspace with files the agent cannot use", () => {
     expect(existsSync(file("notes/.git/HEAD"))).toBe(true);
   });
 
+  it("keeps an ignored file that a restore had to save out of every later checkpoint", async () => {
+    writeFileSync(file(".env"), "KEY=old");
+    const id = (await checkpoint(runtime.config, "first")) ?? "none";
+    rmSync(file(".env"));
+    await checkpoint(runtime.config, "second");
+    writeFileSync(file(".gitignore"), ".env\n");
+    writeFileSync(file(".env"), "KEY=new");
+    const held = async (at: string) => (await describeCheckpoint(runtime.config, at)).files.map((item) => item.path);
+
+    // Refused: the repository in the way cannot be saved, so the other file is not taken in either.
+    writeFileSync(file("notes"), "a file");
+    const later = (await checkpoint(runtime.config, "third")) ?? "none";
+    rmSync(file("notes"));
+    mkdirSync(file("notes/.git"), { recursive: true });
+    writeFileSync(file("notes/.git/HEAD"), "ref: refs/heads/main");
+    await expect(rollback(runtime.config, later)).rejects.toThrow("notes/.git");
+    rmSync(file("notes"), { recursive: true });
+    expect(await held((await checkpoint(runtime.config, "fourth")) ?? "none")).toEqual([]);
+
+    const { savedAs } = await rollback(runtime.config, id, ".env");
+    expect(readFileSync(file(".env"), "utf8")).toBe("KEY=old");
+    writeFileSync(file(".env"), "KEY=secret");
+    const after = (await checkpoint(runtime.config, "fifth")) ?? "none";
+    // It is in the checkpoint made for the restore, which can still be undone, and in none after it.
+    await expect(rollback(runtime.config, after, ".env")).rejects.toThrow("does not hold .env");
+    await rollback(runtime.config, savedAs ?? "none", ".env");
+    expect(readFileSync(file(".env"), "utf8")).toBe("KEY=new");
+  });
+
   it("says when a checkpoint holds nothing to restore", async () => {
     const id = (await checkpoint(runtime.config, "empty")) ?? "none";
     writeFileSync(file("a.md"), "x");
@@ -803,6 +832,41 @@ describe("delivery", () => {
     expect(asked).toEqual(["/hook"]);
     expect(outbox()[0]?.status).toBe("pending");
     expect(outbox()[0]?.meta).toContain("set DELIVERY_WEBHOOK_URL to the address it leads to");
+  });
+
+  it("does not send again after an answer that a receiver also gives when it took the message", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null, { status: 303, headers: { location: "/thanks" } }),
+    });
+    enqueueOutbox(runtime.db, { body: "hello" });
+    try {
+      const deliver = createWebhookDelivery(`http://127.0.0.1:${server.port}/`);
+      await runDispatcher({ db: runtime.db, config: runtime.config, once: true, deliver });
+    } finally {
+      await server.stop(true);
+    }
+    expect(outbox()[0]).toMatchObject({ status: "failed" });
+    expect(outbox()[0]?.meta).toContain("uncertain");
+    expect(outbox()[0]?.meta).toContain("set DELIVERY_WEBHOOK_URL to the address it leads to");
+  });
+
+  it("holds an email back only behind earlier ones to the same people", () => {
+    const mail = (body: string, to: string) =>
+      enqueueOutbox(runtime.db, {
+        channel: "external",
+        body,
+        meta: { sessionKey: "main", external: { to: [to], cc: [], subject: "s", body } },
+      }).id;
+    const first = mail("one", "bad@example.test");
+    runtime.db.run("UPDATE outbox SET attempts = 1, updated_at = ? WHERE id = ?", [
+      new Date(Date.now() + 1_000).toISOString(),
+      first,
+    ]);
+    mail("two", "bad@example.test");
+    const other = mail("three", "good@example.test");
+    expect(claimPendingOutbox(runtime.db).map((row) => row.id)).toEqual([other]);
   });
 });
 

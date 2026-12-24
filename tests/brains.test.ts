@@ -379,6 +379,11 @@ describe("answers that are none", () => {
       expect(new Set(used).size).toBe(2);
       for (const id of used) expect(id).toMatch(/^[a-zA-Z0-9_-]{1,40}$/);
       expect(answered).toEqual(used);
+      // A run that is tried again gets the ids it had: they tell whether a request was made already.
+      const again = await kimi.complete({ messages: history.slice(0, 3), tools: [] });
+      expect(again.type === "tool_calls" && again.toolCalls[0]?.id).toBe(
+        history[3]?.role === "assistant" ? history[3].toolCalls?.[0]?.id : "",
+      );
     } finally {
       await server.stop(true);
     }

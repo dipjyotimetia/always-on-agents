@@ -214,7 +214,7 @@ nightporter openrouter logout
 - Costs are what OpenRouter reports for each call, not the price list.
 - Your prompts pass through OpenRouter to the provider it picks. Choose which providers may see them in its privacy settings.
 
-**Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year. The standalone executable also needs Claude Code itself: it uses the `claude` on its `PATH`.
+**Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year. The standalone executable also needs Claude Code itself: it uses the `claude` on its `PATH`, version 2.1.326 or later. A service keeps the `PATH` it was installed with, so run `nightporter service install` again after you install Claude Code.
 
 ```bash
 nightporter config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN

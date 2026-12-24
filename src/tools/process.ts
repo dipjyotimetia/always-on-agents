@@ -16,6 +16,22 @@ type ProcessOptions = {
   cleanup?: () => Promise<void>;
 };
 
+/** Where a cut can go, best first: half a line can read as something else, and half a secret is not recognised as one. */
+const BREAKS: readonly (readonly string[])[] = [["\n"], [",", ";", "&", "}"], [" ", "\t"]];
+/** How far a cut moves for that. A single long line must not lose all that is known of it. */
+const BREAK_WITHIN = 4_000;
+
+/** The first or last break of the best kind that is near the cut end of TEXT, or -1. */
+function nearestBreak(text: Buffer, end: "first" | "last"): number {
+  for (const kind of BREAKS) {
+    const found = kind
+      .map((char) => (end === "first" ? text.indexOf(char) : text.lastIndexOf(char)))
+      .filter((at) => at !== -1 && (end === "first" ? at : text.length - at) <= BREAK_WITHIN);
+    if (found.length > 0) return end === "first" ? Math.min(...found) : Math.max(...found);
+  }
+  return -1;
+}
+
 /** The first and the last bytes of a stream, within a limit: what a program says about its errors comes last. */
 class StartAndEnd {
   /** How many bytes are left out so far. */
@@ -53,9 +69,8 @@ class StartAndEnd {
     const end = Buffer.concat(this.end);
     // Joined first, so that a character on the boundary stays whole.
     if (this.left === 0) return Buffer.concat([start, end]).toString("utf8");
-    // Whole lines only: half of one can read as something else, and half of a secret is not recognised as one.
-    const lastBreak = start.lastIndexOf(10);
-    const firstBreak = end.indexOf(10);
+    const lastBreak = nearestBreak(start, "last");
+    const firstBreak = nearestBreak(end, "first");
     const head = lastBreak === -1 ? start : start.subarray(0, lastBreak + 1);
     const tail = firstBreak === -1 ? end : end.subarray(firstBreak + 1);
     const left = this.left + start.length - head.length + end.length - tail.length;

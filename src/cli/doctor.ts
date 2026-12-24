@@ -572,6 +572,9 @@ function fixForContainer(fix: string): string {
   const [, names] = /^nightporter config set (.*)$/.exec(fix) ?? [];
   if (names)
     return `set ${names.replace(/^with the name of /, "")} in the container's environment (.env with Docker Compose, then docker compose up -d)`;
+  const [, dropped] = /^nightporter config unset (.*)$/.exec(fix) ?? [];
+  if (dropped)
+    return `remove ${dropped} from the container's environment (.env with Docker Compose, then docker compose up -d)`;
   if (/^nightporter service (install|start)/.test(fix)) return "docker compose up -d";
   return fix.replace(/^nightporter /, "docker compose exec agent bun dist/cli.js ");
 }

@@ -24,7 +24,7 @@ export function claudeCode(standalone = buildInfo() !== undefined): Pick<Options
 /** Why every run with the SDK would fail here. */
 export function claudeCodeProblem(config: Config, standalone = buildInfo() !== undefined): string | undefined {
   if (config.engine !== "claude-agent-sdk" || !standalone || claudeCode(standalone).pathToClaudeCodeExecutable) return;
-  return "ENGINE=claude-agent-sdk needs Claude Code, and there is no `claude` on the PATH of the agent. Install it (https://code.claude.com), or set ENGINE=native";
+  return "ENGINE=claude-agent-sdk needs Claude Code, and there is no `claude` on the PATH of the agent. Install version 2.1.326 or later (https://code.claude.com), run `nightporter service install` again if the agent is a service, because it keeps the PATH of that time, or set ENGINE=native";
 }
 
 /**

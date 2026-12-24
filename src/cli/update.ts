@@ -166,7 +166,7 @@ function removeLeftovers(executable: string): void {
   const dir = path.dirname(executable);
   const program = path.basename(executable);
   for (const name of readdirSync(dir)) {
-    if (name.startsWith(`${program}.new-`) || name === `${program}.previous.tmp`)
+    if (name.startsWith(`${program}.new-`) || [`${program}.previous.tmp`, `${program}.rollback`].includes(name))
       rmSync(path.join(dir, name), { force: true });
   }
 }

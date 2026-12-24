@@ -97,9 +97,10 @@ export async function dispatchSecretUse(
       broker,
       use,
       signal: ctx.signal,
-      // With the run's events: a call's id is unique only within the history that the model was sent.
+      // With the run's first event: a call's id is unique only within the history that the model was sent, and
+      // a run that is tried again can have taken in newer events.
       idempotencyKey: createHash("sha256")
-        .update(`${ctx.sessionKey}:${ctx.eventIds?.join(",") ?? ""}:${call.id}`)
+        .update(`${ctx.sessionKey}:${ctx.eventIds?.length ? Math.min(...ctx.eventIds) : ""}:${call.id}`)
         .digest("hex")
         .slice(0, 24),
     });
