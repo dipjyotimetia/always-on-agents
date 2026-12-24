@@ -123,6 +123,7 @@ it("says why the executor kept nothing of a command, or did not take it", async 
     timedOut: false,
     truncated: false,
   };
+  await expect(checkDocker(config)).rejects.toThrow("Is its service running?");
   const server = startExecutor(
     { socket: config.executorSocket, jobs: path.join(root, "jobs"), image: config.dockerImage },
     async (job, { command }) => {

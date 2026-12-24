@@ -47,6 +47,9 @@ export async function executeRemote(
       timeoutMs: Math.ceil(timeoutMs),
       outputLimit: config.maxToolOutputBytes,
     }),
+  }).catch((error: unknown) => {
+    if (signal?.aborted || timer.aborted) throw error;
+    throw new Error(`the Docker executor does not answer at ${config.executorSocket}. Is its service running?`);
   });
   if (!response.ok) throw new Error(REFUSALS[response.status] ?? `Executor request failed (HTTP ${response.status})`);
   const job = reply.parse(await response.json());
