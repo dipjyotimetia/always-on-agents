@@ -676,6 +676,14 @@ describe("update command", () => {
   });
 
   it("checks, backs up, replaces and restarts, in that order", async () => {
+    // What an earlier update left when the power or the disk space went.
+    for (const name of [".new-0123abcd", ".previous.tmp"]) writeFileSync(`${executable}${name}`, "half");
+    // Fails before anything is replaced, and cleans up all the same.
+    const late = deps({ backup: () => Promise.reject(new Error("no space")) });
+    await expect(updateCommand({}, late)).rejects.toThrow("no space");
+    expect(readdirSync(root).filter((name) => /new-|lock|tmp/.test(name))).toEqual([]);
+    steps.length = 0;
+
     await updateCommand({}, deps());
     expect(steps.filter((step) => /^(checked|backup|restart)/.test(step))).toEqual([
       "checked",

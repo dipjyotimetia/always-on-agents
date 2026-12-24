@@ -161,11 +161,13 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
   if (options.scheduled) tellUpdated(config, executable, current, latest);
 }
 
-/** Downloads that an interrupted update left behind. Call with the update lock held. */
+/** Downloads and copies that an interrupted update left behind. Call with the update lock held. */
 function removeLeftovers(executable: string): void {
   const dir = path.dirname(executable);
+  const program = path.basename(executable);
   for (const name of readdirSync(dir)) {
-    if (name.startsWith(`${path.basename(executable)}.new-`)) rmSync(path.join(dir, name), { force: true });
+    if (name.startsWith(`${program}.new-`) || name === `${program}.previous.tmp`)
+      rmSync(path.join(dir, name), { force: true });
   }
 }
 
