@@ -233,6 +233,37 @@ describe("a home set up with init", () => {
     expect(list.stderr).toBe("Not in use: gh: vault:nope is not in the vault\n");
   }, 30_000);
 
+  it("keeps a webhook's secret when its events change, also one that the service chose", async () => {
+    await init("mock");
+    const add = async (args: string[], stdin = "") => {
+      const added = await run(["webhook", "add", ...args], stdin);
+      expect(added.stderr).toBe("");
+      const printed: { secret?: string; note?: string; events?: string[] } = JSON.parse(added.stdout);
+      return printed;
+    };
+    expect((await add(["gh", "--type", "github"])).secret).toHaveLength(64);
+    const again = await add(["gh", "--type", "github", "--events", "push"]);
+    expect(again).toMatchObject({ events: ["push"], note: expect.stringContaining("stays as it was") });
+    expect(again.secret).toBeUndefined();
+    await add(["pay", "--type", "stripe", "--secret-stdin"], "whsec_abc");
+    expect(await add(["pay", "--type", "stripe", "--events", "invoice.paid"])).toMatchObject({
+      events: ["invoice.paid"],
+    });
+    // Another service does not know the old secret.
+    expect((await add(["pay", "--type", "github"])).note).toContain("no longer works");
+    expect((await run(["webhook", "add", "new", "--type", "stripe"])).stderr).toContain("shows you the signing secret");
+  }, 30_000);
+
+  it("says when a routine waits for a source that has never sent anything", async () => {
+    await init("mock");
+    await run(["webhook", "add", "github", "--type", "github"]);
+    expect((await run(["routine", "save", "--on", "github", "a", "triage"])).stderr).toBe("");
+    const typo = await run(["routine", "save", "--on", "githbu", "b", "triage"]);
+    expect(typo.code).toBe(0);
+    expect(typo.stderr).toContain('No event from the source "githbu" has ever arrived');
+    expect(typo.stderr).toContain("Your webhooks: github.");
+  }, 30_000);
+
   it("refuses a follow-up beyond any date in words", async () => {
     await init("mock");
     expect((await run(["followup", "99999999999999"])).stderr).toContain("too far ahead");

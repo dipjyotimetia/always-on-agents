@@ -12,6 +12,9 @@ export function rateLimitExhausted(db: Db, bucket: string, limitPerMinute: numbe
   return row?.window_start === Math.floor(Date.now() / 60_000) && row.count >= limitPerMinute;
 }
 
+/** Seconds until every bucket counts from zero again. */
+export const secondsToNextMinute = (): number => 60 - (Math.floor(Date.now() / 1000) % 60);
+
 /** Fixed-window rate limiter stored in SQLite. */
 export function checkRateLimit(
   db: Db,

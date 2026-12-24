@@ -1,5 +1,7 @@
 import { loadConfig, type Config } from "../core/config.js";
 import { OWN_SECRET_TYPES, type WebhookType } from "../http/ui/types.js";
+import { sourceSeen } from "../timers/triggers.js";
+import { loadWebhooks } from "../webhooks/config.js";
 import { listWebhooks, removeWebhook, saveWebhook } from "../webhooks/manage.js";
 import { openDb, type Db } from "../core/db.js";
 import { ensureMemoryLayout } from "../memory/store.js";
@@ -206,7 +208,18 @@ export const routineSave = (name: string, rest: string[], options: RoutineSaveOp
     });
     audit(store, "routine.save", name, on === undefined ? startsAt : `starts on ${on} events`);
     print(routine);
+    if (on !== undefined) unknownSourceNote(store, on);
   });
+
+/** A misspelt source starts nothing, and nothing else would say so. */
+function unknownSourceNote({ db, config }: Store, source: string): void {
+  const hooks = [...loadWebhooks(config.webhooksConfigPath).webhooks.keys()];
+  if ([...hooks, "email", "plugin"].includes(source) || sourceSeen(db, source)) return;
+  console.error(
+    `No event from the source "${source}" has ever arrived, so check the name. ` +
+      (hooks.length ? `Your webhooks: ${hooks.join(", ")}.` : "A webhook's events have its name as their source."),
+  );
+}
 
 export const routineDelete = (name: string) =>
   withStore((store) => {
@@ -534,12 +547,15 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
   withStore(async (store) => {
     const { type, header, prefix, encoding } = options;
     if (options.secret && options.secretStdin) throw new Error("use --secret or --secret-stdin, not both");
-    if (!options.secret && !options.secretStdin && !OWN_SECRET_TYPES.has(type)) {
+    const before = (await listWebhooks(store)).webhooks.find((row) => row.name === name);
+    const given = options.secret !== undefined || options.secretStdin === true;
+    // The service goes on signing with the secret it has, so changing the events must not replace it.
+    const kept = !given && before?.type === type && !before.secretProblem;
+    if (!given && !kept && !OWN_SECRET_TYPES.has(type)) {
       throw new Error(
         `${type} shows you the signing secret when you add the webhook there: pass it with --secret-stdin`,
       );
     }
-    const replaced = (await listWebhooks(store)).webhooks.some((row) => row.name === name);
     const { secret } = saveWebhook(store, {
       name,
       type,
@@ -551,7 +567,7 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         ? { secret: await readSecretStdin() }
         : options.secret
           ? { secretRef: options.secret }
-          : { newSecret: true }),
+          : { newSecret: !kept }),
     });
     audit(store, "webhook.save", name, type);
     const saved = (await listWebhooks(store)).webhooks.find((row) => row.name === name);
@@ -564,8 +580,11 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         ...(secret
           ? {
               secret,
-              note: `Give the service this secret now: it is sealed in the vault and not shown again.${replaced ? " The one it has no longer works." : ""}`,
+              note: `Give the service this secret now: it is sealed in the vault and not shown again.${before ? " The one it has no longer works." : ""}`,
             }
+          : {}),
+        ...(kept
+          ? { note: "The secret stays as it was. For a new one, remove the webhook first and add it again." }
           : {}),
         ...(store.config.allowFunnelEvents
           ? {}

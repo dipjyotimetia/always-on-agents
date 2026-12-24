@@ -56,7 +56,7 @@ async function serve(overrides: Partial<Config> = {}, serveListener = false, tai
   return {
     /** node:http, because fetch does not let a test choose Host. */
     post: (route: string, body: string, headers: Record<string, string> = {}) =>
-      new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+      new Promise<{ status: number; body: Record<string, unknown>; retryAfter?: string }>((resolve, reject) => {
         const req = httpRequest(
           {
             host: "127.0.0.1",
@@ -69,7 +69,11 @@ async function serve(overrides: Partial<Config> = {}, serveListener = false, tai
             const chunks: Buffer[] = [];
             res.on("data", (chunk: Buffer) => chunks.push(chunk));
             res.on("end", () =>
-              resolve({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }),
+              resolve({
+                status: res.statusCode ?? 0,
+                body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+                ...(res.headers["retry-after"] ? { retryAfter: res.headers["retry-after"] } : {}),
+              }),
             );
           },
         );
@@ -365,6 +369,23 @@ describe("POST /hooks/<name>", () => {
           issue: { title: "It broke", html_url: "https://github.com/a/b/issues/1", user: { login: "sam" } },
         },
       });
+    } finally {
+      await close();
+    }
+  });
+
+  it("says when to try again after too many requests", async () => {
+    configure("github", { type: "github", secret: "vault:hook" });
+    const { post, close } = await serve({ rateLimitPerMinute: 0 });
+    try {
+      // The first one in a minute always counts as allowed, and the limit is the same for both addresses.
+      await post("/hooks/github", issue, github(issue));
+      for (const route of ["/hooks/github", "/events"]) {
+        const { status, retryAfter } = await post(route, issue, github(issue));
+        expect(status).toBe(429);
+        expect(Number(retryAfter)).toBeGreaterThan(0);
+        expect(Number(retryAfter)).toBeLessThanOrEqual(60);
+      }
     } finally {
       await close();
     }

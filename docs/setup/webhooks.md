@@ -20,7 +20,7 @@ Stripe, Slack, Linear, Sentry and Standard Webhooks senders show you their secre
 nightporter webhook add stripe --type stripe --events invoice.payment_failed --secret-stdin < stripe-secret.txt
 ```
 
-`nightporter webhook list` shows every webhook and its address, and `nightporter webhook remove <name>` stops one. Changes apply at once, without a restart. With Docker, run the commands inside the container: `docker compose exec agent bun dist/cli.js webhook add ...` (with `-T` when the secret comes on stdin).
+To change the events of a webhook, run `webhook add` again with the same name and type: it keeps its secret. `nightporter webhook list` shows every webhook and its address, and `nightporter webhook remove <name>` stops one. Changes apply at once, without a restart. With Docker, run the commands inside the container: `docker compose exec agent bun dist/cli.js webhook add ...` (with `-T` when the secret comes on stdin).
 
 | `--type` | Checks | Event names |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ Names are up to 30 lowercase letters, digits and hyphens. An entry with a mistak
 - **403:** the request came through Funnel without `ALLOW_FUNNEL_EVENTS=true`, or `TAILSCALE_HOSTNAME` is not set.
 - **404 unknown webhook:** no entry has that name, it is turned off, or it has a mistake.
 - **415:** the service sends form data. Choose JSON as its content type.
-- **429:** more than 120 requests in a minute from one address.
+- **429:** more than 120 requests in a minute from one address. `Retry-After` says when the next minute begins.
 - **503:** the secret cannot be read. `nightporter doctor` says why.
 
-A repeated delivery is stored once. For services that do not sign a time or an ID (GitHub, Sentry, `hmac`, `token`), the body itself is compared, so a captured request cannot be replayed while the first event is still kept (`RETENTION_DAYS`).
+A repeated delivery is stored once. For services that do not sign a time or an ID (GitHub, Sentry, `hmac`, `token`), the body itself is compared, so a captured request cannot be replayed while the first event is still kept (`RETENTION_DAYS`). A script of your own that reports the same thing every night must therefore put something new in each body, such as the time; otherwise the answer is 200 with `"inserted": false`, and nothing runs.
