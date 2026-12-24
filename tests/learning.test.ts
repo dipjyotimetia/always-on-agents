@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentMessage, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
@@ -451,6 +451,65 @@ describe("notes", () => {
     expect(readMemoryFile(rt.config.memoryDir, "notes/car.md")).toContain("Skoda");
     expect(write("notes/found.md").ok).toBe(true);
     expect(write("notes/found.md").ok).toBe(true);
+  });
+
+  it("are not written over by a run that read them before they changed", async () => {
+    const files = ["notes/car.md", "notes/house.md"];
+    let step = 0;
+    const rt = start(() => {
+      step += 1;
+      const write = (file: string) => call("write_memory", { path: file, content: "# Mine\nold text and more" });
+      if (step === 1) return calls(...files.map((file) => call("read_memory", { path: file })));
+      if (step === 2) {
+        // Meanwhile another conversation corrects one, and the operator deletes the other.
+        note(rt, "notes/car.md", "# Car\nVolvo since May");
+        rmSync(path.join(rt.config.memoryDir, "notes/house.md"));
+        return calls(...files.map(write));
+      }
+      if (step === 3) return calls(call("read_memory", { path: "notes/car.md" }));
+      if (step === 4) return calls(...files.map(write), write("notes/car.md"));
+      return quiet();
+    });
+    for (const file of files) note(rt, file, "# Note\nold text");
+    await say(rt, "ui:a", "tidy up");
+    const refused = text(inputs[2]?.messages, "tool");
+    expect(refused).toContain("notes/car.md changed after you read it");
+    expect(refused).toContain("notes/house.md was deleted after you read it");
+    expect(text(inputs[3]?.messages, "tool")).toContain("Volvo since May");
+    expect(text(inputs[4]?.messages, "tool").match(/^wrote /gm)).toHaveLength(3);
+  });
+
+  it("from outside keep what was written there in another form", () => {
+    const rt = start();
+    const buffer = (said: string) =>
+      executeTool(context(rt, "hook", true), call("buffer_note", { text: said, kind: "context", source: "inferred" }));
+    const written = "# Suppliers\nAcme is in Hobart.\n\n- phone\n  - 555 0100";
+    expect(buffer("first").ok).toBe(true);
+    executeTool(context(rt, "hook", true), call("write_memory", { path: "notes/inferred.md", content: written }));
+    for (let i = 0; i < 201; i++) buffer(`fact ${i}`);
+    const kept = readMemoryFile(rt.config.memoryDir, "notes/inferred.md");
+    expect(kept).toContain(`${written}\n\n- `);
+    expect(kept).not.toContain("fact 0\n");
+    expect(kept.match(/: fact \d+$/gm)).toHaveLength(200);
+  });
+
+  // Nothing is unreadable to root.
+  it.skipIf(process.getuid?.() === 0)("that cannot be read stop no run", async () => {
+    const rt = start();
+    note(rt, "notes/car.md", "# Car\nSkoda");
+    note(rt, "notes/root.md", "# Root\nSecret");
+    chmodSync(path.join(rt.config.memoryDir, "notes/root.md"), 0);
+    await say(rt, "ui:a", "the Skoda");
+    expect(text(inputs[0]?.messages, "user")).toContain("[notes/car.md");
+    expect(inputs[0]?.cacheableSystemPrefix).toContain("- notes/root.md: root. This file cannot be read.");
+  });
+
+  it("are found by words with combining marks", () => {
+    const rt = start();
+    note(rt, "notes/family.md", "# परिवार\n- मेरी बेटी अनाया है\n- कुत्ता");
+    expect(searchNotes(rt.db, rt.config.memoryDir, "बेटी", 5).hits.map((hit) => hit.text)).toEqual([
+      "- मेरी बेटी अनाया है",
+    ]);
   });
 
   it("keep one header, and a profile that fits in the prompt", () => {

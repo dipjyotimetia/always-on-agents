@@ -23,6 +23,8 @@ export interface ToolContext {
   meaning?: Meaning;
   /** Shared by a run and its subagents; set once untrusted content enters the context. */
   taint?: { value: boolean };
+  /** The version of each memory file this run has read or written, so that it does not write over a newer one. */
+  memoryRead?: Map<string, string>;
   /** Ids of the events this run handles; keeps spawn_task ids stable across retries. */
   eventIds?: number[];
   /**

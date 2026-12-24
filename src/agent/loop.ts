@@ -235,6 +235,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     browser: services.browser,
     ...(services.secrets ? { secrets: services.secrets } : {}),
     meanings: services.meanings,
+    memoryRead: new Map(),
     agents,
     brainFor,
     depth: 0,

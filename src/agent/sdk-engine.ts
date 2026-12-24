@@ -244,6 +244,7 @@ function offeredTools(run: SdkRun, signal: AbortSignal): RuntimeToolset {
       eventIds: opts.events.map((event) => event.id),
       plugins: services.plugins,
       meanings: services.meanings,
+      memoryRead: new Map<string, string>(),
     },
     services,
     agents: run.agents,

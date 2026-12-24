@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   BUFFER_KINDS,
   BUFFER_SOURCES,
@@ -27,6 +28,8 @@ import {
   type MemoryProvenance,
   PROFILE_FILE,
   PROFILE_LIMIT,
+  memoryFileExists,
+  memoryVersion,
   readMemoryFile,
   readProvenance,
   replacesTrustedNote,
@@ -35,13 +38,30 @@ import {
 import { verifyProgressFile } from "../../memory/verify.js";
 import { wrapUntrusted } from "../../policy/untrusted.js";
 import { isStringArray, stringField } from "../../util/json.js";
-import { type CatalogEntry, argText, defineTool, fail, ok, provenanceOf } from "./define.js";
+import { type CatalogEntry, type ToolContext, argText, defineTool, fail, ok, provenanceOf } from "./define.js";
 
 /** Facts one search returns at most. */
 const FOUND_NOTES = 20;
 
 /** The runs that maintain memory stay clean: once one is marked, everything it writes would be untrusted. */
 const UNTRUSTED_HERE = "this was written after untrusted content, so memory maintenance cannot read it; leave it alone";
+
+/**
+ * Why this run may not replace a file: it holds what another conversation or the operator wrote after this run
+ * read it. Said once for a file that is gone, since there is nothing left to read again.
+ */
+function changedSinceRead(ctx: ToolContext, rel: string): string | undefined {
+  const file = path.normalize(rel);
+  const read = ctx.memoryRead?.get(file);
+  if (read === undefined) return undefined;
+  if (!memoryFileExists(ctx.config.memoryDir, rel)) {
+    ctx.memoryRead?.delete(file);
+    return `not written: ${rel} was deleted after you read it, so what it said is to be forgotten. Write it again only with what is new.`;
+  }
+  return memoryVersion(readMemoryFile(ctx.config.memoryDir, rel)) === read
+    ? undefined
+    : `not written: ${rel} changed after you read it. Read it again and make your change to what it says now.`;
+}
 
 export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   defineTool(
@@ -55,7 +75,9 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
     },
     ["path"],
     (ctx, call) => {
-      const content = readMemoryFile(ctx.config.memoryDir, argText(call.arguments, "path"));
+      const rel = argText(call.arguments, "path");
+      const content = readMemoryFile(ctx.config.memoryDir, rel);
+      ctx.memoryRead?.set(path.normalize(rel), memoryVersion(content));
       // A file written by a tainted session carries attacker-shaped text: reading it taints this one.
       if (readProvenance(content) !== "inferred_untrusted") return ok(call.id, content);
       if (isMemorySession(ctx.sessionKey)) return fail(call.id, UNTRUSTED_HERE);
@@ -95,7 +117,10 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
           `${rel} is part of trusted memory, and this session read untrusted content; use buffer_note, or write a new file`,
         );
       }
+      const changed = changedSinceRead(ctx, rel);
+      if (changed) return fail(call.id, changed);
       writeMemoryFile(ctx.config.memoryDir, rel, content, { provenance });
+      ctx.memoryRead?.set(path.normalize(rel), memoryVersion(readMemoryFile(ctx.config.memoryDir, rel)));
       return ok(call.id, `wrote ${rel} (provenance=${provenance})`);
     },
   ),
@@ -219,6 +244,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
         `${existing.trimEnd()}\n\nverified: ${new Date().toISOString()}\nstatus: complete\n`,
         { provenance: "verified" },
       );
+      ctx.memoryRead?.set(path.normalize(rel), memoryVersion(readMemoryFile(ctx.config.memoryDir, rel)));
       return ok(call.id, `verified complete: ${rel}`);
     },
   ),

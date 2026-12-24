@@ -102,6 +102,10 @@ export function loadMemorySnapshot(memoryDir: string): MemorySnapshot {
   };
 }
 
+export function memoryFileExists(memoryDir: string, relPath: string): boolean {
+  return existsSync(resolveSafe(memoryDir, relPath));
+}
+
 export function readMemoryFile(memoryDir: string, relPath: string): string {
   const resolved = resolveSafe(memoryDir, relPath);
   if (!existsSync(resolved)) throw new InputError(`memory file not found: ${relPath}`);
