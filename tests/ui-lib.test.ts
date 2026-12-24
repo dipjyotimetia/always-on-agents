@@ -329,6 +329,37 @@ describe("transcript", () => {
     expect(countMessage([sent, { role: "assistant", content: "yes" }, sent], "yes")).toBe(2);
     expect(messageText(wrapped({ type: "approval_result", decision: "expired" }))).toContain("expired");
   });
+
+  it("shows why a call was denied, and what an approved one gave", () => {
+    const decided = (result: object) => ({ role: "user", content: wrapped({ type: "approval_result", ...result }) });
+    const asked = (id: string, deferred: string) => [
+      { role: "assistant", content: "", toolCalls: [{ id, name: "run_command", arguments: { command: "ls" } }] },
+      { role: "tool", toolCallId: id, content: `deferred:${deferred} (waiting for operator approval; end this run)` },
+    ];
+    const items = buildTranscript([
+      ...asked("c1", "a1"),
+      decided({ deferredId: "a1", decision: "denied", reason: "Use printf" }),
+      ...asked("c2", "a2"),
+      decided({
+        deferredId: "a2",
+        decision: "approved",
+        ok: true,
+        result: { tool: "run_command", output: "exit: 0\nstdout:\nhi" },
+      }),
+      ...asked("c3", "a3"),
+      decided({ deferredId: "a3", decision: "approved", ok: false, result: { error: "no such folder" } }),
+      ...asked("c4", "a4"),
+    ]);
+    expect(items.map((item) => (item.kind === "tool" ? item.result : item.text))).toEqual([
+      "Not run: the approval was denied.",
+      "You denied the pending action: Use printf",
+      "exit: 0\nstdout:\nhi",
+      "You approved the pending action.",
+      "no such folder",
+      "You approved the pending action, but it failed: no such folder",
+      expect.stringContaining("waiting for operator approval"),
+    ]);
+  });
 });
 
 describe("reconnect backoff", () => {
@@ -728,6 +759,12 @@ describe("checkpoint patches", () => {
       ["add", "+two"],
     ]);
     expect(files.get("logo.png")).toEqual([]);
+  });
+
+  it("reads the names that git puts in quotes", () => {
+    const header = String.raw`diff --git "a/say \"hi\"\t\\\001é.txt" "b/say \"hi\"\t\\\001é.txt"`;
+    const files = splitPatch([header, "@@ -0,0 +1 @@", "+x"].join("\n"));
+    expect([...files.keys()]).toEqual(['say "hi"\t\\\x01é.txt']);
   });
 });
 

@@ -72,6 +72,17 @@ export function pendingApprovalIds(db: Db): string[] {
 
 export class ApprovalConflict extends Error {}
 
+/** For a decision that came too late: what happened to the call instead. */
+export function tooLate({ status }: Pick<DeferredCall, "status">): ApprovalConflict {
+  const happened =
+    status === "denied"
+      ? "it was denied"
+      : status === "pending" || status === "expired"
+        ? "it expired or was dropped"
+        : "it was approved";
+  return new ApprovalConflict(`this approval is no longer pending: ${happened}`);
+}
+
 /** Why the operator said no, in their words. */
 export function denialReason(row: DeferredCall): string | undefined {
   if (row.status !== "denied" || row.result_json === null) return undefined;
@@ -111,7 +122,7 @@ export function resolveDeferredCall(db: Db, opts: Decision): DeferredCall {
       opts.id,
       now,
     );
-  if (result.changes !== 1) throw new ApprovalConflict("deferred call is no longer pending");
+  if (result.changes !== 1) throw tooLate(row);
   const resolved = getDeferredCall(db, opts.id);
   if (!resolved) throw new ApprovalConflict("unknown deferred call");
   return resolved;

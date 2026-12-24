@@ -135,7 +135,9 @@ describe("background task controls", () => {
     expect(["parent", "child", "grandchild"].map(state)).toEqual(["stopped", "stopped", "stopped"]);
     expect(getDeferredCall(runtime.db, pending.id)?.status).toBe("expired");
     expect(getDeferredCall(runtime.db, approved.id)?.status).toBe("failed");
-    expect(() => submitApproval(runtime.db, pending.id, "approved", "test")).toThrow("no longer pending");
+    expect(() => submitApproval(runtime.db, pending.id, "approved", "test")).toThrow(
+      "this approval is no longer pending: it expired or was dropped",
+    );
     expect(fireDueTimers(runtime.db, new Date(Date.now() + 60_000))).toBe(0);
     for (const key of [session, "task:child", "task:grandchild"]) {
       expect(eventRows(key).every((event) => event.status === "done")).toBe(true);

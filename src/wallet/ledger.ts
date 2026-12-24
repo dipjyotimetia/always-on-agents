@@ -90,9 +90,8 @@ export function parseUsd(raw: string): number {
   }
   const [whole, frac = ""] = text.split(".");
   const micros = Number(whole) * MICRO_USD + Number(frac.padEnd(6, "0"));
-  if (!Number.isSafeInteger(micros) || micros < 1) {
-    throw new LedgerError("invalid", "amount must be at least 0.000001 USD");
-  }
+  if (micros < 1) throw new LedgerError("invalid", "amount must be at least 0.000001 USD");
+  if (!Number.isSafeInteger(micros)) throw new LedgerError("invalid", "amount is too large");
   return micros;
 }
 
@@ -187,6 +186,11 @@ export function walletView(db: Db, account: string, limit = 20): WalletView {
 
 export function fundAccount(db: Db, post: Post): Entry {
   return postEntry(db, { ...normalize(post), kind: "fund" });
+}
+
+/** Whether this deposit is in the ledger already, so that asking for it again adds nothing. */
+export function isFunded(db: Db, account: string, idempotencyKey: string): boolean {
+  return findKey(db, accountId(account), idempotency(idempotencyKey)) !== undefined;
 }
 
 export function placeHold(db: Db, post: Post & { ttlMs: number }): Entry {

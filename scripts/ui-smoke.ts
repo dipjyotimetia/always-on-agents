@@ -205,6 +205,21 @@ async function seed(runtime: Runtime): Promise<Seeded> {
     markEventsFailed(db, [dead.id], "upstream returned 502");
   }
 
+  // Failed once and waits for its next try, longer than this script runs.
+  const again = insertEvent(db, {
+    source: "webhook",
+    sourceId: "smoke:again",
+    payload: { title: "The nightly import timed out" },
+    maxAttempts: 3,
+  }).event;
+  if (again) {
+    db.prepare("UPDATE events SET attempts = 1, last_error = ?, next_attempt_at = ? WHERE id = ?").run(
+      "upstream returned 504",
+      new Date(Date.now() + 86_400_000).toISOString(),
+      again.id,
+    );
+  }
+
   const stuck = (key: string, body: string, meta: Record<string, unknown>) => {
     enqueueOutbox(db, { channel: "notification", body, idempotencyKey: key });
     db.prepare("UPDATE outbox SET status = 'failed', attempts = 5, meta = ? WHERE idempotency_key = ?").run(
@@ -556,6 +571,10 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await shot(page, "action-deny-reason", false);
   await refused.getByRole("button", { name: "Deny and tell the agent" }).click();
   await page.getByText("Keep the log until Friday.").first().waitFor({ timeout: 8_000 });
+  await page.goto(`${base}/ui#/sessions/ui%3Adisk`);
+  await page
+    .locator(".msg-user", { hasText: "You denied the pending action: Keep the log until Friday." })
+    .waitFor({ timeout: 8_000 });
 
   // Search reaches what was said, and Jump to opens a file by its name.
   await page.goto(`${base}/ui#/sessions`);
@@ -570,6 +589,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
 
   // Correct what the agent remembers, then make it forget a file.
   await page.getByRole("button", { name: "Edit" }).click();
+  if (!(await page.locator(".split-detail textarea:focus").count())) fail("memory: Edit left the focus nowhere");
   await page.getByLabel("Contents").fill("# Vendors\n\nAcme bills on the 3rd.\n");
   await page.getByRole("button", { name: "Save" }).click();
   await toast("Saved notes/vendors.md");
@@ -602,10 +622,23 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.locator(".pill", { hasText: "paused" }).waitFor({ timeout: 8_000 });
   if (!existsSync(runtime.config.stopPath)) fail("pause: STOP file missing");
   await shot(page, "action-paused", false);
+  // A message from another device shows in the list and in its conversation while it waits, also after a reload.
+  insertEvent(runtime.db, {
+    source: "operator",
+    sourceId: "smoke:paused",
+    sessionKey: "ui:paused",
+    payload: { type: "operator_message", text: "Written while you were paused", from: "operator-secret" },
+  });
+  await page.goto(`${base}/ui#/sessions`);
+  await page.reload();
+  await page.locator(".split-list .list-item", { hasText: "ui:paused" }).click();
+  await page.locator(".msg-queued", { hasText: "Written while you were paused" }).waitFor({ timeout: 8_000 });
   await page.getByRole("button", { name: /Resume agent/ }).click();
   await toast("Agent resumed");
   await page.locator(".pill", { hasText: "paused" }).waitFor({ state: "detached", timeout: 8_000 });
   if (existsSync(runtime.config.stopPath)) fail("resume: STOP file still there");
+  await page.locator(".msg-queued").waitFor({ state: "detached", timeout: 15_000 });
+  await page.locator(".msg-user", { hasText: "Written while you were paused" }).waitFor({ timeout: 4_000 });
 
   // Stop a background task that waits for its follow-up.
   await page.goto(`${base}/ui#/live`);
@@ -615,6 +648,13 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast("Task stopped");
   if (!isTaskStopped(runtime.db, "default", "task:smoke-task-prices")) fail("tasks: the task was not stopped");
   await shot(page, "action-task-stopped", false);
+
+  // An event between two tries is not listed with those that were never tried.
+  await page.goto(`${base}/ui#/logs/failed`);
+  await page
+    .getByRole("row", { name: /nightly import/ })
+    .getByText("trying again")
+    .waitFor({ timeout: 8_000 });
 
   // Say what happened to two stuck deliveries.
   await page.goto(`${base}/ui#/logs/outbox`);
@@ -853,6 +893,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await shot(page, "action-audit", false);
   const checked = verifyLogs(runtime.db);
   if (!checked.ok || !checked.toolCalls.ok) fail("audit: the log does not check out");
+  // A kept seal is often pasted with a space.
+  await page.getByText("Check against a seal I kept").click();
+  await page.getByLabel("Seal").fill(` ${checked.head ?? ""} `);
+  await page.getByRole("button", { name: "Check the log" }).click();
+  await page.locator(".toast", { hasText: "The log is intact" }).nth(1).waitFor({ timeout: 8_000 });
+  if (await page.locator(".banner-bad").count()) fail("audit: a good seal with a space does not check out");
   await page.getByRole("button", { name: "Tool calls", exact: true }).click();
   await page.getByRole("button", { name: "Suspicious" }).click();
   await page

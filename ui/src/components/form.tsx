@@ -14,12 +14,22 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
+/** For the first field of a form that a press opened: that button is gone, and typing can start at once. */
+export const focusOnce = (field: HTMLElement | null) => field?.focus();
+
 /** Beside the Save button while something in the form is not saved. */
-export function Unsaved({ form }: { form: { changed: boolean; discard(): void } }) {
+export function Unsaved({ form, save }: { form: { changed: boolean; discard(): void }; save: { reset(): void } }) {
   if (!form.changed) return null;
   return (
     <>
-      <Button variant="ghost" onClick={form.discard}>
+      <Button
+        variant="ghost"
+        onClick={() => {
+          form.discard();
+          // Why the last try was refused was about what is gone now.
+          save.reset();
+        }}
+      >
         Discard changes
       </Button>
       <span className="hint">Not saved yet</span>

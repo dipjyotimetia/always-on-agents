@@ -1,4 +1,5 @@
 import type { SessionDetail, SessionEventRow, TranscriptEntry } from "../../../src/http/ui/types.js";
+import { readPayload } from "./describe-call.js";
 import { isRecord, records, str } from "./guards.js";
 
 /** Turns a stored transcript into the bubbles the Conversations view shows. Pure. */
@@ -25,20 +26,56 @@ export function messageText(content: string): string {
     if (events.length > 0 && payloads.every((payload) => isRecord(payload) && payload["type"] === "operator_message")) {
       return payloads.map((payload) => (isRecord(payload) ? (str(payload, "text") ?? "") : "")).join("\n\n");
     }
-    if (parsed["type"] === "approval_result" && parsed["decision"] === "expired")
-      return "The approval request expired before you answered.";
-    if (parsed["type"] === "approval_result") return `You ${str(parsed, "decision") ?? "decided"} the pending action.`;
+    if (parsed["type"] === "approval_result") return decisionText(parsed);
   } catch {
     // Not JSON: plain text.
   }
   return content;
 }
 
+function decisionText(result: Record<string, unknown>): string {
+  const decision = str(result, "decision") ?? "decided";
+  if (decision === "expired") return "The approval request expired before you answered.";
+  const reason = str(result, "reason");
+  const failure = result["ok"] === false && isRecord(result["result"]) ? str(result["result"], "error") : undefined;
+  return `You ${decision} the pending action${reason ? `: ${reason}` : failure ? `, but it failed: ${failure}` : "."}`;
+}
+
+/** What calls that waited for approval gave, by approval id. It arrives with the decision, in a later message than the call. */
+function decidedResults(entries: readonly TranscriptEntry[]): Map<string, string> {
+  const results = new Map<string, string>();
+  for (const { role, content } of entries) {
+    if (role !== "user" || !content.includes('"approval_result"')) continue;
+    for (const match of content.matchAll(BLOCK)) {
+      const parsed = tryJson(match[2] ?? "");
+      if (!isRecord(parsed) || parsed["type"] !== "approval_result") continue;
+      const { deferredId, decision, result } = parsed;
+      if (typeof deferredId !== "string") continue;
+      if (decision === "denied" || decision === "expired")
+        results.set(deferredId, `Not run: the approval ${decision === "denied" ? "was denied" : "expired"}.`);
+      else if (isRecord(result))
+        results.set(deferredId, str(result, "output") ?? str(result, "error") ?? JSON.stringify(result));
+    }
+  }
+  return results;
+}
+
+function tryJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildTranscript(entries: readonly TranscriptEntry[]): TranscriptItem[] {
   const results = new Map<string, string>();
+  const decided = decidedResults(entries);
   for (const entry of entries) {
     const id = str(entry, "toolCallId");
-    if (entry["role"] === "tool" && id) results.set(id, entry.content);
+    // A call that waited for approval holds only a note that it waits, also after it ran.
+    const deferred = /^deferred:([0-9a-f-]+)/.exec(entry.content)?.[1];
+    if (entry["role"] === "tool" && id) results.set(id, decided.get(deferred ?? "") ?? entry.content);
   }
   const out: TranscriptItem[] = [];
   entries.forEach((entry, index) => {
@@ -108,6 +145,30 @@ export function addQueued(
 ): Queued[] {
   const waiting = queued.filter((item) => item.key === sent.key && item.text.includes(sent.text)).length;
   return [...queued, { ...sent, before: countMessage(transcript, sent.text) + waiting }];
+}
+
+/**
+ * Messages the operator sent that wait or are being worked on, and that this page does not know about: it was
+ * loaded again, or they came from somewhere else. A run writes them to the transcript only when it ends. Oldest first.
+ */
+export function waitingMessages(
+  detail: Pick<SessionDetail, "sessionKey" | "transcript" | "events">,
+  queued: readonly Queued[],
+): Queued[] {
+  const known = new Set(queued.map((item) => item.eventId));
+  const last = detail.transcript.findLast((entry) => entry["role"] === "user");
+  return detail.events
+    .filter((event) => (event.status === "pending" || event.status === "running") && !known.has(event.id))
+    .flatMap((event) => {
+      const { type, text } = readPayload(event.payload);
+      if (type !== "operator_message" || typeof text !== "string") return [];
+      // The run has just written its messages and is not marked done yet.
+      if (event.status === "running" && last && messageText(last.content).includes(text)) return [];
+      // The server cuts a long payload, and then it is no longer JSON.
+      const shown = tryJson(event.payload) === undefined ? `${text}…` : text;
+      return [{ key: detail.sessionKey, text: shown, before: 0, eventId: event.id }];
+    })
+    .reverse();
 }
 
 /** The messages that still wait. Those of other conversations are kept: only their own transcript can tell. */

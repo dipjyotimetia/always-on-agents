@@ -1,5 +1,6 @@
 import { type Db, nowIso } from "../core/db.js";
 import type { AgentMessage } from "../agent/types.js";
+import { isRecord, recordOrEmpty, tryParseJson } from "../util/json.js";
 import { withoutRecall } from "./notes.js";
 import { MATCH_END, MATCH_START } from "../http/ui/types.js";
 
@@ -16,11 +17,41 @@ export function indexMessages(db: Db, inboxId: string, sessionKey: string, messa
       message.role === "assistant" && message.toolCalls?.length
         ? `${message.content}\n${message.toolCalls.map((call) => `${call.name} ${JSON.stringify(call.arguments)}`).join("\n")}`
         : message.role === "user"
-          ? withoutRecall(message.content)
+          ? wordsOf(message.content)
           : message.content;
     if (!content.trim()) continue;
     insert.run(`${inboxId}/${sessionKey}`, message.role, content.slice(0, 20_000), at);
   }
+}
+
+const TIME = /^Current time: [^\n]*\n+/;
+const EVENTS = /<<<(OPERATOR_REQUEST|UNTRUSTED_EVENT_DATA)>>>\n[^\n]*\n([\s\S]*?)\n<<<END_\1>>>/g;
+
+/**
+ * What a message says, without what the runtime writes around it in every run: a search for "policy" or "approval"
+ * must not find every conversation.
+ */
+function wordsOf(content: string): string {
+  return withoutRecall(content)
+    .replace(TIME, "")
+    .replace(EVENTS, (_block, _kind, body: string) => eventWords(tryParseJson(body)) ?? body);
+}
+
+function eventWords(block: unknown): string | undefined {
+  if (!isRecord(block)) return undefined;
+  const { type, events } = block;
+  if (type === "approval_result") {
+    const { decision, tool, reason, result } = block;
+    return JSON.stringify({ decision, tool, reason, result });
+  }
+  if (type !== "events" || !Array.isArray(events)) return undefined;
+  return events
+    .map((event) => {
+      const { source, payload } = recordOrEmpty(event);
+      const said = isRecord(payload) && payload["type"] === "operator_message" ? payload["text"] : undefined;
+      return typeof said === "string" ? said : `${String(source)}: ${JSON.stringify(payload)}`;
+    })
+    .join("\n\n");
 }
 
 const KEY_PREFIX = (inboxId: string) => `${inboxId}/`;

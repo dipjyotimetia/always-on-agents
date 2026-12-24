@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { currentTime, eventsPrompt, runtimeNotes } from "../src/agent/injection.js";
 import { runAgent } from "../src/agent/loop.js";
 import { readDecisions } from "../src/agent/sdk/approvals.js";
 import type { BrainInput } from "../src/agent/types.js";
@@ -136,6 +137,53 @@ describe("search", () => {
       payload: { type: "operator_message", text: 'Find the file called "red kite"' },
     });
     expect(keys('called "red')).toEqual(["ui:quote"]);
+  });
+
+  it("finds what was said, not the words the runtime puts around every message", () => {
+    const payload = { type: "operator_message", text: "Book the ferry", from: "operator-password" };
+    const { event } = insertEvent(runtime.db, { source: "operator", sourceId: "ui:7", sessionKey: "ui:a", payload });
+    session(
+      "ui:a",
+      "2026-01-02T00:00:00.000Z",
+      [
+        currentTime(),
+        eventsPrompt([{ id: event!.id, source: "operator", sourceId: "ui:7", payload }]),
+        runtimeNotes(["An operator decision is present."]),
+      ].join("\n\n"),
+    );
+    session(
+      "hook",
+      "2026-01-01T00:00:00.000Z",
+      eventsPrompt([{ id: 9, source: "github", sourceId: "9", payload: { title: "Login loops" } }]),
+    );
+    for (const q of ["policy", "approvals", "operator", "sourceId", "current time", "untrusted"])
+      expect([q, keys(q)]).toEqual([q, []]);
+    expect(keys("ferry")).toEqual(["ui:a"]);
+    expect(keys("github loops")).toEqual(["hook"]);
+    expect(listSessions(runtime.db, 1, undefined, "ferry").rows[0]?.match).toBe(
+      `Book the ${MATCH_START}ferry${MATCH_END}`,
+    );
+  });
+
+  it("lists a conversation from its first message on, before a run has saved it", () => {
+    session("ui:old", "2026-01-01T00:00:00.000Z", "zebra");
+    const { event } = insertEvent(runtime.db, {
+      source: "operator",
+      sourceId: "n1",
+      sessionKey: "ui:new",
+      payload: { type: "operator_message", text: "A new zebra" },
+    });
+    insertEvent(runtime.db, { source: "hook", sourceId: "n2", payload: { text: "zebra without a conversation" } });
+    expect(listSessions(runtime.db).rows.map((row) => [row.sessionKey, row.title])).toEqual([
+      ["ui:new", "A new zebra"],
+      ["ui:old", null],
+    ]);
+    expect(keys("zebra")).toEqual(["ui:new", "ui:old"]);
+    const first = listSessions(runtime.db, 1);
+    expect(first.rows.map((row) => row.sessionKey)).toEqual(["ui:new"]);
+    expect(listSessions(runtime.db, 1, first.nextCursor ?? "").rows.map((row) => row.sessionKey)).toEqual(["ui:old"]);
+    runtime.db.run("UPDATE events SET status = 'dead' WHERE id = ?", [event!.id]);
+    expect(keys("new zebra")).toEqual(["ui:new"]);
   });
 
   it("pages through what it found, and takes signs of the query language literally", () => {
