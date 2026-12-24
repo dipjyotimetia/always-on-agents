@@ -40,8 +40,9 @@ import { pluginHooks } from "./sdk/plugin-hooks.js";
 import { claudeCode, claudeCodeProblem, sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
 import { runRuntimeTool, type RunEffects } from "./sdk/run-tool.js";
 import { runtimeToolset, type RuntimeToolset } from "./sdk/runtime-tools.js";
+import { SavedOutput } from "./sdk/saved-output.js";
 import { SdkToolLog } from "./sdk/tool-log.js";
-import { listsTool, READ_TOOLS, sdkTools, WRITE_TOOLS } from "./sdk/tool-names.js";
+import { listsTool, READ_TOOLS, RUN_TOOLS, sdkTools, WRITE_TOOLS } from "./sdk/tool-names.js";
 import { storedTotal, tokensJson } from "./sdk/usage.js";
 import type { SeenLinks } from "./seen-links.js";
 import { installedSkills } from "./skills.js";
@@ -296,6 +297,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     calls,
     folders: new Map<string, string>(),
     taints: new Map<string, boolean>(),
+    saved: new SavedOutput(),
   };
   const logResult = calls.resultHook(
     (name) => readsUntrusted(name, config) || BROWSER_TOOLS.has(name) || name === "read_email_attachment",
