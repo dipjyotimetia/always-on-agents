@@ -341,8 +341,10 @@ function splitText(text: string): string[] {
     let end = text.length;
     if (reopen.length + end - at > MESSAGE_LENGTH) {
       end = at + MESSAGE_LENGTH - reopen.length - closing;
-      const line = text.lastIndexOf("\n", end - 1) + 1;
-      if (line > at + MESSAGE_LENGTH / 2) end = line;
+      const last = (between: string) => text.lastIndexOf(between, end - 1) + 1;
+      // Else between two words, so that no address is cut in two.
+      const cut = [last("\n"), last(" ")].find((place) => place > at + MESSAGE_LENGTH / 2);
+      if (cut !== undefined) end = cut;
       // Not between the two halves of an emoji.
       else if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
     }
