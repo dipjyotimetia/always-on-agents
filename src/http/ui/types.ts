@@ -836,6 +836,8 @@ export type DashboardSnapshot = {
   pendingSkills: number;
   plugins: PluginProblem[];
   webhookProblems: string[];
+  /** Why policy.json cannot be loaded; the rules from before still hold. */
+  policyProblem: string | null;
   /** Chat adapters and connectors that are refused, or gone for longer than reconnecting takes. */
   connectionProblems: ConnectionStatus[];
   /** The main provider, when the agent cannot work until the operator signs in to it. */

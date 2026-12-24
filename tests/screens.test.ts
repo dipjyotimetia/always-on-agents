@@ -155,6 +155,9 @@ describe("webhooks", () => {
     expect(snapshot.webhookProblems[0]).toMatch(/^shop: /);
     expect(snapshot.pendingSkills).toBe(1);
     expect(snapshot.plugins).toEqual([]);
+    expect(snapshot.policyProblem).toBeNull();
+    writeFileSync(runtime.config.policyPath, '{"rules":[{"tool":"run_command","decision":"maybe"}]}');
+    expect((await get<DashboardSnapshot>("/api/dashboard")).policyProblem).toContain("policy.json: rules.0.decision");
   });
 });
 

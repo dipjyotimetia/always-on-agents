@@ -43,6 +43,7 @@ export type AttentionSource = {
   pendingSkills: number;
   plugins: readonly PluginProblem[];
   webhookProblems: readonly string[];
+  policyProblem: string | null;
   connectionProblems: readonly Pick<ConnectionStatus, "id" | "name" | "since" | "reason" | "refused">[];
   signInTo: string | null;
   update: { latest: string | null; newDatabase: boolean } | null;
@@ -231,6 +232,20 @@ export function attention(d: AttentionSource): Notice[] {
           : `The ${plugin.name} plugin has a problem`,
       detail: (plugin.error ?? "").slice(0, 160),
       href: link("plugins"),
+      action: "Open",
+    });
+  }
+  if (d.policyProblem !== null) {
+    out.push({
+      id: "policy",
+      tone: "bad",
+      title: "policy.json has a mistake",
+      detail:
+        `The agent keeps to the rules from before, and does not start again until it is right. ${d.policyProblem}`.slice(
+          0,
+          260,
+        ),
+      href: link("policy"),
       action: "Open",
     });
   }

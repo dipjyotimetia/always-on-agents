@@ -583,6 +583,7 @@ describe("notices", () => {
     webhookProblems: [],
     connectionProblems: [],
     signInTo: null,
+    policyProblem: null,
     update: null,
     brain: "anthropic",
   });
@@ -649,6 +650,7 @@ describe("notices", () => {
       ...snapshot({ events: {}, outboxFailed: 0 }),
       pendingSkills: 1,
       webhookProblems: ["shop: secret: must be a reference"],
+      policyProblem: "invalid /data/policy.json: rules.0.decision",
       plugins: [
         { name: "x", state: "failing", error: "HTTP 503" },
         { name: "mine", state: "broken", error: "no such file" },
@@ -658,6 +660,7 @@ describe("notices", () => {
       ["skills", "warn", "#/agents"],
       ["plugin-x", "warn", "#/plugins"],
       ["plugin-mine", "bad", "#/plugins"],
+      ["policy", "bad", "#/policy"],
       ["webhooks", "warn", "#/webhooks"],
     ]);
     expect(items[0]?.title).toBe("1 skill waits for your review");
