@@ -94,7 +94,7 @@ it("rejects links and oversized job results before touching the original", () =>
     expect(captureWorkspace(config)).toHaveLength(0);
     truncateSync(file, 0);
     symlinkSync(config.dataDir, path.join(job.config.workspaceDir, "link"));
-    expect(job.promote).toThrow("links");
+    expect(job.promote).toThrow("link is a link");
     expect(captureWorkspace(config)).toHaveLength(0);
   } finally {
     job.close();
