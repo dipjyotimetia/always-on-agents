@@ -506,17 +506,11 @@ function commitRun(
   const outcome = outcomeOf(run, conversation);
   if (finalText) opts.runSpan?.content("langfuse.observation.output", finalText);
   const asked: AgentMessage = { role: "user", content: prompt.slice(0, 20_000) };
-  const transcript: AgentMessage[] = [
-    asked,
-    ...(finalText ? [{ role: "assistant" as const, content: finalText }] : []),
-  ];
+  // Also what notify_user sent: another conversation looks up here whether the operator was already told.
   const said = [...new Set([run.effects.notified, finalText])].filter(Boolean).join("\n\n");
+  const transcript: AgentMessage[] = [asked, ...(said ? [{ role: "assistant" as const, content: said }] : [])];
   const kept = conversation.answered
-    ? compactMessages(
-        [...earlier, asked, ...(said ? [{ role: "assistant" as const, content: said }] : [])],
-        KEPT_MESSAGES,
-        KEPT_MESSAGES / 2,
-      )
+    ? compactMessages([...earlier, ...transcript], KEPT_MESSAGES, KEPT_MESSAGES / 2)
     : earlier;
   run.guard(() => {
     saveSdkSession(db, inboxId, sessionKey, conversation.state(), kept);
