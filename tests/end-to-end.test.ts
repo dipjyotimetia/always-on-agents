@@ -36,10 +36,10 @@ let token: string;
 
 const workspace = (file: string) => path.join(root, "app", "workspace", file);
 
-function start(args: string[], stdin: Blob | "ignore" = "ignore", output: "pipe" | number = "pipe") {
+function start(args: string[], stdin: Blob | "ignore" = "ignore", output: "pipe" | number = "pipe", cwd = root) {
   const { PATH = "" } = process.env;
   return Bun.spawn([process.execPath, "--no-env-file", CLI, ...args], {
-    cwd: root,
+    cwd,
     env: { PATH, HOME: root, NIGHTPORTER_HOME: path.join(root, "app"), NO_PROXY: "127.0.0.1,localhost" },
     stdin,
     stdout: output,
@@ -47,8 +47,8 @@ function start(args: string[], stdin: Blob | "ignore" = "ignore", output: "pipe"
   });
 }
 
-async function nightporter(args: string[], stdin = "") {
-  const proc = start(args, new Blob([stdin]));
+async function nightporter(args: string[], stdin = "", cwd = root) {
+  const proc = start(args, new Blob([stdin]), "pipe", cwd);
   const text = (stream: typeof proc.stdout) => (stream instanceof ReadableStream ? stream.text() : "");
   const [code, stdout, stderr] = await Promise.all([proc.exited, text(proc.stdout), text(proc.stderr)]);
   if (code !== 0) throw new Error(`nightporter ${args.join(" ")} exited with ${code}: ${stderr || stdout}`);
@@ -268,9 +268,11 @@ describe("the installed agent", () => {
       5,
     );
     const id = Array.isArray(checkpoints) ? (stringField(recordOrEmpty(checkpoints[0]), "id") ?? "") : "";
-    await nightporter(["checkpoint", "rollback", id, "a.md"]);
+    // Where someone calls it from does not matter.
+    mkdirSync(workspace("sub"));
+    await nightporter(["checkpoint", "rollback", id, "../a.md"], "", workspace("sub"));
     expect(seen()).toMatchObject({ "a.md": "alpha\n", "b.md": "gone" });
-    await nightporter(["checkpoint", "rollback", id]);
+    await nightporter(["checkpoint", "rollback", id], "", workspace("sub"));
     expect(seen()).toEqual(files);
   }, 60_000);
 
