@@ -14,7 +14,7 @@ import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import { listTasks, stopTask } from "../inbox/tasks.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
-import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval } from "../permissions/defer.js";
+import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval, tooLate } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { editMemoryFile, removeMemoryFile } from "../memory/store.js";
 import { deleteRoutine, findRoutine, parseRoutineSchedule, setRoutinePaused, testRoutine } from "../timers/routines.js";
@@ -596,8 +596,8 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
 /** Add the always-allow rule the approval offers, worked out here from the stored call. */
 function rememberApproval(db: Db, config: Config, id: string, actor: string): void {
   const row = getDeferredCall(db, id);
-  if (row?.status !== "pending")
-    throw new ApprovalConflict(row ? "deferred call is no longer pending" : "unknown deferred call");
+  if (!row) throw new ApprovalConflict("unknown deferred call");
+  if (row.status !== "pending") throw tooLate(row);
   const { policy } = getPolicyView(config);
   const draft =
     policy &&
