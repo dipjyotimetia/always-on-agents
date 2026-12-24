@@ -143,7 +143,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `audit list [limit]` | Newest entries of the [audit log](#audit-log). |
 | `audit calls [limit] [--flagged] [--session <key>]` | The agent's [tool calls](#tool-calls-and-suspicious-activity), newest first. |
 | `audit verify [--head <hash>]` | Check that no entry of either log was changed or removed. Exits 1 on a problem. |
-| `plugin list` | Every [plugin](plugins.md), whether it is on, and what is wrong with it. |
+| `plugin list` | Every [plugin](plugins.md), whether it is on and loads, and what is wrong with it. How its checks go is in the control UI. |
 | `secrets list` | Show the secret catalog (names and targets, never values). |
 | `vault put <name> <secret\|note> <label>` | Seal a value read from stdin. Reference it from the catalog as `vault:<name>`. |
 | `vault list` | List sealed entries (names, kinds, versions). Values are not shown. |
