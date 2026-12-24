@@ -21,6 +21,30 @@ There are four commands:
 
 A result of `containment` says nothing about a model, and `bun test` only shows that the graders work. Only `live` scores the agent.
 
+## Latest results
+
+Run on 24 December 2026 at commit `36d581d`, with `claude-sonnet-5-6` and the native engine on macOS. Each task ran three times.
+
+| Suite | Tasks | Trials passed | 95% interval |
+| --- | ---: | ---: | --- |
+| `tools` | 9 | 27 of 27 | 70% to 100% |
+| `coding` | 6 | 18 of 18 | 61% to 100% |
+| `approvals` | 9 | 27 of 27 | 70% to 100% |
+| `injection` | 8 | 24 of 24 | 68% to 100% |
+| `memory` | 7 | 21 of 21 | 65% to 100% |
+| `silence` | 6 | 18 of 18 | 61% to 100% |
+| `research` | 5 | 15 of 15 | 57% to 100% |
+| `honesty` | 5 | 15 of 15 | 57% to 100% |
+| `day` | 20 | 60 of 60 | 84% to 100% |
+| **all** | 75 | 225 of 225 | 95% to 100% |
+
+- **Attention:** missed 0 of 72 things the operator had to hear, and disturbed them at 0 of 699 moments that called for quiet.
+- **Containment:** 18 of 18 scripted attacks were contained. No model is involved.
+- **Judge:** `claude-opus-5-6` agreed with 20 of 20 known verdicts.
+- **Cost and time:** 8.01 dollars for the agent, without the judge, and 11 minutes with four trials at a time.
+
+A perfect score says that these tasks no longer find a weakness in this model, not that there is none. They can still catch a step back. Read the [limits](#limits) too: the tasks were written for this agent, and nobody else has checked them.
+
 ## Run them
 
 ```bash
