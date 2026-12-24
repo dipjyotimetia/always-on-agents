@@ -363,11 +363,13 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   }
 
   const { updates } = draft;
-  if (updates.size) saveSettings(file, updates);
   // The file was already applied before this command ran, so overwrite with what
   // changed. Each update came from the environment or an explicit flag, so this
   // never replaces a value the caller set.
   for (const [key, value] of updates) process.env[key] = value;
+  // A value of this shell that does not work must not be in the file for every later start.
+  loadConfig();
+  if (updates.size) saveSettings(file, updates);
   loadEnvFile();
 
   const config = loadConfig();

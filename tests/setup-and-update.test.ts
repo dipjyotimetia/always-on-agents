@@ -148,6 +148,16 @@ describe("settings", () => {
   });
 });
 
+describe("init", () => {
+  it("does not keep a value of the shell that the agent cannot start with", async () => {
+    process.env["PORT"] = "80a0";
+    await expect(initCommand({ interactive: false })).rejects.toThrow("PORT must be a whole number");
+    expect(existsSync(path.join(root, "agent.env"))).toBe(false);
+    delete process.env["PORT"];
+    expect(await initCommand({ interactive: false })).toMatchObject({ created: true, provider: "mock" });
+  });
+});
+
 describe("config command", () => {
   const file = () => readFileSync(path.join(root, "agent.env"), "utf8");
 
