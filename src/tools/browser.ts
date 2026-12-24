@@ -67,6 +67,15 @@ export type Viewport = { width: number; height: number };
 /** What a page action is aimed at, stored with an approval and checked again when it runs. */
 export type BrowserTarget = { page: string; element?: string };
 
+/** Playwright draws a box around its advice, and that advice names another command than ours when the browser is missing. */
+function plainLaunchError(message: string): string {
+  return message
+    .replace(/[╔╗╚╝═║]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/ Looks like Playwright was just installed.*/, "")
+    .trim();
+}
+
 export class BrowserManager {
   private context: Promise<BrowserContext> | undefined;
   private readonly sessions = new Map<string, Tabs>();
@@ -155,7 +164,7 @@ export class BrowserManager {
     this.context ??= this.launch().catch((error: unknown) => {
       this.context = undefined;
       throw new Error(
-        `browser unavailable: ${errorMessage(error)}. ` +
+        `browser unavailable: ${plainLaunchError(errorMessage(error))}. ` +
           "Install Chromium with `bunx playwright-core install chromium` or set BROWSER_EXECUTABLE.",
       );
     });

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
 import { eventLinks } from "../src/agent/event-trust.js";
 import { policyVerdict } from "../src/agent/verdict.js";
@@ -339,6 +339,26 @@ describe("browser egress proxy", () => {
       body: "private null",
     });
     expect((await ask(strict.server, `${base}/`, `${strict.username}:${strict.password}`)).status).toBe(403);
+  });
+});
+
+describe("a browser that is not installed", () => {
+  it("says in plain words that the browser is not installed", async () => {
+    const browser = new BrowserManager(runtime.config);
+    const { chromium } = await import("playwright-core");
+    const launch = spyOn(chromium, "launchPersistentContext").mockRejectedValue(
+      new Error(
+        "Executable doesn't exist at /x/chrome\n╔═════╗\n║ Looks like Playwright was just installed or updated. ║\n║     npx playwright install    ║\n╚═════╝",
+      ),
+    );
+    try {
+      const failed = browser.open("s").catch(String);
+      expect(await failed).toBe(
+        "Error: browser unavailable: Executable doesn't exist at /x/chrome. Install Chromium with `bunx playwright-core install chromium` or set BROWSER_EXECUTABLE.",
+      );
+    } finally {
+      launch.mockRestore();
+    }
   });
 });
 
