@@ -68,7 +68,7 @@ Docker installations update with `./scripts/setup.sh update`; see the [quick sta
 
 ### Optional programs
 
-Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux only) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine nightporter`.
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux only) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. [Claude Code](https://code.claude.com) is not in the executable either: `ENGINE=claude-agent-sdk` starts the `claude` it finds on the `PATH`, so install it first. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine nightporter`.
 
 ## Operator login
 

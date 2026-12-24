@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.js";
-import { sdkSandboxProblem } from "../agent/sdk/process.js";
+import { claudeCodeProblem, sdkSandboxProblem } from "../agent/sdk/process.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { checkSealedFiles, vaultKeyPath } from "../core/sealed-file.js";
@@ -92,6 +92,8 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
   const name = "Model";
   const missing = missingKey(config);
   if (missing) return missing;
+  const unavailable = claudeCodeProblem(config);
+  if (unavailable) return { status: "fail", name, detail: `every run fails: ${unavailable}` };
   const kind = resolveBrainKind(config);
   if (kind === "mock") {
     return {
