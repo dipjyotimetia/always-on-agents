@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Db } from "../core/db.js";
 import { withoutFences } from "../policy/untrusted.js";
@@ -38,20 +38,29 @@ const MAX_FILE_CHARS = 100_000;
 const MAX_LISTED = 60;
 const PART_CHARS = 600;
 
-type NoteFile = { path: string; full: string; mtimeMs: number; size: number };
+type NoteFile = { path: string; full: string; mtimeMs: number; ctimeMs: number };
+
+function entriesOf(dir: string): Dirent[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch {
+    // A folder of another user: its notes are out of reach, the others are not.
+    return [];
+  }
+}
 
 function noteFiles(memoryDir: string): NoteFile[] {
   const root = path.resolve(memoryDir);
   const files: NoteFile[] = [];
   const walk = (dir: string, depth: number): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of entriesOf(dir)) {
       if (files.length >= MAX_FILES || entry.name.startsWith(".")) continue;
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).split(path.sep).join("/");
       if (entry.isDirectory() && depth < 4) walk(full, depth + 1);
       if (!entry.isFile() || !entry.name.endsWith(".md") || NOT_NOTES.has(rel)) continue;
-      const { mtimeMs, size } = statSync(full);
-      files.push({ path: rel, full, mtimeMs, size });
+      const stat = statSync(full, { throwIfNoEntry: false });
+      if (stat) files.push({ path: rel, full, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
     }
   };
   walk(root, 0);
@@ -67,8 +76,17 @@ function bodyOf(text: string): string {
     .trim();
 }
 
+/** One file that cannot be read, such as one of another user, must not stop every run: the list of notes says so. */
+function textOfNote(file: NoteFile): string {
+  try {
+    return readFileSync(file.full, "utf8").slice(0, MAX_FILE_CHARS);
+  } catch {
+    return "This file cannot be read. Its owner or permissions are wrong.";
+  }
+}
+
 function readNote(file: NoteFile): Note {
-  const text = readFileSync(file.full, "utf8").slice(0, MAX_FILE_CHARS);
+  const text = textOfNote(file);
   const body = bodyOf(text);
   const lines = body.split("\n").map((line) => line.trim());
   const heading = lines.find((line) => /^#\s/.test(line));
@@ -127,7 +145,7 @@ const COMMON = new Set(
 );
 
 function searchWords(query: string): string[] {
-  const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = query.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
   return [...new Set(words)].filter((word) => word.length > 1 && !COMMON.has(word)).slice(0, 32);
 }
 
@@ -190,7 +208,7 @@ function refreshIndex(db: Db, memoryDir: string): void {
     path UNINDEXED, updated UNINDEXED, trusted UNINDEXED, heading, content, tokenize = 'porter unicode61')`);
   db.run("CREATE TABLE IF NOT EXISTS temp.note_files (state TEXT NOT NULL)");
   const files = noteFiles(memoryDir);
-  const state = JSON.stringify([memoryDir, files.map((file) => [file.path, file.mtimeMs, file.size])]);
+  const state = JSON.stringify([memoryDir, files.map((file) => [file.path, file.ctimeMs])]);
   if (db.query<{ state: string }, []>("SELECT state FROM temp.note_files").get()?.state === state) return;
   db.run("DELETE FROM temp.note_parts");
   db.run("DELETE FROM temp.note_files");
