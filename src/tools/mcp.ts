@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import {
+  Client,
+  type RequestOptions,
+  SSEClientTransport,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod";
 import { networkEnv } from "../core/proxy.js";
@@ -18,6 +23,7 @@ import { CLIENT_NAME, CLIENT_VERSION, McpConfigError } from "../mcp/protocol.js"
 import { resultText } from "../mcp/render.js";
 import { quiet, uncheckedOutput } from "../mcp/sdk-options.js";
 import { toolDescription } from "../policy/untrusted.js";
+import { abortable } from "../util/abort.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { isRecord, parseJson, problemsOf, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
@@ -106,14 +112,15 @@ export function serverEnv(spec: StdioServerSpec): Record<string, string> {
   return { ...expandEnv(spec.env), ...spec.literalEnv };
 }
 
-type Connected = {
-  client: Client;
+type Offered = {
   tools: ToolDef[];
   /** The server's own name of each of its tools, by the name it is offered under. */
   remote: Map<string, string>;
   /** The runtime's own tools for the server's resources and prompts, by the same. */
   listings: Map<string, ListingRequest["method"]>;
 };
+
+type Connected = Offered & { client: Client };
 
 /** The longest name that model providers accept. */
 const MAX_NAME = 64;
@@ -146,6 +153,9 @@ const MCP_CALL_TIMEOUT_MS = 120_000;
  */
 const PROBE_TIMEOUT_MS = 10_000;
 
+/** How long a run waits for its servers' lists, as for the remote ones. One that starts later is there for the next run. */
+const LIST_WAIT_MS = 20_000;
+
 function transportFor(spec: McpServerSpec) {
   if ("command" in spec) {
     return new StdioClientTransport({
@@ -167,6 +177,7 @@ export class McpManager {
 
   readonly #config: McpConfig;
   readonly #problems = new Map<string, string>();
+  readonly #closed = new AbortController();
 
   constructor(config: McpConfig) {
     this.#config = config;
@@ -221,45 +232,61 @@ export class McpManager {
         jsonSchemaValidator: uncheckedOutput,
       },
     );
-    await client.connect(transportFor(spec));
+    const { signal } = this.#closed;
+    await client.connect(transportFor(spec), { signal });
     try {
-      const tools: ToolDef[] = [];
-      const remote = new Map<string, string>();
-      const capabilities = client.getServerCapabilities();
-      const local = (tool: string) => mcpToolName(name, tool, this.serverNames);
-      for (const tool of capabilities?.tools ? (await client.listTools()).tools : []) {
-        const offered = local(tool.name);
-        // Providers refuse a list that names a tool twice.
-        if (remote.has(offered)) continue;
-        remote.set(offered, tool.name);
-        tools.push({
-          name: offered,
-          description: `[MCP ${name}] ${toolDescription(tool.description ?? tool.name)}`.slice(0, 1024),
-          inputSchema: toolSchema(tool.inputSchema),
-        });
-      }
-      const listings: Connected["listings"] = new Map();
-      const nameOf = (tool: string) => {
-        const offered = local(tool);
-        const method = listingMethod(tool);
-        if (method && !remote.has(offered)) listings.set(offered, method);
-        return offered;
-      };
-      const offers = { resources: capabilities?.resources !== undefined, prompts: capabilities?.prompts !== undefined };
-      for (const tool of await listingTools(client, name, nameOf, offers, {})) {
-        if (listings.has(tool.name)) tools.push(tool);
-      }
-      return { client, tools, remote, listings };
+      return { client, ...(await this.offered(name, client, { signal })) };
     } catch (error) {
       await client.close().catch(() => undefined);
       throw error;
     }
   }
 
-  async listTools(servers?: string[]): Promise<ToolDef[]> {
-    const names = (servers ?? this.serverNames).filter((name) => name in this.#config.servers);
-    const results = await Promise.all(names.map((name) => this.connect(name)));
+  private async offered(name: string, client: Client, options: RequestOptions): Promise<Offered> {
+    const tools: ToolDef[] = [];
+    const remote = new Map<string, string>();
+    const capabilities = client.getServerCapabilities();
+    const local = (tool: string) => mcpToolName(name, tool, this.serverNames);
+    for (const tool of capabilities?.tools ? (await client.listTools(undefined, options)).tools : []) {
+      const offered = local(tool.name);
+      // Providers refuse a list that names a tool twice.
+      if (remote.has(offered)) continue;
+      remote.set(offered, tool.name);
+      tools.push({
+        name: offered,
+        description: `[MCP ${name}] ${toolDescription(tool.description ?? tool.name)}`.slice(0, 1024),
+        inputSchema: toolSchema(tool.inputSchema),
+      });
+    }
+    const listings: Offered["listings"] = new Map();
+    const nameOf = (tool: string) => {
+      const offered = local(tool);
+      const method = listingMethod(tool);
+      if (method && !remote.has(offered)) listings.set(offered, method);
+      return offered;
+    };
+    const offers = { resources: capabilities?.resources !== undefined, prompts: capabilities?.prompts !== undefined };
+    for (const tool of await listingTools(client, name, nameOf, offers, options)) {
+      if (listings.has(tool.name)) tools.push(tool);
+    }
+    return { tools, remote, listings };
+  }
+
+  /** What the servers offer now. One that does not answer in time is left out, or keeps the list it gave before. */
+  async listTools(signal?: AbortSignal, waitMs = LIST_WAIT_MS): Promise<ToolDef[]> {
+    const wait = AbortSignal.any([AbortSignal.timeout(waitMs), ...(signal ? [signal] : [])]);
+    const results = await Promise.all(this.serverNames.map((name) => this.current(name, wait)));
+    signal?.throwIfAborted();
     return results.flatMap((item) => item?.tools ?? []);
+  }
+
+  private async current(name: string, wait: AbortSignal): Promise<Connected | undefined> {
+    const running = this.connected.has(name);
+    const connected = await abortable(wait, () => this.connect(name)).catch(() => undefined);
+    if (!connected || !running) return connected;
+    // A server may add and drop tools while it runs.
+    const now = await this.offered(name, connected.client, { signal: wait }).catch(() => undefined);
+    return Object.assign(connected, now);
   }
 
   async callTool(
@@ -291,7 +318,10 @@ export class McpManager {
   }
 
   async close(): Promise<void> {
-    const all = await Promise.allSettled(this.connected.values());
+    this.#closed.abort(new Error("the agent is stopping"));
+    // One that is still starting may never answer: the shutdown does not wait for it.
+    const started = [...this.connected.values()].map((item) => abortable(AbortSignal.timeout(1_000), () => item));
+    const all = await Promise.allSettled(started);
     this.connected.clear();
     await Promise.allSettled(
       all.map((item) => (item.status === "fulfilled" && item.value ? item.value.client.close() : Promise.resolve())),

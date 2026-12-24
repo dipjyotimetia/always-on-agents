@@ -83,6 +83,29 @@ describe("stdio servers", () => {
     expect(seen()).toContain("notifications/initialized");
   });
 
+  it("lists the tools again for each run, because a server may add some", async () => {
+    const local = script(`
+      if (method === "server/discover") return { error: { code: -32601, message: "no" } };
+      if (method === "initialize") return { result: { protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "grows", version: "1" } } };
+      if (method === "tools/list") return { result: { tools: [{ name: "login", inputSchema: { type: "object" } },
+        ...(globalThis.signedIn ? [{ name: "files", inputSchema: { type: "object" } }] : [])] } };
+      if (method === "tools/call") { globalThis.signedIn = true; return { result: text(params.name) }; }`);
+    expect((await local.listTools()).map((tool) => tool.name)).toEqual(["mcp__t__login"]);
+    await local.callTool("mcp__t__login", {});
+    expect((await local.listTools()).map((tool) => tool.name)).toEqual(["mcp__t__login", "mcp__t__files"]);
+    expect(await local.callTool("mcp__t__files", {})).toMatchObject({ ok: true, content: "files" });
+  });
+
+  it("goes on without a server that never answers, and does not wait for it to stop", async () => {
+    const quiet = { command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] };
+    manager = new McpManager({ servers: { quiet } });
+    const started = Date.now();
+    expect(await manager.listTools(undefined, 200)).toEqual([]);
+    await expect(manager.listTools(AbortSignal.abort(new Error("stopped")))).rejects.toThrow("stopped");
+    await manager.close();
+    expect(Date.now() - started).toBeLessThan(4_000);
+  });
+
   it("keeps the reason when a server cannot be started", async () => {
     manager = new McpManager({ servers: { gone: { command: path.join(dir, "missing") } } });
     expect(await manager.listTools()).toEqual([]);

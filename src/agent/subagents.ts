@@ -51,7 +51,7 @@ export async function runDelegation(ctx: DispatchContext, call: ToolCall, dispat
   }
   const tasks = parseTasks(ctx, call.arguments);
   if (typeof tasks === "string") return fail(call.id, tasks);
-  const mcpTools = [...(ctx.mcp ? await ctx.mcp.listTools() : []), ...(ctx.plugins?.toolDefs() ?? [])];
+  const mcpTools = [...(ctx.mcp ? await ctx.mcp.listTools(ctx.signal) : []), ...(ctx.plugins?.toolDefs() ?? [])];
   const reports = await mapWithConcurrency(tasks, ctx.config.subagentConcurrency, (task) =>
     tracedSubagent(ctx, (task.agent && ctx.agents.get(task.agent)) || GENERAL_AGENT, task, mcpTools, dispatch),
   );

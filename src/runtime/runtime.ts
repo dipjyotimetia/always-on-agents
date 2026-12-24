@@ -252,6 +252,9 @@ export function createRuntime(
         });
       }
 
+      // Started now, so that the first message does not wait for them. The Agent SDK starts its own.
+      if (config.engine === "native") void mcp?.listTools();
+
       const shutdown = new AbortController();
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
       health.expect("worker", "scheduler", "dispatcher");
