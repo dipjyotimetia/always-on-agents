@@ -198,7 +198,9 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
       saveAbortedUsage(run, conversation);
       throw caught;
     }
-    if (run.effects.deferredId === undefined) conversation.error = errorMessage(late ?? caught);
+    // After a result that reports an error the SDK throws as well, and then does not say which kind it was.
+    if (run.effects.deferredId === undefined)
+      conversation.error = late?.message ?? conversation.error ?? errorMessage(caught);
   } finally {
     calls.close();
     clearTimeout(wall);

@@ -153,7 +153,7 @@ export class SdkConversation {
       // A refused call also ends in "success", with the refusal as its text.
       if (!message.is_error) this.finalText = message.result;
       else if (!isDeferred()) this.error = message.result;
-    } else if (!isDeferred()) this.error = message.subtype;
+    } else if (!isDeferred()) this.error = [message.subtype, ...(message.errors ?? [])].join(": ");
     runSpan?.set({ "nightporter.turns": message.num_turns, "nightporter.sdk.total_cost_usd": message.total_cost_usd });
   }
 
