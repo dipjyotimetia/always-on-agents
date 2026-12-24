@@ -186,6 +186,12 @@ describe("hardened ingest", () => {
         body,
       });
       expect(rebinding.status).toBe(403);
+      // A person who followed a link on another site reads what to do.
+      const link = await fetch(`${base}/ui/`, {
+        headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" },
+      });
+      expect(link.status).toBe(403);
+      expect(await link.text()).toContain("open a new tab and paste it there");
       const operator = await fetch(`${base}/events`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-approval-secret": "test-operator-secret-0123456789" },
