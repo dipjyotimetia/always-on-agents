@@ -307,6 +307,7 @@ describe("web search", () => {
         asked = new URL(request.url).search;
         return Response.json({
           results: [
+            { title: "A metric", url: null, content: "42" },
             { title: "One <b>x</b>", url: "https://one.example/", content: "first" },
             { title: null, url: "https://two.example/" },
           ],
@@ -347,7 +348,9 @@ describe("web search", () => {
       async (_url: unknown, init?: RequestInit) => {
         headers = new Headers(init?.headers);
         return Response.json(
-          { web: { results: [{ title: "T", url: "https://t.example/", description: "D" }] } },
+          {
+            web: { results: [{ title: "T", url: "https://t.example/", description: "It&#x27;s <strong>D</strong>" }] },
+          },
           { status },
         );
       },
@@ -357,7 +360,7 @@ describe("web search", () => {
       globalThis.fetch = real;
     });
     const settings = { ...runtime.config, braveSearchApiKey: "brave-key" };
-    expect(await webSearch(settings, "q")).toContain("https://t.example/");
+    expect(await webSearch(settings, "q")).toContain("https://t.example/\n   It's D");
     expect(headers.get("x-subscription-token")).toBe("brave-key");
     status = 401;
     await expect(webSearch(settings, "q")).rejects.toThrow("401");

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Config } from "../core/config.js";
 import { expectShape, parseJson } from "../util/json.js";
+import { decodeEntities } from "./web.js";
 
 /**
  * Web search for the native engine, through the operator's own SearXNG instance
@@ -12,7 +13,8 @@ export function searchConfigured(config: Pick<Config, "searxngUrl" | "braveSearc
 }
 
 const MAX_RESULTS = 20;
-const found = { title: z.string().nullish(), url: z.string() };
+/** SearXNG also lists what has no page of its own, such as the value of a metric. */
+const found = { title: z.string().nullish(), url: z.string().nullish() };
 const searxngSchema = z.object({
   results: z.array(z.object({ ...found, content: z.string().nullish() })).nullish(),
   /** Pairs of an engine and what went wrong with it. */
@@ -58,7 +60,7 @@ async function searxng(base: string, query: string, signal?: AbortSignal): Promi
       .map(([engine = "", problem = ""]) => plain(`${engine} (${problem})`).slice(0, 80));
     throw new Error(`the search failed: SearXNG got no answer from ${engines.join(", ")}`);
   }
-  return (results ?? []).map((item) => ({ title: plain(item.title), url: item.url, snippet: plain(item.content) }));
+  return hitsOf(results?.map(({ content, ...item }) => ({ ...item, text: content })));
 }
 
 async function brave(key: string, query: string, count: number, signal?: AbortSignal): Promise<Hit[]> {
@@ -70,12 +72,13 @@ async function brave(key: string, query: string, count: number, signal?: AbortSi
     await getJson("Brave Search", url, { "x-subscription-token": key }, signal),
     "Brave Search answer",
   );
-  return (web?.results ?? []).map((item) => ({
-    title: plain(item.title),
-    url: item.url,
-    snippet: plain(item.description),
-  }));
+  return hitsOf(web?.results?.map(({ description, ...item }) => ({ ...item, text: description })));
 }
+
+type Found = { title?: string | null | undefined; url?: string | null | undefined; text: string | null | undefined };
+
+const hitsOf = (results: Found[] | null | undefined): Hit[] =>
+  (results ?? []).flatMap(({ title, url, text }) => (url ? [{ title: plain(title), url, snippet: plain(text) }] : []));
 
 async function getJson(
   name: string,
@@ -105,8 +108,7 @@ async function getJson(
 
 function plain(value: string | null | undefined): string {
   return value
-    ? value
-        .replace(/<[^>]+>/g, "")
+    ? decodeEntities(value.replace(/<[^>]+>/g, ""))
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 500)
