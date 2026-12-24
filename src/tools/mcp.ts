@@ -19,7 +19,7 @@ import { resultText } from "../mcp/render.js";
 import { quiet, uncheckedOutput } from "../mcp/sdk-options.js";
 import { toolDescription } from "../policy/untrusted.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
-import { isRecord, parseJson, problemsOf, stringField } from "../util/json.js";
+import { isRecord, parseJsonFile, problemsOf, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
 
 /**
@@ -62,7 +62,7 @@ const mcpServerSpecSchema = z.strictObject({
 
 export function loadMcpConfig(file: string): McpConfig {
   if (!existsSync(file)) return { servers: {} };
-  const raw = parseJson(readFileSync(file, "utf8"));
+  const raw = parseJsonFile(file, readFileSync(file, "utf8"));
   if (!isRecord(raw)) throw new Error(`${file} must hold a JSON object`);
   const { servers: listed, mcpServers, ...others } = raw;
   const unknown = Object.keys(others);

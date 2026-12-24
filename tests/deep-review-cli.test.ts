@@ -119,6 +119,29 @@ describe("a home set up with init", () => {
     expect((await run(["config", "set", "BRAIN=openai", "OPENAI_MODEL=x"])).code).toBe(0);
     expect((await run(["config", "unset", "OPENAI_API_KEY"])).stderr).toContain("not saved: OPENAI_API_KEY");
   }, 30_000);
+
+  it("explains in doctor what stops the agent from starting", async () => {
+    await init("openai");
+    writeFileSync(path.join(data(), "mcp.json"), "{oops");
+    const stuck = await run(["doctor"]);
+    expect(stuck).toMatchObject({ code: 1, stderr: "" });
+    expect(stuck.stdout).toContain("OPENAI_API_KEY is required when BRAIN=openai");
+    expect(stuck.stdout).toContain(`Fix: edit ${path.join(data(), "mcp.json")}`);
+    expect(stuck.stdout).toContain("2 problems to fix");
+
+    await run(["config", "set", "BRAIN=mock"]);
+    const report = await run(["doctor", "--json"]);
+    expect(JSON.parse(report.stdout)).toMatchObject({ ok: false, checks: [{ status: "fail", name: "MCP" }] });
+
+    rmSync(path.join(data(), "mcp.json"));
+    writeFileSync(path.join(data(), "policy.json"), "{oops");
+    const policy = await run(["doctor"]);
+    expect(policy.code).toBe(1);
+    expect(policy.stdout).toContain("the agent does not start until policy.json loads");
+    expect((await run(["policy", "check", "write_file"])).stderr).toContain(
+      `${path.join(data(), "policy.json")} is not valid JSON`,
+    );
+  }, 30_000);
 });
 
 describe("update", () => {

@@ -18,6 +18,7 @@ import { checkProvider } from "../ops/provider-check.js";
 import { diskUsage } from "../ops/system.js";
 import { errorMessage } from "../util/errors.js";
 import type { databaseSummary } from "./data.js";
+import { loadMcpConfig } from "../tools/mcp.js";
 import { allowedHostsProblem } from "../tools/sandbox.js";
 import { hasSealedRecords } from "../vault/store.js";
 import { envFilePath } from "./env-file.js";
@@ -39,6 +40,8 @@ export interface DoctorFacts {
   /** Why the runtime's services could not be built. */
   setupProblem?: string;
   telemetryProbe?: Record<string, ExportStatus>;
+  /** Why policy.json cannot be loaded. The agent does not start without it. */
+  policyProblem?: string;
   /** Files in agents/ that are not in use, and why. */
   agentProblems?: readonly string[];
   /** Entries of secrets.json that are not in use, and why. */
@@ -65,19 +68,25 @@ function signInProblem(config: Config): string | undefined {
   }
 }
 
-async function modelCheck(config: Config, probe: boolean): Promise<Check> {
-  const name = "Model";
-  let kind: ReturnType<typeof resolveBrainKind>;
+function missingKey(config: Config): Check | undefined {
   try {
-    kind = resolveBrainKind(config);
+    resolveBrainKind(config);
+    return undefined;
   } catch (error) {
     return {
       status: "fail",
-      name,
+      name: "Model",
       detail: errorMessage(error),
       fix: "nightporter config set with the name of the missing key",
     };
   }
+}
+
+async function modelCheck(config: Config, probe: boolean): Promise<Check> {
+  const name = "Model";
+  const missing = missingKey(config);
+  if (missing) return missing;
+  const kind = resolveBrainKind(config);
   if (kind === "mock") {
     return {
       status: "warn",
@@ -276,6 +285,18 @@ function backupCheck({ config, db }: DoctorFacts): Check {
   return { status: "ok", name, detail: `${duration(age)} ago, ${place}` };
 }
 
+/** What keeps the runtime from being built, so that nothing else can be asked of it. Empty when it can be. */
+export function startProblems(config: Config): Check[] {
+  const key = missingKey(config);
+  const checks = key ? [key] : [];
+  try {
+    loadMcpConfig(config.mcpConfigPath);
+  } catch (error) {
+    checks.push({ status: "fail", name: "MCP", detail: errorMessage(error), fix: `edit ${config.mcpConfigPath}` });
+  }
+  return checks;
+}
+
 export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   const { config } = facts;
   const model = await modelCheck(config, facts.probe);
@@ -408,6 +429,13 @@ function toolChecks(installation: DoctorFacts["installation"]): Check[] {
 function fileChecks(facts: DoctorFacts): Check[] {
   const { config } = facts;
   const checks: Check[] = [];
+  if (facts.policyProblem)
+    checks.push({
+      status: "fail",
+      name: "Policy",
+      detail: `the agent does not start until policy.json loads: ${facts.policyProblem}`,
+      fix: `edit ${config.policyPath}`,
+    });
   for (const problem of facts.agentProblems ?? [])
     checks.push({ status: "fail", name: "Agents", detail: problem, fix: `edit it in ${config.agentsDir}` });
   for (const problem of facts.secretProblems ?? [])
