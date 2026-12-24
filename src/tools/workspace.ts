@@ -51,6 +51,10 @@ export function validateName(name: string) {
   }
 }
 
+/** Whether this is the copy that a job works in. Only what it publishes reaches the workspace. */
+export const isJobCopy = (config: Config): boolean =>
+  path.basename(path.dirname(config.workspaceDir)).startsWith(JOB_PREFIX);
+
 /** Installed dependencies: large, full of links, and rebuilt from a lockfile. Never copied or published. */
 const DEPENDENCIES = "node_modules";
 

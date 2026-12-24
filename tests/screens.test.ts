@@ -216,11 +216,12 @@ describe("checkpoints", () => {
       get<CheckpointDetail>(`/api/checkpoints/${first}`),
     ]);
     expect(results.every((result) => result !== undefined)).toBe(true);
+    // The second holds the same files as the third, so it is not listed. It can still be opened.
     expect((await get<CheckpointsResponse>("/api/checkpoints")).checkpoints.map((row) => row.label)).toEqual([
       "third",
-      "second",
       "first",
     ]);
+    expect((await get<CheckpointDetail>(`/api/checkpoints/${String(results[1])}`)).label).toBe("second");
   });
 });
 

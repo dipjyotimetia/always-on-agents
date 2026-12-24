@@ -19,6 +19,7 @@ import type { Config } from "../src/core/config.js";
 import { DEFAULT_POLICY, type PolicyRule } from "../src/policy/policy.js";
 import { addStandingRule, removeStandingRule, standingRuleFor } from "../src/policy/rules.js";
 import { noteFileWritten } from "../src/policy/untrusted-files.js";
+import { listCheckpoints } from "../src/tools/checkpoint.js";
 
 let root: string;
 let workspace: string;
@@ -900,6 +901,23 @@ describe("a read-only command", () => {
       git(outer, "update-index", "--index-version", version);
       expect([version, await status()]).toEqual([version, expect.stringContaining("holds others")]);
     }
+  });
+
+  it("comes without a checkpoint, and any other command after one", async () => {
+    const script = async (extra: Partial<SdkRunOptions>) => {
+      await run(async function* (use) {
+        await use("Bash", { command: "cat a.md" });
+        await use("Bash", { command: "node tidy.js" });
+        yield result(0);
+      }, extra);
+      return (await listCheckpoints(runtime.config)).map((row) => row.label);
+    };
+    const saving = sandboxed({ checkpoints: true });
+    // One that waits for the operator changes nothing yet.
+    expect(await script(saving)).toEqual([]);
+    const rules: PolicyRule[] = [{ tool: "Bash", command: "^node ", decision: "allow" }];
+    const allowed = { ...saving, services: { ...runtime.services(), policy: { ...DEFAULT_POLICY, rules } } };
+    expect(await script(allowed)).toEqual(["before Bash node tidy.js"]);
   });
 
   it("waits for a way of running that hides what was read", async () => {

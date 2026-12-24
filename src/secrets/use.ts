@@ -1,6 +1,8 @@
 import type { Config } from "../core/config.js";
 import { formatCommandResult, resolveSandbox, runCommand } from "../tools/sandbox.js";
 import { assertOrigin, fillSecrets, type BrowserManager } from "../tools/browser.js";
+import { checkpointNote } from "../tools/checkpoint.js";
+import { lockWorkspace } from "../tools/fs.js";
 import { errorMessage } from "../util/errors.js";
 import type { SecretBroker, SecretFill, SecretUse } from "./broker.js";
 
@@ -56,16 +58,19 @@ export async function performSecretUse(opts: {
   }
   const command = spec.command;
   if (!command) throw new Error(`secret ${spec.name} cannot be used in commands`);
-  const result = await runCommand(config, {
-    command: use.command,
-    ...(use.cwd ? { cwd: use.cwd } : {}),
-    env: { [command.env]: value },
-    network: command.network,
-    requireSandbox: true,
-    signal: opts.signal,
-  });
+  const { result, saved } = await lockWorkspace(config, async () => ({
+    saved: await checkpointNote(config, `before run_with_secret ${use.command.slice(0, 120)}`),
+    result: await runCommand(config, {
+      command: use.command,
+      ...(use.cwd ? { cwd: use.cwd } : {}),
+      env: { [command.env]: value },
+      network: command.network,
+      requireSandbox: true,
+      signal: opts.signal,
+    }),
+  }));
   return {
-    content: broker.redact(formatCommandResult(result)),
+    content: broker.redact(`${formatCommandResult(result)}${saved && `\n${saved}`}`),
     untrusted: command.network && !spec.trustOutput,
   };
 }

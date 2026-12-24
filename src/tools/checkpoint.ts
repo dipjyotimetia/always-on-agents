@@ -4,11 +4,12 @@ import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { CheckpointDetail, CheckpointFile, CheckpointRow } from "../http/ui/types.js";
 import { InputError } from "../util/errors.js";
+import { isJobCopy } from "./workspace.js";
 
 const storeDir = (config: Config) => path.join(config.checkpointsDir, "store.git");
 
 /**
- * Shadow-git checkpoints of the workspace, taken before the agent writes a file.
+ * Shadow-git checkpoints of the workspace, taken before the agent writes a file or runs a command.
  * The snapshots live in DATA_DIR/checkpoints, so the agent cannot rewrite them,
  * and the workspace's own .git is never touched.
  */
@@ -243,10 +244,24 @@ export async function checkpoint(config: Config, label: string): Promise<string 
   return (await take(config, label))?.id;
 }
 
-/** Snapshot the workspace, and say so after a tool's result. */
+/** A checkpoint that failed after this long is not tried before every call: each would wait as long. */
+const SLOW_MS = 20_000;
+const SLOW_AGAIN_MS = 10 * 60_000;
+const slow = new Map<string, number>();
+
+/**
+ * Snapshot the workspace before a tool may change it, and say so after its result. A job's copy needs none:
+ * it goes away, and the workspace is saved before the job's work reaches it.
+ */
 export async function checkpointNote(config: Config, label: string): Promise<string> {
-  const taken = await take(config, label);
-  return taken ? `(checkpoint ${taken.id}${without(taken.leftOut)})` : "";
+  if (!config.checkpoints || isJobCopy(config)) return "";
+  const begun = Date.now();
+  if (begun >= (slow.get(config.checkpointsDir) ?? 0)) {
+    const taken = await take(config, label);
+    if (taken) return `(checkpoint ${taken.id}${without(taken.leftOut)})`;
+    if (Date.now() - begun > SLOW_MS) slow.set(config.checkpointsDir, Date.now() + SLOW_AGAIN_MS);
+  }
+  return "(no checkpoint: the workspace could not be saved first, so this cannot be undone)";
 }
 
 async function take(config: Config, label: string): Promise<Checkpoint | undefined> {
@@ -271,17 +286,29 @@ async function snapshot(config: Config, label: string): Promise<Checkpoint | und
 }
 
 const FORMAT = "--format=%h%x09%cI%x09%s";
+/** How far back a list looks past checkpoints that it leaves out. */
+const LOOK_BACK = 2_000;
 
 function readRow(line: string): CheckpointRow {
   const [id = "", at = "", ...label] = line.split("\t");
   return { id, at, label: label.join("\t") };
 }
 
-/** Newest first. Empty before the first one; throws when git itself does not run. */
+/**
+ * Newest first, and only the last of those that hold the same files: nothing changed between them, so the
+ * others would only hide which command did. Empty before the first one; throws when git itself does not run.
+ */
 export async function listCheckpoints(config: Config, limit = 20): Promise<CheckpointRow[]> {
   if (!existsSync(storeDir(config))) return [];
-  const log = await git(config, ["log", `-${limit}`, FORMAT]);
-  if (log.ok) return log.stdout.split("\n").filter(Boolean).map(readRow);
+  const log = await git(config, ["log", `-${LOOK_BACK}`, "--format=%T%x09%h%x09%cI%x09%s"]);
+  if (log.ok) {
+    const all = log.stdout.split("\n").filter(Boolean);
+    const files = (line: string | undefined) => line?.slice(0, line.indexOf("\t"));
+    return all
+      .filter((line, at) => files(line) !== files(all[at - 1]))
+      .slice(0, limit)
+      .map((line) => readRow(line.slice(line.indexOf("\t") + 1)));
+  }
   if (/ENOENT/.test(log.out)) throw new Error("git is not installed, so the workspace cannot be checkpointed");
   return [];
 }
