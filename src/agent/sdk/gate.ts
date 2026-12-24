@@ -15,6 +15,7 @@ import {
   allowsUntrustedRead,
   evaluatePolicy,
   globMatch,
+  onlyReads,
   refuseProgressNote,
   type Policy,
   type PolicyVerdict,
@@ -23,7 +24,7 @@ import {
 import { applyStandingRules, commandFolder, guardedPaths, noteRuleUse, targetRefusal } from "../../policy/rules.js";
 import { routineRequestProblem } from "../../timers/routine-request.js";
 import { BROWSER_TOOLS, browserTarget, type BrowserManager, type BrowserTarget } from "../../tools/browser.js";
-import { checkpoint } from "../../tools/checkpoint.js";
+import { checkpointNote } from "../../tools/checkpoint.js";
 import { resolveForRead, resolveForSearch, resolveForWrite } from "../../tools/fs.js";
 import { startsGit, untrustedGitDir } from "../../tools/git-safety.js";
 import { holdToReadable } from "../../tools/read-command.js";
@@ -278,6 +279,13 @@ export function readsUntrusted(name: string, config: Config): boolean {
   );
 }
 
+/** Save the workspace before a call that may change files in it. */
+async function saveBefore(config: Config, name: string, input: Record<string, unknown>): Promise<void> {
+  const command = name === "Bash" ? argText(input, "command") : undefined;
+  if (command === undefined ? !WRITE_TOOLS.has(name) : onlyReads(command)) return;
+  await checkpointNote(config, `before ${name} ${command?.slice(0, 120) ?? argText(input, "file_path")}`);
+}
+
 /**
  * PreToolUse hook. The SDK skips canUseTool for calls it already allows (read
  * tools, sandboxed commands), so the policy is applied here first: deny blocks
@@ -328,6 +336,8 @@ export function createPolicyHook(opts: {
       opts.guard(() => noteRuleUse(db, verdict, { tool: name, sessionKey: opts.sessionKey ?? "" }));
     }
     if (verdict.decision === "allow") {
+      // Here and not in the gate, which the SDK may skip for a sandboxed command.
+      if (name === "Bash") await saveBefore(opts.config, name, args);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return {};
     }
@@ -407,7 +417,7 @@ export function createPermissionGate(opts: {
       opts.grants.delete(key);
       opts.calls?.approved(options.toolUseID);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
-      if (WRITE_TOOLS.has(name)) await checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
+      await saveBefore(opts.config, name, input);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return { behavior: "allow" };
     }
@@ -448,7 +458,8 @@ export function createPermissionGate(opts: {
         interrupt: true,
       };
     }
-    if (WRITE_TOOLS.has(name)) await checkpoint(opts.config, `before ${name} ${argText(input, "file_path")}`);
+    // The hook has saved it before a command.
+    if (name !== "Bash") await saveBefore(opts.config, name, input);
     if (readsUntrusted(name, opts.config)) opts.taint.value = true;
     return { behavior: "allow" };
   };

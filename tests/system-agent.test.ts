@@ -328,6 +328,10 @@ describe("system tools in a run", () => {
     expect(reports[1]!.report).not.toContain("notify_user");
     expect(reports[1]!.report).not.toContain("delegate");
     expect(peak).toBeGreaterThan(1);
+    // Two of them may write. The workspace is saved before their work replaces anything in it.
+    expect((await listCheckpoints(runtime.config)).map((row) => row.label)).toEqual([
+      "before a subagent or background task saved its work",
+    ]);
   });
 
   it("runs a durable background task and reports back to the parent session", async () => {

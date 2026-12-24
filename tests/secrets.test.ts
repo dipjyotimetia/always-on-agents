@@ -390,11 +390,12 @@ describe("secrets in a run", () => {
         },
       });
       const brain = oneCall("run_with_secret", { secret: "github", command: "printenv GH_TOKEN", reason: "test" });
-      runtime = createRuntime({ config: config({ sandbox: "bwrap" }), brain });
+      runtime = createRuntime({ config: config({ sandbox: "bwrap", checkpoints: true }), brain });
       insertEvent(runtime.db, { source: "cli", sourceId: "s6", sessionKey: "ops", payload: { text: "go" } });
       await runtime.runOnce();
       const output = toolResults(brain.inputs.at(-1)!.messages).join();
       expect(output).toContain("stdout:\n[secret:github]");
+      expect(output).toMatch(/\(checkpoint [0-9a-f]+\)/);
       expect(allText(runtime)).not.toContain(TOKEN);
 
       await runtime.close();

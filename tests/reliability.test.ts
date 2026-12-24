@@ -28,6 +28,7 @@ import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
 import { checkpoint, describeCheckpoint, listCheckpoints, rollback } from "../src/tools/checkpoint.js";
+import { executeSystemTool } from "../src/agent/system-tools.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { runCommand } from "../src/tools/sandbox.js";
 import { fetchChecked } from "../src/tools/web.js";
@@ -318,6 +319,32 @@ describe("a workspace with files the agent cannot use", () => {
     const [found = ""] = await results(call("search_files", { pattern: "needle", path: "many" }));
     expect(found).toContain(":1:needle");
     expect(found).toContain("[truncated");
+  });
+
+  it("saves the workspace before any command that can change files, and lists what it was before each change", async () => {
+    await restart({ checkpoints: true, sandbox: "none" }, undefined);
+    const run = (command: string) => executeSystemTool(runtime.config, "run_command", { command });
+    writeFileSync(file("a.md"), "one");
+    writeFileSync(file("tidy.sh"), "rm a.md\n");
+    expect(await run("cat a.md")).not.toContain("checkpoint");
+    expect(await run("sh -c true")).toMatch(/\(checkpoint [0-9a-f]+\)/);
+    const id = /checkpoint ([0-9a-f]+)/.exec(await run("sh tidy.sh"))?.[1] ?? "none";
+    expect(existsSync(file("a.md"))).toBe(false);
+    // The command that changed nothing does not stand for the one that did.
+    expect((await listCheckpoints(runtime.config)).map((row) => row.label)).toEqual(["before run_command sh tidy.sh"]);
+    await rollback(runtime.config, id);
+    expect(readFileSync(file("a.md"), "utf8")).toBe("one");
+
+    // A job works in a copy, and the workspace is saved when its work arrives.
+    const job = stageWorkspace(runtime.config);
+    try {
+      expect(await executeSystemTool(job.config, "run_command", { command: "sh tidy.sh" })).not.toContain("checkpoint");
+    } finally {
+      job.close();
+    }
+    writeFileSync(path.join(runtime.config.checkpointsDir, "store.git", "HEAD"), "broken");
+    writeFileSync(path.join(runtime.config.checkpointsDir, "store.git", "config"), "[broken");
+    expect(await run("sh -c true")).toContain("(no checkpoint: the workspace could not be saved first");
   });
 
   it("takes checkpoints beside a new repository that has no commit yet", async () => {

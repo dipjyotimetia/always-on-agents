@@ -2,6 +2,7 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { noteFileWritten, readsUntrustedFile } from "../policy/untrusted-files.js";
 import { readsAttachments } from "../tools/attachments.js";
+import { onlyReads } from "../policy/policy.js";
 import { checkpointNote } from "../tools/checkpoint.js";
 import { editFileTool, listDirTool, lockWorkspace, readFileTool, searchFilesTool, writeFileTool } from "../tools/fs.js";
 import { outlineFileTool } from "../tools/outline.js";
@@ -103,8 +104,10 @@ async function runSystemTool(
     case "run_command": {
       const command = str("command");
       if (!command.trim()) throw new Error("command is required");
-      const writes = /(^|[;&|]\s*)(rm|mv|cp|git\s+(checkout|reset|clean|restore)|sed\s+-i)\b|>/.test(command);
-      const saved = writes ? await checkpointNote(config, `before run_command ${command.slice(0, 120)}`) : "";
+      // What a script or a build does to files does not show in the command that starts it.
+      const saved = onlyReads(command)
+        ? ""
+        : await checkpointNote(config, `before run_command ${command.slice(0, 120)}`);
       const timeoutSeconds = numberField(args, "timeout_seconds");
       const result = await runCommand(config, {
         command,

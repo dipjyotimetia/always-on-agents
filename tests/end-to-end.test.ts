@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createHmac, randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { freePort } from "../scripts/lib/free-port.js";
@@ -209,6 +209,57 @@ describe("the installed agent", () => {
     await until("reason in the prompt", () => JSON.stringify(model.requests.at(-1)).includes("Not from a stranger"));
     expect(existsSync(workspace("triage.md"))).toBe(false);
     expect(await rows(PENDING)).toEqual([]);
+  }, 60_000);
+
+  it("brings back what a script of the agent deleted, overwrote and moved", async () => {
+    const files = {
+      "a.md": "alpha\n",
+      "b.md": "beta\n",
+      "c.md": "gamma\n",
+      "old/one.md": "one\n",
+      "old/two.md": "two\n",
+    };
+    const seen = () =>
+      Object.fromEntries(
+        Object.keys(files).map((file) => [
+          file,
+          existsSync(workspace(file)) ? readFileSync(workspace(file), "utf8") : null,
+        ]),
+      );
+    mkdirSync(workspace("old"));
+    for (const [file, content] of Object.entries(files)) writeFileSync(workspace(file), content);
+    // Nothing in the command says that it changes a file.
+    const script = [
+      'const fs = require("node:fs");',
+      'fs.rmSync("a.md"); fs.writeFileSync("b.md", "gone"); fs.renameSync("c.md", "d.md");',
+      'fs.rmSync("old", { recursive: true });',
+    ].join("\n");
+    writeFileSync(workspace("tidy.js"), script);
+    const { PATH = "" } = process.env;
+    const node =
+      PATH.split(path.delimiter)
+        .map((dir) => path.join(dir, "node"))
+        .find(existsSync) ?? process.execPath;
+
+    await send("ui:tidy", `CALL run_command ${JSON.stringify({ command: `${node} tidy.js` })}`);
+    const waiting = await pendingApproval("ui:tidy");
+    await api(`approvals/${String(waiting["id"])}`, { decision: "approved" });
+    await until("the script's work", () => existsSync(workspace("d.md")) && !existsSync(workspace("old")));
+    expect(seen()).toEqual({ "a.md": null, "b.md": "gone", "c.md": null, "old/one.md": null, "old/two.md": null });
+
+    const { checkpoints } = await until(
+      "a checkpoint",
+      async () => {
+        const found = await api("checkpoints");
+        return Array.isArray(found["checkpoints"]) && found["checkpoints"].length > 0 ? found : false;
+      },
+      5,
+    );
+    const id = Array.isArray(checkpoints) ? (stringField(recordOrEmpty(checkpoints[0]), "id") ?? "") : "";
+    await nightporter(["checkpoint", "rollback", id, "a.md"]);
+    expect(seen()).toMatchObject({ "a.md": "alpha\n", "b.md": "gone" });
+    await nightporter(["checkpoint", "rollback", id]);
+    expect(seen()).toEqual(files);
   }, 60_000);
 
   it("finishes what a crash cut off, once", async () => {

@@ -140,9 +140,10 @@ const GIT_ARG =
 /** Long options that write a file or run a program, and any abbreviation of them. Not `.`, which stops at U+2028 where the shell does not. */
 const GIT_REFUSED = "(?![\\s\\S]*\\s--(?:o(?!neline\\b)|ext?(?![a-z])|ext-|te|exec|show-s))";
 
+const READ_PROGRAM = `(?:ls|pwd|cat|head|tail|wc|grep)(?: ${PLAIN}*)?`;
 /** One read-only program and plain arguments, matched against the whole command. */
 const READ_ONLY_COMMAND =
-  `^(?:(?:ls|pwd|cat|head|tail|wc|grep)(?: ${PLAIN}*)?` +
+  `^(?:${READ_PROGRAM}` +
   `|${GIT_REFUSED}git (?:status|log|diff|show)(?: +${GIT_ARG})* *` +
   // Only flags that list: a name after `git branch` creates a branch, and -D, -f or -m change one.
   "|git branch(?: +(?:-[arv]+|--(?:all|remotes|list|verbose|show-current|merged|no-merged|no-color|no-column)))* *)$";
@@ -305,6 +306,10 @@ export function loadPolicy(policyPath: string): Policy {
     escalateWhenTainted: escalateWhenTainted ?? DEFAULT_POLICY.escalateWhenTainted,
   };
 }
+
+const READS = new RegExp(`^${READ_PROGRAM}$`);
+/** Whether a command cannot change a file. Not said of git, which may run a program that the repository names. */
+export const onlyReads = (command: string): boolean => READS.test(command);
 
 /**
  * Programs that only read their arguments or store them as text, with plain arguments and joined

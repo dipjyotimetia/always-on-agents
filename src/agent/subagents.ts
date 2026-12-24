@@ -3,6 +3,7 @@ import path from "node:path";
 import { countIncident } from "../ops/telemetry/metrics.js";
 import { span } from "../ops/telemetry/spans.js";
 import { runCommand, workspaceCwd } from "../tools/sandbox.js";
+import { checkpointNote } from "../tools/checkpoint.js";
 import { lockWorkspace } from "../tools/fs.js";
 import { stageWorkspace } from "../tools/workspace.js";
 import { abortable } from "../util/abort.js";
@@ -167,7 +168,8 @@ export async function workspaceJob<T>(
     };
     const result = await run(candidate);
     if (publish(result)) {
-      await lockWorkspace(parent.config, () => {
+      await lockWorkspace(parent.config, async () => {
+        await checkpointNote(parent.config, "before a subagent or background task saved its work");
         parent.signal.throwIfAborted();
         parent.guard(job.promote);
       });
