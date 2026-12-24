@@ -90,17 +90,17 @@ function Editor({
 }
 
 function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
-  const file = useMemoryFile(path);
-  const confirm = useConfirm();
-  const [editing, setEditing] = useState(() => path !== null && readForm(memoryForm(path)) !== undefined);
-  const [pressed, setPressed] = useState(false);
-  const version = file.data?.version ?? null;
   const remove = useAction({
     run: (body: { path: string; version: string }) => call(api.removeMemory, { body }),
     success: (_, body) => `Deleted ${body.path}`,
     invalidates: [keys.memory],
     next: onBack,
   });
+  const file = useMemoryFile(path, remove.isPending);
+  const confirm = useConfirm();
+  const [editing, setEditing] = useState(() => path !== null && readForm(memoryForm(path)) !== undefined);
+  const [pressed, setPressed] = useState(false);
+  const version = file.data?.version ?? null;
   const askRemove = async () => {
     if (path === null || version === null) return;
     const ok = await confirm({

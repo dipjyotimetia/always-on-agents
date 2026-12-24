@@ -441,7 +441,7 @@ function seedMcp({ db }: Runtime): void {
 
 function watch(page: Page, label: string): void {
   page.on("console", (message) => {
-    if (message.type() === "error") fail(`${label}: console error: ${message.text()}`);
+    if (message.type() === "error") fail(`${label}: console error: ${message.text()} ${message.location().url}`);
   });
   page.on("pageerror", (error) => fail(`${label}: page error: ${error.message}`));
 }
@@ -651,10 +651,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
 
   // An event between two tries is not listed with those that were never tried.
   await page.goto(`${base}/ui#/logs/failed`);
-  await page
-    .getByRole("row", { name: /nightly import/ })
-    .getByText("trying again")
-    .waitFor({ timeout: 8_000 });
+  await page.locator("tr", { hasText: "nightly import" }).getByText("trying again").waitFor({ timeout: 8_000 });
 
   // Say what happened to two stuck deliveries.
   await page.goto(`${base}/ui#/logs/outbox`);
@@ -1360,6 +1357,8 @@ async function main(): Promise<number> {
     ];
     await mapWithConcurrency(rest, 3, ([theme, size]) => visit(theme, size));
   } catch (error) {
+    for (const page of contexts.flatMap((context) => context.pages()))
+      await page.screenshot({ path: path.join(outDir, "aborted.png") }).catch(() => {});
     fail(`smoke aborted: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
