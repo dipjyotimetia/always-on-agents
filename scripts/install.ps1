@@ -38,6 +38,11 @@ function Install-Nightporter {
   $name = $distro.Name
   if ($distro.Version -ne '2') { throw "$name uses WSL 1. Convert it with: wsl --set-version $name 2 -- then run this again." }
 
+  # It would ask for a user name now, unseen, because the answers below are read by this script.
+  $fresh = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
+    Where-Object { $_.GetValue('DistributionName') -eq $name -and $_.GetValue('RunOOBE') -eq 1 }
+  if ($fresh) { throw "$name has never been opened. Run: wsl -d $name -- choose a user name and password, close it, then run this again." }
+
   $user = "$(wsl.exe -d $name --exec id -u)".Trim()
   if ($LASTEXITCODE -ne 0) { throw "$name does not start. Try: wsl -d $name" }
   if ($user -eq '0') { throw "$name signs in as root, and the agent must not run as root. Create a user in it first: $guide" }

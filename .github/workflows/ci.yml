@@ -242,15 +242,22 @@ jobs:
           wsl --version
           wsl --install -d Ubuntu --no-launch --web-download
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Give it a normal user, as its first start does
+      - name: The installer does not wait for the questions of a distribution that was never opened
+        timeout-minutes: 1
+        run: |
+          $said = try { & ./scripts/install.ps1 *>&1 | Out-String } catch { "$_" }
+          $said
+          if ($said -notmatch 'never been opened') { exit 1 }
+          exit 0
+      - name: Create its user without the questions of the first start
         timeout-minutes: 5
         run: |
+          $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+          Get-ChildItem $lxss | Where-Object { $_.GetValue('DistributionName') -eq 'Ubuntu' } | Set-ItemProperty -Name RunOOBE -Value 0
           wsl -d Ubuntu -u root --exec useradd -m -s /bin/bash -G sudo me
           wsl --manage Ubuntu --set-default-user me
-          wsl --shutdown
-          wsl --list --verbose
+          wsl --terminate Ubuntu
           wsl -d Ubuntu --exec id
-          wsl -d Ubuntu --exec cat /etc/wsl.conf
       - name: Build the executable and lay it out like a release
         shell: bash
         run: |
