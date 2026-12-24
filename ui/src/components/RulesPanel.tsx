@@ -6,6 +6,7 @@ import { call } from "../lib/api.js";
 import { actorName } from "../lib/audit.js";
 import { readForm } from "../lib/drafts.js";
 import { ago } from "../lib/format.js";
+import { serverNow } from "../lib/server-time.js";
 import { keys, useAction, useRules } from "../lib/queries.js";
 import { useRecordDraft } from "../lib/record-draft.js";
 import { useConfirm } from "./ConfirmDialog.js";
@@ -237,7 +238,7 @@ export function RulesPanel() {
                 render: (rule) =>
                   rule.expiresAt === null ? (
                     "never"
-                  ) : Date.parse(rule.expiresAt) <= Date.now() ? (
+                  ) : Date.parse(rule.expiresAt) <= serverNow() ? (
                     "ended"
                   ) : (
                     <Ago at={rule.expiresAt} />

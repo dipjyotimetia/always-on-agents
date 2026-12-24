@@ -6,6 +6,7 @@ import { Badge, KeyValue, Panel, Skeleton, StatusBadge } from "../components/pri
 import { bool, isRecord, str, strings } from "../lib/guards.js";
 import { plural } from "../lib/format.js";
 import { useSecrets } from "../lib/queries.js";
+import { serverNow } from "../lib/server-time.js";
 import { sessionHref } from "../lib/route.js";
 
 /** What a catalog entry lets the agent do with the secret. */
@@ -33,7 +34,7 @@ function outcomeTone(outcome: SecretAuditOutcome) {
 
 /** An entry past its date is refused, whatever its row still says. */
 const vaultStatus = ({ status, expiresAt }: { status: string; expiresAt: string | null }) =>
-  status === "active" && expiresAt !== null && Date.parse(expiresAt) <= Date.now() ? "expired" : status;
+  status === "active" && expiresAt !== null && Date.parse(expiresAt) <= serverNow() ? "expired" : status;
 
 export function Secrets() {
   const secrets = useSecrets();
