@@ -430,7 +430,11 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
         409,
       );
     const result = await git(config, ["--literal-pathspecs", "checkout", id, "--", file ?? "."]);
-    if (!result.ok) throw new InputError(result.out || "the checkpoint could not be restored", 409);
+    if (!result.ok)
+      throw new InputError(
+        `not everything could be restored: ${result.out.slice(0, 500)}${saved ? `\nThe workspace as it was before this is checkpoint ${saved}` : ""}`,
+        409,
+      );
     return { savedAs: saved };
   });
 }

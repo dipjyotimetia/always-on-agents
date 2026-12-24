@@ -393,6 +393,26 @@ describe("a workspace with files the agent cannot use", () => {
     }
   });
 
+  it.skipIf(process.getuid?.() === 0)(
+    "says where the workspace was saved when it can restore only a part",
+    async () => {
+      mkdirSync(file("open"));
+      mkdirSync(file("locked"));
+      for (const name of ["open/a.md", "locked/b.md"]) writeFileSync(file(name), "v1");
+      const id = (await checkpoint(runtime.config, "first")) ?? "none";
+      for (const name of ["open/a.md", "locked/b.md"]) writeFileSync(file(name), "v2");
+      chmodSync(file("locked"), 0o500);
+      try {
+        const error = await rollback(runtime.config, id).catch(String);
+        const saved = (await listCheckpoints(runtime.config))[0]?.id ?? "none";
+        expect(error).toContain("not everything could be restored");
+        expect(error).toContain(`The workspace as it was before this is checkpoint ${saved}`);
+      } finally {
+        chmodSync(file("locked"), 0o700);
+      }
+    },
+  );
+
   it("does not replace a file that no checkpoint holds as it is", async () => {
     mkdirSync(file("project"));
     writeFileSync(file("project/plan.md"), "v1");
