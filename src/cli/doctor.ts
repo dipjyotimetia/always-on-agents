@@ -350,7 +350,14 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   ];
 }
 
-export function databaseCheck({ integrity, latestBackup }: ReturnType<typeof databaseSummary>): Check {
+export function databaseCheck({ integrity, latestBackup, unopened }: ReturnType<typeof databaseSummary>): Check {
+  if (unopened)
+    return {
+      status: "fail",
+      name: "Database",
+      detail: `cannot be opened: ${integrity}`,
+      fix: `make sure that your user owns ${unopened} and the files beside it, and that the disk is not full`,
+    };
   const healthy = integrity === "ok" || integrity === "not checked";
   return healthy
     ? { status: "ok", name: "Database", detail: "intact" }
@@ -364,7 +371,7 @@ export function databaseCheck({ integrity, latestBackup }: ReturnType<typeof dat
       };
 }
 
-function diskChecks(config: Config): Check[] {
+export function diskChecks(config: Config): Check[] {
   const checks: Check[] = [];
   for (const disk of diskUsage(config)) {
     const status = disk.freeBytes < 200e6 ? "fail" : disk.freeBytes < 2e9 ? "warn" : "ok";

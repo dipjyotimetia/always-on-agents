@@ -16,6 +16,8 @@ export function databaseSummary(config: Config) {
     schema: { stored: status.stored, supported: status.supported, state: status.state },
     integrity: status.integrity?.join("; ") ?? status.error ?? "not checked",
     latestBackup: archives[0] ?? null,
+    /** The database file, when it cannot be opened and is not known to be damaged. */
+    unopened: status.damaged === false ? status.path : null,
   };
 }
 
