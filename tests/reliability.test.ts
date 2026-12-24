@@ -335,6 +335,34 @@ describe("a workspace with files the agent cannot use", () => {
   });
 });
 
+describe("an approved command", () => {
+  it("shows the run the end of a long output, where the error is", async () => {
+    let told = "";
+    await restart(
+      {},
+      brainOf(({ messages }) => {
+        const last = messages.at(-1)?.content ?? "";
+        if (!last.includes("approval_result"))
+          return {
+            type: "tool_calls",
+            toolCalls: [call("run_command", { command: "seq 1 9000; echo 'BUILD FAILED: no input' >&2; exit 3" })],
+          };
+        told = last;
+        return { type: "message", content: "" };
+      }),
+    );
+    insertEvent(runtime.db, { source: "cli", sourceId: "long", sessionKey: "s", payload: { text: "build it" } });
+    await runtime.runOnce();
+    const asked = runtime.db.query<{ id: string }, []>("SELECT id FROM deferred_calls").get();
+    submitApproval(runtime.db, asked?.id ?? "", "approved");
+    await runtime.runOnce();
+    expect(told).toContain("exit: 3");
+    expect(told).toMatch(/\[\d+ characters left out here\]/);
+    expect(told).toContain("BUILD FAILED: no input");
+    expect(told).not.toContain("[cut:");
+  });
+});
+
 describe("failures are retried or reported", () => {
   it("tells outages, terminal failures and other errors apart", () => {
     expect(failureKind(Object.assign(new Error("x"), { status: 529 }))).toBe("outage");

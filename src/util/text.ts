@@ -24,3 +24,16 @@ export function decodeText(bytes: Uint8Array, charset = "utf-8"): string | undef
   if (!/^utf-?16/i.test(label) && bytes.subarray(0, SAMPLE).includes(0)) return undefined;
   return decoderFor(label).decode(bytes);
 }
+
+/**
+ * The start and the end of a text that takes more than MAX characters as JSON, with a note between them.
+ * What a program says about its errors comes last.
+ */
+export function startAndEnd(text: string, max: number): string {
+  if (JSON.stringify(text).length <= max) return text;
+  for (let half = Math.floor(Math.min(max, text.length) / 2); ; half = Math.floor(half * 0.9)) {
+    const left = text.length - 2 * half;
+    const cut = `${text.slice(0, half)}\n[${left} characters left out here]\n${half > 0 ? text.slice(-half) : ""}`;
+    if (half === 0 || JSON.stringify(cut).length <= max) return cut;
+  }
+}

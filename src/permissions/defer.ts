@@ -4,6 +4,7 @@ import { insertEvent } from "../inbox/store.js";
 import { MAX_DENIAL_REASON } from "../http/ui/types.js";
 import { recordAudit } from "../ops/audit.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { startAndEnd } from "../util/text.js";
 import { currentTraceParent } from "../ops/telemetry/spans.js";
 
 export type DeferredCall = {
@@ -120,6 +121,9 @@ export function resolveDeferredCall(db: Db, opts: Decision): DeferredCall {
 export function claimExecution(db: Db, id: string): boolean {
   return db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(id).changes > 0;
 }
+
+/** What a call returned, short enough for the prompt of the run that goes on with it, which holds 20,000 characters. */
+export const keptOutput = (output: string): string => startAndEnd(output, 18_000);
 
 export function markDeferredExecuted(db: Db, id: string, result: unknown): void {
   db.query(

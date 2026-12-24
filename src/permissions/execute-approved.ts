@@ -3,6 +3,7 @@ import {
   claimExecution,
   type DeferredCall,
   getDeferredCall,
+  keptOutput,
   markDeferredExecuted,
   markDeferredFailed,
 } from "./defer.js";
@@ -301,7 +302,8 @@ async function runHostTool(opts: ApprovedCallOptions, row: DeferredCall, args: J
   if (!opts.guard(() => claimExecution(opts.db, row.id)))
     throw new Error("previous attempt outcome unknown; check the workspace before approving again");
   const { output, untrusted } = await run(config);
-  return { tool, output: output.slice(0, 20_000), untrusted };
+  // Before the cut, which could go through the middle of a secret.
+  return { tool, output: keptOutput(opts.secrets?.redact(output) ?? output), untrusted };
 }
 
 type HostToolRunner = (config: Config) => Promise<{ output: string; untrusted: boolean }>;

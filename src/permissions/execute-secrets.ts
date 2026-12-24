@@ -11,7 +11,7 @@ import { checkSecretFill, performSecretFill, performSecretUse } from "../secrets
 import type { BrowserManager } from "../tools/browser.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
 import { isStringArray, stringField } from "../util/json.js";
-import { claimExecution, type DeferredCall, markDeferredExecuted, markDeferredFailed } from "./defer.js";
+import { claimExecution, type DeferredCall, keptOutput, markDeferredExecuted, markDeferredFailed } from "./defer.js";
 
 /**
  * Run an approved secret use. The catalog is checked again, since it may have changed
@@ -72,7 +72,7 @@ export async function executeSecretUse(opts: {
     const result = {
       tool: row.tool_name,
       secret: use.secret,
-      output: out.content.slice(0, 20_000),
+      output: keptOutput(out.content),
       untrusted: out.untrusted,
     };
     audit("used", out.status !== undefined ? `HTTP ${out.status}` : undefined);
@@ -141,7 +141,7 @@ export async function executeSecretFill(opts: {
       fill,
       expected: { page, elements },
     });
-    const result = { tool: row.tool_name, output: out.content.slice(0, 20_000), untrusted: out.untrusted };
+    const result = { tool: row.tool_name, output: keptOutput(out.content), untrusted: out.untrusted };
     audit("used");
     opts.guard(() => markDeferredExecuted(db, row.id, result));
     return { ok: true, result };
