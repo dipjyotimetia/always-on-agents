@@ -331,7 +331,7 @@ describe("a custom agent's tools list", () => {
 
   it("offers a delegating agent's subagents their tools but not the agent itself", async () => {
     await run(async function* (use, { options }) {
-      expect(options.tools).toBeUndefined();
+      expect(options.tools).toEqual(expect.arrayContaining(["Agent", "Write"]));
       expect((await use("Write", write())).allowed).toBe(false);
       expect((await use("Write", write(), workspace, "sub-1")).allowed).toBe(true);
       yield result(0);

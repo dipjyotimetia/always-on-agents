@@ -83,6 +83,8 @@ export function sdkEnv(config: Config, sdkHome: string): Record<string, string> 
     ...(config.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: config.anthropicBaseUrl } : {}),
     // On a Claude plan the SDK chooses: an hour while the plan lasts, then five minutes.
     ...(config.claudeOauthToken ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: config.promptCacheTtl }),
+    // It would tell the model to keep notes in files under DATA_DIR, which it may not write, beside the runtime's memory.
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(config.subagentMaxDepth),
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(config.subagentConcurrency),
   };

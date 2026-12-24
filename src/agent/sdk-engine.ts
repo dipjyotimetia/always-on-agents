@@ -315,6 +315,8 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
   mkdirSync(sdkHome, { recursive: true });
   return {
     cwd: config.workspaceDir,
+    // Without a title the SDK asks a model for one, for every new session.
+    title: sessionKey,
     settingSources: [],
     permissionMode: "default",
     hooks: {
@@ -337,7 +339,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     }),
     // A subagent can only have tools the session offers, so an agent that may start one gets
     // the full set offered; the hook still holds the agent itself to its list.
-    ...(agentTools && !listsTool(agentTools, "Agent") ? { tools: sdkTools(agentTools) } : {}),
+    tools: agentTools && !listsTool(agentTools, "Agent") ? sdkTools(agentTools) : [...RUN_TOOLS],
     agents: Object.fromEntries(
       [...run.agents.values()].map((item) => [
         item.name,

@@ -4,6 +4,31 @@ import { globMatch } from "../../policy/policy.js";
 export const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
 export const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
+/**
+ * The SDK's own tools that a run is offered. Not its whole set: some need someone at its screen, or a process
+ * that stays up between messages. A question would go unanswered, and a schedule would be gone when the run
+ * ends, with the operator told that it stands. The runtime has its own ways to ask, to come back later, to
+ * repeat work and to load a skill; the SDK's skills are its own, for its settings and its screen. Named here, Grep and Glob are offered too; by itself the SDK leaves searching to commands, and
+ * those wait for approval more often.
+ */
+export const RUN_TOOLS = [
+  "Agent",
+  "Bash",
+  "Edit",
+  "Glob",
+  "Grep",
+  "Monitor",
+  "NotebookEdit",
+  "Read",
+  "SendMessage",
+  "TaskStop",
+  "ToolSearch",
+  "WebFetch",
+  "WebSearch",
+  "Workflow",
+  "Write",
+] as const;
+
 /** The SDK's built-in tools an agent file can list, with the native engine's name for the same tool. */
 const BUILT_IN_TOOLS: ReadonlyMap<string, string> = new Map([
   ["Bash", "run_command"],
