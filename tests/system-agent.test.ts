@@ -281,13 +281,16 @@ describe("system tools in a run", () => {
     );
     let active = 0;
     let peak = 0;
+    const together = Promise.withResolvers<void>();
     const brain: Brain = {
       async complete(input) {
         const system = input.messages[0]?.role === "system" ? input.messages[0].content : "";
         if (system.includes("You are a subagent")) {
           active += 1;
           peak = Math.max(peak, active);
-          await Bun.sleep(30);
+          if (active > 1) together.resolve();
+          // Their copies of the workspace are made one at a time, which can take longer than any fixed pause.
+          await Promise.race([together.promise, Bun.sleep(3_000)]);
           active -= 1;
           const tools = input.tools.map((tool) => tool.name);
           const goal = input.messages[1]?.content ?? "";

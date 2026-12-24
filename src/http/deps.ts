@@ -11,6 +11,7 @@ import type { SystemMonitor } from "../ops/system.js";
 import type { TailscaleClient } from "../ops/tailscale.js";
 import type { PluginHost } from "../plugins/host.js";
 import type { SecretBroker } from "../secrets/broker.js";
+import type { ActiveRuns } from "../core/active-runs.js";
 import type { BrowserManager } from "../tools/browser.js";
 
 /** What the HTTP server needs from the runtime. */
@@ -30,6 +31,8 @@ export type HandlerDeps = {
   secrets?: SecretBroker;
   /** Plugins from plugins.json, for the Plugins view. */
   plugins?: PluginHost;
+  /** The runs the operator can stop one at a time. */
+  activeRuns?: ActiveRuns;
   /** The agent's browser, for the Browser view. */
   browser?: BrowserManager;
   /** Sign-ins to model providers, for the Models view. */

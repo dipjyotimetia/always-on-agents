@@ -49,6 +49,14 @@ export interface RunResult {
   usage: RunUsage;
 }
 
+/** A conversation while a run works on it. */
+export interface RunSoFar {
+  /** All of it, as the next run should find it. */
+  kept: AgentMessage[];
+  /** What this run added. */
+  said: AgentMessage[];
+}
+
 export interface RunAgentOptions {
   db: Db;
   config: Config;
@@ -68,6 +76,8 @@ export interface RunAgentOptions {
   runSpan?: SpanHandle;
   /** What plugins add to the request; set by withPromptHooks. */
   hookContext?: readonly HookContext[];
+  /** Called once the conversation is ready, with a way to read it at any time, for a run that is cut off. */
+  onConversation?: (read: () => RunSoFar) => void;
   /** Called once the run knows which custom agent it runs as. */
   onAgent?: (name: string) => void;
 }

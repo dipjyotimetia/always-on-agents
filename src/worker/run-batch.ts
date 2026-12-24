@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { RunServices } from "../agent/run.js";
+import { recordStoppedRun } from "../agent/cut-off.js";
+import type { RunServices, RunSoFar } from "../agent/run.js";
 import { NO_MODEL_ANSWERED } from "../agent/injection.js";
 import { runAgent } from "../agent/loop.js";
 import type { Brain } from "../agent/types.js";
@@ -37,7 +38,7 @@ export type BatchRun = {
   batch: InboxEvent[];
   /** Aborts with the worker, a stop or a lost lease. */
   runSignal: AbortSignal;
-  /** runSignal, and for a background task also its own stop. */
+  /** runSignal, and the stop of this run or background task alone. */
   sessionSignal: AbortSignal;
   /** A transaction that still holds the lease. */
   fenced: <T>(work: () => T) => T;
@@ -45,6 +46,10 @@ export type BatchRun = {
   guard: <T>(work: () => T) => T;
   /** Whether this session is a task that was stopped. Call it in a transaction. */
   taskStopped: () => boolean;
+  /** Whether the operator stopped this run, and not the agent or a task. */
+  runStopped: () => boolean;
+  /** The run has committed, so it is too late to stop it. */
+  onSettled: () => void;
   /** The run is about to start, so its steps may take effect from here on. */
   onBegin: () => void;
 };
@@ -220,6 +225,7 @@ async function runEngine(run: BatchRun, runSpan: SpanHandle, tally: Tally): Prom
   const { db, config, brain, services, inboxId, sessionKey, batch, sessionSignal, fenced, guard } = run;
   const ids = batch.map((event) => event.id);
   const liveRun = services?.live?.begin({ sessionKey, events: batch });
+  let soFar: (() => RunSoFar) | undefined;
   try {
     if (!reserve(run, runSpan, tally)) {
       liveRun?.end({ type: "aborted", reason: "not enough in the wallet" });
@@ -239,6 +245,9 @@ async function runEngine(run: BatchRun, runSpan: SpanHandle, tally: Tally): Prom
       ...(services ? { services } : {}),
       ...(liveRun ? { liveRun } : {}),
       runSpan,
+      onConversation: (read) => {
+        soFar = read;
+      },
       onAgent: (name) => {
         tally.agent = name;
         runSpan.rename(`invoke_agent ${name}`);
@@ -252,6 +261,7 @@ async function runEngine(run: BatchRun, runSpan: SpanHandle, tally: Tally): Prom
         } else {
           markEventsDone(db, ids);
         }
+        run.onSettled();
       },
       onUsage: (usage) => {
         // Counted before the fence: the wallet pays for it even if the lease is gone.
@@ -265,6 +275,14 @@ async function runEngine(run: BatchRun, runSpan: SpanHandle, tally: Tally): Prom
   } catch (error) {
     // The run can fail before it notices the stop; a stopped task is never retried.
     const taskStopped = !run.runSignal.aborted && fenced(run.taskStopped);
+    if (run.runStopped()) {
+      try {
+        settleStopped(run, tally, soFar?.());
+      } finally {
+        liveRun?.end({ type: "stopped" });
+      }
+      return true;
+    }
     if (sessionSignal.aborted) {
       const reason = taskStopped ? "task stopped" : isStopped(config) ? "runtime stopped" : "shutdown";
       liveRun?.end({ type: "aborted", reason });
@@ -279,6 +297,26 @@ async function runEngine(run: BatchRun, runSpan: SpanHandle, tally: Tally): Prom
     if (tally.holdId !== undefined) charge(db, tally.holdId, tally.costUsd, runSpan);
   }
   return true;
+}
+
+/** The operator stopped this run: its events are done with, and the conversation says how far it got. */
+function settleStopped(run: BatchRun, tally: Tally, soFar: RunSoFar | undefined): void {
+  const { db, inboxId, sessionKey, batch } = run;
+  run.fenced(() => {
+    recordStoppedRun(db, {
+      inboxId,
+      sessionKey,
+      events: batch,
+      soFar,
+      usage: { inputTokens: tally.tokensIn, outputTokens: tally.tokensOut, costUsd: tally.costUsd },
+      agent: tally.agent === "main" ? undefined : tally.agent,
+    });
+    markEventsDone(
+      db,
+      batch.map((event) => event.id),
+    );
+  });
+  tally.committed = { type: "stopped" };
 }
 
 /** Record a failed run on its events. One that no model answered gives back its place in the day's budget. */

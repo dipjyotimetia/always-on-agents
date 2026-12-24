@@ -293,6 +293,31 @@ export function listToolCalls(db: Db, limit: number, cursor?: number, filter: To
     .all(cursor ?? Number.MAX_SAFE_INTEGER, limit, filter.sessionKey ?? null);
 }
 
+export type LoggedCall = Pick<ToolCallEntry, "tool" | "target" | "outcome">;
+
+const CALLS_TOLD = 40;
+
+/**
+ * The calls of a conversation that ran, or were cut off, after the last run that is on record and not before
+ * SINCE: what an attempt did that never got to save anything. Oldest first, the newest 40.
+ */
+export function callsSinceLastRun(
+  db: Db,
+  inboxId: string,
+  sessionKey: string,
+  since: string,
+): { calls: LoggedCall[]; more: boolean } {
+  const rows = db
+    .query<LoggedCall, [string, string, string]>(
+      `SELECT tool, target, outcome FROM tool_calls
+       WHERE session_key = ?1 AND at >= ?3 AND outcome IN ('ok','failed','stopped')
+         AND at > COALESCE((SELECT created_at FROM run_log WHERE session_key = ?1 AND inbox_id = ?2 ORDER BY id DESC LIMIT 1), '')
+       ORDER BY id DESC LIMIT ${CALLS_TOLD + 1}`,
+    )
+    .all(sessionKey, inboxId, since);
+  return { calls: rows.slice(0, CALLS_TOLD).reverse(), more: rows.length > CALLS_TOLD };
+}
+
 export function verifyToolLog(db: Db, head?: string): AuditCheck {
   const rows = db.prepare<ToolCallEntry, []>("SELECT * FROM tool_calls ORDER BY id").iterate();
   return checkChain(rows, hashOf, start(db), head);

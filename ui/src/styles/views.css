@@ -667,6 +667,11 @@ mark {
 }
 
 .chat-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
   padding: 10px var(--pad);
   border-bottom: 1px solid var(--line);
 }
@@ -870,6 +875,11 @@ mark {
   color: var(--soft);
 }
 
+.msg-stop {
+  display: block;
+  margin-top: var(--s2);
+}
+
 .typing {
   display: inline-flex;
   gap: 3px;
@@ -895,6 +905,7 @@ mark {
 
 .composer {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--s2);
   padding: var(--s3);
@@ -903,6 +914,7 @@ mark {
 
 .composer textarea {
   flex: 1;
+  min-width: 0;
   min-height: 44px;
   max-height: 240px;
   padding: 10px 12px;
@@ -912,9 +924,20 @@ mark {
   field-sizing: content;
 }
 
-.composer .btn {
+.composer > .btn {
   min-height: 44px;
   border-radius: 14px;
+}
+
+.composer-more {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.composer-more .btn {
+  flex: none;
 }
 
 /* ---------- goals ---------- */

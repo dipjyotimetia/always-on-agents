@@ -19,7 +19,7 @@ import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted } from "./event-trust.js";
-import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
+import { currentTime, eventsPrompt, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { contextNote, withPromptHooks } from "./plugin-hooks.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
 import { finishWithoutModel, logRun, type RunAgentOptions, type RunResult, type RunServices } from "./run.js";
@@ -35,6 +35,7 @@ import { listsTool, READ_TOOLS, sdkTools, WRITE_TOOLS } from "./sdk/tool-names.j
 import { storedTotal, tokensJson } from "./sdk/usage.js";
 import type { SeenLinks } from "./seen-links.js";
 import { installedSkills } from "./skills.js";
+import { earlierAttempt } from "./cut-off.js";
 import { compactMessages, conversationText, parseTranscript } from "./transcript.js";
 import type { AgentMessage, RunOutcome } from "./types.js";
 
@@ -148,6 +149,8 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
 
   // The conversation so far, whichever engine ran it. The SDK is told it when it has no transcript of its own.
   const earlier = fresh ? [] : session.messages;
+  const asked: AgentMessage = { role: "user", content: prompt.slice(0, 20_000) };
+  opts.onConversation?.(() => ({ kept: [...session.messages, asked], said: [asked] }));
   const told = conversationText(earlier);
   const conversation = new SdkConversation({
     config,
@@ -415,6 +418,7 @@ function requestText(
         payload: asRecord(tryParseJson(event.payload)) ?? event.payload,
       })),
     );
+  const attempt = earlierAttempt(opts.db, opts.inboxId, opts.sessionKey, opts.events);
   const notes = runtimeNotes([
     opts.events.some((event) => event.source === "email")
       ? EMAIL_GUIDANCE.replace("request_approval", "mcp__runtime__request_approval").replace(
@@ -423,12 +427,12 @@ function requestText(
         )
       : "",
     services.plugins?.guidance(opts.events) ?? "",
-    interruptedNote(opts.events),
+    attempt.note,
   ]);
   const pending = pendingNotes(opts.config.memoryDir, prior);
   const recalled = recalledFor(opts.db, opts.config.memoryDir, opts.events, prior, meaning);
   const added = contextNote([...(opts.hookContext ?? []), ...decisions.context], taint.value);
-  return [currentTime(), request, routine?.dynamicContext, notes, pending, recalled, added]
+  return [currentTime(), request, routine?.dynamicContext, notes, attempt.calls, pending, recalled, added]
     .filter(Boolean)
     .join("\n\n");
 }

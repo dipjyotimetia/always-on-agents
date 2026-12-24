@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { ActiveRuns } from "../core/active-runs.js";
 import { loadConfig, type Config } from "../core/config.js";
 import { openDb, type Db } from "../core/db.js";
 import { ensureMemoryLayout } from "../memory/store.js";
@@ -109,6 +110,7 @@ export function createRuntime(
   const db = openDb(config.dbPath);
   bindSealing(db, config);
   const wake = new WakeBus();
+  const activeRuns = new ActiveRuns();
   // Taken before anything starts a child process, so none can inherit the token.
   const opToken = takeServiceAccountToken();
   const resolveOp = opts.resolveSecret ?? (opToken ? createOnePasswordResolver(opToken) : undefined);
@@ -126,7 +128,7 @@ export function createRuntime(
     return readRuntimeGauges(db, config);
   });
   const health = new Health();
-  const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal() });
+  const adapters = opts.adapters ?? createChatAdapters({ db, config, onEvent: () => wake.signal(), activeRuns });
   const plugins = new PluginHost({
     db,
     config,
@@ -162,6 +164,7 @@ export function createRuntime(
       db,
       config,
       onEvent: () => wake.signal(),
+      activeRuns,
       live,
       changes,
       serveListener,
@@ -212,7 +215,7 @@ export function createRuntime(
       expireDeferredCalls(db);
       releaseExpiredHolds(db);
       await runScheduler({ db, config, once: true });
-      await runWorker({ db, config, brain, once: true, wake, services, runner });
+      await runWorker({ db, config, brain, once: true, wake, services, runner, activeRuns });
       await runDispatcher({ db, config, deliver, once: true });
     },
     async startAll(signal) {
@@ -253,7 +256,7 @@ export function createRuntime(
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
       health.expect("worker", "scheduler", "dispatcher");
       const jobs = [
-        runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, runner }),
+        runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, runner, activeRuns }),
         ...[...adapters, ...connectors].map((adapter) => adapter.start(serviceSignal)),
         plugins.start(serviceSignal),
         runScheduler({ db, config, signal: serviceSignal, onFire: () => wake.signal(), health }),

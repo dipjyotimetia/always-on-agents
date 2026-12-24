@@ -222,6 +222,8 @@ whatever the look:
   `prefers-reduced-motion`.
 - Focus: 2px accent outline on `:focus-visible`; dialogs trap focus (native
   `<dialog>`); the feed is `aria-live="off"` and toasts are `role="status"`.
+- Toasts sit at the bottom right, or at the top while a message box is on the
+  screen, so they never cover what is typed or its buttons.
 - Contrast: text and badge colours meet WCAG AA on their panels in both themes.
 
 Keyboard: `g` then a letter (`key` in `lib/route.ts`) jumps to a view (shown in a `?` help

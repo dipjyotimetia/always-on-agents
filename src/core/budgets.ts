@@ -1,3 +1,4 @@
+import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 
 function dayKey(d = new Date()): string {
@@ -41,6 +42,22 @@ export function addTokensToday(db: Db, inboxId: string, tokens: number): number 
   return getTokensToday(db, inboxId);
 }
 
-export function underDailyBudget(db: Db, inboxId: string, maxRunsPerDay: number, maxTokensPerDay: number): boolean {
-  return getRunsToday(db, inboxId) < maxRunsPerDay && getTokensToday(db, inboxId) < maxTokensPerDay;
+type DailyLimits = Pick<Config, "maxRunsPerDay" | "maxTokensPerDay" | "operatorReservePercent">;
+
+export function underDailyBudget(db: Db, inboxId: string, limits: DailyLimits): boolean {
+  return getRunsToday(db, inboxId) < limits.maxRunsPerDay && getTokensToday(db, inboxId) < limits.maxTokensPerDay;
+}
+
+/**
+ * Whether work the operator is not waiting for may still start. It stops short of the daily limits,
+ * so that a busy webhook cannot leave the operator without an answer until tomorrow.
+ */
+export function underBackgroundBudget(db: Db, inboxId: string, limits: DailyLimits): boolean {
+  // Rounded up: a limit of one run is still a limit of one run.
+  const share = (limit: number) => Math.ceil((limit * (100 - limits.operatorReservePercent)) / 100);
+  return underDailyBudget(db, inboxId, {
+    ...limits,
+    maxRunsPerDay: share(limits.maxRunsPerDay),
+    maxTokensPerDay: share(limits.maxTokensPerDay),
+  });
 }

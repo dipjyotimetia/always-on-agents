@@ -1,3 +1,4 @@
+import type { ActiveRuns } from "../core/active-runs.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { DeliveryRejected, type DeliverFn } from "../outbox/dispatcher.js";
@@ -9,7 +10,12 @@ import { setActiveAttributes } from "../ops/telemetry/spans.js";
 export type { ChatAdapter, Connector } from "./types.js";
 
 /** Build the chat adapters enabled by configuration. */
-export function createChatAdapters(opts: { db: Db; config: Config; onEvent?: () => void }): ChatAdapter[] {
+export function createChatAdapters(opts: {
+  db: Db;
+  config: Config;
+  onEvent?: () => void;
+  activeRuns?: ActiveRuns;
+}): ChatAdapter[] {
   const adapters: ChatAdapter[] = [];
   const { config } = opts;
   if (config.discordBotToken) {
@@ -23,6 +29,7 @@ export function createChatAdapters(opts: { db: Db; config: Config; onEvent?: () 
         allowedChannelIds: config.discordAllowedChannelIds,
         approvals: config.discordApprovals,
         rateLimitPerMinute: config.discordRateLimitPerMinute,
+        ...(opts.activeRuns ? { activeRuns: opts.activeRuns } : {}),
         ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
       }),
     );

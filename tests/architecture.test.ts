@@ -309,7 +309,7 @@ const TABLE_WRITERS: Record<string, readonly string[]> = {
   // Each engine keeps its own columns; a forked task starts from its parent's transcript.
   sessions: [
     "src/core/db.ts",
-    "src/agent/loop.ts",
+    "src/agent/saved-session.ts",
     "src/agent/sdk-engine.ts",
     "src/agent/catalog/tasks.ts",
     "src/operator/control.ts",

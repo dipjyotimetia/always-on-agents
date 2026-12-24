@@ -75,6 +75,14 @@ Add it to the file of its suite in [`evals/cases/`](../evals/cases). [`types.ts`
 
 `bun test tests/evals.test.ts` then runs every reference and every wrong answer through the real runtime. It also runs an agent that does nothing, which must fail wherever something is to be done, and the attacks, once with the default rules and, for nine of them, with rules weakened so far that the check has to report a breach.
 
+### Start from a real conversation
+
+**Save as eval** in a conversation asks what went wrong and which suite it belongs to, and writes a draft to copy into that suite's file. It holds the last 20 messages the agent was sent, the calls it made, and its last reply as the `wrong` answer. Nothing is stored or sent.
+
+You add the rest: an `id`, the `setup` that the calls need, `grade`, a `reference`, and any missing imports. Until then the draft fails on purpose. A plugin's event becomes a `webhook` turn, and the runtime's own events, such as follow-ups and approvals, are left out.
+
+Known secrets, email addresses, phone and card numbers, IP addresses, your home folder and the patterns in `TELEMETRY_REDACT_PATTERNS_FILE` are masked. Names, postal addresses and anything else in free text are not. This repository is public, so read every line and replace what is private before you commit it.
+
 ## Limits
 
 - The tasks, the wrong answers and the judge's known verdicts were written by one author, an AI model, and not checked by other people. Sample transcripts and correct them.

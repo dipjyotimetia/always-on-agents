@@ -1,8 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { ActiveRuns } from "../core/active-runs.js";
 import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
-import { underDailyBudget } from "../core/budgets.js";
-import { claimSessionBatch, reclaimStaleRunning, reportBudgetStop, type InboxEvent } from "../inbox/store.js";
+import { underBackgroundBudget, underDailyBudget } from "../core/budgets.js";
+import { claimSessionBatch, reclaimStaleRunning, reportBudgetStop, type SessionClaim } from "../inbox/store.js";
 import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
 import type { Brain } from "../agent/types.js";
@@ -29,6 +30,8 @@ export type WorkerOptions = {
   services?: () => RunServices;
   /** The run engine; defaults to the native loop. */
   runner?: typeof runAgent;
+  /** Where the runs are entered that the operator can stop one at a time. */
+  activeRuns?: ActiveRuns;
   /** Readiness heartbeats: the worker beats each time it renews its lease. */
   health?: Health;
 };
@@ -97,7 +100,9 @@ export async function runWorker(opts: WorkerOptions): Promise<{ batches: number 
  * Run up to WORKER_CONCURRENCY sessions at once. Each takes the ready events of
  * one session that is not running, so events within a session stay in order. While
  * any runs, a free place keeps looking for work, so a slow session never holds up
- * one that arrives later. Returns once nothing is claimable and nothing runs.
+ * one that arrives later. With more than one place, the last is kept for sessions the
+ * operator waits for, so long background runs cannot hold up an answer either.
+ * Returns once nothing is claimable and nothing runs.
  */
 async function processOnce(
   opts: WorkerOptions & { signal: AbortSignal },
@@ -113,7 +118,7 @@ async function processOnce(
   const account = inboxAccount(inboxId);
   const reservation = holdMicros(config);
   releaseExpiredHolds(db);
-  const underLimits = () => underDailyBudget(db, inboxId, config.maxRunsPerDay, config.maxTokensPerDay);
+  const underLimits = () => underDailyBudget(db, inboxId, config);
   const withinBudget = () => underLimits() && walletCanCoverRun(db, account, reservation);
   if (!canRun()) return false;
   if (!withinBudget()) {
@@ -139,34 +144,43 @@ async function processOnce(
     runSignal,
     stop,
     taskStops,
-    mayRun: () => canRun() && withinBudget(),
+    activeRuns: opts.activeRuns ?? new ActiveRuns(),
+    mayRun: (urgent) => canRun() && withinBudget() && (urgent || underBackgroundBudget(db, inboxId, config)),
   };
+  if (!underBackgroundBudget(db, inboxId, config)) fenced(() => reportBudgetStop(db, inboxId, "background share"));
   const busy = new Set<string>();
+  /** Running sessions that nobody waits for, and how many of those there may be. */
+  let background = 0;
+  const backgroundPlaces = Math.max(1, config.workerConcurrency - 1);
   const running = new Set<Promise<void>>();
   /** A lost lease or a stop ends the whole pass; any other failure stays with its session. */
   let fatal: { error: unknown } | undefined;
   let did = false;
 
-  const start = async (sessionKey: string, events: InboxEvent[], services: RunServices | undefined): Promise<void> => {
+  const start = async (claim: SessionClaim, services: RunServices | undefined): Promise<void> => {
+    const { sessionKey, urgent } = claim;
     busy.add(sessionKey);
+    if (!urgent) background += 1;
     try {
-      await runSession(pass, sessionKey, events, services);
+      await runSession(pass, claim, services);
     } catch (error) {
       if (runSignal.aborted || (error instanceof Error && /lease/.test(error.message))) fatal ??= { error };
       else log.error("worker.session_failed", { sessionKey, error: errorMessage(error) });
     } finally {
+      if (!urgent) background -= 1;
       busy.delete(sessionKey);
     }
   };
 
   try {
     for (;;) {
-      while (!fatal && running.size < config.workerConcurrency && pass.mayRun()) {
+      while (!fatal && running.size < config.workerConcurrency && pass.mayRun(true)) {
         const services = opts.services?.();
-        const claim = fenced(() => claimSessionBatch(db, inboxId, busy));
+        const urgentOnly = background >= backgroundPlaces || !pass.mayRun(false);
+        const claim = fenced(() => claimSessionBatch(db, inboxId, busy, { urgentOnly }));
         if (!claim) break;
         did = true;
-        const run: Promise<void> = start(claim.sessionKey, claim.events, services).finally(() => running.delete(run));
+        const run: Promise<void> = start(claim, services).finally(() => running.delete(run));
         running.add(run);
       }
       if (fatal) throw fatal.error;

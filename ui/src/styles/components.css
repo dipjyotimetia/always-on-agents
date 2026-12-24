@@ -1542,6 +1542,14 @@
   box-shadow: var(--shadow-overlay);
 }
 
+.dialog-wide {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.eval-draft {
+  max-height: 50vh;
+}
+
 .dialog[open] {
   animation: fade-in var(--fade);
 }
@@ -1606,6 +1614,12 @@
   gap: var(--s2);
   width: min(420px, calc(100vw - 28px));
   pointer-events: none;
+}
+
+/* Beside a message box they would cover what is typed and its buttons. */
+:root:has(.composer) .toasts {
+  top: 96px;
+  bottom: auto;
 }
 
 .toast {
