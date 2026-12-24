@@ -37,7 +37,7 @@ import { openDb } from "../src/core/db.js";
 import { createDeferredCall } from "../src/permissions/defer.js";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { appVersion } from "../src/core/version.js";
-import { BACKUP_EVERY_MS, backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
+import { BACKUP_EVERY_MS, backupTick, latestBackupAge, latestCopyAge, managedBackup } from "../src/ops/auto-backup.js";
 import { verifyBackup } from "../src/ops/backup/read.js";
 import { listArchives } from "../src/ops/backup/files.js";
 import { trimServiceLog } from "../src/ops/service-log.js";
@@ -479,6 +479,24 @@ describe("daily backup", () => {
     db.close();
     const [instance = ""] = readdirSync(copies);
     expect(readdirSync(path.join(copies, instance))).toEqual([path.basename(listArchives(config)[0] ?? "")]);
+  });
+
+  it("copies within the hour also when a backup made by hand is newer", async () => {
+    const copies = path.join(root, "disk");
+    mkdirSync(copies);
+    const config = seeded();
+    await managedBackup(config, undefined);
+    // Set only now, as doctor suggests.
+    const copying = { ...config, backupCopyDir: copies };
+    const db = openDb(config.dbPath);
+    const { signal } = new AbortController();
+    const run = async () => void (await managedBackup(copying, undefined));
+    expect(await backupTick({ db, config, signal, run })).toBe("fresh");
+    expect(latestCopyAge(copying, db)).toBeNull();
+    expect(await backupTick({ db, config: copying, signal, run })).toBe("done");
+    expect(latestCopyAge(copying, db)).toBeLessThan(60_000);
+    expect(await backupTick({ db, config: copying, signal, run })).toBe("fresh");
+    db.close();
   });
 
   it("deletes no archive made by hand when daily backups are off", async () => {

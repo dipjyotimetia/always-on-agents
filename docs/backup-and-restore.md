@@ -31,7 +31,7 @@ They are in `DATA_DIR/backups`, on the same disk as the agent. To survive a brok
 nightporter config set BACKUP_COPY_DIR=/mnt/backup-disk
 ```
 
-The folder must exist and be outside `DATA_DIR` and the workspace. When the disk is not mounted you get a message, and the empty mount point is not filled. The backup itself is still made and old ones still go; the agent tries the copy again every hour. In Docker, mount the folder into the container first, writable for uid 10001.
+A backup you make by hand is not copied there; the agent makes and copies one within the hour when the newest copy is a day old. The folder must exist and be outside `DATA_DIR` and the workspace. When the disk is not mounted you get a message, and the empty mount point is not filled. The backup itself is still made and old ones still go; the agent tries the copy again every hour. In Docker, mount the folder into the container first, writable for uid 10001.
 
 Set `BACKUP_PASSPHRASE_FILE` to encrypt them. Without it, anyone who can read the archives can read the agent's memory, and the [vault key](#the-vault-key) is left out, so copy that separately if you use the vault.
 

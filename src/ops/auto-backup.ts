@@ -91,6 +91,9 @@ function assertSpace(config: Config): void {
   }
 }
 
+const copyFolder = (root: string, instanceId: string | null) =>
+  path.join(root, `nightporter-${(instanceId ?? "unknown").slice(0, 8)}`);
+
 /**
  * Copy an archive to BACKUP_COPY_DIR/<instance>/. The folder itself must exist,
  * so an unmounted disk is an error rather than a new folder on the system disk,
@@ -100,7 +103,7 @@ async function copyArchive(root: string, instanceId: string | null, archive: str
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     throw new BackupError(`BACKUP_COPY_DIR ${root} does not exist; is the disk mounted?`);
   }
-  const dir = path.join(root, `nightporter-${(instanceId ?? "unknown").slice(0, 8)}`);
+  const dir = copyFolder(root, instanceId);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const target = path.join(dir, path.basename(archive));
   const partial = `${target}.partial`;
@@ -193,7 +196,17 @@ const CLOCK_SLACK_MS = 3_600_000;
  * the clock was wrong and ahead does not count, or no other would be made until that date.
  */
 export function latestBackupAge(config: Pick<Config, "backupsDir">, now = Date.now()): number | null {
-  const ages = listArchives(config).flatMap((file) => {
+  return ageOfNewest(listArchives(config), now);
+}
+
+/** The same for the copies in BACKUP_COPY_DIR. An archive made by hand is not copied there. */
+export function latestCopyAge(config: Pick<Config, "backupCopyDir">, db: Db, now = Date.now()): number | null {
+  const dir = config.backupCopyDir && copyFolder(config.backupCopyDir, instanceIdOf(db));
+  return dir && existsSync(dir) ? ageOfNewest(archivesIn(dir), now) : null;
+}
+
+function ageOfNewest(archives: string[], now: number): number | null {
+  const ages = archives.flatMap((file) => {
     const written = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
     return written === undefined || written > now + CLOCK_SLACK_MS ? [] : [Math.max(0, now - written)];
   });
@@ -238,9 +251,10 @@ export async function backupTick(opts: {
 }): Promise<"off" | "fresh" | "done" | "failed"> {
   const { db, config, signal } = opts;
   if (config.backupKeep === 0) return "off";
-  const age = latestBackupAge(config);
-  const uncopied = age !== null && age < BACKUP_EVERY_MS ? pendingCopy(config) : undefined;
-  if (age !== null && age < BACKUP_EVERY_MS && !uncopied) return "fresh";
+  const recent = (age: number | null) => age !== null && age < BACKUP_EVERY_MS;
+  const uncopied = recent(latestBackupAge(config)) ? pendingCopy(config) : undefined;
+  const age = config.backupCopyDir ? latestCopyAge(config, db) : latestBackupAge(config);
+  if (recent(age) && !uncopied) return "fresh";
   try {
     if (uncopied && config.backupCopyDir)
       await copyOrRemember(config, config.backupCopyDir, instanceIdOf(db), uncopied, config.backupKeep);
