@@ -120,6 +120,16 @@ async function existing(image: string, extra: string[] = []) {
   expect(saved("NIGHTPORTER_IMAGE")).toBe(image);
 }
 
+describe("setup.sh model provider", () => {
+  it("keeps a working provider when the one asked for has no key", async () => {
+    await existing(`${REPO}:0.1.0`);
+    const result = await setup(["--provider", "openai", "--no-start"]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("OPENAI_API_KEY is not set");
+    expect(saved("BRAIN")).toBe("mock");
+  });
+});
+
 describe("setup.sh image selection", () => {
   it("fails clearly when the stable alias is missing, without switching channels or building", async () => {
     const result = await setup(["--provider", "mock"], { pullable: [`${REPO}:edge`] });
