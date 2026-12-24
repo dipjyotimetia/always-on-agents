@@ -193,6 +193,16 @@ describe("search by meaning", () => {
     expect(sent().filter((text) => text.includes("Bikes"))).toHaveLength(2);
   });
 
+  it("looks a message longer than the model takes up by its start, and goes on afterwards", async () => {
+    const refuse = (inputs: string[]) =>
+      inputs.some((text) => text.length > 1_000) ? new Response(null, { status: 413 }) : undefined;
+    const rt = start({ embeddingsUrl: service(refuse) });
+    await say(rt, `Who repairs my car? ${"The story so far. ".repeat(100)}`, "a");
+    expect(prompts[0]).toContain("The Skoda goes to Hill Garage");
+    await say(rt, "Is the vehicle insured?", "b");
+    expect(prompts[1]).toContain("The Skoda goes to Hill Garage");
+  });
+
   it("follows an edited note", async () => {
     const rt = start({ embeddingsUrl: service() });
     await say(rt, "Who repairs my car?", "a");
