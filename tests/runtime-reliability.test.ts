@@ -144,8 +144,9 @@ describe("runtime reliability", () => {
       },
     };
     runtime = createRuntime({ config: { ...config(), maxWallMsPerRun: 1_000 }, brain });
+    const { db } = runtime;
     const say = (text: string) =>
-      insertEvent(runtime.db, { source: "operator", sourceId: text, sessionKey: "ui:a", payload: { text } });
+      insertEvent(db, { source: "operator", sourceId: text, sessionKey: "ui:a", payload: { text } });
     say("long work");
     await runtime.runOnce();
     const [event] = runtime.db
