@@ -16,9 +16,10 @@ const MAX_TOOLS = 64;
 export async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: AbortSignal): Promise<ToolDef[]> {
   if (needsSignIn(server)) return [];
   return await usingServer(db, server, signal, async (open) => {
-    recordMcpStatus(db, server.id, null, describe(open.client));
+    const tools = server.features.tools ? (await open.client.listTools(undefined, open.options)).tools : undefined;
+    recordMcpStatus(db, server.id, null, { ...describe(open.client), ...(tools ? { toolCount: tools.length } : {}) });
     return [
-      ...(server.features.tools ? await serverTools(open) : []),
+      ...serverTools(server.name, tools ?? []),
       ...(await listingTools(
         open.client,
         server.name,
@@ -31,19 +32,21 @@ export async function definitionsFor(db: Db, server: RuntimeMcpServer, signal: A
   });
 }
 
-async function serverTools({ client, server, options }: OpenServer): Promise<ToolDef[]> {
+type ListedTools = Awaited<ReturnType<OpenServer["client"]["listTools"]>>["tools"];
+
+function serverTools(serverName: string, tools: ListedTools): ToolDef[] {
   const defs = new Map<string, ToolDef>();
-  for (const tool of (await client.listTools(undefined, options)).tools) {
+  for (const tool of tools) {
     if (defs.size >= MAX_TOOLS) break;
     // The runtime's own names, for what is not a tool on the server.
     if (tool.name.startsWith("nightporter_") || !/^[A-Za-z0-9_./-]{1,128}$/.test(tool.name)) continue;
-    const name = localToolName(server.name, tool.name);
+    const name = localToolName(serverName, tool.name);
     // Providers refuse a list that names a tool twice.
     if (defs.has(name)) continue;
     const about = `${tool.annotations?.readOnlyHint ? "Read-only. " : ""}${toolDescription(tool.description ?? tool.title ?? tool.name)}`;
     defs.set(name, {
       name,
-      description: `[MCP ${server.name}] ${about}`.slice(0, 2000),
+      description: `[MCP ${serverName}] ${about}`.slice(0, 2000),
       inputSchema: toolSchema(stripHeaderAnnotations(tool.inputSchema)),
     });
   }
