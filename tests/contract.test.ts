@@ -266,6 +266,53 @@ describe("API contract", () => {
     }
   });
 
+  it("replays the whole feed to a client that counted in the process before this one", async () => {
+    const run = runtime.live.begin({ sessionKey: "ui:epoch", events: [] });
+    for (let i = 0; i < 4; i++) run.text(`line ${i}`);
+    const { base, close } = await serve();
+    const replayed = async (query: { since: number; epoch: string }) => {
+      const stop = new AbortController();
+      const res = await fetch(base + routeUrl(streamRoute, { query }), { headers, signal: stop.signal });
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      while (!text.includes("line 3")) text += decoder.decode((await reader.read()).value, { stream: true });
+      stop.abort();
+      return text.match(/line \d/g);
+    };
+    try {
+      expect(await replayed({ since: 3, epoch: runtime.live.epoch })).toEqual(["line 2", "line 3"]);
+      expect(await replayed({ since: 3, epoch: "before the restart" })).toEqual([
+        "line 0",
+        "line 1",
+        "line 2",
+        "line 3",
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("says how many runs and messages a long conversation has, beyond the newest it lists", async () => {
+    for (let i = 0; i < 34; i++)
+      insertEvent(runtime.db, {
+        source: "operator",
+        sourceId: `long-${i}`,
+        sessionKey: "ui:long",
+        payload: { type: "operator_message", text: `message ${i}` },
+      });
+    const { base, close } = await serve();
+    try {
+      const detail = z
+        .object({ events: z.array(z.unknown()), eventCount: z.number(), runCount: z.number() })
+        .parse(await (await fetch(`${base}/api/session?key=ui%3Along`, { headers })).json());
+      expect(detail.events).toHaveLength(30);
+      expect(detail).toMatchObject({ eventCount: 34, runCount: 0 });
+    } finally {
+      await close();
+    }
+  });
+
   it("lists the catalog when one agent file is broken", async () => {
     mkdirSync(runtime.config.agentsDir, { recursive: true });
     writeFileSync(
@@ -294,7 +341,12 @@ describe("API contract", () => {
       const cases: [string, unknown, string][] = [
         ["/api/messages", { text: "   " }, "text required"],
         ["/api/messages", { text: "x".repeat(20_001) }, "text too long: at most 20000 characters"],
-        ["/api/messages", { text: "hi", sessionKey: "task:1" }, "invalid session key"],
+        [
+          "/api/messages",
+          { text: "hi", sessionKey: "task:1" },
+          "a background task and a single event take no messages; write in another conversation",
+        ],
+        ["/api/messages", { text: "hi", sessionKey: "a b" }, "invalid session key"],
         ["/api/approvals/abc", { decision: "maybe" }, "decision must be approved or denied"],
         ["/api/events/1e3/retry", {}, "invalid event id"],
         ["/api/sessions/untaint", { sessionKey: "../x" }, "invalid session key"],

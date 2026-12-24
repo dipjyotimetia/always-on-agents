@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { findTargets, SCREENS, type Target } from "../lib/jump.js";
-import { useDashboard, useMemoryFiles, useSchedules, useSessions } from "../lib/queries.js";
+import { useCatalog, useDashboard, useGoals, useMemoryFiles, useSchedules, useSessions } from "../lib/queries.js";
 import type { Route } from "../lib/route.js";
 import { useDebounced } from "../lib/use-debounced.js";
 import { IconSearch } from "./icons.js";
@@ -8,6 +8,8 @@ import { Button } from "./primitives.js";
 
 const NAMED = 8;
 const CONVERSATIONS = 6;
+/** One line fits less. All of a long instruction would be read out for each option. */
+const SHOWN_DETAIL = 160;
 
 /** Screens and named things from what is loaded here, then conversations from a search over all of them. */
 function useTargets(query: string): { targets: Target[]; searching: boolean } {
@@ -16,6 +18,8 @@ function useTargets(query: string): { targets: Target[]; searching: boolean } {
   const routines = useSchedules().data?.routines;
   const files = useMemoryFiles().data?.files;
   const servers = useDashboard().data?.mcp.servers;
+  const goals = useGoals().data?.goals;
+  const agents = useCatalog().data?.agents;
   const named = useMemo<Target[]>(
     () => [
       ...SCREENS,
@@ -33,7 +37,22 @@ function useTargets(query: string): { targets: Target[]; searching: boolean } {
         detail: url,
         route: { view: "mcp", param: id } as const,
       })),
-      ...(files ?? []).map(({ path }) => ({
+      ...(goals ?? []).map(({ slug, outcome }) => ({
+        id: `goal:${slug}`,
+        kind: "Goal",
+        label: slug,
+        detail: outcome,
+        route: { view: "goals", param: slug } as const,
+      })),
+      ...(agents ?? []).map(({ name, description }) => ({
+        id: `agent:${name}`,
+        kind: "Agent",
+        label: name,
+        detail: description,
+        route: { view: "agents", param: null } as const,
+      })),
+      // The file of a goal would only stand beside the goal.
+      ...(files?.filter(({ path }) => !path.startsWith("goals/")) ?? []).map(({ path }) => ({
         id: `memory:${path}`,
         kind: "Memory",
         label: path,
@@ -41,7 +60,7 @@ function useTargets(query: string): { targets: Target[]; searching: boolean } {
         route: { view: "memory", param: path } as const,
       })),
     ],
-    [routines, servers, files],
+    [routines, servers, goals, agents, files],
   );
   const conversations = (sessions.data?.sessions ?? []).slice(0, CONVERSATIONS).map((row) => ({
     id: `session:${row.sessionKey}`,
@@ -77,7 +96,7 @@ function Search({ onPick, onClose }: { onPick(route: Route): void; onClose(): vo
           <input
             type="search"
             role="combobox"
-            aria-label="Jump to a screen, conversation, routine or file"
+            aria-label="Jump to a screen, conversation, routine, goal or file"
             aria-expanded={targets.length > 0}
             aria-controls={list}
             aria-autocomplete="list"
@@ -120,7 +139,7 @@ function Search({ onPick, onClose }: { onPick(route: Route): void; onClose(): vo
           >
             <span className="jump-text">
               <span className="jump-label">{target.label}</span>
-              {target.detail ? <span className="jump-detail">{target.detail}</span> : null}
+              {target.detail ? <span className="jump-detail">{target.detail.slice(0, SHOWN_DETAIL)}</span> : null}
             </span>
             <span className="jump-kind">{target.kind}</span>
           </button>
@@ -133,7 +152,7 @@ function Search({ onPick, onClose }: { onPick(route: Route): void; onClose(): vo
   );
 }
 
-/** One box to get to any screen, conversation, routine, MCP server or memory file. */
+/** One box to get to any screen, conversation, routine, goal, MCP server, agent or memory file. */
 export function JumpBox({ open, onClose, navigate }: { open: boolean; onClose(): void; navigate(route: Route): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {

@@ -84,7 +84,7 @@ export function LiveProvider({ children, onUnauthorized }: { children: ReactNode
     let connected = false;
 
     const stop = openStream({
-      since: () => lastSeq,
+      since: () => ({ since: lastSeq, epoch }),
       onStatus: (status) => dispatch({ type: "status", status }),
       onUnauthorized: () => unauthorized(),
       onHello: (hello) => {

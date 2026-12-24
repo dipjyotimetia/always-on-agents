@@ -4,7 +4,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createHmac, randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { freePort } from "../scripts/lib/free-port.js";
@@ -236,11 +246,12 @@ describe("the installed agent", () => {
     ].join("\n");
     writeFileSync(workspace("tidy.js"), script);
     const { PATH = "" } = process.env;
-    const node =
+    // Without Node, `bun run` offers a link to itself in /tmp, which the sandbox does not show: follow it.
+    const node = realpathSync(
       PATH.split(path.delimiter)
         .map((dir) => path.join(dir, "node"))
-        // `bun run` puts a stand-in under the temporary folder, which the sandbox does not show.
-        .find((file) => !file.startsWith(tmpdir()) && existsSync(file)) ?? process.execPath;
+        .find(existsSync) ?? process.execPath,
+    );
 
     await send("ui:tidy", `CALL run_command ${JSON.stringify({ command: `${node} tidy.js` })}`);
     const waiting = await pendingApproval("ui:tidy");

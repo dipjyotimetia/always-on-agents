@@ -19,6 +19,9 @@ let tried: { amount: number; key: string } | undefined;
 /** An edited form and the record it was opened on. `unknown`: each form reads back only what it kept under its own name. */
 type KeptForm = { draft: unknown; record: unknown };
 const forms = new Map<string, KeptForm>();
+/** What the answer to an MCP question, and the reason of a denial, are kept under: these, then the id. */
+export const QUESTION_FORM = "question:";
+export const DENIAL_FORM = "denial:";
 
 export function readForm<T extends object>(name: string): { draft: T; record: T } | undefined {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- useRecordDraft kept it under this name, with this type
@@ -32,6 +35,12 @@ export function keepForm(name: string, form: KeptForm): void {
 /** Saved, put back as it was, or its record is gone. */
 export function forgetForm(name: string): void {
   forms.delete(name);
+}
+
+/** Of the forms under PREFIX, only those of IDS still have something to answer. */
+export function forgetFormsBut(prefix: string, ids: readonly string[]): void {
+  for (const name of forms.keys())
+    if (name.startsWith(prefix) && !ids.includes(name.slice(prefix.length))) forms.delete(name);
 }
 
 /** Whether closing the page would lose something. */

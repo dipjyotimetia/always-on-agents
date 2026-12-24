@@ -12,7 +12,9 @@ import {
   webUrl,
   type ElicitationAnswer,
 } from "../lib/mcp-form.js";
+import { forgetForm, QUESTION_FORM } from "../lib/drafts.js";
 import { useAction } from "../lib/queries.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import { sessionHref } from "../lib/route.js";
 import { Ago } from "./Ago.js";
 import { FormProblem } from "./FormProblem.js";
@@ -20,6 +22,8 @@ import { Check, Field } from "./form.js";
 import { Button } from "./primitives.js";
 
 type Given = ElicitationAnswer[string];
+
+const textOf = (value: Given | undefined) => (typeof value === "string" ? value : "");
 
 const INPUT_TYPES = { email: "email", uri: "url", date: "date", "date-time": "datetime-local" } as const;
 
@@ -32,6 +36,8 @@ function QuestionField({
   value: Given | undefined;
   onChange(value: Given): void;
 }) {
+  // What it starts with: the server's default, or what was typed here before the operator looked something up.
+  const [start] = useState(() => textOf(value));
   const name = field.title ?? field.name.slice(0, 120);
   const label = field.required ? name : `${name} (optional)`;
   const { description } = field;
@@ -65,7 +71,6 @@ function QuestionField({
   }
   const numeric = field.type === "number" || field.type === "integer";
   const moment = field.format === "date-time";
-  const start = typeof field.default === "string" || typeof field.default === "number" ? String(field.default) : "";
   return (
     <Field
       label={label}
@@ -102,9 +107,10 @@ function QuestionField({
 
 /** What an MCP server asks in the middle of a call. Its words are untrusted: they are shown as text, never as markup. */
 export function McpQuestion({ item }: { item: PublicElicitation }) {
-  const [values, setValues] = useState(() => startingAnswers(item.requests));
+  const form = useRecordDraft(`${QUESTION_FORM}${item.id}`, startingAnswers(item.requests));
+  const values = form.draft;
   const set = (request: string, field: string, value: string | boolean | string[]) =>
-    setValues((current) => ({ ...current, [request]: { ...current[request], [field]: value } }));
+    form.setDraft((current) => ({ ...current, [request]: { ...current[request], [field]: value } }));
   const answer = useAction({
     run: (action: "accept" | "decline") =>
       call(api.answerMcpElicitation, {
@@ -112,6 +118,7 @@ export function McpQuestion({ item }: { item: PublicElicitation }) {
       }),
     success: (_result, action) => (action === "accept" ? `Answered ${item.serverName}` : `Declined ${item.serverName}`),
     invalidates: [],
+    onSuccess: () => forgetForm(`${QUESTION_FORM}${item.id}`),
   });
   const canDecline = item.requests.every((request) => request.prompt === undefined);
   const busy = answer.isPending || answer.isSuccess;
@@ -156,7 +163,12 @@ export function McpQuestion({ item }: { item: PublicElicitation }) {
               <>
                 <pre className="code code-short code-prose">{request.prompt}</pre>
                 <Field label="Your reply">
-                  <textarea rows={4} required onChange={(event) => set(request.key, "text", event.target.value)} />
+                  <textarea
+                    rows={4}
+                    required
+                    value={textOf(values[request.key]?.["text"])}
+                    onChange={(event) => set(request.key, "text", event.target.value)}
+                  />
                 </Field>
               </>
             )}

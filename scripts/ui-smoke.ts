@@ -450,7 +450,10 @@ function seedMcp({ db }: Runtime): void {
 
 function watch(page: Page, label: string): void {
   page.on("console", (message) => {
-    if (message.type() === "error") fail(`${label}: console error: ${message.text()} ${message.location().url}`);
+    const { url } = message.location();
+    // The memory step has a save refused on purpose, and the browser reports every refusal.
+    if (url.endsWith("/api/memory/file") && message.text().includes("status of 409")) return;
+    if (message.type() === "error") fail(`${label}: console error: ${message.text()} ${url}`);
   });
   page.on("pageerror", (error) => fail(`${label}: page error: ${error.message}`));
 }
@@ -598,6 +601,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.keyboard.press("Enter");
   await page.waitForURL(/#\/memory\/notes\/vendors\.md$/, { timeout: 4_000 });
 
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: /^Jump to/ }).fill(ids.goalSlug);
+  await page.getByRole("option", { name: new RegExp(`^${ids.goalSlug}.*Goal$`) }).click();
+  await page.waitForURL(new RegExp(`#/goals/${ids.goalSlug}$`), { timeout: 4_000 });
+  await page.goto(`${base}/ui#/memory/notes/vendors.md`);
+
   // Correct what the agent remembers, then make it forget a file.
   await page.getByRole("button", { name: "Edit" }).click();
   if (!(await page.locator(".split-detail textarea:focus").count())) fail("memory: Edit left the focus nowhere");
@@ -607,8 +616,19 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   if (readMemoryFile(runtime.config.memoryDir, "notes/vendors.md") !== "# Vendors\n\nAcme bills on the 3rd.\n")
     fail("memory: the edit was not saved");
   await page.getByText("Acme bills on the 3rd.").waitFor({ timeout: 4_000 });
-  writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
+  writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nStays a while.\n");
   await page.goto(`${base}/ui#/memory/notes/old.md`);
+  // The agent changes the file while it is edited: the save is refused, and what is there now can be edited.
+  await page.getByRole("button", { name: "Edit" }).click();
+  const contents = page.locator(".split-detail textarea");
+  await contents.fill("# Old\n\nMine.\n");
+  writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("That did not work: this file changed since you opened it").waitFor({ timeout: 8_000 });
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  for (let i = 0; i < 50 && !(await contents.inputValue()).includes("Gone soon."); i++) await page.waitForTimeout(100);
+  if (!(await contents.inputValue()).includes("Gone soon.")) fail("memory: a refused edit still shows the old text");
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await toast("Deleted notes/old.md");
@@ -651,14 +671,25 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.locator(".msg-queued").waitFor({ state: "detached", timeout: 15_000 });
   await page.locator(".msg-user", { hasText: "Written while you were paused" }).waitFor({ timeout: 4_000 });
 
-  // Stop a background task that waits for its follow-up.
+  // Clearing the feed keeps the conversation it is filtered by, and still says so.
   await page.goto(`${base}/ui#/live`);
   await settle(page);
+  const only = page.getByLabel("Filter by conversation");
+  await only.selectOption("ui:paused");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByText("Nothing matches this filter yet.").waitFor({ timeout: 4_000 });
+  if ((await only.inputValue()) !== "ui:paused") fail("live: a filter is on that the page does not show");
+
+  // Stop a background task that waits for its follow-up.
   await page.getByRole("button", { name: /Stop task: Watch the train prices/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop task" }).click();
   await toast("Task stopped");
   if (!isTaskStopped(runtime.db, "default", "task:smoke-task-prices")) fail("tasks: the task was not stopped");
   await shot(page, "action-task-stopped", false);
+  // Its conversation takes no messages, so it offers no box for one.
+  await page.goto(`${base}/ui#/sessions/task%3Asmoke-task-prices`);
+  await page.getByText("A background task takes no messages.").waitFor({ timeout: 8_000 });
+  if (await page.getByLabel("Message", { exact: true }).count()) fail("tasks: a message box that cannot send");
 
   // An event between two tries is not listed with those that were never tried.
   await page.goto(`${base}/ui#/logs/failed`);
@@ -713,6 +744,13 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByLabel("Operations").check();
   if (!(await page.getByLabel("Bug").isChecked())) fail("mcp: a second choice replaced the first");
   await shot(page, "action-mcp-question", true);
+  // Looking something up elsewhere keeps the answer.
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  await page.goto(`${base}/ui#/mcp`);
+  await settle(page);
+  if ((await hours.inputValue()) !== "6" || !(await page.getByLabel("Operations").isChecked()))
+    fail("mcp: the answer was lost by looking something up");
 
   // Add, edit and remove an MCP server.
   await page.goto(`${base}/ui#/mcp/new`);
@@ -757,6 +795,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast("Rule removed");
   await page.getByText("Add a rule", { exact: true }).click();
   await page.getByLabel("Command contains").fill("terraform apply");
+  await page.goto(`${base}/ui#/logs`);
+  await settle(page);
+  await page.goto(`${base}/ui#/policy`);
+  await settle(page);
+  if ((await page.getByLabel("Command contains").inputValue()) !== "terraform apply")
+    fail("rules: the rule was lost by looking something up");
   await page.getByRole("button", { name: "Add rule" }).click();
   await toast("Rule added");
   await page.getByRole("row", { name: /terraform apply/ }).waitFor({ timeout: 8_000 });

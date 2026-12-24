@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import {
   MATCH_END,
   MATCH_START,
+  NO_REPLY_SESSION,
   type SendMessageResponse,
   type SessionDetail,
   type SessionListRow,
@@ -29,7 +30,7 @@ import {
 } from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary, summaryText } from "../lib/describe-call.js";
-import { eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
+import { count, eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
 import {
   moveNewDraft,
   readDraft,
@@ -393,6 +394,18 @@ function Composer({
   );
 }
 
+/** In place of the message box, where a message would be refused. */
+function NoReply({ sessionKey }: { sessionKey: string }) {
+  return (
+    <p className="composer-none">
+      {sessionKey.startsWith("task:")
+        ? "A background task takes no messages. Write in the conversation that started it, or in a new one."
+        : "This is what the agent did with one event, and it takes no messages. To follow it up, write in a new conversation."}{" "}
+      <a href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start one</a>
+    </p>
+  );
+}
+
 /** What this conversation waits for, which its messages do not say. */
 function Standing({ detail }: { detail: SessionDetail }) {
   const approvals = useApprovals().data?.approvals ?? [];
@@ -494,6 +507,10 @@ function EventsTable({ events }: { events: SessionDetail["events"] }) {
   );
 }
 
+function Newest({ shown, of }: { shown: number; of: number }) {
+  return shown < of ? <p className="hint-block">The newest {shown} are listed.</p> : null;
+}
+
 /** What a conversation ran on, whether it is trusted, and how much is in it. */
 function DetailMeta({ detail }: { detail: SessionDetail }) {
   return (
@@ -502,7 +519,7 @@ function DetailMeta({ detail }: { detail: SessionDetail }) {
       <Badge tone="info">{detail.engine}</Badge>
       {detail.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
       <span>
-        {plural(detail.runs.length, "run")}
+        {plural(detail.runCount, "run")}
         {detail.updatedAt ? (
           <>
             {" "}
@@ -619,8 +636,8 @@ function Detail({
             onChange={setTab}
             options={[
               { value: "transcript", label: "Transcript" },
-              { value: "runs", label: `Runs (${data.runs.length})` },
-              { value: "events", label: `Events (${data.events.length})` },
+              { value: "runs", label: `Runs (${count(data.runCount)})` },
+              { value: "events", label: `Events (${count(data.eventCount)})` },
             ]}
           />
           <SaveAsEval sessionKey={sessionKey} />
@@ -647,27 +664,33 @@ function Detail({
       {data && tab === "runs" ? (
         <div className="chat-table">
           <RunsTable runs={data.runs} />
+          <Newest shown={data.runs.length} of={data.runCount} />
         </div>
       ) : null}
       {data && tab === "events" ? (
         <div className="chat-table">
           <EventsTable events={data.events} />
+          <Newest shown={data.events.length} of={data.eventCount} />
         </div>
       ) : null}
-      <Composer
-        sessionKey={sessionKey}
-        working={working}
-        focus={focus}
-        onSent={(result, text) => {
-          updateQueued((current) =>
-            addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []),
-          );
-        }}
-        onShow={(key, typing) => {
-          setTab("transcript");
-          if (!sessionKey) onStart(key, typing);
-        }}
-      />
+      {sessionKey && NO_REPLY_SESSION.test(sessionKey) ? (
+        <NoReply sessionKey={sessionKey} />
+      ) : (
+        <Composer
+          sessionKey={sessionKey}
+          working={working}
+          focus={focus}
+          onSent={(result, text) => {
+            updateQueued((current) =>
+              addQueued(current, { key: result.sessionKey, text, eventId: result.eventId }, data?.transcript ?? []),
+            );
+          }}
+          onShow={(key, typing) => {
+            setTab("transcript");
+            if (!sessionKey) onStart(key, typing);
+          }}
+        />
+      )}
     </section>
   );
 }

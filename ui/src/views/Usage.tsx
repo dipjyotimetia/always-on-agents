@@ -10,6 +10,7 @@ import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../comp
 import { call } from "../lib/api.js";
 import { clearDeposit, depositKey, readDeposit, subscribeDrafts, writeDeposit } from "../lib/drafts.js";
 import { count, ledgerWord, tokens, usd, usdExact } from "../lib/format.js";
+import { serverNow } from "../lib/server-time.js";
 import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
 
 const RANGES = [7, 14, 30, 90] as const;
@@ -17,7 +18,7 @@ type Range = (typeof RANGES)[number];
 
 type AgentTotals = { agent: string; runs: number; tokensIn: number; tokensOut: number; costUsd: number };
 
-function lastDays(days: number, now = Date.now()): string[] {
+function lastDays(days: number, now = serverNow()): string[] {
   return Array.from({ length: days }, (_, index) =>
     new Date(now - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10),
   );

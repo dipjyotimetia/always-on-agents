@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { clearDrafts, forgetForm, hasUnsaved, keepForm, readForm, writeDraft } from "../ui/src/lib/drafts.js";
+import {
+  clearDrafts,
+  forgetForm,
+  forgetFormsBut,
+  hasUnsaved,
+  keepForm,
+  readForm,
+  writeDraft,
+} from "../ui/src/lib/drafts.js";
 import { ledgerWord, toastMs } from "../ui/src/lib/format.js";
 import { parseMarkdown, type Inline } from "../ui/src/lib/markdown.js";
 import { withoutSecrets } from "../ui/src/lib/record-draft.js";
@@ -98,6 +106,17 @@ describe("edited forms", () => {
     keepForm("routine:a", { draft: {}, record: {} });
     clearDrafts();
     expect(hasUnsaved()).toBe(false);
+  });
+
+  it("are dropped when what they answer is gone", () => {
+    const form = { draft: { reason: "no" }, record: { reason: null } };
+    for (const name of ["denial:a", "denial:b", "question:a"]) keepForm(name, form);
+    forgetFormsBut("denial:", ["b"]);
+    expect(["denial:a", "denial:b", "question:a"].map((name) => readForm(name) !== undefined)).toEqual([
+      false,
+      true,
+      true,
+    ]);
   });
 
   it("are kept without their secrets", () => {

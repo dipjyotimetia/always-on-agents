@@ -4,12 +4,15 @@ import type { Decision, StandingRuleRow } from "../../../src/http/ui/types.js";
 import { Ago } from "./Ago.js";
 import { call } from "../lib/api.js";
 import { actorName } from "../lib/audit.js";
+import { readForm } from "../lib/drafts.js";
 import { ago } from "../lib/format.js";
+import { serverNow } from "../lib/server-time.js";
 import { keys, useAction, useRules } from "../lib/queries.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import { useConfirm } from "./ConfirmDialog.js";
 import { DataTable } from "./DataTable.js";
 import { QueryView } from "./ErrorState.js";
-import { Field, Select } from "./form.js";
+import { Field, Select, Unsaved } from "./form.js";
 import { FormProblem } from "./FormProblem.js";
 import { Badge, Button, Disclosure, Panel, Skeleton } from "./primitives.js";
 
@@ -27,6 +30,11 @@ const MATCH_LABELS: Record<Match, string> = {
   host: "Web address",
 };
 
+type RuleDraft = { decision: Decision; tool: string; match: Match; value: string; days: string; note: string };
+const BLANK: RuleDraft = { decision: "ask", tool: "run_command", match: "command", value: "", days: "90", note: "" };
+/** What a rule that is not added yet is kept under. */
+const RULE_FORM = "new rule";
+
 function appliesTo(rule: StandingRuleRow): string {
   return (
     [
@@ -41,12 +49,11 @@ function appliesTo(rule: StandingRuleRow): string {
 }
 
 function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: boolean }) {
-  const [decision, setDecision] = useState<Decision>("ask");
-  const [tool, setTool] = useState("run_command");
-  const [match, setMatch] = useState<Match>("command");
-  const [value, setValue] = useState("");
-  const [days, setDays] = useState("90");
-  const [note, setNote] = useState("");
+  // The next rule often is about the same tool, so the form starts with the choices of the last one.
+  const [start, setStart] = useState(BLANK);
+  const form = useRecordDraft<RuleDraft>(RULE_FORM, start);
+  const { decision, tool, match, value, days, note } = form.draft;
+  const change = (patch: Partial<RuleDraft>) => form.setDraft((current) => ({ ...current, ...patch }));
   const add = useAction({
     run: () =>
       call(api.addRule, {
@@ -61,8 +68,9 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
     success: "Rule added",
     invalidates: [keys.rules, keys.approvals],
     onSuccess: () => {
-      setValue("");
-      setNote("");
+      const next = { ...form.draft, value: "", note: "" };
+      setStart(next);
+      form.settle(next);
     },
   });
   return (
@@ -75,7 +83,12 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
     >
       <div className="form-row">
         <Field label="Decision">
-          <Select value={decision} options={DECISIONS} labels={LABELS} onChange={(next) => setDecision(next)} />
+          <Select
+            value={decision}
+            options={DECISIONS}
+            labels={LABELS}
+            onChange={(next) => change({ decision: next })}
+          />
         </Field>
         <Field label="Tool" hint={decision === "allow" ? undefined : "A pattern such as mcp__github__* works too."}>
           <input
@@ -86,7 +99,7 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
             autoComplete="off"
             spellCheck={false}
             value={tool}
-            onChange={(event) => setTool(event.target.value)}
+            onChange={(event) => change({ tool: event.target.value })}
           />
         </Field>
         <datalist id="rule-tools">
@@ -97,7 +110,7 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
       </div>
       <div className="form-row">
         <Field label="Applies to">
-          <Select value={match} options={MATCHES} labels={MATCH_LABELS} onChange={(next) => setMatch(next)} />
+          <Select value={match} options={MATCHES} labels={MATCH_LABELS} onChange={(next) => change({ match: next })} />
         </Field>
         {match === "any" ? null : (
           <Field
@@ -127,7 +140,7 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
               autoComplete="off"
               spellCheck={false}
               value={value}
-              onChange={(event) => setValue(event.target.value)}
+              onChange={(event) => change({ value: event.target.value })}
             />
           </Field>
         )}
@@ -146,12 +159,12 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
               min={1}
               max={365}
               value={days}
-              onChange={(event) => setDays(event.target.value)}
+              onChange={(event) => change({ days: event.target.value })}
             />
           </Field>
         ) : null}
         <Field label="Note" hint="Optional. Shown with the rule.">
-          <input maxLength={300} value={note} onChange={(event) => setNote(event.target.value)} />
+          <input maxLength={300} value={note} onChange={(event) => change({ note: event.target.value })} />
         </Field>
       </div>
       <FormProblem action={add} />
@@ -159,6 +172,7 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
         <Button type="submit" variant="primary" disabled={add.isPending}>
           Add rule
         </Button>
+        <Unsaved form={form} save={add} />
       </div>
     </form>
   );
@@ -196,6 +210,8 @@ function RemoveRule({ rule }: { rule: StandingRuleRow }) {
 /** The operator's own rules on top of the policy: the list, and a form to add one. */
 export function RulesPanel() {
   const rules = useRules();
+  // Open on a rule that was typed before the operator looked something up.
+  const [typed] = useState(() => readForm(RULE_FORM) !== undefined);
   return (
     <QueryView query={rules} skeleton={<Skeleton lines={4} />}>
       {(view) => (
@@ -222,7 +238,7 @@ export function RulesPanel() {
                 render: (rule) =>
                   rule.expiresAt === null ? (
                     "never"
-                  ) : Date.parse(rule.expiresAt) <= Date.now() ? (
+                  ) : Date.parse(rule.expiresAt) <= serverNow() ? (
                     "ended"
                   ) : (
                     <Ago at={rule.expiresAt} />
@@ -243,7 +259,7 @@ export function RulesPanel() {
             ]}
           />
           <div className="panel-body">
-            <Disclosure summary="Add a rule">
+            <Disclosure summary="Add a rule" open={typed}>
               <RuleForm tools={view.tools} sandboxed={view.commandsSandboxed} />
               <p className="hint-block">
                 Rules apply at once. “Always allow” only answers what the policy would ask by default; it does nothing

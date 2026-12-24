@@ -1,4 +1,5 @@
 import { showHidden } from "../../../src/http/ui/text.js";
+import { serverNow } from "./server-time.js";
 
 /** Formatters shared by every view. Pure; `now` is a parameter so tests are stable. */
 
@@ -13,7 +14,7 @@ export function dur(seconds: number): string {
 }
 
 /** "5m ago" or "in 3h"; empty for a missing or unreadable time. */
-export function ago(value: string | null | undefined, now: number = Date.now()): string {
+export function ago(value: string | null | undefined, now: number = serverNow()): string {
   if (!value) return "";
   const at = Date.parse(value);
   if (Number.isNaN(at)) return value;
