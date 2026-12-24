@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { withoutFences } from "../policy/untrusted.js";
+import { localDay } from "../util/local-time.js";
 import { BUFFER_FILE, ensureMemoryLayout, readMemoryFile, writeMemoryFile } from "./store.js";
 
 /**
@@ -144,7 +145,7 @@ function noteText(raw: string): string {
 }
 
 function noteDate(now = new Date()): string {
-  return now.toISOString().slice(0, 10);
+  return localDay(now);
 }
 
 /** Remove exactly these notes. Notes appended since the caller read the buffer stay. */

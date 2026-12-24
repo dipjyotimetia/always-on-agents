@@ -2,6 +2,7 @@ import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Db } from "../core/db.js";
 import { withoutFences } from "../policy/untrusted.js";
+import { localDay } from "../util/local-time.js";
 import { isBufferLine, pendingNotes } from "./buffer.js";
 import {
   BUFFER_FILE,
@@ -86,7 +87,7 @@ function textOfNote(file: NoteFile): string {
   }
 }
 
-const dayOf = (file: NoteFile) => new Date(file.mtimeMs).toISOString().slice(0, 10);
+const dayOf = (file: NoteFile) => localDay(new Date(file.mtimeMs));
 
 function readNote(file: NoteFile): Note {
   const text = textOfNote(file);

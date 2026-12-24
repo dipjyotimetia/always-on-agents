@@ -6,6 +6,7 @@ import { saidIn } from "../memory/learning.js";
 import { type Meaning, recallNotes } from "../memory/notes.js";
 import { withoutFences, wrapUntrusted } from "../policy/untrusted.js";
 import { pausedRoutinesFor } from "../timers/triggers.js";
+import { localMinute } from "../util/local-time.js";
 
 /**
  * Sources only the operator can write: the server refuses them from webhooks,
@@ -87,11 +88,9 @@ export function eventsPrompt(events: readonly PromptEvent[], deliveredNotificati
  * It changes with every run, so it must stay out of the cached prefix.
  */
 export function currentTime(now = new Date()): string {
-  const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", options).format(now);
-  const date = new Intl.DateTimeFormat("en-CA", { dateStyle: "short" }).format(now);
-  const clock = part({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(now);
   const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
-  return `Current time: ${part({ weekday: "long" })} ${date} ${clock} (${timeZone}).`;
+  return `Current time: ${weekday} ${localMinute(now)} (${timeZone}).`;
 }
 
 /**

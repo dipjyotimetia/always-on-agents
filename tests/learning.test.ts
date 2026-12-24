@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentMessage, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
@@ -362,6 +371,28 @@ describe("learning", () => {
     const rt = start(() => ({ type: "message", content: "Restarted nginx after fixing the port" }));
     await say(rt, "ui:a", "fix the site");
     expect(learningBatch(rt.db, "default", { immediately: true })?.context).toContain("agent: Restarted nginx");
+  });
+
+  it("dates what was said by the operator's day, so that tomorrow is the right one", async () => {
+    const { TZ } = process.env;
+    process.env["TZ"] = "Australia/Melbourne";
+    try {
+      const rt = start();
+      const morning = new Date("2026-12-24T22:30:00.000Z");
+      const { memoryDir } = rt.config;
+      appendBufferNote(memoryDir, { text: "Saw the dentist today", kind: "context", source: "said", now: morning });
+      expect(listBufferNotes(memoryDir)[0]?.line).toContain("] 2026-12-25 context");
+      note(rt, "notes/health.md", "# Health\nWent to the dentist");
+      utimesSync(path.join(memoryDir, "notes/health.md"), morning, morning);
+      expect(recallNotes(rt.db, memoryDir, "dentist", [])).toContain("[notes/health.md, 2026-12-25]");
+      await say(rt, "ui:a", "the check-up is tomorrow");
+      rt.db.query("UPDATE events SET created_at = ?").run(morning.toISOString());
+      const learnt = learningBatch(rt.db, "default", { immediately: true })?.context;
+      expect(learnt).toContain("[2026-12-25 09:30] operator: the check-up is tomorrow");
+    } finally {
+      if (TZ === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = TZ;
+    }
   });
 
   it("turns on by itself, stays paused, and can be switched off", async () => {

@@ -210,7 +210,7 @@ During ordinary conversations the agent records durable facts with `buffer_note(
 - [a1b2c3] 2026-12-20 preference said agent: Prefers replies under five lines.
 ```
 
-The line holds a short id, the date, the kind (`preference`, `decision`, `correction`, `lesson` or `context`), the source (`said` by you or `inferred`), the writer (always `agent`) and the text (at most 500 characters). The buffer holds at most 200 notes; past that the agent is told to wait for the dream routine. `write_memory` refuses `buffer.md`; `read_memory buffer.md` works.
+The line holds a short id, the date where the agent runs ([`TZ`](configuration.md)), the kind (`preference`, `decision`, `correction`, `lesson` or `context`), the source (`said` by you or `inferred`), the writer (always `agent`) and the text (at most 500 characters). The buffer holds at most 200 notes; past that the agent is told to wait for the dream routine. `write_memory` refuses `buffer.md`; `read_memory buffer.md` works.
 
 A session that has read untrusted content cannot write to the buffer at all: the dream routine reads the buffer as its own trusted work and merges it into notes, so a note planted there from an injected run would be laundered into a trusted note. `buffer_note` from such a session appends to `notes/inferred.md` instead, which is stamped `provenance: inferred_untrusted`, so every later session that reads it is itself marked untrusted.
 
