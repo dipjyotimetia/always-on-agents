@@ -93,6 +93,7 @@ src/agent/sdk-engine.ts
   s_0cae094d750986::t_bc7c2b2dea8c28 22,274,434
   s_0cae094d750986::t_3260e036ceaf0b 9,410,437-438
   s_0cae094d750986::t_0398a0a61eddb5 392
+  s_0cae094d750986::t_ea79e0f3979b39 23,441
 src/agent/sdk/gate.ts
   s_0cae094d750986::t_079a08a580a5f8 18,222-225,227-229,250
   s_0cae094d750986::t_bc7c2b2dea8c28 21,226,246,251,288,371
@@ -137,9 +138,12 @@ src/agent/loop.ts
   s_0cae094d750986::t_0398a0a61eddb5 403
   s_0cae094d750986::t_f6ddaf4e4a053b 419,425,454
   s_0cae094d750986::t_80783edb42f191 188-192
+  s_0cae094d750986::t_ea79e0f3979b39 13,458
 tests/evals-report.test.ts
   s_0cae094d750986::t_457ef5bcc33ce8 2,7,130-177
   s_0cae094d750986::t_2694059ba08dc1 5,8,85-129
+tests/operator-control.test.ts
+  s_0cae094d750986::t_bbbb3f74924582 453-455
 ---
 {
   "schema_version": "authorship/3.0.0",
