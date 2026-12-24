@@ -189,6 +189,11 @@ describe("a home set up with init", () => {
     expect(list.code).toBe(1);
     expect(list.stderr).toBe("Not in use: gh: vault:nope is not in the vault\n");
   }, 30_000);
+
+  it("refuses a follow-up beyond any date in words", async () => {
+    await init("mock");
+    expect((await run(["followup", "99999999999999"])).stderr).toContain("too far ahead");
+  }, 30_000);
 });
 
 describe("update", () => {
