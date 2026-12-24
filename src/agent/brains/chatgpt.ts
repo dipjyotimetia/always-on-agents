@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 import { CHATGPT_API, chatGptToken, type ChatGptStore, type Fetcher } from "./chatgpt-auth.js";
-import { calledArguments, calledToolName } from "./tool-name.js";
+import { acceptedCallId, calledArguments, calledToolName } from "./tool-name.js";
 
 type InputItem = OpenAI.Responses.ResponseInputItem;
 type OutputItem = OpenAI.Responses.ResponseOutputItem;
@@ -175,12 +175,12 @@ function toItems(message: AgentMessage): InputItem[] {
         ...(message.content.trim() ? [{ role: "assistant" as const, content: message.content }] : []),
         ...(message.toolCalls ?? []).map((call) => ({
           type: "function_call" as const,
-          call_id: call.id,
+          call_id: acceptedCallId(call.id),
           name: call.name,
           arguments: JSON.stringify(call.arguments),
         })),
       ];
     case "tool":
-      return [{ type: "function_call_output", call_id: message.toolCallId, output: message.content }];
+      return [{ type: "function_call_output", call_id: acceptedCallId(message.toolCallId), output: message.content }];
   }
 }

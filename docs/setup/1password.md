@@ -86,7 +86,7 @@ With `browser` entries for a username, a password and, if the site uses them, a 
 - **Commands.** `run_with_secret` only runs inside bubblewrap. The value is passed through the environment, never on the command line, where other processes could read it.
 - **No redirects.** Credentialed requests refuse redirects. If a request is interrupted after it starts, verify the result at the service before approving another attempt.
 - **Audit log.** Every request, refusal, use and failure is recorded with the session, target and outcome, never the value. View it in the control UI under **Secrets** or with `nightporter secrets audit`.
-- **Caching.** Values are cached in memory for five minutes to stay within 1Password's rate limits. Rotating a secret in 1Password takes effect after that.
+- **Caching.** Values from 1Password are cached in memory for five minutes to stay within its rate limits. Rotating a secret there takes effect after that. A new value for a `vault:` entry, and retiring it, counts from the next use on.
 
 ## Why this design
 

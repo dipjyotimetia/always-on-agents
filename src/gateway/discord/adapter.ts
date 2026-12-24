@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ActiveRuns } from "../../core/active-runs.js";
 import type { Config, DiscordApprovalMode } from "../../core/config.js";
 import { checkRateLimit } from "../../core/ratelimit.js";
@@ -12,7 +13,7 @@ import { CatchUp, REQUEST_MS } from "./catch-up.js";
 import { definitelyRefused, DiscordClient, DiscordHttpError, MESSAGE_LENGTH } from "./client.js";
 import { handleCommand } from "./commands.js";
 import { runGateway } from "./gateway.js";
-import { commandIn, discordUserSchema, isBareFile, messageSchema, type DiscordMessage } from "./message.js";
+import { commandIn, discordUserSchema, hasNoText, isWritten, messageSchema, type DiscordMessage } from "./message.js";
 import type { ChatAdapter, GatewaySocketFactory } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
 import { expectShape, stringField } from "../../util/json.js";
@@ -66,7 +67,7 @@ export type DiscordOptions = {
   apiBase?: string;
   fetchImpl?: typeof fetch;
   webSocketImpl?: GatewaySocketFactory;
-  /** The first wait before connecting again; it doubles up to a minute. */
+  /** The first wait before connecting again; it doubles up to a minute. Other tries wait in proportion. */
   retryMs?: number;
 };
 
@@ -87,6 +88,10 @@ function chatPayload(
   };
 }
 
+/** Names one part of a message, the same at every try. */
+const nonceOf = (message: Delivery, part: number): string =>
+  createHash("sha256").update(`${message.idempotencyKey}#${part}`).digest("hex").slice(0, 24);
+
 /** The chat a message answers, if it came from one. */
 function targetChannel(message: Delivery): string | undefined {
   const sessionKey = stringField(message.meta, "sessionKey") ?? "";
@@ -96,7 +101,7 @@ function targetChannel(message: Delivery): string | undefined {
 export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   handleDispatch(type: string, data: unknown): Promise<void>;
 } {
-  const client = new DiscordClient({ token: opts.token, apiBase: opts.apiBase, fetchImpl: opts.fetchImpl });
+  const client = new DiscordClient(opts);
   const allowed = new Set(opts.allowedUserIds.map(String));
   const channels = new Set([
     ...(opts.allowedChannelIds ?? []),
@@ -142,14 +147,16 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   function accepts(message: DiscordMessage): boolean {
     if (message.author.bot || !allowed.has(message.author.id)) return false;
     if (!channelAllowed(message.channel_id, message.guild_id)) return false;
-    return !isBareFile(message) || Boolean(message.attachments?.length);
+    return !hasNoText(message) || isWritten(message);
   }
 
   /** Queue an accepted message. */
   async function take(message: DiscordMessage, late = false): Promise<void> {
     // Discord also turns a long paste into a file. Without an answer it would look as if the agent had read it.
-    if (isBareFile(message)) {
-      const answer = "I cannot open files sent here. Send me what matters in it as text.";
+    if (hasNoText(message)) {
+      const answer = message.attachments?.length
+        ? "I cannot open files sent here. Send me what matters in it as text."
+        : "Only text reaches me here, no forwarded messages, stickers or polls. Send me what matters in it as text.";
       // Newer messages may wait for this.
       const limit = AbortSignal.timeout(REQUEST_MS);
       await client.send(message.channel_id, answer, {}, stop ? AbortSignal.any([stop, limit]) : limit);
@@ -169,7 +176,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const command = commandIn(message);
     // Stopping the agent always works, above all when it is flooded.
     if (!withinRate(message.author.id) && command !== "stop" && command !== "cancel") return;
-    if (command !== undefined || isBareFile(message)) {
+    if (command !== undefined || hasNoText(message)) {
       // Seen from here on, whatever becomes of the answer.
       await Promise.all([
         catchUp.answered(message),
@@ -253,7 +260,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const deferredId = stringField(message.meta, "deferredId");
     if (message.channel === "approval" && deferredId !== undefined) {
       const { content, extra } = approvalCard(opts.db, message, deferredId, approvals);
-      await client.send(channelId, content, extra, signal);
+      await client.send(channelId, content, extra, signal, false, nonceOf(message, 0));
       onPosted();
       return;
     }
@@ -262,7 +269,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n"
         : "";
     for (const [index, part] of splitText(`${prefix}${message.body}`).entries()) {
-      await client.send(channelId, part, {}, signal, index > 0);
+      await client.send(channelId, part, {}, signal, index > 0, nonceOf(message, index));
       onPosted();
     }
   }
@@ -334,8 +341,10 @@ function splitText(text: string): string[] {
     let end = text.length;
     if (reopen.length + end - at > MESSAGE_LENGTH) {
       end = at + MESSAGE_LENGTH - reopen.length - closing;
-      const line = text.lastIndexOf("\n", end - 1) + 1;
-      if (line > at + MESSAGE_LENGTH / 2) end = line;
+      const last = (between: string) => text.lastIndexOf(between, end - 1) + 1;
+      // Else between two words, so that no address is cut in two.
+      const cut = [last("\n"), last(" ")].find((place) => place > at + MESSAGE_LENGTH / 2);
+      if (cut !== undefined) end = cut;
       // Not between the two halves of an emoji.
       else if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
     }

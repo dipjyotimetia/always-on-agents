@@ -62,7 +62,7 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
         "idempotency-key": message.idempotencyKey,
       },
       body: JSON.stringify(message),
-      redirect: "error",
+      redirect: "manual",
       signal,
     }).catch((error: unknown) => {
       throwIfUnreachable(error);
@@ -70,7 +70,10 @@ export function createWebhookDelivery(endpoint: string): DeliverFn {
     });
     await response.body?.cancel();
     if (response.ok) return;
-    const reason = `delivery returned HTTP ${response.status}`;
+    const moved = response.status >= 300 && response.status < 400;
+    const reason = `delivery returned HTTP ${response.status}${
+      moved ? ", a redirect, which is not followed: set DELIVERY_WEBHOOK_URL to the address it leads to" : ""
+    }`;
     // The idempotency key makes a retry safe if the message had passed a proxy after all.
     throw TRY_LATER.has(response.status) ? new DeliveryUnreachable(reason) : new DeliveryRejected(reason);
   };

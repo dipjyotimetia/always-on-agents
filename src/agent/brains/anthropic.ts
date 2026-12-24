@@ -4,7 +4,7 @@ import type { PromptCacheTtl } from "../../core/config.js";
 import type { Brain, BrainInput, BrainOutput, TokenUsage, ToolCall } from "../types.js";
 import { RequestDeclined } from "../../util/failures.js";
 import { recordOrEmpty } from "../../util/json.js";
-import { calledToolName } from "./tool-name.js";
+import { acceptedCallId, calledToolName } from "./tool-name.js";
 
 export type AnthropicBrainOptions = {
   apiKey?: string | undefined;
@@ -188,7 +188,7 @@ function toAnthropicMessages(messages: BrainInput["messages"]): AnthropicMessage
       for (const call of message.toolCalls ?? []) {
         content.push({
           type: "tool_use",
-          id: call.id,
+          id: acceptedCallId(call.id),
           name: call.name,
           input: call.arguments,
         });
@@ -200,7 +200,7 @@ function toAnthropicMessages(messages: BrainInput["messages"]): AnthropicMessage
 
     const block: Anthropic.ToolResultBlockParam = {
       type: "tool_result",
-      tool_use_id: message.toolCallId,
+      tool_use_id: acceptedCallId(message.toolCallId),
       content: message.content,
     };
     const last = out[out.length - 1];

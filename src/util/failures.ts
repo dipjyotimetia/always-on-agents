@@ -48,6 +48,8 @@ const NEVER_CONNECTED = new Set([
   "ENETDOWN",
   "ConnectionRefused",
   "FailedToOpenSocket",
+  // The proxy answered, and opened no connection to the receiver.
+  "ERR_PROXY_TUNNEL",
 ]);
 const CONNECTION_LOST = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "ConnectionClosed"]);
 const OUTAGE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529]);

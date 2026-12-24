@@ -13,7 +13,11 @@ export function searchConfigured(config: Pick<Config, "searxngUrl" | "braveSearc
 
 const MAX_RESULTS = 20;
 const found = { title: z.string().nullish(), url: z.string() };
-const searxngSchema = z.object({ results: z.array(z.object({ ...found, content: z.string().nullish() })).nullish() });
+const searxngSchema = z.object({
+  results: z.array(z.object({ ...found, content: z.string().nullish() })).nullish(),
+  /** Pairs of an engine and what went wrong with it. */
+  unresponsive_engines: z.array(z.array(z.string())).nullish().catch(undefined),
+});
 const braveSchema = z.object({
   web: z.object({ results: z.array(z.object({ ...found, description: z.string().nullish() })).nullish() }).nullish(),
 });
@@ -42,7 +46,18 @@ async function searxng(base: string, query: string, signal?: AbortSignal): Promi
   const url = new URL("search", base.endsWith("/") ? base : `${base}/`);
   url.searchParams.set("q", query);
   url.searchParams.set("format", "json");
-  const { results } = expectShape(searxngSchema, await getJson("SearXNG", url, {}, signal), "SearXNG answer");
+  const { results, unresponsive_engines: silent } = expectShape(
+    searxngSchema,
+    await getJson("SearXNG", url, {}, signal),
+    "SearXNG answer",
+  );
+  // Search engines often block such an instance. That is not the same as finding nothing.
+  if (!results?.length && silent?.length) {
+    const engines = silent
+      .slice(0, 8)
+      .map(([engine = "", problem = ""]) => plain(`${engine} (${problem})`).slice(0, 80));
+    throw new Error(`the search failed: SearXNG got no answer from ${engines.join(", ")}`);
+  }
   return (results ?? []).map((item) => ({ title: plain(item.title), url: item.url, snippet: plain(item.content) }));
 }
 
@@ -80,7 +95,12 @@ async function getJson(
       `${name} returned HTTP ${response.status}${name === "SearXNG" && response.status === 403 ? "; add json to search.formats in its settings.yml" : ""}`,
     );
   }
-  return parseJson(await response.text());
+  const body = await response.text();
+  try {
+    return parseJson(body);
+  } catch {
+    throw new Error(`${name} did not answer with JSON${name === "SearXNG" ? "; check SEARXNG_URL" : ""}`);
+  }
 }
 
 function plain(value: string | null | undefined): string {

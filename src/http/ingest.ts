@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Config } from "../core/config.js";
-import { checkRateLimit } from "../core/ratelimit.js";
+import { checkRateLimit, secondsToNextMinute } from "../core/ratelimit.js";
 import { insertEvent } from "../inbox/store.js";
 import { log } from "../ops/log.js";
 import { countIncident } from "../ops/telemetry/metrics.js";
@@ -18,6 +18,13 @@ import { viaFunnel } from "./operator.js";
 import { json, parseBody, readRawBody } from "./respond.js";
 import { SESSION_KEY } from "./ui/types.js";
 
+/** Over the limit of this minute. A sender that repeats a refused event learns when that helps. */
+function tooMany(res: ServerResponse): number {
+  res.setHeader("retry-after", String(secondsToNextMinute()));
+  json(res, 429, { error: "rate limit exceeded" });
+  return 429;
+}
+
 /** POST /events: verify, validate and insert one event. Returns the HTTP status sent. */
 export async function ingestEvent(
   deps: HandlerDeps,
@@ -32,7 +39,7 @@ export async function ingestEvent(
   const rl = checkRateLimit(deps.db, `events:${client}`, deps.config.rateLimitPerMinute);
   if (!rl.allowed) {
     countIncident("nightporter.http.rate_limited", { route: "/events" });
-    return reply(429, { error: "rate limit exceeded" });
+    return tooMany(res);
   }
 
   const raw = await readRawBody(req, deps.config.maxBodyBytes);
@@ -139,7 +146,7 @@ export async function ingestWebhook(
   };
   if (!checkRateLimit(deps.db, `events:${client}`, deps.config.rateLimitPerMinute).allowed) {
     countIncident("nightporter.http.rate_limited", { route: "/hooks" });
-    return reply(429, { error: "rate limit exceeded" });
+    return tooMany(res);
   }
   const hook = loadWebhooks(deps.config.webhooksConfigPath).webhooks.get(name);
   if (!hook?.enabled) return reply(404, { error: "unknown webhook" });
@@ -184,7 +191,8 @@ export async function ingestApproval(
   const rl = checkRateLimit(deps.db, `approval:${client}`, deps.config.rateLimitPerMinute);
   if (!rl.allowed) {
     countIncident("nightporter.http.rate_limited", { route: "/events/approval" });
-    return json(res, 429, { error: "rate limit exceeded" });
+    tooMany(res);
+    return;
   }
 
   const raw = await readRawBody(req, deps.config.maxBodyBytes);

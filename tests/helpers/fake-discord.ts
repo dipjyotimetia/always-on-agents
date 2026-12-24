@@ -4,17 +4,22 @@ import type { GatewaySocketFactory } from "../../src/gateway/types.js";
 type Message = {
   id: string;
   channel_id: string;
+  type: number;
   content: string;
   timestamp: string;
   author: { id: string; username: string; bot?: boolean };
   attachments?: { filename: string }[];
 };
-type Written = { by?: string; ageMs?: number; file?: string; bot?: boolean; guild?: string };
+type Written = { by?: string; ageMs?: number; file?: string; bot?: boolean; guild?: string; type?: number };
 
 /** The parts of Discord the adapter uses, in memory: channels with a history, the REST API and the gateway. */
 export class FakeDiscord {
   readonly history = new Map<string, Message[]>();
   readonly posted: { channel: string; content: string }[] = [];
+  /** Nonces of posted messages: Discord posts a message with a known one no second time. */
+  private readonly nonces = new Set<string>();
+  /** Posts a message and then answers with a failure, this many times. */
+  losesAnswers = 0;
   /** Method and path of each REST request. */
   readonly requests: string[] = [];
   /** Answers a REST request instead of this class, when it returns something. */
@@ -32,11 +37,12 @@ export class FakeDiscord {
   }
 
   /** Someone writes a message. It arrives live when there is a connection. */
-  write(channel: string, content: string, { by = "111", ageMs = 0, file, bot, guild }: Written = {}): string {
+  write(channel: string, content: string, { by = "111", ageMs = 0, file, bot, guild, type = 0 }: Written = {}): string {
     const at = Date.now() - ageMs;
     const message: Message = {
       id: String(BigInt(idAt(at)) + BigInt(++this.count)),
       channel_id: channel,
+      type,
       content,
       timestamp: new Date(at).toISOString(),
       author: { id: by, username: `user-${by}`, ...(bot ? { bot } : {}) },
@@ -78,8 +84,14 @@ export class FakeDiscord {
       const channel = /^\/channels\/(\w+)\/messages$/.exec(route)?.[1];
       if (channel === undefined) return Response.json({ message: "404" }, { status: 404 });
       if (method === "POST") {
-        if (body !== null && typeof body === "object" && "content" in body)
+        const nonce = body !== null && typeof body === "object" && "nonce" in body ? String(body.nonce) : undefined;
+        if (body !== null && typeof body === "object" && "content" in body && !(nonce && this.nonces.has(nonce)))
           this.posted.push({ channel, content: String(body.content) });
+        if (nonce) this.nonces.add(nonce);
+        if (this.losesAnswers > 0) {
+          this.losesAnswers--;
+          return Response.json({ message: "bad gateway" }, { status: 502 });
+        }
         return Response.json({ id: "1" });
       }
       const before = url.searchParams.get("before");

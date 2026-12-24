@@ -170,6 +170,7 @@ describe("delivery rejections", () => {
       token: "t",
       allowedUserIds: ["111"],
       fetchImpl: Object.assign(impl, { preconnect: fetch.preconnect }),
+      retryMs: 1,
     });
   }
   const message = { id: 1, inboxId: "default", channel: "notification", body: "hi", meta: {}, idempotencyKey: "k" };

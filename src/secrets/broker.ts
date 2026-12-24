@@ -119,7 +119,9 @@ export class SecretBroker {
     const spec = this.spec(name);
     if (!spec) throw new Error(`unknown secret: ${name}`);
     const cached = this.cache.get(name);
-    if (cached && cached.ref === spec.ref && Date.now() - cached.at < this.cacheMs) return cached.value;
+    // Only 1Password limits reads. A local value is read each time, so a new or a retired one counts at once.
+    if (cached && isOpRef(spec.ref) && cached.ref === spec.ref && Date.now() - cached.at < this.cacheMs)
+      return cached.value;
     const value = await this.read(spec.ref, `secret ${name}`);
     if (isOneTimeRef(spec.ref)) return value;
     this.remember(name, value);

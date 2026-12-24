@@ -561,6 +561,11 @@ describe("discord gateway", () => {
     // Text without line ends or code blocks loses nothing either.
     await deliver("🌙".repeat(2_500));
     expect(texts().join("")).toBe("🌙".repeat(2_500));
+
+    // A paragraph that is too long is cut between words, so its links still open.
+    const link = "https://example.com/a/rather/long/address?with=a-query";
+    await deliver(`${link} `.repeat(100));
+    for (const part of texts()) expect(new Set(part.trim().split(" "))).toEqual(new Set([link]));
   });
 
   it("waits when Discord asks it to between the parts of a long answer, so that none is lost", async () => {
