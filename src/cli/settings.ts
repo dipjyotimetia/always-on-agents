@@ -232,7 +232,9 @@ async function readStdinLine(): Promise<string> {
 
 export async function configSetCommand(assignments: string[], options: { stdin?: boolean }): Promise<void> {
   const changes = new Map<string, string | undefined>();
-  if (options.stdin && assignments.length !== 1) throw new Error("--stdin sets one setting at a time");
+  // Others may come with their value, since some settings are only valid together, such as an API key and its inbox.
+  if (options.stdin && assignments.filter((item) => !item.includes("=")).length !== 1)
+    throw new Error("--stdin gives the value of one setting: name exactly one without =VALUE");
   for (const assignment of assignments) {
     const eq = assignment.indexOf("=");
     const name = eq < 0 ? assignment : assignment.slice(0, eq);
