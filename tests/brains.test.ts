@@ -11,6 +11,7 @@ import {
   type GenerateContentResponse,
 } from "@google/genai";
 import { createAnthropicBrain } from "../src/agent/brains/anthropic.js";
+import { createBrainResolver } from "../src/agent/brains/factory.js";
 import { createGeminiBrain } from "../src/agent/brains/gemini.js";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
 import { resolveBrainKind } from "../src/agent/brains/label.js";
@@ -312,6 +313,53 @@ describe("answers that are none", () => {
       await expect(openai.complete(ask)).rejects.toThrow("check OPENAI_BASE_URL");
       const anthropic = createAnthropicBrain({ ...at, model: "claude" });
       await expect(anthropic.complete(ask)).rejects.toThrow("check ANTHROPIC_BASE_URL");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  it("lets one provider go on with a conversation that another began, whatever ids it gave the calls", async () => {
+    const paths: string[] = [];
+    let sent = "";
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        sent = await req.text();
+        paths.push(new URL(req.url).pathname);
+        // Kimi's form, numbered from zero in every reply, as some servers do.
+        const call = { id: "functions.look:0", type: "function", function: { name: "look", arguments: "{}" } };
+        return Response.json(
+          req.url.endsWith("/messages")
+            ? { model: "claude", stop_reason: "end_turn", content: [{ type: "text", text: "hi" }], usage: {} }
+            : { model: "kimi", choices: [{ finish_reason: "tool_calls", message: { tool_calls: [call] } }] },
+        );
+      },
+    });
+    const at = `http://127.0.0.1:${server.port}`;
+    const brainOf = (brain: "openai" | "anthropic") =>
+      createBrainResolver(
+        loadConfig({ brain, openaiApiKey: "k", openaiBaseUrl: at, anthropicApiKey: "k", anthropicBaseUrl: at }),
+      )();
+    try {
+      const history: AgentMessage[] = [{ role: "user", content: "look twice" }];
+      const kimi = brainOf("openai");
+      for (let turn = 0; turn < 2; turn++) {
+        const reply = await kimi.complete({ messages: history, tools: [] });
+        if (reply.type !== "tool_calls") throw new Error("no call");
+        history.push({ role: "assistant", content: "", toolCalls: reply.toolCalls });
+        for (const { id } of reply.toolCalls) history.push({ role: "tool", toolCallId: id, content: "seen" });
+      }
+      // The server that chose the form gets it back.
+      expect(sent).toContain('"tool_call_id":"functions.look:0"');
+      await brainOf("anthropic").complete({ messages: history, tools: [] });
+      expect(paths.at(-1)).toBe("/v1/messages");
+      const used = [...sent.matchAll(/"id":"([^"]*)"/g)].map(([, id = ""]) => id);
+      const answered = [...sent.matchAll(/"tool_use_id":"([^"]*)"/g)].map(([, id]) => id);
+      expect(used).toHaveLength(2);
+      expect(new Set(used).size).toBe(2);
+      for (const id of used) expect(id).toMatch(/^[a-zA-Z0-9_-]{1,40}$/);
+      expect(answered).toEqual(used);
     } finally {
       await server.stop(true);
     }

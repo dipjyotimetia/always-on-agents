@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Config } from "../../core/config.js";
 import { createAnthropicBrain } from "./anthropic.js";
 import { createChatGptBrain } from "./chatgpt.js";
@@ -162,6 +163,31 @@ export function sendingWholeCharacters(brain: Brain): Brain {
   };
 }
 
+/**
+ * Some servers number the calls of every reply from zero. Each call gets an id of its own: Claude refuses a
+ * history that repeats one, and a request made with a secret is told from the last one by it.
+ */
+function withDistinctCalls(brain: Brain): Brain {
+  return {
+    ...(brain.label ? { label: brain.label } : {}),
+    async complete(input) {
+      const output = await brain.complete(input);
+      if (output.type !== "tool_calls") return output;
+      const taken = new Set(
+        input.messages.flatMap((message) =>
+          message.role === "assistant" ? (message.toolCalls ?? []).map((call) => call.id) : [],
+        ),
+      );
+      const toolCalls = output.toolCalls.map((call) => {
+        const id = taken.has(call.id) ? randomUUID() : call.id;
+        taken.add(id);
+        return { ...call, id };
+      });
+      return { ...output, toolCalls };
+    },
+  };
+}
+
 function wholeCharacters(args: Record<string, unknown>): Record<string, unknown> {
   const fix = (value: unknown): unknown => {
     if (typeof value === "string") return value.toWellFormed();
@@ -225,7 +251,7 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
           if (error instanceof SignInNeeded) signedOut = true;
         }
       }
-      brain = sendingWholeCharacters(withFallback(chain));
+      brain = sendingWholeCharacters(withDistinctCalls(withFallback(chain)));
       if (!signedOut) cache.set(key, brain);
     }
     return brain;

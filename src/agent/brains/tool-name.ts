@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isRecord, tryParseJson } from "../../util/json.js";
 import type { ToolCall, ToolDef } from "../types.js";
 
@@ -17,3 +18,10 @@ export function calledArguments(text: string): Pick<ToolCall, "arguments" | "unr
   const parsed = tryParseJson(text);
   return isRecord(parsed) ? { arguments: parsed } : { arguments: {}, unreadable: true };
 }
+
+/**
+ * A call's id as Claude and OpenAI take it. The history may come from another provider: some name a call
+ * "functions.read_file:0", and one such id would make them refuse every later request of the conversation.
+ */
+export const acceptedCallId = (id: string): string =>
+  /^[a-zA-Z0-9_-]{1,40}$/.test(id) ? id : `call_${createHash("sha256").update(id).digest("hex").slice(0, 24)}`;
