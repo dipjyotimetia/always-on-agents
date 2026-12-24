@@ -561,7 +561,7 @@ describe("notices", () => {
     servers: AttentionSource["mcp"]["servers"] = [],
   ): AttentionSource => ({
     metrics: { ...metrics, ...over },
-    mcp: { servers, elicitations: [] },
+    mcp: { servers, elicitations: [], local: { servers: [] } },
     pendingSkills: 0,
     plugins: [],
     webhookProblems: [],
@@ -575,6 +575,22 @@ describe("notices", () => {
       attention({ ...snapshot(), update: { latest: "0.2.0", newDatabase } }).at(-1);
     expect(last(false)).toMatchObject({ title: "Version 0.2.0 is available", tone: "info", href: "#/system/updates" });
     expect(last(true)?.detail).toContain("cannot open your current data");
+  });
+
+  it("names a server of mcp.json that could not start", () => {
+    const local = {
+      servers: [
+        { name: "files", problem: null },
+        { name: "github", problem: "Connection closed. It wrote: Error: no token" },
+      ],
+    };
+    const [notice, ...others] = attention({
+      ...snapshot({ events: {}, outboxFailed: 0 }),
+      mcp: { servers: [], elicitations: [], local },
+    });
+    expect(others).toEqual([]);
+    expect(notice).toMatchObject({ title: "MCP server github could not start", href: "#/mcp" });
+    expect(notice?.detail).toContain("no token");
   });
 
   it("lists what waits and links to where it is handled", () => {

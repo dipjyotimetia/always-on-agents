@@ -154,7 +154,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
-| `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
+| `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. It starts each server of [`mcp.json`](configuration.md#mcpjson) once, waits up to 15 seconds for it, and ends it again. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
 | `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent as a systemd user service. See [In the background](#in-the-background). |
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |

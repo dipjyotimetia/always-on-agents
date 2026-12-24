@@ -1,4 +1,10 @@
-import type { BacklogMetrics, PluginProblem, PublicElicitation, PublicMcpServer } from "../../../src/http/ui/types.js";
+import type {
+  BacklogMetrics,
+  LocalMcpServer,
+  PluginProblem,
+  PublicElicitation,
+  PublicMcpServer,
+} from "../../../src/http/ui/types.js";
 import { clock, plural } from "./format.js";
 import type { LiveStatus } from "./live-reducer.js";
 import { formatRoute, type Route } from "./route.js";
@@ -31,6 +37,7 @@ export type AttentionSource = {
   mcp: {
     servers: readonly Pick<PublicMcpServer, "id" | "name" | "enabled" | "lastError">[];
     elicitations: readonly Pick<PublicElicitation, "id" | "serverId" | "serverName">[];
+    local: { servers: readonly Pick<LocalMcpServer, "name" | "problem">[] };
   };
   pendingSkills: number;
   plugins: readonly PluginProblem[];
@@ -204,6 +211,18 @@ export function attention(d: AttentionSource): Notice[] {
         action: "Open",
       });
     }
+  }
+  // Also while it is tried again, which happens for every run.
+  for (const { name, problem } of d.mcp.local.servers) {
+    if (problem === null) continue;
+    out.push({
+      id: `mcp-local-${name}`,
+      tone: "warn",
+      title: `MCP server ${name} could not start`,
+      detail: problem.slice(0, 160),
+      href: link("mcp"),
+      action: "Open",
+    });
   }
   // Last: nothing is broken.
   if (d.update) {

@@ -157,6 +157,19 @@ describe("a home set up with init", () => {
     );
   }, 30_000);
 
+  it("starts the servers of mcp.json once in doctor, and says why one fails", async () => {
+    await init("mock");
+    const args = ["-e", "console.error('Error: no licence'); process.exit(1)"];
+    const servers = { broken: { command: process.execPath, args } };
+    writeFileSync(path.join(data(), "mcp.json"), JSON.stringify({ servers }));
+    const doctor = await run(["doctor"]);
+    expect(doctor).toMatchObject({ code: 1, stderr: "" });
+    expect(doctor.stdout).toContain(
+      "broken does not start: it stopped before it answered. It wrote: Error: no licence",
+    );
+    expect(doctor.stdout).toContain(`Fix: correct broken in ${path.join(data(), "mcp.json")}, then restart the agent`);
+  }, 30_000);
+
   it("answers auth commands in words, without log lines", async () => {
     await init("mock");
     const password = "correct horse battery staple\n";

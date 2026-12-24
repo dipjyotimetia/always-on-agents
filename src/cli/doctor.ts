@@ -8,7 +8,7 @@ import type { Db } from "../core/db.js";
 import { checkSealedFiles, vaultKeyPath } from "../core/sealed-file.js";
 import { describeProxy, proxyHasPassword } from "../core/proxy.js";
 import { isStopped } from "../core/stop.js";
-import type { ExposureReport } from "../http/ui/types.js";
+import type { ExposureReport, LocalMcpServer } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
 import { liveLeases } from "../ops/backup/restore.js";
@@ -49,11 +49,16 @@ export interface DoctorFacts {
   /** Plugins in plugins.json that cannot run, and why. */
   pluginProblems?: readonly string[];
   skillProblems?: readonly string[];
+  /** The servers of mcp.json, each started once. */
+  mcpServers?: readonly LocalMcpServer[];
   /** Entries of webhooks.json that are not in use, and why. */
   webhookProblems?: readonly string[];
   /** Also ask the model provider and the telemetry destinations. */
   probe: boolean;
 }
+
+/** Longer than a server may take to show that it speaks only the older protocol (10 seconds). */
+export const MCP_START_MS = 15_000;
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const duration = (ms: number) =>
@@ -316,6 +321,7 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
     ...sandboxChecks(facts),
     ...toolChecks(facts.installation),
     ...fileChecks(facts),
+    ...mcpChecks(facts),
     ...accessChecks(facts),
     ...reportingChecks(facts),
   ];
@@ -457,6 +463,20 @@ function fileChecks(facts: DoctorFacts): Check[] {
   for (const problem of facts.webhookProblems ?? [])
     checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });
   return checks;
+}
+
+/** Whether each server in mcp.json starts. A run goes on without one that does not. */
+function mcpChecks({ config, mcpServers = [] }: DoctorFacts): Check[] {
+  return mcpServers.map(({ name, state, toolCount, problem }): Check =>
+    state === "running"
+      ? { status: "ok", name: "MCP", detail: `${name} starts and offers ${plural(toolCount ?? 0, "tool")}` }
+      : {
+          status: "fail",
+          name: "MCP",
+          detail: `${name} does not start: ${problem ?? "no reason given"}`,
+          fix: `correct ${name} in ${config.mcpConfigPath}, then restart the agent`,
+        },
+  );
 }
 
 function accessChecks({ config, exposure }: DoctorFacts): Check[] {

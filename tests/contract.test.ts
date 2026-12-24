@@ -151,6 +151,7 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   saveMcpServer: { body: {} },
   deleteMcpServer: { body: { id: "missing" } },
   testMcpServer: { body: { id: "missing" } },
+  startLocalMcpServer: { params: { name: "missing" } },
   startMcpOauth: { body: { id: "missing" } },
   answerMcpElicitation: { body: { id: "missing", answers: {} } },
 };

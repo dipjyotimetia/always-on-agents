@@ -10,6 +10,7 @@ import type {
   CheckpointRestoredResponse,
   CheckpointsResponse,
   DashboardSnapshot,
+  LocalMcpStartResponse,
   OutboxResponse,
   SchedulesResponse,
   SessionsResponse,
@@ -32,8 +33,12 @@ let base: string;
 let stop: () => Promise<void>;
 const health = new Health();
 
-async function start(extra: { heartbeatCron?: string } = {}): Promise<void> {
+async function start(extra: { heartbeatCron?: string; engine?: "claude-agent-sdk" } = {}, mcp?: object): Promise<void> {
   root = mkdtempSync(path.join(tmpdir(), "nightporter-screens-"));
+  if (mcp) {
+    mkdirSync(path.join(root, "data"));
+    writeFileSync(path.join(root, "data", "mcp.json"), JSON.stringify(mcp));
+  }
   runtime = createRuntime({
     config: {
       dataDir: path.join(root, "data"),
@@ -50,6 +55,7 @@ async function start(extra: { heartbeatCron?: string } = {}): Promise<void> {
     config: runtime.config,
     secrets: runtime.secrets,
     plugins: runtime.plugins,
+    ...(runtime.mcp ? { localMcp: runtime.mcp } : {}),
     health,
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -311,5 +317,38 @@ describe("lists", () => {
     expect((await get<OutboxResponse>("/api/outbox")).receiver).toBe(true);
     health.markIdle("dispatcher", "no delivery receiver configured");
     expect((await get<OutboxResponse>("/api/outbox")).receiver).toBe(false);
+  });
+});
+
+describe("servers of mcp.json", () => {
+  const servers = {
+    broken: { command: process.execPath, args: ["-e", "console.error('Error: no licence'); process.exit(1)"] },
+  };
+  const local = async () => (await get<DashboardSnapshot>("/api/dashboard")).mcp.local;
+
+  it("are shown with why they do not run, and tried again on request", async () => {
+    expect((await local()).servers).toEqual([]);
+    await stop();
+    await start({}, { servers });
+    expect(await local()).toEqual({
+      configPath: runtime.config.mcpConfigPath,
+      servers: [{ name: "broken", command: process.execPath, state: "idle", toolCount: null, problem: null }],
+    });
+    const watcher = new ChangeWatcher(runtime.db, runtime.config, () => runtime.mcp?.revision ?? 0);
+    watcher.subscribe(() => undefined);
+    const tried = await post<LocalMcpStartResponse>("/api/mcp/local/broken/start");
+    expect(tried).toMatchObject({ status: 200, body: { server: { state: "failed" } } });
+    expect((await local()).servers[0]?.problem).toEndWith("It wrote: Error: no licence");
+    expect(watcher.check()).toContain("mcp");
+    watcher.close();
+    expect((await post("/api/mcp/local/other/start")).status).toBe(404);
+    expect(await actions()).toEqual(["mcp.start broken"]);
+  });
+
+  it("are left to the Claude Agent SDK when that runs the agent", async () => {
+    await stop();
+    await start({ engine: "claude-agent-sdk" }, { servers });
+    expect((await post("/api/mcp/local/broken/start")).body.error).toContain("starts these servers itself");
+    expect((await local()).servers).toMatchObject([{ state: "idle", problem: null }]);
   });
 });

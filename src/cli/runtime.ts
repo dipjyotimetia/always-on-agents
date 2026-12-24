@@ -16,7 +16,7 @@ import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
 import { databaseSummary } from "./data.js";
 import { installationDoctor } from "./installation.js";
-import { databaseCheck, describeChecks, healthChecks, startProblems } from "./doctor.js";
+import { databaseCheck, describeChecks, healthChecks, MCP_START_MS, startProblems } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/system-status.js";
 import { SystemMonitor } from "../ops/system.js";
@@ -186,6 +186,7 @@ const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
       pluginProblems: runtime.plugins.problems,
       skillProblems: skills.problems.map((item) => `${item.name}: ${item.problem}`),
       webhookProblems: await webhookProblems(runtime),
+      mcpServers: await startMcpServers(runtime),
     });
     const ok = !checks.some((check) => check.status === "fail");
     if (!ok) process.exitCode = 1;
@@ -266,6 +267,14 @@ export const system = () =>
       monitor.close();
     }
   });
+
+/** Closing the runtime ends them again. */
+async function startMcpServers({ mcp }: Runtime) {
+  if (!mcp) return [];
+  mcp.quiet = true;
+  const started = await Promise.all(mcp.status().map(({ name }) => mcp.start(name, MCP_START_MS)));
+  return started.filter((server) => server !== undefined);
+}
 
 /** Webhooks that cannot work: a bad entry, or a secret that cannot be read. */
 async function webhookProblems(runtime: Runtime): Promise<string[]> {

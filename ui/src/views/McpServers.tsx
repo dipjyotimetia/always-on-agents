@@ -6,6 +6,8 @@ import {
   JWT_ALGS,
   LOG_LEVELS,
   type DashboardSnapshot,
+  type LocalMcpServer,
+  type LocalMcpServers,
   type McpCapabilityConfig,
   type McpFeatures,
   type PublicMcpServer,
@@ -557,13 +559,67 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
   );
 }
 
+const LOCAL_STATES: Record<LocalMcpServer["state"], { tone: Tone; text: string }> = {
+  running: { tone: "ok", text: "running" },
+  starting: { tone: "info", text: "starting" },
+  failed: { tone: "bad", text: "not running" },
+  idle: { tone: "neutral", text: "not started" },
+};
+
+/** The servers of mcp.json. That file is the operator's to edit, so here they are only shown and tried again. */
+function LocalServers({ local, ownStart }: { local: LocalMcpServers; ownStart: boolean }) {
+  const start = useAction({
+    run: (name: string) => call(api.startLocalMcpServer, { params: { name } }),
+    success: ({ server }) =>
+      server.state === "running"
+        ? `${server.name} runs with ${plural(server.toolCount ?? 0, "tool")}`
+        : `${server.name} did not start`,
+    refused: ({ server }) => server.state !== "running",
+    invalidates: [],
+  });
+  return (
+    <Panel id="local-mcp" title="On this machine" actions={<Badge>set in mcp.json</Badge>}>
+      <ul className="problems">
+        {local.servers.map((server) => {
+          const state = LOCAL_STATES[server.state];
+          const trying = start.isPending && start.variables === server.name;
+          return (
+            <li key={server.name}>
+              <div>
+                <p className="list-title">{server.name}</p>
+                <p className="list-meta">
+                  <Badge tone={state.tone}>{state.text}</Badge>
+                  {server.toolCount === null ? null : <span>{plural(server.toolCount, "tool")}</span>}
+                  <span className="mono wrap">{server.command}</span>
+                </p>
+                {server.problem ? <p className="wrap">{server.problem}</p> : null}
+              </div>
+              {ownStart && (server.state === "failed" || server.state === "idle") ? (
+                <Button size="small" disabled={start.isPending} onClick={() => start.mutate(server.name)}>
+                  {trying ? "Starting…" : server.state === "failed" ? "Try again" : "Start"}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="hint wrap">
+        {ownStart
+          ? "The agent tries one that does not run again for every run. "
+          : "The Claude Agent SDK starts these itself for each run, so their state is not known here; nightporter doctor tries each of them. "}
+        To change one, edit <span className="mono">{local.configPath}</span> and restart the agent.
+      </p>
+    </Panel>
+  );
+}
+
 export function McpServers({ route, navigate }: ViewProps) {
   const dashboard = useDashboard();
   useListScroll(route.param !== null);
   const go = (param: string | null) => navigate({ view: "mcp", param });
   return (
     <QueryView query={dashboard} skeleton={<Skeleton lines={8} block />}>
-      {({ mcp }) => {
+      {({ mcp, engine }) => {
         const adding = route.param === NEW;
         const shown = adding
           ? undefined
@@ -578,6 +634,9 @@ export function McpServers({ route, navigate }: ViewProps) {
                   ))}
                 </div>
               </Panel>
+            ) : null}
+            {mcp.local.servers.length && !adding ? (
+              <LocalServers local={mcp.local} ownStart={engine === "native"} />
             ) : null}
             <div className="split" data-detail={route.param ? "true" : "false"}>
               <ServerList servers={mcp.servers} selected={shown?.id ?? null} onNew={() => go(NEW)} />

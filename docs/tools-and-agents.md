@@ -81,7 +81,7 @@ You see the page as pictures, about one every 1.5 seconds, and your taps and tex
 
 ## MCP servers
 
-List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjson)). They start with the service, their tools appear as `mcp__<server>__<tool>`, and every call defaults to `ask`. A run waits up to 20 seconds for a server that has not started yet, or that does not answer, and goes on without its tools after that. Their output is untrusted and taints the session. A policy rule such as `{ "tool": "mcp__github__*", "decision": "ask" }` can be narrowed or widened per server. For a server that offers resources or prompts, the agent also gets `nightporter_read_resource` and `nightporter_get_prompt`. [Supported standards](standards.md) says which parts of the protocol work.
+List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjson)). They start with the service, their tools appear as `mcp__<server>__<tool>`, and every call defaults to `ask`. A run waits up to 20 seconds for a server that has not started yet, or that does not answer, and goes on without its tools after that. Their output is untrusted and taints the session. A policy rule such as `{ "tool": "mcp__github__*", "decision": "ask" }` can be narrowed or widened per server. For a server that offers resources or prompts, the agent also gets `nightporter_read_resource` and `nightporter_get_prompt`. A server that cannot start is named on the Overview, and the **MCP servers** screen says why. [Supported standards](standards.md) says which parts of the protocol work.
 
 ## Custom agents and fan-out
 
