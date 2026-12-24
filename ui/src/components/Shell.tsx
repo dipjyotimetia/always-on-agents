@@ -5,7 +5,7 @@ import { plural } from "../lib/format.js";
 import { blockers, deadEvents, streamNotice } from "../lib/attention.js";
 import { clearAlerts, onAlertTapped } from "../lib/alerts.js";
 import { useSession } from "../lib/auth.js";
-import { hasUnsaved } from "../lib/drafts.js";
+import { DENIAL_FORM, forgetFormsBut, hasUnsaved, QUESTION_FORM } from "../lib/drafts.js";
 import { selectRunning, useLiveState } from "../lib/live.js";
 import { useStreamStatus } from "../lib/stream-status.js";
 import { useAction, useDashboard } from "../lib/queries.js";
@@ -447,6 +447,24 @@ function useShortcuts(navigate: (route: Route) => void, onHelp: () => void, onJu
   }, [navigate, onHelp, onJump]);
 }
 
+/** An answer typed here to what somebody else has answered, or nobody waits for, is not something to keep. */
+function useForgetAnswered(): void {
+  const data = useDashboard().data;
+  useEffect(() => {
+    if (!data) return;
+    forgetFormsBut(
+      QUESTION_FORM,
+      data.mcp.elicitations.map((item) => item.id),
+    );
+    // With many approvals the dashboard names only the newest.
+    if (data.metrics.deferredPending <= data.approvals.length)
+      forgetFormsBut(
+        DENIAL_FORM,
+        data.approvals.map((item) => item.id),
+      );
+  }, [data]);
+}
+
 export function Shell({
   route,
   navigate,
@@ -493,6 +511,8 @@ export function Shell({
   useEffect(() => {
     document.title = `${pending ? `(${pending}) ` : ""}${viewMeta(route.view).label} · ${name}`;
   }, [pending, name, route.view]);
+
+  useForgetAnswered();
 
   // Drafts live in this page only: ask before a reload or a closed tab drops them.
   useEffect(() => {

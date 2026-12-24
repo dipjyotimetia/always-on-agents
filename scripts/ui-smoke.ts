@@ -450,7 +450,10 @@ function seedMcp({ db }: Runtime): void {
 
 function watch(page: Page, label: string): void {
   page.on("console", (message) => {
-    if (message.type() === "error") fail(`${label}: console error: ${message.text()} ${message.location().url}`);
+    const { url } = message.location();
+    // The memory step has a save refused on purpose, and the browser reports every refusal.
+    if (url.endsWith("/api/memory/file") && message.text().includes("status of 409")) return;
+    if (message.type() === "error") fail(`${label}: console error: ${message.text()} ${url}`);
   });
   page.on("pageerror", (error) => fail(`${label}: page error: ${error.message}`));
 }
@@ -607,8 +610,19 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   if (readMemoryFile(runtime.config.memoryDir, "notes/vendors.md") !== "# Vendors\n\nAcme bills on the 3rd.\n")
     fail("memory: the edit was not saved");
   await page.getByText("Acme bills on the 3rd.").waitFor({ timeout: 4_000 });
-  writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
+  writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nStays a while.\n");
   await page.goto(`${base}/ui#/memory/notes/old.md`);
+  // The agent changes the file while it is edited: the save is refused, and what is there now can be edited.
+  await page.getByRole("button", { name: "Edit" }).click();
+  const contents = page.locator(".split-detail textarea");
+  await contents.fill("# Old\n\nMine.\n");
+  writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("That did not work: this file changed since you opened it").waitFor({ timeout: 8_000 });
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  for (let i = 0; i < 50 && !(await contents.inputValue()).includes("Gone soon."); i++) await page.waitForTimeout(100);
+  if (!(await contents.inputValue()).includes("Gone soon.")) fail("memory: a refused edit still shows the old text");
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await toast("Deleted notes/old.md");
@@ -713,6 +727,13 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByLabel("Operations").check();
   if (!(await page.getByLabel("Bug").isChecked())) fail("mcp: a second choice replaced the first");
   await shot(page, "action-mcp-question", true);
+  // Looking something up elsewhere keeps the answer.
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  await page.goto(`${base}/ui#/mcp`);
+  await settle(page);
+  if ((await hours.inputValue()) !== "6" || !(await page.getByLabel("Operations").isChecked()))
+    fail("mcp: the answer was lost by looking something up");
 
   // Add, edit and remove an MCP server.
   await page.goto(`${base}/ui#/mcp/new`);
@@ -757,6 +778,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast("Rule removed");
   await page.getByText("Add a rule", { exact: true }).click();
   await page.getByLabel("Command contains").fill("terraform apply");
+  await page.goto(`${base}/ui#/logs`);
+  await settle(page);
+  await page.goto(`${base}/ui#/policy`);
+  await settle(page);
+  if ((await page.getByLabel("Command contains").inputValue()) !== "terraform apply")
+    fail("rules: the rule was lost by looking something up");
   await page.getByRole("button", { name: "Add rule" }).click();
   await toast("Rule added");
   await page.getByRole("row", { name: /terraform apply/ }).waitFor({ timeout: 8_000 });
