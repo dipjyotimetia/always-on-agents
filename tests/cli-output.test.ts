@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { cell, table } from "../src/cli/output.js";
+import { recordOrEmpty, tryParseJson } from "../src/util/json.js";
 
 const cli = path.resolve(import.meta.dir, "../src/cli.ts");
 
@@ -79,6 +80,73 @@ describe("commands on DATA_DIR", () => {
     });
     expect(result.stderr).toBe("");
     expect(JSON.parse(result.stdout)).toEqual([]);
+  });
+});
+
+describe("commands before init", () => {
+  /** A command as a new user types it: no DATA_DIR, in some folder. */
+  const run = (cwd: string, args: string[], env: Record<string, string> = {}, input?: string) => {
+    mkdirSync(path.join(dir, cwd), { recursive: true });
+    return spawnSync(process.execPath, ["--no-env-file", cli, ...args], {
+      cwd: path.join(dir, cwd),
+      encoding: "utf8",
+      input,
+      env: { PATH: process.env["PATH"] ?? "", HOME: dir, NIGHTPORTER_HOME: path.join(dir, "home"), ...env },
+    });
+  };
+  const event = (sourceId: string) => [
+    "ingest",
+    JSON.stringify({ sourceId, sessionKey: "s", payload: { text: "hi" } }),
+  ];
+  const pending = (cwd: string) => {
+    const { stdout } = run(cwd, ["metrics"]);
+    const shown = recordOrEmpty(tryParseJson(stdout));
+    return { stopPath: shown["stopPath"], pending: recordOrEmpty(shown["events"])["pending"] };
+  };
+  const init = ["init", "--non-interactive", "--provider", "mock"];
+
+  it("use the folder where init puts the data, whatever the current one", () => {
+    expect(run("a", event("one")).status).toBe(0);
+    expect(run("a", ["config", "set", "OPENAI_API_KEY", "--stdin"], {}, "sk-test-1234567890\n").status).toBe(0);
+    expect(readdirSync(path.join(dir, "a"))).toEqual([]);
+    expect(readdirSync(path.join(dir, "home")).sort()).toEqual(["config", "data", "workspace"]);
+    expect(run("b", ["config", "list"]).stdout).toContain("OPENAI_API_KEY=(encrypted)");
+    const made = run("b", init).stdout;
+    expect(made).toContain(`${path.join(dir, "home", "data")} (existing instance reused)`);
+    expect(made).toContain(`Workspace: ${path.join(dir, "home", "workspace")}`);
+    expect(pending("a")).toEqual({ stopPath: path.join(dir, "home", "data", "STOP"), pending: 1 });
+  });
+
+  it("restore a backup to where init then finds it", () => {
+    expect(run("a", event("one"), { DATA_DIR: path.join(dir, "old", "data") }).status).toBe(0);
+    const archive = path.join(dir, "b.npbak");
+    expect(run("a", ["backup", "--out", archive], { DATA_DIR: path.join(dir, "old", "data") }).status).toBe(0);
+    expect(run("a", ["restore", archive]).status).toBe(0);
+    expect(run("b", init).stdout).toContain("(existing instance reused)");
+    expect(pending("b")).toEqual({ stopPath: path.join(dir, "home", "data", "STOP"), pending: 1 });
+  });
+
+  it("keep to a ./data that already holds a database, and so does init", () => {
+    const here = realpathSync(dir);
+    expect(run("a", event("one"), { DATA_DIR: "data" }).status).toBe(0);
+    expect(pending("a")).toEqual({ stopPath: path.join(here, "a", "data", "STOP"), pending: 1 });
+    // Another ./data is nobody's database.
+    mkdirSync(path.join(dir, "b", "data"), { recursive: true });
+    expect(pending("b").stopPath).toBe(path.join(dir, "home", "data", "STOP"));
+    const made = run("a", init).stdout;
+    expect(made).toContain(`${path.join(here, "a", "data")} (existing instance reused)`);
+    expect(made).toContain(`Workspace: ${path.join(here, "a", "workspace")}`);
+    expect(pending("b")).toEqual({ stopPath: path.join(here, "a", "data", "STOP"), pending: 1 });
+  });
+
+  it("say which folder cannot be written and what to set", () => {
+    writeFileSync(path.join(dir, "home"), "a file");
+    for (const args of [["metrics"], init]) {
+      const { status, stderr } = run("a", args);
+      expect(status).toBe(1);
+      expect(stderr).toContain(`cannot write to ${path.join(dir, "home", "data")}`);
+      expect(stderr).toContain("point DATA_DIR at a folder it can write");
+    }
   });
 });
 

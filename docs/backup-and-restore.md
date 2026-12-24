@@ -116,6 +116,8 @@ A host cron entry for a nightly backup:
 nightporter restore <file|-> [--passphrase-file <file>] [--force] [--no-stop]
 ```
 
+On a new machine you can restore before `init`: the data goes [where `init` then looks for it](configuration.md#where-files-are-kept).
+
 A restore:
 
 1. Refuses while a worker lease on the target database is live, that is while the service is running (or within 30 seconds of a crash).
