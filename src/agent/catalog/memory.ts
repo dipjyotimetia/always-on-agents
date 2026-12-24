@@ -47,18 +47,26 @@ const FOUND_NOTES = 20;
 const UNTRUSTED_HERE = "this was written after untrusted content, so memory maintenance cannot read it; leave it alone";
 
 /**
- * Why this run may not replace a file: it holds what another conversation or the operator wrote after this run
- * read it. Said once for a file that is gone, since there is nothing left to read again.
+ * Why this run may not replace a file: it holds what this run has not seen, such as what another conversation or
+ * the operator wrote after this run read it. Said once for a file that is gone, since there is nothing left to read again.
  */
 function changedSinceRead(ctx: ToolContext, rel: string): string | undefined {
+  if (!ctx.memoryRead) return undefined;
   const file = path.normalize(rel);
-  const read = ctx.memoryRead?.get(file);
-  if (read === undefined) return undefined;
-  if (!memoryFileExists(ctx.config.memoryDir, rel)) {
-    ctx.memoryRead?.delete(file);
+  const read = ctx.memoryRead.get(file);
+  const now = memoryFileExists(ctx.config.memoryDir, rel) ? readMemoryFile(ctx.config.memoryDir, rel) : undefined;
+  if (read === undefined) {
+    // What it read in an earlier run may have been filed anew since. A trusted run need not open an outside note.
+    const unseen = file.startsWith("notes/") && now !== undefined && readProvenance(now) !== "inferred_untrusted";
+    return unseen
+      ? `not written: ${rel} already exists and you have not read it in this run. Read it first, and keep what still holds.`
+      : undefined;
+  }
+  if (now === undefined) {
+    ctx.memoryRead.delete(file);
     return `not written: ${rel} was deleted after you read it, so what it said is to be forgotten. Write it again only with what is new.`;
   }
-  return memoryVersion(readMemoryFile(ctx.config.memoryDir, rel)) === read
+  return memoryVersion(now) === read
     ? undefined
     : `not written: ${rel} changed after you read it. Read it again and make your change to what it says now.`;
 }
@@ -87,7 +95,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "write_memory",
-    `Write a memory file (not instructions.md), replacing what it held. Start a note with a # title and one line that says what it covers. ${PROFILE_FILE} holds what you know about the operator and is part of every prompt (max ${PROFILE_LIMIT} characters).`,
+    `Write a memory file (not instructions.md), replacing what it held: read a note that exists first, and keep what still holds. Start a note with a # title and one line that says what it covers. ${PROFILE_FILE} holds what you know about the operator and is part of every prompt (max ${PROFILE_LIMIT} characters).`,
     {
       path: { type: "string", description: "Path relative to the memory directory, ending in .md." },
       content: { type: "string", description: "Full file contents to write." },

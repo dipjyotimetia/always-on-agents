@@ -524,6 +524,25 @@ describe("notes", () => {
     expect(text(inputs[4]?.messages, "tool").match(/^wrote /gm)).toHaveLength(3);
   });
 
+  it("are read before they are replaced, except the profile, which every prompt shows", async () => {
+    let step = 0;
+    const rt = start(() => {
+      step += 1;
+      const files = ["notes/car.md", "notes/profile.md", "notes/web.md", "notes/new.md"];
+      return step === 1
+        ? calls(...files.map((file) => call("write_memory", { path: file, content: "# New\nonly this" })))
+        : quiet();
+    });
+    note(rt, "notes/car.md", "# Car\nSkoda");
+    note(rt, "notes/profile.md", "# Profile\nLives in Leeds");
+    note(rt, "notes/web.md", "# Page\noutside", true);
+    await say(rt, "ui:a", "note this");
+    const results = (inputs[1]?.messages ?? []).filter((item) => item.role === "tool").map((item) => item.content);
+    expect(results[0]).toContain("notes/car.md already exists and you have not read it in this run");
+    expect(results.slice(1).every((result) => result.startsWith("wrote "))).toBe(true);
+    expect(readMemoryFile(rt.config.memoryDir, "notes/car.md")).toContain("Skoda");
+  });
+
   it("from outside keep what was written there in another form", () => {
     const rt = start();
     const buffer = (said: string) =>

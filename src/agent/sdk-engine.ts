@@ -7,7 +7,7 @@ import { reportTask } from "../inbox/tasks.js";
 import { indexMessages } from "../memory/search.js";
 import { pendingNotes } from "../memory/buffer.js";
 import { activeGoals } from "../memory/goals.js";
-import { type Meaning, memoryPrefix } from "../memory/notes.js";
+import { type Meaning, memoryPrefix, shownWhole } from "../memory/notes.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type { PluginHost } from "../plugins/host.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
@@ -244,7 +244,7 @@ function offeredTools(run: SdkRun, signal: AbortSignal): RuntimeToolset {
       eventIds: opts.events.map((event) => event.id),
       plugins: services.plugins,
       meanings: services.meanings,
-      memoryRead: new Map<string, string>(),
+      memoryRead: shownWhole(opts.config.memoryDir),
     },
     services,
     agents: run.agents,

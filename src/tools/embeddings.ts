@@ -129,7 +129,7 @@ export class NoteMeanings {
           "content-type": "application/json",
           ...(embeddingsApiKey ? { authorization: `Bearer ${embeddingsApiKey}` } : {}),
         },
-        body: JSON.stringify({ model: embeddingsModel, input: texts.map(this.#redact) }),
+        body: JSON.stringify({ model: embeddingsModel, input: texts.map((text) => this.#redact(text).toWellFormed()) }),
         redirect: "error",
         signal,
       });
