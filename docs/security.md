@@ -24,6 +24,18 @@ Prompt-injection screening is a hint, not a boundary. It labels suspicious text 
 - **The STOP switch.** Agent tools can never create or remove it.
 - **Its own approvals, rules and audit log.** The approval webhook requires the operator secret. The control API accepts that secret, an operator session or a verified Tailscale identity from another device. Requests from this machine never count as a Tailscale operator.
 
+### Read-only commands of the SDK
+
+The Claude Agent SDK's sandbox lets commands write only to the workspace, hides `DATA_DIR` and the credential folders, and still shows them the rest of your home folder. So with `ENGINE=claude-agent-sdk`, the default rule for read-only commands (`ls`, `cat`, `grep`, `git log` and [the others](tools-and-agents.md)) lets `Bash` run one without approval only when all of this holds, and otherwise the command waits for you, with the reason in the approval:
+
+- a sandbox is in use, and the session has not read untrusted content;
+- the folder it runs in, and every word that could be a path, lead to the workspace or `FS_READ_ROOTS` once links are followed, and no hidden folder is among or below them. A search for a text that begins with `/` therefore asks;
+- no word has a wildcard, a `~`, a `..` step, or anything else the shell would rewrite, and every option is one that only changes what is printed. Options that read another file (`grep -f`, `wc --files0-from`), follow links inside a folder (`ls -L`, `grep -R`) or never end (`tail -f`) ask;
+- for `git`, the repository lies inside the same folders, takes no objects from another one, has no hooks, and its settings are only the ones a plain clone has;
+- none of your rules keeps a file from the agent's file tools, because a command could show it anyway.
+
+A rule for `Bash` in your own `policy.json`, or an always-allow rule for one command, is not held to this.
+
 ## HTTP hardening
 
 - The `Host` header is pinned to loopback names (on any port, since a sandbox may publish another one), `ALLOWED_HOSTS` and the Tailscale name, against DNS rebinding.

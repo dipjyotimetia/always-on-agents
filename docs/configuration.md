@@ -33,6 +33,8 @@ A native installation keeps everything in one folder, `~/.nightporter` (`NIGHTPO
 | `data/secrets/` | [Every secret the app stores](#stored-secrets), encrypted or hashed. |
 | `workspace/` | The only folder the agent may write to. |
 
+Commands use these folders before `init` too, whatever the current directory, so what you do first (a `restore`, for example) is there afterwards. There is one exception: where the current directory has a `data/` with a database (`runtime.db`), the default of earlier versions, commands use that one and the `workspace/` next to it. `init` run from there keeps it and writes its full path to the settings file. A `DATA_DIR` or `WORKSPACE_DIR` that you set always wins.
+
 Docker and the system-wide systemd unit choose their own `DATA_DIR`, and the `secrets/` folder in it works the same way.
 
 ## Stored secrets
@@ -86,7 +88,7 @@ With systemd, use [a credential sealed to the machine](setup/linux-systemd.md#en
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DATA_DIR` | `./data` | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
+| `DATA_DIR` | `data` in [the folder of the installation](#where-files-are-kept), or `./data` when that already holds a database | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
 | `WORKSPACE_DIR` | `workspace` next to `DATA_DIR` | The only folder the agent may write to. It must not contain `DATA_DIR` or sit inside it, also through a link, or lie in a hidden folder. |
 | `FS_READ_ROOTS` | empty | Extra folders the agent may read. The workspace is always readable. An entry that contains `DATA_DIR`, also through a link, stops startup. |
 
@@ -551,10 +553,13 @@ A fixed blocklist is refused whatever the policy says: recursive delete of `/` o
 
 Allow rules for commands should match the whole command and refuse shell operators, as the default rule and the example do. A rule like `^ls` also matches `ls && curl ...`.
 
+The defaults allow read-only commands: one of `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `grep` or a reading `git` command, with plain arguments. For the SDK's `Bash` they hold only while the command reads [what the file tools may read](security.md#read-only-commands-of-the-sdk). A rule for `Bash` of your own has no such condition.
+
 Check how a call would be decided, in a trusted and an untrusted session:
 
 ```bash
 nightporter policy check run_command '{"command":"df -h"}'
+nightporter policy check Bash '{"command":"cat ../notes.md","cwd":"project"}'
 ```
 
 If an edited `policy.json` fails to load, the runtime logs the error and keeps the last good copy. After a restart there is none, so `serve` and `once` refuse to start until `policy.json` loads.

@@ -28,6 +28,7 @@ import {
 import { HEARTBEAT_ROUTINE } from "../timers/heartbeat.js";
 import { goalLine, listGoals, readGoalText, setGoalStatus } from "../memory/goals.js";
 import { listOffers, outreachState, reopenTopic } from "../outbox/offers.js";
+import { holdToReadable } from "../tools/read-command.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { errorMessage } from "../util/errors.js";
@@ -363,7 +364,8 @@ export const policyCheck = (tool: string, json: string | undefined) =>
     const check = (tainted: boolean) => {
       const cwd = commandFolder(store.config.workspaceDir, stringField(parsed, "cwd"));
       const input = { tool, args: parsed, tainted, cwd };
-      return applyStandingRules(store.db, evaluatePolicy(policy, input), input);
+      const decided = evaluatePolicy(policy, input);
+      return applyStandingRules(store.db, holdToReadable({ ...store, policy }, decided, parsed, cwd), input);
     };
     print({ untainted: check(false), tainted: check(true) }, true);
   });

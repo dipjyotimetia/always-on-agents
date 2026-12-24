@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, mkdirSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BrainKind, ResolvedBrain } from "../agent/types.js";
@@ -74,6 +74,18 @@ export function homeDir(): string {
   const { NIGHTPORTER_HOME: dir } = process.env;
   return dir && path.isAbsolute(dir) ? dir : path.join(homedir(), ".nightporter");
 }
+
+/**
+ * The data without DATA_DIR: that of the native installation, where `init` puts it too. A ./data that already
+ * holds a database comes first, because it was the default once.
+ */
+export function defaultDataDir(): string {
+  const here = path.resolve("data");
+  return existsSync(path.join(here, "runtime.db")) ? here : path.join(homeDir(), "data");
+}
+
+/** The workspace without WORKSPACE_DIR. */
+export const defaultWorkspaceDir = (dataDir: string): string => path.join(path.dirname(dataDir), "workspace");
 
 /** The settings file and the sessions of the command line. Apart from the workspace, because the agent never sees it. */
 export function operatorConfigDir(): string {
@@ -479,7 +491,7 @@ function makeDir(dir: string, setting: "DATA_DIR" | "WORKSPACE_DIR"): void {
     if (setting === "DATA_DIR") accessSync(dir, constants.W_OK | constants.X_OK);
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : undefined;
-    if (code !== "EACCES" && code !== "EPERM" && code !== "EROFS") throw error;
+    if (!["EACCES", "EPERM", "EROFS", "ENOTDIR"].some((item) => item === code)) throw error;
     const user = process.getuid?.();
     throw new Error(
       `cannot write to ${dir}${user === undefined ? "" : ` as user ${user}`}${code === "EROFS" ? " (read-only file system)" : ""}. ` +
@@ -490,14 +502,12 @@ function makeDir(dir: string, setting: "DATA_DIR" | "WORKSPACE_DIR"): void {
 }
 
 export function resolveDirs(overrides: Partial<Config>): { dataDir: string; workspaceDir: string } {
-  const dataDir = path.resolve(overrides.dataDir ?? envPath("DATA_DIR") ?? "./data");
+  const dataDir = path.resolve(overrides.dataDir ?? envPath("DATA_DIR") ?? defaultDataDir());
   makeDir(dataDir, "DATA_DIR");
   closeToOthers(dataDir);
   mkdirSync(path.join(dataDir, "memory"), { recursive: true });
   mkdirSync(path.join(dataDir, "transcripts"), { recursive: true });
-  const workspaceDir = path.resolve(
-    overrides.workspaceDir ?? envPath("WORKSPACE_DIR") ?? path.join(path.dirname(dataDir), "workspace"),
-  );
+  const workspaceDir = path.resolve(overrides.workspaceDir ?? envPath("WORKSPACE_DIR") ?? defaultWorkspaceDir(dataDir));
   makeDir(workspaceDir, "WORKSPACE_DIR");
   return { dataDir, workspaceDir };
 }
