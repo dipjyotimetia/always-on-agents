@@ -5,7 +5,7 @@ import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
 import { RequestDeclined } from "../../util/failures.js";
 import { recordOrEmpty, stringField } from "../../util/json.js";
 import { cacheControl } from "./anthropic.js";
-import { calledArguments, calledToolName } from "./tool-name.js";
+import { acceptedCallId, calledArguments, calledToolName } from "./tool-name.js";
 
 export type OpenAiBrainOptions = {
   apiKey?: string | undefined;
@@ -49,13 +49,16 @@ export interface OpenAiChatClient {
  */
 export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
   const client = opts.client ?? createOfficialClient(opts);
+  // Another server gets back the ids it gave: some models expect their own form.
+  const strict = opts.caching?.style === "openai" || opts.caching?.style === "openrouter-claude";
+  const sentId = strict ? acceptedCallId : (id: string) => id;
 
   return {
     async complete(input: BrainInput): Promise<BrainOutput> {
       const response = await client.chat.completions.create(
         {
           model: opts.model,
-          messages: toOpenAiMessages(input, systemMark(input, opts)),
+          messages: toOpenAiMessages(input, systemMark(input, opts), sentId),
           ...cacheFields(input, opts),
           ...(input.tools.length > 0
             ? {
@@ -187,7 +190,11 @@ function cacheFields(input: BrainInput, { caching, model }: OpenAiBrainOptions) 
   };
 }
 
-function toOpenAiMessages(input: BrainInput, mark: SystemMark | undefined): OpenAI.Chat.ChatCompletionMessageParam[] {
+function toOpenAiMessages(
+  input: BrainInput,
+  mark: SystemMark | undefined,
+  sentId: (id: string) => string,
+): OpenAI.Chat.ChatCompletionMessageParam[] {
   const out: OpenAI.Chat.ChatCompletionMessageParam[] = [];
   const prefix = input.cacheableSystemPrefix?.trim();
   const pushSystem = (text: string) =>
@@ -205,7 +212,7 @@ function toOpenAiMessages(input: BrainInput, mark: SystemMark | undefined): Open
     }
     if (message.role === "assistant") {
       const toolCalls = (message.toolCalls ?? []).map((call) => ({
-        id: call.id,
+        id: sentId(call.id),
         type: "function" as const,
         function: {
           name: call.name,
@@ -222,7 +229,7 @@ function toOpenAiMessages(input: BrainInput, mark: SystemMark | undefined): Open
     }
     out.push({
       role: "tool",
-      tool_call_id: message.toolCallId,
+      tool_call_id: sentId(message.toolCallId),
       content: message.content,
     });
   }

@@ -132,6 +132,12 @@ try {
     doctor.stderr.trim().slice(0, 200),
   );
 
+  // Without a browser on this machine, but with everything in the executable that starts one.
+  env["BROWSER"] = "true";
+  const browser = await run(["doctor", "--json"], workB);
+  delete env["BROWSER"];
+  check("browser support is complete", browser.stdout !== "" && !browser.stdout.includes("Cannot find module"));
+
   const approval = readSettings(envFile, env).secrets.get("APPROVAL_SECRET") ?? "";
   for (const [label, cwd, fresh] of [
     ["first start", workA, true],

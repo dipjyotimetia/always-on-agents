@@ -20,7 +20,7 @@ import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
-import { eventLinks, eventsTainted, startedBy } from "./event-trust.js";
+import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { contextNote, withPromptHooks } from "./plugin-hooks.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
@@ -36,7 +36,7 @@ import { readDecisions, type Decisions } from "./sdk/approvals.js";
 import { SdkConversation, type QueryImpl, type SavedSession } from "./sdk/conversation.js";
 import { createPermissionGate, createPolicyHook, readsUntrusted } from "./sdk/gate.js";
 import { pluginHooks } from "./sdk/plugin-hooks.js";
-import { sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
+import { claudeCode, claudeCodeProblem, sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
 import { runRuntimeTool, type RunEffects } from "./sdk/run-tool.js";
 import { runtimeToolset, type RuntimeToolset } from "./sdk/runtime-tools.js";
 import { SdkToolLog } from "./sdk/tool-log.js";
@@ -128,6 +128,8 @@ async function openRun(opts: SdkRunOptions, routine: SdkRun["routine"]): Promise
 
 export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const { db, config, inboxId, sessionKey } = given;
+  const unavailable = claudeCodeProblem(config);
+  if (unavailable) throw new Error(unavailable);
   const preflight = prepareRoutine(db, config, inboxId, given.events);
   if (preflight.kind === "skip") return finishWithoutModel(given, preflight.outcome, preflight.effect);
   const { opts, refused } = await withPromptHooks(given, preflight.kind === "run" && preflight.routine.memory === true);
@@ -147,6 +149,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const calls = toolLog(run);
   const options: Options = {
     ...queryOptions(run, toolset, calls),
+    ...claudeCode(),
     abortController: abort,
     model,
     systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(run, memoryPrefix(config.memoryDir)) },
@@ -475,10 +478,11 @@ function saveAbortedUsage({ opts, guard }: SdkRun, conversation: SdkConversation
   );
 }
 
-function outcomeOf({ effects, isTask }: SdkRun, { error, apiFailure }: SdkConversation): RunOutcome {
+function outcomeOf({ effects, isTask, opts }: SdkRun, { error, apiFailure, finalText }: SdkConversation): RunOutcome {
   if (effects.deferredId) return { type: "deferred", deferredId: effects.deferredId, summary: "approval required" };
   if (error) return { type: "error", error: `claude-agent-sdk: ${apiFailure ? `${apiFailure}: ` : ""}${error}` };
   if (effects.notified) return { type: "notified", body: effects.notified };
+  if (effects.silenceReason === undefined && finalText.trim() && readsReply(opts.events)) return { type: "answered" };
   const quiet = isTask ? "task report delivered to the parent session" : "no message produced";
   return { type: "silence", reason: effects.silenceReason ?? quiet };
 }

@@ -9,10 +9,12 @@ import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { resolveDeferredCall, submitApproval } from "../src/permissions/defer.js";
-import { executeMcpTool, mcpToolDefinitions } from "../src/mcp/bridge.js";
-import { saveMcpServer } from "../src/mcp/store.js";
+import { executeMcpTool, mcpToolDefinitions, testMcpServer } from "../src/mcp/bridge.js";
+import { createElicitation, listPendingElicitations } from "../src/mcp/elicitations.js";
+import { listMcpServers, saveMcpServer } from "../src/mcp/store.js";
 import { readDecisions } from "../src/agent/sdk/approvals.js";
 import { claimSessionBatch } from "../src/inbox/store.js";
+import { listAudit } from "../src/ops/audit.js";
 import { loadPolicy } from "../src/policy/policy.js";
 
 type RpcParams = {
@@ -290,6 +292,44 @@ describe("MCP servers", () => {
     });
     expect(submitted.pending).toBe(false);
     expect((await asked)?.content).toBe("hello Ada");
+    expect(listAudit(runtime.db, 1)[0]).toMatchObject({ action: "mcp.answer", target: "demo", detail: "session" });
+  });
+
+  it("still knows how many tools a server has after a run has asked for them", async () => {
+    const fake = await fakeMcp((_req, res, raw) => {
+      const body = JSON.parse(raw) as RpcBody;
+      rpc(res, body.id, body.method === "server/discover" ? discoverResult() : toolsResult());
+    });
+    const { id } = saveMcpServer(runtime.db, { name: "demo", url: `${fake.url}/mcp`, authType: "none" });
+    const tested = await testMcpServer(runtime.db, id, AbortSignal.timeout(5_000));
+    expect(tested.toolCount).toBeGreaterThan(0);
+    await mcpToolDefinitions(runtime.db, AbortSignal.timeout(5_000));
+    expect(listMcpServers(runtime.db)[0]?.discovered?.toolCount).toBe(tested.toolCount);
+  });
+
+  it("does not ask the operator what a run asked before a restart", async () => {
+    const { id: serverId } = saveMcpServer(runtime.db, {
+      name: "demo",
+      url: "https://demo.example/mcp",
+      authType: "none",
+    });
+    const asked = { method: "elicitation/create", params: { message: "Who?" } };
+    createElicitation(runtime.db, {
+      serverId,
+      inboxId: "default",
+      sessionKey: "s",
+      ...asked,
+      manual: { ask: asked },
+      auto: {},
+    });
+    expect(listPendingElicitations(runtime.db)).toHaveLength(1);
+    const next = createRuntime({ config: { dataDir: dir, brain: "mock", port: 0 } });
+    try {
+      await next.startAll(AbortSignal.timeout(200));
+      expect(listPendingElicitations(runtime.db)).toEqual([]);
+    } finally {
+      await next.close();
+    }
   });
 
   it("uses client credentials only with the pinned issuer", async () => {

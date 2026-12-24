@@ -100,6 +100,15 @@ describe("tool idempotency keys", () => {
   });
 });
 
+describe("a follow-up without a time", () => {
+  it("is refused, instead of coming in five minutes", () => {
+    const lost = executeTool(ctx("chat"), call("set_followup", { at: "tomorrow 09:00", note: "renew the passport" }));
+    expect(lost).toMatchObject({ ok: false, content: expect.stringContaining("give inSeconds") });
+    expect(executeTool(ctx("chat"), call("set_followup", { in_seconds: 86_400, note: "x" })).ok).toBe(true);
+    expect(runtime.db.query("SELECT id FROM timers WHERE kind = 'followup'").all()).toHaveLength(1);
+  });
+});
+
 describe("taint through shared stores", () => {
   it("taints a session that finds text from a tainted session", () => {
     indexMessages(runtime.db, "default", "hook", [
@@ -161,6 +170,7 @@ describe("delivery rejections", () => {
       token: "t",
       allowedUserIds: ["111"],
       fetchImpl: Object.assign(impl, { preconnect: fetch.preconnect }),
+      retryMs: 1,
     });
   }
   const message = { id: 1, inboxId: "default", channel: "notification", body: "hi", meta: {}, idempotencyKey: "k" };

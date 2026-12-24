@@ -10,6 +10,7 @@ import {
   statSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -339,6 +340,8 @@ describe("a workspace with files the agent cannot use", () => {
     const job = stageWorkspace(runtime.config);
     try {
       expect(await executeSystemTool(job.config, "run_command", { command: "sh tidy.sh" })).not.toContain("checkpoint");
+      symlinkSync("tidy.sh", path.join(job.config.workspaceDir, "link"));
+      expect(job.promote).toThrow("link is a link or a special file, which a job of its own cannot hand over");
     } finally {
       job.close();
     }
@@ -389,6 +392,26 @@ describe("a workspace with files the agent cannot use", () => {
       chmodSync(file("private"), 0o700);
     }
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "says where the workspace was saved when it can restore only a part",
+    async () => {
+      mkdirSync(file("open"));
+      mkdirSync(file("locked"));
+      for (const name of ["open/a.md", "locked/b.md"]) writeFileSync(file(name), "v1");
+      const id = (await checkpoint(runtime.config, "first")) ?? "none";
+      for (const name of ["open/a.md", "locked/b.md"]) writeFileSync(file(name), "v2");
+      chmodSync(file("locked"), 0o500);
+      try {
+        const error = await rollback(runtime.config, id).catch(String);
+        const saved = (await listCheckpoints(runtime.config))[0]?.id ?? "none";
+        expect(error).toContain("not everything could be restored");
+        expect(error).toContain(`The workspace as it was before this is checkpoint ${saved}`);
+      } finally {
+        chmodSync(file("locked"), 0o700);
+      }
+    },
+  );
 
   it("does not replace a file that no checkpoint holds as it is", async () => {
     mkdirSync(file("project"));
@@ -502,6 +525,91 @@ describe("a workspace with files the agent cannot use", () => {
     rmSync(file("project/plan.md"));
     await rollback(runtime.config, id);
     expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v1");
+  });
+
+  it("restores over what .gitignore names now and over a folder in the place of a file, and can undo that", async () => {
+    mkdirSync(file("dist"));
+    writeFileSync(file("dist/app.js"), "built once");
+    writeFileSync(file("notes"), "a file");
+    const id = (await checkpoint(runtime.config, "first")) ?? "none";
+    rmSync(file("dist"), { recursive: true });
+    rmSync(file("notes"));
+    writeFileSync(file(".gitignore"), "dist\nraw\n");
+    mkdirSync(file("notes"));
+    writeFileSync(file("notes/today.md"), "in a folder");
+    await checkpoint(runtime.config, "second");
+    mkdirSync(file("dist"));
+    writeFileSync(file("dist/app.js"), "built again");
+    writeFileSync(file("notes/raw"), "ignored");
+
+    const { savedAs } = await rollback(runtime.config, id);
+    expect(readFileSync(file("dist/app.js"), "utf8")).toBe("built once");
+    expect(readFileSync(file("notes"), "utf8")).toBe("a file");
+    await rollback(runtime.config, savedAs ?? "none");
+    expect(readFileSync(file("dist/app.js"), "utf8")).toBe("built again");
+    expect(readFileSync(file("notes/today.md"), "utf8")).toBe("in a folder");
+    expect(readFileSync(file("notes/raw"), "utf8")).toBe("ignored");
+
+    // The history of a repository is never saved, so nothing may take its place.
+    mkdirSync(file("notes/.git"));
+    writeFileSync(file("notes/.git/HEAD"), "ref: refs/heads/main");
+    await expect(rollback(runtime.config, id)).rejects.toThrow("not in a checkpoint: notes/.git)");
+    expect(existsSync(file("notes/.git/HEAD"))).toBe(true);
+  });
+
+  it("keeps an ignored file that a restore had to save out of every later checkpoint", async () => {
+    writeFileSync(file(".env"), "KEY=old");
+    const id = (await checkpoint(runtime.config, "first")) ?? "none";
+    rmSync(file(".env"));
+    await checkpoint(runtime.config, "second");
+    writeFileSync(file(".gitignore"), ".env\n");
+    writeFileSync(file(".env"), "KEY=new");
+    const held = async (at: string) => (await describeCheckpoint(runtime.config, at)).files.map((item) => item.path);
+
+    // Refused: the repository in the way cannot be saved, so the other file is not taken in either.
+    writeFileSync(file("notes"), "a file");
+    const later = (await checkpoint(runtime.config, "third")) ?? "none";
+    rmSync(file("notes"));
+    mkdirSync(file("notes/.git"), { recursive: true });
+    writeFileSync(file("notes/.git/HEAD"), "ref: refs/heads/main");
+    await expect(rollback(runtime.config, later)).rejects.toThrow("notes/.git");
+    rmSync(file("notes"), { recursive: true });
+    expect(await held((await checkpoint(runtime.config, "fourth")) ?? "none")).toEqual([]);
+
+    const { savedAs } = await rollback(runtime.config, id, ".env");
+    expect(readFileSync(file(".env"), "utf8")).toBe("KEY=old");
+    writeFileSync(file(".env"), "KEY=secret");
+    const after = (await checkpoint(runtime.config, "fifth")) ?? "none";
+    // It is in the checkpoint made for the restore, which can still be undone, and in none after it.
+    await expect(rollback(runtime.config, after, ".env")).rejects.toThrow("does not hold .env");
+    await rollback(runtime.config, savedAs ?? "none", ".env");
+    expect(readFileSync(file(".env"), "utf8")).toBe("KEY=new");
+  });
+
+  it("says when a checkpoint holds nothing to restore", async () => {
+    const id = (await checkpoint(runtime.config, "empty")) ?? "none";
+    writeFileSync(file("a.md"), "x");
+    await expect(rollback(runtime.config, id)).rejects.toThrow("the workspace was empty at checkpoint");
+    await expect(rollback(runtime.config, id, "a.md")).rejects.toThrow(`checkpoint ${id} does not hold a.md`);
+    expect(await listCheckpoints(runtime.config)).toHaveLength(1);
+  });
+
+  it("waits for another process in the store, and clears what a killed git left there", async () => {
+    writeFileSync(file("a.md"), "one");
+    await checkpoint(runtime.config, "first");
+    const store = path.join(runtime.config.checkpointsDir, "store.git");
+    const lock = path.join(store, "index.lock");
+    writeFileSync(lock, "");
+    setTimeout(() => rmSync(lock), 300);
+    writeFileSync(file("a.md"), "two");
+    expect(await checkpoint(runtime.config, "beside another")).toBeString();
+
+    const [old, recent] = ["tmp_pack_old", "tmp_pack_new"].map((name) => path.join(store, "objects", "pack", name));
+    for (const name of [old!, recent!]) writeFileSync(name, "half a file");
+    const before = new Date(Date.now() - 10 * 60_000);
+    utimesSync(old!, before, before);
+    await checkpoint(runtime.config, "later");
+    expect([old!, recent!].map((name) => existsSync(name))).toEqual([false, true]);
   });
 
   it("says that a folder to search does not exist, instead of that nothing matches", async () => {
@@ -702,6 +810,63 @@ describe("delivery", () => {
       server.stop(true);
     }
     expect(claimPendingOutbox(runtime.db)).toHaveLength(0);
+  });
+
+  it("does not follow a redirect, and says that the address has to change", async () => {
+    const asked: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        asked.push(new URL(req.url).pathname);
+        return new Response(null, { status: 308, headers: { location: "/hook/" } });
+      },
+    });
+    enqueueOutbox(runtime.db, { body: "hello" });
+    try {
+      const deliver = createWebhookDelivery(`http://127.0.0.1:${server.port}/hook`);
+      await runDispatcher({ db: runtime.db, config: runtime.config, once: true, deliver });
+    } finally {
+      await server.stop(true);
+    }
+    expect(asked).toEqual(["/hook"]);
+    expect(outbox()[0]?.status).toBe("pending");
+    expect(outbox()[0]?.meta).toContain("set DELIVERY_WEBHOOK_URL to the address it leads to");
+  });
+
+  it("does not send again after an answer that a receiver also gives when it took the message", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null, { status: 303, headers: { location: "/thanks" } }),
+    });
+    enqueueOutbox(runtime.db, { body: "hello" });
+    try {
+      const deliver = createWebhookDelivery(`http://127.0.0.1:${server.port}/`);
+      await runDispatcher({ db: runtime.db, config: runtime.config, once: true, deliver });
+    } finally {
+      await server.stop(true);
+    }
+    expect(outbox()[0]).toMatchObject({ status: "failed" });
+    expect(outbox()[0]?.meta).toContain("uncertain");
+    expect(outbox()[0]?.meta).toContain("set DELIVERY_WEBHOOK_URL to the address it leads to");
+  });
+
+  it("holds an email back only behind earlier ones to the same people", () => {
+    const mail = (body: string, to: string) =>
+      enqueueOutbox(runtime.db, {
+        channel: "external",
+        body,
+        meta: { sessionKey: "main", external: { to: [to], cc: [], subject: "s", body } },
+      }).id;
+    const first = mail("one", "bad@example.test");
+    runtime.db.run("UPDATE outbox SET attempts = 1, updated_at = ? WHERE id = ?", [
+      new Date(Date.now() + 1_000).toISOString(),
+      first,
+    ]);
+    mail("two", "bad@example.test");
+    const other = mail("three", "good@example.test");
+    expect(claimPendingOutbox(runtime.db).map((row) => row.id)).toEqual([other]);
   });
 });
 

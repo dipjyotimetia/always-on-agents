@@ -364,6 +364,18 @@ describe("local vault", () => {
     expect(broker.redact(`token ${SECRET} leaked`)).toContain("[secret:github]");
     expect(broker.redact(`token ${SECRET} leaked`)).not.toContain(SECRET);
     expect(broker.describe().some((item) => JSON.stringify(item).includes(SECRET))).toBe(false);
+
+    // A new value counts from the next use on, the old one stays hidden, and a retired entry is gone.
+    putVault(runtime.db, runtime.config, {
+      name: "github",
+      kind: "secret",
+      label: "GitHub",
+      secret: "ghp_rotated_9876",
+    });
+    expect(await broker.value("github")).toBe("ghp_rotated_9876");
+    expect(broker.redact(`${SECRET} ghp_rotated_9876`)).toBe("[secret:github] [secret:github]");
+    retireVault(runtime.db, "github");
+    await expect(broker.value("github")).rejects.toThrow();
   });
 
   it("funds the wallet from the control API without returning a vault value", async () => {

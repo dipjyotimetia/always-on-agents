@@ -4,7 +4,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createHmac, randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { freePort } from "../scripts/lib/free-port.js";
@@ -26,10 +36,10 @@ let token: string;
 
 const workspace = (file: string) => path.join(root, "app", "workspace", file);
 
-function start(args: string[], stdin: Blob | "ignore" = "ignore", output: "pipe" | number = "pipe") {
+function start(args: string[], stdin: Blob | "ignore" = "ignore", output: "pipe" | number = "pipe", cwd = root) {
   const { PATH = "" } = process.env;
   return Bun.spawn([process.execPath, "--no-env-file", CLI, ...args], {
-    cwd: root,
+    cwd,
     env: { PATH, HOME: root, NIGHTPORTER_HOME: path.join(root, "app"), NO_PROXY: "127.0.0.1,localhost" },
     stdin,
     stdout: output,
@@ -37,8 +47,8 @@ function start(args: string[], stdin: Blob | "ignore" = "ignore", output: "pipe"
   });
 }
 
-async function nightporter(args: string[], stdin = "") {
-  const proc = start(args, new Blob([stdin]));
+async function nightporter(args: string[], stdin = "", cwd = root) {
+  const proc = start(args, new Blob([stdin]), "pipe", cwd);
   const text = (stream: typeof proc.stdout) => (stream instanceof ReadableStream ? stream.text() : "");
   const [code, stdout, stderr] = await Promise.all([proc.exited, text(proc.stdout), text(proc.stderr)]);
   if (code !== 0) throw new Error(`nightporter ${args.join(" ")} exited with ${code}: ${stderr || stdout}`);
@@ -236,10 +246,12 @@ describe("the installed agent", () => {
     ].join("\n");
     writeFileSync(workspace("tidy.js"), script);
     const { PATH = "" } = process.env;
-    const node =
+    // Without Node, `bun run` offers a link to itself in /tmp, which the sandbox does not show: follow it.
+    const node = realpathSync(
       PATH.split(path.delimiter)
         .map((dir) => path.join(dir, "node"))
-        .find(existsSync) ?? process.execPath;
+        .find(existsSync) ?? process.execPath,
+    );
 
     await send("ui:tidy", `CALL run_command ${JSON.stringify({ command: `${node} tidy.js` })}`);
     const waiting = await pendingApproval("ui:tidy");
@@ -256,10 +268,19 @@ describe("the installed agent", () => {
       5,
     );
     const id = Array.isArray(checkpoints) ? (stringField(recordOrEmpty(checkpoints[0]), "id") ?? "") : "";
-    await nightporter(["checkpoint", "rollback", id, "a.md"]);
+    // Where someone calls it from does not matter.
+    mkdirSync(workspace("sub"));
+    await nightporter(["checkpoint", "rollback", id, "../a.md"], "", workspace("sub"));
     expect(seen()).toMatchObject({ "a.md": "alpha\n", "b.md": "gone" });
-    await nightporter(["checkpoint", "rollback", id]);
+    // Made anew since then, and nothing the agent takes a checkpoint of: a restore saves it first all the same.
+    writeFileSync(workspace(".gitignore"), "old\n");
+    mkdirSync(workspace("old"));
+    writeFileSync(workspace("old/one.md"), "built again\n");
+    const said = await nightporter(["checkpoint", "rollback", id], "", workspace("sub"));
     expect(seen()).toEqual(files);
+    const savedAs = /saved as ([0-9a-f]{7,})/.exec(said)?.[1] ?? said;
+    await nightporter(["checkpoint", "rollback", savedAs, "old/one.md"]);
+    expect(seen()).toMatchObject({ "old/one.md": "built again\n", "a.md": "alpha\n" });
   }, 60_000);
 
   it("finishes what a crash cut off, once", async () => {

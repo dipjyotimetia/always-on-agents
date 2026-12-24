@@ -50,9 +50,9 @@ import { countIncident } from "../ops/telemetry/metrics.js";
 import { tracedComplete } from "./traced.js";
 import { type Originals, sendFitting } from "./context-size.js";
 import { compactWithSummary } from "./compaction.js";
-import { earlierAttempt } from "./cut-off.js";
+import { closingWords, earlierAttempt } from "./cut-off.js";
 import { loadSession, saveSession } from "./saved-session.js";
-import { eventLinks, eventsTainted, startedBy } from "./event-trust.js";
+import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import {
   addUsage,
   callServices,
@@ -112,6 +112,8 @@ interface PreparedRun {
   toolCtx: DispatchContext;
   runBrain: Brain;
   onDone: (() => void) | undefined;
+  /** The run's own time limit, once that has ended it and a model had answered. */
+  late: () => Error | undefined;
 }
 
 interface TurnResult {
@@ -125,24 +127,36 @@ export async function runAgent(given: RunAgentOptions): Promise<RunResult> {
   const { opts, refused } = await withPromptHooks(given, preflight.kind === "run" && preflight.routine.memory === true);
   if (refused) return finishWithoutModel(opts, refused);
   const prepared = await prepareRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
+  try {
+    const { outcome, finalText } = await runPrepared(prepared);
+    return commitRun(prepared, outcome, finalText);
+  } catch (error) {
+    const late = prepared.late();
+    if (!late) throw error;
+    // The conversation keeps what was asked and done, so that "go on" makes sense next.
+    const guard = <T>(work: () => T): T => (opts.guard ? opts.guard(work) : work());
+    const cut = closingWords("This run reached its time limit before it finished.", opts, prepared.said());
+    prepared.transcript.push({ role: "assistant", content: cut });
+    return commitRun({ ...prepared, guard }, { type: "error", error: late.message }, undefined);
+  }
+}
+
+async function runPrepared(prepared: PreparedRun): Promise<TurnResult> {
   // Each durable task batch owns a candidate. Approvals resume in a fresh batch.
   // An agent that cannot change files works on the workspace itself.
-  const { outcome, finalText } =
-    prepared.task && canWrite(prepared.agent ?? GENERAL_AGENT)
-      ? await workspaceJob(
-          prepared.toolCtx,
-          (toolCtx) => {
-            const note = notCopiedNote(toolCtx.notCopied);
-            const [system] = prepared.transcript;
-            // In place: the commit and forked tasks read this same array.
-            if (note && system?.role === "system")
-              prepared.transcript[0] = { ...system, content: `${system.content}\n${note}` };
-            return runTurns({ ...prepared, toolCtx });
-          },
-          (turn) => turn.outcome.type !== "error" && turn.outcome.type !== "failed_approval",
-        )
-      : await runTurns(prepared);
-  return commitRun(prepared, outcome, finalText);
+  if (!prepared.task || !canWrite(prepared.agent ?? GENERAL_AGENT)) return await runTurns(prepared);
+  return await workspaceJob(
+    prepared.toolCtx,
+    (toolCtx) => {
+      const note = notCopiedNote(toolCtx.notCopied);
+      const [system] = prepared.transcript;
+      // In place: the commit and forked tasks read this same array.
+      if (note && system?.role === "system")
+        prepared.transcript[0] = { ...system, content: `${system.content}\n${note}` };
+      return runTurns({ ...prepared, toolCtx });
+    },
+    (turn) => turn.outcome.type !== "error" && turn.outcome.type !== "failed_approval",
+  );
 }
 
 async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undefined): Promise<PreparedRun> {
@@ -265,6 +279,10 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     toolCtx,
     runBrain: brainFor(agent?.model),
     onDone: routine?.onDone,
+    late: () =>
+      deadline.signal.aborted && !opts.signal?.aborted && usage.inputTokens + usage.outputTokens > 0
+        ? outOfTime(config)
+        : undefined,
   };
 }
 
@@ -486,6 +504,8 @@ function recentNotifications(db: Db, inboxId: string, sessionKey: string): strin
 type Ending = {
   finalText?: string;
   silenceReason?: string;
+  /** The operator reads the last words of the run in the conversation. */
+  answered?: true;
   notified?: string;
   /** What the operator was told before plugins sent the agent back to work. */
   toldEarlier?: string;
@@ -633,6 +653,8 @@ function endWithText(run: PreparedRun, content: string, turn: number, ending: En
     const result = notifyOperator(run, `auto-${turn}`, text);
     if (result.content === "enqueued") ending.notified = text;
     if (result.content.startsWith("suppressed")) ending.silenceReason = result.content;
+  } else if (text && readsReply(run.events)) {
+    ending.answered = true;
   } else {
     ending.silenceReason ??= text ? "bare assistant text not auto-notified (start quiet)" : "empty assistant message";
   }
@@ -676,6 +698,7 @@ function outcomeOf({ approval }: PreparedRun, ending: Ending): RunOutcome {
   }
   const told = ending.notified ?? ending.toldEarlier;
   if (told) return { type: "notified", body: told };
+  if (ending.answered) return { type: "answered" };
   return { type: "silence", reason: ending.silenceReason ?? "no message produced" };
 }
 

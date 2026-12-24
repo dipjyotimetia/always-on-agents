@@ -68,7 +68,7 @@ Docker installations update with `./scripts/setup.sh update`; see the [quick sta
 
 ### Optional programs
 
-Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux only) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine nightporter`.
+Chromium is not part of the executable. The browser tools need `BROWSER=true` and `BROWSER_EXECUTABLE` pointing at Chromium or Chrome, or a Playwright-installed Chromium; `doctor` reports what it found. `git` is needed for checkpoints, and `bwrap` (Linux only) for sandboxed commands; `doctor` says when one is missing. `rg` (ripgrep) is needed for the agent's `search_files` tool. [Claude Code](https://code.claude.com) is not in the executable either: `ENGINE=claude-agent-sdk` starts the `claude` it finds on the `PATH`, so install version 2.1.326 or later first, and then the service. The macOS executables are not signed or notarized yet; after checking the checksum, clear the quarantine with `xattr -d com.apple.quarantine nightporter`.
 
 ## Operator login
 
@@ -155,7 +155,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
 | `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. It starts each server of [`mcp.json`](configuration.md#mcpjson) once, waits up to 15 seconds for it, and ends it again. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
-| `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent in the background: a systemd user service on Linux, a launchd agent on macOS. See [In the background](#in-the-background). |
+| `service install\|uninstall\|start\|stop\|restart\|status\|logs [--follow] [--lines <n>]` | Run the agent in the background: a systemd user service on Linux, a launchd agent on macOS. See [In the background](#in-the-background). |
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
 | `openrouter login\|status\|models\|logout` | Sign in to OpenRouter, for models of many providers. See [API key or subscription](configuration.md#api-key-or-subscription). |
@@ -359,7 +359,7 @@ The agent can propose a routine with `save_routine`. That always waits for your 
 
 ## Webhook delivery
 
-Set `DELIVERY_WEBHOOK_URL` to a trusted HTTPS receiver. Loopback HTTP endpoints are supported for local development. The runtime POSTs JSON containing the message ID, inbox ID, channel, body, metadata and idempotency key. Return a 2xx response after accepting the message, and deduplicate retries using the `Idempotency-Key` header. Approved sends arrive on the `external` channel, and the receiver owns final delivery to the destination.
+Set `DELIVERY_WEBHOOK_URL` to a trusted HTTPS receiver. Loopback HTTP endpoints are supported for local development. The runtime POSTs JSON containing the message ID, inbox ID, channel, body, metadata and idempotency key. Return a 2xx response after accepting the message (a redirect is not followed), and deduplicate retries using the `Idempotency-Key` header. Approved sends arrive on the `external` channel, and the receiver owns final delivery to the destination.
 
 When Discord is configured, notifications and approval requests go there instead, and the webhook receives only approved external sends that no connector handles. Without any receiver, messages stay queued.
 

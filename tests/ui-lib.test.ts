@@ -7,6 +7,7 @@ import type {
   ModelProviderStatus,
   PublicMcpServer,
 } from "../src/http/ui/types.js";
+import { noteServerTime } from "../ui/src/lib/server-time.js";
 import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
 import { decidedBy, describeCall, eventSummary, summaryText } from "../ui/src/lib/describe-call.js";
 import {
@@ -278,6 +279,21 @@ describe("formatters", () => {
     expect(schedule("0 9 * * *", null)).toBe("every day at 09:00");
     expect(schedule("0 9 1 1 *", null)).toBe("0 9 1 1 *");
     expect(schedule(null, null)).toBe("once");
+  });
+
+  it("goes by the agent's clock when this device's is wrong", () => {
+    const now = Date.now();
+    const at = new Date(now + 600_000).toUTCString();
+    try {
+      noteServerTime(at, now);
+      expect(ago(new Date(now + 599_000).toISOString())).toBe("just now");
+      // A header without one, as some proxies leave it, changes nothing.
+      noteServerTime(null, now);
+      expect(ago(new Date(now + 300_000).toISOString())).toBe("5m ago");
+    } finally {
+      noteServerTime(new Date(now).toUTCString(), now);
+    }
+    expect(ago(new Date(now - 60_000).toISOString())).toBe("1m ago");
   });
 
   it("pretty-prints JSON and maps statuses to tones", () => {

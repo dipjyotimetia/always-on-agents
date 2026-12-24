@@ -122,6 +122,23 @@ export function readPassphrase(file: string | undefined, env: NodeJS.ProcessEnv 
   return envValue ? envValue : undefined;
 }
 
+const MIN_PASSPHRASE = 12;
+
+export function assertPassphrase(passphrase: string | undefined): void {
+  if (passphrase !== undefined && passphrase.length < MIN_PASSPHRASE)
+    throw new BackupError(`the backup passphrase must be at least ${MIN_PASSPHRASE} characters`);
+}
+
+/** Why the settings give no passphrase that a backup can use. Undefined also when they give none. */
+export function passphraseProblem(): string | undefined {
+  try {
+    assertPassphrase(readPassphrase(undefined));
+    return undefined;
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+
 function readTextFile(file: string): string {
   const fd = openSync(file, "r");
   try {

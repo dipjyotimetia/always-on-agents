@@ -23,10 +23,18 @@ import { renderAgents } from "../src/cli/service-launchd.js";
 import { renderUnits, systemdQuote } from "../src/cli/service-systemd.js";
 import { unsupportedSystem } from "../src/cli/platform.js";
 import { serviceManager } from "../src/cli/service-state.js";
-import { applySettings, configSetCommand, settingNames, unknownSettings } from "../src/cli/settings.js";
+import {
+  applySettings,
+  configListCommand,
+  configSetCommand,
+  settingNames,
+  unknownSettings,
+} from "../src/cli/settings.js";
+import { initCommand } from "../src/cli/init.js";
 import { updateCommand, type UpdateDeps } from "../src/cli/update.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb } from "../src/core/db.js";
+import { createDeferredCall } from "../src/permissions/defer.js";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { appVersion } from "../src/core/version.js";
 import { BACKUP_EVERY_MS, backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
@@ -146,6 +154,16 @@ describe("settings", () => {
   });
 });
 
+describe("init", () => {
+  it("does not keep a value of the shell that the agent cannot start with", async () => {
+    process.env["PORT"] = "80a0";
+    await expect(initCommand({ interactive: false })).rejects.toThrow("PORT must be a whole number");
+    expect(existsSync(path.join(root, "agent.env"))).toBe(false);
+    delete process.env["PORT"];
+    expect(await initCommand({ interactive: false })).toMatchObject({ created: true, provider: "mock" });
+  });
+});
+
 describe("config command", () => {
   const file = () => readFileSync(path.join(root, "agent.env"), "utf8");
 
@@ -166,6 +184,35 @@ describe("config command", () => {
     await secret.catch((error: unknown) => expect(String(error)).not.toContain("sk-visible"));
   });
 
+  it("saves a path that means the same folder from everywhere", async () => {
+    await configSetCommand(
+      ["BACKUP_COPY_DIR=my, disk", "FS_READ_ROOTS=docs:/srv,more", "AGENT_NAME=a/b", "BROWSER_EXECUTABLE=bin/chrome"],
+      {},
+    );
+    const here = process.cwd();
+    expect(file()).toContain(`BACKUP_COPY_DIR=${here}/my, disk\n`);
+    expect(file()).toContain(`FS_READ_ROOTS=${here}/docs:/srv,${here}/more\n`);
+    expect(file()).toContain("AGENT_NAME=a/b\n");
+    expect(file()).toContain(`BROWSER_EXECUTABLE=${here}/bin/chrome\n`);
+    await expect(configSetCommand(["WORKSPACE_DIR=~/work"], {})).rejects.toThrow("~ is not expanded");
+  });
+
+  it("says what a new DATA_DIR leaves behind, and nothing when it finds data there", async () => {
+    openDb(loadConfig().dbPath).close();
+    const said: string[] = [];
+    const print = spyOn(console, "error").mockImplementation((line: string) => void said.push(line));
+    try {
+      await configSetCommand([`DATA_DIR=${path.join(root, "new")}`], {});
+      expect(said.join()).toContain(`other data stay in ${loadConfig().dataDir}`);
+      said.length = 0;
+      openDb(path.join(root, "new", "runtime.db")).close();
+      await configSetCommand([`DATA_DIR=${path.join(root, "new")}`], {});
+      expect(said).toEqual([]);
+    } finally {
+      print.mockRestore();
+    }
+  });
+
   it("lets one mistake be fixed while another remains", async () => {
     writeFileSync(path.join(root, "agent.env"), "PORT=abc\n");
     process.env["PORT"] = "abc";
@@ -173,6 +220,40 @@ describe("config command", () => {
     expect(file()).toContain("BACKUP_KEEP=3");
     await configSetCommand(["PORT=9000"], {});
     expect(file()).toContain("PORT=9000");
+  });
+
+  it("saves nothing inside a container, whose settings come from its environment", async () => {
+    const before = process.env["NIGHTPORTER_ENV_FILE"];
+    process.env["NIGHTPORTER_VERSION"] = "1.2.3";
+    delete process.env["NIGHTPORTER_ENV_FILE"];
+    try {
+      await expect(configSetCommand(["BACKUP_KEEP=3"], {})).rejects.toThrow("change .env beside compose.yaml");
+      await expect(initCommand({ interactive: false })).rejects.toThrow("change .env beside compose.yaml");
+      const text = describeChecks([
+        { status: "warn", name: "Model", detail: "x", fix: "nightporter config set BRAIN=openai OPENAI_API_KEY" },
+        { status: "warn", name: "Dashboard", detail: "x", fix: "nightporter auth setup" },
+        { status: "warn", name: "Settings", detail: "x", fix: "nightporter config unset OLD_NAME" },
+      ]);
+      expect(text).toContain("Fix: set BRAIN=openai OPENAI_API_KEY in the container's environment (.env");
+      expect(text).toContain("Fix: docker compose exec agent bun dist/cli.js auth setup");
+      expect(text).toContain("Fix: remove OLD_NAME from the container's environment (.env");
+      expect(() => configListCommand({})).not.toThrow();
+      // A file that was mounted on purpose is still changed.
+      process.env["NIGHTPORTER_ENV_FILE"] = path.join(root, "agent.env");
+      await configSetCommand(["BACKUP_KEEP=3"], {});
+      expect(file()).toContain("BACKUP_KEEP=3");
+    } finally {
+      delete process.env["NIGHTPORTER_VERSION"];
+      process.env["NIGHTPORTER_ENV_FILE"] = before;
+    }
+  });
+
+  it("refuses a backup passphrase that no backup could use", async () => {
+    const missing = path.join(root, "nope");
+    await expect(configSetCommand([`BACKUP_PASSPHRASE_FILE=${missing}`], {})).rejects.toThrow("not saved: cannot read");
+    writeFileSync(missing, "a long passphrase\n");
+    await configSetCommand([`BACKUP_PASSPHRASE_FILE=${missing}`], {});
+    expect(file()).toContain(`BACKUP_PASSPHRASE_FILE=${missing}`);
   });
 
   it("points out names that nothing reads", () => {
@@ -239,12 +320,39 @@ describe("doctor", () => {
     expect(text).toMatch(/2 problems to fix/);
   });
 
+  it("reports a backup passphrase that no backup can use", async () => {
+    process.env["BACKUP_PASSPHRASE"] = "short";
+    const config = loadConfig({ browser: false });
+    const db = openDb(config.dbPath);
+    const result = await checks(config, db);
+    db.close();
+    expect(result.find((check) => check.name === "Backup")).toMatchObject({
+      status: "fail",
+      detail: "every backup fails: the backup passphrase must be at least 12 characters",
+    });
+  });
+
   it("has no failures on a fresh, valid setup", async () => {
     const config = loadConfig({ browser: false });
     const db = openDb(config.dbPath);
     const result = await checks(config, db);
     db.close();
     expect(result.filter((check) => check.status === "fail")).toEqual([]);
+  });
+});
+
+describe("serve", () => {
+  it("says what to look at when its port is taken", async () => {
+    const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("other") });
+    const runtime = createRuntime({ config: { ...loadConfig(), port: other.port ?? 0 } });
+    try {
+      await expect(runtime.startAll(new AbortController().signal)).rejects.toThrow(
+        `already listens on port ${other.port} of 127.0.0.1. If it is this agent`,
+      );
+    } finally {
+      await runtime.close();
+      await other.stop(true);
+    }
   });
 });
 
@@ -260,7 +368,24 @@ describe("chat", () => {
       expect((await say("good morning")).replies).toEqual(["Acknowledged: good morning"]);
       const asked = await say("send external mail");
       expect(asked.approvals.map((item) => item.tool_name)).toEqual(["send_external"]);
-      expect(asked.replies).toEqual([]);
+      expect(asked.replies).toEqual(["This needs approval."]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("prints the answer while an older approval still waits", async () => {
+    const runtime = createRuntime({
+      config: loadConfig(),
+      brain: { complete: async () => ({ type: "message", content: "It is 42." }) },
+    });
+    try {
+      createDeferredCall(runtime.db, { sessionKey: "cli", toolName: "send_external", args: {} });
+      const reply = sendMessage(runtime.db, "cli", "what is it?", { pollMs: 10 });
+      await runtime.runOnce();
+      const { replies, approvals } = await reply;
+      expect(replies).toEqual(["It is 42."]);
+      expect(approvals.map((item) => item.tool_name)).toEqual(["send_external"]);
     } finally {
       await runtime.close();
     }
@@ -564,6 +689,14 @@ describe("update command", () => {
   });
 
   it("checks, backs up, replaces and restarts, in that order", async () => {
+    // What an earlier update left when the power or the disk space went.
+    for (const name of [".new-0123abcd", ".previous.tmp", ".rollback"]) writeFileSync(`${executable}${name}`, "half");
+    // Fails before anything is replaced, and cleans up all the same.
+    const late = deps({ backup: () => Promise.reject(new Error("no space")) });
+    await expect(updateCommand({}, late)).rejects.toThrow("no space");
+    expect(readdirSync(root).filter((name) => /new-|lock|tmp|rollback/.test(name))).toEqual([]);
+    steps.length = 0;
+
     await updateCommand({}, deps());
     expect(steps.filter((step) => /^(checked|backup|restart)/.test(step))).toEqual([
       "checked",

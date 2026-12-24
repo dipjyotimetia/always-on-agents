@@ -97,7 +97,12 @@ export async function dispatchSecretUse(
       broker,
       use,
       signal: ctx.signal,
-      idempotencyKey: createHash("sha256").update(`${ctx.sessionKey}:${call.id}`).digest("hex").slice(0, 24),
+      // With the run's first event: a call's id is unique only within the history that the model was sent, and
+      // a run that is tried again can have taken in newer events.
+      idempotencyKey: createHash("sha256")
+        .update(`${ctx.sessionKey}:${ctx.eventIds?.length ? Math.min(...ctx.eventIds) : ""}:${call.id}`)
+        .digest("hex")
+        .slice(0, 24),
     });
     audit("used", out.status !== undefined ? `HTTP ${out.status}` : undefined);
     return out.untrusted ? succeedUntrusted(ctx, call, out.content) : succeed(call.id, out.content);

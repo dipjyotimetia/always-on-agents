@@ -20,7 +20,7 @@ nightporter config get WEBHOOK_SECRET --reveal   # print a secret, for example t
 nightporter config seal                       # encrypt secrets that were typed into the file by hand
 ```
 
-Restart the agent to apply it (`nightporter service restart`). A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
+Restart the agent to apply it (`nightporter service restart`). A folder or file is saved as a full path. In a container these commands refuse to save: change `.env` beside `compose.yaml` and run `docker compose up -d`. A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
 
 ## Where files are kept
 
@@ -33,7 +33,7 @@ A native installation keeps everything in one folder, `~/.nightporter` (`NIGHTPO
 | `data/secrets/` | [Every secret the app stores](#stored-secrets), encrypted or hashed. |
 | `workspace/` | The only folder the agent may write to. |
 
-Commands use these folders before `init` too, whatever the current directory, so what you do first (a `restore`, for example) is there afterwards. There is one exception: where the current directory has a `data/` with a database (`runtime.db`), the default of earlier versions, commands use that one and the `workspace/` next to it. `init` run from there keeps it and writes its full path to the settings file. A `DATA_DIR` or `WORKSPACE_DIR` that you set always wins.
+Commands use these folders before `init` too, whatever the current directory, so what you do first (a `restore`, for example) is there afterwards. There is one exception: where the current directory has a `data/` with a database (`runtime.db`), a `policy.json` or a `secrets/vault.key`, the default of earlier versions, commands use that one and the `workspace/` next to it. `init` run from there keeps it and writes its full path to the settings file. A `DATA_DIR` or `WORKSPACE_DIR` that you set always wins.
 
 Docker and the system-wide systemd unit choose their own `DATA_DIR`, and the `secrets/` folder in it works the same way.
 
@@ -214,7 +214,7 @@ nightporter openrouter logout
 - Costs are what OpenRouter reports for each call, not the price list.
 - Your prompts pass through OpenRouter to the provider it picks. Choose which providers may see them in its privacy settings.
 
-**Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year.
+**Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year. The standalone executable also needs Claude Code itself: it uses the `claude` on its `PATH`, version 2.1.326 or later. A service keeps the `PATH` it was installed with, so run `nightporter service install` again after you install Claude Code.
 
 ```bash
 nightporter config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN
@@ -239,7 +239,7 @@ The per-run and per-day limits must be above 0: `0` stops startup, since it woul
 | `MAX_TURNS_PER_RUN` | `40` | Model turns per run. |
 | `MAX_TOKENS_PER_RUN` | `400000` | Tokens per run. Every model call sends the conversation again, and each time counts. |
 | `CONTEXT_MAX_TOKENS` | `80000` | About how many tokens of conversation one model call may carry, at least 4000, counted as four characters each. The instructions and tools come on top, and code or languages other than English take more tokens than counted, so keep it near half of what the model can read. Lower it for a small local model. Native engine only; see [Compaction](tools-and-agents.md#memory-skills-and-checkpoints). |
-| `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds, at least 1000. |
+| `MAX_WALL_MS_PER_RUN` | `600000` | Wall time per run, in milliseconds, at least 1000. A run that uses it up is not tried again by itself: you get a message, and the conversation keeps what it did, so you can tell the agent to go on. When the model never answered in that time, the run is tried again. |
 | `MAX_RUNS_PER_DAY` | `200` | Runs per UTC day. When this or the token limit is used up, queued work waits until midnight UTC; you get one message about it and the control UI shows it. |
 | `MAX_TOKENS_PER_DAY` | `5000000` | Tokens per UTC day. |
 | `OPERATOR_RESERVE_PERCENT` | `20` | The part of both daily limits that is kept for you, from 0 to 90. Once background work (routines, webhooks, email, tasks) has used the rest, it waits until midnight UTC and you get one message about it, while your own messages and approvals still run. Your messages count toward the limits too. `0` shares the whole day. A spend wallet has no such reserve. |

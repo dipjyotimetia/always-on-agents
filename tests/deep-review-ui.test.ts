@@ -201,6 +201,7 @@ describe("conversations", () => {
   it("shows messages that wait or run although this page did not send them", () => {
     const sent = (id: number, status: string, text: string): SessionEventRow => ({
       ...event(id, status),
+      createdAt: "2026-01-01T00:00:00.000Z",
       payload: JSON.stringify({ type: "operator_message", text }),
     });
     const events = [
@@ -210,12 +211,17 @@ describe("conversations", () => {
       sent(2, "running", "first"),
       sent(1, "done", "over"),
     ].map((row) => ({ ...row, payload: row.payload.slice(0, 2_000) }));
-    const texts = (transcript: TranscriptEntry[], known: Queued[] = []) =>
-      waitingMessages({ sessionKey: "ui:a", transcript, events }, known).map((item) => item.text.slice(-6));
+    const texts = (transcript: TranscriptEntry[], known: Queued[] = [], updatedAt = "2099-01-01T00:00:00.000Z") =>
+      waitingMessages({ sessionKey: "ui:a", updatedAt, transcript, events }, known).map((item) => item.text.slice(-6));
     expect(texts([])).toEqual(["first", "zzzzz…", "third"]);
     expect(texts([], queue("a", "first"))).toEqual(["zzzzz…", "third"]);
     // Written by the run a moment before its event is marked done.
     expect(texts([said("first")])).toEqual(["zzzzz…", "third"]);
+    // The same words from an earlier message, whether that one is known here or only the time of the last answer.
+    expect(texts([said("first")], [], "2000-01-01T00:00:00.000Z")).toEqual(["first", "zzzzz…", "third"]);
+    events.push(sent(0, "done", "first"));
+    expect(texts([said("first")])).toEqual(["first", "zzzzz…", "third"]);
+    expect(texts([said("first"), said("first")])).toEqual(["zzzzz…", "third"]);
   });
 
   it("keeps what is typed while a message is being sent", () => {
@@ -396,7 +402,7 @@ describe("a lost connection", () => {
     const seen: string[] = [];
     const none = () => undefined;
     const stop = openStream({
-      since: () => 0,
+      since: () => ({ since: 0, epoch: "" }),
       onHello: none,
       onEvent: none,
       onChanged: none,

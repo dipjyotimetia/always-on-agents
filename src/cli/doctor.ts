@@ -2,9 +2,10 @@ import { existsSync, statSync } from "node:fs";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { resolveBrainKind, usesClaudeSubscription } from "../agent/brains/label.js";
-import { sdkSandboxProblem } from "../agent/sdk/process.js";
+import { claudeCodeProblem, sdkSandboxProblem } from "../agent/sdk/process.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
+import { packaging } from "../core/version.js";
 import { checkSealedFiles, vaultKeyPath } from "../core/sealed-file.js";
 import { describeProxy, proxyHasPassword } from "../core/proxy.js";
 import { isStopped } from "../core/stop.js";
@@ -12,6 +13,7 @@ import { brokenLinks, linkStates } from "../gateway/links.js";
 import type { ExposureReport, LocalMcpServer } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
+import { passphraseProblem } from "../ops/backup/crypto.js";
 import { liveLeases } from "../ops/backup/restore.js";
 import type { installationDoctor } from "./installation.js";
 import type { ExportStatus } from "../ops/otlp.js";
@@ -92,6 +94,8 @@ async function modelCheck(config: Config, probe: boolean): Promise<Check> {
   const name = "Model";
   const missing = missingKey(config);
   if (missing) return missing;
+  const unavailable = claudeCodeProblem(config);
+  if (unavailable) return { status: "fail", name, detail: `every run fails: ${unavailable}` };
   const kind = resolveBrainKind(config);
   if (kind === "mock") {
     return {
@@ -282,6 +286,14 @@ function backupCheck({ config, db }: DoctorFacts): Check {
       fix: "mount the disk, or change BACKUP_COPY_DIR",
     };
   }
+  const unusable = passphraseProblem();
+  if (unusable)
+    return {
+      status: "fail",
+      name,
+      detail: `every backup fails: ${unusable}`,
+      fix: "nightporter config set BACKUP_PASSPHRASE_FILE=<a file with a passphrase you also keep elsewhere>",
+    };
   const place = config.backupCopyDir
     ? `copied to ${config.backupCopyDir}`
     : "on this disk only; set BACKUP_COPY_DIR to also keep them elsewhere";
@@ -348,7 +360,14 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   ];
 }
 
-export function databaseCheck({ integrity, latestBackup }: ReturnType<typeof databaseSummary>): Check {
+export function databaseCheck({ integrity, latestBackup, unopened }: ReturnType<typeof databaseSummary>): Check {
+  if (unopened)
+    return {
+      status: "fail",
+      name: "Database",
+      detail: `cannot be opened: ${integrity}`,
+      fix: `make sure that your user owns ${unopened} and the files beside it, and that the disk is not full`,
+    };
   const healthy = integrity === "ok" || integrity === "not checked";
   return healthy
     ? { status: "ok", name: "Database", detail: "intact" }
@@ -362,7 +381,7 @@ export function databaseCheck({ integrity, latestBackup }: ReturnType<typeof dat
       };
 }
 
-function diskChecks(config: Config): Check[] {
+export function diskChecks(config: Config): Check[] {
   const checks: Check[] = [];
   for (const disk of diskUsage(config)) {
     const status = disk.freeBytes < 200e6 ? "fail" : disk.freeBytes < 2e9 ? "warn" : "ok";
@@ -548,11 +567,24 @@ function passwordSet(config: Config): boolean {
 
 const MARK = { ok: "✓", warn: "!", fail: "✗" } as const;
 
+/** FIX as it is done from outside the container, where the operator is. */
+function fixForContainer(fix: string): string {
+  const [, names] = /^nightporter config set (.*)$/.exec(fix) ?? [];
+  if (names)
+    return `set ${names.replace(/^with the name of /, "")} in the container's environment (.env with Docker Compose, then docker compose up -d)`;
+  const [, dropped] = /^nightporter config unset (.*)$/.exec(fix) ?? [];
+  if (dropped)
+    return `remove ${dropped} from the container's environment (.env with Docker Compose, then docker compose up -d)`;
+  if (/^nightporter service (install|start)/.test(fix)) return "docker compose up -d";
+  return fix.replace(/^nightporter /, "docker compose exec agent bun dist/cli.js ");
+}
+
 export function describeChecks(checks: readonly Check[]): string {
+  const shown = (fix: string) => (packaging() === "container" ? fixForContainer(fix) : fix);
   const width = Math.max(...checks.map((check) => check.name.length));
   const lines = checks.flatMap(({ status, name, detail, fix }) => [
     `${MARK[status]} ${name.padEnd(width)}  ${detail}`,
-    ...(fix ? [`  ${" ".repeat(width)}  Fix: ${fix}`] : []),
+    ...(fix ? [`  ${" ".repeat(width)}  Fix: ${shown(fix)}`] : []),
   ]);
   const count = (status: Check["status"]) => checks.filter((check) => check.status === status).length;
   const [failed, warned] = [count("fail"), count("warn")];

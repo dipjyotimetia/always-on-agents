@@ -364,6 +364,18 @@ describe("backup and restore", () => {
     expect(inspectSchema(config.dbPath, { integrity: true })).toMatchObject({ state: "current", integrity: ["ok"] });
   });
 
+  it("does not send someone back to a backup when the database only cannot be opened", async () => {
+    const { config } = await seed();
+    await createBackup({ config });
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${config.dbPath}${suffix}`, { force: true });
+    mkdirSync(config.dbPath);
+    expect(() => openDb(config.dbPath)).toThrow(`cannot open the database ${config.dbPath}`);
+    const check = databaseCheck(databaseSummary(config));
+    expect(check.detail).toStartWith("cannot be opened: ");
+    expect(check.fix).toContain(`owns ${config.dbPath}`);
+    expect(check.fix).not.toContain("restore");
+  });
+
   it("rejects unsafe entry paths and writes nothing outside the target", async () => {
     for (const bad of [
       "/etc/passwd",

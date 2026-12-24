@@ -3,7 +3,7 @@ import { saveRoutineTool } from "../../timers/routine-request.js";
 import { listRoutines, setRoutinePaused } from "../../timers/routines.js";
 import { createFollowup } from "../../timers/store.js";
 import { describeTrigger, readTrigger, sourceSeen } from "../../timers/triggers.js";
-import { type CatalogEntry, argText, defineTool, ok } from "./define.js";
+import { type CatalogEntry, argText, defineTool, fail, ok } from "./define.js";
 
 export const SCHEDULE_TOOLS: readonly CatalogEntry[] = [
   defineTool(
@@ -118,7 +118,9 @@ export const SCHEDULE_TOOLS: readonly CatalogEntry[] = [
     undefined,
     (ctx, call) => {
       const { inSeconds: camel, in_seconds: snake } = call.arguments;
-      const inSeconds = Number(camel ?? snake ?? 300);
+      // Under another name, such as "at", the time would be lost and a reminder for tomorrow come in minutes.
+      if ((camel ?? snake) == null) return fail(call.id, "give inSeconds: how many seconds from now");
+      const inSeconds = Number(camel ?? snake);
       const note = argText(call.arguments, "note", "follow-up");
       const dueAt = new Date(Date.now() + Math.max(0, inSeconds) * 1000);
       const timer = createFollowup(ctx.db, {

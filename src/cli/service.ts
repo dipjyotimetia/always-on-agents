@@ -8,6 +8,7 @@ import { liveLeases } from "../ops/backup/restore.js";
 import type { ServiceManager } from "./service-manager.js";
 import { autoUpdateInstalled, serviceActive, serviceInstalled, serviceManager } from "./service-state.js";
 import { shellOnlySettings } from "./settings.js";
+import { tell } from "./terminal.js";
 
 /**
  * `nightporter service`: the agent starts with the computer and restarts after a crash, without
@@ -96,7 +97,7 @@ export async function serviceInstallCommand(options: { autoUpdate?: boolean }): 
   const { healthy, notes } = await installService(options);
   if (healthy)
     console.log(`The agent runs in the background${autoUpdateInstalled() ? " and updates itself every night" : ""}.`);
-  for (const note of notes) console.error(note);
+  for (const note of notes) tell(note);
   if (!healthy) process.exitCode = 1;
 }
 

@@ -492,12 +492,23 @@ export type Db = Database;
 // `db.query` keeps a statement compiled for the next call. Bun keeps 20 by default, and the runtime uses a few hundred.
 Database.MAX_QUERY_CACHE_SIZE = 500;
 
+function openFile(dbPath: string): Db {
+  try {
+    return new Database(dbPath, { strict: true });
+  } catch (error) {
+    throw new Error(
+      `cannot open the database ${dbPath} (${errorMessage(error)}); \`nightporter doctor\` says what to look at`,
+      { cause: error },
+    );
+  }
+}
+
 /**
  * Open the database, creating the schema when it is empty. Throws
  * SchemaMismatchError, without changing the file, when another schema version wrote it.
  */
 export function openDb(dbPath: string): Db {
-  const db = new Database(dbPath, { strict: true });
+  const db = openFile(dbPath);
   try {
     db.run("PRAGMA busy_timeout = 5000");
     needsSchema(db);

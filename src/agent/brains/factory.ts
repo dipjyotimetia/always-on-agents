@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Config } from "../../core/config.js";
 import { createAnthropicBrain } from "./anthropic.js";
 import { createChatGptBrain } from "./chatgpt.js";
@@ -35,10 +36,24 @@ function labeled(brain: Brain, provider: ResolvedBrain, model: string): Brain {
   return {
     label: { provider, model },
     async complete(input) {
-      const output = await brain.complete(input);
+      const output = await brain.complete(input).catch((error: unknown) => {
+        throw withoutPage(error);
+      });
       return { ...output, provider: output.provider ?? provider, model: output.model ?? model };
     },
   };
+}
+
+/**
+ * What stands in front of a provider answers an outage with a web page, and the SDKs put all of it in the
+ * message, which the operator reads in the chat. Its title says what matters. The error stays the same one.
+ */
+function withoutPage(error: unknown): unknown {
+  if (!(error instanceof Error) || !/<(!doctype html|html)\b/i.test(error.message)) return error;
+  const title = /<title[^>]*>([^<]{1,200})/i.exec(error.message)?.[1]?.replaceAll(/\s+/g, " ").trim();
+  const status = "status" in error && typeof error.status === "number" ? `${error.status} ` : "";
+  error.message = `${status}the server answered with a web page${title ? `: ${title}` : ""}`;
+  return error;
 }
 
 /** A brain for one provider, with an optional model override. */
@@ -162,6 +177,35 @@ export function sendingWholeCharacters(brain: Brain): Brain {
   };
 }
 
+/**
+ * Some servers number the calls of every reply from zero. Each call gets an id of its own: Claude refuses a
+ * history that repeats one, and a request made with a secret is told from the last one by it. It is the same
+ * one when a run is tried again after a crash, so that such a request still counts as the one already made.
+ */
+function withDistinctCalls(brain: Brain): Brain {
+  return {
+    ...(brain.label ? { label: brain.label } : {}),
+    async complete(input) {
+      const output = await brain.complete(input);
+      if (output.type !== "tool_calls") return output;
+      const taken = new Set(
+        input.messages.flatMap((message) =>
+          message.role === "assistant" ? (message.toolCalls ?? []).map((call) => call.id) : [],
+        ),
+      );
+      const toolCalls = output.toolCalls.map((call) => {
+        const id = taken.has(call.id) ? distinctId(call.id, taken.size) : call.id;
+        taken.add(id);
+        return { ...call, id };
+      });
+      return { ...output, toolCalls };
+    },
+  };
+}
+
+const distinctId = (id: string, before: number) =>
+  createHash("sha256").update(`${before}:${id}`).digest("hex").slice(0, 32);
+
 function wholeCharacters(args: Record<string, unknown>): Record<string, unknown> {
   const fix = (value: unknown): unknown => {
     if (typeof value === "string") return value.toWellFormed();
@@ -225,7 +269,7 @@ export function createBrainResolver(config: Config, injected?: Brain): BrainReso
           if (error instanceof SignInNeeded) signedOut = true;
         }
       }
-      brain = sendingWholeCharacters(withFallback(chain));
+      brain = sendingWholeCharacters(withDistinctCalls(withFallback(chain)));
       if (!signedOut) cache.set(key, brain);
     }
     return brain;

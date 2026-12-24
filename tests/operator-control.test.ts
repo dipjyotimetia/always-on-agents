@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { SUITES } from "../evals/harness/types.js";
+import { closingWords } from "../src/agent/cut-off.js";
 import { runSdkAgent } from "../src/agent/sdk-engine.js";
 import type { AgentMessage, Brain, BrainOutput } from "../src/agent/types.js";
 import { ActiveRuns } from "../src/core/active-runs.js";
@@ -317,6 +318,32 @@ describe("stopping one run", () => {
     activeRuns.stop("ui:a");
     await worker;
     expect(getDeferredCall(db, call.id)?.status).not.toBe("approved");
+  });
+
+  it("tells the next run of a call whose result the conversation lost", () => {
+    const events = [queue("operator", "ui:a", "do both")];
+    for (const [tool, file] of [
+      ["read_file", "a.txt"],
+      ["write_file", "b.txt"],
+    ] as const)
+      recordToolCall(db, config, {
+        sessionKey: "ui:a",
+        agent: "main",
+        inboxId: "default",
+        tainted: false,
+        tool,
+        args: { path: file },
+        outcome: "ok",
+        durationMs: 1,
+      });
+    const call = (id: string, name: string) => ({ id, name, arguments: {} });
+    const words = closingWords("Stopped.", { db, inboxId: "default", sessionKey: "ui:a", events }, [
+      { role: "assistant", content: "", toolCalls: [call("1", "read_file")] },
+      { role: "tool", toolCallId: "1", content: "forty-two" },
+      { role: "assistant", content: "", toolCalls: [call("2", "write_file"), call("3", "run_command")] },
+      { role: "tool", toolCallId: "2", content: "written" },
+    ]);
+    expect(words).toBe("(Stopped.) Done until then: write_file b.txt.");
   });
 
   it("does not let a run commit after the stop", async () => {

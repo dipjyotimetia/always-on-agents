@@ -1,5 +1,8 @@
+import path from "node:path";
 import { loadConfig, type Config } from "../core/config.js";
 import { OWN_SECRET_TYPES, type WebhookType } from "../http/ui/types.js";
+import { sourceSeen } from "../timers/triggers.js";
+import { loadWebhooks } from "../webhooks/config.js";
 import { listWebhooks, removeWebhook, saveWebhook } from "../webhooks/manage.js";
 import { openDb, type Db } from "../core/db.js";
 import { ensureMemoryLayout } from "../memory/store.js";
@@ -52,6 +55,7 @@ import { listSecretAccess } from "../secrets/broker.js";
 import { listVault, putVault, retireVault, revealVault } from "../vault/store.js";
 import { fundAccount, inboxAccount, parseUsd, transfer, walletView } from "../wallet/ledger.js";
 import { parseJson, recordOrEmpty, stringField, textOf } from "../util/json.js";
+import { realResolve, within } from "../util/paths.js";
 
 /** What a command that only reads or writes DATA_DIR needs. */
 type Store = { config: Config; db: Db };
@@ -206,7 +210,18 @@ export const routineSave = (name: string, rest: string[], options: RoutineSaveOp
     });
     audit(store, "routine.save", name, on === undefined ? startsAt : `starts on ${on} events`);
     print(routine);
+    if (on !== undefined) unknownSourceNote(store, on);
   });
+
+/** A misspelt source starts nothing, and nothing else would say so. */
+function unknownSourceNote({ db, config }: Store, source: string): void {
+  const hooks = [...loadWebhooks(config.webhooksConfigPath).webhooks.keys()];
+  if ([...hooks, "email", "plugin"].includes(source) || sourceSeen(db, source)) return;
+  console.error(
+    `No event from the source "${source}" has ever arrived, so check the name. ` +
+      (hooks.length ? `Your webhooks: ${hooks.join(", ")}.` : "A webhook's events have its name as their source."),
+  );
+}
 
 export const routineDelete = (name: string) =>
   withStore((store) => {
@@ -267,7 +282,8 @@ export const goalList = () =>
 
 export const goalShow = (slug: string) =>
   withStore((store) => {
-    process.stdout.write(readGoalText(store.config.memoryDir, slug));
+    // Not process.stdout.write: that ends in a crash report when the reader, such as head, has gone.
+    console.log(readGoalText(store.config.memoryDir, slug).trimEnd());
   });
 
 const GOAL_STATUS = { pause: "paused", resume: "active", abandon: "abandoned", complete: "completed" } as const;
@@ -383,7 +399,9 @@ export const checkpointDiff = (id: string) =>
   withStore(async (store) => console.log(await diffCheckpoint(store.config, id)));
 export const checkpointRollback = (id: string, file: string | undefined) =>
   withStore(async (store) => {
-    const { savedAs } = await rollback(store.config, id, file);
+    // Someone in a folder of the workspace names a file as every other program there would.
+    const inside = file !== undefined && within(process.cwd(), realResolve(store.config.workspaceDir));
+    const { savedAs } = await rollback(store.config, id, inside ? path.resolve(file) : file);
     console.log(`restored ${file ?? "workspace"} to ${id}${savedAs ? ` (previous state saved as ${savedAs})` : ""}`);
     audit(store, "checkpoint.rollback", id, file);
   });
@@ -510,7 +528,7 @@ export const vaultReveal = (name: string) =>
   withStore((store) => {
     const value = revealVault(store.db, store.config, name);
     audit(store, "vault.reveal", name);
-    process.stdout.write(`${value}\n`);
+    console.log(value);
   });
 
 export const vaultPut = (name: string, kind: string, label: string) =>
@@ -534,12 +552,15 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
   withStore(async (store) => {
     const { type, header, prefix, encoding } = options;
     if (options.secret && options.secretStdin) throw new Error("use --secret or --secret-stdin, not both");
-    if (!options.secret && !options.secretStdin && !OWN_SECRET_TYPES.has(type)) {
+    const before = (await listWebhooks(store)).webhooks.find((row) => row.name === name);
+    const given = options.secret !== undefined || options.secretStdin === true;
+    // The service goes on signing with the secret it has, so changing the events must not replace it.
+    const kept = !given && before?.type === type && !before.secretProblem;
+    if (!given && !kept && !OWN_SECRET_TYPES.has(type)) {
       throw new Error(
         `${type} shows you the signing secret when you add the webhook there: pass it with --secret-stdin`,
       );
     }
-    const replaced = (await listWebhooks(store)).webhooks.some((row) => row.name === name);
     const { secret } = saveWebhook(store, {
       name,
       type,
@@ -551,7 +572,7 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         ? { secret: await readSecretStdin() }
         : options.secret
           ? { secretRef: options.secret }
-          : { newSecret: true }),
+          : { newSecret: !kept }),
     });
     audit(store, "webhook.save", name, type);
     const saved = (await listWebhooks(store)).webhooks.find((row) => row.name === name);
@@ -564,8 +585,11 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         ...(secret
           ? {
               secret,
-              note: `Give the service this secret now: it is sealed in the vault and not shown again.${replaced ? " The one it has no longer works." : ""}`,
+              note: `Give the service this secret now: it is sealed in the vault and not shown again.${before ? " The one it has no longer works." : ""}`,
             }
+          : {}),
+        ...(kept
+          ? { note: "The secret stays as it was. For a new one, remove the webhook first and add it again." }
           : {}),
         ...(store.config.allowFunnelEvents
           ? {}

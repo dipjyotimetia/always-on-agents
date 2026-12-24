@@ -48,9 +48,8 @@ export function Policy() {
               <DataTable
                 wide
                 rows={rules}
-                rowKey={(rule) =>
-                  `${rule.tool}|${rule.command ?? ""}|${rule.path ?? ""}|${rule.host ?? ""}|${rule.decision}`
-                }
+                // Their order is what they mean, and the file may hold the same rule twice.
+                rowKey={(rule) => rules.indexOf(rule)}
                 empty="No rules. Every tool uses its default below."
                 columns={[
                   { header: "Tool", className: "mono", render: (rule) => rule.tool },

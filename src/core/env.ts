@@ -2,24 +2,34 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+/** PATH: it names a file or folder, or a list of them. */
+export type Setting = { secret: boolean; path?: "one" | "list" };
+
 /**
  * Every variable the runtime has asked for, and whether it holds a secret.
  * `nightporter config` and the settings-file check use it, so a new setting needs
  * no second list. Only the names below are read outside loadConfig.
  */
-const SETTINGS = new Map<string, { secret: boolean }>([
+const SETTINGS = new Map<string, Setting>([
   ["TZ", { secret: false }],
   ["PLAYWRIGHT_BROWSERS_PATH", { secret: false }],
   ["OP_SERVICE_ACCOUNT_TOKEN", { secret: true }],
-  ["OP_SERVICE_ACCOUNT_TOKEN_FILE", { secret: false }],
+  ["OP_SERVICE_ACCOUNT_TOKEN_FILE", { secret: false, path: "one" }],
   ["BACKUP_PASSPHRASE", { secret: true }],
-  ["BACKUP_PASSPHRASE_FILE", { secret: false }],
+  ["BACKUP_PASSPHRASE_FILE", { secret: false, path: "one" }],
+  // Read as they are, but `config set` still saves them in full.
+  ["BROWSER_EXECUTABLE", { secret: false, path: "one" }],
+  ["EXECUTOR_SOCKET", { secret: false, path: "one" }],
+  ["SOCKET_PATH", { secret: false, path: "one" }],
+  ["TAILSCALE_SERVE_SOCKET", { secret: false, path: "one" }],
+  ["TAILSCALE_SOCKET", { secret: false, path: "one" }],
+  ["TELEMETRY_REDACT_PATTERNS_FILE", { secret: false, path: "one" }],
   ["NIGHTPORTER_SERVER", { secret: false }],
   ["NIGHTPORTER_CREDENTIAL_STORE", { secret: false }],
 ]);
 
 /** Known settings by name. Complete once loadConfig() has run without overrides. */
-export function knownSettings(): ReadonlyMap<string, { secret: boolean }> {
+export function knownSettings(): ReadonlyMap<string, Setting> {
   return SETTINGS;
 }
 
@@ -38,12 +48,26 @@ function fullPath(name: string, raw: string): string {
   return path.resolve(raw);
 }
 
+/** RAW as it reads from any folder: the agent does not run in the one where the setting was typed. */
+export function fromAnyFolder(raw: string, { path: kind }: Setting): string {
+  if (kind === undefined) return raw;
+  const full = (item: string) => (/^\s*(?:$|[/~])/.test(item) ? item : path.resolve(item.trim()));
+  return kind === "one"
+    ? full(raw)
+    : raw
+        .split(/([,:])/)
+        .map((item) => (/^[,:]$/.test(item) ? item : full(item)))
+        .join("");
+}
+
 export function envPath(name: string): string | undefined {
+  SETTINGS.set(name, { secret: false, path: "one" });
   const raw = envString(name);
   return raw === undefined ? undefined : fullPath(name, raw);
 }
 
 export function envPaths(name: string): string[] {
+  SETTINGS.set(name, { secret: false, path: "list" });
   return envList(name).map((item) => fullPath(name, item));
 }
 
@@ -67,7 +91,7 @@ export const IN_MS = "; it is in milliseconds, so 60000 is a minute";
  */
 export function envSecret(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   SETTINGS.set(name, { secret: true });
-  if (!SETTINGS.has(`${name}_FILE`)) SETTINGS.set(`${name}_FILE`, { secret: false });
+  if (!SETTINGS.has(`${name}_FILE`)) SETTINGS.set(`${name}_FILE`, { secret: false, path: "one" });
   const file = env[`${name}_FILE`];
   if (!file?.trim()) return env[name]?.trim() ? env[name] : undefined;
   let value: string;

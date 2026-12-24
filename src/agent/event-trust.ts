@@ -26,6 +26,10 @@ export function startedBy(events: readonly InboxEvent[]): RunStarter {
   return outside && events.length > 0 ? "outside" : "runtime";
 }
 
+/** Whether someone wrote in the control UI or the terminal, and so reads the last words of the run there. */
+export const readsReply = (events: readonly InboxEvent[]): boolean =>
+  events.some(({ source }) => source === "operator");
+
 /** Sources whose text the model may have written itself, such as its own follow-up note. */
 const MODEL_WRITTEN_SOURCES = new Set(["timer", "task", "task_result", "approval", "routine"]);
 

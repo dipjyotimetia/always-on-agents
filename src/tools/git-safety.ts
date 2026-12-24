@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
@@ -113,7 +113,9 @@ export function unreadableRepository(config: Config, folder: string): string | u
     const common = existsSync(shared)
       ? resolveForSearch(config, path.resolve(gitDir, readFileSync(shared, "utf8").trim()))
       : gitDir;
-    if (existsSync(path.join(resolveForSearch(config, path.join(common, "objects")), "info", "alternates")))
+    // An empty one says nothing. The SDK's sandbox leaves it behind, so that a command cannot write another.
+    const alternates = path.join(resolveForSearch(config, path.join(common, "objects")), "info", "alternates");
+    if (existsSync(alternates) && !(statSync(alternates).isFile() && readFileSync(alternates).length === 0))
       return "this repository takes objects from another one";
     const settings = path.join(common, "config");
     if (existsSync(settings) && !hasOnlyPlainSettings(settings))

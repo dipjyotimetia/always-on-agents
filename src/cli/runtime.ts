@@ -17,7 +17,7 @@ import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
 import { databaseSummary } from "./data.js";
 import { installationDoctor } from "./installation.js";
-import { databaseCheck, describeChecks, healthChecks, MCP_START_MS, startProblems } from "./doctor.js";
+import { databaseCheck, describeChecks, diskChecks, healthChecks, MCP_START_MS, startProblems } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/system-status.js";
 import { SystemMonitor } from "../ops/system.js";
@@ -121,11 +121,14 @@ function attempt(work: () => unknown): string | undefined {
   }
 }
 
-/** What leaves no runtime to ask, a damaged database first, is the one thing to fix. */
+/** What leaves no runtime to ask, a database that does not open first, is the one thing to fix. */
 function reportNoStart(json: boolean): boolean {
   const config = loadConfig();
   const database = databaseSummary(config);
-  const checks = database.schema.state === "unreadable" ? [databaseCheck(database)] : startProblems(config);
+  const checks =
+    database.schema.state === "unreadable"
+      ? [databaseCheck(database), ...diskChecks(config).filter((check) => check.status === "fail")]
+      : startProblems(config);
   if (checks.length === 0) return false;
   console.log(json ? JSON.stringify({ ok: false, checks, database }, null, 2) : describeChecks(checks));
   process.exitCode = 1;

@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { runSdkAgent, type SdkRunOptions } from "../src/agent/sdk-engine.js";
-import { sdkSandboxProblem } from "../src/agent/sdk/process.js";
+import { claudeCode, claudeCodeProblem, sdkSandboxProblem } from "../src/agent/sdk/process.js";
 import { healthChecks } from "../src/cli/doctor.js";
 import { databaseSummary } from "../src/cli/data.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
@@ -469,6 +469,28 @@ describe("a run cut off before its result", () => {
   });
 });
 
+describe("the standalone executable, which has no Claude Code in it", () => {
+  it("uses the installed one, or says that it is missing", () => {
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    const before = process.env["PATH"];
+    process.env["PATH"] = bin;
+    try {
+      expect(claudeCodeProblem(runtime.config, true)).toContain("needs Claude Code");
+      expect(claudeCodeProblem({ ...runtime.config, engine: "native" }, true)).toBeUndefined();
+      expect(claudeCodeProblem(runtime.config, false)).toBeUndefined();
+      const claude = path.join(bin, "claude");
+      writeFileSync(claude, "#!/bin/sh\n");
+      chmodSync(claude, 0o755);
+      expect(claudeCodeProblem(runtime.config, true)).toBeUndefined();
+      expect(claudeCode(true)).toEqual({ pathToClaudeCodeExecutable: claude });
+      expect(claudeCode(false)).toEqual({});
+    } finally {
+      process.env["PATH"] = before;
+    }
+  });
+});
+
 describe("bubblewrap without socat", () => {
   it("is a doctor failure for this engine only", async () => {
     const bin = path.join(root, "bin");
@@ -724,6 +746,11 @@ describe("a read-only command", () => {
       "grep -rn -i 'al pha' build a.md",
       "grep -A 2 --include=a.md -r alpha",
       "head -- a.md",
+      // In quotes a pattern is only that.
+      'grep -rn "al.*a" build',
+      "grep -n '^[a-z]?' a.md",
+      'grep -rn --include="*.md" alpha build',
+      "tail -n +2 a.md",
     ];
     expect(await outcomes(fine)).toEqual(allRun(fine));
   });
@@ -751,6 +778,8 @@ describe("a read-only command", () => {
       "cat *",
       "cat lin?",
       "cat [l]ink",
+      'cat "lin"?',
+      "cat 'x'*'y'",
       "cat a.md\u00a0link",
       "cat a.md\u3000link",
       "cat a.md\u2028link",
@@ -856,6 +885,9 @@ describe("a read-only command", () => {
     const alternates = path.join(repo, ".git", "objects", "info", "alternates");
     writeFileSync(alternates, path.join(root, "objects"));
     expect(await status()).toContain("takes objects from another one");
+    // The SDK's own sandbox leaves an empty one behind after any command.
+    writeFileSync(alternates, "");
+    expect(await status()).toBe("runs");
     rmSync(alternates);
     writeFileSync(path.join(repo, ".git", "hooks", "post-index-change"), "#!/bin/sh\n");
     expect(await status()).toContain("hooks that git may run");
@@ -918,6 +950,28 @@ describe("a read-only command", () => {
     const rules: PolicyRule[] = [{ tool: "Bash", command: "^node ", decision: "allow" }];
     const allowed = { ...saving, services: { ...runtime.services(), policy: { ...DEFAULT_POLICY, rules } } };
     expect(await script(allowed)).toEqual(["before Bash node tidy.js"]);
+
+    // The agent learns when it cannot count on that.
+    writeFileSync(path.join(runtime.config.checkpointsDir, "store.git", "HEAD"), "broken");
+    writeFileSync(path.join(runtime.config.checkpointsDir, "store.git", "config"), "[broken");
+    let told: unknown;
+    await run(async function* (_use, { options }) {
+      const [hook] = options.hooks?.PreToolUse?.[0]?.hooks ?? [];
+      const call = {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "node tidy.js" },
+        tool_use_id: "t",
+        session_id: "s",
+        transcript_path: "",
+        cwd: workspace,
+      } as const;
+      told = await hook?.(call, "t", { signal: new AbortController().signal });
+      yield result(0);
+    }, allowed);
+    expect(told).toMatchObject({
+      hookSpecificOutput: { additionalContext: expect.stringContaining("no checkpoint: the workspace could not be") },
+    });
   });
 
   it("waits for a way of running that hides what was read", async () => {

@@ -48,12 +48,26 @@ export function earlierAttempt(
 
 const callLine = ({ tool, target }: LoggedCall) => `${tool}${target ? ` ${target}` : ""}`;
 
-/** What the agent is shown to have said last in a run that was stopped. The next run reads it, and so does the operator. */
-function closingWords(calls: readonly LoggedCall[], conversationHasCalls: boolean): string {
+/** What the agent is shown to have said last in a run that was cut off. The next run reads it, and so does the operator. */
+export function closingWords(
+  why: string,
+  run: { db: Db; inboxId: string; sessionKey: string; events: readonly InboxEvent[] },
+  said: readonly AgentMessage[],
+): string {
+  const { calls } = callsSinceLastRun(run.db, run.inboxId, run.sessionKey, since(run.events));
+  // The conversation keeps the calls whose results it has; the others are told here.
+  const kept = completeExchanges([...said]).flatMap((message) =>
+    message.role === "assistant" ? (message.toolCalls ?? []).map((call) => call.name) : [],
+  );
+  const isKept = ({ tool }: LoggedCall) => {
+    const at = kept.indexOf(tool);
+    if (at !== -1) kept.splice(at, 1);
+    return at !== -1;
+  };
   const cut = calls.filter((call) => call.outcome === "stopped").map(callLine);
-  const done = conversationHasCalls ? [] : calls.filter((call) => call.outcome !== "stopped").map(callLine);
+  const done = calls.filter((call) => call.outcome !== "stopped" && !isKept(call)).map(callLine);
   return [
-    "(The operator stopped this run before it finished.)",
+    `(${why})`,
     done.length > 0 ? `Done until then: ${done.join("; ")}.` : "",
     cut.length > 0 ? `Cut off, and may have taken effect in part: ${cut.join("; ")}.` : "",
   ]
@@ -82,13 +96,9 @@ export function recordStoppedRun(
   // The conversations of learn and dream are not read again, and must never hold anything untrusted.
   if (!isMemorySession(sessionKey)) {
     const { kept, said } = run.soFar ?? requestOnly(db, inboxId, sessionKey, events);
-    const { calls } = callsSinceLastRun(db, inboxId, sessionKey, since(events));
     const closing: AgentMessage = {
       role: "assistant",
-      content: closingWords(
-        calls,
-        said.some((message) => message.role === "tool"),
-      ),
+      content: closingWords("The operator stopped this run before it finished.", { ...run, db }, said),
     };
     saveSession(db, inboxId, sessionKey, [...completeExchanges(kept), closing]);
     indexMessages(db, inboxId, sessionKey, [...completeExchanges(said), closing]);

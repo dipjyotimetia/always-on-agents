@@ -228,6 +228,9 @@ export function getSessionDetail(db: Db, sessionKey: string, traceUrlTemplate?: 
     )
     .all(sessionKey);
   if (!row && runs.length === 0 && events.length === 0) return undefined;
+  const countIn = (table: "run_log" | "events") =>
+    db.query<{ c: number }, [string]>(`SELECT COUNT(*) AS c FROM ${table} WHERE session_key = ?`).get(sessionKey)?.c ??
+    0;
   return {
     sessionKey,
     title: sessionTitle(db, sessionKey),
@@ -240,7 +243,9 @@ export function getSessionDetail(db: Db, sessionKey: string, traceUrlTemplate?: 
     // The system prompt is rebuilt every run and is long; the UI does not need it.
     transcript: row ? readTranscript(row.transcript_json) : [],
     runs,
+    runCount: countIn("run_log"),
     events,
+    eventCount: countIn("events"),
   };
 }
 

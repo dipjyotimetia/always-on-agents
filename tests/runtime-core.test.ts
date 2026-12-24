@@ -446,6 +446,16 @@ describe("nightporter architecture acceptance", () => {
       .get()!;
     expect(run.outcome).toBe("silence");
     expect(run.silence_reason).toMatch(/not auto-notified/i);
+
+    // Someone who writes in the control UI or the terminal reads the answer there: that is no silence.
+    insertEvent(runtime.db, { source: "operator", sourceId: "o1", sessionKey: "ui:1", payload: { text: "hi" } });
+    const before = silenceStats(runtime.db).silences;
+    await runtime.runOnce();
+    expect(runtime.db.query("SELECT outcome, silence_reason FROM run_log ORDER BY id DESC LIMIT 1").get()).toEqual({
+      outcome: "answered",
+      silence_reason: null,
+    });
+    expect(silenceStats(runtime.db).silences).toBe(before);
   });
 
   it("atomically claims pending events (increments attempts)", () => {

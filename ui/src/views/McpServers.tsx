@@ -583,6 +583,7 @@ function LocalServers({ local, ownStart }: { local: LocalMcpServers; ownStart: b
         {local.servers.map((server) => {
           const state = LOCAL_STATES[server.state];
           const trying = start.isPending && start.variables === server.name;
+          const word = server.state === "failed" ? "Try again" : "Start";
           return (
             <li key={server.name}>
               <div>
@@ -595,8 +596,13 @@ function LocalServers({ local, ownStart }: { local: LocalMcpServers; ownStart: b
                 {server.problem ? <p className="wrap">{server.problem}</p> : null}
               </div>
               {ownStart && (server.state === "failed" || server.state === "idle") ? (
-                <Button size="small" disabled={start.isPending} onClick={() => start.mutate(server.name)}>
-                  {trying ? "Starting…" : server.state === "failed" ? "Try again" : "Start"}
+                <Button
+                  size="small"
+                  disabled={start.isPending}
+                  aria-label={trying ? undefined : `${word}: ${server.name}`}
+                  onClick={() => start.mutate(server.name)}
+                >
+                  {trying ? "Starting…" : word}
                 </Button>
               ) : null}
             </li>

@@ -206,11 +206,21 @@ export function installedExecutable(execPath: string = process.execPath): string
   return file;
 }
 
+/** Copy the program. Nothing stays of a copy that a full disk cut short: it would take up what space is left. */
+function copyProgram(from: string, to: string): void {
+  try {
+    copyFileSync(from, to);
+    chmodSync(to, 0o755);
+  } catch (error) {
+    rmSync(to, { force: true });
+    throw error;
+  }
+}
+
 /** Put NEXT in place of EXECUTABLE. The rename is atomic, and a running process keeps its old file. */
 export function swapIn(executable: string, next: string): void {
   const keep = `${previousPath(executable)}.tmp`;
-  copyFileSync(executable, keep);
-  chmodSync(keep, 0o755);
+  copyProgram(executable, keep);
   renameSync(keep, previousPath(executable));
   renameSync(next, executable);
 }
@@ -225,9 +235,12 @@ export function swapBack(executable: string): void {
   const previous = previousPath(executable);
   if (!existsSync(previous)) throw new UpdateError("there is no previous version to go back to");
   const next = `${executable}.rollback`;
-  copyFileSync(previous, next);
-  chmodSync(next, 0o755);
-  swapIn(executable, next);
+  try {
+    copyProgram(previous, next);
+    swapIn(executable, next);
+  } finally {
+    rmSync(next, { force: true });
+  }
 }
 
 const LOCK_STALE_MS = 2 * 3_600_000;

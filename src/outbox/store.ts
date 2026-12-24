@@ -45,13 +45,36 @@ export function enqueueOutbox(
   return row;
 }
 
-/** Atomically claim pending messages by moving them to `sending`. */
+/**
+ * Pending messages with their conversation, and for each conversation its `head`: the oldest message whose
+ * receiver could not be reached at the last try. A refused message holds back no other, and an email holds
+ * back only later ones to the same people.
+ */
+const WAITING = `WITH waiting AS (
+    SELECT id, attempts, updated_at, created_at,
+      json_array(inbox_id, channel = 'external', json_extract(meta, '$.sessionKey'),
+        json_extract(meta, '$.external.to')) AS conversation,
+      attempts > 0 AND json_extract(meta, '$.refusals') IS NULL AS unreached
+    FROM outbox WHERE status = 'pending'),
+  heads AS (
+    SELECT conversation, MIN(CASE WHEN unreached THEN id END) AS head, MAX(created_at) AS newest
+    FROM waiting GROUP BY conversation)`;
+
+/**
+ * Atomically claim pending messages by moving them to `sending`. A conversation keeps its order: while
+ * its receiver cannot be reached, later messages wait behind the oldest one. That one is tried again
+ * when its pause is over, or once as soon as a newer message waits for it.
+ */
 export function claimPendingOutbox(db: Db, limit = 20): OutboxMessage[] {
   return withTransaction(db, () => {
     const pending = db
       .query<OutboxMessage, [number]>(
-        `SELECT * FROM outbox WHERE status = 'pending'
-         AND (attempts = 0 OR julianday(updated_at) + (1 << MIN(attempts, 8)) / 86400.0 <= julianday('now'))
+        `${WAITING}
+         SELECT outbox.* FROM waiting JOIN heads USING (conversation) JOIN outbox USING (id)
+         WHERE (head IS NULL OR id <= head)
+           AND (waiting.attempts = 0
+             OR julianday(waiting.updated_at) + (1 << MIN(waiting.attempts, 8)) / 86400.0 <= julianday('now')
+             OR (id = head AND julianday(newest) > julianday(waiting.updated_at)))
          ORDER BY id ASC LIMIT ?`,
       )
       .all(limit);
@@ -88,7 +111,8 @@ export function finishOutboxAttempt(
   const now = nowIso();
   const status =
     result.type === "uncertain" ? "failed" : result.type === "failed" && result.retry ? "pending" : result.type;
-  const meta = recordOrEmpty(tryParseJson(row.meta));
+  // What went wrong at an earlier try is over.
+  const { error: _error, refusals: _refusals, ...meta } = recordOrEmpty(tryParseJson(row.meta));
   if (result.type === "uncertain") Object.assign(meta, { uncertain: true, uncertainAt: now });
   if (result.type === "failed" && result.refusals > 0) Object.assign(meta, { refusals: result.refusals });
   const updated = db
@@ -100,7 +124,7 @@ export function finishOutboxAttempt(
       status,
       now,
       result.type === "sent" ? now : null,
-      result.type === "sent" ? row.meta : JSON.stringify({ ...meta, error: result.reason }),
+      JSON.stringify(result.type === "sent" ? meta : { ...meta, error: result.reason }),
       row.id,
       row.attempts,
       row.updated_at,

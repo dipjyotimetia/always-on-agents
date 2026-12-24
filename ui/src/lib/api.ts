@@ -3,6 +3,7 @@ import { issueText, routeUrl, type CallArgs, type ResponseOf, type Route } from 
 import type { ErrorCode } from "../../../src/http/ui/types.js";
 import { authHeaders } from "./auth-headers.js";
 import { isRecord, str } from "./guards.js";
+import { noteServerTime } from "./server-time.js";
 
 let unauthorized: () => void = () => {};
 
@@ -31,6 +32,7 @@ async function request(path: string, init: RequestInit): Promise<Response> {
     if (init.signal?.aborted) throw error;
     throw new Error("Cannot reach the server.");
   });
+  noteServerTime(res.headers.get("date"));
   if (res.ok) return res;
   let message = `HTTP ${res.status}`;
   let code: string | undefined;

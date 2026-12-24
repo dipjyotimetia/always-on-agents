@@ -1,4 +1,5 @@
 import type { McpServerConfig, Options } from "@anthropic-ai/claude-agent-sdk";
+import { buildInfo } from "../../core/build-info.js";
 import type { Config } from "../../core/config.js";
 import { serverEnv, type McpServerSpec } from "../../tools/mcp.js";
 import { networkEnv } from "../../core/proxy.js";
@@ -12,6 +13,18 @@ export function sdkSandboxProblem(config: Config, sandbox: string): string | und
   if (config.engine !== "claude-agent-sdk" || sandbox !== "bwrap") return undefined;
   if (Bun.which("socat", { PATH: process.env["PATH"] ?? "" })) return undefined;
   return "ENGINE=claude-agent-sdk needs socat as well as bubblewrap, and socat is not installed";
+}
+
+/** Claude Code, which the SDK starts, is a program of its own and not part of the standalone executable. */
+export function claudeCode(standalone = buildInfo() !== undefined): Pick<Options, "pathToClaudeCodeExecutable"> {
+  const installed = standalone && Bun.which("claude", { PATH: process.env["PATH"] ?? "" });
+  return installed ? { pathToClaudeCodeExecutable: installed } : {};
+}
+
+/** Why every run with the SDK would fail here. */
+export function claudeCodeProblem(config: Config, standalone = buildInfo() !== undefined): string | undefined {
+  if (config.engine !== "claude-agent-sdk" || !standalone || claudeCode(standalone).pathToClaudeCodeExecutable) return;
+  return "ENGINE=claude-agent-sdk needs Claude Code, and there is no `claude` on the PATH of the agent. Install version 2.1.326 or later (https://code.claude.com), run `nightporter service install` again if the agent is a service, because it keeps the PATH of that time, or set ENGINE=native";
 }
 
 /**

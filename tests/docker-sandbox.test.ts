@@ -100,14 +100,27 @@ it("runs the verification baseline in Docker mode", async () => {
   expect(gate?.before?.passed).toBe(true);
 });
 
-it("caps output by bytes on both streams", async () => {
-  const result = await runCommand(
-    { ...config, sandbox: "none", maxToolOutputBytes: 4 },
-    { command: "printf 'ééx'; printf '12345' >&2" },
+it("caps output by bytes on both streams, and keeps the end, where the errors are", async () => {
+  const run = (maxToolOutputBytes: number, command: string) =>
+    runCommand({ ...config, sandbox: "none", maxToolOutputBytes }, { command });
+  const long = await run(1_000, "seq 1 100000; echo 3 tests failed; seq 1 100000 >&2; echo exit 7 >&2");
+  expect(long.truncated).toBe(true);
+  expect(long.stdout).toStartWith("1\n2\n");
+  // Lines are kept whole, and the note counts what is missing.
+  expect(long.stdout).toMatch(/\n\d+\n\n\[587\d{3} bytes left out here\]\n9\d{4}\n/);
+  expect(long.stdout).toEndWith("\n100000\n3 tests failed\n");
+  expect(long.stderr).toEndWith("\n100000\nexit 7\n");
+  expect(Buffer.byteLength(long.stdout)).toBeLessThan(1_050);
+  // One long line keeps what is known of it, and is not cut in the middle of a value.
+  const line = await run(
+    20_000,
+    `printf '{"n":['; for i in $(seq 1 9000); do printf '"value%s",' $i; done; printf '"last"]}'`,
   );
-  expect(result.truncated).toBe(true);
-  expect(result.stdout).toBe("éé");
-  expect(result.stderr).toBe("1234");
+  expect(line.stdout.length).toBeGreaterThan(19_000);
+  expect(line.stdout).toMatch(/"value\d+",\n\[\d+ bytes left out here\]\n"value\d+",/);
+  expect(line.stdout).toEndWith('"last"]}');
+  expect((await run(10_000, "head -c 50000 /dev/zero | tr '\\0' x")).stdout.length).toBeGreaterThan(9_900);
+  expect(await run(5, "printf 'ééx'")).toMatchObject({ stdout: "ééx", truncated: false });
 });
 
 it("says why the executor kept nothing of a command, or did not take it", async () => {

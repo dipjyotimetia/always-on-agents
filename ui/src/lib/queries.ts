@@ -21,7 +21,7 @@ import { thisDevice } from "./alerts.js";
 import { keys } from "./query-keys.js";
 import { usePollInterval } from "./stream-status.js";
 import { useToast } from "./toast.js";
-import { call, errorText } from "./api.js";
+import { ApiError, call, errorText } from "./api.js";
 
 export { keys };
 
@@ -341,7 +341,11 @@ export function useAction<TArgs, TResult>(options: {
       options.onSuccess?.(result, args);
       if (shown.current) options.next?.(result, args);
     },
-    onError: (error) => toast(errorText(error), true),
+    onError: (error) => {
+      toast(errorText(error), true);
+      // Refused because it changed or went away meanwhile: show what is there now, also where no change is announced.
+      if (error instanceof ApiError && error.status < 500) invalidate(client, [keys.dashboard, ...options.invalidates]);
+    },
   });
   const { isPending } = mutation;
   // A button loses the focus while it is disabled: give it back once it works again.

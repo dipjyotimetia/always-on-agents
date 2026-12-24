@@ -4,7 +4,9 @@ import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "./Ago.js";
 import { call } from "../lib/api.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
+import { DENIAL_FORM, forgetForm } from "../lib/drafts.js";
 import { keys, useAction, useMcpNames } from "../lib/queries.js";
+import { useRecordDraft } from "../lib/record-draft.js";
 import { browserHref, formatRoute, sessionHref } from "../lib/route.js";
 import { Field, focusOnce } from "./form.js";
 import { Button, Disclosure, JsonBlock, StatusBadge } from "./primitives.js";
@@ -36,7 +38,11 @@ function Decide({
   card: RefObject<HTMLElement | null>;
 }) {
   /** Null until the operator chooses to say why. */
-  const [reason, setReason] = useState<string | null>(null);
+  const form = useRecordDraft<{ reason: string | null }>(`${DENIAL_FORM}${item.id}`, { reason: null });
+  const { reason } = form.draft;
+  const setReason = (next: string | null) => form.setDraft({ reason: next });
+  // Typed before the operator looked something up: the page opens on it, but the keyboard is not taken there.
+  const [pressed, setPressed] = useState(false);
   const decide = useAction({
     run: (answer: "approved" | "denied" | "always") =>
       call(api.decideApproval, {
@@ -55,6 +61,7 @@ function Decide({
           ? `Approved ${item.toolName}, and added a rule`
           : `Approved ${item.toolName}`,
     invalidates: [keys.approvals, keys.sessions, keys.session(item.sessionKey), keys.rules],
+    onSuccess: () => forgetForm(`${DENIAL_FORM}${item.id}`),
     // This card goes away: a keyboard carries on at the next one, on its title so that Enter decides nothing by accident.
     next: () => {
       const other = card.current?.nextElementSibling ?? card.current?.previousElementSibling;
@@ -77,7 +84,7 @@ function Decide({
               rows={3}
               maxLength={MAX_DENIAL_REASON}
               value={reason}
-              ref={focusOnce}
+              ref={pressed ? focusOnce : undefined}
               onChange={(event) => setReason(event.target.value)}
             />
           </Field>
@@ -113,7 +120,15 @@ function Decide({
           <Button variant="danger" size="large" disabled={busy} onClick={() => decide.mutate("denied")}>
             {handover ? "Skip it" : "Deny"}
           </Button>
-          <Button size="large" variant="ghost" disabled={busy} onClick={() => setReason("")}>
+          <Button
+            size="large"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setPressed(true);
+              setReason("");
+            }}
+          >
             {handover ? "Skip and say why" : "Deny and say why"}
           </Button>
         </div>

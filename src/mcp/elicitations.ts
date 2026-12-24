@@ -138,6 +138,13 @@ export function closeElicitation(db: Db, id: string, reason: string): void {
   ).run(reason.slice(0, 300), nowIso(), id);
 }
 
+/** At the start of the service: the runs that asked ended with the last process, and ask again when they are tried again. */
+export function closeOldElicitations(db: Db): void {
+  db.query(
+    `UPDATE mcp_elicitations SET status = 'failed', error = 'the agent was restarted', updated_at = ? WHERE status IN ('pending','submitting')`,
+  ).run(nowIso());
+}
+
 /** The operator's answers, in the shape the server asked for them. Throws what is missing or not allowed. */
 export function buildInputResponses(manual: JsonObject, answers: unknown): JsonObject {
   if (!isRecord(answers)) throw new McpConfigError("answers must be an object");

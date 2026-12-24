@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import type { ManagedRoutine, RoutineWithLastRun, SchedulesView, TimerRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
@@ -356,11 +355,17 @@ function ManagedForm({
   timeZone: string;
   routine: RoutineWithLastRun | undefined;
 }) {
-  const [cron, setCron] = useState(routine?.cron ?? managed.defaultCron);
+  const form = useRecordDraft(routineForm(managed.name), { cron: routine?.cron ?? managed.defaultCron });
+  const { cron } = form.draft;
+  const client = useQueryClient();
   const save = useAction({
     run: () => call(api.enableRoutine, { params: { name: managed.name }, body: { cron } }),
     success: `${managed.name} runs ${cronWords(cron) ?? cron}`,
     invalidates: [keys.schedules, keys.goals],
+    onSuccess: ({ routine: saved }) => {
+      client.setQueryData<SchedulesView>(keys.schedules, (data) => data && { ...data, ...withRoutine(data, saved) });
+      form.settle({ cron: saved.cron ?? cron });
+    },
   });
   if (managed.setBy)
     return (
@@ -377,12 +382,13 @@ function ManagedForm({
         if (!save.isPending) save.mutate(undefined);
       }}
     >
-      <CronField value={cron} timeZone={timeZone} onChange={setCron} />
+      <CronField value={cron} timeZone={timeZone} onChange={(next) => form.setDraft({ cron: next })} />
       <FormProblem action={save} />
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending}>
           {routine?.status === "active" ? "Save" : "Turn on"}
         </Button>
+        <Unsaved form={form} save={save} />
       </div>
     </form>
   );
@@ -441,7 +447,7 @@ function RoutineDetail({
           {managed ? (
             <>
               <p>{managed.description}</p>
-              <ManagedForm key={routine?.cron} managed={managed} timeZone={data.timeZone} routine={routine} />
+              <ManagedForm managed={managed} timeZone={data.timeZone} routine={routine} />
               {routine ? (
                 <Disclosure summary="What it is told to do">
                   <p className="prose">{routine.instruction}</p>
