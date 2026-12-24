@@ -266,7 +266,7 @@ function WebhookForm({
         <Button type="submit" variant="primary" disabled={save.isPending}>
           {hook ? "Save changes" : "Add webhook"}
         </Button>
-        <Unsaved form={form} />
+        <Unsaved form={form} save={save} />
       </div>
     </form>
   );

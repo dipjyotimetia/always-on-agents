@@ -10,7 +10,7 @@ import type {
 } from "../../../src/http/ui/types.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
-import { Field, Select } from "../components/form.js";
+import { Field, focusOnce, Select } from "../components/form.js";
 import { Badge, Button, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { webUrl } from "../lib/mcp-form.js";
@@ -328,6 +328,7 @@ function KeyForm({ provider, kind, onDone }: { provider: ModelProviderStatus; ki
     >
       <Field label={`${provider.name} ${kind === "plan" ? "subscription token" : "API key"}`} hint={KEY_HINTS[kind]}>
         <input
+          ref={focusOnce}
           type="password"
           value={key}
           onChange={(event) => setKey(event.target.value)}
@@ -414,6 +415,7 @@ function Switch({ provider, engine, onDone }: { provider: ModelProviderStatus; e
         }
       >
         <input
+          ref={focusOnce}
           list={list}
           value={model}
           onChange={(event) => {

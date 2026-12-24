@@ -6,7 +6,7 @@ import { call } from "../lib/api.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
 import { keys, useAction, useMcpNames } from "../lib/queries.js";
 import { browserHref, formatRoute, sessionHref } from "../lib/route.js";
-import { Field } from "./form.js";
+import { Field, focusOnce } from "./form.js";
 import { Button, Disclosure, JsonBlock, StatusBadge } from "./primitives.js";
 
 /** The approval fields a card needs; the dashboard's rows are mapped to it. */
@@ -24,9 +24,6 @@ export type ApprovalItem = Pick<
   | "remember"
 > &
   Partial<Pick<ApprovalRow, "result" | "reason" | "resolvedAt" | "resolvedBy">>;
-
-/** The box appears because it was asked for, so typing can start at once. */
-const focusOnce = (box: HTMLTextAreaElement | null) => box?.focus();
 
 /** The buttons under a waiting call. Deny stays one press; saying why is a second way to do it. */
 function Decide({

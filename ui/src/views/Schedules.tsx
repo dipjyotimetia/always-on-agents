@@ -313,7 +313,7 @@ function RoutineForm({
         <Button type="submit" variant="primary" disabled={save.isPending}>
           Save
         </Button>
-        <Unsaved form={form} />
+        <Unsaved form={form} save={save} />
       </div>
     </form>
   );

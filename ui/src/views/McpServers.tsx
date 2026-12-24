@@ -433,7 +433,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
         <Button type="submit" variant="primary" disabled={save.isPending}>
           {server ? "Save changes" : "Add server"}
         </Button>
-        <Unsaved form={form} />
+        <Unsaved form={form} save={save} />
       </div>
     </form>
   );
