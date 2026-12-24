@@ -401,6 +401,15 @@ describe("local vault", () => {
     const listed = await fetch(`${base}/api/wallet`, { headers });
     const view: unknown = await listed.json();
     expect(isRecord(view) ? view["availableUsd"] : undefined).toBe(2.5);
+    // It was added once, so the audit log says so once.
+    const added = "SELECT actor, detail FROM audit_log WHERE action = 'wallet.fund'";
+    expect(runtime.db.query(added).all()).toEqual([{ actor: "operator-secret", detail: "2.5 USD" }]);
+    const huge = await fetch(`${base}/api/wallet/fund`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ amount: "99999999999" }),
+    });
+    expect([huge.status, await huge.json()]).toEqual([400, { error: "amount is too large", code: "invalid_request" }]);
     const secrets = await fetch(`${base}/api/secrets`, { headers });
     expect(await secrets.text()).not.toContain(SECRET);
     await new Promise<void>((resolve) => server.close(() => resolve()));

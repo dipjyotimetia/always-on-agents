@@ -16,6 +16,7 @@ import { wrapUntrusted } from "../policy/untrusted.js";
 import { readsAttachments } from "../tools/attachments.js";
 import { BROWSER_TOOLS } from "../tools/browser.js";
 import { loadMcpConfig } from "../tools/mcp.js";
+import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
@@ -23,7 +24,14 @@ import { eventLinks, eventsTainted, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { contextNote, withPromptHooks } from "./plugin-hooks.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
-import { finishWithoutModel, logRun, type RunAgentOptions, type RunResult, type RunServices } from "./run.js";
+import {
+  finishWithoutModel,
+  logRun,
+  outOfTime,
+  type RunAgentOptions,
+  type RunResult,
+  type RunServices,
+} from "./run.js";
 import { readDecisions, type Decisions } from "./sdk/approvals.js";
 import { SdkConversation, type QueryImpl, type SavedSession } from "./sdk/conversation.js";
 import { createPermissionGate, createPolicyHook, readsUntrusted } from "./sdk/gate.js";
@@ -174,7 +182,11 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
 
   const onAbort = () => abort.abort();
   opts.signal?.addEventListener("abort", onAbort, { once: true });
-  const wall = setTimeout(onAbort, config.maxWallMsPerRun);
+  let late: Error | undefined;
+  const wall = setTimeout(() => {
+    late = outOfTime(config);
+    abort.abort(late);
+  }, config.maxWallMsPerRun);
   try {
     await conversation.run();
   } catch (caught) {
@@ -182,7 +194,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
       saveAbortedUsage(run, conversation);
       throw caught;
     }
-    if (run.effects.deferredId === undefined) conversation.error = errorMessage(caught);
+    if (run.effects.deferredId === undefined) conversation.error = errorMessage(late ?? caught);
   } finally {
     calls.close();
     clearTimeout(wall);
@@ -354,7 +366,16 @@ function fileTrustHook({ opts: { db, config, sessionKey }, taint }: SdkRun): Hoo
     }
     if (input.tool_name !== "Bash" && !READ_TOOLS.has(input.tool_name)) return {};
     const output = input.hook_event_name === "PostToolUse" ? JSON.stringify(input.tool_response ?? null) : input.error;
-    if (readsAttachments(config, args, output, input.cwd) || readsUntrustedFile(db, config, args, output, input.cwd))
+    const command = stringField(args, "command") ?? "";
+    // A command may name a file in a way that its text does not show, such as through a link.
+    const named = input.tool_name === "Bash" ? namedPaths(command).map((file) => ({ path: file, command })) : [];
+    if (
+      [args, ...named].some(
+        (reads) =>
+          readsAttachments(config, reads, output, input.cwd) ||
+          readsUntrustedFile(db, config, reads, output, input.cwd),
+      )
+    )
       taint.value = true;
     return {};
   };

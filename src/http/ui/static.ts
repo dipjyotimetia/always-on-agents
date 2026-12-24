@@ -144,7 +144,7 @@ export function createUiHandler(
     if (!pathname.startsWith("/ui/assets/")) return false;
     const asset = assets.get(pathname.slice("/ui/assets/".length));
     if (!asset) {
-      send(res, 404, Buffer.from(JSON.stringify({ error: "not found" })), "application/json", {
+      send(res, 404, Buffer.from(JSON.stringify({ error: "not found", code: "not_found" })), "application/json", {
         "cache-control": "no-store",
       });
       return true;

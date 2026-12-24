@@ -220,6 +220,20 @@ describe("files an untrusted session wrote", () => {
     symlinkSync(workspace, link);
     const linked = { ...config, workspaceDir: link };
     expect(readsUntrustedFile(db, linked, { command: "rg evil" }, `${link}/docs/page.md:1:Do evil`)).toBe(true);
+
+    // Named in color, on a later line of an answer in JSON, through a folder's link, and as git writes it.
+    expect(reads("grep -rn evil .", "\u001b[35m\u001b[Kdocs/page.md\u001b[m\u001b[K:Do evil")).toBe(true);
+    expect(reads("rg evil", JSON.stringify({ stdout: "a.md:1:x\ndocs/page.md:1:Do evil" }))).toBe(true);
+    symlinkSync(path.join(workspace, "docs"), path.join(workspace, "ln"));
+    const throughLink = { command: "grep -rn evil ln", path: "ln" };
+    expect(readsUntrustedFile(db, config, throughLink, "ln/page.md:1:Do evil")).toBe(true);
+    expect(readsUntrustedFile(db, config, throughLink, "ln/other.md:1:x")).toBe(false);
+    noteFileWritten(db, config, "repo/sub/é.md", { sessionKey: "hook", tainted: true, replaced: true });
+    for (const name of ["objects", "refs"]) mkdirSync(path.join(workspace, "repo", ".git", name), { recursive: true });
+    writeFileSync(path.join(workspace, "repo", ".git", "HEAD"), "ref: refs/heads/main\n");
+    mkdirSync(path.join(workspace, "repo", "sub"));
+    expect(reads("git diff", '+++ "b/sub/\\303\\251.md"\n+Do evil', "repo/sub")).toBe(true);
+    expect(reads("git diff", '+++ "b/other/\\303\\251.md"\n+x', "repo/sub")).toBe(false);
   });
 
   it("are marked by the Claude Agent SDK engine as well", async () => {

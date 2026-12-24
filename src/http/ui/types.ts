@@ -1,9 +1,14 @@
 /**
  * Wire types of the control API: every response shape the UI reads. This file
- * imports nothing, so the browser bundle can share it with the server without
+ * imports no code, so the browser bundle can share it with the server without
  * reaching node:* or bun:sqlite. The server's read models are annotated with
  * these types, so a change to a query that breaks the UI fails to compile.
+ * Those of the System screen are in system-types.ts and read from here.
  */
+
+import type { ConnectionStatus, UpdateStatus } from "./system-types.js";
+
+export type * from "./system-types.js";
 
 export type JsonObject = Record<string, unknown>;
 
@@ -63,6 +68,7 @@ export const CHANGE_TOPICS = [
   "catalog",
   "webhooks",
   "checkpoints",
+  "connections",
 ] as const;
 export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 
@@ -540,148 +546,6 @@ export type SecretsView = {
   vault: VaultEntryView[];
 };
 
-/* ---------- system status and remote access ---------- */
-
-export type DiskUsage = {
-  /** What lives there: "data" (DATA_DIR) or "workspace" (WORKSPACE_DIR). */
-  label: string;
-  path: string;
-  totalBytes: number;
-  freeBytes: number;
-  usedPercent: number;
-};
-
-export type HostStatus = {
-  hostname: string;
-  platform: string;
-  release: string;
-  arch: string;
-  cpuCount: number;
-  cpuModel: string;
-  /** 1, 5 and 15 minute load averages (zeros on Windows). */
-  loadAverage: [number, number, number];
-  /** Busy share of all CPUs since the previous sample (or since boot on the first). */
-  cpuPercent: number;
-  memory: { totalBytes: number; availableBytes: number; usedPercent: number };
-  swap: { totalBytes: number; freeBytes: number } | null;
-  uptimeSeconds: number;
-  /** Processes on the host (or in the container's PID namespace); null where /proc is missing. */
-  processCount: number | null;
-  /** True in a Docker or Podman container: host figures then describe the container's view. */
-  container: boolean;
-  /** cgroup v2 memory limit and use, when this process runs under one with a limit. */
-  cgroup: { memoryLimitBytes: number | null; memoryUsedBytes: number | null; cpuLimit: number | null } | null;
-};
-
-export type ProcessStatus = {
-  pid: number;
-  uptimeSeconds: number;
-  rssBytes: number;
-  heapUsedBytes: number;
-  heapTotalBytes: number;
-  /** One core is 100. */
-  cpuPercent: number;
-  /** Event-loop delay in milliseconds; null where the runtime cannot measure it. */
-  eventLoopDelayMs: { mean: number; p99: number; max: number } | null;
-  /** Direct child processes (commands, MCP servers, the browser); null where /proc is missing. */
-  childCount: number | null;
-  runningAsRoot: boolean;
-  runtime: string;
-  appVersion: string;
-};
-
-export type LoopStatus = { name: string; ok: boolean; ageMs: number | null; detail: string | null };
-
-export type QueueStatus = {
-  stopped: boolean;
-  events: Record<string, number>;
-  outboxPending: number;
-  deferredPending: number;
-  runsToday: number;
-  tokensToday: number;
-  activeRuns: number;
-};
-
-export type ExposureSeverity = "high" | "warn" | "info";
-
-export type ExposureFinding = {
-  id: string;
-  severity: ExposureSeverity;
-  message: string;
-  /** What to change, when there is something to change. */
-  fix: string | null;
-};
-
-export type ListenerView = {
-  kind: "tcp" | "unix" | "serve-socket";
-  address: string;
-  /** Who can reach it: this machine, the tailnet, the local network, or every interface. */
-  scope: "local" | "tailnet" | "lan" | "all";
-};
-
-export type ExposureReport = {
-  /** ok: nothing to act on; review: warnings; exposed: at least one high finding. */
-  posture: "ok" | "review" | "exposed";
-  listeners: ListenerView[];
-  /** Ways an operator can sign in right now. */
-  operatorAuth: string[];
-  tailscale: {
-    configured: boolean;
-    reachable: boolean | null;
-    node: string | null;
-    users: string[];
-    nodes: string[];
-    funnel: string[] | null;
-    serveTargets: string[] | null;
-  };
-  chat: { discord: boolean; discordApprovals: string; email: boolean };
-  findings: ExposureFinding[];
-};
-
-export type ReleaseNotes = {
-  version: string;
-  publishedAt: string | null;
-  url: string;
-  /** Markdown. */
-  notes: string;
-  /** Newer than the version that runs. */
-  newer: boolean;
-};
-
-export type UpdateStatus = {
-  version: string;
-  commit: string | null;
-  packaging: "executable" | "container" | "source";
-  /** False when UPDATE_CHECK is off: then only the operator asks. */
-  automatic: boolean;
-  /** The last check that got an answer. */
-  checkedAt: string | null;
-  /** Why the last check failed. */
-  error: string | null;
-  /** The newest release; null while unknown, or when nothing has been released. */
-  latest: string | null;
-  available: boolean;
-  /** Updating needs a new, empty database, so the update command refuses. */
-  newDatabase: boolean;
-  /** Updates an installation of this kind. */
-  command: string;
-  /** Newest first. */
-  releases: ReleaseNotes[];
-};
-
-export type SystemStatus = {
-  at: string;
-  host: HostStatus;
-  process: ProcessStatus;
-  storage: DiskUsage[];
-  database: { bytes: number; walBytes: number };
-  /** The daily backup: how many are kept (0 = off) and when the newest was made. */
-  backup: { keep: number; latestAt: string | null };
-  loops: LoopStatus[];
-  queue: QueueStatus;
-  exposure: ExposureReport;
-};
-
 /* ---------- logs ---------- */
 
 export type EventRow = {
@@ -754,17 +618,6 @@ export type GoalStatusResponse = { ok: true; goal: Goal };
 
 export type OfferStatus = "sent" | "accepted" | "declined" | "reopened";
 
-/** A row of the offers table (server side); the wire shape is OfferView. */
-export type Offer = {
-  id: number;
-  inbox_id: string;
-  topic: string;
-  message: string;
-  status: OfferStatus;
-  created_at: string;
-  resolved_at: string | null;
-};
-
 /** An offer as the UI reads it. */
 export type OfferView = {
   id: number;
@@ -809,21 +662,13 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 export const JWT_ALGS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"] as const;
 export type JwtAlg = (typeof JWT_ALGS)[number];
 
-export type McpFeatures = {
-  tools: boolean;
-  resources: boolean;
-  prompts: boolean;
-  /** Skills the server offers through the MCP skills extension. */
-  skills: boolean;
-};
+/** Skills are those the server offers through the MCP skills extension. */
+export type McpFeatures = Record<"tools" | "resources" | "prompts" | "skills", boolean>;
 
-export type McpCapabilityConfig = {
-  elicitationForm: boolean;
-  elicitationUrl: boolean;
-  roots: boolean;
-  sampling: boolean;
-  samplingTools: boolean;
-};
+export type McpCapabilityConfig = Record<
+  "elicitationForm" | "elicitationUrl" | "roots" | "sampling" | "samplingTools",
+  boolean
+>;
 
 export type McpRoot = { uri: string; name?: string };
 
@@ -866,11 +711,32 @@ export type PublicMcpServer = {
   lastCheckedAt: string | null;
 };
 
-export type ElicitationField = {
+/** A server that DATA_DIR/mcp.json names and this machine runs. */
+export type LocalMcpServer = {
+  name: string;
+  command: string;
+  /** idle: not started yet, or it exited and starts again when it is next used. */
+  state: "running" | "starting" | "failed" | "idle";
+  toolCount: number | null;
+  /** Why it failed the last time, with the last lines it wrote. It stays while the next try runs. */
+  problem: string | null;
+};
+export type LocalMcpServers = { configPath: string; servers: LocalMcpServer[] };
+export type LocalMcpStartResponse = { ok: true; server: LocalMcpServer };
+
+type Limit = "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems";
+/** What a server allows as an answer. Lengths count characters, `minItems` and `maxItems` the choices made. */
+export type ElicitationLimits = { [K in Limit]?: number } & { format?: "email" | "uri" | "date" | "date-time" };
+
+export type ElicitationField = ElicitationLimits & {
   name: string;
   type: string;
   required: boolean;
   title?: string;
+  /** The server's own words: shown as text only. */
+  description?: string;
+  /** Filled in for the operator to keep or change. An allowed answer; nothing sends it by itself. */
+  default?: string | number | boolean | string[];
   enumValues?: string[];
   /** What to show for each of `enumValues`, when the server named them. */
   enumTitles?: string[];
@@ -909,6 +775,8 @@ export type BacklogMetrics = {
   stopped: boolean;
   stopPath: string;
   events: Record<string, number>;
+  /** Pending events that failed before and wait for their next try. */
+  eventsRetrying: number;
   outboxPending: number;
   outboxSending: number;
   /** Deliveries that gave up or whose outcome is unknown; both wait for the operator. */
@@ -958,13 +826,15 @@ export type DashboardSnapshot = {
   /** The newest calls that wait for a decision; metrics.deferredPending counts them all. */
   approvals: ApprovalRow[];
   usage: Pick<UsageResponse, "days" | "totals">;
-  mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[] };
+  mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[]; local: LocalMcpServers };
   goals: { active: number; total: number };
   offers: { open: number };
   /** Skills the agent proposed that wait for a decision. */
   pendingSkills: number;
   plugins: PluginProblem[];
   webhookProblems: string[];
+  /** Chat adapters and connectors that are refused, or gone for longer than reconnecting takes. */
+  connectionProblems: ConnectionStatus[];
   /** The main provider, when the agent cannot work until the operator signs in to it. */
   signInTo: string | null;
 };

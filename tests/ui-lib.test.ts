@@ -9,7 +9,17 @@ import type {
 } from "../src/http/ui/types.js";
 import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
 import { decidedBy, describeCall, eventSummary, summaryText } from "../ui/src/lib/describe-call.js";
-import { draftFrom, elicitationAnswers, saveBody, webUrl } from "../ui/src/lib/mcp-form.js";
+import {
+  draftFrom,
+  elicitationAnswers,
+  fromLocalTime,
+  inputLimits,
+  limitsText,
+  saveBody,
+  startingAnswers,
+  toLocalTime,
+  webUrl,
+} from "../ui/src/lib/mcp-form.js";
 import { actorName, auditWords } from "../ui/src/lib/audit.js";
 import { addCondition, routineBody, routineDraft, startsWhen } from "../ui/src/lib/routine-form.js";
 import { createBackoff } from "../ui/src/lib/backoff.js";
@@ -329,6 +339,37 @@ describe("transcript", () => {
     expect(countMessage([sent, { role: "assistant", content: "yes" }, sent], "yes")).toBe(2);
     expect(messageText(wrapped({ type: "approval_result", decision: "expired" }))).toContain("expired");
   });
+
+  it("shows why a call was denied, and what an approved one gave", () => {
+    const decided = (result: object) => ({ role: "user", content: wrapped({ type: "approval_result", ...result }) });
+    const asked = (id: string, deferred: string) => [
+      { role: "assistant", content: "", toolCalls: [{ id, name: "run_command", arguments: { command: "ls" } }] },
+      { role: "tool", toolCallId: id, content: `deferred:${deferred} (waiting for operator approval; end this run)` },
+    ];
+    const items = buildTranscript([
+      ...asked("c1", "a1"),
+      decided({ deferredId: "a1", decision: "denied", reason: "Use printf" }),
+      ...asked("c2", "a2"),
+      decided({
+        deferredId: "a2",
+        decision: "approved",
+        ok: true,
+        result: { tool: "run_command", output: "exit: 0\nstdout:\nhi" },
+      }),
+      ...asked("c3", "a3"),
+      decided({ deferredId: "a3", decision: "approved", ok: false, result: { error: "no such folder" } }),
+      ...asked("c4", "a4"),
+    ]);
+    expect(items.map((item) => (item.kind === "tool" ? item.result : item.text))).toEqual([
+      "Not run: the approval was denied.",
+      "You denied the pending action: Use printf",
+      "exit: 0\nstdout:\nhi",
+      "You approved the pending action.",
+      "no such folder",
+      "You approved the pending action, but it failed: no such folder",
+      expect.stringContaining("waiting for operator approval"),
+    ]);
+  });
 });
 
 describe("reconnect backoff", () => {
@@ -520,10 +561,11 @@ describe("notices", () => {
     servers: AttentionSource["mcp"]["servers"] = [],
   ): AttentionSource => ({
     metrics: { ...metrics, ...over },
-    mcp: { servers, elicitations: [] },
+    mcp: { servers, elicitations: [], local: { servers: [] } },
     pendingSkills: 0,
     plugins: [],
     webhookProblems: [],
+    connectionProblems: [],
     signInTo: null,
     update: null,
     brain: "anthropic",
@@ -534,6 +576,22 @@ describe("notices", () => {
       attention({ ...snapshot(), update: { latest: "0.2.0", newDatabase } }).at(-1);
     expect(last(false)).toMatchObject({ title: "Version 0.2.0 is available", tone: "info", href: "#/system/updates" });
     expect(last(true)?.detail).toContain("cannot open your current data");
+  });
+
+  it("names a server of mcp.json that could not start", () => {
+    const local = {
+      servers: [
+        { name: "files", problem: null },
+        { name: "github", problem: "Connection closed. It wrote: Error: no token" },
+      ],
+    };
+    const [notice, ...others] = attention({
+      ...snapshot({ events: {}, outboxFailed: 0 }),
+      mcp: { servers: [], elicitations: [], local },
+    });
+    expect(others).toEqual([]);
+    expect(notice).toMatchObject({ title: "MCP server github could not start", href: "#/mcp" });
+    expect(notice?.detail).toContain("no token");
   });
 
   it("lists what waits and links to where it is handled", () => {
@@ -556,6 +614,18 @@ describe("notices", () => {
     // One notice is enough: the day is over for background work, whatever the hour says.
     expect(ids({ hourlyLimitReached: true, backgroundPaused: true })).not.toContain("background-hour");
     expect(attention(snapshot({ suspiciousCalls: 2 }))[0]).toMatchObject({ id: "suspicious", href: "#/audit/flagged" });
+  });
+
+  it("says that a chat connection is lost, and whether it comes back by itself", () => {
+    const lost = { id: "discord", name: "Discord", since: "2026-01-02T03:04:05Z", reason: "HTTP 503", refused: false };
+    const shown = (over: Partial<typeof lost>) =>
+      attention({ ...snapshot(), connectionProblems: [{ ...lost, ...over }] })[0];
+    expect(shown({})).toMatchObject({ tone: "warn", detail: expect.stringMatching(/keep trying.*HTTP 503/) });
+    expect(shown({ refused: true, reason: "Set DISCORD_BOT_TOKEN." })).toMatchObject({
+      tone: "bad",
+      detail: "Set DISCORD_BOT_TOKEN.",
+      href: "#/system/connections",
+    });
   });
 
   it("names skills, plugins and webhooks that need a look", () => {
@@ -729,6 +799,12 @@ describe("checkpoint patches", () => {
     ]);
     expect(files.get("logo.png")).toEqual([]);
   });
+
+  it("reads the names that git puts in quotes", () => {
+    const header = String.raw`diff --git "a/say \"hi\"\t\\\001é.txt" "b/say \"hi\"\t\\\001é.txt"`;
+    const files = splitPatch([header, "@@ -0,0 +1 @@", "+x"].join("\n"));
+    expect([...files.keys()]).toEqual(['say "hi"\t\\\x01é.txt']);
+  });
 });
 
 describe("MCP server form", () => {
@@ -764,6 +840,32 @@ describe("MCP server form", () => {
     expect(saveBody({ ...draftFrom(server), token: " new " })).toMatchObject({ token: "new" });
     expect(saveBody({ ...draftFrom(server), token: "new", authType: "none" })).not.toHaveProperty("token");
     expect(saveBody(draftFrom(null))).not.toHaveProperty("id");
+  });
+
+  it("starts a server's question with its defaults and says its limits", () => {
+    const field = { name: "n", type: "string", required: true };
+    const fields = [
+      { ...field, default: "Ada", minLength: 2, maxLength: 20 },
+      { ...field, name: "seats", type: "integer", default: 2, minimum: 0.5, maximum: 8 },
+      { ...field, name: "tags", type: "array", multiple: true, enumValues: ["x"], default: ["x"], minItems: 1 },
+      { ...field, name: "at", format: "date-time" as const },
+      { ...field, name: "empty" },
+    ];
+    const requests = [{ key: "a", method: "elicitation/create", fields }];
+    const start = startingAnswers(requests);
+    expect(start).toEqual({ a: { n: "Ada", seats: "2", tags: ["x"] } });
+    expect(elicitationAnswers(requests, start, "decline")).toEqual({ a: { action: "decline" } });
+    expect(fields.map(limitsText)).toEqual([
+      "2 to 20 characters.",
+      "A whole number, 0.5 to 8.",
+      "At least 1 choice.",
+      "A date and time, in this device's time zone.",
+      "",
+    ]);
+    expect(fields.map(inputLimits)).toEqual([{ minLength: 2, maxLength: 20 }, { step: 1, min: 1, max: 8 }, {}, {}, {}]);
+    expect(new Date(toLocalTime("2026-01-31T09:30:00+11:00")).getTime()).toBe(Date.UTC(2026, 0, 30, 22, 30));
+    expect(fromLocalTime(toLocalTime("2026-01-30T22:30:00Z"))).toBe("2026-01-30T22:30:00.000Z");
+    expect(fromLocalTime("")).toBe("");
   });
 
   it("answers or declines every request, and only links to web addresses", () => {

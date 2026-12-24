@@ -26,6 +26,7 @@ import { BROWSER_TOOLS, browserTarget, type BrowserManager, type BrowserTarget }
 import { checkpoint } from "../../tools/checkpoint.js";
 import { resolveForRead, resolveForSearch, resolveForWrite } from "../../tools/fs.js";
 import { startsGit, untrustedGitDir } from "../../tools/git-safety.js";
+import { holdToReadable } from "../../tools/read-command.js";
 import { commandsReachNetwork, resolveSandbox, workspaceCwd } from "../../tools/sandbox.js";
 import { assertPublicUrl } from "../../tools/web.js";
 import { errorMessage } from "../../util/errors.js";
@@ -246,7 +247,8 @@ function precheck(
     ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
     ...(name === "Bash" && cwd !== undefined ? { cwd: commandFolder(opts.config.workspaceDir, cwd) } : {}),
   };
-  const decided = evaluatePolicy(opts.policy, call);
+  // Raised before the standing rules are applied, so that one of those can still allow this exact command.
+  const decided = holdToReadable(opts, evaluatePolicy(opts.policy, call), input, cwd);
   const ruled = opts.db ? applyStandingRules(opts.db, decided, call) : decided;
   const verdict = refuseProgressNote(ruled, call, opts.startedBy);
   if (ALWAYS_DEFERS.has(name) && verdict.decision === "ask") return { ...verdict, decision: "allow" };

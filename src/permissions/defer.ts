@@ -4,6 +4,7 @@ import { insertEvent } from "../inbox/store.js";
 import { MAX_DENIAL_REASON } from "../http/ui/types.js";
 import { recordAudit } from "../ops/audit.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { startAndEnd } from "../util/text.js";
 import { currentTraceParent } from "../ops/telemetry/spans.js";
 
 export type DeferredCall = {
@@ -71,6 +72,17 @@ export function pendingApprovalIds(db: Db): string[] {
 
 export class ApprovalConflict extends Error {}
 
+/** For a decision that came too late: what happened to the call instead. */
+export function tooLate({ status }: Pick<DeferredCall, "status">): ApprovalConflict {
+  const happened =
+    status === "denied"
+      ? "it was denied"
+      : status === "pending" || status === "expired"
+        ? "it expired or was dropped"
+        : "it was approved";
+  return new ApprovalConflict(`this approval is no longer pending: ${happened}`);
+}
+
 /** Why the operator said no, in their words. */
 export function denialReason(row: DeferredCall): string | undefined {
   if (row.status !== "denied" || row.result_json === null) return undefined;
@@ -110,7 +122,7 @@ export function resolveDeferredCall(db: Db, opts: Decision): DeferredCall {
       opts.id,
       now,
     );
-  if (result.changes !== 1) throw new ApprovalConflict("deferred call is no longer pending");
+  if (result.changes !== 1) throw tooLate(row);
   const resolved = getDeferredCall(db, opts.id);
   if (!resolved) throw new ApprovalConflict("unknown deferred call");
   return resolved;
@@ -120,6 +132,9 @@ export function resolveDeferredCall(db: Db, opts: Decision): DeferredCall {
 export function claimExecution(db: Db, id: string): boolean {
   return db.query("INSERT OR IGNORE INTO deferred_execution_attempts (deferred_id) VALUES (?)").run(id).changes > 0;
 }
+
+/** What a call returned, short enough for the prompt of the run that goes on with it, which holds 20,000 characters. */
+export const keptOutput = (output: string): string => startAndEnd(output, 18_000);
 
 export function markDeferredExecuted(db: Db, id: string, result: unknown): void {
   db.query(

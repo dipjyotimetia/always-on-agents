@@ -1,3 +1,4 @@
+import { getBacklogMetrics } from "../src/ops/metrics.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
@@ -455,6 +456,19 @@ describe("control API", () => {
         body: "{}",
       });
       expect(twice.status).toBe(409);
+      // Between two tries it waits again, but the Logs filter tells it from one that was never tried.
+      const listed = async (status: string) =>
+        z
+          .object({ events: z.array(z.object({ id: z.number(), status: z.string() })) })
+          .parse(await (await fetch(`${base}/api/events?status=${status}`, { headers: operator })).json()).events;
+      expect(await listed("failed")).toEqual([]);
+      runtime.db
+        .prepare("UPDATE events SET status = 'running', attempts = 1, max_attempts = 3 WHERE id = ?")
+        .run(dead.id);
+      markEventsFailed(runtime.db, [dead.id], "boom");
+      expect(await listed("failed")).toEqual([{ id: dead.id, status: "failed" }]);
+      expect((await listed("pending")).map((event) => event.id)).not.toContain(dead.id);
+      expect(getBacklogMetrics(runtime.db, runtime.config).eventsRetrying).toBe(1);
       expect((await fetch(`${base}/api/%zz`, { headers: operator })).status).toBe(400);
       const ghost = await fetch(`${base}/api/approvals/nope`, {
         method: "POST",

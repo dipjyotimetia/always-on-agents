@@ -13,6 +13,8 @@ AGENTMAIL_INBOX_ID=my-agent@agentmail.to
 # AGENTMAIL_ALLOWED_SENDERS=you@example.com,@yourcompany.com
 ```
 
+On a native installation, `nightporter config set AGENTMAIL_INBOX_ID=my-agent@agentmail.to AGENTMAIL_API_KEY` asks for the key and saves both. In a script, add `--stdin` and pipe the key in.
+
 For the EU region, also set `AGENTMAIL_BASE_URL=https://api.agentmail.eu` and `AGENTMAIL_WEBSOCKET_URL=wss://ws.agentmail.eu`. `AGENTMAIL_API_KEY_FILE` reads the key from a file.
 
 Restart the service. `nightporter doctor --json` shows the inbox, whether the websocket is on, the poll interval and the allowed senders.
@@ -20,6 +22,8 @@ Restart the service. `nightporter doctor --json` shows the inbox, whether the we
 ## How mail arrives
 
 The connector checks the inbox every minute and subscribes to AgentMail's websocket so new mail is picked up within seconds. Both are outbound connections, so no public endpoint is needed. Set `AGENTMAIL_WEBSOCKET_URL` empty to poll only. Mail that arrived before the first start is not replayed.
+
+When the inbox cannot be checked for more than two minutes, or AgentMail refuses the key, **Overview** in the control UI says so, and **System** and `nightporter doctor` show since when and why.
 
 ## Mail that does not reach the agent
 

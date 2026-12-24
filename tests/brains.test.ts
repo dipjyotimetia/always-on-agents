@@ -4,7 +4,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type OpenAI from "openai";
-import type { GenerateContentParameters } from "@google/genai";
+import {
+  BlockedReason,
+  FinishReason,
+  type GenerateContentParameters,
+  type GenerateContentResponse,
+} from "@google/genai";
 import { createAnthropicBrain } from "../src/agent/brains/anthropic.js";
 import { createGeminiBrain } from "../src/agent/brains/gemini.js";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
@@ -15,6 +20,9 @@ import { loadConfig } from "../src/core/config.js";
 import { getTokensToday } from "../src/core/budgets.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { createRuntime } from "../src/runtime/runtime.js";
+import { startScriptedModel } from "./helpers/scripted-model.js";
+import { errorMessage } from "../src/util/errors.js";
+import { failureKind, RequestDeclined } from "../src/util/failures.js";
 
 const PREFIX = "# Agent instructions\n\nlayout stable";
 const messages: AgentMessage[] = [
@@ -31,6 +39,8 @@ const messages: AgentMessage[] = [
   { role: "tool", toolCallId: "c1", content: "file" },
   { role: "tool", toolCallId: "c2", content: "silence:done" },
 ];
+
+const EMPTY_GEMINI = { text: undefined, functionCalls: undefined, usageMetadata: {}, candidates: [] };
 
 describe("official SDK brains", () => {
   it("report the model the provider names, next to the one that was configured", async () => {
@@ -282,6 +292,111 @@ describe("official SDK brains", () => {
       expect(() => resolveBrainKind(loadConfig({ ...blank, brain: "gemini" }))).toThrow(/GEMINI_API_KEY/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("answers that are none", () => {
+  const ask = { messages: [{ role: "user" as const, content: "hello" }], tools: [] };
+
+  it("tells what a server said, or that it is no API, instead of failing on the reply", async () => {
+    let answer = () => Response.json({ error: { message: "the model is loading", code: 503 } });
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => answer() });
+    const at = { apiKey: "k", baseUrl: `http://127.0.0.1:${server.port}` };
+    try {
+      const openai = createOpenAiBrain({ ...at, model: "local" });
+      const loading: unknown = await openai.complete(ask).catch((error: unknown) => error);
+      expect(errorMessage(loading)).toBe("the model is loading");
+      expect(failureKind(loading)).toBe("outage");
+      answer = () => new Response("<html>a dashboard</html>", { headers: { "content-type": "text/html" } });
+      await expect(openai.complete(ask)).rejects.toThrow("check OPENAI_BASE_URL");
+      const anthropic = createAnthropicBrain({ ...at, model: "claude" });
+      await expect(anthropic.complete(ask)).rejects.toThrow("check ANTHROPIC_BASE_URL");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  it("does not take a declined request for a model with nothing to say", async () => {
+    const gemini = (reply: Partial<GenerateContentResponse>) =>
+      createGeminiBrain({
+        model: "gemini",
+        client: { models: { generateContent: () => Promise.resolve({ ...EMPTY_GEMINI, ...reply }) } },
+      }).complete(ask);
+    await expect(gemini({ candidates: [{ finishReason: FinishReason.SAFETY }] })).rejects.toThrow(RequestDeclined);
+    await expect(gemini({ promptFeedback: { blockReason: BlockedReason.PROHIBITED_CONTENT } })).rejects.toThrow(
+      RequestDeclined,
+    );
+    // The call was written wrong, so the event is tried again.
+    const malformed: unknown = await gemini({
+      candidates: [{ finishReason: FinishReason.MALFORMED_FUNCTION_CALL }],
+    }).catch((error: unknown) => error);
+    expect(errorMessage(malformed)).toContain("MALFORMED_FUNCTION_CALL");
+    expect(failureKind(malformed)).toBe("error");
+    expect(await gemini({ candidates: [{ finishReason: FinishReason.STOP }] })).toMatchObject({ content: "" });
+
+    const filtered = createOpenAiBrain({
+      model: "gpt",
+      client: {
+        chat: {
+          completions: {
+            create: () =>
+              Promise.resolve({
+                id: "c",
+                object: "chat.completion",
+                created: 0,
+                model: "gpt",
+                choices: [
+                  {
+                    index: 0,
+                    finish_reason: "content_filter",
+                    logprobs: null,
+                    message: { role: "assistant", content: null, refusal: null },
+                  },
+                ],
+              }),
+          },
+        },
+      },
+    });
+    await expect(filtered.complete(ask)).rejects.toThrow(RequestDeclined);
+  });
+});
+
+describe("a call whose arguments are no JSON", () => {
+  it("does not run with what is left of them", async () => {
+    const model = startScriptedModel();
+    const root = mkdtempSync(path.join(tmpdir(), "nightporter-brain-"));
+    const runtime = createRuntime({
+      config: {
+        dataDir: path.join(root, "data"),
+        workspaceDir: path.join(root, "workspace"),
+        brain: "openai",
+        openaiApiKey: "k",
+        openaiBaseUrl: model.url,
+        openaiModel: "scripted",
+        sandbox: "none",
+      },
+    });
+    try {
+      const text = [
+        'CALL set_followup {"inSeconds": 86400, "note": "renew the passport}',
+        "CALL list_goals",
+        "CALL list_goals null",
+        "SAY done",
+      ].join("\n");
+      insertEvent(runtime.db, { source: "cli", sourceId: "1", sessionKey: "s", payload: { text } });
+      await runtime.runOnce();
+      expect(model.toolResults()).toEqual([
+        "not run: the arguments are not a valid JSON object. Send the call again.",
+        "no goals",
+        "no goals",
+      ]);
+      expect(runtime.db.query("SELECT id FROM timers WHERE kind = 'followup'").all()).toEqual([]);
+    } finally {
+      await runtime.close();
+      await model.stop();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

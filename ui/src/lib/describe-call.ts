@@ -288,6 +288,12 @@ function readCut(payload: string): Record<string, unknown> {
   return out;
 }
 
+/** An event's payload, or as much of it as is there. */
+export function readPayload(payload: string): Record<string, unknown> {
+  const whole = parse(payload);
+  return Object.keys(whole).length > 0 ? whole : readCut(payload);
+}
+
 /** What a service sent, from the object it is about: an issue, a pull request, a message. */
 function subjectOf(data: Record<string, unknown>): string | undefined {
   for (const value of [
@@ -307,8 +313,7 @@ function subjectOf(data: Record<string, unknown>): string | undefined {
 
 /** One line for an inbox event: what was said or happened, not its JSON. */
 export function eventSummary(payload: string): string {
-  const whole = parse(payload);
-  const data = Object.keys(whole).length > 0 ? whole : readCut(payload);
+  const data = readPayload(payload);
   const type = str(data, "type");
   const line =
     type === "approval" || type === "approval_result"

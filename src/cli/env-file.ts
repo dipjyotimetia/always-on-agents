@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { operatorConfigDir, secretStore } from "../core/config.js";
+import { defaultDataDir, operatorConfigDir, secretStore } from "../core/config.js";
 import { readSealedFile, writeSealedFile, type SecretStore } from "../core/sealed-file.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord } from "../util/json.js";
@@ -90,7 +90,7 @@ function sealedSettings(
 ): { store: SecretStore; file: string } {
   const pick = (name: string) => env[name]?.trim() || plain.get(name);
   const key = { VAULT_KEY: pick("VAULT_KEY"), VAULT_KEY_FILE: pick("VAULT_KEY_FILE") };
-  const store = secretStore(path.resolve(plain.get("DATA_DIR") || env["DATA_DIR"] || "./data"), key);
+  const store = secretStore(path.resolve(plain.get("DATA_DIR") || env["DATA_DIR"] || defaultDataDir()), key);
   return { store, file: path.join(store.secretsDir, "settings.sealed") };
 }
 

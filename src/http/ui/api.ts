@@ -37,7 +37,6 @@ import {
   type SessionEventRow,
   type SessionListRow,
   type SessionRunRow,
-  type TimerRow,
   type TranscriptEntry,
   type UsageResponse,
   type WalletView,
@@ -51,6 +50,7 @@ import { listVault } from "../../vault/store.js";
 import { inboxAccount, walletView } from "../../wallet/ledger.js";
 import { loadSecretCatalog } from "../../secrets/catalog.js";
 import { findRoutine, listRoutineHistory, listRoutines, type Routine } from "../../timers/routines.js";
+import { listTimers } from "../../timers/store.js";
 import { errorMessage, InputError } from "../../util/errors.js";
 import { traceUrl } from "../../ops/telemetry/spans.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson, type JsonObject } from "../../util/json.js";
@@ -123,12 +123,21 @@ function sessionsMatching(db: Db, query: string): Map<string, number | null> {
   const named = db
     .query<{ key: string }, [string, string]>(
       `SELECT session_key AS key FROM sessions WHERE session_key LIKE ?1 ESCAPE '\\' OR compact_summary LIKE ?1 ESCAPE '\\'
-     UNION SELECT session_key FROM events WHERE session_key IS NOT NULL AND payload LIKE ?2 ESCAPE '\\'`,
+     UNION SELECT session_key FROM events WHERE session_key IS NOT NULL AND payload LIKE ?2 ESCAPE '\\'
+       -- Of a message only what it says: each one also holds the words "operator" and "message".
+       AND CASE WHEN json_valid(payload) AND payload ->> '$.type' = 'operator_message'
+         THEN payload ->> '$.text' LIKE ?1 ESCAPE '\\' ELSE 1 END`,
     )
     .all(anywhere(query), anywhereInJson(query));
   for (const { key } of named) if (!found.has(key)) found.set(key, null);
   return found;
 }
+
+/** Conversations whose first message still waits, is being worked on or could not be handled: no run has saved them yet. */
+const UNANSWERED = `(SELECT session_key, inbox_id, 0 AS tainted, MAX(created_at) AS updated_at, NULL AS compact_summary
+     FROM events e WHERE status IN ('pending','running','dead') AND session_key IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM sessions WHERE session_key = e.session_key)
+     GROUP BY session_key)`;
 
 /** Conversations, newest first. With SEARCH, only those that say it, looked for in all of them. */
 export function listSessions(db: Db, limit = 100, cursor?: string, search?: string): Page<SessionListRow> {
@@ -138,21 +147,26 @@ export function listSessions(db: Db, limit = 100, cursor?: string, search?: stri
     ...(after ? ["(s.updated_at, s.session_key) < (?, ?)"] : []),
     ...(found ? ["s.session_key IN (SELECT value FROM json_each(?))"] : []),
   ];
-  // updated_at sits behind the transcript in each row, so the order comes from an index (READ_INDEXES in core/db.ts).
-  const rows = db
-    .query<Omit<SessionListRow, "title" | "match">, (string | number)[]>(
-      `SELECT s.session_key AS sessionKey, s.tainted, s.updated_at AS updatedAt,
+  const listed = (sessions: string) =>
+    db
+      .query<Omit<SessionListRow, "title" | "match">, (string | number)[]>(
+        `SELECT s.session_key AS sessionKey, s.tainted, s.updated_at AS updatedAt,
             substr(COALESCE(s.compact_summary, ''), 1, 240) AS summary,
             (SELECT ROUND(COALESCE(SUM(cost_usd), 0), 4) FROM run_log r
               WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id) AS costUsd,
             (SELECT outcome FROM run_log r WHERE r.session_key = s.session_key AND r.inbox_id = s.inbox_id
               ORDER BY r.id DESC LIMIT 1) AS lastOutcome,
             (SELECT COUNT(*) FROM deferred_calls d WHERE d.session_key = s.session_key AND d.status = 'pending') AS pendingApprovals
-     FROM sessions s
+     FROM ${sessions} s
      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
      ORDER BY s.updated_at DESC, s.session_key DESC LIMIT ?`,
-    )
-    .all(...(after ?? []), ...(found ? [JSON.stringify([...found.keys()])] : []), limit + 1);
+      )
+      .all(...(after ?? []), ...(found ? [JSON.stringify([...found.keys()])] : []), limit + 1);
+  // updated_at sits behind the transcript in each row, so the order comes from an index (READ_INDEXES in core/db.ts).
+  // The conversations without a finished run are asked for apart, or it could not be used.
+  const rows = [...listed("sessions"), ...listed(UNANSWERED)].sort((a, b) =>
+    a.updatedAt === b.updatedAt ? (a.sessionKey < b.sessionKey ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1,
+  );
   const { rows: kept, nextCursor } = page(rows, limit, (row) => `${row.updatedAt}|${row.sessionKey}`);
   return {
     rows: kept.map((row) => {
@@ -338,15 +352,17 @@ export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly =
 }
 
 export function listSchedules(db: Db, config: Config): SchedulesResponse {
-  const timers = db
-    .query<TimerRow, []>(
-      `SELECT t.id, t.kind, t.due_at AS dueAt, t.every_s AS everySeconds, t.cron, t.status,
-            t.session_key AS sessionKey, substr(t.payload, 1, 600) AS payload, t.updated_at AS updatedAt
-     FROM timers t LEFT JOIN routines r ON r.timer_id = t.id
-     WHERE r.name IS NULL AND t.status = 'active'
-     ORDER BY t.due_at ASC LIMIT 100`,
-    )
-    .all();
+  const timers = listTimers(db, 100).map((timer) => ({
+    id: timer.id,
+    kind: timer.kind,
+    dueAt: timer.due_at,
+    everySeconds: timer.every_s,
+    cron: timer.cron ?? null,
+    status: timer.status,
+    sessionKey: timer.session_key,
+    payload: timer.payload.slice(0, 600),
+    updatedAt: timer.updated_at,
+  }));
   const routines = listRoutines(db).map((routine) => withLastRun(db, routine));
   // Steps from one source to the next in the events index; DISTINCT would read every event.
   const seen = db
@@ -577,10 +593,12 @@ export function listEvents(
 ): Page<EventRow> {
   const statuses: readonly string[] = ["pending", "running", "done", "failed", "dead"];
   const filter = status && statuses.includes(status) ? status : undefined;
+  // Between tries an event is pending again, with the error of the last one.
+  const shown = "CASE WHEN status = 'pending' AND last_error IS NOT NULL THEN 'failed' ELSE status END";
   const before = idCursor(cursor);
   const text = q === undefined ? undefined : anywhere(q);
   const where = [
-    ...(filter ? ["status = ?"] : []),
+    ...(filter ? [`${shown} = ?`] : []),
     ...(before !== undefined ? ["id < ?"] : []),
     ...(text !== undefined
       ? [
@@ -590,7 +608,7 @@ export function listEvents(
   ];
   const rows = db
     .query<EventRow, (string | number)[]>(
-      `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts,
+      `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, ${shown} AS status, attempts,
             max_attempts AS maxAttempts, last_error AS lastError, created_at AS createdAt,
             updated_at AS updatedAt, substr(payload, 1, 1200) AS payload
      FROM events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,

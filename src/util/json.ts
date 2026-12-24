@@ -29,6 +29,15 @@ export function parseJson(text: string): unknown {
   return value;
 }
 
+/** Parse the text of a file that people edit by hand, so that a mistake in it is reported with its name. */
+export function parseJsonFile(file: string, text: string): unknown {
+  try {
+    return parseJson(text);
+  } catch (error) {
+    throw new Error(`${file} is not valid JSON: ${error instanceof Error ? error.message : "unknown error"}`);
+  }
+}
+
 /** Parse JSON text, returning `undefined` instead of throwing on bad input. */
 export function tryParseJson(text: string): unknown {
   try {

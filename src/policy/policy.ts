@@ -1,7 +1,7 @@
 import type { WebReadMode } from "../core/config.js";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { parseJson, problemsOf } from "../util/json.js";
+import { parseJsonFile, problemsOf } from "../util/json.js";
 
 /**
  * Operator-owned tool policy. Every tool call is checked here before it runs:
@@ -24,6 +24,8 @@ export type PolicyRule = {
   decision: Decision;
   /** Optional note shown in approval requests and logs. */
   reason?: string | undefined;
+  /** Only in DEFAULT_POLICY: allows a command only while it reads what the file tools may (src/tools/read-command.ts). */
+  readableOnly?: true;
 };
 
 /** Tools whose path the policy may see as the model wrote it; every other path is resolved first. */
@@ -103,6 +105,8 @@ export type PolicyVerdict = {
   fixed?: true;
   /** Decided by a rule about this one path or host, not about the tool as a whole. */
   targeted?: true;
+  /** Allowed by the default rule for read-only commands of the SDK, which holds only for what the file tools may read. */
+  readableOnly?: true;
   /** The standing rule (./rules.ts) that made this decision. */
   ruleId?: number;
 };
@@ -178,6 +182,14 @@ export const DEFAULT_POLICY: Policy = {
       command: READ_ONLY_COMMAND,
       decision: "allow",
       reason: "read-only command",
+    },
+    {
+      // The SDK's sandbox shows commands more than its Read tool may open, so sdk/gate.ts also checks what they name.
+      tool: "Bash",
+      command: READ_ONLY_COMMAND,
+      decision: "allow",
+      reason: "read-only command, on what the file tools may read",
+      readableOnly: true,
     },
   ],
   defaults: {
@@ -284,7 +296,7 @@ export const DEFAULT_POLICY: Policy = {
 
 export function loadPolicy(policyPath: string): Policy {
   if (!existsSync(policyPath)) return DEFAULT_POLICY;
-  const parsed = policySchema.safeParse(parseJson(readFileSync(policyPath, "utf8")));
+  const parsed = policySchema.safeParse(parseJsonFile(policyPath, readFileSync(policyPath, "utf8")));
   if (!parsed.success) throw new Error(`invalid ${policyPath}: ${problemsOf(parsed.error)}`);
   const { rules, defaults, escalateWhenTainted } = parsed.data;
   return {
@@ -325,6 +337,7 @@ function ruleVerdict(rule: PolicyRule): PolicyVerdict {
     reason: rule.reason ?? `policy rule for ${rule.tool}`,
     ...(rule.decision === "ask" ? { fixed: true } : {}),
     ...(rule.path !== undefined || rule.host !== undefined ? { targeted: true } : {}),
+    ...(rule.readableOnly ? { readableOnly: true } : {}),
   };
 }
 

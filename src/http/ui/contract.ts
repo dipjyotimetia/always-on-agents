@@ -49,6 +49,7 @@ import {
   type GoalStatusResponse,
   type GoalsResponse,
   type LiveSnapshot,
+  type LocalMcpStartResponse,
   type McpElicitationResponse,
   type McpOauthStartResponse,
   type McpServerResponse,
@@ -578,7 +579,11 @@ export const controlRoutes = {
     body: z.object({
       text: z
         .string({ error: "text required" })
-        .check(z.trim(), z.minLength(1, "text required"), z.maxLength(MAX_MESSAGE_CHARS, "text too long")),
+        .check(
+          z.trim(),
+          z.minLength(1, "text required"),
+          z.maxLength(MAX_MESSAGE_CHARS, `text too long: at most ${MAX_MESSAGE_CHARS} characters`),
+        ),
       sessionKey: z.pipe(
         z.optional(
           z
@@ -779,6 +784,13 @@ export const controlRoutes = {
     path: "/api/mcp/servers/test",
     body: mcpId,
     returns: returns<McpTestResponse>(),
+  }),
+  /** Try a server of mcp.json again. It answers how that went, also when it failed. */
+  startLocalMcpServer: route({
+    method: "POST",
+    path: "/api/mcp/local/:name/start",
+    params: name,
+    returns: returns<LocalMcpStartResponse>(),
   }),
   startMcpOauth: route({
     method: "POST",

@@ -29,7 +29,7 @@ nightporter chat     # talk to the agent
 
 On a terminal `init` asks for the model provider and tests the key with it, optionally connects Discord, creates the dashboard password, and offers to run the agent in the background with nightly updates.
 
-`init` writes the plain settings to `~/.nightporter/config/agent.env` (see `NIGHTPORTER_ENV_FILE` in [Configuration](configuration.md#backup-updates-and-schema)): `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`. It generates `APPROVAL_SECRET` and `WEBHOOK_SECRET` and keeps them, with your provider key, [encrypted in `DATA_DIR/secrets`](configuration.md#stored-secrets). State is in `~/.nightporter/{data,workspace}`, whatever the current directory; `NIGHTPORTER_HOME` moves the whole folder. `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
+`init` writes the plain settings to `~/.nightporter/config/agent.env` (see `NIGHTPORTER_ENV_FILE` in [Configuration](configuration.md#backup-updates-and-schema)): `HOST=127.0.0.1`, `PORT`, `BRAIN` and `BROWSER`. It generates `APPROVAL_SECRET` and `WEBHOOK_SECRET` and keeps them, with your provider key, [encrypted in `DATA_DIR/secrets`](configuration.md#stored-secrets). State is in `~/.nightporter/{data,workspace}`, whatever the current directory; `NIGHTPORTER_HOME` moves the whole folder. Commands that ran before `init` used the same place, and a database they left is kept ([one exception](configuration.md#where-files-are-kept)). `DATA_DIR` and `WORKSPACE_DIR` set in the environment are used instead. Rerunning `init` only adds missing settings; it never replaces a secret, a provider key or the operator password, and it reports an existing database as reused. Flags: `--provider mock|anthropic|openai|gemini|openrouter`, `--port <n>`, `--non-interactive` (no prompts; the offline mock unless `--provider` or `BRAIN` says otherwise), `--no-password`, `--json`.
 
 `nightporter` with no command serves when the settings file exists. On a terminal without one it runs `init` first. Without a terminal (a service manager) it never prompts: it exits with the missing file and the command to fix it.
 
@@ -74,7 +74,7 @@ Chromium is not part of the executable. The browser tools need `BROWSER=true` an
 
 Run `nightporter auth setup` as the service account with the same `DATA_DIR`. For Docker use `docker compose exec agent bun dist/cli.js auth setup`. From a source checkout replace `nightporter` with `bun src/cli.ts`. Enter at least 15 characters and at most 1024 UTF-8 bytes. The prompt hides input and asks for confirmation. No restart is required.
 
-Use the password at <http://localhost:8787/ui> or in a separate CLI session. For a remote service set `NIGHTPORTER_SERVER` to the HTTPS origin of [Tailscale Serve](setup/tailscale.md) using its private socket. Alternatively, forward the port over SSH and connect to localhost. Each client command accepts `--server <origin>` in place of the environment setting. The default is `http://localhost:8787`.
+Use the password at <http://localhost:8787/ui> or in a separate CLI session. For a remote service set `NIGHTPORTER_SERVER` to the HTTPS origin of [Tailscale Serve](setup/tailscale.md) using its private socket. Alternatively, forward the port over SSH and connect to localhost. Each client command accepts `--server <origin>` in place of the environment setting. The default is this machine: `http://localhost:8787`, or the `PORT` in its settings.
 
 ```bash
 nightporter login
@@ -108,8 +108,10 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `serve` | Start HTTP, worker, scheduler, dispatcher and any chat adapters and connectors. |
 | `once` | Fire due timers, process one worker batch, drain the outbox. |
 | `ingest <json>` | Insert an inbox event. Fields: `source` (default `cli`), `sourceId` (or `id`), `sessionKey`, `payload`. |
-| `followup <secs> [note]` | Create a one-shot follow-up timer. |
+| `followup <secs> [note]` | Create a one-shot follow-up timer. A time under a minute is raised to one minute, and the output says so. |
 | `schedule <secs>` | Create a recurring timer every `<secs>` seconds. |
+| `timer list` | Timers that still have to fire: those of `followup` and `schedule`, and the agent's own follow-ups. Routines are in `routine list`. |
+| `timer cancel <id>` | Cancel one. A routine's timer is refused: pause or delete the routine. |
 | `routine save [--agent <name>] [--skill <skill>] <name> <secs\|cron:EXPR\|@daily> [instruction]` | Create or update a named routine. With `--on <source> [--where <field=value\|field~value>]... [--max-per-hour <n>]` in place of the schedule, it [starts on an event](#start-on-an-event). With `--skill`, the approved skill's instructions go in the run prompt and the instruction is optional. The name `heartbeat` is reserved: use `heartbeat enable`. |
 | `routine list` | List routines. |
 | `routine pause\|resume\|test\|history <name>` | Pause, resume, queue a run now, or show recent runs. |
@@ -152,7 +154,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
-| `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
+| `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. It starts each server of [`mcp.json`](configuration.md#mcpjson) once, waits up to 15 seconds for it, and ends it again. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
 | `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent as a systemd user service. See [In the background](#in-the-background). |
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
@@ -299,7 +301,7 @@ A message goes out at most once an hour for each kind, and Overview shows the co
 
 ## Routines and timers
 
-A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`. With both a day of the month and a weekday, it runs when either matches, or only when both do if one of them starts with `*`, as in classic cron. When the clocks change, a routine with set hours runs once if its hour repeats, and right after the change if its time is skipped; one with `*` in the hour field, such as `*/15 * * * *`, keeps its pace. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
+A named routine combines an operator-written instruction with a fixed interval in seconds or a cron expression, and optionally a custom agent. Cron takes five fields (`cron:0 9 * * 1-5`) or a shortcut such as `@hourly`, `@daily` or `@weekly`, evaluated in the service's `TZ`; after a change of it, the next start works out the next run again. With both a day of the month and a weekday, it runs when either matches, or only when both do if one of them starts with `*`, as in classic cron. When the clocks change, a routine with set hours runs once if its hour repeats, and right after the change if its time is skipped; one with `*` in the hour field, such as `*/15 * * * *`, keeps its pace. Each routine has its own session and recent run history. Saving an existing name changes its instruction and schedule and keeps its paused state. A test run queues an event immediately without changing the schedule.
 
 ```bash
 nightporter routine save release-digest 3600 "Review release notes and report actionable changes."
@@ -334,7 +336,7 @@ nightporter offers
 nightporter offers reopen tidy-downloads
 ```
 
-The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one.
+The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one, as do `nightporter timer list` and `nightporter timer cancel <id>`.
 
 ### Start on an event
 
@@ -386,7 +388,7 @@ nightporter usage 7
 
 To stop one conversation and leave the rest running, press **Stop** in it or on its card under **Live runs**, or send `!cancel` in its Discord channel. The run is not retried. Its conversation keeps what was done, and says which call was cut off. Files, commands and messages that already took effect stay as they are, and so do follow-ups and background tasks that the run created. Messages you have sent since are read next.
 
-`nightporter doctor` lists each check with ✓, ! (works, but look at it) or ✗ (fix it) and the command that fixes it: whether the agent runs, the model and key, misspelled settings, database, last backup, disk space, sandbox, browser, dashboard password and what is reachable from outside. `--json` adds the full report: engine, sandbox probe, workspace and read roots, secrets, chat adapters and connectors, custom agents and skills, Tailscale and telemetry settings.
+`nightporter doctor` lists each check with ✓, ! (works, but look at it) or ✗ (fix it) and the command that fixes it: whether the agent runs, the model and key, misspelled settings, database, last backup, disk space, sandbox, browser, the Discord and email connections of the running agent, dashboard password and what is reachable from outside. `--json` adds the full report: engine, sandbox probe, workspace and read roots, secrets, chat adapters and connectors, custom agents and skills, Tailscale and telemetry settings.
 
 `GET /health` answers as long as the process serves HTTP. `GET /ready` also checks the database, that the worker holds and renews its inbox lease, and that the scheduler and dispatcher loops are running; use it for container health checks and load balancers. `GET /metrics` stays a JSON snapshot; for time series and traces, export to OpenTelemetry or Langfuse as described in [Observability](observability.md).
 

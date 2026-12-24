@@ -5,7 +5,7 @@ import path from "node:path";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
 import { tracedComplete } from "../src/agent/traced.js";
 import { chatGptToken } from "../src/agent/brains/chatgpt-auth.js";
-import { waitForReply, whyBlocked } from "../src/cli/chat.js";
+import { waitForReply, whyBlocked, whyGone } from "../src/cli/chat.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb, type Db } from "../src/core/db.js";
 import { writeSealedFile } from "../src/core/sealed-file.js";
@@ -241,7 +241,8 @@ describe("Discord", () => {
           socket.close();
         }),
       },
-      () => {
+      (url) => {
+        if (!url.pathname.endsWith("/gateway/bot")) return Response.json([]);
         apiCalls++;
         return apiCalls === 2 ? new Response("down", { status: 503 }) : Response.json({ url: "wss://fresh" });
       },
@@ -327,6 +328,14 @@ describe("nightporter chat", () => {
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toContain("MAX_RUNS_PER_DAY");
     expect(whyBlocked(db, config)).toBeUndefined();
+  });
+
+  it("says when the agent is gone while a message waits", () => {
+    expect(whyGone(config)).toContain("no longer running");
+    db.run("INSERT INTO leases (inbox_id, owner, heartbeat_at, expires_at) VALUES ('default', 'w', '', ?)", [
+      new Date(Date.now() + 30_000).toISOString(),
+    ]);
+    expect(whyGone(config)).toBeUndefined();
   });
 });
 
@@ -431,6 +440,65 @@ describe("MCP servers", () => {
     });
     expect(() => answer({ tags: ["q"] })).toThrow("not allowed");
     expect(() => answer({ tags: [] })).toThrow("required");
+  });
+
+  it("may describe a field, fill it in and limit it, as text and without answering for the operator", () => {
+    const requestedSchema = {
+      type: "object",
+      properties: {
+        name: { type: "string", description: `<b>Who</b>\u202e${"x".repeat(900)}`, default: "Ada", minLength: 2 },
+        seats: { type: "integer", minimum: 1, maximum: 8, default: 2, minLength: -1 },
+        tags: { type: "array", items: { type: "string", enum: ["x", "y", "z"] }, maxItems: 2, default: ["x"] },
+        mail: { type: "string", format: "email" },
+        on: { type: "string", format: "date" },
+        at: { type: "string", format: "date-time" },
+        site: { type: "string", format: "uri" },
+        other: { type: "string", format: "hostname" },
+      },
+      required: ["name"],
+    };
+    const ask = (properties: object) => ({
+      ask: { method: "elicitation/create", params: { message: "?", requestedSchema: { type: "object", properties } } },
+    });
+    const manual = { ask: { method: "elicitation/create", params: { message: "?", requestedSchema } } };
+    const [name, seats, tags, mail, , , , other] = viewsFor(manual)[0]?.fields ?? [];
+    expect(name).toMatchObject({ default: "Ada", minLength: 2 });
+    expect(name?.description).toStartWith("<b>Who</b>\\u202exxx");
+    expect(name?.description).toHaveLength(500);
+    expect(seats).toEqual({ name: "seats", type: "integer", required: false, default: 2, minimum: 1, maximum: 8 });
+    expect(tags).toMatchObject({ default: ["x"], maxItems: 2 });
+    expect(mail).toMatchObject({ format: "email" });
+    expect(other).not.toHaveProperty("format");
+
+    // A default is a suggestion on the form. Without the operator's own answer there is none.
+    expect(() => buildInputResponses(manual, { ask: {} })).toThrow("name is required");
+    const answer = (more: object) => buildInputResponses(manual, { ask: { name: "Bo", ...more } });
+    expect(answer({})).toEqual({ ask: { action: "accept", content: { name: "Bo" } } });
+    expect(() => answer({ tags: ["x", "y", "z"] })).toThrow("at most 2 chosen");
+    for (const [field, bad, good] of [
+      ["mail", "ada", "ada@example.com"],
+      ["on", "2026-02-30", "2026-02-28"],
+      ["at", "2026-02-28T09:30", "2026-02-28T09:30:00+11:00"],
+      ["site", "example", "https://example.com"],
+    ] as const) {
+      expect(() => answer({ [field]: bad })).toThrow(`${field} must be a`);
+      expect(answer({ [field]: good })).toMatchObject({ ask: { content: { [field]: good } } });
+    }
+
+    // One that would be refused, or that the form cannot show as it is, is not filled in.
+    const defaults = viewsFor(
+      ask({
+        a: { type: "integer", maximum: 5, default: 9 },
+        b: { type: "string", enum: ["x"], default: "q" },
+        c: { type: "string", default: "two\nlines" },
+        d: { type: "string", default: "pay\u200bload" },
+        e: { type: "boolean", default: "true" },
+        f: { type: "string", format: "date", default: "soon" },
+        g: { type: "boolean", default: true },
+        h: { type: "array", items: { type: "string" }, default: ["not shown"] },
+      }),
+    )[0]?.fields?.map((field) => field.default);
+    expect(defaults).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, true, undefined]);
   });
 
   it("may be on this machine's IPv6 address", () => {

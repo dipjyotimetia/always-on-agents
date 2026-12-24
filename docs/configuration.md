@@ -33,6 +33,8 @@ A native installation keeps everything in one folder, `~/.nightporter` (`NIGHTPO
 | `data/secrets/` | [Every secret the app stores](#stored-secrets), encrypted or hashed. |
 | `workspace/` | The only folder the agent may write to. |
 
+Commands use these folders before `init` too, whatever the current directory, so what you do first (a `restore`, for example) is there afterwards. There is one exception: where the current directory has a `data/` with a database (`runtime.db`), the default of earlier versions, commands use that one and the `workspace/` next to it. `init` run from there keeps it and writes its full path to the settings file. A `DATA_DIR` or `WORKSPACE_DIR` that you set always wins.
+
 Docker and the system-wide systemd unit choose their own `DATA_DIR`, and the `secrets/` folder in it works the same way.
 
 ## Stored secrets
@@ -77,7 +79,7 @@ With systemd, use [a credential sealed to the machine](setup/linux-systemd.md#en
 - **A blank value** (`NAME=`) counts as not set, so the default applies. The one exception is `AGENTMAIL_WEBSOCKET_URL`.
 - **Paths** are written in full. `~` is not expanded, and a path that starts with it stops startup.
 - **Lists** such as `FS_READ_ROOTS`, `SANDBOX_HIDE_PATHS`, `DISCORD_ALLOWED_USER_IDS`, `BROWSER_TRUSTED_HOSTS` and `BRAIN_FALLBACK` are split on commas or colons. `ALLOWED_HOSTS`, `TAILSCALE_USERS`, `TAILSCALE_NODES`, `DISCORD_ALLOWED_CHANNEL_IDS` and `AGENTMAIL_ALLOWED_SENDERS` are split on commas only, so entries can carry a port or a colon.
-- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `EMBEDDINGS_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `VAULT_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set; one that is missing or empty stops startup. The agent cannot read these files, wherever they are, but they must not be in `WORKSPACE_DIR`. This suits Docker and Compose secrets under `/run/secrets/`.
+- **Secrets from files.** For `WEBHOOK_SECRET`, `APPROVAL_SECRET`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DISCORD_BOT_TOKEN`, `AGENTMAIL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `EMBEDDINGS_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `VAULT_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `OTEL_EXPORTER_OTLP_HEADERS`, you can set `NAME_FILE=/path/to/file` instead of `NAME`. The file wins when both are set; one that is missing or empty stops startup. The agent cannot read these files, wherever they are, but they must not be in `WORKSPACE_DIR`. This suits Docker and Compose secrets under `/run/secrets/`.
 - **Mistakes stop startup.** An invalid number, boolean, provider or mode, or an entry that could never match (such as a Discord name in place of its number), is an error that names the variable. The runtime never guesses, because a typo in a limit or a guard would otherwise switch it off.
 
 ## Environment variables
@@ -86,7 +88,7 @@ With systemd, use [a credential sealed to the machine](setup/linux-systemd.md#en
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DATA_DIR` | `./data` | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
+| `DATA_DIR` | `data` in [the folder of the installation](#where-files-are-kept), or `./data` when that is already in use (it holds a database, a `policy.json` or the vault key) | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
 | `WORKSPACE_DIR` | `workspace` next to `DATA_DIR` | The only folder the agent may write to. It must not contain `DATA_DIR` or sit inside it, also through a link, or lie in a hidden folder. |
 | `FS_READ_ROOTS` | empty | Extra folders the agent may read. The workspace is always readable. An entry that contains `DATA_DIR`, also through a link, stops startup. |
 
@@ -423,7 +425,7 @@ Read by `nightporter backup`, `backup verify`, `restore` and on start. See [Back
 | `BACKUP_COPY_DIR` | unset | A second place for each daily backup, such as another disk. The folder must exist (an unmounted disk is reported, not filled in) and lie outside `DATA_DIR` and the workspace. Copies go to `nightporter-<instance>/` inside it, and the agent cannot read them. |
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |
 | `BACKUP_PASSPHRASE` | unset | The passphrase itself, when no file is given. At least 12 characters. Pass it to `docker compose exec -e BACKUP_PASSPHRASE` by name; do not put it in `.env`, which the agent receives. |
-| `NIGHTPORTER_SERVER` | `http://localhost:8787` | The server that `login`, `whoami`, `logout` and `remote` talk to. |
+| `NIGHTPORTER_SERVER` | `http://localhost:` and `PORT` | The server that `login`, `whoami`, `logout` and `remote` talk to. |
 | `NIGHTPORTER_CREDENTIAL_STORE` | OS keyring | `file` keeps the CLI login in a private file instead. |
 | `NIGHTPORTER_VERSION` | set by the image | Build version recorded in backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
 | `NIGHTPORTER_COMMIT` | set by the image | Source revision reported by `nightporter version` and `doctor`. |
@@ -551,10 +553,13 @@ A fixed blocklist is refused whatever the policy says: recursive delete of `/` o
 
 Allow rules for commands should match the whole command and refuse shell operators, as the default rule and the example do. A rule like `^ls` also matches `ls && curl ...`.
 
+The defaults allow read-only commands: one of `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `grep` or a reading `git` command, with plain arguments. For the SDK's `Bash` they hold only while the command reads [what the file tools may read](security.md#read-only-commands-of-the-sdk). A rule for `Bash` of your own has no such condition.
+
 Check how a call would be decided, in a trusted and an untrusted session:
 
 ```bash
 nightporter policy check run_command '{"command":"df -h"}'
+nightporter policy check Bash '{"command":"cat ../notes.md","cwd":"project"}'
 ```
 
 If an edited `policy.json` fails to load, the runtime logs the error and keeps the last good copy. After a restart there is none, so `serve` and `once` refuse to start until `policy.json` loads.
@@ -597,7 +602,7 @@ MCP servers to start over stdio; remote ones are added [in the control UI](tools
 }
 ```
 
-The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`; any other key (such as `disabled`) stops startup, so remove a server you do not want. `${VAR}` in `env` values is expanded from the runtime's environment, and the log names one that is not set. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. Tools appear as `mcp__<server>__<tool>` and default to `ask`. A name that is longer than 64 characters, has other characters than letters, digits, `_` and `-`, or could belong to two servers is changed and ends in a short hash; it stays the same across restarts, so rules can use it.
+The top-level key may also be `mcpServers`. Server names are 1 to 32 letters, digits, `_` or `-`. Each server has a `command` and optional `args`, `env` and `cwd`; any other key (such as `disabled`) stops startup, so remove a server you do not want. `${VAR}` in `env` values is expanded from the runtime's environment, and the log names one that is not set. A server gets only its listed variables plus `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL` and `TERM`, never the runtime's API keys or the 1Password token. A server that exits is started again on the next call. One that does not start is tried again for every run; the **MCP servers** screen shows each server's state and why it failed, with the last lines it wrote on stderr (secrets masked) and a button to try it again. `nightporter doctor` starts each server once to test it. Tools appear as `mcp__<server>__<tool>` and default to `ask`. A name that is longer than 64 characters, has other characters than letters, digits, `_` and `-`, or could belong to two servers is changed and ends in a short hash; it stays the same across restarts, so rules can use it.
 
 MCP servers run as the service user outside the sandbox. Only configure servers you trust.
 

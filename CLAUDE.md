@@ -41,7 +41,7 @@ Key cross-cutting ideas:
 - **Secrets**: the model never sees values; `src/secrets/broker.ts` injects, redacts and audits (1Password, env, or local `vault:` entries).
 - **Layers**: shared → foundation → state → capabilities → engine → operations → http → composition → entry. A file imports only from its own layer or an earlier one. The table is in `docs/architecture.md`; `tests/architecture.test.ts` enforces it.
 - **Wiring**: `src/runtime/runtime.ts` constructs and connects every service; `src/core/config.ts` is a flat `Config` built from env (readers in `env.ts`, checks in `config-checks.ts`).
-- **UI/server contract**: `src/http/ui/types.ts` holds every response shape and imports nothing; `src/http/ui/contract.ts` is the route table (method, path, `zod/mini` schemas for params/query/body, response type) that `src/http/control.ts` dispatches through and the UI (`call(api.<route>, …)`) and remote CLI call through. New routes go in the contract first. The UI must never import anything reaching `node:*` or `bun:sqlite`.
+- **UI/server contract**: `src/http/ui/types.ts` holds every response shape (those of the System screen in `system-types.ts`, which it passes on) and imports no code; `src/http/ui/contract.ts` is the route table (method, path, `zod/mini` schemas for params/query/body, response type) that `src/http/control.ts` dispatches through and the UI (`call(api.<route>, …)`) and remote CLI call through. New routes go in the contract first. The UI must never import anything reaching `node:*` or `bun:sqlite`.
 - **Plugins**: `src/plugins/types.ts` is the interface, `host.ts` runs what `DATA_DIR/plugins.json` turns on. Events are source `plugin`, always untrusted, one run each.
 
 ## Rules that are easy to break

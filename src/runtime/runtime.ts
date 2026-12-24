@@ -24,6 +24,7 @@ import {
   type ChatAdapter,
   type Connector,
 } from "../gateway/index.js";
+import { forgetLinks } from "../gateway/links.js";
 import { loadMcpConfig, McpManager } from "../tools/mcp.js";
 import { BrowserManager } from "../tools/browser.js";
 import { PluginHost } from "../plugins/host.js";
@@ -70,6 +71,8 @@ export interface Runtime {
   secrets: SecretBroker;
   /** Plugins from DATA_DIR/plugins.json. */
   plugins: PluginHost;
+  /** The servers of DATA_DIR/mcp.json and of plugins, when there are any. */
+  mcp: McpManager | undefined;
   /** Loop heartbeats behind GET /ready. */
   health: Health;
   services(): RunServices;
@@ -141,14 +144,18 @@ export function createRuntime(
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
   const deliver =
     opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
-  const servers = plugins.bundles.withServers(loadMcpConfig(config.mcpConfigPath).servers);
-  const mcp = Object.keys(servers).length > 0 ? new McpManager({ servers }) : undefined;
+  const listed = loadMcpConfig(config.mcpConfigPath).servers;
+  const servers = plugins.bundles.withServers(listed);
+  const mcp =
+    Object.keys(servers).length > 0
+      ? new McpManager({ servers }, { redact: (text) => secrets.redact(text), listed: Object.keys(listed) })
+      : undefined;
   if (mcp) plugins.bundles.serverProblem = (name) => mcp.problemOf(name);
   const browser = config.browser
     ? new BrowserManager(config, { keepOpen: (key) => hasPendingHandover(db, key) })
     : undefined;
   const live = new LiveBus();
-  const changes = new ChangeWatcher(db, config);
+  const changes = new ChangeWatcher(db, config, () => mcp?.revision ?? 0);
   const usesTailscale =
     config.tailscaleUsers.length > 0 ||
     Boolean(config.tailscaleHostname) ||
@@ -175,6 +182,7 @@ export function createRuntime(
       signIns,
       push,
       releases,
+      ...(mcp ? { localMcp: mcp } : {}),
       ...(browser ? { browser } : {}),
       ...(tailscale ? { tailscale } : {}),
     });
@@ -203,6 +211,7 @@ export function createRuntime(
     tailscale,
     secrets,
     plugins,
+    mcp,
     health,
     services,
     startHttp() {
@@ -252,8 +261,12 @@ export function createRuntime(
         });
       }
 
+      // Started now, so that the first message does not wait for them. The Agent SDK starts its own.
+      if (config.engine === "native") void mcp?.listTools();
+
       const shutdown = new AbortController();
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
+      forgetLinks(db);
       health.expect("worker", "scheduler", "dispatcher");
       const jobs = [
         runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, runner, activeRuns }),

@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import type { Config } from "../core/config.js";
 import { UntrustedError } from "../util/errors.js";
 import { neverConnected } from "../util/failures.js";
+import { decodeText } from "../util/text.js";
 import { proxyFor } from "../core/proxy.js";
 
 /** True for loopback, private, link-local, CGNAT, multicast, metadata and other non-public addresses. */
@@ -284,6 +285,30 @@ export function textWindow(text: string, offset: number, limit: number): string 
     : part;
 }
 
+/** Types whose bytes are never text to read. Others are told by their bytes. */
+const NOT_TEXT = /^\s*((image|audio|video|font)\/(?!svg)|application\/(pdf|zip|gzip)\b)/i;
+
+/** The character set of a page: what the server says, or the page itself near its start. */
+function charsetOf(contentType: string, bytes: Uint8Array): string | undefined {
+  const named = /charset\s*=\s*["']?([\w:.-]+)/i;
+  const start = /html|xml/i.test(contentType) ? Buffer.from(bytes.subarray(0, 1024)).toString("latin1") : "";
+  const tag = /<(?:meta|\?xml)\b[^>]*?(?:charset|encoding)\s*=\s*["']?([\w:.-]+)/i;
+  const header = named.exec(contentType)?.[1];
+  if (header) return header;
+  const own = tag.exec(start)?.[1];
+  // Bytes in which this could be read are not UTF-16, whatever the page says of itself.
+  return own && /^utf-?16/i.test(own) ? undefined : own;
+}
+
+/** What a page says, as text. */
+function pageText(bytes: Buffer, contentType: string, url: string, cut: boolean): string {
+  const raw = NOT_TEXT.test(contentType) ? undefined : decodeText(bytes, charsetOf(contentType, bytes));
+  if (raw === undefined)
+    return `[this is not text (${contentType || "no content type"}, ${cut ? "over " : ""}${bytes.length} bytes), so it cannot be read here]`;
+  const text = /html/i.test(contentType) ? htmlToText(raw, url) : raw;
+  return cut ? `${text}\n[only the first ${bytes.length} bytes of the page were read; the rest is missing]` : text;
+}
+
 /** GET a public URL, following up to 5 redirects with each hop re-checked. `refused` says why the policy keeps a hop from the agent. */
 export async function webFetch(
   config: Config,
@@ -323,13 +348,12 @@ export async function webFetch(
       if (next.done || !next.value) break;
       size += next.value.byteLength;
       chunks.push(next.value);
-      if (size >= config.webFetchMaxBytes) {
+      if (size > config.webFetchMaxBytes) {
         await reader.cancel();
         break;
       }
     }
-    const raw = Buffer.concat(chunks).toString("utf8");
-    const text = /html/i.test(contentType) ? htmlToText(raw, url.href) : raw;
+    const text = pageText(Buffer.concat(chunks), contentType, url.href, size > config.webFetchMaxBytes);
     return {
       url: url.href,
       status: response.status,

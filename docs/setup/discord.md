@@ -7,7 +7,7 @@ The Discord adapter lets you chat with the agent, receive its notifications, ans
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and add a bot. Copy its token.
 2. Under **Bot**, enable the **Message Content** intent.
 3. Leave the **Interactions Endpoint URL** empty. The bot receives button presses over the Gateway; with an endpoint URL set, they go there instead.
-4. Either DM the bot, or invite it to a private server with the **Send Messages** and **Read Message History** permissions.
+4. Either DM the bot, or invite it to a private server with the **View Channels**, **Send Messages** and **Read Message History** permissions. The last one lets it [catch up](#when-the-agent-was-not-connected) after it was off; a DM needs none of them.
 5. Find your own user ID (enable Developer Mode in Discord, then right-click your name and copy the ID).
 
 ## Configure
@@ -42,6 +42,7 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 ## Using it
 
 - Your messages become `chat` events, in one session per channel (`chat:discord:<channel-id>`). Chat is a trusted source.
+- The agent cannot open files you attach, and Discord turns a message of more than 2,000 characters into a file. A message with only a file gets a reply that says so; next to a text, the agent sees the file's name.
 - Notifications are posted back to that channel, or to the default channel or DM.
 - Approval requests arrive with **Approve** and **Deny** buttons and include the full stored arguments. Keep the bot in a DM or a private channel for that reason. When the arguments are too long for one Discord message, only **Deny** is offered; approve with `nightporter approval show <id>` and `nightporter approval approve <id>`, or from the control UI.
 - Commands (with a `!` or `/` prefix):
@@ -49,6 +50,21 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
   - `!cancel`: stop what the agent is doing in this channel. Everything else goes on.
   - `!stop` and `!resume`: create or remove the STOP file.
   - `!untaint`: clear the untrusted-content mark on this channel's session, once you have checked it.
+
+## When the agent was not connected
+
+Discord repeats what was missed only after a short interruption. After a restart or a longer one, the agent reads the history of the channels it listens in and of its DMs with the allowed users, and queues what you wrote meanwhile, oldest first. A new message waits until that is done.
+
+- The same people and channels count as for a live message. The limit of 20 a minute does not apply, so a long list of missed messages is not cut.
+- It goes back one day and at most 200 messages in a channel, whoever wrote them. When there is more than that, it tells you once.
+- The first start reads nothing, and neither does a channel that you have just added.
+- **Old commands do nothing.** You may have paused, resumed or decided in the control UI since, so a missed `!stop`, `!resume` or `!untaint` is not carried out; the agent tells you, and you can send it again. A missed `!stop` or `!cancel` still takes back what you wrote before it: those messages are not queued. To pause an agent that Discord cannot reach, use the control UI or `nightporter stop`.
+- Without **Read Message History** in a server channel, the messages missed there are lost. The log says so once (`discord.history_empty` or `discord.history_refused`), and everything else works.
+- After you [restore a backup](../backup-and-restore.md), it starts from now: what you wrote since the backup may have been done already.
+
+## When it does not connect
+
+The control UI says on **Overview** when Discord has been gone for more than two minutes, or at once when it refuses the bot: a wrong token, or the Message Content intent switched off. **System** shows since when, and the reason; so does `nightporter doctor` while the agent runs. After you change the token or the intent, restart the agent. `GET /ready` does not fail for this, because a restart would not help.
 
 ## Other chat platforms
 

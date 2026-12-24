@@ -278,6 +278,9 @@ function resolveSandboxQuietly(config: Config): string {
 async function runCommandInner(config: Config, opts: RunCommandOptions): Promise<CommandResult> {
   opts.signal?.throwIfAborted();
   const cwd = workspaceCwd(config, opts.cwd);
+  // Starting a program in a missing folder fails as if the program were missing.
+  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory())
+    throw new Error(`cwd is not a folder in the workspace: ${opts.cwd ?? "."}`);
   const mode = resolveSandbox(config);
   // A command that can use the network needs the same proxy the runtime does.
   const network = commandNetwork(config, opts.network);

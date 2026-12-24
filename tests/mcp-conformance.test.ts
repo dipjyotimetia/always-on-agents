@@ -10,7 +10,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { mcpToolDefinitions, testMcpServer } from "../src/mcp/bridge.js";
 import { submitElicitation } from "../src/mcp/operator-requests.js";
-import { listPendingElicitations } from "../src/mcp/elicitations.js";
+import { buildInputResponses, listPendingElicitations } from "../src/mcp/elicitations.js";
 import { resultText } from "../src/mcp/render.js";
 import { listMcpServers, saveMcpServer } from "../src/mcp/store.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
@@ -260,6 +260,17 @@ describe("questions to the operator", () => {
     expect(result.content).toBe("thanks");
     expect(answers).toMatchObject([{ q: { action: "accept", content: { pick: ["a", "c"] } } }]);
   });
+});
+
+it("refuses an answer outside the limits the server gave, which the operator can then correct", () => {
+  const ask = question({ type: "integer", minimum: 1, maximum: 5 });
+  const answer = (pick: unknown) => buildInputResponses({ ask }, { ask: { pick } });
+  expect(() => answer("9")).toThrow("pick must be at most 5");
+  expect(() => answer(0)).toThrow("pick must be at least 1");
+  expect(answer("5")).toEqual({ ask: { action: "accept", content: { pick: 5 } } });
+  const short = { ask: question({ type: "string", minLength: 2, maxLength: 3 }) };
+  expect(() => buildInputResponses(short, { ask: { pick: "a" } })).toThrow("at least 2 characters");
+  expect(() => buildInputResponses(short, { ask: { pick: "abcd" } })).toThrow("at most 3 characters");
 });
 
 const TASKS = "io.modelcontextprotocol/tasks";

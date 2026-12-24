@@ -8,7 +8,8 @@ import type { Db } from "../core/db.js";
 import { checkSealedFiles, vaultKeyPath } from "../core/sealed-file.js";
 import { describeProxy, proxyHasPassword } from "../core/proxy.js";
 import { isStopped } from "../core/stop.js";
-import type { ExposureReport } from "../http/ui/types.js";
+import { brokenLinks, linkStates } from "../gateway/links.js";
+import type { ExposureReport, LocalMcpServer } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
 import { liveLeases } from "../ops/backup/restore.js";
@@ -18,6 +19,7 @@ import { checkProvider } from "../ops/provider-check.js";
 import { diskUsage } from "../ops/system.js";
 import { errorMessage } from "../util/errors.js";
 import type { databaseSummary } from "./data.js";
+import { loadMcpConfig } from "../tools/mcp.js";
 import { allowedHostsProblem } from "../tools/sandbox.js";
 import { hasSealedRecords } from "../vault/store.js";
 import { envFilePath } from "./env-file.js";
@@ -39,6 +41,8 @@ export interface DoctorFacts {
   /** Why the runtime's services could not be built. */
   setupProblem?: string;
   telemetryProbe?: Record<string, ExportStatus>;
+  /** Why policy.json cannot be loaded. The agent does not start without it. */
+  policyProblem?: string;
   /** Files in agents/ that are not in use, and why. */
   agentProblems?: readonly string[];
   /** Entries of secrets.json that are not in use, and why. */
@@ -46,11 +50,16 @@ export interface DoctorFacts {
   /** Plugins in plugins.json that cannot run, and why. */
   pluginProblems?: readonly string[];
   skillProblems?: readonly string[];
+  /** The servers of mcp.json, each started once. */
+  mcpServers?: readonly LocalMcpServer[];
   /** Entries of webhooks.json that are not in use, and why. */
   webhookProblems?: readonly string[];
   /** Also ask the model provider and the telemetry destinations. */
   probe: boolean;
 }
+
+/** Longer than a server may take to show that it speaks only the older protocol (10 seconds). */
+export const MCP_START_MS = 15_000;
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const duration = (ms: number) =>
@@ -65,19 +74,25 @@ function signInProblem(config: Config): string | undefined {
   }
 }
 
-async function modelCheck(config: Config, probe: boolean): Promise<Check> {
-  const name = "Model";
-  let kind: ReturnType<typeof resolveBrainKind>;
+function missingKey(config: Config): Check | undefined {
   try {
-    kind = resolveBrainKind(config);
+    resolveBrainKind(config);
+    return undefined;
   } catch (error) {
     return {
       status: "fail",
-      name,
+      name: "Model",
       detail: errorMessage(error),
       fix: "nightporter config set with the name of the missing key",
     };
   }
+}
+
+async function modelCheck(config: Config, probe: boolean): Promise<Check> {
+  const name = "Model";
+  const missing = missingKey(config);
+  if (missing) return missing;
+  const kind = resolveBrainKind(config);
   if (kind === "mock") {
     return {
       status: "warn",
@@ -231,6 +246,25 @@ function runningCheck(config: Config): Check {
   };
 }
 
+/** Chat and email connections, which only the running agent knows. */
+function connectionChecks({ config, db }: DoctorFacts): Check[] {
+  if (liveLeases(config.dbPath).length === 0) return [];
+  const broken = new Set(brokenLinks(db).map((link) => link.id));
+  return linkStates(db).map(({ id, name, connected, since, reason, refused }) => {
+    const lasted = duration(Date.now() - Date.parse(since));
+    if (connected) return { status: "ok", name, detail: `connected for ${lasted}` };
+    if (!broken.has(id)) return { status: "ok", name, detail: "connecting" };
+    return refused
+      ? { status: "fail", name, detail: reason ?? "refused" }
+      : {
+          status: "warn",
+          name,
+          detail: `not connected for ${lasted}${reason === null ? "" : `: ${reason}`}`,
+          fix: "check this machine's network; the agent keeps trying",
+        };
+  });
+}
+
 function backupCheck({ config, db }: DoctorFacts): Check {
   const name = "Backup";
   if (config.backupKeep === 0)
@@ -276,6 +310,18 @@ function backupCheck({ config, db }: DoctorFacts): Check {
   return { status: "ok", name, detail: `${duration(age)} ago, ${place}` };
 }
 
+/** What keeps the runtime from being built, so that nothing else can be asked of it. Empty when it can be. */
+export function startProblems(config: Config): Check[] {
+  const key = missingKey(config);
+  const checks = key ? [key] : [];
+  try {
+    loadMcpConfig(config.mcpConfigPath);
+  } catch (error) {
+    checks.push({ status: "fail", name: "MCP", detail: errorMessage(error), fix: `edit ${config.mcpConfigPath}` });
+  }
+  return checks;
+}
+
 export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   const { config } = facts;
   const model = await modelCheck(config, facts.probe);
@@ -290,11 +336,13 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
       ? [{ status: "fail", name: "Setup", detail: facts.setupProblem } as const]
       : []),
     databaseCheck(facts.database),
+    ...connectionChecks(facts),
     backupCheck(facts),
     ...diskChecks(config),
     ...sandboxChecks(facts),
     ...toolChecks(facts.installation),
     ...fileChecks(facts),
+    ...mcpChecks(facts),
     ...accessChecks(facts),
     ...reportingChecks(facts),
   ];
@@ -408,6 +456,13 @@ function toolChecks(installation: DoctorFacts["installation"]): Check[] {
 function fileChecks(facts: DoctorFacts): Check[] {
   const { config } = facts;
   const checks: Check[] = [];
+  if (facts.policyProblem)
+    checks.push({
+      status: "fail",
+      name: "Policy",
+      detail: `the agent does not start until policy.json loads: ${facts.policyProblem}`,
+      fix: `edit ${config.policyPath}`,
+    });
   for (const problem of facts.agentProblems ?? [])
     checks.push({ status: "fail", name: "Agents", detail: problem, fix: `edit it in ${config.agentsDir}` });
   for (const problem of facts.secretProblems ?? [])
@@ -429,6 +484,20 @@ function fileChecks(facts: DoctorFacts): Check[] {
   for (const problem of facts.webhookProblems ?? [])
     checks.push({ status: "fail", name: "Webhooks", detail: problem, fix: `edit ${config.webhooksConfigPath}` });
   return checks;
+}
+
+/** Whether each server in mcp.json starts. A run goes on without one that does not. */
+function mcpChecks({ config, mcpServers = [] }: DoctorFacts): Check[] {
+  return mcpServers.map(({ name, state, toolCount, problem }): Check =>
+    state === "running"
+      ? { status: "ok", name: "MCP", detail: `${name} starts and offers ${plural(toolCount ?? 0, "tool")}` }
+      : {
+          status: "fail",
+          name: "MCP",
+          detail: `${name} does not start: ${problem ?? "no reason given"}`,
+          fix: `correct ${name} in ${config.mcpConfigPath}, then restart the agent`,
+        },
+  );
 }
 
 function accessChecks({ config, exposure }: DoctorFacts): Check[] {

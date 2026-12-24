@@ -464,7 +464,10 @@ export function standingRuleFor(
     cwd,
     ...(isPlugin ? { fallback: "ask" as const } : {}),
   };
-  const verdict = applyStandingRules(db, evaluatePolicy(policy, input), input);
+  const decided = evaluatePolicy(policy, input);
+  // It waits, so the default rule for read-only commands did not hold for what this one reads.
+  const asked: PolicyVerdict = decided.readableOnly ? { decision: "ask", reason: decided.reason } : decided;
+  const verdict = applyStandingRules(db, asked, input);
   if (!canStand(verdict, input)) return undefined;
   const command = isCommand ? stringField(call.args, "command")?.trim() : undefined;
   if (isCommand && !command) return undefined;

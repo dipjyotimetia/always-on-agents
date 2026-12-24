@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
 import { eventLinks } from "../src/agent/event-trust.js";
 import { policyVerdict } from "../src/agent/verdict.js";
@@ -250,6 +250,55 @@ describe("addresses an untrusted run may open", () => {
   });
 });
 
+describe("web_fetch", () => {
+  /** What web_fetch gives the model for each address, through a run. */
+  async function read(base: string, paths: string[], extra: Partial<Config> = {}): Promise<string[]> {
+    const brain = calls(...paths.map((item) => () => call("web_fetch", { url: `${base}${item}` })));
+    await restart({ webFetchAllowPrivate: true, ...extra }, brain);
+    insertEvent(runtime.db, {
+      source: "cli",
+      sourceId: "1",
+      sessionKey: "s",
+      payload: { text: paths.map((item) => `${base}${item}`).join(" ") },
+    });
+    await runtime.runOnce();
+    return brain.seen;
+  }
+  const page = (bytes: number[], type: string) => () =>
+    new Response(new Uint8Array(bytes), { headers: { "content-type": type } });
+
+  it("reads pages in the character set they name", async () => {
+    const meta = [...Buffer.from('<meta charset="windows-1252"><p>caf')];
+    const base = serve({
+      "/header": page([0x63, 0x61, 0x66, 0xe9], "text/plain; charset=iso-8859-1"),
+      "/meta": page([...meta, 0xe9, 0x20, 0x80], "text/html"),
+      "/japanese": page([0x93, 0xfa, 0x96, 0x7b], "text/plain; charset=Shift_JIS"),
+      "/unknown": page([0x68, 0x69], "text/plain; charset=klingon"),
+      "/claims": page([...Buffer.from('<?xml version="1.0" encoding="utf-16"?><a>olé</a>')], "text/xml"),
+    });
+    const seen = await read(base, ["/header", "/meta", "/japanese", "/unknown", "/claims"]);
+    expect(seen[4]).toContain("<a>olé</a>");
+    expect(seen[0]).toContain('"text":"café"');
+    expect(seen[1]).toContain('"text":"café €"');
+    expect(seen[2]).toContain('"text":"日本"');
+    expect(seen[3]).toContain('"text":"hi"');
+  });
+
+  it("says that a picture is no text and that a long page was cut", async () => {
+    const base = serve({
+      "/picture": page([0x89, 0x50, 0x4e, 0x47, 0, 0], "image/png"),
+      "/unnamed": page([1, 0, 2], "application/octet-stream"),
+      "/long": `<p>${"word ".repeat(500)}</p>`,
+      "/short": `<p>${"word ".repeat(10)}</p>`,
+    });
+    const seen = await read(base, ["/picture", "/unnamed", "/long", "/short"], { webFetchMaxBytes: 1000 });
+    expect(seen[0]).toContain("this is not text (image/png, 6 bytes)");
+    expect(seen[1]).toContain("this is not text (application/octet-stream, 3 bytes)");
+    expect(seen[2]).toMatch(/only the first \d+ bytes of the page were read/);
+    expect(seen[3]).not.toContain("only the first");
+  });
+});
+
 describe("web search", () => {
   it("asks SearXNG and gives back results without the query", async () => {
     let asked = "";
@@ -339,6 +388,26 @@ describe("browser egress proxy", () => {
       body: "private null",
     });
     expect((await ask(strict.server, `${base}/`, `${strict.username}:${strict.password}`)).status).toBe(403);
+  });
+});
+
+describe("a browser that is not installed", () => {
+  it("says in plain words that the browser is not installed", async () => {
+    const browser = new BrowserManager(runtime.config);
+    const { chromium } = await import("playwright-core");
+    const launch = spyOn(chromium, "launchPersistentContext").mockRejectedValue(
+      new Error(
+        "Executable doesn't exist at /x/chrome\n╔═════╗\n║ Looks like Playwright was just installed or updated. ║\n║     npx playwright install    ║\n╚═════╝",
+      ),
+    );
+    try {
+      const failed = browser.open("s").catch(String);
+      expect(await failed).toBe(
+        "Error: browser unavailable: Executable doesn't exist at /x/chrome. Install Chromium with `bunx playwright-core install chromium` or set BROWSER_EXECUTABLE.",
+      );
+    } finally {
+      launch.mockRestore();
+    }
   });
 });
 

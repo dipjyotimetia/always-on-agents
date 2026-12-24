@@ -18,6 +18,13 @@ const reply = z.object({
   tree: treeSchema.optional(),
 });
 
+/** The executor answers with a status alone, so that nothing of a job shows up in it: this says what each one means. */
+const REFUSALS: Record<number, string> = {
+  412: "Executor image mismatch",
+  422: "the command could not run, or left something in the workspace that cannot be kept: a link, a special file, or more than 16 MiB or 8,192 entries. Nothing in the workspace was changed",
+  503: "the executor already runs two other commands. Try again in a moment",
+};
+
 export async function executeRemote(
   config: Config,
   cwd: string,
@@ -40,9 +47,11 @@ export async function executeRemote(
       timeoutMs: Math.ceil(timeoutMs),
       outputLimit: config.maxToolOutputBytes,
     }),
+  }).catch((error: unknown) => {
+    if (signal?.aborted || timer.aborted) throw error;
+    throw new Error(`the Docker executor does not answer at ${config.executorSocket}. Is its service running?`);
   });
-  if (response.status === 412) throw new Error("Executor image mismatch");
-  if (!response.ok) throw new Error(`Executor request failed (HTTP ${response.status})`);
+  if (!response.ok) throw new Error(REFUSALS[response.status] ?? `Executor request failed (HTTP ${response.status})`);
   const job = reply.parse(await response.json());
   if (job.image !== config.dockerImage) throw new Error("Executor image mismatch");
   signal?.throwIfAborted();

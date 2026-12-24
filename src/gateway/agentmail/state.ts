@@ -1,4 +1,5 @@
 import type { Db } from "../../core/db.js";
+import { keep, readKept } from "../kept.js";
 import { isStringArray, tryParseJson } from "../../util/json.js";
 
 const MAX_HELD = 200;
@@ -27,15 +28,11 @@ export class MailState {
   }
 
   read(key: keyof typeof KEYS): string | undefined {
-    return this.db
-      .query<{ value: string }, [string]>("SELECT value FROM schema_meta WHERE key = ?")
-      .get(`${KEYS[key]}:${this.inboxId}`)?.value;
+    return readKept(this.db, `${KEYS[key]}:${this.inboxId}`);
   }
 
   write(key: keyof typeof KEYS, value: string): void {
-    this.db
-      .query("INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .run(`${KEYS[key]}:${this.inboxId}`, value);
+    keep(this.db, `${KEYS[key]}:${this.inboxId}`, value);
   }
 
   held(): string[] {

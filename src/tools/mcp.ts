@@ -1,10 +1,18 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StringDecoder } from "node:string_decoder";
+import {
+  Client,
+  type RequestOptions,
+  SSEClientTransport,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod";
 import { networkEnv } from "../core/proxy.js";
 import type { ToolDef } from "../agent/types.js";
+import { withoutHidden } from "../http/ui/text.js";
+import type { LocalMcpServer } from "../http/ui/types.js";
 import { mcpFetch } from "../mcp/fetch.js";
 import {
   listingMethod,
@@ -18,9 +26,11 @@ import { CLIENT_NAME, CLIENT_VERSION, McpConfigError } from "../mcp/protocol.js"
 import { resultText } from "../mcp/render.js";
 import { quiet, uncheckedOutput } from "../mcp/sdk-options.js";
 import { toolDescription } from "../policy/untrusted.js";
+import { abortable } from "../util/abort.js";
 import { errorMessage, UntrustedError } from "../util/errors.js";
-import { isRecord, parseJson, problemsOf, stringField } from "../util/json.js";
+import { isRecord, parseJsonFile, problemsOf, stringField } from "../util/json.js";
 import { log } from "../ops/log.js";
+import { applyRules, BUILTIN_RULES } from "../ops/redact.js";
 
 /**
  * MCP servers configured in DATA_DIR/mcp.json:
@@ -62,7 +72,7 @@ const mcpServerSpecSchema = z.strictObject({
 
 export function loadMcpConfig(file: string): McpConfig {
   if (!existsSync(file)) return { servers: {} };
-  const raw = parseJson(readFileSync(file, "utf8"));
+  const raw = parseJsonFile(file, readFileSync(file, "utf8"));
   if (!isRecord(raw)) throw new Error(`${file} must hold a JSON object`);
   const { servers: listed, mcpServers, ...others } = raw;
   const unknown = Object.keys(others);
@@ -106,13 +116,18 @@ export function serverEnv(spec: StdioServerSpec): Record<string, string> {
   return { ...expandEnv(spec.env), ...spec.literalEnv };
 }
 
-type Connected = {
-  client: Client;
+type Offered = {
   tools: ToolDef[];
   /** The server's own name of each of its tools, by the name it is offered under. */
   remote: Map<string, string>;
   /** The runtime's own tools for the server's resources and prompts, by the same. */
   listings: Map<string, ListingRequest["method"]>;
+};
+
+type Connected = Offered & {
+  client: Client;
+  /** The last lines it wrote on stderr, safe to show. */
+  wrote: () => string;
 };
 
 /** The longest name that model providers accept. */
@@ -146,14 +161,19 @@ const MCP_CALL_TIMEOUT_MS = 120_000;
  */
 const PROBE_TIMEOUT_MS = 10_000;
 
-function transportFor(spec: McpServerSpec) {
+/** How long a run waits for its servers' lists, as for the remote ones. One that starts later is there for the next run. */
+const LIST_WAIT_MS = 20_000;
+/** For one that runs already: it may be busy with another run's call, and its last list will do. */
+const REFRESH_WAIT_MS = 1_500;
+
+function transportFor(spec: McpServerSpec, env: Record<string, string>) {
   if ("command" in spec) {
     return new StdioClientTransport({
       command: spec.command,
       args: spec.args ?? [],
-      env: { ...networkEnv({ credentials: true }), ...serverEnv(spec) },
+      env: { ...networkEnv({ credentials: true }), ...env },
       ...(spec.cwd ? { cwd: spec.cwd } : {}),
-      stderr: "ignore",
+      stderr: "pipe",
     });
   }
   const url = new URL(spec.url);
@@ -162,14 +182,63 @@ function transportFor(spec: McpServerSpec) {
   return new StreamableHTTPClientTransport(url, { ...shared, redirectPolicy: "same-origin" });
 }
 
+/** How much of the end of a server's stderr is kept. */
+const STDERR_KEPT = 8_000;
+const STDERR_LINES = 6;
+const MAX_WORDS = 500;
+/** Shorter values, such as "true", would mangle ordinary text. */
+const MIN_HIDDEN = 6;
+
+/** What a server writes on stderr. It is read as long as the server runs: one whose pipe is full would stop. */
+function stderrOf(transport: ReturnType<typeof transportFor>): () => string {
+  if (!(transport instanceof StdioClientTransport)) return () => "";
+  const decoder = new StringDecoder("utf8");
+  let end = "";
+  transport.stderr?.on("data", (chunk: Buffer) => {
+    end = (end + decoder.write(chunk)).slice(-STDERR_KEPT);
+  });
+  // Cut in the middle, the first word may be the rest of a secret that is no longer known as one.
+  return () => (end.length < STDERR_KEPT ? end : end.replace(/^\S+/, ""));
+}
+
+const CREDENTIALS = BUILTIN_RULES.filter(({ name }) => /^(private_key|credential|jwt|api_key)$/.test(name));
+
+/** The lines that say what went wrong: the last ones, without the frames of a stack trace, from the first that names an error. */
+function lastWords(text: string): string {
+  const lines = text
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^(at |(Node\.js|Bun) v\d|\^+$)/.test(line))
+    .slice(-STDERR_LINES);
+  const named = lines.findIndex((line) => /error|exception|fatal|denied/i.test(line));
+  const words = lines.slice(Math.max(0, named)).join(" ");
+  return words.length > MAX_WORDS ? `${words.slice(0, MAX_WORDS)}…` : words;
+}
+
+const withWords = (problem: string, wrote: string) => (wrote ? `${problem}. It wrote: ${wrote}` : problem);
+
 export class McpManager {
   private readonly connected = new Map<string, Promise<Connected | undefined>>();
 
   readonly #config: McpConfig;
+  readonly #redact: (text: string) => string;
+  /** Those of mcp.json. The others belong to plugins, which report on them. */
+  readonly #listed: readonly string[];
   readonly #problems = new Map<string, string>();
+  readonly #running = new Map<string, Connected>();
+  readonly #closed = new AbortController();
+  /** Of the servers that have not finished starting, with what each has written so far. */
+  readonly #starting = new Map<string, { transport: ReturnType<typeof transportFor>; wrote: () => string }>();
 
-  constructor(config: McpConfig) {
+  /** For a caller that says itself how each server does. */
+  quiet = false;
+  /** Goes up whenever `status` may answer something else. */
+  revision = 0;
+
+  constructor(config: McpConfig, opts: { redact?: (text: string) => string; listed?: readonly string[] } = {}) {
     this.#config = config;
+    this.#redact = opts.redact ?? ((text) => text);
+    this.#listed = opts.listed ?? Object.keys(config.servers);
   }
 
   get serverNames(): string[] {
@@ -181,6 +250,35 @@ export class McpManager {
     return this.#problems.get(name);
   }
 
+  /** How the servers of mcp.json do. */
+  status(): LocalMcpServer[] {
+    return this.#listed.map((name) => {
+      const spec = this.#config.servers[name];
+      const running = this.#running.get(name);
+      const problem = this.#problems.get(name) ?? null;
+      const settled = problem === null ? "idle" : "failed";
+      return {
+        name,
+        command: spec && "command" in spec ? spec.command : "",
+        state: running ? "running" : this.connected.has(name) ? "starting" : settled,
+        toolCount: running?.remote.size ?? null,
+        problem,
+      };
+    });
+  }
+
+  /** Start a server of mcp.json that does not run, and say how that went. */
+  async start(name: string, waitMs = LIST_WAIT_MS): Promise<LocalMcpServer | undefined> {
+    if (!this.#listed.includes(name)) return undefined;
+    await abortable(AbortSignal.timeout(waitMs), () => this.connect(name)).catch(() => {
+      // It goes on starting, and may still come.
+      const wrote = this.#starting.get(name)?.wrote() ?? "";
+      this.#problems.set(name, withWords(`no answer within ${waitMs / 1000} seconds`, wrote));
+      this.revision += 1;
+    });
+    return this.status().find((server) => server.name === name);
+  }
+
   private connect(name: string): Promise<Connected | undefined> {
     const spec = this.#config.servers[name];
     if (!spec) return Promise.resolve(undefined);
@@ -189,23 +287,31 @@ export class McpManager {
     const pending = this.open(name, spec).then(
       (connected) => {
         this.#problems.delete(name);
+        this.#running.set(name, connected);
+        this.revision += 1;
         // A server that exits is started again on its next use, not kept as a dead connection.
         connected.client.onclose = () => {
           if (this.connected.get(name) !== pending) return;
           this.connected.delete(name);
-          log.warn("mcp.disconnected", { server: name });
+          this.#running.delete(name);
+          this.revision += 1;
+          const wrote = connected.wrote();
+          log.warn("mcp.disconnected", { server: name, ...(wrote ? { wrote } : {}) });
         };
         return connected;
       },
       (error: unknown) => {
         const problem = errorMessage(error);
-        this.#problems.set(name, problem.slice(0, 300));
-        log.error("mcp.connect_failed", { server: name, error: problem });
+        this.#problems.set(name, problem);
+        if (!this.quiet && !this.#closed.signal.aborted)
+          log.error("mcp.connect_failed", { server: name, error: problem });
         this.connected.delete(name);
+        this.revision += 1;
         return undefined;
       },
     );
     this.connected.set(name, pending);
+    this.revision += 1;
     return pending;
   }
 
@@ -221,45 +327,82 @@ export class McpManager {
         jsonSchemaValidator: uncheckedOutput,
       },
     );
-    await client.connect(transportFor(spec));
+    const { signal } = this.#closed;
+    const env = "command" in spec ? serverEnv(spec) : {};
+    const transport = transportFor(spec, env);
+    const stderr = stderrOf(transport);
+    const safe = (text: string) => this.safe(text, env);
+    const wrote = () => lastWords(safe(stderr()));
+    this.#starting.set(name, { transport, wrote });
     try {
-      const tools: ToolDef[] = [];
-      const remote = new Map<string, string>();
-      const capabilities = client.getServerCapabilities();
-      const local = (tool: string) => mcpToolName(name, tool, this.serverNames);
-      for (const tool of capabilities?.tools ? (await client.listTools()).tools : []) {
-        const offered = local(tool.name);
-        // Providers refuse a list that names a tool twice.
-        if (remote.has(offered)) continue;
-        remote.set(offered, tool.name);
-        tools.push({
-          name: offered,
-          description: `[MCP ${name}] ${toolDescription(tool.description ?? tool.name)}`.slice(0, 1024),
-          inputSchema: toolSchema(tool.inputSchema),
-        });
-      }
-      const listings: Connected["listings"] = new Map();
-      const nameOf = (tool: string) => {
-        const offered = local(tool);
-        const method = listingMethod(tool);
-        if (method && !remote.has(offered)) listings.set(offered, method);
-        return offered;
-      };
-      const offers = { resources: capabilities?.resources !== undefined, prompts: capabilities?.prompts !== undefined };
-      for (const tool of await listingTools(client, name, nameOf, offers, {})) {
-        if (listings.has(tool.name)) tools.push(tool);
-      }
-      return { client, tools, remote, listings };
+      await client.connect(transport, { signal });
+      this.#starting.delete(name);
+      return { client, wrote, ...(await this.offered(name, client, { signal })) };
     } catch (error) {
       await client.close().catch(() => undefined);
-      throw error;
+      const stopped = "command" in spec && errorMessage(error) === "Connection closed";
+      const reason = stopped ? "it stopped before it answered" : safe(errorMessage(error)).slice(0, 300);
+      throw new Error(withWords(reason, wrote()), { cause: error });
+    } finally {
+      this.#starting.delete(name);
     }
   }
 
-  async listTools(servers?: string[]): Promise<ToolDef[]> {
-    const names = (servers ?? this.serverNames).filter((name) => name in this.#config.servers);
-    const results = await Promise.all(names.map((name) => this.connect(name)));
+  /** Without the secrets this program knows, those the server was given, and what looks like one. */
+  private safe(text: string, env: Record<string, string>): string {
+    let out = this.#redact(withoutHidden(Bun.stripANSI(text)));
+    // The longest first: a value may start with another.
+    for (const [key, value] of Object.entries(env).sort((a, b) => b[1].length - a[1].length))
+      if (key !== "PATH" && value.length >= MIN_HIDDEN) out = out.replaceAll(value, `[${key}]`);
+    return applyRules(out, CREDENTIALS);
+  }
+
+  private async offered(name: string, client: Client, options: RequestOptions): Promise<Offered> {
+    const tools: ToolDef[] = [];
+    const remote = new Map<string, string>();
+    const capabilities = client.getServerCapabilities();
+    const local = (tool: string) => mcpToolName(name, tool, this.serverNames);
+    for (const tool of capabilities?.tools ? (await client.listTools(undefined, options)).tools : []) {
+      const offered = local(tool.name);
+      // Providers refuse a list that names a tool twice.
+      if (remote.has(offered)) continue;
+      remote.set(offered, tool.name);
+      tools.push({
+        name: offered,
+        description: `[MCP ${name}] ${toolDescription(tool.description ?? tool.name)}`.slice(0, 1024),
+        inputSchema: toolSchema(tool.inputSchema),
+      });
+    }
+    const listings: Offered["listings"] = new Map();
+    const nameOf = (tool: string) => {
+      const offered = local(tool);
+      const method = listingMethod(tool);
+      if (method && !remote.has(offered)) listings.set(offered, method);
+      return offered;
+    };
+    const offers = { resources: capabilities?.resources !== undefined, prompts: capabilities?.prompts !== undefined };
+    for (const tool of await listingTools(client, name, nameOf, offers, options)) {
+      if (listings.has(tool.name)) tools.push(tool);
+    }
+    return { tools, remote, listings };
+  }
+
+  /** What the servers offer now. One that does not answer in time is left out, or keeps the list it gave before. */
+  async listTools(signal?: AbortSignal, waitMs = LIST_WAIT_MS): Promise<ToolDef[]> {
+    const wait = AbortSignal.any([AbortSignal.timeout(waitMs), ...(signal ? [signal] : [])]);
+    const results = await Promise.all(this.serverNames.map((name) => this.current(name, wait)));
+    signal?.throwIfAborted();
     return results.flatMap((item) => item?.tools ?? []);
+  }
+
+  private async current(name: string, wait: AbortSignal): Promise<Connected | undefined> {
+    const running = this.connected.has(name);
+    const connected = await abortable(wait, () => this.connect(name)).catch(() => undefined);
+    if (!connected || !running) return connected;
+    // A server may add and drop tools while it runs.
+    const signal = AbortSignal.any([wait, AbortSignal.timeout(REFRESH_WAIT_MS)]);
+    const now = await this.offered(name, connected.client, { signal }).catch(() => undefined);
+    return Object.assign(connected, now);
   }
 
   async callTool(
@@ -291,8 +434,14 @@ export class McpManager {
   }
 
   async close(): Promise<void> {
-    const all = await Promise.allSettled(this.connected.values());
+    this.#closed.abort(new Error("the agent is stopping"));
+    // One that is still starting may never answer: the shutdown ends it and does not wait.
+    await Promise.allSettled([...this.#starting.values()].map(({ transport }) => transport.close()));
+    // Long enough for one that does not stop when asked to be killed.
+    const started = [...this.connected.values()].map((item) => abortable(AbortSignal.timeout(2_000), () => item));
+    const all = await Promise.allSettled(started);
     this.connected.clear();
+    this.#running.clear();
     await Promise.allSettled(
       all.map((item) => (item.status === "fulfilled" && item.value ? item.value.client.close() : Promise.resolve())),
     );

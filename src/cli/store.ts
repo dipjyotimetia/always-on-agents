@@ -12,7 +12,6 @@ import {
   listRoutineHistory,
   listRoutines,
   parseRoutineSchedule,
-  saveRoutine,
   setRoutinePaused,
   testRoutine,
   type Routine,
@@ -29,6 +28,7 @@ import {
 import { HEARTBEAT_ROUTINE } from "../timers/heartbeat.js";
 import { goalLine, listGoals, readGoalText, setGoalStatus } from "../memory/goals.js";
 import { listOffers, outreachState, reopenTopic } from "../outbox/offers.js";
+import { holdToReadable } from "../tools/read-command.js";
 import { diffCheckpoint, listCheckpoints, rollback } from "../tools/checkpoint.js";
 import { loadAgents } from "../agent/custom-agents.js";
 import { errorMessage } from "../util/errors.js";
@@ -46,7 +46,7 @@ import { enableManagedRoutine } from "../timers/managed.js";
 import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
 import { getUsageReport } from "../ops/metrics.js";
 import { pricingReport } from "../ops/pricing-report.js";
-import { createFollowup, createSchedule } from "../timers/store.js";
+import { cancelTimer, createFollowup, createSchedule, listTimers } from "../timers/store.js";
 import { listSilences, silenceStats } from "../ops/silence.js";
 import { listSecretAccess } from "../secrets/broker.js";
 import { listVault, putVault, retireVault, revealVault } from "../vault/store.js";
@@ -88,13 +88,17 @@ export const ingest = (raw: string) =>
 
 export const followup = (secs: number, note: string) =>
   withStore((store) => {
+    const { minFollowupSeconds, maxActiveFollowups } = store.config;
+    const timer = createFollowup(store.db, {
+      dueAt: new Date(Date.now() + secs * 1000),
+      note,
+      minFollowupSeconds,
+      maxActiveFollowups,
+    });
     print(
-      createFollowup(store.db, {
-        dueAt: new Date(Date.now() + secs * 1000),
-        note,
-        minFollowupSeconds: store.config.minFollowupSeconds,
-        maxActiveFollowups: store.config.maxActiveFollowups,
-      }),
+      secs < minFollowupSeconds
+        ? { ...timer, message: `raised from ${secs} to ${minFollowupSeconds} seconds, the shortest follow-up` }
+        : timer,
     );
   });
 
@@ -109,11 +113,38 @@ export const schedule = (every: number) =>
     );
   });
 
-/** "cron 0 9 * * *", "every 3600s" or "on email events". */
+export const timerList = (options: OutputOptions) =>
+  withStore((store) => {
+    printRows(
+      listTimers(store.db),
+      [
+        { header: "ID", value: (row) => row.id, right: true },
+        { header: "KIND", value: (row) => row.kind },
+        { header: "NEXT", value: (row) => when(row.due_at) },
+        { header: "REPEATS", value: (row) => (row.kind === "schedule" ? repeats(row) : "") },
+        { header: "SESSION", value: (row) => row.session_key },
+        { header: "NOTE", value: (row) => stringField(recordOrEmpty(parseJson(row.payload)), "note"), fill: true },
+      ],
+      { ...options, empty: "no timers; for routines see nightporter routine list" },
+    );
+  });
+
+export const timerCancel = (id: number) =>
+  withStore((store) => {
+    cancelTimer(store.db, id);
+    audit(store, "timer.cancel", `timer ${id}`);
+    print({ cancelled: id });
+  });
+
+/** "cron 0 9 * * *" or "every 3600s". */
+const repeats = (timer: { cron?: string | null; every_s: number | null }): string =>
+  timer.cron ? `cron ${timer.cron}` : `every ${timer.every_s ?? "?"}s`;
+
+/** When a routine starts: as `repeats` says, or "on email events". */
 function startsOn(routine: Routine): string {
   if (routine.trigger_json)
     return `on ${stringField(recordOrEmpty(parseJson(routine.trigger_json)), "source") ?? "event"} events`;
-  return routine.cron ? `cron ${routine.cron}` : `every ${routine.every_s ?? "?"}s`;
+  return repeats(routine);
 }
 
 export const routineList = (options: OutputOptions) =>
@@ -330,10 +361,9 @@ export const skillReject = (name: string) =>
 
 export const skillScheduleRoutine = (name: string, given: string) =>
   withStore((store) => {
-    if (name === HEARTBEAT_ROUTINE) throw new Error("heartbeat is a reserved routine name");
     const cron = given.replace(/^cron:/, "").trim() || skillSchedule(store.config.skillsDir, name);
     if (!cron) throw new Error(`give a cron expression, or add schedule: to the frontmatter of skill ${name}`);
-    print(saveRoutine(store.db, { name, cron, skill: name, instruction: "" }));
+    print(saveRequestedRoutine(store.db, store.config, { name, cron, skill: name, instruction: "" }));
     audit(store, "routine.save", name, cron);
   });
 
@@ -365,7 +395,8 @@ export const policyCheck = (tool: string, json: string | undefined) =>
     const check = (tainted: boolean) => {
       const cwd = commandFolder(store.config.workspaceDir, stringField(parsed, "cwd"));
       const input = { tool, args: parsed, tainted, cwd };
-      return applyStandingRules(store.db, evaluatePolicy(policy, input), input);
+      const decided = evaluatePolicy(policy, input);
+      return applyStandingRules(store.db, holdToReadable({ ...store, policy }, decided, parsed, cwd), input);
     };
     print({ untainted: check(false), tainted: check(true) }, true);
   });
@@ -508,6 +539,7 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         `${type} shows you the signing secret when you add the webhook there: pass it with --secret-stdin`,
       );
     }
+    const replaced = (await listWebhooks(store)).webhooks.some((row) => row.name === name);
     const { secret } = saveWebhook(store, {
       name,
       type,
@@ -530,7 +562,10 @@ export const webhookAdd = (name: string, options: WebhookAddOptions) =>
         url: saved?.url,
         ...(saved?.events.length ? { events: saved.events } : {}),
         ...(secret
-          ? { secret, note: "Give the service this secret now: it is sealed in the vault and not shown again." }
+          ? {
+              secret,
+              note: `Give the service this secret now: it is sealed in the vault and not shown again.${replaced ? " The one it has no longer works." : ""}`,
+            }
           : {}),
         ...(store.config.allowFunnelEvents
           ? {}
@@ -556,8 +591,11 @@ export const webhookList = (options: OutputOptions) =>
       ],
       { ...options, empty: "no webhooks yet; add one with `nightporter webhook add`" },
     );
-    for (const problem of problems) console.error(`Not in use: ${problem}`);
-    if (problems.length > 0) process.exitCode = 1;
+    const broken = webhooks.flatMap(({ name, enabled, secretProblem }) =>
+      enabled && secretProblem ? [`${name}: ${secretProblem}`] : [],
+    );
+    for (const problem of [...problems, ...broken]) console.error(`Not in use: ${problem}`);
+    if (problems.length + broken.length > 0) process.exitCode = 1;
   });
 
 export const webhookRemove = (name: string) =>

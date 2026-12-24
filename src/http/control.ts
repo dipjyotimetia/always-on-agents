@@ -14,7 +14,7 @@ import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import { listTasks, stopTask } from "../inbox/tasks.js";
 import type { LiveBus, LiveEvent } from "../ops/live.js";
-import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval } from "../permissions/defer.js";
+import { ApprovalConflict, getDeferredCall, pendingHandovers, submitApproval, tooLate } from "../permissions/defer.js";
 import { approveSkill, rejectSkill } from "../memory/skills.js";
 import { editMemoryFile, removeMemoryFile } from "../memory/store.js";
 import { deleteRoutine, findRoutine, parseRoutineSchedule, setRoutinePaused, testRoutine } from "../timers/routines.js";
@@ -54,7 +54,7 @@ import { normalizeTopic, reopenTopic } from "../outbox/offers.js";
 import { getDashboardSnapshot } from "./ui/snapshot.js";
 import type { Operator } from "./auth.js";
 import type { SecretBroker } from "../secrets/broker.js";
-import { LedgerError, fundAccount, parseUsd } from "../wallet/ledger.js";
+import { LedgerError, fundAccount, isFunded, parseUsd } from "../wallet/ledger.js";
 import type { TailscaleClient } from "../ops/tailscale.js";
 import type { Health } from "../ops/health.js";
 import type { SystemMonitor } from "../ops/system.js";
@@ -86,6 +86,7 @@ import { testMcpServer } from "../mcp/bridge.js";
 import { submitElicitation } from "../mcp/operator-requests.js";
 import { beginOauth } from "../mcp/sign-in.js";
 import type { BrowserManager } from "../tools/browser.js";
+import type { McpManager } from "../tools/mcp.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
 import { inUse, type ModelSignIns } from "../agent/brains/sign-ins.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
@@ -115,6 +116,7 @@ export type ControlDeps = {
   onEvent?: (() => void) | undefined;
   secrets?: SecretBroker | undefined;
   plugins?: PluginHost | undefined;
+  localMcp?: McpManager | undefined;
   browser?: BrowserManager | undefined;
   activeRuns?: ActiveRuns | undefined;
   signIns?: ModelSignIns | undefined;
@@ -135,7 +137,11 @@ type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf
 /** One handler per contract route; a missing route or a wrong response shape fails to compile. */
 const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   dashboard: (_, { db, config, deps }) =>
-    getDashboardSnapshot(db, config, { plugins: deps.plugins?.notWorking(), updates: deps.releases?.view() }),
+    getDashboardSnapshot(db, config, {
+      plugins: deps.plugins?.notWorking(),
+      updates: deps.releases?.view(),
+      localMcp: deps.localMcp?.status(),
+    }),
   sessions: ({ query }, { db }) => {
     const { rows, nextCursor } = listSessions(db, query.limit, query.cursor, query.q);
     return { sessions: rows, nextCursor };
@@ -536,16 +542,20 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
     deps.onEvent?.();
     return { ok: true };
   },
-  fundWallet: ({ body }, { db }) =>
+  fundWallet: ({ body }, { db, actor }) =>
     ledger(() => {
       const accountId = body.account ?? "inbox:default";
+      const idempotencyKey = body.idempotencyKey ?? randomUUID();
+      // The same deposit sent again after a lost answer adds nothing, and the audit log must not say it did.
+      const again = isFunded(db, accountId, idempotencyKey);
       fundAccount(db, {
         accountId,
         amount: parseUsd(body.amount),
-        idempotencyKey: body.idempotencyKey ?? randomUUID(),
+        idempotencyKey,
         reason: body.note ?? "",
         actor: "operator",
       });
+      if (!again) recordAudit(db, { actor, action: "wallet.fund", target: accountId, detail: `${body.amount} USD` });
       return { ok: true, wallet: getWalletView(db, accountId) };
     }),
   setGoalStatus: ({ params, body }, { config }) => {
@@ -574,6 +584,13 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
       ok: true,
       discovered: await testMcpServer(db, body.id, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)),
     })),
+  startLocalMcpServer: async ({ params }, { config, deps }) => {
+    if (config.engine === "claude-agent-sdk")
+      throw new HttpError(409, "the Claude Agent SDK starts these servers itself for each run");
+    const server = await deps.localMcp?.start(params.name, MCP_CALL_TIMEOUT_MS);
+    if (!server) throw new HttpError(404, "no such server in mcp.json");
+    return { ok: true, server };
+  },
   startMcpOauth: ({ body }, { db, actor, origin }) =>
     mcp(async () => {
       const redirectUri = `${origin()}/mcp/oauth/callback`;
@@ -592,8 +609,8 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
 /** Add the always-allow rule the approval offers, worked out here from the stored call. */
 function rememberApproval(db: Db, config: Config, id: string, actor: string): void {
   const row = getDeferredCall(db, id);
-  if (row?.status !== "pending")
-    throw new ApprovalConflict(row ? "deferred call is no longer pending" : "unknown deferred call");
+  if (!row) throw new ApprovalConflict("unknown deferred call");
+  if (row.status !== "pending") throw tooLate(row);
   const { policy } = getPolicyView(config);
   const draft =
     policy &&
@@ -635,6 +652,7 @@ const AUDITED: Changes = {
   useModel: null,
   saveModelKey: null,
   removeModelKey: null,
+  fundWallet: null,
   finishModelSignIn: null,
   cancelModelSignIn: null,
   browserInput: null,
@@ -675,11 +693,6 @@ const AUDITED: Changes = {
   stopTask: ({ params }) => ({ action: "task.stop", target: params.id }),
   retryEvent: ({ params }) => ({ action: "event.retry", target: `event ${params.id}` }),
   resolveDelivery: ({ params, body }) => ({ action: `delivery.${body.decision}`, target: `message ${params.id}` }),
-  fundWallet: ({ body }) => ({
-    action: "wallet.fund",
-    target: body.account ?? "inbox:default",
-    detail: `${body.amount} USD`,
-  }),
   setGoalStatus: ({ params, body }) => ({ action: "goal.status", target: params.slug, detail: body.status }),
   reopenOutreach: ({ body }) => ({ action: "outreach.reopen", target: body.topic }),
   untaintSession: ({ body }) => ({ action: "session.untaint", target: body.sessionKey }),
@@ -694,6 +707,7 @@ const AUDITED: Changes = {
       .filter(Boolean)
       .join(", "),
   }),
+  startLocalMcpServer: ({ params }) => ({ action: "mcp.start", target: params.name }),
   answerMcpElicitation: ({ body }) => ({ action: "mcp.answer", target: body.id }),
 };
 

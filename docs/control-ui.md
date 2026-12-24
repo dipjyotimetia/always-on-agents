@@ -26,7 +26,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 ### Overview
 
-What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
+What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, plugins, MCP servers or webhooks that do not work, and Discord or email when the connection is lost for more than two minutes or refused. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
 In the terminal: `nightporter metrics`.
 
@@ -40,7 +40,7 @@ Every model turn, assistant message and tool call as it happens, including fan-o
 
 ### Conversations
 
-Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). The search box looks through every conversation, not only the ones on the page: its name, its first message and everything said in it. A result shows the words around the match. The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A conversation that read untrusted content can be marked as trusted here.
+Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). The search box looks through every conversation, not only the ones on the page: its name, its first message and everything said in it. A result shows the words around the match. The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A message shows from the moment it is sent, on every device, also while the agent is paused or busy. A conversation that read untrusted content can be marked as trusted here.
 
 While the agent works, **Stop** ends the run and keeps the conversation. A message you send meanwhile is read when the run ends; **Stop and send now** ends it first, so the agent turns to your message at once. **Save as eval** turns a conversation that went wrong into [a draft test](evals.md#start-from-a-real-conversation).
 
@@ -100,7 +100,7 @@ What the agent remembers, file by file. **Edit** corrects a file and **Delete** 
 
 ### MCP servers
 
-Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
+Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions. The servers of [`mcp.json`](configuration.md#mcpjson) are listed above them with their state and why one does not run; you can try one again here, and change them in the file.
 
 <img src="assets/mcp-dark.webp" alt="The settings of an MCP server" width="100%">
 
@@ -174,7 +174,7 @@ A search box looks through all events and messages, not only the ones on the pag
 
 ### Checkpoints
 
-What the agent changed in its [workspace](tools-and-agents.md#memory-skills-and-checkpoints) since each checkpoint. Restore one file or all of it. The workspace is saved first, so a restore can be undone. It does not undo commands, messages or anything outside the workspace.
+What the agent changed in its [workspace](tools-and-agents.md#memory-skills-and-checkpoints) since each checkpoint. Restore one file or all of it. The workspace is saved first, so a restore can be undone. It does not undo commands, messages, git commits or anything outside the workspace. A label that ends in `without new files in <folder>` names a git repository that was [too large to save](tools-and-agents.md#memory-skills-and-checkpoints).
 
 In the terminal: `nightporter checkpoint list`, `diff` and `rollback`.
 
@@ -186,7 +186,7 @@ Bringing back a file a command deleted:
 
 ### System
 
-Host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log, loop health and the queue, and the remote-access posture with what to fix. It refreshes every 10 seconds.
+Host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log, loop health and the queue, whether Discord and email are connected, and the remote-access posture with what to fix. It refreshes every 10 seconds.
 
 In the terminal: `nightporter system`, `nightporter doctor`.
 

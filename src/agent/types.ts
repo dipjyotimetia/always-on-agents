@@ -2,6 +2,8 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** The model wrote arguments that are no JSON object, so what it meant is unknown and the call must not run. */
+  unreadable?: true;
   /** Gemini's opaque signature for this call, which it wants back with the call. */
   thoughtSignature?: string;
 }

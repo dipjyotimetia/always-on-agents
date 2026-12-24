@@ -1,11 +1,12 @@
 import { useEffect } from "react";
-import type { ExposureReport, ExposureSeverity, SystemStatus } from "../../../src/http/ui/types.js";
+import { Ago } from "../components/Ago.js";
+import type { ConnectionStatus, ExposureReport, ExposureSeverity, SystemStatus } from "../../../src/http/ui/types.js";
 import { DataTable } from "../components/DataTable.js";
 import { loadTone, Meter } from "../components/Meter.js";
 import { Updates } from "../components/Updates.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Hint, KeyValue, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
-import { ago, bytes, count, dur, plural, tokens, type Tone } from "../lib/format.js";
+import { ago, bytes, count, dateTime, dur, plural, tokens, type Tone } from "../lib/format.js";
 import { useSystem } from "../lib/queries.js";
 import { formatRoute, type ViewProps } from "../lib/route.js";
 
@@ -195,6 +196,31 @@ function Storage({ s }: { s: SystemStatus }) {
   );
 }
 
+function connectionBadge({ connected, refused }: ConnectionStatus) {
+  if (connected) return <Badge tone="ok">connected</Badge>;
+  return refused ? <Badge tone="bad">refused</Badge> : <Badge tone="warn">not connected</Badge>;
+}
+
+/** Chat and email. Nothing is shown when neither is set up. */
+function Connections({ links }: { links: readonly ConnectionStatus[] }) {
+  if (links.length === 0) return null;
+  return (
+    <Panel title="Connections" id="connections">
+      <KeyValue
+        items={links.map((link) => ({
+          term: link.name,
+          value: (
+            <>
+              {connectionBadge(link)} since {dateTime(link.since)} (<Ago at={link.since} />)
+              {link.reason ? <p className="muted small">{link.reason}</p> : null}
+            </>
+          ),
+        }))}
+      />
+    </Panel>
+  );
+}
+
 function Runtime({ s }: { s: SystemStatus }) {
   const { queue } = s;
   return (
@@ -311,6 +337,7 @@ export function System({ route }: ViewProps) {
             <Host s={s} />
             <Agent s={s} />
           </div>
+          <Connections links={s.connections} />
           <RemoteAccess report={s.exposure} />
           <div className="grid cols-even">
             <Runtime s={s} />

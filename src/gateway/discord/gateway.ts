@@ -4,6 +4,8 @@ import { log } from "../../ops/log.js";
 import { webSocketProxy } from "../../core/proxy.js";
 import { errorMessage } from "../../util/errors.js";
 import { tryParseJson } from "../../util/json.js";
+import type { Link } from "../links.js";
+import { DiscordHttpError } from "./client.js";
 import type { GatewaySocket, GatewaySocketFactory } from "../types.js";
 
 const DIRECT_MESSAGES = 1 << 12;
@@ -11,6 +13,7 @@ const DIRECT_MESSAGES = 1 << 12;
 const GUILD_INTENTS = (1 << 9) | DIRECT_MESSAGES | (1 << 15);
 /** Close codes after which reconnecting cannot help: bad token, intents or shard settings. */
 const FATAL_CLOSE = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
+const BAD_TOKEN = "Discord does not accept the bot token. Set DISCORD_BOT_TOKEN again and restart the agent.";
 /** Close codes that invalidate the session, so the next connection must identify again. */
 const RESET_CLOSE = new Set([4007, 4009]);
 /** How long a new gateway connection may take to say hello. */
@@ -33,6 +36,8 @@ export type GatewayOptions = {
   guilds: boolean;
   gatewayUrl: (signal: AbortSignal) => Promise<string>;
   onDispatch: (type: string, data: unknown) => Promise<void>;
+  /** Told when the connection is there and when it is gone. */
+  link: Pick<Link, "up" | "down">;
   webSocketImpl?: GatewaySocketFactory | undefined;
   /** The first wait before connecting again; it doubles up to a minute. */
   retryMs?: number | undefined;
@@ -65,15 +70,21 @@ export async function runGateway(opts: GatewayOptions, signal: AbortSignal): Pro
               ? "check DISCORD_BOT_TOKEN"
               : "check the bot's intents (Message Content) in the Developer Portal",
         });
+        opts.link.down(refusal(code), true);
         return;
       }
       if (code !== undefined && RESET_CLOSE.has(code)) {
         state.sessionId = undefined;
         state.resumeUrl = undefined;
       }
+      if (signal.aborted) break;
+      opts.link.down(code === undefined ? "The connection was lost." : `The connection was closed (code ${code}).`);
     } catch (error) {
       if (signal.aborted) break;
       log.error("discord.gateway_failed", { error: errorMessage(error) });
+      // Tried again all the same: it costs little, and Discord has been wrong about this before.
+      const badToken = error instanceof DiscordHttpError && error.status === 401;
+      opts.link.down(badToken ? BAD_TOKEN : errorMessage(error), badToken);
     }
     if (signal.aborted) break;
     backoff = Date.now() - started > 60_000 ? shortest : Math.min(backoff * 2, 60_000);
@@ -81,6 +92,13 @@ export async function runGateway(opts: GatewayOptions, signal: AbortSignal): Pro
     state.delayMs = undefined;
     await delay(wait, undefined, { signal }).catch(() => undefined);
   }
+}
+
+function refusal(code: number): string {
+  if (code === 4004) return BAD_TOKEN;
+  return code === 4014
+    ? "Discord does not let the bot read messages. Turn on its Message Content intent in the Developer Portal and restart the agent."
+    : `Discord refuses the connection (code ${code}).`;
 }
 
 function forgetSession(state: GatewayState): void {
@@ -236,6 +254,7 @@ function onDispatch(opts: GatewayOptions, state: GatewayState, type: string, dat
       state.resumeUrl = ready.data.resume_gateway_url;
     }
   }
+  if (type === "READY" || type === "RESUMED") opts.link.up();
   void opts.onDispatch(type, data).catch((error: unknown) => {
     log.error("discord.dispatch_failed", { event: type, error: errorMessage(error) });
   });

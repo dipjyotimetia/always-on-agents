@@ -1,12 +1,20 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { type Config, homeDir, loadConfig, PROVIDER_KEY_ENV, RESOLVED_BRAINS } from "../core/config.js";
+import {
+  type Config,
+  defaultDataDir,
+  defaultWorkspaceDir,
+  loadConfig,
+  PROVIDER_KEY_ENV,
+  RESOLVED_BRAINS,
+  resolveDirs,
+} from "../core/config.js";
 import { openDb } from "../core/db.js";
 import { buildInfo } from "../core/build-info.js";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { checkProvider } from "../ops/provider-check.js";
-import { passwords, prompt } from "./remote.js";
+import { passwords, prompt, PromptCancelled } from "./remote.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
@@ -238,9 +246,10 @@ function setBasics(draft: SettingsDraft, port: string | undefined): StateDirs {
   const { env } = process;
   const boolLiteral = (raw: string | undefined) =>
     raw !== undefined && /^(1|0|true|false|yes|no|on|off)$/i.test(raw) ? raw.toLowerCase() : undefined;
-  const stateDir = homeDir();
-  draft.setDefault("DATA_DIR", path.resolve(env["DATA_DIR"] ?? path.join(stateDir, "data")));
-  draft.setDefault("WORKSPACE_DIR", path.resolve(env["WORKSPACE_DIR"] ?? path.join(stateDir, "workspace")));
+  // The folders that commands before this one used, so that what they left is found and kept.
+  draft.setDefault("DATA_DIR", path.resolve(env["DATA_DIR"] || defaultDataDir()));
+  const dataDir = draft.saved("DATA_DIR") ?? defaultDataDir();
+  draft.setDefault("WORKSPACE_DIR", path.resolve(env["WORKSPACE_DIR"] || defaultWorkspaceDir(dataDir)));
   draft.setDefault("HOST", env["HOST"] ?? "127.0.0.1");
   if (port !== undefined) draft.replace("PORT", port);
   draft.setDefault("PORT", env["PORT"] ?? "8787");
@@ -249,7 +258,7 @@ function setBasics(draft: SettingsDraft, port: string | undefined): StateDirs {
   }
   // BROWSER is often a desktop browser command (BROWSER=firefox); only a boolean counts.
   draft.setDefault("BROWSER", boolLiteral(env["BROWSER"]) ?? (env["BROWSER_EXECUTABLE"] ? "true" : "false"));
-  return { dataDir: draft.saved("DATA_DIR") ?? stateDir, workspaceDir: draft.saved("WORKSPACE_DIR") ?? stateDir };
+  return { dataDir, workspaceDir: draft.saved("WORKSPACE_DIR") ?? defaultWorkspaceDir(dataDir) };
 }
 
 async function chooseProvider(draft: SettingsDraft, flag: string | undefined, interactive: boolean): Promise<string> {
@@ -313,8 +322,7 @@ async function createPassword(config: Config): Promise<void> {
   try {
     while (!saved) {
       const { password } = await passwords(false, "setup").catch((error: unknown) => {
-        if (error instanceof Error && error.name === "AbortError")
-          throw new Error("cancelled; run `nightporter init` again to finish");
+        if (error instanceof PromptCancelled) throw new Error("cancelled; run `nightporter init` again to finish");
         console.error(errorMessage(error));
         return { password: undefined };
       });
@@ -347,6 +355,8 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   const draft = new SettingsDraft(existing?.all);
 
   const dirs = setBasics(draft, flags.port);
+  // Before any question: without folders it can write, nothing below can be saved.
+  resolveDirs(dirs);
   const provider = await chooseProvider(draft, flags.provider, interactive);
   const missing = await setUpAccess(draft, provider, dirs, interactive);
   if (interactive && !existing && !draft.current("DISCORD_BOT_TOKEN")) {

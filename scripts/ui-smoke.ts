@@ -13,6 +13,7 @@ import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { setPassword } from "../src/operator/sessions.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
+import { Link } from "../src/gateway/links.js";
 import { readGoal, saveGoal } from "../src/memory/goals.js";
 import { readMemoryFile, writeMemoryFile } from "../src/memory/store.js";
 import { insertEvent, markEventsFailed } from "../src/inbox/store.js";
@@ -203,6 +204,21 @@ async function seed(runtime: Runtime): Promise<Seeded> {
   if (dead) {
     db.prepare("UPDATE events SET status = 'running', attempts = 1 WHERE id = ?").run(dead.id);
     markEventsFailed(db, [dead.id], "upstream returned 502");
+  }
+
+  // Failed once and waits for its next try, longer than this script runs.
+  const again = insertEvent(db, {
+    source: "webhook",
+    sourceId: "smoke:again",
+    payload: { title: "The nightly import timed out" },
+    maxAttempts: 3,
+  }).event;
+  if (again) {
+    db.prepare("UPDATE events SET attempts = 1, last_error = ?, next_attempt_at = ? WHERE id = ?").run(
+      "upstream returned 504",
+      new Date(Date.now() + 86_400_000).toISOString(),
+      again.id,
+    );
   }
 
   const stuck = (key: string, body: string, meta: Record<string, unknown>) => {
@@ -404,7 +420,15 @@ function seedMcp({ db }: Runtime): void {
             type: "object",
             required: ["project"],
             properties: {
-              project: { type: "string", title: "Project", enum: ["Billing", "Platform"] },
+              project: { type: "string", title: "Project", enum: ["Billing", "Platform"], default: "Platform" },
+              hours: {
+                type: "integer",
+                title: "Estimate",
+                description: "Hours of work, as a <b>rough</b> guess.",
+                minimum: 1,
+                maximum: 40,
+                default: 4,
+              },
               urgent: { type: "boolean", title: "Mark as urgent" },
               labels: {
                 type: "array",
@@ -426,7 +450,7 @@ function seedMcp({ db }: Runtime): void {
 
 function watch(page: Page, label: string): void {
   page.on("console", (message) => {
-    if (message.type() === "error") fail(`${label}: console error: ${message.text()}`);
+    if (message.type() === "error") fail(`${label}: console error: ${message.text()} ${message.location().url}`);
   });
   page.on("pageerror", (error) => fail(`${label}: page error: ${error.message}`));
 }
@@ -555,7 +579,13 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.keyboard.type("Keep the log until Friday.");
   await shot(page, "action-deny-reason", false);
   await refused.getByRole("button", { name: "Deny and tell the agent" }).click();
-  await page.getByText("Keep the log until Friday.").first().waitFor({ timeout: 8_000 });
+  await refused.waitFor({ state: "detached", timeout: 8_000 });
+  await page.locator("tr", { hasText: "ui:disk" }).first().locator("summary").click();
+  await page.getByText("You said: Keep the log until Friday.").waitFor({ timeout: 8_000 });
+  await page.goto(`${base}/ui#/sessions/ui%3Adisk`);
+  await page
+    .locator(".msg-user", { hasText: "You denied the pending action: Keep the log until Friday." })
+    .waitFor({ timeout: 8_000 });
 
   // Search reaches what was said, and Jump to opens a file by its name.
   await page.goto(`${base}/ui#/sessions`);
@@ -570,6 +600,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
 
   // Correct what the agent remembers, then make it forget a file.
   await page.getByRole("button", { name: "Edit" }).click();
+  if (!(await page.locator(".split-detail textarea:focus").count())) fail("memory: Edit left the focus nowhere");
   await page.getByLabel("Contents").fill("# Vendors\n\nAcme bills on the 3rd.\n");
   await page.getByRole("button", { name: "Save" }).click();
   await toast("Saved notes/vendors.md");
@@ -578,7 +609,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByText("Acme bills on the 3rd.").waitFor({ timeout: 4_000 });
   writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
   await page.goto(`${base}/ui#/memory/notes/old.md`);
-  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await toast("Deleted notes/old.md");
   if (existsSync(path.join(runtime.config.memoryDir, "notes/old.md"))) fail("memory: the file is still there");
@@ -602,10 +633,23 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.locator(".pill", { hasText: "paused" }).waitFor({ timeout: 8_000 });
   if (!existsSync(runtime.config.stopPath)) fail("pause: STOP file missing");
   await shot(page, "action-paused", false);
+  // A message from another device shows in the list and in its conversation while it waits, also after a reload.
+  insertEvent(runtime.db, {
+    source: "operator",
+    sourceId: "smoke:paused",
+    sessionKey: "ui:paused",
+    payload: { type: "operator_message", text: "Written while you were paused", from: "operator-secret" },
+  });
+  await page.goto(`${base}/ui#/sessions`);
+  await page.reload();
+  await page.locator(".split-list .list-item", { hasText: "ui:paused" }).click();
+  await page.locator(".msg-queued", { hasText: "Written while you were paused" }).waitFor({ timeout: 8_000 });
   await page.getByRole("button", { name: /Resume agent/ }).click();
   await toast("Agent resumed");
   await page.locator(".pill", { hasText: "paused" }).waitFor({ state: "detached", timeout: 8_000 });
   if (existsSync(runtime.config.stopPath)) fail("resume: STOP file still there");
+  await page.locator(".msg-queued").waitFor({ state: "detached", timeout: 15_000 });
+  await page.locator(".msg-user", { hasText: "Written while you were paused" }).waitFor({ timeout: 4_000 });
 
   // Stop a background task that waits for its follow-up.
   await page.goto(`${base}/ui#/live`);
@@ -615,6 +659,10 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await toast("Task stopped");
   if (!isTaskStopped(runtime.db, "default", "task:smoke-task-prices")) fail("tasks: the task was not stopped");
   await shot(page, "action-task-stopped", false);
+
+  // An event between two tries is not listed with those that were never tried.
+  await page.goto(`${base}/ui#/logs/failed`);
+  await page.locator("tr", { hasText: "nightly import" }).getByText("trying again").waitFor({ timeout: 8_000 });
 
   // Say what happened to two stuck deliveries.
   await page.goto(`${base}/ui#/logs/outbox`);
@@ -634,9 +682,32 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
     .get()?.c;
   if (failed !== 0) fail(`deliveries: ${failed} still failed`);
 
+  // A server of mcp.json that does not start: said on the Overview, and tried again once its cause is gone.
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  await page.getByRole("button", { name: /^Show all/ }).click();
+  await page.locator(".notice", { hasText: "MCP server notebook could not start" }).waitFor({ timeout: 8_000 });
+  await page.goto(`${base}/ui#/mcp`);
+  await settle(page);
+  const local = page.getByRole("region", { name: "On this machine" });
+  await local.getByText("Error: no notebook at").waitFor({ timeout: 8_000 });
+  await shot(page, "action-mcp-local", true);
+  writeFileSync(notebookOf(runtime.config.dataDir), "");
+  await local.getByRole("button", { name: "Try again" }).click();
+  await toast("notebook runs with 1 tool");
+  await local.getByText("running", { exact: true }).waitFor({ timeout: 8_000 });
+
   // Fill in an MCP server's question, choosing several of one field. No run waits here for the answer.
   await page.goto(`${base}/ui#/mcp`);
   await settle(page);
+  if ((await page.getByLabel("Project").inputValue()) !== "Platform") fail("mcp: the default is not filled in");
+  const hours = page.getByLabel("Estimate");
+  if ((await hours.inputValue()) !== "4") fail("mcp: the default number is not filled in");
+  await page.getByText("Hours of work, as a <b>rough</b> guess.").waitFor({ timeout: 4_000 });
+  await page.getByText("A whole number, 1 to 40.").waitFor({ timeout: 4_000 });
+  await hours.fill("90");
+  if ((await page.locator('input[type="number"]:invalid').count()) !== 1) fail("mcp: 90 of 40 is allowed");
+  await hours.fill("6");
   await page.getByLabel("Project").selectOption("Billing");
   await page.getByLabel("Bug").check();
   await page.getByLabel("Operations").check();
@@ -853,6 +924,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await shot(page, "action-audit", false);
   const checked = verifyLogs(runtime.db);
   if (!checked.ok || !checked.toolCalls.ok) fail("audit: the log does not check out");
+  // A kept seal is often pasted with a space.
+  await page.getByText("Check against a seal I kept").click();
+  await page.getByLabel("Seal", { exact: true }).fill(` ${checked.head ?? ""} `);
+  await page.getByRole("button", { name: "Check the log" }).click();
+  await page.locator(".toast", { hasText: "The log is intact" }).nth(1).waitFor({ timeout: 8_000 });
+  if (await page.locator(".banner-bad").count()) fail("audit: a good seal with a space does not check out");
   await page.getByRole("button", { name: "Tool calls", exact: true }).click();
   await page.getByRole("button", { name: "Suspicious" }).click();
   await page
@@ -977,11 +1054,54 @@ async function findUpdate(page: Page, base: string): Promise<void> {
   await panel.getByText("Start in half the time").waitFor({ timeout: 4_000 });
   if (await panel.getByText("hidden smoke text").count()) fail("updates: shows the download table");
   await page.goto(`${base}/ui#/overview`);
-  await page.getByText("Version 99.1.0 is available").waitFor({ timeout: 8_000 });
+  // The notice, not the message that the check just showed. It is the last one, and only the first few show.
+  await page.getByRole("button", { name: /^Show all/ }).click();
+  await page.locator(".notice", { hasText: "Version 99.1.0 is available" }).waitFor({ timeout: 8_000 });
   await page.locator(".sidebar").getByText("Update available").waitFor({ timeout: 4_000 });
 }
 
+/** Discord refuses the bot: Overview says so and leads to the reason, until the connection is back. */
+async function loseDiscord(page: Page, base: string, { db }: Runtime): Promise<void> {
+  const discord = new Link(db, { id: "discord", name: "Discord", secret: "smoke-discord-token" });
+  new Link(db, { id: "agentmail", name: "Email", secret: "smoke-mail-key" }).up();
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  discord.down("Discord does not accept the bot token. Set DISCORD_BOT_TOKEN again and restart the agent.", true);
+  const notice = page.locator(".notice", { hasText: "Discord is not connected" });
+  await notice.waitFor({ timeout: 8_000 });
+  await shot(page, "action-connection-lost", false);
+  await notice.getByRole("link", { name: "See details" }).click();
+  const refused = page.locator("#connections").getByText("refused", { exact: true });
+  await refused.waitFor({ timeout: 8_000 });
+  await settle(page);
+  await checkLayout(page, "connections");
+  await shot(page, "action-connections", false);
+  discord.up();
+  await refused.waitFor({ state: "detached", timeout: 8_000 });
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  await notice
+    .waitFor({ state: "detached", timeout: 8_000 })
+    .catch(() => fail("connections: the notice stays after Discord is back"));
+}
+
 /** What the agent's own browser shows: a sign-in only the operator can finish. */
+/** A server for mcp.json that starts only once its notebook, the file it is given, is there. */
+const NOTEBOOK_SERVER = `
+  const file = process.argv.at(-1);
+  if (!require("node:fs").existsSync(file)) { console.error("Error: no notebook at " + file); process.exit(1); }
+  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    const { id, method } = JSON.parse(line);
+    if (id === undefined) return;
+    const results = {
+      initialize: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "notebook", version: "1" } },
+      "tools/list": { tools: [{ name: "add_page", inputSchema: { type: "object" } }] },
+    };
+    const reply = results[method] ? { result: results[method] } : { error: { code: -32601, message: "unknown method" } };
+    console.log(JSON.stringify({ jsonrpc: "2.0", id, ...reply }));
+  });`;
+const notebookOf = (dataDir: string) => path.join(path.dirname(dataDir), "notebook");
+
 const SHOP_PAGE = `<!doctype html><meta name="viewport" content="width=device-width"><title>Corner shop</title>
 <style>body{font:18px sans-serif;margin:24px;max-width:420px}input,button{display:block;width:100%;height:48px;font-size:18px;margin:12px 0;box-sizing:border-box}</style>
 <h1>Check your phone</h1><input id="slide" type="range" value="0" style="height:40px" aria-label="Slide to unlock"><p>Enter the code we sent you.</p><input id="code" aria-label="Code">
@@ -1148,6 +1268,8 @@ async function main(): Promise<number> {
       plugins: { x: { settings: { accounts: ["example", "gone"], bearerToken: "env:SMOKE_X_TOKEN" } }, "my-feed": {} },
     }),
   );
+  const notebook = { command: process.execPath, args: ["-e", NOTEBOOK_SERVER, notebookOf(path.join(root, "data"))] };
+  writeFileSync(path.join(root, "data", "mcp.json"), JSON.stringify({ servers: { notebook } }));
   // Stands in for X's API: one account, nothing new.
   const xFetch = Object.assign(async () => Response.json({ data: [{ id: "1", username: "example" }] }), {
     preconnect: () => undefined,
@@ -1245,7 +1367,10 @@ async function main(): Promise<number> {
       } else {
         await signIn(page, base);
       }
-      if (theme === "dark" && size.name === "desktop") await findUpdate(page, base);
+      if (theme === "dark" && size.name === "desktop") {
+        await findUpdate(page, base);
+        await loseDiscord(page, base, runtime);
+      }
       if (size.name === "phone") shared ??= await context.storageState();
       const extra = [
         "sessions/ui%3Avendor",
@@ -1295,6 +1420,9 @@ async function main(): Promise<number> {
       }
       if (size.name === "desktop") {
         await page.reload();
+        // A request that is still on its way when the session ends would log its 401.
+        await page.locator(".pill", { hasText: "Live feed" }).waitFor({ timeout: 8_000 });
+        await settle(page);
         await page.getByRole("button", { name: "Sign out" }).click();
         await page.getByLabel("Password").waitFor();
         await page.reload();
@@ -1314,6 +1442,8 @@ async function main(): Promise<number> {
     ];
     await mapWithConcurrency(rest, 3, ([theme, size]) => visit(theme, size));
   } catch (error) {
+    for (const page of contexts.flatMap((context) => context.pages()))
+      await page.screenshot({ path: path.join(outDir, "aborted.png") }).catch(() => {});
     fail(`smoke aborted: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   } finally {
     for (const context of contexts) await context.close().catch(() => {});

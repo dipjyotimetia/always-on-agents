@@ -1,4 +1,5 @@
 import { loadConfig } from "../core/config.js";
+import { loadPolicy } from "../policy/policy.js";
 import { createRuntime } from "../runtime/runtime.js";
 import { scanSkills } from "../memory/skills.js";
 import { loadAgents } from "../agent/custom-agents.js";
@@ -11,11 +12,12 @@ import { trustsServeHeaders } from "../http/auth.js";
 import { vaultKeyPath } from "../core/sealed-file.js";
 import { listVault } from "../vault/store.js";
 import { inboxAccount, walletView } from "../wallet/ledger.js";
+import { abortable } from "../util/abort.js";
 import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
 import { databaseSummary } from "./data.js";
 import { installationDoctor } from "./installation.js";
-import { databaseCheck, describeChecks, healthChecks } from "./doctor.js";
+import { databaseCheck, describeChecks, healthChecks, MCP_START_MS, startProblems } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/system-status.js";
 import { SystemMonitor } from "../ops/system.js";
@@ -31,7 +33,7 @@ type Runtime = ReturnType<typeof createRuntime>;
 async function withRuntime(fn: (runtime: Runtime, signal: AbortSignal) => Promise<void> | void): Promise<void> {
   const runtime = createRuntime();
   const ac = new AbortController();
-  const shutdown = () => ac.abort();
+  const shutdown = () => ac.abort(new Error("stopped"));
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   try {
@@ -119,22 +121,30 @@ function attempt(work: () => unknown): string | undefined {
   }
 }
 
-/** Without a readable database there is no runtime to ask, and this is the one thing to fix. */
-function reportDamage(json: boolean): boolean {
-  const database = databaseSummary(loadConfig());
-  if (database.schema.state !== "unreadable") return false;
-  const checks = [databaseCheck(database)];
+/** What leaves no runtime to ask, a damaged database first, is the one thing to fix. */
+function reportNoStart(json: boolean): boolean {
+  const config = loadConfig();
+  const database = databaseSummary(config);
+  const checks = database.schema.state === "unreadable" ? [databaseCheck(database)] : startProblems(config);
+  if (checks.length === 0) return false;
   console.log(json ? JSON.stringify({ ok: false, checks, database }, null, 2) : describeChecks(checks));
   process.exitCode = 1;
   return true;
 }
 
 export const doctor = async (options: { probe?: boolean; json?: boolean }) => {
-  if (!reportDamage(options.json === true)) await fullDoctor(options);
+  try {
+    if (!reportNoStart(options.json === true)) await fullDoctor(options);
+  } catch (error) {
+    console.error(`error: ${errorMessage(error)}`);
+    process.exitCode = 1;
+  }
+  // What an MCP server started may still hold its pipes, which would keep this command from ending.
+  process.stdout.write("", () => process.exit());
 };
 
 const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
-  withRuntime(async (runtime) => {
+  withRuntime(async (runtime, signal) => {
     const probeExporters = options.probe === true;
     const sandbox = resolveSandbox(runtime.config);
     let probe = "skipped";
@@ -159,6 +169,7 @@ const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
     const database = databaseSummary(runtime.config);
     const exposure = await gatherExposure(runtime.config, runtime.tailscale, { sandbox });
     const pricing = pricingDoctor(runtime.config);
+    const policyProblem = attempt(() => loadPolicy(runtime.config.policyPath));
     const agentProblems: string[] = [];
     const agents = loadAgents(runtime.config.agentsDir, (file, error) => {
       agentProblems.push(`${file}: ${errorMessage(error)}`);
@@ -177,11 +188,13 @@ const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
       ...(setupProblem ? { setupProblem } : {}),
       ...(telemetryProbe ? { telemetryProbe } : {}),
       probe: probeExporters,
+      ...(policyProblem ? { policyProblem } : {}),
       agentProblems,
       secretProblems: runtime.secrets.problems,
       pluginProblems: runtime.plugins.problems,
       skillProblems: skills.problems.map((item) => `${item.name}: ${item.problem}`),
       webhookProblems: await webhookProblems(runtime),
+      mcpServers: await startMcpServers(runtime, signal),
     });
     const ok = !checks.some((check) => check.status === "fail");
     if (!ok) process.exitCode = 1;
@@ -262,6 +275,16 @@ export const system = () =>
       monitor.close();
     }
   });
+
+/** Closing the runtime ends them again. */
+async function startMcpServers({ mcp }: Runtime, signal: AbortSignal) {
+  if (!mcp) return [];
+  mcp.quiet = true;
+  const started = await abortable(signal, () =>
+    Promise.all(mcp.status().map(({ name }) => mcp.start(name, MCP_START_MS))),
+  );
+  return started.filter((server) => server !== undefined);
+}
 
 /** Webhooks that cannot work: a bad entry, or a secret that cannot be read. */
 async function webhookProblems(runtime: Runtime): Promise<string[]> {

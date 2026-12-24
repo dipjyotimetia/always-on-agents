@@ -20,6 +20,16 @@ export function addRoutineCommands(program: Command): void {
     .argument("[secs]", "interval in seconds", integer("secs", 1), 3600)
     .action(async (secs: number) => (await store()).schedule(secs));
 
+  const timer = program.command("timer").description("timers made with followup and schedule, or by the agent");
+  jsonOption(timer.command("list"))
+    .description("list timers that still have to fire (routines have their own list)")
+    .action(async (options: OutputOptions) => (await store()).timerList(options));
+  timer
+    .command("cancel")
+    .argument("<id>", "from timer list", integer("id", 1))
+    .description("cancel a timer")
+    .action(async (id: number) => (await store()).timerCancel(id));
+
   const routine = program.command("routine").description("named recurring instructions");
   routine
     .command("save")

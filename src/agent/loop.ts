@@ -59,6 +59,7 @@ import {
   finishWithoutModel,
   logRun,
   noUsage,
+  outOfTime,
   type RunAgentOptions,
   type RunResult,
   type RunUsage,
@@ -146,8 +147,9 @@ export async function runAgent(given: RunAgentOptions): Promise<RunResult> {
 
 async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undefined): Promise<PreparedRun> {
   const { db, config, brain, inboxId, sessionKey, events } = opts;
-  const deadline = AbortSignal.timeout(config.maxWallMsPerRun);
-  const signal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
+  const deadline = new AbortController();
+  setTimeout(() => deadline.abort(outOfTime(config)), config.maxWallMsPerRun).unref();
+  const signal = opts.signal ? AbortSignal.any([opts.signal, deadline.signal]) : deadline.signal;
   const guard = <T>(work: () => T): T => {
     signal.throwIfAborted();
     return opts.guard ? opts.guard(work) : work();
@@ -327,8 +329,7 @@ async function offeredTools(
   { task, agent }: Pick<RunIdentity, "task" | "agent">,
   signal: AbortSignal,
 ): Promise<ToolDef[]> {
-  const local = services.mcp ? await services.mcp.listTools() : [];
-  const remote = await mcpToolDefinitions(db, signal);
+  const [local = [], remote] = await Promise.all([services.mcp?.listTools(signal), mcpToolDefinitions(db, signal)]);
   return agentToolDefs(agent, [...local, ...remote, ...(services.plugins?.toolDefs() ?? [])], {
     browser: Boolean(services.browser),
     secrets: Boolean(services.secrets?.size),

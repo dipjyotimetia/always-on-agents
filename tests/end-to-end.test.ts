@@ -1,0 +1,269 @@
+/**
+ * The program as someone who installed it runs it: the real command line and the real service in processes of their
+ * own, with a scripted model provider, a delivery receiver and a GitHub-like sender on this machine.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { createHmac, randomUUID } from "node:crypto";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { freePort } from "../scripts/lib/free-port.js";
+import { recordOrEmpty, stringField } from "../src/util/json.js";
+import { type ScriptedModel, startScriptedModel } from "./helpers/scripted-model.js";
+
+const CLI = path.resolve(import.meta.dir, "..", "src/cli.ts");
+const PASSWORD = "end to end password";
+const PENDING = "approvals?pending=1";
+
+let root: string;
+let port: number;
+let model: ScriptedModel;
+let received: { key: string; body: string }[];
+let receiver: ReturnType<typeof Bun.serve>;
+let service: Bun.Subprocess | undefined;
+let log: string;
+let token: string;
+
+const workspace = (file: string) => path.join(root, "app", "workspace", file);
+
+function start(args: string[], stdin: Blob | "ignore" = "ignore", output: "pipe" | number = "pipe") {
+  const { PATH = "" } = process.env;
+  return Bun.spawn([process.execPath, "--no-env-file", CLI, ...args], {
+    cwd: root,
+    env: { PATH, HOME: root, NIGHTPORTER_HOME: path.join(root, "app"), NO_PROXY: "127.0.0.1,localhost" },
+    stdin,
+    stdout: output,
+    stderr: output,
+  });
+}
+
+async function nightporter(args: string[], stdin = "") {
+  const proc = start(args, new Blob([stdin]));
+  const text = (stream: typeof proc.stdout) => (stream instanceof ReadableStream ? stream.text() : "");
+  const [code, stdout, stderr] = await Promise.all([proc.exited, text(proc.stdout), text(proc.stderr)]);
+  if (code !== 0) throw new Error(`nightporter ${args.join(" ")} exited with ${code}: ${stderr || stdout}`);
+  return stdout;
+}
+
+async function until<T>(
+  what: string,
+  look: () => T | undefined | false | Promise<T | undefined | false>,
+  seconds = 25,
+): Promise<T> {
+  for (const deadline = Date.now() + seconds * 1_000; Date.now() < deadline; await Bun.sleep(50)) {
+    const found = await look();
+    if (found !== undefined && found !== false) return found;
+  }
+  throw new Error(`no ${what} after ${seconds} s. The service said:\n${readFileSync(log, "utf8").slice(-4_000)}`);
+}
+
+async function serve(): Promise<Bun.Subprocess> {
+  const out = openSync(log, "a");
+  const started = start(["serve"], "ignore", out);
+  closeSync(out);
+  service = started;
+  await until(
+    "ready service",
+    async () => {
+      if (started.exitCode !== null) throw new Error(`serve stopped:\n${readFileSync(log, "utf8")}`);
+      return await fetch(`http://127.0.0.1:${port}/ready`).then(
+        (res) => res.ok,
+        () => false,
+      );
+      // After a crash the new process waits until the lease of the old one has run out.
+    },
+    50,
+  );
+  return started;
+}
+
+async function api(route: string, body?: unknown): Promise<Record<string, unknown>> {
+  const res = await fetch(`http://127.0.0.1:${port}/api/${route}`, {
+    ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-nightporter-csrf": "1" },
+  });
+  if (!res.ok) throw new Error(`${route} answered ${res.status}: ${await res.text()}`);
+  return recordOrEmpty(await res.json());
+}
+
+/** The rows of a list such as "sessions". */
+async function rows(name: string): Promise<Record<string, unknown>[]> {
+  const { [name.replace(/\?.*/, "")]: list } = await api(name);
+  return Array.isArray(list) ? list.map(recordOrEmpty) : [];
+}
+async function signIn(): Promise<void> {
+  const login = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-nightporter-csrf": "1" },
+    body: JSON.stringify({ password: PASSWORD, client: "cli" }),
+  });
+  token = stringField(recordOrEmpty(await login.json()), "token") ?? "";
+}
+
+const send = (sessionKey: string, text: string) => api("messages", { sessionKey, text, id: randomUUID() });
+const pendingApproval = (sessionKey: string) =>
+  until(`approval in ${sessionKey}`, async () => (await rows(PENDING)).find((row) => row["sessionKey"] === sessionKey));
+const delivered = (part: string) => received.filter(({ body }) => body.includes(part));
+
+beforeEach(async () => {
+  root = mkdtempSync(path.join(tmpdir(), "nightporter-e2e-"));
+  log = path.join(root, "serve.log");
+  port = await freePort();
+  model = startScriptedModel();
+  received = [];
+  receiver = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      received.push({ key: req.headers.get("idempotency-key") ?? "", body: await req.text() });
+      return new Response("ok");
+    },
+  });
+  await nightporter(["init", "--non-interactive", "--provider", "mock", "--port", String(port)]);
+  const settings = [
+    "BRAIN=openai",
+    "OPENAI_API_KEY",
+    "OPENAI_MODEL=scripted",
+    `OPENAI_BASE_URL=${model.url}`,
+    `DELIVERY_WEBHOOK_URL=http://127.0.0.1:${receiver.port}/deliver`,
+    "UPDATE_CHECK=false",
+  ];
+  await nightporter(["config", "set", "--stdin", ...settings], "sk-end-to-end\n");
+  await nightporter(["auth", "setup", "--password-stdin"], `${PASSWORD}\n`);
+  await serve();
+  await signIn();
+}, 60_000);
+
+afterEach(async () => {
+  service?.kill("SIGKILL");
+  await service?.exited;
+  service = undefined;
+  await model.stop();
+  await receiver.stop(true);
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("the installed agent", () => {
+  it("does the work, stops at the step that needs approval, and goes on after it", async () => {
+    await send(
+      "ui:report",
+      [
+        'CALL write_file {"path":"report.md","content":"# Report\\n\\nAll good.\\n"}',
+        'CALL run_command {"command":"cat report.md && echo checked > proof.txt"}',
+      ].join("\n"),
+    );
+    const waiting = await pendingApproval("ui:report");
+    expect(waiting["toolName"]).toBe("run_command");
+    expect(readFileSync(workspace("report.md"), "utf8")).toContain("All good.");
+    expect(existsSync(workspace("proof.txt"))).toBe(false);
+    await until("request for approval", () => delivered("run_command").length > 0);
+
+    await api(`approvals/${String(waiting["id"])}`, { decision: "approved" });
+    await until("proof of the command", () => existsSync(workspace("proof.txt")));
+    // The model learns what the command printed.
+    await until("result in the prompt", () => JSON.stringify(model.requests.at(-1)).includes("All good."));
+
+    await send("ui:report", 'CALL notify_user {"text":"The report is ready."}');
+    const [message] = await until("message", () =>
+      delivered("The report is ready.").length ? received.slice(-1) : false,
+    );
+    expect(message?.key).toStartWith("nightporter:");
+    expect(await nightporter(["audit", "verify"])).toContain('"ok": true');
+  }, 60_000);
+
+  it("wakes on a signed webhook, and asks before that session changes anything", async () => {
+    const added = await nightporter(["webhook", "add", "github", "--type", "github"]);
+    const secret = stringField(recordOrEmpty(JSON.parse(added)), "secret") ?? "";
+    await nightporter([
+      "routine",
+      "save",
+      "--on",
+      "github",
+      "--where",
+      "event=issues.opened",
+      "triage",
+      'CALL write_file {"path":"triage.md","content":"from outside"}',
+    ]);
+    const body = JSON.stringify({ action: "opened", issue: { title: "Login loops", number: 41 } });
+    const post = (signature: string) =>
+      fetch(`http://127.0.0.1:${port}/hooks/github`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "issues",
+          "x-github-delivery": "delivery-1",
+          "x-hub-signature-256": `sha256=${signature}`,
+        },
+        body,
+      });
+    expect((await post("0".repeat(64))).status).toBe(401);
+    const signature = createHmac("sha256", secret).update(body).digest("hex");
+    expect((await post(signature)).ok).toBe(true);
+    // Services send again when they are not sure.
+    expect((await post(signature)).ok).toBe(true);
+    const waiting = await until("approval", async () => (await rows(PENDING)).at(0));
+    expect(waiting["toolName"]).toBe("write_file");
+    expect(existsSync(workspace("triage.md"))).toBe(false);
+
+    await api(`approvals/${String(waiting["id"])}`, { decision: "denied", reason: "Not from a stranger" });
+    await until("reason in the prompt", () => JSON.stringify(model.requests.at(-1)).includes("Not from a stranger"));
+    expect(existsSync(workspace("triage.md"))).toBe(false);
+    expect(await rows(PENDING)).toEqual([]);
+  }, 60_000);
+
+  it("finishes what a crash cut off, once", async () => {
+    await send("ui:crash", 'WAIT 1500\nCALL notify_user {"text":"Survived the crash."}');
+    await until("request to the model", () => model.requests.length > 0);
+    service?.kill("SIGKILL");
+    await service?.exited;
+    expect(delivered("Survived")).toEqual([]);
+
+    await serve();
+    // Waiting messages are listed before any run has saved the conversation.
+    expect((await rows("sessions")).map((row) => row["sessionKey"])).toContain("ui:crash");
+    await until("message after the restart", () => delivered("Survived the crash.").length > 0);
+    await Bun.sleep(500);
+    expect(delivered("Survived the crash.")).toHaveLength(1);
+  }, 90_000);
+
+  it("tries again after a provider error, and pauses and resumes on request", async () => {
+    await send("ui:retry", 'FAIL 400\nCALL notify_user {"text":"Second try worked."}');
+    await until("message after the error", () => delivered("Second try worked.").length > 0);
+
+    await nightporter(["stop"]);
+    await send("ui:paused", 'CALL notify_user {"text":"Read after the pause."}');
+    await Bun.sleep(1_000);
+    expect(delivered("Read after the pause.")).toEqual([]);
+    await nightporter(["resume"]);
+    await until("message after the pause", () => delivered("Read after the pause.").length > 0);
+  }, 90_000);
+
+  it("runs a background task in its own session and hears back from it", async () => {
+    const goal = 'CALL write_file {"path":"index.txt","content":"three photos"}\nSAY Indexed three photos.';
+    await send("ui:parent", `CALL spawn_task ${JSON.stringify({ goal })}`);
+    await until("file of the task", () => existsSync(workspace("index.txt")));
+    await until("report to the parent", () => JSON.stringify(model.requests.at(-1)).includes("Indexed three photos."));
+    const tasks = await rows("tasks");
+    expect(tasks.map((task) => task["state"])).toEqual(["done"]);
+  }, 60_000);
+
+  it("keeps everything through a backup and a restore", async () => {
+    await send("ui:keep", 'CALL write_memory {"path":"notes/boat.md","content":"# Boat\\nBerth 12.\\n"}');
+    const note = path.join(root, "app", "data", "memory", "notes", "boat.md");
+    await until("note", () => existsSync(note));
+    await until("saved conversation", async () => (await rows("sessions")).length > 0);
+    const archive = path.join(root, "copy.npbak");
+    await nightporter(["backup", "--out", archive]);
+    await nightporter(["backup", "verify", archive]);
+    service?.kill("SIGTERM");
+    await service?.exited;
+
+    rmSync(note);
+    await nightporter(["restore", "--force", archive]);
+    expect(readFileSync(note, "utf8")).toContain("Berth 12.");
+    await nightporter(["resume"]);
+    await serve();
+    await signIn(); // A restore signs everyone out.
+    expect((await rows("sessions")).map((row) => row["sessionKey"])).toContain("ui:keep");
+  }, 90_000);
+});

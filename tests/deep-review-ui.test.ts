@@ -36,7 +36,7 @@ import { newId } from "../ui/src/lib/new-id.js";
 import { rebase } from "../ui/src/lib/record-draft.js";
 import { pickTab } from "../ui/src/lib/screen.js";
 import { withWebhook } from "../ui/src/lib/webhook-form.js";
-import { addQueued, failedEvent, stillQueued, type Queued } from "../ui/src/lib/transcript.js";
+import { addQueued, failedEvent, stillQueued, waitingMessages, type Queued } from "../ui/src/lib/transcript.js";
 
 describe("approval cards", () => {
   const old = "const LIMITS = {\n  a: 1,\n};\n".repeat(12);
@@ -196,6 +196,26 @@ describe("conversations", () => {
     expect(left([said("yes"), said("first"), said("yes")])).toEqual([3]);
     expect(left([said("yes")], [event(1, "done"), event(2, "dead")])).toEqual([2, 3]);
     expect(left([said("first"), said("yes"), said("yes"), said("yes")], [], "ui:b")).toEqual([1, 2, 3]);
+  });
+
+  it("shows messages that wait or run although this page did not send them", () => {
+    const sent = (id: number, status: string, text: string): SessionEventRow => ({
+      ...event(id, status),
+      payload: JSON.stringify({ type: "operator_message", text }),
+    });
+    const events = [
+      sent(5, "pending", "third"),
+      { ...event(4, "pending"), payload: JSON.stringify({ type: "webhook", text: "not from you" }) },
+      { ...sent(3, "running", "z".repeat(3_000)) },
+      sent(2, "running", "first"),
+      sent(1, "done", "over"),
+    ].map((row) => ({ ...row, payload: row.payload.slice(0, 2_000) }));
+    const texts = (transcript: TranscriptEntry[], known: Queued[] = []) =>
+      waitingMessages({ sessionKey: "ui:a", transcript, events }, known).map((item) => item.text.slice(-6));
+    expect(texts([])).toEqual(["first", "zzzzz…", "third"]);
+    expect(texts([], queue("a", "first"))).toEqual(["zzzzz…", "third"]);
+    // Written by the run a moment before its event is marked done.
+    expect(texts([said("first")])).toEqual(["zzzzz…", "third"]);
   });
 
   it("keeps what is typed while a message is being sent", () => {

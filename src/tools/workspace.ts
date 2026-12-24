@@ -1,5 +1,7 @@
 import {
+  accessSync,
   chmodSync,
+  constants,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +11,7 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  type Stats,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -20,6 +23,9 @@ import { realResolve } from "../util/paths.js";
 // Only relative, ordinary files and directories cross the executor boundary.
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRIES = 8192;
+const TOO_LARGE =
+  `the workspace is too large to copy for a job of its own: it may hold ${MAX_BYTES / 1024 / 1024} MiB in ${MAX_ENTRIES} files and folders, ` +
+  "without .git and node_modules. Move what the job does not need out of it, or do the work in the conversation itself";
 export const treeSchema = z
   .array(
     z
@@ -48,11 +54,20 @@ export function validateName(name: string) {
 /** Installed dependencies: large, full of links, and rebuilt from a lockfile. Never copied or published. */
 const DEPENDENCIES = "node_modules";
 
+function readable(file: string, stat: Stats): boolean {
+  try {
+    accessSync(file, stat.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read a folder into a tree. A job's result is read strictly: a link or special
  * file in it is refused. The original workspace is read with `skipped`, which
  * collects what a copy cannot hold (links, special files, nested repositories'
- * .git, dependencies) and leaves those paths alone instead of failing the job.
+ * .git, dependencies, what this account may not read) and leaves those paths alone instead of failing the job.
  */
 export function snapshot(root: string, skipped?: string[]): Tree {
   const entries: Tree = [];
@@ -63,14 +78,14 @@ export function snapshot(root: string, skipped?: string[]): Tree {
       const file = path.join(root, name);
       const stat = lstatSync(file);
       const ordinary = stat.isDirectory() || (stat.isFile() && stat.nlink === 1);
-      if (item === DEPENDENCIES || (skipped && (!ordinary || item.toLowerCase() === ".git"))) {
+      if (item === DEPENDENCIES || (skipped && (!ordinary || item.toLowerCase() === ".git" || !readable(file, stat)))) {
         skipped?.push(name);
         continue;
       }
       validateName(name);
       if (!ordinary) throw new Error("Snapshots reject links and special files");
       if (stat.isFile()) bytes += stat.size;
-      if (bytes > MAX_BYTES || entries.length >= MAX_ENTRIES) throw new Error("Workspace snapshot exceeds limits");
+      if (bytes > MAX_BYTES || entries.length >= MAX_ENTRIES) throw new Error(TOO_LARGE);
       entries.push({
         name,
         mode: stat.mode & 0o777,

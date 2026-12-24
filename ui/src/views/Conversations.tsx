@@ -51,6 +51,7 @@ import {
   failedEvent,
   sameItem,
   stillQueued,
+  waitingMessages,
   type Queued,
   type TranscriptItem,
 } from "../lib/transcript.js";
@@ -571,18 +572,19 @@ function DetailHead({
   );
 }
 
-/** The messages sent from here to this conversation that its transcript does not have yet. */
+/** The messages sent to this conversation that its transcript does not have yet. */
 function useNotArrived(sessionKey: string | null, data: SessionDetail | null) {
   const queued = useSyncExternalStore(subscribeDrafts, readQueued);
   const waiting = data ? stillQueued(queued, data) : queued;
   const mine = sessionKey ? waiting.filter((item) => item.key === sessionKey) : NONE_QUEUED;
+  const others = data ? waitingMessages(data, mine) : NONE_QUEUED;
   // Once a sent message is in the transcript, drop the optimistic copy, so
   // it cannot reappear after compaction removes the original from the transcript.
   const arrived = waiting.length < queued.length;
   useEffect(() => {
     if (arrived && data) updateQueued((current) => stillQueued(current, data));
   }, [arrived, data]);
-  return mine;
+  return others.length ? [...others, ...mine].sort((a, b) => (a.eventId ?? Infinity) - (b.eventId ?? Infinity)) : mine;
 }
 
 function Detail({

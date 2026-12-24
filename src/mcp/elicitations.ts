@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { type Db, nowIso } from "../core/db.js";
-import type { ElicitationField, ElicitationRequestView, PublicElicitation } from "../http/ui/types.js";
+import { showHidden } from "../http/ui/text.js";
+import type {
+  ElicitationField,
+  ElicitationLimits,
+  ElicitationRequestView,
+  PublicElicitation,
+} from "../http/ui/types.js";
 import { type JsonObject, isRecord, isStringArray, parseJsonObject, recordOrEmpty, stringField } from "../util/json.js";
 import { McpConfigError } from "./protocol.js";
 
@@ -172,10 +178,50 @@ function formContent(schema: unknown, answer: JsonObject): JsonObject {
       // An unticked box that the server did not require is no answer, not "no".
       if (!field.required) continue;
     }
-    content[field.name] = coerceField(field, value);
+    const given = coerceField(field, value);
+    checkLimits(field, given);
+    content[field.name] = given;
   }
   return content;
 }
+
+/** Said while the operator can still correct it: a server that gets such an answer fails the whole call. */
+function checkLimits(field: ElicitationField, value: unknown): void {
+  const { name, minimum, maximum, minLength, maxLength, minItems, maxItems, format } = field;
+  const outside = (size: number, least: number | undefined, most: number | undefined, unit: string, before = "be") => {
+    if (least !== undefined && size < least)
+      throw new McpConfigError(`${name} must ${before} at least ${least}${unit}`);
+    if (most !== undefined && size > most) throw new McpConfigError(`${name} must ${before} at most ${most}${unit}`);
+  };
+  if (typeof value === "number") outside(value, minimum, maximum, "");
+  if (Array.isArray(value)) outside(value.length, minItems, maxItems, " chosen", "have");
+  if (typeof value !== "string") return;
+  outside(Array.from(value).length, minLength, maxLength, " characters long");
+  if (format && !FORMATS[format].test(value)) throw new McpConfigError(`${name} must be ${FORMATS[format].is}`);
+}
+
+type Format = NonNullable<ElicitationLimits["format"]>;
+
+const FORMATS: Record<Format, { is: string; test: (value: string) => boolean }> = {
+  email: { is: "an email address", test: (value) => /^[^\s@]+@[^\s@]+$/.test(value) },
+  uri: { is: "a full address such as https://example.com", test: (value) => URL.canParse(value) },
+  date: { is: "a date such as 2026-01-31", test: (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && isDate(value) },
+  "date-time": {
+    is: "a date and time such as 2026-01-31T09:30:00Z",
+    test: (value) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(value) && isDate(value),
+  },
+};
+
+const isFormat = (value: unknown): value is Format => typeof value === "string" && Object.hasOwn(FORMATS, value);
+
+/** Date.parse moves 30 February into March, so the day has to come back as it was. */
+function isDate(value: string): boolean {
+  const day = value.slice(0, 10);
+  const at = Date.parse(day);
+  return !Number.isNaN(Date.parse(value)) && !Number.isNaN(at) && new Date(at).toISOString().startsWith(day);
+}
+
+const MAX_ANSWER = 4000;
 
 function coerceField(field: ElicitationField, value: unknown): unknown {
   if (field.type === "boolean") return value === true || value === "true";
@@ -195,7 +241,7 @@ function coerceField(field: ElicitationField, value: unknown): unknown {
   if (typeof value !== "string") throw new McpConfigError(`${field.name} must be a string`);
   if (field.enumValues && !field.enumValues.includes(value))
     throw new McpConfigError(`${field.name} is not an allowed value`);
-  return value.slice(0, 4000);
+  return value.slice(0, MAX_ANSWER);
 }
 
 export function finishElicitation(db: Db, id: string, result: unknown): void {
@@ -268,18 +314,56 @@ function fieldsFor(schema: unknown): ElicitationField[] {
   for (const [name, property] of Object.entries(properties)) {
     if (!isRecord(property)) continue;
     const title = stringField(property, "title");
+    const description = stringField(property, "description");
     const multiple = stringField(property, "type") === "array";
     const choices = choicesOf(multiple ? recordOrEmpty(property["items"]) : property);
-    fields.push({
+    const field: ElicitationField = {
       name,
       type: stringField(property, "type") ?? "string",
       required: required.has(name),
       ...(title !== undefined ? { title: title.slice(0, 120) } : {}),
+      ...(description !== undefined ? { description: showHidden(description).slice(0, 500) } : {}),
       ...choices,
       ...(multiple ? { multiple } : {}),
-    });
+      ...limitsOf(property),
+    };
+    const { default: given } = property;
+    fields.push(isAnswer(field, given) ? { ...field, default: given } : field);
   }
   return fields;
+}
+
+function limitsOf(property: JsonObject): ElicitationLimits {
+  const limits: ElicitationLimits = {};
+  for (const key of ["minimum", "maximum"] as const) {
+    const { [key]: limit } = property;
+    if (typeof limit === "number" && Number.isFinite(limit)) limits[key] = limit;
+  }
+  for (const key of ["minLength", "maxLength", "minItems", "maxItems"] as const) {
+    const { [key]: count } = property;
+    if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) limits[key] = count;
+  }
+  const { format } = property;
+  return isFormat(format) ? { ...limits, format } : limits;
+}
+
+/** Whether a server's default is one the operator could have given, and one that a form shows as it is. */
+function isAnswer(field: ElicitationField, value: unknown): value is NonNullable<ElicitationField["default"]> {
+  const numeric = field.type === "number" || field.type === "integer";
+  // Without choices, the form has no place for a list.
+  if (field.multiple && !field.enumValues) return false;
+  if (
+    typeof value !== (numeric ? "number" : field.type === "boolean" ? "boolean" : field.multiple ? "object" : "string")
+  )
+    return false;
+  if (typeof value === "string" && (value.length > MAX_ANSWER || /[\t\r\n]/.test(value) || showHidden(value) !== value))
+    return false;
+  try {
+    checkLimits(field, coerceField(field, value));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function samplingPrompt(params: JsonObject): string {

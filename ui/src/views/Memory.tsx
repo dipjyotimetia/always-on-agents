@@ -4,7 +4,7 @@ import { MAX_MEMORY_FILE, type MemoryFileResponse, type MemoryFileRow } from "..
 import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
-import { Field, Unsaved } from "../components/form.js";
+import { Field, focusOnce, Unsaved } from "../components/form.js";
 import { FormProblem } from "../components/FormProblem.js";
 import { IconBack, IconSearch } from "../components/icons.js";
 import { Button, EmptyState, Skeleton } from "../components/primitives.js";
@@ -30,7 +30,18 @@ function groupByFolder(files: readonly MemoryFileRow[]): [string, MemoryFileRow[
   return [...groups.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
 }
 
-function Editor({ file, version, onClose }: { file: MemoryFileResponse; version: string; onClose(): void }) {
+function Editor({
+  file,
+  version,
+  focus,
+  onClose,
+}: {
+  file: MemoryFileResponse;
+  version: string;
+  /** Edit was pressed, rather than the page opened on edits kept from before. */
+  focus: boolean;
+  onClose(): void;
+}) {
   const client = useQueryClient();
   // One field: text that was edited keeps the version it was read at, so the server can refuse it when the file has changed.
   const form = useRecordDraft(memoryForm(file.path), { file: { content: file.content, version } });
@@ -55,6 +66,7 @@ function Editor({ file, version, onClose }: { file: MemoryFileResponse; version:
     >
       <Field label="Contents" hint="Saved exactly as written. The agent reads it from its next run on.">
         <textarea
+          ref={focus ? focusOnce : undefined}
           className="mono"
           rows={18}
           maxLength={MAX_MEMORY_FILE}
@@ -71,23 +83,24 @@ function Editor({ file, version, onClose }: { file: MemoryFileResponse; version:
         <Button type="submit" variant="primary" disabled={save.isPending || !form.changed}>
           Save
         </Button>
-        {form.changed ? <Unsaved form={form} /> : <Button onClick={onClose}>Cancel</Button>}
+        {form.changed ? <Unsaved form={form} save={save} /> : <Button onClick={onClose}>Cancel</Button>}
       </div>
     </form>
   );
 }
 
 function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
-  const file = useMemoryFile(path);
-  const confirm = useConfirm();
-  const [editing, setEditing] = useState(() => path !== null && readForm(memoryForm(path)) !== undefined);
-  const version = file.data?.version ?? null;
   const remove = useAction({
     run: (body: { path: string; version: string }) => call(api.removeMemory, { body }),
     success: (_, body) => `Deleted ${body.path}`,
     invalidates: [keys.memory],
     next: onBack,
   });
+  const file = useMemoryFile(path, remove.isPending);
+  const confirm = useConfirm();
+  const [editing, setEditing] = useState(() => path !== null && readForm(memoryForm(path)) !== undefined);
+  const [pressed, setPressed] = useState(false);
+  const version = file.data?.version ?? null;
   const askRemove = async () => {
     if (path === null || version === null) return;
     const ok = await confirm({
@@ -107,7 +120,13 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
         <h2 className="mono wrap">{path ?? "Memory"}</h2>
         {version !== null && !editing ? (
           <div className="actions">
-            <Button size="small" onClick={() => setEditing(true)}>
+            <Button
+              size="small"
+              onClick={() => {
+                setPressed(true);
+                setEditing(true);
+              }}
+            >
               Edit
             </Button>
             <Button size="small" variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>
@@ -122,7 +141,16 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
         {path !== null && file.isPending ? <Skeleton lines={10} /> : null}
         {file.isError ? <ErrorState error={file.error} onRetry={() => void file.refetch()} /> : null}
         {file.data && editing && version !== null ? (
-          <Editor file={file.data} version={version} onClose={() => setEditing(false)} />
+          <Editor
+            file={file.data}
+            version={version}
+            focus={pressed}
+            onClose={() => {
+              setEditing(false);
+              // The form had the focus; without this a keyboard would start again at the top of the page.
+              document.getElementById("main")?.focus({ preventScroll: true });
+            }}
+          />
         ) : null}
         {file.data && !(editing && version !== null) ? <pre className="code code-tall">{file.data.content}</pre> : null}
       </div>

@@ -55,6 +55,7 @@ export function createFollowup(
   const inboxId = opts.inboxId ?? "default";
   const earliest = Date.now() + opts.minFollowupSeconds * 1000;
   const dueMs = Math.max(opts.dueAt.getTime(), earliest);
+  if (Number.isNaN(new Date(dueMs).getTime())) throw new InputError("that is too far ahead for a follow-up");
   if (countActiveFollowups(db, inboxId) >= opts.maxActiveFollowups) {
     throw new Error(`follow-up cap reached (${opts.maxActiveFollowups})`);
   }
@@ -109,17 +110,57 @@ export function createSchedule(
   return insertedTimer(db, Number(result.lastInsertRowid));
 }
 
-/** Stop a timer the agent set. A routine's timer and a background task's follow-up have their own controls. */
+/** What still waits to fire, soonest first, without the timers of routines. */
+export function listTimers(db: Db, limit = -1): TimerRow[] {
+  return db
+    .query<TimerRow, [number]>(
+      `SELECT t.* FROM timers t LEFT JOIN routines r ON r.timer_id = t.id
+       WHERE r.name IS NULL AND t.status = 'active'
+       ORDER BY t.due_at ASC LIMIT ?`,
+    )
+    .all(limit);
+}
+
+/** Stop a timer set by the agent or on the command line. A routine's timer and a background task's follow-up have their own controls. */
 export function cancelTimer(db: Db, id: number): void {
   withTransaction(db, () => {
     const timer = getTimer(db, id);
     if (!timer) throw new InputError("unknown timer", 404);
-    if (db.query("SELECT 1 FROM routines WHERE timer_id = ?").get(id))
-      throw new InputError("this timer belongs to a routine; pause the routine", 409);
+    const routine = db.query<{ name: string }, [number]>("SELECT name FROM routines WHERE timer_id = ?").get(id);
+    if (routine)
+      throw new InputError(
+        `this timer belongs to the routine ${routine.name}; pause or delete the routine (nightporter routine pause ${routine.name})`,
+        409,
+      );
     if (timer.session_key?.startsWith("task:"))
       throw new InputError("a background task waits for this timer; stop the task instead", 409);
     if (timer.status !== "active") throw new InputError("this timer has already fired or was cancelled", 409);
     db.query("UPDATE timers SET status = 'cancelled', updated_at = ? WHERE id = ?").run(nowIso(), id);
+  });
+}
+
+/**
+ * Work out again when cron schedules run next, because the time zone may have changed since that was stored:
+ * "at nine" is nine o'clock where the service is now. In the same zone the answer is the same. What is due
+ * already stays due.
+ */
+export function refreshCronTimes(db: Db, now = new Date()): void {
+  withTransaction(db, () => {
+    const timers = db
+      .query<{ id: number; cron: string; due_at: string }, [string]>(
+        "SELECT id, cron, due_at FROM timers WHERE status = 'active' AND cron IS NOT NULL AND due_at > ?",
+      )
+      .all(now.toISOString());
+    for (const { id, cron, due_at: stored } of timers) {
+      let next: string;
+      try {
+        next = nextCronTime(cron, now).toISOString();
+      } catch {
+        continue; // fireDueTimers ends a schedule that cannot be read
+      }
+      if (next !== stored)
+        db.query("UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?").run(next, nowIso(), id);
+    }
   });
 }
 

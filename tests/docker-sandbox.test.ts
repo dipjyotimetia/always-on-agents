@@ -110,6 +110,41 @@ it("caps output by bytes on both streams", async () => {
   expect(result.stderr).toBe("1234");
 });
 
+it("says why the executor kept nothing of a command, or did not take it", async () => {
+  let ran = 0;
+  let finish: () => void = () => undefined;
+  const waiting = new Promise<void>((resolve) => (finish = resolve));
+  const done = {
+    stdout: "",
+    stderr: "",
+    exitCode: 0,
+    signal: null,
+    sandboxed: true,
+    timedOut: false,
+    truncated: false,
+  };
+  await expect(checkDocker(config)).rejects.toThrow("Is its service running?");
+  const server = startExecutor(
+    { socket: config.executorSocket, jobs: path.join(root, "jobs"), image: config.dockerImage },
+    async (job, { command }) => {
+      ran++;
+      if (command === "link") symlinkSync("/etc/passwd", path.join(job, "link"));
+      else await waiting;
+      return done;
+    },
+  );
+  try {
+    await expect(runCommand(config, { command: "link" })).rejects.toThrow("a link, a special file");
+    const slow = [runCommand(config, { command: "wait" }), runCommand(config, { command: "wait" })];
+    while (ran < 3) await Bun.sleep(5);
+    await expect(runCommand(config, { command: "third" })).rejects.toThrow("two other commands");
+    finish();
+    expect((await Promise.all(slow)).map((result) => result.exitCode)).toEqual([0, 0]);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 const containers = () =>
   execFileSync("docker", ["ps", "-q", "--filter", "label=nightporter.sandbox=true"], { encoding: "utf8" }).trim();
 

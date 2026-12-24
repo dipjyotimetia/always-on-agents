@@ -130,11 +130,12 @@ export const useMemoryFiles = () =>
     queryFn: ({ signal }) => call(api.memory, {}, signal),
   });
 
-export const useMemoryFile = (path: string | null) =>
+/** `leaving`: it is being deleted, and asking for it again would only bring an error. */
+export const useMemoryFile = (path: string | null, leaving = false) =>
   useQuery({
     queryKey: keys.memoryFile(path ?? ""),
     queryFn: ({ signal }) => call(api.memoryFile, { query: { path: path ?? "" } }, signal),
-    enabled: path !== null,
+    enabled: path !== null && !leaving,
     retry: false,
   });
 

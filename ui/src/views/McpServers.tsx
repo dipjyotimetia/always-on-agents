@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import {
   APPROVAL_MODES,
@@ -7,9 +6,10 @@ import {
   JWT_ALGS,
   LOG_LEVELS,
   type DashboardSnapshot,
+  type LocalMcpServer,
+  type LocalMcpServers,
   type McpCapabilityConfig,
   type McpFeatures,
-  type PublicElicitation,
   type PublicMcpServer,
 } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
@@ -18,6 +18,7 @@ import { QueryView } from "../components/ErrorState.js";
 import { FormProblem } from "../components/FormProblem.js";
 import { Check, Field, Select, Unsaved } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
+import { McpQuestion } from "../components/McpQuestion.js";
 import { Badge, Button, Count, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { forgetForm } from "../lib/drafts.js";
@@ -26,7 +27,6 @@ import {
   APPROVAL_LABELS,
   AUTH_LABELS,
   draftFrom,
-  elicitationAnswers,
   needsIssuer,
   saveBody,
   signsIn,
@@ -34,12 +34,11 @@ import {
   usesClientSecret,
   webUrl,
   withServer,
-  type ElicitationAnswer,
   type McpDraft,
 } from "../lib/mcp-form.js";
 import { useRecordDraft } from "../lib/record-draft.js";
 import { keys, useAction, useDashboard } from "../lib/queries.js";
-import { formatRoute, sessionHref, type ViewProps } from "../lib/route.js";
+import { formatRoute, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 
 const NEW = "new";
@@ -433,7 +432,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
         <Button type="submit" variant="primary" disabled={save.isPending}>
           {server ? "Save changes" : "Add server"}
         </Button>
-        <Unsaved form={form} />
+        <Unsaved form={form} save={save} />
       </div>
     </form>
   );
@@ -560,138 +559,57 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
   );
 }
 
-function Elicitation({ item }: { item: PublicElicitation }) {
-  const [values, setValues] = useState<Record<string, ElicitationAnswer>>({});
-  const set = (request: string, field: string, value: string | boolean | string[]) =>
-    setValues((current) => ({ ...current, [request]: { ...current[request], [field]: value } }));
-  const answer = useAction({
-    run: (action: "accept" | "decline") =>
-      call(api.answerMcpElicitation, {
-        body: { id: item.id, answers: elicitationAnswers(item.requests, values, action) },
-      }),
-    success: (_result, action) => (action === "accept" ? `Answered ${item.serverName}` : `Declined ${item.serverName}`),
+const LOCAL_STATES: Record<LocalMcpServer["state"], { tone: Tone; text: string }> = {
+  running: { tone: "ok", text: "running" },
+  starting: { tone: "info", text: "starting" },
+  failed: { tone: "bad", text: "not running" },
+  idle: { tone: "neutral", text: "not started" },
+};
+
+/** The servers of mcp.json. That file is the operator's to edit, so here they are only shown and tried again. */
+function LocalServers({ local, ownStart }: { local: LocalMcpServers; ownStart: boolean }) {
+  const start = useAction({
+    run: (name: string) => call(api.startLocalMcpServer, { params: { name } }),
+    success: ({ server }) =>
+      server.state === "running"
+        ? `${server.name} runs with ${plural(server.toolCount ?? 0, "tool")}`
+        : `${server.name} did not start`,
+    refused: ({ server }) => server.state !== "running",
     invalidates: [],
   });
-  const canDecline = item.requests.every((request) => request.prompt === undefined);
-  const busy = answer.isPending || answer.isSuccess;
   return (
-    <form
-      className="approval approval-pending"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!busy) answer.mutate("accept");
-      }}
-    >
-      <div className="approval-head">
-        <h3>{item.serverName} asks</h3>
-      </div>
-      <p className="approval-meta">
-        <a className="wrap" href={sessionHref(item.sessionKey)}>
-          {item.sessionKey}
-        </a>
-        <span>
-          asked <Ago at={item.createdAt} />
-        </span>
+    <Panel id="local-mcp" title="On this machine" actions={<Badge>set in mcp.json</Badge>}>
+      <ul className="problems">
+        {local.servers.map((server) => {
+          const state = LOCAL_STATES[server.state];
+          const trying = start.isPending && start.variables === server.name;
+          return (
+            <li key={server.name}>
+              <div>
+                <p className="list-title">{server.name}</p>
+                <p className="list-meta">
+                  <Badge tone={state.tone}>{state.text}</Badge>
+                  {server.toolCount === null ? null : <span>{plural(server.toolCount, "tool")}</span>}
+                  <span className="mono wrap">{server.command}</span>
+                </p>
+                {server.problem ? <p className="wrap">{server.problem}</p> : null}
+              </div>
+              {ownStart && (server.state === "failed" || server.state === "idle") ? (
+                <Button size="small" disabled={start.isPending} onClick={() => start.mutate(server.name)}>
+                  {trying ? "Starting…" : server.state === "failed" ? "Try again" : "Start"}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="hint wrap">
+        {ownStart
+          ? "The agent tries one that does not run again for every run. "
+          : "The Claude Agent SDK starts these itself for each run, so their state is not known here; nightporter doctor tries each of them. "}
+        To change one, edit <span className="mono">{local.configPath}</span> and restart the agent.
       </p>
-      <p className="hint">
-        These words come from the server. Do not enter a password or key here unless you expected this question.
-      </p>
-      {item.error ? (
-        <p className="banner banner-bad wrap" role="alert">
-          {item.error}
-        </p>
-      ) : null}
-      {item.requests.map((request) => {
-        const url = webUrl(request.url);
-        return (
-          <div key={request.key} className="stack">
-            {request.message ? <p className="prose">{request.message}</p> : null}
-            {url ? (
-              <a className="wrap" href={url} target="_blank" rel="noreferrer">
-                {url}
-              </a>
-            ) : null}
-            {request.prompt === undefined ? null : (
-              <>
-                <pre className="code code-short code-prose">{request.prompt}</pre>
-                <Field label="Your reply">
-                  <textarea rows={4} required onChange={(event) => set(request.key, "text", event.target.value)} />
-                </Field>
-              </>
-            )}
-            {(request.fields ?? []).map((field) => {
-              const label = field.title ?? field.name;
-              if (field.type === "boolean") {
-                return (
-                  <Check
-                    key={field.name}
-                    label={label}
-                    checked={values[request.key]?.[field.name] === true}
-                    onChange={(value) => set(request.key, field.name, value)}
-                  />
-                );
-              }
-              if (field.multiple && field.enumValues) {
-                const now = values[request.key]?.[field.name];
-                const chosen = Array.isArray(now) ? now : [];
-                return (
-                  <fieldset key={field.name} className="checks">
-                    <legend>{field.required ? label : `${label} (optional)`}</legend>
-                    {field.enumValues.map((value, at) => (
-                      <Check
-                        key={value}
-                        label={field.enumTitles?.[at] ?? value}
-                        checked={chosen.includes(value)}
-                        onChange={(on) =>
-                          set(
-                            request.key,
-                            field.name,
-                            on ? [...chosen, value] : chosen.filter((other) => other !== value),
-                          )
-                        }
-                      />
-                    ))}
-                  </fieldset>
-                );
-              }
-              const change = (event: { target: { value: string } }) => set(request.key, field.name, event.target.value);
-              return (
-                <Field key={field.name} label={field.required ? label : `${label} (optional)`}>
-                  {field.enumValues ? (
-                    <select required={field.required} defaultValue="" onChange={change}>
-                      <option value="">Choose…</option>
-                      {field.enumValues.map((value, at) => (
-                        <option key={value} value={value}>
-                          {field.enumTitles?.[at] ?? value}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type={field.type === "number" || field.type === "integer" ? "number" : "text"}
-                      step={field.type === "integer" ? 1 : "any"}
-                      required={field.required}
-                      onChange={change}
-                    />
-                  )}
-                </Field>
-              );
-            })}
-          </div>
-        );
-      })}
-      <FormProblem action={answer} />
-      <div className="actions">
-        <Button type="submit" variant="primary" size="large" disabled={busy}>
-          {item.requests.some((request) => request.mode === "url") ? "Done, continue" : "Send answer"}
-        </Button>
-        {canDecline ? (
-          <Button size="large" disabled={busy} onClick={() => answer.mutate("decline")}>
-            Decline
-          </Button>
-        ) : null}
-      </div>
-    </form>
+    </Panel>
   );
 }
 
@@ -701,7 +619,7 @@ export function McpServers({ route, navigate }: ViewProps) {
   const go = (param: string | null) => navigate({ view: "mcp", param });
   return (
     <QueryView query={dashboard} skeleton={<Skeleton lines={8} block />}>
-      {({ mcp }) => {
+      {({ mcp, engine }) => {
         const adding = route.param === NEW;
         const shown = adding
           ? undefined
@@ -712,10 +630,13 @@ export function McpServers({ route, navigate }: ViewProps) {
               <Panel title="Questions for you" actions={<Count>{mcp.elicitations.length}</Count>} plain>
                 <div className="cards cards-wide">
                   {mcp.elicitations.map((item) => (
-                    <Elicitation key={item.id} item={item} />
+                    <McpQuestion key={item.id} item={item} />
                   ))}
                 </div>
               </Panel>
+            ) : null}
+            {mcp.local.servers.length && !adding ? (
+              <LocalServers local={mcp.local} ownStart={engine === "native"} />
             ) : null}
             <div className="split" data-detail={route.param ? "true" : "false"}>
               <ServerList servers={mcp.servers} selected={shown?.id ?? null} onNew={() => go(NEW)} />

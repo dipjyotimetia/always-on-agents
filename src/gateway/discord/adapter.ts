@@ -1,17 +1,18 @@
-import { clearTaint, setStopped } from "../../operator/control.js";
-import { recordAudit } from "../../ops/audit.js";
 import type { ActiveRuns } from "../../core/active-runs.js";
 import type { Config, DiscordApprovalMode } from "../../core/config.js";
 import { checkRateLimit } from "../../core/ratelimit.js";
 import type { Db } from "../../core/db.js";
 import { insertEvent } from "../../inbox/store.js";
-import { getBacklogMetrics } from "../../ops/metrics.js";
 import { ApprovalConflict, submitApproval } from "../../permissions/defer.js";
 import { DeliveryRejected, DeliveryUnreachable, throwIfUnreachable, type Delivery } from "../../outbox/dispatcher.js";
 import { z } from "zod";
+import { Link } from "../links.js";
 import { approvalCard } from "./approval-card.js";
+import { CatchUp, REQUEST_MS } from "./catch-up.js";
 import { definitelyRefused, DiscordClient, DiscordHttpError, MESSAGE_LENGTH } from "./client.js";
+import { handleCommand } from "./commands.js";
 import { runGateway } from "./gateway.js";
+import { commandIn, discordUserSchema, isBareFile, messageSchema, type DiscordMessage } from "./message.js";
 import type { ChatAdapter, GatewaySocketFactory } from "../types.js";
 import { errorMessage } from "../../util/errors.js";
 import { expectShape, stringField } from "../../util/json.js";
@@ -22,28 +23,16 @@ import { log } from "../../ops/log.js";
  * (outbound connection only, so it works behind NAT); replies, notifications and
  * approval requests go out over the REST API. Approval requests carry Approve and
  * Deny buttons. Only user ids in DISCORD_ALLOWED_USER_IDS can talk to the agent,
- * run commands or press approval buttons; everything else is ignored.
+ * run commands or press approval buttons; everything else is ignored. What they wrote
+ * while the agent was not connected is read from the channel's history (catch-up.ts).
  *
  * Bot setup: enable the Message Content intent in the Developer Portal and invite
- * the bot with the Send Messages and Read Message History permissions, or just DM it.
+ * the bot with the View Channels, Send Messages and Read Message History permissions, or just DM it.
  */
 
 /** The most of one text that is posted. */
 const MAX_POSTED = 20_000;
 
-/** The fields of Discord payloads this adapter reads; everything else is dropped. */
-const discordUserSchema = z.object({
-  id: z.string(),
-  username: z.string().nullish(),
-  bot: z.boolean().nullish(),
-});
-const messageCreateSchema = z.object({
-  id: z.string(),
-  channel_id: z.string(),
-  guild_id: z.string().nullish(),
-  content: z.string().nullish(),
-  author: discordUserSchema,
-});
 const interactionCreateSchema = z.object({
   id: z.string(),
   token: z.string(),
@@ -56,7 +45,6 @@ const interactionCreateSchema = z.object({
   message: z.object({ content: z.string().nullish() }).nullish(),
 });
 
-type MessageCreate = z.infer<typeof messageCreateSchema>;
 type InteractionCreate = z.infer<typeof interactionCreateSchema>;
 
 export type DiscordOptions = {
@@ -82,28 +70,27 @@ export type DiscordOptions = {
   retryMs?: number;
 };
 
+/** A message as the agent sees it. One that was missed says when it was written. */
+function chatPayload(
+  { channel_id: channelId, author, content, attachments, timestamp }: DiscordMessage,
+  late: boolean,
+) {
+  const files = (attachments ?? []).map((item) => item.filename ?? "a file");
+  return {
+    type: "chat",
+    platform: "discord",
+    channelId,
+    from: author.username ?? author.id,
+    text: content ?? "",
+    ...(late && timestamp ? { sentAt: timestamp } : {}),
+    ...(files.length > 0 ? { filesYouCannotOpen: files } : {}),
+  };
+}
+
 /** The chat a message answers, if it came from one. */
 function targetChannel(message: Delivery): string | undefined {
   const sessionKey = stringField(message.meta, "sessionKey") ?? "";
   return sessionKey.match(/^chat:discord:(\d+)$/)?.[1];
-}
-
-function statusText({ db, config }: DiscordOptions): string {
-  const metrics = getBacklogMetrics(db, config);
-  return [
-    metrics.stopped ? "State: stopped" : "State: running",
-    `Events: ${JSON.stringify(metrics.events)}`,
-    `Pending approvals: ${metrics.deferredPending}`,
-    `Runs today: ${metrics.runsToday}, tokens today: ${metrics.tokensToday}`,
-  ].join("\n");
-}
-
-/** Stop the run of one conversation, and say what came of it. */
-function cancelRun({ activeRuns }: DiscordOptions, sessionKey: string, onStop: () => void): string {
-  if (activeRuns?.stop(sessionKey) !== true)
-    return "Nothing is running in this conversation. Send !stop to pause everything.";
-  onStop();
-  return "Stopped what I was doing here. Background tasks and what you sent since go on.";
 }
 
 export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
@@ -117,6 +104,17 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   ]);
   const approvals: DiscordApprovalMode = opts.approvals ?? "on";
   const perMinute = opts.rateLimitPerMinute ?? 20;
+  const link = new Link(opts.db, { id: "discord", name: "Discord", secret: opts.token });
+  const catchUp = new CatchUp({
+    db: opts.db,
+    client,
+    channels,
+    users: allowed,
+    accepts,
+    take: (message) => take(message, true),
+    retryMs: opts.retryMs ?? 1_000,
+  });
+  let stop: AbortSignal | undefined;
   let dmChannel: string | undefined;
 
   /** Direct messages (no guild) always; guild channels only when listed. */
@@ -140,77 +138,58 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     return dmChannel;
   }
 
-  async function handleCommand(channelId: string, text: string, userId: string): Promise<boolean> {
-    const audit = (action: string, target?: string) =>
-      recordAudit(opts.db, { actor: `discord:${userId}`, action, target });
-    const command = text.trim().split(/\s+/)[0]?.toLowerCase().replace(/^[!/]/, "");
-    if (command) log.info("discord.command", { command, user: userId, channel: channelId });
-    switch (command) {
-      case "stop":
-        setStopped(opts.config, true, "discord");
-        audit("agent.stop");
-        await client.send(channelId, "Stopped. Send !resume to continue.");
-        return true;
-      case "cancel":
-        await client.send(
-          channelId,
-          cancelRun(opts, `chat:discord:${channelId}`, () => audit("run.stop", `chat:discord:${channelId}`)),
-        );
-        return true;
-      case "resume":
-        setStopped(opts.config, false, "discord");
-        audit("agent.resume");
-        opts.onEvent?.();
-        await client.send(channelId, "Resumed.");
-        return true;
-      case "untaint":
-        // Clearing taint lifts approval escalation, so it needs the same trust as approving.
-        if (approvals !== "on") {
-          await client.send(
-            channelId,
-            "Clearing the untrusted-content mark is off in Discord (DISCORD_APPROVALS). Use the control UI or `nightporter untaint`.",
-          );
-          return true;
-        }
-        // Clears the untrusted-content mark on this chat's session once you have checked it.
-        clearTaint(opts.db, `chat:discord:${channelId}`);
-        audit("session.untaint", `chat:discord:${channelId}`);
-        await client.send(channelId, "Cleared the untrusted-content mark for this conversation.");
-        return true;
-      case "status":
-        await client.send(channelId, statusText(opts));
-        return true;
-      default:
-        return false;
-    }
+  /** Whether the agent may read this message, now or from the history. */
+  function accepts(message: DiscordMessage): boolean {
+    if (message.author.bot || !allowed.has(message.author.id)) return false;
+    if (!channelAllowed(message.channel_id, message.guild_id)) return false;
+    return !isBareFile(message) || Boolean(message.attachments?.length);
   }
 
-  async function onMessage(message: MessageCreate): Promise<void> {
-    if (message.author.bot || !allowed.has(message.author.id)) return;
-    if (!channelAllowed(message.channel_id, message.guild_id)) return;
-    const text = message.content ?? "";
-    if (!text.trim()) return;
-    // Stopping the agent always works, above all when it is flooded.
-    if (!withinRate(message.author.id) && !/^[!/](stop|cancel)\b/i.test(text.trim())) return;
-    if (
-      /^[!/](stop|cancel|resume|status|untaint)\b/i.test(text.trim()) &&
-      (await handleCommand(message.channel_id, text, message.author.id))
-    )
+  /** Queue an accepted message. */
+  async function take(message: DiscordMessage, late = false): Promise<void> {
+    // Discord also turns a long paste into a file. Without an answer it would look as if the agent had read it.
+    if (isBareFile(message)) {
+      const answer = "I cannot open files sent here. Send me what matters in it as text.";
+      // Newer messages may wait for this.
+      const limit = AbortSignal.timeout(REQUEST_MS);
+      await client.send(message.channel_id, answer, {}, stop ? AbortSignal.any([stop, limit]) : limit);
       return;
+    }
     insertEvent(opts.db, {
       source: "chat",
       sourceId: `discord:${message.id}`,
       sessionKey: `chat:discord:${message.channel_id}`,
-      payload: {
-        type: "chat",
-        platform: "discord",
-        channelId: message.channel_id,
-        from: message.author.username ?? message.author.id,
-        text,
-      },
+      payload: chatPayload(message, late),
       maxAttempts: opts.config.eventMaxAttempts,
     });
     opts.onEvent?.();
+  }
+
+  async function onAccepted(message: DiscordMessage): Promise<void> {
+    const command = commandIn(message);
+    // Stopping the agent always works, above all when it is flooded.
+    if (!withinRate(message.author.id) && command !== "stop" && command !== "cancel") return;
+    if (command !== undefined || isBareFile(message)) {
+      // Seen from here on, whatever becomes of the answer.
+      await Promise.all([
+        catchUp.answered(message),
+        command === undefined
+          ? take(message)
+          : handleCommand(
+              { ...opts, client, approvals },
+              { channelId: message.channel_id, command, userId: message.author.id },
+            ),
+      ]);
+      return;
+    }
+    // After the older ones. A stopping service leaves it to the next start.
+    if (await catchUp.caughtUp()) await take(message);
+  }
+
+  async function onMessage(message: DiscordMessage): Promise<void> {
+    const ours = accepts(message);
+    if (ours) await onAccepted(message);
+    await catchUp.seen(message, ours);
   }
 
   async function onInteraction(interaction: InteractionCreate): Promise<void> {
@@ -261,7 +240,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   }
 
   async function handleDispatch(type: string, data: unknown): Promise<void> {
-    if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageCreateSchema, data, "discord MESSAGE_CREATE"));
+    // Sent for a new connection, never for a resumed one: Discord has then replayed what was missed.
+    if (type === "READY") {
+      if (stop) catchUp.start(stop);
+    } else if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageSchema, data, "discord MESSAGE_CREATE"));
     else if (type === "INTERACTION_CREATE")
       await onInteraction(expectShape(interactionCreateSchema, data, "discord INTERACTION_CREATE"));
   }
@@ -279,8 +261,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       message.channel === "external"
         ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n"
         : "";
-    for (const part of splitText(`${prefix}${message.body}`)) {
-      await client.send(channelId, part, {}, signal);
+    for (const [index, part] of splitText(`${prefix}${message.body}`).entries()) {
+      await client.send(channelId, part, {}, signal, index > 0);
       onPosted();
     }
   }
@@ -289,17 +271,21 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     name: "discord",
     handleDispatch,
     async start(signal) {
+      stop = signal;
+      link.down();
       await runGateway(
         {
           token: opts.token,
           guilds: channels.size > 0,
-          gatewayUrl: (stop) => client.gatewayUrl(stop),
+          gatewayUrl: (until) => client.gatewayUrl(until),
           onDispatch: handleDispatch,
+          link,
           webSocketImpl: opts.webSocketImpl,
           retryMs: opts.retryMs,
         },
         signal,
       );
+      await catchUp.caughtUp();
     },
     async deliver(message, signal) {
       // Until the first message is posted nothing reached the user, so a definite
@@ -321,15 +307,42 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   };
 }
 
+const FENCE = "```";
+
+/** The line that opened the code block a text ends in, if it ends in one. */
+function openFence(text: string): string | undefined {
+  let open: string | undefined;
+  for (const line of text.split("\n")) {
+    if (open !== undefined) {
+      if (line.trimEnd().endsWith(FENCE)) open = undefined;
+      continue;
+    }
+    const fence = /^\s*```([\w+#.-]{0,30})(.*)$/.exec(line);
+    if (fence && !fence[2]?.includes(FENCE)) open = `${FENCE}${fence[1]}`;
+  }
+  return open;
+}
+
 /** A long text as several messages, with a note when its end is left out. */
 function splitText(text: string): string[] {
   const parts: string[] = [];
   let at = 0;
+  // Discord formats each message by itself, so a code block that goes on is opened again.
+  let reopen = "";
+  const closing = text.includes(FENCE) ? FENCE.length + 1 : 0;
   while (at < Math.min(text.length, MAX_POSTED)) {
-    let end = at + MESSAGE_LENGTH;
-    // Not between the two halves of an emoji.
-    if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
-    parts.push(text.slice(at, end));
+    let end = text.length;
+    if (reopen.length + end - at > MESSAGE_LENGTH) {
+      end = at + MESSAGE_LENGTH - reopen.length - closing;
+      const line = text.lastIndexOf("\n", end - 1) + 1;
+      if (line > at + MESSAGE_LENGTH / 2) end = line;
+      // Not between the two halves of an emoji.
+      else if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
+    }
+    const part = `${reopen}${text.slice(at, end)}`;
+    const open = end < text.length ? openFence(part) : undefined;
+    parts.push(open === undefined ? part : `${part.replace(/\n$/, "")}\n${FENCE}`);
+    reopen = open === undefined ? "" : `${open}\n`;
     at = end;
   }
   if (at < text.length)

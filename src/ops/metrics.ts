@@ -10,6 +10,8 @@ export type BacklogMetrics = {
   stopped: boolean;
   stopPath: string;
   events: Record<string, number>;
+  /** Pending events that failed before and wait for their next try. */
+  eventsRetrying: number;
   outboxPending: number;
   outboxSending: number;
   /** Deliveries that gave up or whose outcome is unknown; both wait for the operator. */
@@ -61,6 +63,7 @@ export function getBacklogMetrics(db: Db, config: Config, inboxId = "default"): 
     stopped: isStopped(config),
     stopPath: config.stopPath,
     events,
+    eventsRetrying: count(db, `SELECT COUNT(*) AS c FROM events WHERE status = 'pending' AND last_error IS NOT NULL`),
     outboxPending,
     outboxSending,
     outboxFailed: count(db, `SELECT COUNT(*) AS c FROM outbox WHERE status = 'failed'`),

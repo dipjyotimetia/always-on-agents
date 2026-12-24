@@ -1,5 +1,12 @@
-import type { BacklogMetrics, PluginProblem, PublicElicitation, PublicMcpServer } from "../../../src/http/ui/types.js";
-import { clock, plural } from "./format.js";
+import type {
+  BacklogMetrics,
+  ConnectionStatus,
+  LocalMcpServer,
+  PluginProblem,
+  PublicElicitation,
+  PublicMcpServer,
+} from "../../../src/http/ui/types.js";
+import { clock, dateTime, plural } from "./format.js";
 import type { LiveStatus } from "./live-reducer.js";
 import { formatRoute, type Route } from "./route.js";
 
@@ -31,10 +38,12 @@ export type AttentionSource = {
   mcp: {
     servers: readonly Pick<PublicMcpServer, "id" | "name" | "enabled" | "lastError">[];
     elicitations: readonly Pick<PublicElicitation, "id" | "serverId" | "serverName">[];
+    local: { servers: readonly Pick<LocalMcpServer, "name" | "problem">[] };
   };
   pendingSkills: number;
   plugins: readonly PluginProblem[];
   webhookProblems: readonly string[];
+  connectionProblems: readonly Pick<ConnectionStatus, "id" | "name" | "since" | "reason" | "refused">[];
   signInTo: string | null;
   update: { latest: string | null; newDatabase: boolean } | null;
   brain: string;
@@ -77,6 +86,36 @@ export function blockers(d: AttentionSource): Notice[] {
   return out;
 }
 
+/** Remote MCP servers with an error, and those of mcp.json that do not start. */
+function brokenServers(mcp: AttentionSource["mcp"]): Notice[] {
+  const out: Notice[] = [];
+  for (const server of mcp.servers) {
+    if (server.enabled && server.lastError) {
+      out.push({
+        id: `mcp-${server.id}`,
+        tone: "warn",
+        title: `MCP server ${server.name} has a problem`,
+        detail: server.lastError.slice(0, 160),
+        href: link("mcp", server.id),
+        action: "Open",
+      });
+    }
+  }
+  // Also while it is tried again, which happens for every run.
+  for (const { name, problem } of mcp.local.servers) {
+    if (problem === null) continue;
+    out.push({
+      id: `mcp-local-${name}`,
+      tone: "warn",
+      title: `MCP server ${name} could not start`,
+      detail: problem.slice(0, 160),
+      href: link("mcp"),
+      action: "Open",
+    });
+  }
+  return out;
+}
+
 export function attention(d: AttentionSource): Notice[] {
   const out: Notice[] = [];
   const dead = deadEvents(d);
@@ -108,6 +147,18 @@ export function attention(d: AttentionSource): Notice[] {
       detail: "A run waits for your answer.",
       href: link("mcp", item.serverId),
       action: "Answer",
+    });
+  }
+  for (const lost of d.connectionProblems) {
+    out.push({
+      id: `connection-${lost.id}`,
+      tone: lost.refused ? "bad" : "warn",
+      title: `${lost.name} is not connected`,
+      detail: lost.refused
+        ? (lost.reason ?? "").slice(0, 200)
+        : `Down since ${dateTime(lost.since)}, and I keep trying. ${lost.reason ?? ""}`.trim().slice(0, 200),
+      href: link("system", "connections"),
+      action: "See details",
     });
   }
   if (d.metrics.suspiciousCalls) {
@@ -193,18 +244,7 @@ export function attention(d: AttentionSource): Notice[] {
       action: "Open",
     });
   }
-  for (const server of d.mcp.servers) {
-    if (server.enabled && server.lastError) {
-      out.push({
-        id: `mcp-${server.id}`,
-        tone: "warn",
-        title: `MCP server ${server.name} has a problem`,
-        detail: server.lastError.slice(0, 160),
-        href: link("mcp", server.id),
-        action: "Open",
-      });
-    }
-  }
+  out.push(...brokenServers(d.mcp));
   // Last: nothing is broken.
   if (d.update) {
     out.push({

@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { resolveBrainKind } from "../agent/brains/label.js";
 import { loadConfig, resolveDirs, secretStore, type Config } from "../core/config.js";
 import { knownSettings } from "../core/env.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
@@ -169,7 +170,8 @@ export function configListCommand(options: { all?: boolean }): void {
 function loadError(changes: ReadonlyMap<string, string | undefined>): string | undefined {
   return withEnv(changes, () => {
     try {
-      loadConfig();
+      // A provider without its key stops the agent as surely as a bad value does.
+      resolveBrainKind(loadConfig());
       return undefined;
     } catch (error) {
       return errorMessage(error);
@@ -223,16 +225,19 @@ export async function applySettings(changes: ReadonlyMap<string, string | undefi
   );
 }
 
-async function readStdinLine(): Promise<string> {
+/** One line for each setting named without a value: some are only valid together, such as an API key and its inbox. */
+async function readStdinValues(assignments: string[]): Promise<string[]> {
+  const names = assignments.filter((item) => !item.includes("="));
+  if (names.length === 0) throw new Error("--stdin needs a setting without =VALUE to read");
   const lines = (await Bun.stdin.text()).replace(/\r?\n$/, "").split(/\r?\n/);
-  const [line] = lines;
-  if (lines.length !== 1 || !line) throw new Error("expected one line on stdin");
-  return line;
+  if (lines.length !== names.length || lines.includes(""))
+    throw new Error(names.length === 1 ? "expected one line on stdin" : `expected ${names.length} lines on stdin`);
+  return lines;
 }
 
 export async function configSetCommand(assignments: string[], options: { stdin?: boolean }): Promise<void> {
   const changes = new Map<string, string | undefined>();
-  if (options.stdin && assignments.length !== 1) throw new Error("--stdin sets one setting at a time");
+  const given = options.stdin ? await readStdinValues(assignments) : [];
   for (const assignment of assignments) {
     const eq = assignment.indexOf("=");
     const name = eq < 0 ? assignment : assignment.slice(0, eq);
@@ -247,7 +252,7 @@ export async function configSetCommand(assignments: string[], options: { stdin?:
       continue;
     }
     let value: string;
-    if (options.stdin) value = await readStdinLine();
+    if (options.stdin) value = given.shift() ?? "";
     else if (!interactiveTerminal())
       throw new Error(`give a value: ${secret ? `--stdin for ${name}` : `${name}=VALUE`}`);
     else value = secret ? await prompt(`${name} (input hidden): `) : await ask(`${name}: `);

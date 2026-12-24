@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import {
   chmodSync,
@@ -15,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import type { Config } from "../core/config.js";
 import { realResolve, within } from "../util/paths.js";
 import { RwLock } from "../util/rwlock.js";
+import { decodeText } from "../util/text.js";
 
 export function resolveForRead(config: Config, requested: string): string {
   const absolute = path.resolve(config.workspaceDir, requested);
@@ -65,9 +67,12 @@ export function readFileTool(
   // A FIFO or device would block the whole process on read.
   if (!stat.isFile()) throw new Error("path is not a regular file");
   if (stat.size > 10_000_000) throw new Error("file is larger than 10 MB");
-  const lines = readFileSync(file, "utf8").split("\n");
+  const text = decodeText(readFileSync(file));
+  if (text === undefined) throw new Error(`this is a binary file (${stat.size} bytes), not text`);
+  const lines = text.split("\n");
   const offset = Math.max(1, Math.floor(opts.offset ?? 1));
   const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 2000), 5000));
+  if (offset > lines.length) throw new Error(`offset ${offset} is past the end: the file has ${lines.length} lines`);
   const slice = lines.slice(offset - 1, offset - 1 + limit);
   const body = slice.map((line, index) => `${offset + index}\t${line}`).join("\n");
   const more = offset - 1 + limit < lines.length ? `\n[${lines.length - (offset - 1 + limit)} more lines]` : "";
@@ -130,7 +135,11 @@ export function editFileTool(
   replaceAll = false,
 ): string {
   const file = resolveForWrite(config, requested);
-  const current = readFileSync(file, "utf8");
+  const bytes = readFileSync(file);
+  // Written back as UTF-8, every byte that is not would be lost.
+  if (!isUtf8(bytes))
+    throw new Error("this file is not UTF-8 text, and an edit would damage it; change it with a command");
+  const current = bytes.toString("utf8");
   if (!oldText) throw new Error("old_text must not be empty");
   const count = current.split(oldText).length - 1;
   if (count === 0) throw new Error("old_text not found");
@@ -166,47 +175,47 @@ export async function searchFilesTool(
 ): Promise<string> {
   const dir = resolveForRead(config, requested);
   if (!pattern) throw new Error("pattern is required");
+  if (!existsSync(dir)) throw new Error(`there is no file or folder ${requested}`);
   const hidden = [config.dataDir, ...config.sandboxHidePaths].flatMap((item) => ["--glob", `!${item}/**`]);
   // Asynchronous, so a slow search does not stall lease renewal and HTTP.
-  const rg = await new Promise<{ status: number | null; stdout: string; stderr: string; missing: boolean }>(
-    (resolve) => {
-      execFile(
-        "rg",
-        [
-          "--line-number",
-          "--with-filename",
-          "--null",
-          "--max-count",
-          "20",
-          "--max-columns",
-          "300",
-          "--no-follow",
-          ...hidden,
-          "--regexp",
-          pattern,
-          dir,
-        ],
-        { encoding: "utf8", timeout: 30_000, maxBuffer: 4_000_000 },
-        (error, stdout, stderr) => {
-          const code = error && "code" in error ? error.code : 0;
-          resolve({
-            status: typeof code === "number" ? code : error ? null : 0,
-            stdout,
-            stderr,
-            missing: code === "ENOENT",
-          });
-        },
-      );
-    },
-  );
-  if (rg.missing) throw new Error("ripgrep (rg) is required for search_files");
+  const rg = await new Promise<{ status: number | string | null; stdout: string; stderr: string }>((resolve) => {
+    execFile(
+      "rg",
+      [
+        "--line-number",
+        "--with-filename",
+        "--null",
+        "--max-count",
+        "20",
+        "--max-columns",
+        "300",
+        "--no-follow",
+        // One file the agent may not open must not hide what the others hold; status 2 still tells.
+        "--no-messages",
+        ...hidden,
+        "--regexp",
+        pattern,
+        dir,
+      ],
+      { encoding: "utf8", timeout: 30_000, maxBuffer: 4_000_000 },
+      (error, stdout, stderr) => {
+        resolve({ status: error ? (error.code ?? null) : 0, stdout, stderr });
+      },
+    );
+  });
+  if (rg.status === "ENOENT") throw new Error("ripgrep (rg) is required for search_files");
   if (rg.status === 1) return "no matches";
-  if (rg.status !== 0) throw new Error(rg.stderr.trim() || "search failed");
+  if (rg.status === null) throw new Error("the search took longer than 30 seconds; search a smaller folder");
+  // More matches than fit are cut off below, like any long output.
+  const tooMany = rg.status === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+  const unreadable = rg.status === 2 && !rg.stderr.trim();
+  if (rg.status !== 0 && !tooMany && !unreadable) throw new Error(rg.stderr.trim() || "search failed");
   // rg's --glob excludes are relative to the search root, so filter hidden paths here too.
   const blocked = [config.dataDir, ...config.sandboxHidePaths].map((item) => realResolve(item));
   const shown = new Map<string, boolean>();
   const lines = rg.stdout
     .split("\n")
+    .slice(0, tooMany ? -1 : undefined)
     .filter((line) => {
       const file = matchedFile(line);
       if (file === undefined || !path.isAbsolute(file)) return false;
@@ -219,7 +228,8 @@ export async function searchFilesTool(
       return show;
     })
     .map((line) => line.replace("\0", ":"));
-  return lines.length ? truncate(lines.join("\n"), config.maxToolOutputBytes) : "no matches";
+  const found = lines.length ? truncate(lines.join("\n"), config.maxToolOutputBytes) : "no matches";
+  return unreadable ? `${found}\n[some files could not be read and were left out]` : found;
 }
 
 export function truncate(text: string, limit: number): string {

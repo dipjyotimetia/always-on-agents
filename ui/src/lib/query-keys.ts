@@ -44,8 +44,8 @@ export const keys = {
 
 /** What each "changed" topic of the live feed can change. */
 const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
-  // A conversation shows which of its messages wait or failed.
-  events: [keys.dashboard, ["events"], ["session"], keys.tasks, keys.webhooks, keys.schedules],
+  // A conversation shows which of its messages wait or failed, and is listed from its first one on.
+  events: [keys.dashboard, ["events"], keys.sessions, ["session"], keys.tasks, keys.webhooks, keys.schedules],
   outbox: [keys.dashboard, keys.outbox],
   approvals: [keys.dashboard, keys.approvals, ["session"], keys.tasks],
   sessions: [keys.dashboard, keys.sessions, ["session"]],
@@ -65,6 +65,7 @@ const TOPIC_KEYS: Record<ChangeTopic, readonly QueryKey[]> = {
   catalog: [keys.catalog, keys.dashboard],
   webhooks: [keys.webhooks, keys.dashboard, keys.schedules],
   checkpoints: [keys.checkpoints],
+  connections: [keys.dashboard, keys.system],
 };
 
 export function topicKeys(topics: readonly ChangeTopic[]): QueryKey[] {

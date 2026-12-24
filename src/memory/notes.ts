@@ -333,7 +333,7 @@ export function shownHits(hits: readonly NoteHit[], room = Number.POSITIVE_INFIN
 /** Measured: docs/architecture.md, "How recall was chosen". */
 const RECALL_CHARS = 4_000;
 const RECALL_PARTS = 60;
-const RECALLED = /\n*<<<(RECALLED_NOTES|RUNTIME_NOTES)>>>[\s\S]*?<<<END_\1>>>/g;
+const RECALLED = /\n*<<<(RECALLED_NOTES|RUNTIME_NOTES|ACTIVE_GOALS)>>>[\s\S]*?<<<END_\1>>>/g;
 
 /**
  * Notes that match what the operator wrote, for the run's prompt. SEEN is the

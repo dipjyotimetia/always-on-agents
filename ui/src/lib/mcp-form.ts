@@ -1,6 +1,7 @@
 import type {
   ApprovalMode,
   AuthType,
+  ElicitationField,
   ElicitationRequestView,
   JwtAlg,
   LogLevel,
@@ -9,6 +10,7 @@ import type {
   McpRoot,
   PublicMcpServer,
 } from "../../../src/http/ui/types.js";
+import { plural } from "./format.js";
 
 /** The MCP server form as plain data: what to show, and the body to save. Pure. */
 
@@ -154,6 +156,91 @@ export function elicitationAnswers(
       action === "decline" ? { action } : { ...values[request.key], ...(request.mode === "url" ? { action } : {}) },
     ]),
   );
+}
+
+/** The server's defaults, for the operator to keep or change. They are what the form shows, so they are what it sends. */
+export function startingAnswers(requests: readonly ElicitationRequestView[]): Record<string, ElicitationAnswer> {
+  return Object.fromEntries(
+    requests.map((request) => [
+      request.key,
+      Object.fromEntries(
+        (request.fields ?? []).flatMap((field) =>
+          field.default === undefined
+            ? []
+            : [[field.name, typeof field.default === "number" ? String(field.default) : field.default]],
+        ),
+      ),
+    ]),
+  );
+}
+
+/** "at least 1 choice", "2 to 20 characters", or only the numbers without a noun. */
+function range(least: number | undefined, most: number | undefined, noun?: string): string | undefined {
+  const count = (n: number) => (noun ? plural(n, noun) : String(n));
+  if (least !== undefined && most !== undefined)
+    return least === most ? `exactly ${count(least)}` : `${least} to ${count(most)}`;
+  if (least !== undefined) return `at least ${count(least)}`;
+  return most === undefined ? undefined : `at most ${count(most)}`;
+}
+
+const KINDS = {
+  email: "an email address",
+  uri: "a full address such as https://example.com",
+  date: "a date",
+  "date-time": "a date and time, in this device's time zone",
+} as const;
+
+/** What a server allows, in words. Empty when it says nothing. */
+export function limitsText(field: ElicitationField): string {
+  const { type, format, minimum, maximum, minLength, maxLength, minItems, maxItems } = field;
+  const parts = field.multiple
+    ? [range(minItems || undefined, maxItems, "choice")]
+    : type === "number" || type === "integer"
+      ? [type === "integer" ? "a whole number" : undefined, range(minimum, maximum)]
+      : field.enumValues
+        ? []
+        : [format && KINDS[format], range(minLength || undefined, maxLength, "character")];
+  const text = parts.filter(Boolean).join(", ");
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : "";
+}
+
+/** The same limits as attributes of the input, so that the browser says at once what is wrong. */
+export function inputLimits(field: ElicitationField) {
+  const { type, minimum, maximum, minLength, maxLength } = field;
+  if (type === "integer")
+    return {
+      step: 1,
+      // Steps count from the lowest value, so it has to be a whole number too.
+      ...(minimum === undefined ? {} : { min: Math.ceil(minimum) }),
+      ...(maximum === undefined ? {} : { max: maximum }),
+    };
+  if (type === "number")
+    return {
+      step: "any",
+      ...(minimum === undefined ? {} : { min: minimum }),
+      ...(maximum === undefined ? {} : { max: maximum }),
+    };
+  if (field.format === "date" || field.format === "date-time") return {};
+  return {
+    ...(minLength === undefined ? {} : { minLength }),
+    ...(maxLength === undefined ? {} : { maxLength }),
+  };
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A date and time as its input wants it: on this device's clock and without a zone. */
+export function toLocalTime(value: string): string {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return "";
+  const day = `${String(at.getFullYear()).padStart(4, "0")}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  return `${day}T${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+}
+
+/** What was picked there as the server wants it, which is with a zone. Empty while it is not complete. */
+export function fromLocalTime(value: string): string {
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? "" : at.toISOString();
 }
 
 /** A link from a server is shown only when it is a web address. */

@@ -31,7 +31,7 @@ export const words = (parts: string[] | undefined) => (parts ?? []).join(" ");
 export function serverOption(command: Command): Command {
   return command.option(
     "--server <origin>",
-    "control API origin (default $NIGHTPORTER_SERVER, else http://localhost:8787)",
+    "control API origin (default $NIGHTPORTER_SERVER, else this machine on PORT, 8787 unless set)",
   );
 }
 
