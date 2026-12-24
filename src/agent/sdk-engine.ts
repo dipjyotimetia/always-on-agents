@@ -29,6 +29,7 @@ import {
   finishWithoutModel,
   logRun,
   outOfTime,
+  persistTranscriptFile,
   type RunAgentOptions,
   type RunResult,
   type RunServices,
@@ -538,6 +539,7 @@ function commitRun(
     if (outcome.type !== "error") run.routine?.onDone?.();
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
+    persistTranscriptFile(config, sessionKey, events, transcript, outcome);
     logRun(db, { inboxId, sessionKey, events, outcome, usage, agent: agent?.name });
     if (task)
       reportTask(db, config, {

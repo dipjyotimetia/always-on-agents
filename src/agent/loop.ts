@@ -1,8 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { writeFileSync, mkdirSync } from "node:fs";
-import path from "node:path";
 import type { Config } from "../core/config.js";
-import { type Db, isSessionTainted, markSessionTainted, nowIso } from "../core/db.js";
+import { type Db, isSessionTainted, markSessionTainted } from "../core/db.js";
 import { abortable } from "../util/abort.js";
 import { type InboxEvent, findTaskEvent } from "../inbox/store.js";
 import { pendingNotes } from "../memory/buffer.js";
@@ -60,6 +57,7 @@ import {
   logRun,
   noUsage,
   outOfTime,
+  persistTranscriptFile,
   type RunAgentOptions,
   type RunResult,
   type RunUsage,
@@ -766,35 +764,6 @@ function seenLinks(
   if (approval?.ok && typeof tool === "string" && WEB_RESULT_TOOLS.has(tool) && typeof output === "string")
     links.add(output);
   return links;
-}
-
-function persistTranscriptFile(
-  config: Config,
-  sessionKey: string,
-  events: InboxEvent[],
-  transcript: AgentMessage[],
-  outcome: RunOutcome,
-): void {
-  mkdirSync(config.transcriptsDir, { recursive: true });
-  const file = path.join(
-    config.transcriptsDir,
-    `${sessionKey.replaceAll(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80)}-${Date.now()}-${randomUUID()}.json`,
-  );
-  writeFileSync(
-    file,
-    JSON.stringify(
-      {
-        sessionKey,
-        eventIds: events.map((e) => e.id),
-        outcome,
-        transcript,
-        at: nowIso(),
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
 }
 
 function safeJson(raw: string): unknown {
