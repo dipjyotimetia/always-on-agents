@@ -247,6 +247,17 @@ describe("goals", () => {
     expect(executeTool(toolCtx(rt), call("set_goal", { slug: "tidy", status: "nope" })).ok).toBe(false);
   });
 
+  it("write_memory refuses a name under which the note would never be found", () => {
+    const rt = start();
+    const write = (name: string) =>
+      executeTool(toolCtx(rt), call("write_memory", { path: name, content: "# Boat\nShe is called Marlin." }));
+    const search = () => executeTool(toolCtx(rt), call("search_memory", { query: "Marlin" })).content;
+    expect(write("notes/boat")).toMatchObject({ ok: false, content: expect.stringContaining("must end in .md") });
+    expect(search()).toBe("no matches");
+    expect(write("notes/boat.md").ok).toBe(true);
+    expect(search()).toContain("Marlin");
+  });
+
   it("write_memory refuses goals/ and buffer.md; read_memory reads the buffer", () => {
     const rt = start();
     for (const target of ["goals/x.md", "./goals/../goals/y.md", "buffer.md", "GOALS/z.md"]) {
