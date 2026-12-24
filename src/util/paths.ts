@@ -53,5 +53,5 @@ export function realResolve(target: string): string {
     if (parent === existing) break;
     existing = parent;
   }
-  return path.join(realpathSync.native(existing), ...rest);
+  return path.join(realpathSync(existing), ...rest);
 }

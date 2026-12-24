@@ -118,7 +118,7 @@ function inside(child: string, parent: string): boolean {
 
 /** Where a path leads once its links are followed: a mount in the sandbox follows them too. */
 function realPath(target: string): string {
-  if (existsSync(target)) return realpathSync.native(target);
+  if (existsSync(target)) return realpathSync(target);
   const parent = path.dirname(target);
   return parent === target ? target : path.join(realPath(parent), path.basename(target));
 }
