@@ -63,6 +63,7 @@ export async function runSession(
         inboxId,
         sessionKey,
         batch,
+        urgent,
         runSignal,
         sessionSignal: active ? AbortSignal.any([sessionSignal, active.signal]) : sessionSignal,
         fenced,

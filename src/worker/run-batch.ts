@@ -4,7 +4,7 @@ import type { RunServices, RunSoFar } from "../agent/run.js";
 import { NO_MODEL_ANSWERED } from "../agent/injection.js";
 import { runAgent } from "../agent/loop.js";
 import type { Brain } from "../agent/types.js";
-import { addTokensToday, incrementRunsToday, refundRunToday } from "../core/budgets.js";
+import { addBackgroundTokens, addTokensToday, incrementRunsToday, refundRunToday } from "../core/budgets.js";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
@@ -36,6 +36,8 @@ export type BatchRun = {
   inboxId: string;
   sessionKey: string;
   batch: InboxEvent[];
+  /** Whether the operator waits for it. What other runs use counts toward the hourly limit. */
+  urgent: boolean;
   /** Aborts with the worker, a stop or a lost lease. */
   runSignal: AbortSignal;
   /** runSignal, and the stop of this run or background task alone. */
@@ -268,7 +270,11 @@ async function runEngine(run: BatchRun, runSpan: SpanHandle, tally: Tally): Prom
         tally.tokensIn += usage.inputTokens;
         tally.tokensOut += usage.outputTokens;
         tally.costUsd += usage.costUsd;
-        fenced(() => addTokensToday(db, inboxId, usage.inputTokens + usage.outputTokens));
+        const tokens = usage.inputTokens + usage.outputTokens;
+        fenced(() => {
+          addTokensToday(db, inboxId, tokens);
+          if (!run.urgent) addBackgroundTokens(db, inboxId, tokens);
+        });
       },
     });
     liveRun?.end(tally.committed ?? { type: "error", error: "run ended without an outcome" });

@@ -1,5 +1,7 @@
 import type { Db } from "./db.js";
 
+const HOUR_MS = 3_600_000;
+
 type RateLimitRow = { window_start: number; count: number };
 
 /** Whether a bucket has nothing left this minute, without counting a request. */
@@ -35,4 +37,22 @@ export function checkRateLimit(
 
   db.query(`UPDATE rate_limits SET count = count + 1 WHERE bucket = ? AND window_start = ?`).run(bucket, window);
   return { allowed: true, remaining: limitPerMinute - row.count - 1 };
+}
+
+/** Adds AMOUNT to what a bucket counted in this clock hour (UTC). */
+export function countThisHour(db: Db, bucket: string, amount: number, now = Date.now()): void {
+  db.query(
+    `INSERT INTO rate_limits (bucket, window_start, count) VALUES (?, ?, ?)
+     ON CONFLICT(bucket) DO UPDATE SET
+       count = CASE WHEN window_start = excluded.window_start THEN count + excluded.count ELSE excluded.count END,
+       window_start = excluded.window_start`,
+  ).run(bucket, Math.floor(now / HOUR_MS), amount);
+}
+
+/** What countThisHour added up for a bucket since the hour began. */
+export function countedThisHour(db: Db, bucket: string, now = Date.now()): number {
+  const row = db
+    .query<RateLimitRow, [string]>(`SELECT window_start, count FROM rate_limits WHERE bucket = ?`)
+    .get(bucket);
+  return row?.window_start === Math.floor(now / HOUR_MS) ? row.count : 0;
 }

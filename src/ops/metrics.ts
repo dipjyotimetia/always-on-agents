@@ -1,5 +1,5 @@
 import type { Config } from "../core/config.js";
-import { underBackgroundBudget } from "../core/budgets.js";
+import { hourlyLimitReached, underBackgroundBudget } from "../core/budgets.js";
 import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
 import { isStopped } from "../core/stop.js";
@@ -25,6 +25,8 @@ export type BacklogMetrics = {
   budgetReached: boolean;
   /** Work the operator is not waiting for has used its part of a daily limit; their messages are still answered. */
   backgroundPaused: boolean;
+  /** That work has used its tokens for this hour and goes on in the next. */
+  hourlyLimitReached: boolean;
   /** False until the operator funds a wallet. Daily caps still apply either way. */
   walletOpen: boolean;
   walletAvailableUsd: number;
@@ -71,6 +73,7 @@ export function getBacklogMetrics(db: Db, config: Config, inboxId = "default"): 
     tokensLimit: config.maxTokensPerDay,
     budgetReached: runsToday >= config.maxRunsPerDay || tokensToday >= config.maxTokensPerDay,
     backgroundPaused: !underBackgroundBudget(db, inboxId, config),
+    hourlyLimitReached: hourlyLimitReached(db, inboxId, config),
     walletOpen: wallet.open,
     walletAvailableUsd: microsToUsd(wallet.availableMicros),
     walletHeldUsd: microsToUsd(wallet.heldMicros),

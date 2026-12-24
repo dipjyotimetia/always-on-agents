@@ -924,6 +924,8 @@ export type BacklogMetrics = {
   budgetReached: boolean;
   /** Background work has used its part of a daily limit; the operator's messages are still answered. */
   backgroundPaused: boolean;
+  /** Background work has used its tokens for this hour and goes on in the next. */
+  hourlyLimitReached: boolean;
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;

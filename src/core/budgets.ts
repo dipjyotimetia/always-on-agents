@@ -1,5 +1,6 @@
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
+import { countedThisHour, countThisHour } from "./ratelimit.js";
 
 function dayKey(d = new Date()): string {
   return d.toISOString().slice(0, 10);
@@ -60,4 +61,30 @@ export function underBackgroundBudget(db: Db, inboxId: string, limits: DailyLimi
     maxRunsPerDay: share(limits.maxRunsPerDay),
     maxTokensPerDay: share(limits.maxTokensPerDay),
   });
+}
+
+const hourlyBucket = (inboxId: string) => `background-tokens:${inboxId}`;
+
+/** Count what a run used that the operator was not waiting for. addTokensToday counts it for the day. */
+export function addBackgroundTokens(db: Db, inboxId: string, tokens: number): void {
+  countThisHour(db, hourlyBucket(inboxId), tokens);
+}
+
+/** Whether background work used its tokens for this hour, so that a loop cannot use up the day before anyone looks. */
+export function hourlyLimitReached(
+  db: Db,
+  inboxId: string,
+  { maxBackgroundTokensPerHour: limit }: Pick<Config, "maxBackgroundTokensPerHour">,
+): boolean {
+  return limit > 0 && countedThisHour(db, hourlyBucket(inboxId)) >= limit;
+}
+
+/** Why work the operator is not waiting for may not start now, or undefined when it may. */
+export function backgroundPause(
+  db: Db,
+  inboxId: string,
+  limits: DailyLimits & Pick<Config, "maxBackgroundTokensPerHour">,
+): "background share" | "hourly limit" | undefined {
+  if (!underBackgroundBudget(db, inboxId, limits)) return "background share";
+  return hourlyLimitReached(db, inboxId, limits) ? "hourly limit" : undefined;
 }

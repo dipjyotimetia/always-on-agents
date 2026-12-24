@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ActiveRuns } from "../core/active-runs.js";
 import type { Config } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
-import { underBackgroundBudget, underDailyBudget } from "../core/budgets.js";
+import { backgroundPause, underDailyBudget } from "../core/budgets.js";
 import { claimSessionBatch, reclaimStaleRunning, reportBudgetStop, type SessionClaim } from "../inbox/store.js";
 import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
@@ -145,9 +145,10 @@ async function processOnce(
     stop,
     taskStops,
     activeRuns: opts.activeRuns ?? new ActiveRuns(),
-    mayRun: (urgent) => canRun() && withinBudget() && (urgent || underBackgroundBudget(db, inboxId, config)),
+    mayRun: (urgent) => canRun() && withinBudget() && (urgent || !backgroundPause(db, inboxId, config)),
   };
-  if (!underBackgroundBudget(db, inboxId, config)) fenced(() => reportBudgetStop(db, inboxId, "background share"));
+  const paused = backgroundPause(db, inboxId, config);
+  if (paused) fenced(() => reportBudgetStop(db, inboxId, paused));
   const busy = new Set<string>();
   /** Running sessions that nobody waits for, and how many of those there may be. */
   let background = 0;

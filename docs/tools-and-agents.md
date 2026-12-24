@@ -127,7 +127,7 @@ These gates apply to `delegate` in the native engine. The Claude Agent SDK engin
 
 Add a server under **MCP servers** in the control UI: a name, its address, how to sign in (none, a bearer token, a key in a header, OAuth in your browser, client credentials, a private key, or your company's sign-in; see [Sign-in](standards.md#sign-in)) and when to ask you (every call, calls that change something, or never). **Test connection** reaches the server and lists what it offers. For OAuth, save first, then start the sign-in from the same page; it shows the redirect address to register with the provider. Leave the client ID empty to let the agent register itself, where the provider allows that. Until you have signed in, runs do not see that server's tools. When a sign-in can no longer be renewed, the server's error asks you to connect it again.
 
-A run waits up to 20 seconds for a server to list its tools and goes on without them after that. A tool name that is longer than 64 characters with the `mcp_<server>__` prefix, or has a dot or slash in it, is offered under a rewritten name that ends in a short hash; use that name, as the tool-call log shows it, in rules. An answer over 16 MB fails the call.
+A run waits up to 20 seconds for a server to list its tools and goes on without them after that. A tool name that is longer than 64 characters with the `mcp_<server>__` prefix, or has a dot or slash in it, is offered under a rewritten name that ends in a short hash; use that name, as the tool-call log shows it, in rules. Of an answer over 16,000 characters the run gets the first 16,000 and a line that says how long it was, also after you approved the call. An answer over 16 MB fails the call.
 
 A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer. When the run ends first, the question goes away.
 
@@ -195,12 +195,12 @@ Topics are normalised to lowercase hyphenated words. The offer row and its outbo
 Three steps turn a conversation into something the agent knows later. All are on by default; `LEARNING=false` turns them off.
 
 1. **In the conversation**, the agent records facts it notices with `buffer_note`.
-2. **Every hour**, the `learn` routine reads the messages you sent since its last run, once they are five minutes old, with the agent's replies. It records what will matter later: who and what you mention, preferences, decisions, corrections, and what worked or failed. When a conversation shows a procedure worth keeping, or that an installed skill is wrong, it proposes a skill for your approval. It is told never to record secrets.
+2. **Every hour**, the `learn` routine reads the messages you sent since its last run, once they are five minutes old, with the agent's replies, and the reasons you gave for denying a request. It records what will matter later: who and what you mention, preferences, decisions, corrections, and what worked or failed. When a conversation shows a procedure worth keeping, or that an installed skill is wrong, it proposes a skill for your approval. It is told never to record secrets.
 3. **Every night**, the `dream` routine files those notes: the essentials about you in `notes/profile.md`, the rest by subject. It replaces facts that changed.
 
 What was recorded is in every prompt from the next run on, before it is filed. Neither routine calls the model when there is nothing new, though an idle run still counts toward `MAX_RUNS_PER_DAY`. A failed run reads the same messages again.
 
-**Security.** From a conversation that read a web page, an email or other untrusted content, the `learn` routine sees only what you wrote, never the agent's side. So you can still teach the agent there, and a page cannot. Text you paste counts as yours. Both routines start without their earlier conversation, have no web, file or command tools, and cannot open what untrusted sessions wrote, so they never become untrusted themselves.
+**Security.** From a conversation that read a web page, an email or other untrusted content, the `learn` routine sees only what you wrote, never the agent's side; of a request you denied there, it sees your reason and which tool it was, not what the call would have done. So you can still teach the agent there, and a page cannot. Text you paste counts as yours. Both routines start without their earlier conversation, have no web, file or command tools, and cannot open what untrusted sessions wrote, so they never become untrusted themselves.
 
 ## Dreaming buffer
 

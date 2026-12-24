@@ -3,6 +3,7 @@ import type { ToolCall, ToolDef, ToolResult } from "../agent/types.js";
 import type { Db } from "../core/db.js";
 import type { DiscoveredServer } from "../http/ui/types.js";
 import { askOperator } from "../permissions/ask.js";
+import { cutText } from "../policy/untrusted.js";
 import { UntrustedError } from "../util/errors.js";
 import { recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import { requestMeta, usingServer, type OpenServer } from "./connection.js";
@@ -140,7 +141,7 @@ export async function executeApprovedMcp(opts: {
     throw new UntrustedError(safeMcpMessage(error));
   });
   // The text comes from the remote server, so the session that reads it becomes tainted.
-  return { status: "ok", result: text.slice(0, 4000), untrusted: true };
+  return { status: "ok", result: text, untrusted: true };
 }
 
 export async function testMcpServer(db: Db, id: string, signal: AbortSignal): Promise<DiscoveredServer> {
@@ -213,7 +214,7 @@ async function invoke(
   session: McpSession,
 ): Promise<string> {
   const text = await usingServer(db, server, signal, (open) => send(db, open, prepared, session), session);
-  return text.slice(0, MAX_TEXT);
+  return cutText(text, MAX_TEXT);
 }
 
 async function send(db: Db, open: OpenServer, { method, params }: PreparedCall, session: McpSession): Promise<string> {

@@ -293,6 +293,8 @@ const BUDGET_STOPS = {
     "New work is queued, but today's run or token limit is used up. I start again at midnight UTC, or sooner if you raise MAX_RUNS_PER_DAY or MAX_TOKENS_PER_DAY.",
   "background share":
     "Background work has used its share of today's run or token limit, so it waits until midnight UTC. The rest is kept for you: I still answer your messages. OPERATOR_RESERVE_PERCENT sets how much that is.",
+  "hourly limit":
+    "Background work has used its tokens for this hour, so it waits for up to an hour. I still answer your messages. If you did not expect this, something may be running in a loop: Usage and Sessions in the control UI show what ran. MAX_BACKGROUND_TOKENS_PER_HOUR sets the limit. I tell you this at most once a day.",
 };
 
 /** Tells the operator, once per UTC day, that queued work is waiting for the daily limits or the wallet. */
@@ -300,7 +302,7 @@ export function reportBudgetStop(db: Db, inboxId: string, reason: keyof typeof B
   const waiting = db
     .query<{ found: number }, [string]>(
       `SELECT 1 AS found FROM events WHERE inbox_id = ? AND status = 'pending'
-       ${reason === "background share" ? `AND NOT ${URGENT_SQL}` : ""} LIMIT 1`,
+       ${reason === "background share" || reason === "hourly limit" ? `AND NOT ${URGENT_SQL}` : ""} LIMIT 1`,
     )
     .get(inboxId);
   if (!waiting) return;

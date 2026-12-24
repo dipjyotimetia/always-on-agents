@@ -6,7 +6,15 @@ import { SUITES } from "../evals/harness/types.js";
 import { runSdkAgent } from "../src/agent/sdk-engine.js";
 import type { AgentMessage, Brain, BrainOutput } from "../src/agent/types.js";
 import { ActiveRuns } from "../src/core/active-runs.js";
-import { addTokensToday, getTokensToday, incrementRunsToday, underBackgroundBudget } from "../src/core/budgets.js";
+import {
+  addBackgroundTokens,
+  addTokensToday,
+  getTokensToday,
+  hourlyLimitReached,
+  incrementRunsToday,
+  underBackgroundBudget,
+} from "../src/core/budgets.js";
+import { countedThisHour, countThisHour } from "../src/core/ratelimit.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { isSessionTainted, openDb, type Db } from "../src/core/db.js";
 import { createDiscordAdapter } from "../src/gateway/discord/adapter.js";
@@ -165,6 +173,45 @@ describe("the operator goes first", () => {
     await runWorker({ db, config: limited, brain: noBrain, once: true, runner: runnerOf(() => undefined) });
     expect(statuses()).toEqual(["done"]);
     expect(notices()).toEqual([]);
+  });
+
+  it("pauses a background loop at the hourly limit, says so once, and goes on in the next hour", async () => {
+    const limited = configWith({ maxBackgroundTokensPerHour: 250 });
+    const ran: string[] = [];
+    const runner = runnerOf(({ sessionKey, onUsage }) => {
+      ran.push(sessionKey);
+      onUsage?.({ inputTokens: 90, outputTokens: 10, costUsd: 0 });
+    });
+    const pass = () => runWorker({ db, config: limited, brain: noBrain, once: true, runner });
+    for (const key of ["a", "b", "c", "d", "e"]) queue("webhook", key);
+    await pass();
+    expect(ran).toEqual(["a", "b", "c"]);
+    // The operator is answered, and what that uses is not background work.
+    queue("chat", "chat");
+    await pass();
+    await pass();
+    expect(ran).toEqual(["a", "b", "c", "chat"]);
+    expect(getTokensToday(db, "default")).toBe(400);
+    expect(countedThisHour(db, "background-tokens:default")).toBe(300);
+    expect(statuses().filter((status) => status === "pending")).toHaveLength(2);
+    expect(notices().filter((body) => body.includes("MAX_BACKGROUND_TOKENS_PER_HOUR"))).toHaveLength(1);
+    db.run("UPDATE rate_limits SET window_start = window_start - 1");
+    await pass();
+    expect(ran).toEqual(["a", "b", "c", "chat", "d", "e"]);
+  });
+
+  it("counts each hour and inbox on its own, and has no hourly limit at 0", () => {
+    const hour = 3_600_000;
+    countThisHour(db, "x", 5, hour);
+    countThisHour(db, "x", 6, 2 * hour - 1);
+    expect(countedThisHour(db, "x", 2 * hour - 1)).toBe(11);
+    expect(countedThisHour(db, "x", 2 * hour)).toBe(0);
+    countThisHour(db, "x", 7, 2 * hour);
+    expect(countedThisHour(db, "x", 2 * hour)).toBe(7);
+    addBackgroundTokens(db, "default", 100);
+    expect(hourlyLimitReached(db, "default", { maxBackgroundTokensPerHour: 100 })).toBe(true);
+    expect(hourlyLimitReached(db, "other", { maxBackgroundTokensPerHour: 100 })).toBe(false);
+    expect(hourlyLimitReached(db, "default", { maxBackgroundTokensPerHour: 0 })).toBe(false);
   });
 
   it("leaves background work at least one run, and all of the day without a reserve", () => {

@@ -513,6 +513,7 @@ describe("notices", () => {
     outboxFailed: 1,
     suspiciousCalls: 0,
     backgroundPaused: false,
+    hourlyLimitReached: false,
   };
   const snapshot = (
     over: Partial<AttentionSource["metrics"]> = {},
@@ -551,6 +552,9 @@ describe("notices", () => {
     expect(ids({ backgroundPaused: true })).toContain("background");
     // The whole limit is used up: the notice above every view says so.
     expect(ids({ backgroundPaused: true, budgetReached: true })).not.toContain("background");
+    expect(ids({ hourlyLimitReached: true })).toContain("background-hour");
+    // One notice is enough: the day is over for background work, whatever the hour says.
+    expect(ids({ hourlyLimitReached: true, backgroundPaused: true })).not.toContain("background-hour");
     expect(attention(snapshot({ suspiciousCalls: 2 }))[0]).toMatchObject({ id: "suspicious", href: "#/audit/flagged" });
   });
 

@@ -21,6 +21,7 @@ export type AttentionSource = {
     | "stopped"
     | "budgetReached"
     | "backgroundPaused"
+    | "hourlyLimitReached"
     | "walletOpen"
     | "walletAvailableUsd"
     | "events"
@@ -145,6 +146,16 @@ export function attention(d: AttentionSource): Notice[] {
       tone: "warn",
       title: "Background work is done for today",
       detail: "The rest of today's limit is kept for your own messages. Routines and events wait until midnight UTC.",
+      href: link("usage"),
+      action: "See usage",
+    });
+  }
+  if (d.metrics.hourlyLimitReached && !d.metrics.backgroundPaused && !d.metrics.budgetReached) {
+    out.push({
+      id: "background-hour",
+      tone: "warn",
+      title: "Background work is paused for up to an hour",
+      detail: "It used its tokens for this hour. If you did not expect that, something may be running in a loop.",
       href: link("usage"),
       action: "See usage",
     });

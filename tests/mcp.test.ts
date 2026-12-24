@@ -8,9 +8,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
-import { resolveDeferredCall } from "../src/permissions/defer.js";
+import { resolveDeferredCall, submitApproval } from "../src/permissions/defer.js";
 import { executeMcpTool, mcpToolDefinitions } from "../src/mcp/bridge.js";
 import { saveMcpServer } from "../src/mcp/store.js";
+import { readDecisions } from "../src/agent/sdk/approvals.js";
+import { claimSessionBatch } from "../src/inbox/store.js";
+import { loadPolicy } from "../src/policy/policy.js";
 
 type RpcParams = {
   name?: string;
@@ -163,6 +166,44 @@ describe("MCP servers", () => {
     const headers = calls[0]!.headers;
     expect(headers["mcp-name"]).toBe("execute_sql");
     expect(headers["mcp-param-region"]).toBe("us-west1");
+  });
+
+  it("says when an answer was cut, and gives as much of it after an approval", async () => {
+    const list = Array.from({ length: 4_000 }, (_, n) => `row ${n}`).join("\n");
+    const fake = await fakeMcp(async (_req, res, raw) => {
+      const body = JSON.parse(raw) as RpcBody;
+      if (body.method === "server/discover") return rpc(res, body.id, discoverResult());
+      if (body.method === "tools/list") return rpc(res, body.id, toolsResult());
+      return rpc(res, body.id, { resultType: "complete", content: [{ type: "text", text: list }] });
+    });
+    saveMcpServer(runtime.db, { name: "demo", url: `${fake.url}/mcp`, authType: "none", approval: "writes" });
+    const shared = {
+      db: runtime.db,
+      inboxId: "default",
+      sessionKey: "session",
+      signal: AbortSignal.timeout(5_000),
+      guard: <T>(work: () => T) => work(),
+    };
+    const shown = `${list.slice(0, 16_000)}\n[cut: 16000 of ${list.length} characters shown]`;
+    const read = { id: "r", name: "mcp_demo__get_weather", arguments: { city: "Leeds" } };
+    expect((await executeMcpTool({ ...shared, call: read }))?.content).toBe(shown);
+    const write = { id: "w", name: "mcp_demo__execute_sql", arguments: { region: "eu", query: "select 1" } };
+    const deferredId = (await executeMcpTool({ ...shared, call: write }))!.deferredId!;
+    submitApproval(runtime.db, deferredId, "approved");
+    const executed = await executeApprovedCall({ ...shared, deferredId });
+    expect(executed.result).toMatchObject({ result: shown, untrusted: true });
+    // The Agent SDK engine tells the run about the same stored result in its prompt.
+    const events = claimSessionBatch(runtime.db, "default", new Set())?.events ?? [];
+    const { config } = runtime;
+    const { note } = await readDecisions({
+      ...shared,
+      config,
+      events,
+      policy: loadPolicy(config.policyPath),
+      taint: { value: false },
+    });
+    expect(note).toContain("row 1500\\n");
+    expect(note).toContain(`of ${list.length} characters shown]`);
   });
 
   it("answers roots and pauses elicitation for the operator", async () => {
