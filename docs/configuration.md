@@ -423,7 +423,7 @@ Read by `nightporter backup`, `backup verify`, `restore` and on start. See [Back
 | `BACKUP_COPY_DIR` | unset | A second place for each daily backup, such as another disk. The folder must exist (an unmounted disk is reported, not filled in) and lie outside `DATA_DIR` and the workspace. Copies go to `nightporter-<instance>/` inside it, and the agent cannot read them. |
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |
 | `BACKUP_PASSPHRASE` | unset | The passphrase itself, when no file is given. At least 12 characters. Pass it to `docker compose exec -e BACKUP_PASSPHRASE` by name; do not put it in `.env`, which the agent receives. |
-| `NIGHTPORTER_SERVER` | `http://localhost:8787` | The server that `login`, `whoami`, `logout` and `remote` talk to. |
+| `NIGHTPORTER_SERVER` | `http://localhost:` and `PORT` | The server that `login`, `whoami`, `logout` and `remote` talk to. |
 | `NIGHTPORTER_CREDENTIAL_STORE` | OS keyring | `file` keeps the CLI login in a private file instead. |
 | `NIGHTPORTER_VERSION` | set by the image | Build version recorded in backup manifests; `package.json`'s version otherwise. A standalone executable uses the version compiled into it. |
 | `NIGHTPORTER_COMMIT` | set by the image | Source revision reported by `nightporter version` and `doctor`. |

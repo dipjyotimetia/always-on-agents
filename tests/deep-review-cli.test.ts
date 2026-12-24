@@ -157,6 +157,12 @@ describe("a home set up with init", () => {
       stderr: "",
     });
   }, 30_000);
+
+  it("signs in to the agent on this machine at the port it was given", async () => {
+    await init("mock");
+    const login = await run(["login", "--password-stdin"], "correct horse battery staple\n");
+    expect(login.stderr).toContain("Cannot reach http://localhost:18787");
+  }, 30_000);
 });
 
 describe("update", () => {
