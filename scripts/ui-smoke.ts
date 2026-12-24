@@ -1018,14 +1018,26 @@ async function stopRuns(page: Page, base: string, runtime: Runtime, label: strin
   const box = page.locator("#composer");
   const working = page.locator(".msg-working");
   const answer = brain.complete.bind(brain);
+  let asked = Promise.withResolvers<void>();
   const send = async (text: string) => {
+    asked = Promise.withResolvers<void>();
     await box.fill(text);
     await box.press("Control+Enter");
     await working.waitFor({ timeout: 8_000 });
+    // The page says "working" before the run asks the model: only from then on does the run hang.
+    await Promise.race([
+      asked.promise,
+      Bun.sleep(8_000).then(() => {
+        throw new Error(`${label}: the run never asked the model`);
+      }),
+    ]);
     await box.fill(`Only this week, please (${label}).`);
   };
   brain.complete = ({ signal }) =>
-    new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("stopped"))));
+    new Promise((_, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("stopped")));
+      asked.resolve();
+    });
   try {
     await send("Look through the whole archive.");
     await look("working");
