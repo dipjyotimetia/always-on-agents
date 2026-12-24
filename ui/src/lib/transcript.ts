@@ -152,18 +152,24 @@ export function addQueued(
  * loaded again, or they came from somewhere else. A run writes them to the transcript only when it ends. Oldest first.
  */
 export function waitingMessages(
-  detail: Pick<SessionDetail, "sessionKey" | "transcript" | "events">,
+  detail: Pick<SessionDetail, "sessionKey" | "transcript" | "events" | "updatedAt">,
   queued: readonly Queued[],
 ): Queued[] {
   const known = new Set(queued.map((item) => item.eventId));
-  const last = detail.transcript.findLast((entry) => entry["role"] === "user");
+  // Whether the run has just written this message and is not marked done yet. The same words from before do not count.
+  const written = (event: SessionEventRow, text: string) =>
+    (detail.updatedAt ?? "") > event.createdAt &&
+    countMessage(detail.transcript, text) >
+      detail.events.filter((other) => {
+        const said = other.id < event.id && other.status === "done" ? readPayload(other.payload)["text"] : undefined;
+        return typeof said === "string" && said.includes(text);
+      }).length;
   return detail.events
     .filter((event) => (event.status === "pending" || event.status === "running") && !known.has(event.id))
     .flatMap((event) => {
       const { type, text } = readPayload(event.payload);
       if (type !== "operator_message" || typeof text !== "string") return [];
-      // The run has just written its messages and is not marked done yet.
-      if (event.status === "running" && last && messageText(last.content).includes(text)) return [];
+      if (event.status === "running" && written(event, text)) return [];
       // The server cuts a long payload, and then it is no longer JSON.
       const shown = tryJson(event.payload) === undefined ? `${text}…` : text;
       return [{ key: detail.sessionKey, text: shown, before: 0, eventId: event.id }];
