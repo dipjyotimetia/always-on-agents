@@ -104,20 +104,40 @@ export function collectUi(uiDir: string): { index: Buffer; assets: Map<string, B
   return { index, assets };
 }
 
-/** Playwright loads these from its own folder, which is only on the machine that built the executable. */
-export function embedPlaywrightFiles(source: string): string {
-  return source.replace(/require\([\w.]+\.join\(packageRoot, "(package|browsers)\.json"\)\)/g, 'require("../$1.json")');
+/**
+ * Files that a library reads from its own folder at run time. That folder is only on the machine that built
+ * the executable, so here the bundler gets to see them and puts them in.
+ */
+export function embedLibraryFiles(source: string): string {
+  return source
+    .replace(/require\([\w.]+\.join\(packageRoot, "(package|browsers)\.json"\)\)/g, 'require("../$1.json")')
+    .replace("require('path').join(__dirname, 'core_bg.wasm')", 'require("./core_bg.wasm")');
 }
 
-const playwrightFiles: Bun.BunPlugin = {
-  name: "playwright-files",
+const libraryFiles: Bun.BunPlugin = {
+  name: "library-files",
   setup(build) {
-    build.onLoad({ filter: /[\\/]playwright-core[\\/]lib[\\/][^\\/]+\.js$/ }, async ({ path: file }) => ({
-      contents: embedPlaywrightFiles(await Bun.file(file).text()),
+    const filter = /[\\/](playwright-core[\\/]lib|@1password[\\/]sdk-core[\\/]nodejs)[\\/][^\\/]+\.js$/;
+    build.onLoad({ filter }, async ({ path: file }) => ({
+      contents: embedLibraryFiles(await Bun.file(file).text()),
       loader: "js",
     }));
   },
 };
+
+/** Libraries whose folder is still named in the executable. Playwright names its own, for tools that are not used here. */
+export function librariesLeftOut(executable: Buffer): string[] {
+  const folder = `${path.join(ROOT, "node_modules")}${path.sep}`;
+  const found = new Set<string>();
+  for (let at = executable.indexOf(folder); at >= 0; at = executable.indexOf(folder, at + folder.length)) {
+    const name = /^(@[\w.-]+[\\/])?[\w.-]+/.exec(
+      executable.toString("latin1", at + folder.length, at + folder.length + 200),
+    );
+    if (name) found.add(name[0]);
+  }
+  found.delete("playwright-core");
+  return [...found];
+}
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -172,7 +192,8 @@ async function main(): Promise<void> {
       autoloadDotenv: false,
       autoloadBunfig: false,
     },
-    plugins: [playwrightFiles],
+    plugins: [libraryFiles],
+    loader: { ".wasm": "file" },
     minify: { syntax: true, whitespace: true },
     // Parsed at build time, so commands start several times faster for about 27 MB more.
     // The entry point uses top-level await, which bytecode supports only as ESM.
@@ -182,6 +203,10 @@ async function main(): Promise<void> {
   });
   for (const log of build.logs) console.error(log);
   if (!build.success) fail("bun build failed");
+
+  const leftOut = librariesLeftOut(readFileSync(outfile));
+  if (leftOut.length)
+    fail(`${leftOut.join(", ")} would read files from ${ROOT}/node_modules at run time; add them to embedLibraryFiles`);
 
   const sizeMiB = Math.round(statSync(outfile).size / 104857.6) / 10;
   console.log(JSON.stringify({ outfile, target, version, commit, uiAssets: assets.size, sizeMiB }));

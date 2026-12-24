@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadEnvFile, parseEnvFile, readSettings, updateEnvFile } from "../src/cli/env-file.js";
 import { createUiHandler, readUiDir, UI_CSP } from "../src/http/ui/static.js";
-import { collectUi, embedPlaywrightFiles, referencedAssets } from "../scripts/build-native.js";
+import { collectUi, embedLibraryFiles, librariesLeftOut, referencedAssets } from "../scripts/build-native.js";
 
 let root: string;
 beforeEach(() => {
@@ -188,12 +188,19 @@ describe("embedded control UI", () => {
     ]);
   });
 
-  it("leaves no file for Playwright to load from the folder of the build machine", () => {
+  it("leaves no file for a library to load from the folder of the build machine", () => {
     const lib = path.resolve("node_modules/playwright-core/lib");
-    const bundle = embedPlaywrightFiles(readFileSync(path.join(lib, "coreBundle.js"), "utf8"));
+    const bundle = embedLibraryFiles(readFileSync(path.join(lib, "coreBundle.js"), "utf8"));
     expect(bundle).toContain('require("../package.json")');
     expect(bundle).toContain('require("../browsers.json")');
     expect(bundle).not.toMatch(/require\([^"]*packageRoot/);
+
+    const core = path.resolve("node_modules/@1password/sdk-core/nodejs/core.js");
+    expect(embedLibraryFiles(readFileSync(core, "utf8"))).not.toContain("__dirname");
+
+    const text = (file: string) => Buffer.from(`\0__dirname = "${path.resolve("node_modules")}/${file}"\0`);
+    expect(librariesLeftOut(text("playwright-core/lib"))).toEqual([]);
+    expect(librariesLeftOut(text("@1password/sdk-core/nodejs"))).toEqual(["@1password/sdk-core"]);
   });
 
   it("collects a complete build and leaves out source maps", () => {
