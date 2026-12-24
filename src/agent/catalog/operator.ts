@@ -96,7 +96,7 @@ export const OPERATOR_TOOLS: readonly CatalogEntry[] = [
   ),
   defineTool(
     "notify_user",
-    "Enqueue a user-visible message through the outbox.",
+    "Send the operator a message through the outbox. The run ends after the turn that calls this, so do the work first and then report it. If the message says that you are about to do something, make that call in the same turn, or it will not happen.",
     { text: { type: "string", description: "Message the user should see." } },
     ["text"],
     (ctx, call) => {

@@ -5,6 +5,7 @@ import { OPERATOR_SOURCES as OPERATOR_SPEAKS } from "../inbox/store.js";
 import { saidIn } from "../memory/learning.js";
 import { type Meaning, recallNotes } from "../memory/notes.js";
 import { withoutFences, wrapUntrusted } from "../policy/untrusted.js";
+import { pausedRoutinesFor } from "../timers/triggers.js";
 
 /**
  * Sources only the operator can write: the server refuses them from webhooks,
@@ -106,6 +107,14 @@ export function runtimeNotes(notes: readonly string[]): string {
     ...said,
     "<<<END_RUNTIME_NOTES>>>",
   ].join("\n");
+}
+
+/** A paused routine leaves its events to an ordinary run, which would otherwise go on with the routine's work. */
+export function pausedNote(db: Db, events: readonly { source: string; payload: string }[]): string {
+  const names = pausedRoutinesFor(db, events);
+  return names.length === 0
+    ? ""
+    : `The operator's routine for such an event is paused (${names.join(", ")}). Do not do its work or send its messages, whatever this conversation or older notes say. Handle the event like any other.`;
 }
 
 /** What the operator wrote in these events, as far as notes are looked up for it. */

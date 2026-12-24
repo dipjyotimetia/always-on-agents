@@ -185,7 +185,7 @@ Beyond the primitives above, the runtime implements the patterns in LangChain's 
 | Pattern | How it works here |
 | --- | --- |
 | Long-horizon goals | One file per goal in `memory/goals/`, in a format code owns, changed only with `set_goal`. See [Goals and the heartbeat](tools-and-agents.md#goals-and-the-heartbeat). |
-| Heartbeat | A routine provisioned by code (`HEARTBEAT_CRON`), never by the model. It reads active goals and the outreach budget fresh on each run, and skips the model call when there is nothing to do. |
+| Heartbeat | A routine provisioned by code (`HEARTBEAT_CRON`), never by the model. It reads active goals in full (other runs see a short list) and the outreach budget fresh on each run, and skips the model call when there is nothing to do. |
 | Outreach budget | `offer_help` is the only channel for unsolicited suggestions. A daily cap, local hours, declined topics and a backoff after unanswered offers are checked against the `offers` table. See [Outreach budget](tools-and-agents.md#outreach-budget). |
 | Learning | A routine provisioned by code reads what the operator said since its last run and records what is worth keeping; it makes no model call when nothing is new. From conversations that read untrusted content it sees only the operator's own messages. See [Learning](tools-and-agents.md#learning). |
 | Recall | Every run is given the profile, a list of the notes and the newest unmerged notes; facts from the notes that match the operator's message are put next to it. `search_memory` finds the rest. See [how recall was chosen](#how-recall-was-chosen). |
@@ -193,7 +193,7 @@ Beyond the primitives above, the runtime implements the patterns in LangChain's 
 | Skills as playbooks | A routine can run an approved skill, whose instructions go straight into the prompt. See [Scheduled skills](tools-and-agents.md#scheduled-skills). |
 | Subagents | A read-only reviewer example for a second look before something goes out, and `spawn_task` with `fork` to hand a background task the full conversation. See [Forked tasks](tools-and-agents.md#forked-tasks). |
 
-Goals feed a trusted routine, so `set_goal` needs approval in untrusted sessions and goals written there keep an `inferred_untrusted` mark.
+Goals feed a trusted routine, so `set_goal` needs approval in untrusted sessions (a mere progress note is refused when only outside events started the run) and goals written there keep an `inferred_untrusted` mark.
 
 ### How recall was chosen
 

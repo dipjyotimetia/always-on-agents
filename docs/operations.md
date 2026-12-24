@@ -349,7 +349,7 @@ nightporter routine save --on github --where "data.issue.labels.name=bug" triage
 - `field=value` is an exact match and `field~value` means contains; both ignore case. All conditions must hold, at most five. A dot reaches into the payload, and a list matches when any of its items does.
 - For email, `from=` compares the sender's address, not the display name, and `from=@vendor.example` matches everyone at that domain. A From address can be forged unless your mail provider checks it, so a condition picks events; it does not make them trusted.
 - The event runs in its own session, alone, with your instruction, agent and skill. It stays untrusted: what it says is data, and [the untrusted-session rules](architecture.md#trust-and-taint) apply to the run.
-- An event starts one routine, the first match by name. While a routine is paused, its events are handled like any other.
+- An event starts one routine, the first match by name. While a routine is paused, its events are handled like any other, and the run is told not to do the routine's work.
 - At most 6 runs an hour start (`--max-per-hour`, 1 to 60). More events wait their turn; once a day of runs is waiting, new ones are set aside under dead events in Logs, with one notice a day.
 - The runtime's own events (chat, control UI, CLI, timers, approvals, task results) cannot start a routine.
 

@@ -73,6 +73,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
       );
 
       const choice = response.choices[0]?.message;
+      const served = response.model ? { servedBy: response.model } : {};
       const cached = response.usage?.prompt_tokens_details?.cached_tokens ?? 0;
       const written = response.usage?.prompt_tokens_details?.cache_write_tokens ?? 0;
       const usage = {
@@ -100,10 +101,11 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           ...(content ? { content } : {}),
           toolCalls,
           usage,
+          ...served,
           ...truncated,
         };
       }
-      return { type: "message", content, usage, ...truncated };
+      return { type: "message", content, usage, ...served, ...truncated };
     },
   };
 }

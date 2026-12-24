@@ -15,8 +15,10 @@ import {
   allowsUntrustedRead,
   evaluatePolicy,
   globMatch,
+  refuseProgressNote,
   type Policy,
   type PolicyVerdict,
+  type RunStarter,
 } from "../../policy/policy.js";
 import { applyStandingRules, commandFolder, guardedPaths, noteRuleUse, targetRefusal } from "../../policy/rules.js";
 import { routineRequestProblem } from "../../timers/routine-request.js";
@@ -217,7 +219,14 @@ function shellVerdict(config: Config, verdict: PolicyVerdict, command: string, c
 
 /** Path rules and the operator policy for one SDK tool call. Shared by the hook and canUseTool. */
 function precheck(
-  opts: { config: Config; policy: Policy; taint: { value: boolean }; links?: SeenLinks; db?: Db },
+  opts: {
+    config: Config;
+    policy: Policy;
+    taint: { value: boolean };
+    startedBy?: RunStarter;
+    links?: SeenLinks;
+    db?: Db;
+  },
   name: string,
   input: Record<string, unknown>,
   cwd?: string,
@@ -234,10 +243,12 @@ function precheck(
     tool: name,
     args,
     tainted: opts.taint.value,
+    ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
     ...(name === "Bash" && cwd !== undefined ? { cwd: commandFolder(opts.config.workspaceDir, cwd) } : {}),
   };
   const decided = evaluatePolicy(opts.policy, call);
-  const verdict = opts.db ? applyStandingRules(opts.db, decided, call) : decided;
+  const ruled = opts.db ? applyStandingRules(opts.db, decided, call) : decided;
+  const verdict = refuseProgressNote(ruled, call, opts.startedBy);
   if (ALWAYS_DEFERS.has(name) && verdict.decision === "ask") return { ...verdict, decision: "allow" };
   if (
     allowsUntrustedRead(
@@ -274,6 +285,7 @@ export function createPolicyHook(opts: {
   config: Config;
   policy: Policy;
   taint: { value: boolean };
+  startedBy?: RunStarter;
   links?: SeenLinks;
   /** Where the standing rules are; without it only the policy decides. */
   db?: Db;
@@ -356,6 +368,7 @@ export function createPermissionGate(opts: {
   inboxId: string;
   sessionKey: string;
   taint: { value: boolean };
+  startedBy?: RunStarter;
   links?: SeenLinks;
   browser?: BrowserManager;
   guard: <T>(work: () => T) => T;

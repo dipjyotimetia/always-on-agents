@@ -33,6 +33,7 @@ function lastResults({ messages }: BrainInput): string {
 
 export type Recording = {
   prompts: string[];
+  /** Who answered, as the provider named it where it did. */
   models: Set<string>;
   calls: number;
   modelMs: number;
@@ -56,7 +57,7 @@ export function recorded(brain: Brain): { brain: Brain; recording: Recording } {
         try {
           const output = await brain.complete(input);
           recording.modelMs += performance.now() - started;
-          recording.models.add(output.model ?? brain.label?.model ?? "unknown");
+          recording.models.add(output.servedBy ?? output.model ?? brain.label?.model ?? "unknown");
           return output;
         } catch (error) {
           recording.failure = error instanceof Error ? error.message : String(error);

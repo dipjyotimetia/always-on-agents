@@ -65,6 +65,7 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
       }
 
       const usage = anthropicUsage(response.usage);
+      const served = response.model ? { servedBy: response.model } : {};
       const toolCalls: ToolCall[] = [];
       const texts: string[] = [];
       for (const block of response.content) {
@@ -89,10 +90,11 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
           ...(content ? { content } : {}),
           toolCalls,
           usage,
+          ...served,
           ...truncated,
         };
       }
-      return { type: "message", content, usage, ...truncated };
+      return { type: "message", content, usage, ...served, ...truncated };
     },
   };
 }

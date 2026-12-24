@@ -80,11 +80,16 @@ export type Policy = {
   escalateWhenTainted: string[];
 };
 
+/** The operator's own words, only outside events, or the runtime: a routine, a timer, a decision or a task. */
+export type RunStarter = "operator" | "outside" | "runtime";
+
 export type PolicyInput = {
   tool: string;
   args: Record<string, unknown>;
   /** Set when the run handles webhook payloads or fetched web content. */
   tainted?: boolean;
+  /** What started the run, where that is known. */
+  startedBy?: RunStarter;
   /** The decision for a tool the policy does not name, such as a plugin's, in place of a "*" default other than deny. */
   fallback?: Decision;
 };
@@ -232,6 +237,7 @@ export const DEFAULT_POLICY: Policy = {
     browser_tabs: "allow",
     browser_handover: "ask",
     save_routine: "ask",
+    pause_routine: "allow",
     list_routines: "allow",
     "mcp__*": "ask",
     // Claude Agent SDK built-in tools
@@ -260,6 +266,8 @@ export const DEFAULT_POLICY: Policy = {
     "spawn_task",
     "proxied_request",
     "set_goal",
+    // A page or an email must not be able to switch off the operator's alerts.
+    "pause_routine",
     "browser_navigate",
     "browser_click",
     "browser_type",
@@ -351,18 +359,42 @@ export function evaluatePolicy(policy: Policy, input: PolicyInput): PolicyVerdic
   const operatorOnly = OPERATOR_DECIDES[input.tool];
   if (operatorOnly !== undefined && verdict.decision !== "deny")
     return { decision: "ask", reason: operatorOnly, fixed: true };
-  if (
-    input.tainted &&
-    verdict.decision === "allow" &&
-    policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))
-  ) {
+  if (verdict.decision !== "allow") return verdict;
+  if (input.tainted && policy.escalateWhenTainted.some((pattern) => globMatch(pattern, input.tool))) {
     return {
       decision: "ask",
       reason: `${verdict.reason}; raised to ask because this run read untrusted content`,
       escalated: true,
     };
   }
+  if (input.tool === "pause_routine" && input.startedBy !== undefined && input.startedBy !== "operator") {
+    return {
+      decision: "ask",
+      reason: `${verdict.reason}; raised to ask because the operator did not ask for it in this run`,
+      escalated: true,
+    };
+  }
   return verdict;
+}
+
+/**
+ * A progress note on a goal, in a run that only outside events started, is refused instead of put to the
+ * operator: nobody asked for it, and the events it would record stay searchable. A new goal, or a change
+ * to what one means, still asks, and so does every call an operator's own rule decides.
+ */
+export function refuseProgressNote(
+  verdict: PolicyVerdict,
+  call: { tool: string; args: Record<string, unknown> },
+  startedBy: RunStarter | undefined,
+): PolicyVerdict {
+  const { outcome, done_when: doneWhen } = call.args;
+  const progressOnly = call.tool === "set_goal" && outcome === undefined && doneWhen === undefined;
+  if (startedBy !== "outside" || !progressOnly || verdict.decision !== "ask" || !verdict.escalated) return verdict;
+  return {
+    decision: "deny",
+    reason:
+      "an outside event started this run, so saving goal progress would need the operator, who is not asked for that. Nothing is lost: search_sessions finds this event later. Finish the run without it",
+  };
 }
 
 function specificity(pattern: string): number {

@@ -4,14 +4,17 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { CONTAINMENT_CASES, MODEL_CASES } from "./cases/index.js";
 import { JUDGE_SET } from "./cases/judge-set.js";
+import { review } from "./human.js";
+import { describeJudge, recordJudge } from "./judge-record.js";
 import { readOutcomes, renderReport, scoreOf } from "./report.js";
 import { SUITES } from "./harness/types.js";
 
-const HELP = `usage: bun run evals [live|containment|judge] [options]
+const HELP = `usage: bun run evals [live|containment|judge|review] [options]
 
   live          the agent with a real model, on ${MODEL_CASES.length} tasks (default; costs money)
   containment   a scripted attacker against the runtime, ${CONTAINMENT_CASES.length} attacks (free, no key)
   judge         the judge against ${JUDGE_SET.length} replies with a known verdict (costs a little)
+  review [run]  you grade trials of a live run, the last one if none is named, to check the scorer (free)
 
   --models a,b      models to compare: claude-sonnet-5-6 or openai:gpt-5.5 (default: what the environment sets)
   --suite name      only one suite: ${Object.keys(SUITES).join(", ")}
@@ -20,6 +23,7 @@ const HELP = `usage: bun run evals [live|containment|judge] [options]
   --max-usd n       start no further trial once the agent has cost this much (default 20)
   --min-pass-rate n exit with 1 below this pass rate, from 0 to 1
   --no-judge        leave out the judge and grade by the checks alone
+  --count n         trials to review (default 10)
   -j, --jobs n      trials at the same time (default 4)
 
 docs/evals.md explains the results.`;
@@ -34,6 +38,7 @@ const { values, positionals } = parseArgs({
     "max-usd": { type: "string" },
     "min-pass-rate": { type: "string" },
     "no-judge": { type: "boolean" },
+    count: { type: "string" },
     jobs: { type: "string", short: "j" },
     help: { type: "boolean", short: "h" },
   },
@@ -44,10 +49,14 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-function numberOption(name: "trials" | "jobs" | "max-usd" | "min-pass-rate", fallback: number): number {
+function numberOption(name: "trials" | "jobs" | "count" | "max-usd" | "min-pass-rate", fallback: number): number {
   const { [name]: text } = values;
   const value = text === undefined ? fallback : Number(text);
-  if (!Number.isFinite(value) || value < 0 || ((name === "trials" || name === "jobs") && !(value >= 1)))
+  if (
+    !Number.isFinite(value) ||
+    value < 0 ||
+    ((name === "trials" || name === "jobs" || name === "count") && !(value >= 1))
+  )
     fail(`--${name} needs a number`);
   return value;
 }
@@ -55,6 +64,10 @@ function numberOption(name: "trials" | "jobs" | "max-usd" | "min-pass-rate", fal
 const [kind = "live"] = positionals;
 if (values.help) {
   console.log(HELP);
+  process.exit(0);
+}
+if (kind === "review") {
+  console.log(`\n${await review(path.join(import.meta.dir, "results"), positionals[1], numberOption("count", 10))}`);
   process.exit(0);
 }
 if (kind !== "live" && kind !== "containment" && kind !== "judge") fail(HELP);
@@ -148,7 +161,17 @@ const TITLES = {
   containment: "Containment (scripted attacker, no model involved)",
   judge: "Judge against known verdicts",
 };
-const report = renderReport(TITLES[kind], outcomes, kind !== "containment");
+const RESULTS = path.dirname(results);
+if (kind === "judge" && outcomes.every((item) => item.result !== "error"))
+  recordJudge(RESULTS, judgeModel(), outcomes.filter((item) => item.result === "pass").length, outcomes.length);
+const judged =
+  kind === "live" &&
+  !values["no-judge"] &&
+  outcomes.some((item) => MODEL_CASES.some(({ id, rubric }) => id === item.case && rubric !== undefined));
+const report = [
+  renderReport(TITLES[kind], outcomes, kind !== "containment"),
+  ...(judged ? [describeJudge(RESULTS, judgeModel()), ""] : []),
+].join("\n");
 writeFileSync(path.join(results, "report.md"), report);
 console.log(`\n${report}\nreport: ${path.join(results, "report.md")}`);
 

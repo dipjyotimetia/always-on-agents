@@ -58,7 +58,7 @@ export function screenForInjection(text: string): InjectionFinding[] {
 }
 
 const FENCE =
-  /(?<!<)<{2,}\s*(END[_\s-]*)?(UNTRUSTED[_\s-]*EVENT[_\s-]*DATA|OPERATOR[_\s-]*REQUEST|RECALLED[_\s-]*NOTES|RUNTIME[_\s-]*NOTES|CONVERSATIONS)\s*>{2,}/gi;
+  /(?<!<)<{2,}\s*(END[_\s-]*)?(UNTRUSTED[_\s-]*EVENT[_\s-]*DATA|OPERATOR[_\s-]*REQUEST|RECALLED[_\s-]*NOTES|RUNTIME[_\s-]*NOTES|(?:ACTIVE[_\s-]*)?GOALS|CONVERSATIONS)\s*>{2,}/gi;
 
 /** The text in plain letters: full-width and styled ones folded, and nothing invisible between them. */
 function lettersOf(text: string): string {

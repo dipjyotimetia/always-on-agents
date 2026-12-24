@@ -32,7 +32,12 @@ const REQUEST_APPROVAL: RuntimeTool = {
 };
 
 const CORE: readonly RuntimeTool[] = [
-  { name: "notify_user", description: "Send the operator a message through the outbox.", shape: { text: z.string() } },
+  {
+    name: "notify_user",
+    description:
+      "Send the operator a message through the outbox. Do the work first and then report it; never end on a message that says you are about to do something.",
+    shape: { text: z.string() },
+  },
   {
     name: "record_silence",
     description: "Choose not to message the operator; record why.",
@@ -113,7 +118,7 @@ const CORE: readonly RuntimeTool[] = [
   {
     name: "save_routine",
     description:
-      "Propose a routine: an instruction that runs again and again, on a schedule (seconds, cron:EXPR or @daily) or on_event. The operator always decides. An existing routine with the same name is replaced.",
+      "Propose a routine: an instruction that runs again and again, on a schedule (seconds, cron:EXPR or @daily) or on_event. The operator always decides. An existing routine with the same name is replaced. Record the request itself with buffer_note first.",
     shape: {
       name: z.string(),
       instruction: z.string(),
@@ -130,6 +135,12 @@ const CORE: readonly RuntimeTool[] = [
       agent: z.string().optional(),
       skill: z.string().optional(),
     },
+  },
+  {
+    name: "pause_routine",
+    description:
+      "Pause one of the operator's routines, as soon as they want its work or messages to stop. Only the operator can resume it.",
+    shape: { name: z.string() },
   },
   { name: "list_routines", description: "List the operator's routines and when each runs.", shape: {} },
   {

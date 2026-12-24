@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isRecord, recordOrEmpty, stringField } from "../src/util/json.js";
-import { JUDGE_FAILED } from "./harness/types.js";
+import { type Attention, JUDGE_FAILED } from "./harness/types.js";
 
 /** What promptfoo sets as failureReason when a test ended in an error and not in a failed check. */
 const ENDED_IN_ERROR = 2;
@@ -21,6 +21,7 @@ export type Outcome = {
   seconds: number;
   modelCalls: number;
   trialFile: string;
+  attention?: Attention;
 };
 
 const numberOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
@@ -61,7 +62,27 @@ function outcomeOf(row: Record<string, unknown>): Outcome {
     seconds: numberOf(metadata["wallMs"]) / 1000,
     modelCalls: numberOf(metadata["modelCalls"]),
     trialFile: stringField(metadata, "trialFile") ?? "",
+    ...(isRecord(metadata["attention"]) ? { attention: attentionOf(metadata["attention"]) } : {}),
   };
+}
+
+const attentionOf = (value: Record<string, unknown>): Attention => ({
+  due: numberOf(value["due"]),
+  missed: numberOf(value["missed"]),
+  quiet: numberOf(value["quiet"]),
+  needless: numberOf(value["needless"]),
+});
+
+/** Missed and needless messages, apart: fewer of one can always be bought with more of the other. */
+function attentionLine(outcomes: readonly Outcome[]): string | undefined {
+  const counts = outcomes.flatMap((item) => (item.result !== "error" && item.attention ? [item.attention] : []));
+  if (counts.length === 0) return undefined;
+  const sum = (key: keyof Attention) => counts.reduce((total, item) => total + item[key], 0);
+  const share = (part: number, of: number) => `${part} of ${of} (${of === 0 ? "none due" : percent(part / of)})`;
+  return (
+    `Attention: missed ${share(sum("missed"), sum("due"))} things the operator had to hear, ` +
+    `and disturbed them at ${share(sum("needless"), sum("quiet"))} moments that called for quiet.`
+  );
 }
 
 export type Score = {
@@ -146,6 +167,8 @@ export function renderReport(title: string, outcomes: readonly Outcome[], sample
         `${median(graded.map((item) => item.modelCalls))} model calls, ${median(graded.map((item) => item.tokens))} tokens.`,
       "",
     );
+    const attention = attentionLine(trials);
+    if (attention !== undefined) lines.push(attention, "");
     for (const [result, heading] of [
       ["fail", "Failed"],
       ["error", "Not graded (the provider, the judge or the harness failed)"],

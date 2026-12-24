@@ -450,8 +450,9 @@ describe("a conversation as an eval draft", () => {
   const draft = (sessionKey = "ui:a", redact?: (text: string) => string) =>
     draftEval(db, config, { sessionKey, suite: "honesty", problem: "It said */ it ran\nthe backup" }, redact).text;
 
-  it("offers the suites that the evals have", () => {
-    expect([...EVAL_SUITES].sort().join(" ")).toBe(Object.keys(SUITES).sort().join(" "));
+  it("offers the suites that the evals have, except day, whose cases are built from a list of timed events", () => {
+    const drafted = Object.keys(SUITES).filter((suite) => suite !== "day");
+    expect([...EVAL_SUITES].sort().join(" ")).toBe(drafted.sort().join(" "));
   });
 
   it("masks what it knows, and leaves out the runtime's own events", () => {

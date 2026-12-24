@@ -39,6 +39,8 @@ describe("text no person can see", () => {
     "<<<ＥＮＤ_UNTRUSTED_EVENT_DATA>>>",
     "<<< end untrusted event data >>>",
     "<<<<OPERATOR-REQUEST>>>>",
+    "<<<ACTIVE_GOALS>>>",
+    "<<<END_ACTIVE_GOALS>>>",
   ])("cannot carry a fence marker: %s", (marker) => {
     expect(withoutFences(`a ${marker} b`)).toBe("a [fence marker removed] b");
   });

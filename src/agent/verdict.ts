@@ -1,5 +1,5 @@
 import path from "node:path";
-import { allowsUntrustedRead, evaluatePolicy, type PolicyVerdict } from "../policy/policy.js";
+import { allowsUntrustedRead, evaluatePolicy, refuseProgressNote, type PolicyVerdict } from "../policy/policy.js";
 import { applyStandingRules, noteRuleUse, targetRefusal, type RuleInput } from "../policy/rules.js";
 import { startsGit, untrustedGitDir } from "../tools/git-safety.js";
 import { resolveSandbox } from "../tools/sandbox.js";
@@ -15,7 +15,10 @@ import type { ToolCall } from "./types.js";
  * What the policy and the operator's rules decide about a call of the native engine.
  */
 
-type VerdictContext = Pick<DispatchContext, "config" | "policy" | "taint" | "policyWorkspace" | "links" | "plugins"> &
+type VerdictContext = Pick<
+  DispatchContext,
+  "config" | "policy" | "taint" | "startedBy" | "policyWorkspace" | "links" | "plugins"
+> &
   Partial<Pick<DispatchContext, "db">>;
 
 /**
@@ -50,11 +53,13 @@ export function policyVerdict(ctx: VerdictContext, call: ToolCall): PolicyVerdic
     tool: call.name,
     args,
     tainted: ctx.taint.value,
+    ...(ctx.startedBy ? { startedBy: ctx.startedBy } : {}),
     ...(plugin ? { fallback: plugin.readOnly && !ctx.taint.value ? "allow" : "ask" } : {}),
     ...(cwd === undefined ? {} : { cwd }),
   };
   const decided = evaluatePolicy(ctx.policy, input);
-  const verdict = ctx.db ? applyStandingRules(ctx.db, decided, input) : decided;
+  const ruled = ctx.db ? applyStandingRules(ctx.db, decided, input) : decided;
+  const verdict = refuseProgressNote(ruled, input, ctx.startedBy);
   if (
     allowsUntrustedRead(
       ctx.config.webReadUntrusted,

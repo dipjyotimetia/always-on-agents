@@ -23,9 +23,11 @@ export type GeminiBrainOptions = {
 
 export interface GeminiGenerateClient {
   models: {
-    generateContent: (
-      params: GenerateContentParameters,
-    ) => Promise<Pick<GenerateContentResponse, "text" | "functionCalls" | "usageMetadata" | "candidates">>;
+    generateContent: (params: GenerateContentParameters) => Promise<
+      Pick<GenerateContentResponse, "text" | "functionCalls" | "usageMetadata" | "candidates"> & {
+        modelVersion?: string;
+      }
+    >;
   };
 }
 
@@ -64,6 +66,7 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
         },
       });
 
+      const served = response.modelVersion ? { servedBy: response.modelVersion } : {};
       const cached = response.usageMetadata?.cachedContentTokenCount ?? 0;
       const usage = {
         inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
@@ -92,10 +95,11 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
           ...(content ? { content } : {}),
           toolCalls,
           usage,
+          ...served,
           ...truncated,
         };
       }
-      return { type: "message", content, usage, ...truncated };
+      return { type: "message", content, usage, ...served, ...truncated };
     },
   };
 }
