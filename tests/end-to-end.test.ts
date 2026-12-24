@@ -239,7 +239,8 @@ describe("the installed agent", () => {
     const node =
       PATH.split(path.delimiter)
         .map((dir) => path.join(dir, "node"))
-        .find(existsSync) ?? process.execPath;
+        // `bun run` puts a stand-in under the temporary folder, which the sandbox does not show.
+        .find((file) => !file.startsWith(tmpdir()) && existsSync(file)) ?? process.execPath;
 
     await send("ui:tidy", `CALL run_command ${JSON.stringify({ command: `${node} tidy.js` })}`);
     const waiting = await pendingApproval("ui:tidy");
