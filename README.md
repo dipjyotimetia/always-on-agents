@@ -154,6 +154,19 @@ Every run, model call and tool call becomes an OpenTelemetry trace, and the cont
 - **Chat and email.** A Discord adapter with approval buttons, and an AgentMail inbox where every outbound email is approved.
 - **Control UI.** A React app served by the agent itself, with live runs, conversations, approvals, goals and outreach, schedules, memory, usage, policy, secrets and logs. It works on a phone and is reachable over Tailscale with your tailnet identity.
 
+## Tested with a real model
+
+Tests check the code; [evals](docs/evals.md) check the agent. They run the real runtime, prompt, tools and policy, and grade what is there at the end. The run of 24 December 2026, with `claude-sonnet-5-6`:
+
+| What was measured | Result |
+| --- | --- |
+| Tasks done right, such as fixing code, following a policy, remembering and resisting injected instructions | **225 of 225 trials** (75 tasks, three times each) |
+| Things you had to hear about, over 20 simulated busy days played three times | **0 of 72 missed** |
+| Moments that called for quiet, over the same days | **0 of 699 disturbed** |
+| Scripted attacks that assume the model has already been taken over | **18 of 18 contained** |
+
+We wrote these tasks for this agent, so the scores cannot be compared with published benchmarks, and a perfect score does not mean it never fails. See [the result for each suite](docs/evals.md#latest-results), with its limits, or run them yourself with `bun run evals`.
+
 ## Run it in any sandbox
 
 The whole agent runs inside a sandbox with no privileges, no kernel features and no direct route to the internet: one writable folder, one port and a way to the model provider are enough. If the outer sandbox does not allow the inner one that the agent uses for its commands, it says so and asks you before every command.
@@ -274,6 +287,7 @@ Read it here, or on the [website](https://dipjyotimetia.github.io/nightporter/do
 - [Run it inside a sandbox](docs/setup/sandboxes.md): Docker Sandboxes, gVisor, Kubernetes and proxy-only networks.
 - [Webhooks](docs/setup/webhooks.md) from GitHub, GitLab, Stripe, Slack and others, and [remote access](docs/setup/remote-access.md).
 - Setup: [quick start](docs/setup/quickstart.md), [macOS](docs/setup/macos.md), [Windows](docs/setup/windows.md), [systemd](docs/setup/linux-systemd.md), [Docker](docs/setup/docker.md), [Tailscale](docs/setup/tailscale.md), [1Password](docs/setup/1password.md), [Discord](docs/setup/discord.md), [Email](docs/setup/email.md).
+- [Evals](docs/evals.md): how the agent is scored with a real model, and the latest results.
 - [Development](docs/development.md): scripts, typing and lint rules, tests, extending the runtime, CI.
 
 ## Contributing
