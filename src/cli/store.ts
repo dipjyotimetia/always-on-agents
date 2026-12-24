@@ -554,8 +554,11 @@ export const webhookList = (options: OutputOptions) =>
       ],
       { ...options, empty: "no webhooks yet; add one with `nightporter webhook add`" },
     );
-    for (const problem of problems) console.error(`Not in use: ${problem}`);
-    if (problems.length > 0) process.exitCode = 1;
+    const broken = webhooks.flatMap(({ name, enabled, secretProblem }) =>
+      enabled && secretProblem ? [`${name}: ${secretProblem}`] : [],
+    );
+    for (const problem of [...problems, ...broken]) console.error(`Not in use: ${problem}`);
+    if (problems.length + broken.length > 0) process.exitCode = 1;
   });
 
 export const webhookRemove = (name: string) =>

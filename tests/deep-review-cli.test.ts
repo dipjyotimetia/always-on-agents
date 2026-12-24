@@ -181,6 +181,14 @@ describe("a home set up with init", () => {
     expect((await run(["skill", "schedule", "dream", "0 1 * * *"])).stderr).toContain("set up by the runtime");
     expect((await run(["routine", "list"])).stdout).toContain("Memory maintenance");
   }, 30_000);
+
+  it("lists a webhook whose secret is gone as not in use", async () => {
+    await init("mock");
+    await run(["webhook", "add", "gh", "--type", "github", "--secret", "vault:nope"]);
+    const list = await run(["webhook", "list"]);
+    expect(list.code).toBe(1);
+    expect(list.stderr).toBe("Not in use: gh: vault:nope is not in the vault\n");
+  }, 30_000);
 });
 
 describe("update", () => {
