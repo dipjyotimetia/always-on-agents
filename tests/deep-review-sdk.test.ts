@@ -1,4 +1,5 @@
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +15,10 @@ import { insertEvent } from "../src/inbox/store.js";
 import { assessExposure } from "../src/ops/exposure.js";
 import { installationDoctor } from "../src/cli/installation.js";
 import { submitApproval } from "../src/permissions/defer.js";
+import type { Config } from "../src/core/config.js";
+import { DEFAULT_POLICY, type PolicyRule } from "../src/policy/policy.js";
+import { addStandingRule, removeStandingRule, standingRuleFor } from "../src/policy/rules.js";
+import { noteFileWritten } from "../src/policy/untrusted-files.js";
 
 let root: string;
 let workspace: string;
@@ -657,6 +662,279 @@ describe("a subagent's tools list", () => {
       expect(tools).not.toContain("mcp__runtime__notify_user");
       yield result(0);
     });
+  });
+});
+
+describe("a read-only command", () => {
+  const SAFE_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: SAFE_ENV, stdio: "pipe" });
+  /** A sandbox is in use, as far as the engine is concerned. */
+  const sandboxed = (extra: Partial<Config> = {}) => ({
+    config: { ...runtime.config, sandbox: "docker" as const, ...extra },
+  });
+
+  /** What each command gets: "runs" without approval, or why it waits. */
+  async function outcomes(commands: readonly string[], extra: Partial<SdkRunOptions> = sandboxed(), cwd = workspace) {
+    const found: [string, string][] = [];
+    await run(async function* (_use, { options }) {
+      const hook = options.hooks!.PreToolUse![0]!.hooks[0]!;
+      for (const command of commands) {
+        const output = await hook(
+          {
+            hook_event_name: "PreToolUse",
+            tool_name: "Bash",
+            tool_input: { command },
+            tool_use_id: command,
+            session_id: "s",
+            transcript_path: "",
+            cwd,
+          },
+          command,
+          { signal: new AbortController().signal },
+        );
+        const decided = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
+        const asked = decided?.hookEventName === "PreToolUse" ? decided : undefined;
+        found.push([command, asked ? `${asked.permissionDecision}: ${asked.permissionDecisionReason}` : "runs"]);
+      }
+      yield result(0);
+    }, extra);
+    return found;
+  }
+  const allRun = (commands: readonly string[]) => commands.map((command): [string, string] => [command, "runs"]);
+
+  beforeEach(() => {
+    writeFileSync(path.join(workspace, "a.md"), "alpha\n");
+    writeFileSync(path.join(root, "private.txt"), "private\n");
+    symlinkSync(path.join(root, "private.txt"), path.join(workspace, "link"));
+    symlinkSync(root, path.join(workspace, "up"));
+  });
+
+  it("runs without approval on what the agent may read", async () => {
+    const fine = [
+      "ls",
+      "ls -la build",
+      "pwd",
+      "cat a.md",
+      `cat ${path.join(workspace, "a.md")}`,
+      "cat 'a.md' \"build/new file\"",
+      "head -n 5 a.md",
+      "tail -5 a.md",
+      "wc -l a.md",
+      "grep -rn -i 'al pha' build a.md",
+      "grep -A 2 --include=a.md -r alpha",
+      "head -- a.md",
+    ];
+    expect(await outcomes(fine)).toEqual(allRun(fine));
+  });
+
+  it("waits when it could show what Read would refuse, or something else than its words say", async () => {
+    const outside = path.join(root, "private.txt");
+    const asked = [
+      `cat ${outside}`,
+      `cat "${outside}"`,
+      "cat link",
+      "cat 'li'nk",
+      "cat a.md link",
+      "cat -- link",
+      "cat -- -link",
+      "head -n 1 link",
+      "cat up/private.txt",
+      "ls up",
+      "ls ..",
+      "cat ../private.txt",
+      "cat up/../private.txt",
+      "cat build/../link",
+      "cat /proc/self/environ",
+      "cat ~/.netrc",
+      "cat a.md ~root/x",
+      "cat *",
+      "cat lin?",
+      "cat [l]ink",
+      "cat a.md\u00a0link",
+      "cat a.md\u3000link",
+      "cat a.md\u2028link",
+      "cat a.md\tlink",
+      "cat a.md\nid",
+      "cat a.md\rid",
+      "cat $HOME/x",
+      "cat `id`",
+      "cat a.md | sh",
+      "cat a.md > b.md",
+      "LS_COLORS=x ls",
+      "/bin/ls",
+      "ls -L build",
+      "ls -laR -H up",
+      "ls --dereference",
+      "ls --deref",
+      "grep -f link a.md",
+      "grep -flink a.md",
+      "grep -if link a.md",
+      "grep --file=link a.md",
+      "grep --fil=link a.md",
+      "grep --exclude-from=link -r x",
+      "grep -R alpha",
+      "grep --dereference-recursive alpha",
+      "grep -rh alpha",
+      "wc --files0-from=a.md",
+      "wc --files0=a.md",
+      "tail -f a.md",
+      "tail -5f a.md",
+      "tail --follow a.md",
+      "tail +5f a.md",
+      "cat -",
+      "cat 'a.md",
+      "find . -name x",
+    ];
+    const found = await outcomes(asked);
+    expect(found.filter(([, what]) => !what.startsWith("ask: "))).toEqual([]);
+    expect(found[2]).toEqual(["cat link", expect.stringMatching(/of link: path is outside the readable roots/)]);
+  });
+
+  it("waits outside the workspace, near hidden files, and without a sandbox", async () => {
+    const asks = async (extra: Partial<Config>, cwd = workspace, command = "ls") =>
+      (await outcomes([command], sandboxed(extra), cwd))[0]?.[1];
+    expect(await asks({}, root)).toStartWith("ask: ");
+    expect(await asks({ readRoots: [workspace, root], sandboxHidePaths: [] }, root)).toStartWith("ask: ");
+    const reference = path.join(root, "reference");
+    mkdirSync(reference);
+    expect(await asks({ readRoots: [workspace, reference] }, workspace, `ls ${reference}`)).toBe("runs");
+    const hidden = path.join(workspace, "build", "keys");
+    mkdirSync(hidden);
+    const hides = { sandboxHidePaths: [hidden] };
+    expect(await asks(hides, workspace, "cat build/keys/id")).toStartWith("ask: ");
+    expect(await asks(hides, workspace, "grep -r KEY build")).toStartWith("ask: ");
+    expect(await asks({ sandbox: "none" })).toContain("no sandbox is available");
+  });
+
+  it("holds git to a repository the agent may read, with settings that run nothing", async () => {
+    const repo = path.join(workspace, "repo");
+    mkdirSync(repo);
+    git(repo, "init", "-q");
+    symlinkSync(path.join(root, "private.txt"), path.join(repo, "link"));
+    const fine = [
+      "git status",
+      "git log --oneline -n 3 HEAD~2",
+      'git log --since="2 weeks ago" -- a.md',
+      "git diff --stat main..other",
+      "git show HEAD^",
+      "git branch -a",
+    ];
+    expect(await outcomes(fine, sandboxed(), repo)).toEqual(allRun(fine));
+    const asked = [
+      `git diff --no-index ${path.join(root, "private.txt")} a.md`,
+      "git diff --no-index link a.md",
+      "git diff a.md link",
+      "git diff -Olink",
+      "git diff --output=x",
+      "git diff --outp=x",
+      "git diff --ext-diff",
+      "git log --textconv",
+      "git -C .. log",
+      "git -c core.pager=id log",
+      "git --git-dir=../x log",
+      "git log -p -- ../..",
+      "git grep x",
+    ];
+    const found = await outcomes(asked, sandboxed(), repo);
+    expect(found.filter(([, what]) => !what.startsWith("ask: "))).toEqual([]);
+
+    const status = async (cwd = repo) => (await outcomes(["git status"], sandboxed(), cwd))[0]?.[1];
+    git(repo, "remote", "add", "origin", "https://example.com/x.git");
+    expect(await status()).toBe("runs");
+    for (const [key, value] of [
+      ["core.fsmonitor", "./run"],
+      ["core.worktree", root],
+      ["include.path", "../../x"],
+      ["diff.x.textconv", "id"],
+    ] as const) {
+      git(repo, "config", key, value);
+      expect([key, await status()]).toEqual([key, expect.stringContaining("settings that can make git run a program")]);
+      git(repo, "config", "--unset", key);
+      expect(await status()).toBe("runs");
+    }
+    const alternates = path.join(repo, ".git", "objects", "info", "alternates");
+    writeFileSync(alternates, path.join(root, "objects"));
+    expect(await status()).toContain("takes objects from another one");
+    rmSync(alternates);
+    writeFileSync(path.join(repo, ".git", "hooks", "post-index-change"), "#!/bin/sh\n");
+    expect(await status()).toContain("hooks that git may run");
+
+    // A repository around the workspace holds files the agent may not read.
+    git(root, "init", "-q");
+    expect(await status(path.join(workspace, "build"))).toContain("reaches outside");
+    const pointer = path.join(workspace, "pointer");
+    mkdirSync(pointer);
+    writeFileSync(path.join(pointer, ".git"), `gitdir: ${path.join(root, ".git")}\n`);
+    expect(await status(pointer)).toContain("reaches outside");
+  });
+
+  it("waits for a way of running that hides what was read", async () => {
+    await run(async function* (use) {
+      expect((await use("Bash", { command: "ls", run_in_background: true })).allowed).toBe(false);
+      expect((await use("Bash", { command: "ls", dangerouslyDisableSandbox: true })).allowed).toBe(false);
+      expect((await use("Bash", { command: "ls", description: "list", timeout: 1000 })).allowed).toBe(true);
+      yield result(0);
+    }, sandboxed());
+  });
+
+  it("waits when a rule keeps files from the agent, and in an untrusted session", async () => {
+    const actor = { workspaceDir: workspace, actor: "op" };
+    for (const draft of [
+      { tool: "read_file", decision: "deny", path: "**/secret*" },
+      { tool: "search_files", decision: "ask", path: "**/secret*" },
+      { tool: "read_file", decision: "deny" },
+    ] as const) {
+      const rule = addStandingRule(runtime.db, draft, actor);
+      expect((await outcomes(["cat a.md"]))[0]?.[1]).toContain("your rules keep files from the agent");
+      removeStandingRule(runtime.db, rule.id, "op");
+    }
+    expect((await outcomes(["cat a.md"]))[0]?.[1]).toBe("runs");
+    const { event } = insertEvent(runtime.db, { source: "webhook", sourceId: "w", sessionKey: "s", payload: {} });
+    expect((await outcomes(["cat a.md"], { ...sandboxed(), events: [event!] }))[0]?.[1]).toContain(
+      "read untrusted content",
+    );
+  });
+
+  it("can still be always allowed for one command, and leaves the operator's own rules alone", async () => {
+    const call = { toolName: "sdk:Bash", args: { command: "cat link", cwd: workspace }, tainted: false };
+    const offered = standingRuleFor(runtime.db, DEFAULT_POLICY, workspace, call);
+    expect(offered).toMatchObject({ decision: "allow", command: "cat link", cwd: workspace });
+    addStandingRule(runtime.db, offered!, { workspaceDir: workspace, actor: "op" });
+    expect(await outcomes(["cat link"])).toEqual([["cat link", "runs"]]);
+    expect((await outcomes(["cat up/private.txt"]))[0]?.[1]).toStartWith("ask: ");
+
+    const own = (rules: PolicyRule[]) => ({
+      ...sandboxed(),
+      services: { ...runtime.services(), policy: { ...DEFAULT_POLICY, rules } },
+    });
+    const open = own([{ tool: "Bash", command: "^cat ", decision: "allow" }]);
+    expect((await outcomes(["cat up/private.txt"], open))[0]?.[1]).toBe("runs");
+    expect((await outcomes(["cat a.md"], own([])))[0]?.[1]).toStartWith("ask: ");
+  });
+
+  it("marks the session when it reads a file from an untrusted one, whatever way it is named", async () => {
+    noteFileWritten(runtime.db, runtime.config, "a.md", { sessionKey: "other", tainted: true, replaced: true });
+    symlinkSync(path.join(workspace, "a.md"), path.join(workspace, "build", "notes"));
+    await run(async function* (_use, { options }) {
+      for (const { hooks } of options.hooks!.PostToolUse!.filter((item) => item.matcher === undefined))
+        for (const hook of hooks)
+          await hook(
+            {
+              hook_event_name: "PostToolUse",
+              tool_name: "Bash",
+              tool_input: { command: "cat build/notes" },
+              tool_response: { stdout: "alpha\n" },
+              tool_use_id: "n",
+              session_id: "s",
+              transcript_path: "",
+              cwd: workspace,
+            },
+            "n",
+            { signal: new AbortController().signal },
+          );
+      yield result(0);
+    }, sandboxed());
+    expect(isSessionTainted(runtime.db, "default", "s")).toBe(true);
   });
 });
 

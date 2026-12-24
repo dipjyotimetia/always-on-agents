@@ -16,6 +16,7 @@ import { wrapUntrusted } from "../policy/untrusted.js";
 import { readsAttachments } from "../tools/attachments.js";
 import { BROWSER_TOOLS } from "../tools/browser.js";
 import { loadMcpConfig } from "../tools/mcp.js";
+import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
@@ -365,7 +366,16 @@ function fileTrustHook({ opts: { db, config, sessionKey }, taint }: SdkRun): Hoo
     }
     if (input.tool_name !== "Bash" && !READ_TOOLS.has(input.tool_name)) return {};
     const output = input.hook_event_name === "PostToolUse" ? JSON.stringify(input.tool_response ?? null) : input.error;
-    if (readsAttachments(config, args, output, input.cwd) || readsUntrustedFile(db, config, args, output, input.cwd))
+    // A command may name a file in a way that its text does not show, such as through a link.
+    const named =
+      input.tool_name === "Bash" ? namedPaths(stringField(args, "command") ?? "").map((file) => ({ path: file })) : [];
+    if (
+      [args, ...named].some(
+        (reads) =>
+          readsAttachments(config, reads, output, input.cwd) ||
+          readsUntrustedFile(db, config, reads, output, input.cwd),
+      )
+    )
       taint.value = true;
     return {};
   };

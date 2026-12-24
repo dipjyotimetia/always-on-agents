@@ -553,10 +553,13 @@ A fixed blocklist is refused whatever the policy says: recursive delete of `/` o
 
 Allow rules for commands should match the whole command and refuse shell operators, as the default rule and the example do. A rule like `^ls` also matches `ls && curl ...`.
 
+The defaults allow read-only commands: one of `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `grep` or a reading `git` command, with plain arguments. For the SDK's `Bash` they hold only while the command reads [what the file tools may read](security.md#read-only-commands-of-the-sdk). A rule for `Bash` of your own has no such condition.
+
 Check how a call would be decided, in a trusted and an untrusted session:
 
 ```bash
 nightporter policy check run_command '{"command":"df -h"}'
+nightporter policy check Bash '{"command":"cat ../notes.md","cwd":"project"}'
 ```
 
 If an edited `policy.json` fails to load, the runtime logs the error and keeps the last good copy. After a restart there is none, so `serve` and `once` refuse to start until `policy.json` loads.
