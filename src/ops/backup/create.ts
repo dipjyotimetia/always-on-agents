@@ -304,7 +304,12 @@ async function* container(
         hash.update(piece);
         yield piece;
       }
-      written.push({ path: source.entry, size: stat.size, sha256: hash.digest("hex") });
+      written.push({
+        path: source.entry,
+        size: stat.size,
+        sha256: hash.digest("hex"),
+        modified: Math.trunc(stat.mtimeMs),
+      });
     } finally {
       closeSync(fd);
     }
