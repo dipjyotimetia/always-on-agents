@@ -413,6 +413,28 @@ describe("browser egress proxy", () => {
   });
 });
 
+describe("a command held to a list of hosts", () => {
+  it("tells a host it may not reach from one that does not answer", async () => {
+    const socket = path.join(root, "egress.sock");
+    const proxy = await startEgressProxy(true, { socket, allows: (url) => url.hostname !== "other.example" });
+    cleanups.push(() => proxy.close());
+    const connect = (target: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        http
+          .request({ socketPath: socket, method: "CONNECT", path: target })
+          .on("connect", (response, tunnel) => {
+            tunnel.destroy();
+            resolve(response.statusCode);
+          })
+          .on("error", reject)
+          .end();
+      });
+    expect(await connect("other.example:443")).toBe(403);
+    expect(await connect("127.0.0.1:1")).toBe(502);
+    expect(await connect("does-not-exist.invalid:443")).toBe(502);
+  });
+});
+
 describe("a browser that is not installed", () => {
   it("says in plain words that the browser is not installed", async () => {
     const browser = new BrowserManager(runtime.config);
