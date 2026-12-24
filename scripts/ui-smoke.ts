@@ -419,7 +419,15 @@ function seedMcp({ db }: Runtime): void {
             type: "object",
             required: ["project"],
             properties: {
-              project: { type: "string", title: "Project", enum: ["Billing", "Platform"] },
+              project: { type: "string", title: "Project", enum: ["Billing", "Platform"], default: "Platform" },
+              hours: {
+                type: "integer",
+                title: "Estimate",
+                description: "Hours of work, as a <b>rough</b> guess.",
+                minimum: 1,
+                maximum: 40,
+                default: 4,
+              },
               urgent: { type: "boolean", title: "Mark as urgent" },
               labels: {
                 type: "array",
@@ -674,6 +682,14 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Fill in an MCP server's question, choosing several of one field. No run waits here for the answer.
   await page.goto(`${base}/ui#/mcp`);
   await settle(page);
+  if ((await page.getByLabel("Project").inputValue()) !== "Platform") fail("mcp: the default is not filled in");
+  const hours = page.getByLabel("Estimate");
+  if ((await hours.inputValue()) !== "4") fail("mcp: the default number is not filled in");
+  await page.getByText("Hours of work, as a <b>rough</b> guess.").waitFor({ timeout: 4_000 });
+  await page.getByText("A whole number, 1 to 40.").waitFor({ timeout: 4_000 });
+  await hours.fill("90");
+  if ((await page.locator('input[type="number"]:invalid').count()) !== 1) fail("mcp: 90 of 40 is allowed");
+  await hours.fill("6");
   await page.getByLabel("Project").selectOption("Billing");
   await page.getByLabel("Bug").check();
   await page.getByLabel("Operations").check();

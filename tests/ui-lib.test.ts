@@ -9,7 +9,17 @@ import type {
 } from "../src/http/ui/types.js";
 import { attention, blockers, type AttentionSource } from "../ui/src/lib/attention.js";
 import { decidedBy, describeCall, eventSummary, summaryText } from "../ui/src/lib/describe-call.js";
-import { draftFrom, elicitationAnswers, saveBody, webUrl } from "../ui/src/lib/mcp-form.js";
+import {
+  draftFrom,
+  elicitationAnswers,
+  fromLocalTime,
+  inputLimits,
+  limitsText,
+  saveBody,
+  startingAnswers,
+  toLocalTime,
+  webUrl,
+} from "../ui/src/lib/mcp-form.js";
 import { actorName, auditWords } from "../ui/src/lib/audit.js";
 import { addCondition, routineBody, routineDraft, startsWhen } from "../ui/src/lib/routine-form.js";
 import { createBackoff } from "../ui/src/lib/backoff.js";
@@ -801,6 +811,32 @@ describe("MCP server form", () => {
     expect(saveBody({ ...draftFrom(server), token: " new " })).toMatchObject({ token: "new" });
     expect(saveBody({ ...draftFrom(server), token: "new", authType: "none" })).not.toHaveProperty("token");
     expect(saveBody(draftFrom(null))).not.toHaveProperty("id");
+  });
+
+  it("starts a server's question with its defaults and says its limits", () => {
+    const field = { name: "n", type: "string", required: true };
+    const fields = [
+      { ...field, default: "Ada", minLength: 2, maxLength: 20 },
+      { ...field, name: "seats", type: "integer", default: 2, minimum: 0.5, maximum: 8 },
+      { ...field, name: "tags", type: "array", multiple: true, enumValues: ["x"], default: ["x"], minItems: 1 },
+      { ...field, name: "at", format: "date-time" as const },
+      { ...field, name: "empty" },
+    ];
+    const requests = [{ key: "a", method: "elicitation/create", fields }];
+    const start = startingAnswers(requests);
+    expect(start).toEqual({ a: { n: "Ada", seats: "2", tags: ["x"] } });
+    expect(elicitationAnswers(requests, start, "decline")).toEqual({ a: { action: "decline" } });
+    expect(fields.map(limitsText)).toEqual([
+      "2 to 20 characters.",
+      "A whole number, 0.5 to 8.",
+      "At least 1 choice.",
+      "A date and time, in this device's time zone.",
+      "",
+    ]);
+    expect(fields.map(inputLimits)).toEqual([{ minLength: 2, maxLength: 20 }, { step: 1, min: 1, max: 8 }, {}, {}, {}]);
+    expect(new Date(toLocalTime("2026-01-31T09:30:00+11:00")).getTime()).toBe(Date.UTC(2026, 0, 30, 22, 30));
+    expect(fromLocalTime(toLocalTime("2026-01-30T22:30:00Z"))).toBe("2026-01-30T22:30:00.000Z");
+    expect(fromLocalTime("")).toBe("");
   });
 
   it("answers or declines every request, and only links to web addresses", () => {

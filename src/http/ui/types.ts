@@ -754,17 +754,6 @@ export type GoalStatusResponse = { ok: true; goal: Goal };
 
 export type OfferStatus = "sent" | "accepted" | "declined" | "reopened";
 
-/** A row of the offers table (server side); the wire shape is OfferView. */
-export type Offer = {
-  id: number;
-  inbox_id: string;
-  topic: string;
-  message: string;
-  status: OfferStatus;
-  created_at: string;
-  resolved_at: string | null;
-};
-
 /** An offer as the UI reads it. */
 export type OfferView = {
   id: number;
@@ -866,11 +855,19 @@ export type PublicMcpServer = {
   lastCheckedAt: string | null;
 };
 
-export type ElicitationField = {
+type Limit = "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems";
+/** What a server allows as an answer. Lengths count characters, `minItems` and `maxItems` the choices made. */
+export type ElicitationLimits = { [K in Limit]?: number } & { format?: "email" | "uri" | "date" | "date-time" };
+
+export type ElicitationField = ElicitationLimits & {
   name: string;
   type: string;
   required: boolean;
   title?: string;
+  /** The server's own words: shown as text only. */
+  description?: string;
+  /** Filled in for the operator to keep or change. An allowed answer; nothing sends it by itself. */
+  default?: string | number | boolean | string[];
   enumValues?: string[];
   /** What to show for each of `enumValues`, when the server named them. */
   enumTitles?: string[];
