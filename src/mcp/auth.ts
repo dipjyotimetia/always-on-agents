@@ -16,7 +16,7 @@ import { isRecord } from "../util/json.js";
 import { EnterpriseProvider } from "./enterprise.js";
 import { CLIENT_NAME, McpConfigError } from "./protocol.js";
 import { quiet } from "./sdk-options.js";
-import { persist, readTokens, rememberTokens } from "./sign-in-state.js";
+import { persist, readTokens, RENEW_LATER, rememberTokens } from "./sign-in-state.js";
 import { readPersistedAuth, type RuntimeMcpServer } from "./store.js";
 
 /** How each auth type gives the SDK its token. */
@@ -175,7 +175,8 @@ export class InteractiveOAuthProvider implements OAuthClientProvider {
 
   /** The first step of a new sign-in. A run must not take it: it would replace the state and verifier of one in progress. */
   state(): string {
-    if (!this.#onRedirect) throw new McpConfigError(CONNECT_FIRST);
+    // The SDK gets here also when the service did not answer; a refresh token that was refused is gone by then.
+    if (!this.#onRedirect) throw new McpConfigError(this.tokens()?.refresh_token ? RENEW_LATER : CONNECT_FIRST);
     const value = randomUUID();
     persist(this.#db, this.#server, { oauthState: value });
     return value;

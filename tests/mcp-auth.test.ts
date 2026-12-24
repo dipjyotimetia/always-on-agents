@@ -52,9 +52,18 @@ async function protectedServer(
     refuseRegistration?: boolean;
     scopeFor?: string;
     challenge?: string;
+    /** Gives refresh tokens, and answers one with this status; its access tokens are refused from then on. */
+    renewal?: () => number;
   } = {},
 ): Promise<Service> {
-  const { metadata = {}, resourceMetadata = true, refuseRegistration = false, scopeFor, challenge = "" } = options;
+  const {
+    metadata = {},
+    resourceMetadata = true,
+    refuseRegistration = false,
+    scopeFor,
+    challenge = "",
+    renewal,
+  } = options;
   const service: Service = { url: "", registrations: [], tokens: [], given: new Map() };
   const mcp = (exchange: Exchange) => {
     const token = exchange.req.headers.authorization?.replace("Bearer ", "") ?? "";
@@ -107,10 +116,18 @@ async function protectedServer(
     if (url.pathname === "/token") {
       const form = Object.fromEntries(new URLSearchParams(raw));
       service.tokens.push({ form, authorization: req.headers.authorization });
+      const status = form["grant_type"] === "refresh_token" ? (renewal?.() ?? 200) : 200;
+      if (status !== 200) return sendJson(res, status, status < 500 ? { error: "invalid_grant" } : {});
       const token = `token-${service.tokens.length}`;
       const scope = /scope=([^&]*)/.exec(form["code"] ?? "")?.[1] ?? form["scope"] ?? "";
       service.given.set(token, scope);
-      return sendJson(res, 200, { access_token: token, token_type: "Bearer", expires_in: 3600, scope });
+      return sendJson(res, 200, {
+        access_token: token,
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope,
+        ...(renewal ? { refresh_token: "refresh" } : {}),
+      });
     }
     if (url.pathname === "/mcp") return mcp(exchange);
     return sendJson(res, 404, {});
@@ -265,6 +282,20 @@ describe("authorization code flow", () => {
     expect((await begin(server.id)).searchParams.get("scope")).toBe("files:all");
   });
 
+  it("asks for a new sign-in only when the service refuses to renew, not when it is down for a moment", async () => {
+    let status = 502;
+    const service = await protectedServer({ renewal: () => status });
+    const server = add(`${service.url}/mcp`, { authType: "oauth" });
+    await approve(await begin(server.id), service.url);
+    service.given.clear();
+    const call = () => callMcp(runtime.db, "mcp_demo__ping");
+    expect((await call()).content).toContain("you need not sign in again");
+    status = 400;
+    expect((await call()).content).toContain("Connect this server from the control UI");
+    status = 200;
+    expect((await call()).content).toBe("pong");
+  });
+
   it("asks for more access after a call was refused for its scope, and keeps what it had", async () => {
     const service = await protectedServer({ scopeFor: "files:write" });
     const server = add(`${service.url}/mcp`, { authType: "oauth", scopes: "files:read" });
@@ -345,7 +376,10 @@ describe("machine sign-in", () => {
 
 describe("enterprise-managed authorization", () => {
   /** The company's identity provider. `idTokenTtl` is how long its ID tokens last, in seconds. */
-  async function identityProvider(service: () => Service, options: { idTokenTtl?: number; nonce?: string } = {}) {
+  async function identityProvider(
+    service: () => Service,
+    options: { idTokenTtl?: number; nonce?: string; renewal?: number } = {},
+  ) {
     const exchanges: Array<Record<string, string>> = [];
     let issued = 0;
     const idp = await listeners.listen(({ res, url, raw }) => {
@@ -371,6 +405,8 @@ describe("enterprise-managed authorization", () => {
           expires_in: 300,
         });
       }
+      if (form["grant_type"] === "refresh_token" && options.renewal)
+        return sendJson(res, options.renewal, options.renewal < 500 ? { error: "invalid_grant" } : {});
       issued += 1;
       const verifier = form["code_verifier"] ?? "";
       const claims = {
@@ -436,6 +472,16 @@ describe("enterprise-managed authorization", () => {
     await approve(await begin(server.id), idp);
     expect((await callMcp(runtime.db, "mcp_demo__ping")).content).toBe("pong");
     expect(exchanges.map((form) => form["grant_type"])).toContain("refresh_token");
+  });
+
+  it.each([
+    [503, "you need not sign in again"],
+    [400, "sign in again from the control UI"],
+  ])("tells a company sign-in that is down from one that has ended: HTTP %d", async (renewal, says) => {
+    const service = await protectedServer();
+    const { idp, server } = await identityProvider(() => service, { idTokenTtl: 30, renewal });
+    await approve(await begin(server.id), idp);
+    expect((await callMcp(runtime.db, "mcp_demo__ping")).content).toContain(says);
   });
 
   it("refuses an ID token made for another sign-in", async () => {

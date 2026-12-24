@@ -4,6 +4,8 @@ import {
   discoverAuthorizationServerMetadata,
   exchangeAuthorization,
   type FetchLike,
+  OAuthError,
+  OAuthErrorCode,
   refreshAuthorization,
   startAuthorization,
   type StoredOAuthTokens,
@@ -15,7 +17,7 @@ import { tryParseJson } from "../util/json.js";
 import { mcpFetch } from "./fetch.js";
 import { McpConfigError } from "./protocol.js";
 import { quiet } from "./sdk-options.js";
-import { persist, readTokens, rememberTokens } from "./sign-in-state.js";
+import { persist, readTokens, RENEW_LATER, rememberTokens } from "./sign-in-state.js";
 import { readPersistedAuth, type RuntimeMcpServer } from "./store.js";
 
 /**
@@ -164,7 +166,10 @@ async function currentIdToken(db: Db, server: RuntimeMcpServer, fetchFn: FetchLi
     clientInformation: idpClient(server),
     refreshToken,
     fetchFn,
-  }).catch(() => undefined);
+  }).catch((error: unknown) => {
+    const refused = error instanceof OAuthError && error.code !== OAuthErrorCode.ServerError;
+    throw new McpConfigError(refused ? SIGN_IN_AGAIN : RENEW_LATER);
+  });
   if (!renewed?.id_token || !claimsOf(server, renewed.id_token)) throw new McpConfigError(SIGN_IN_AGAIN);
   persist(db, server, { idpTokens: idpTokens(renewed.id_token, renewed.refresh_token ?? refreshToken) });
   return renewed.id_token;
