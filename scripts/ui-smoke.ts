@@ -671,9 +671,16 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.locator(".msg-queued").waitFor({ state: "detached", timeout: 15_000 });
   await page.locator(".msg-user", { hasText: "Written while you were paused" }).waitFor({ timeout: 4_000 });
 
-  // Stop a background task that waits for its follow-up.
+  // Clearing the feed keeps the conversation it is filtered by, and still says so.
   await page.goto(`${base}/ui#/live`);
   await settle(page);
+  const only = page.getByLabel("Filter by conversation");
+  await only.selectOption("ui:paused");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByText("Nothing matches this filter yet.").waitFor({ timeout: 4_000 });
+  if ((await only.inputValue()) !== "ui:paused") fail("live: a filter is on that the page does not show");
+
+  // Stop a background task that waits for its follow-up.
   await page.getByRole("button", { name: /Stop task: Watch the train prices/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop task" }).click();
   await toast("Task stopped");

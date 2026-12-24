@@ -41,7 +41,8 @@ export function Live() {
   );
   const newestFrozen = frozen?.[0]?.seq ?? 0;
   const newer = frozen ? live.filter((event) => event.seq > newestFrozen && event.type !== "turn").length : 0;
-  const sessions = feedSessions(live);
+  // The chosen one stays on the list when its events are gone: without it the select would say "All conversations".
+  const sessions = [...new Set([...feedSessions(live), ...(session ? [session] : [])])];
   return (
     <div className="grid cols-main">
       <Panel
