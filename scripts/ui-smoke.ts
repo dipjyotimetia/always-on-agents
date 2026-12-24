@@ -419,7 +419,15 @@ function seedMcp({ db }: Runtime): void {
             type: "object",
             required: ["project"],
             properties: {
-              project: { type: "string", title: "Project", enum: ["Billing", "Platform"] },
+              project: { type: "string", title: "Project", enum: ["Billing", "Platform"], default: "Platform" },
+              hours: {
+                type: "integer",
+                title: "Estimate",
+                description: "Hours of work, as a <b>rough</b> guess.",
+                minimum: 1,
+                maximum: 40,
+                default: 4,
+              },
               urgent: { type: "boolean", title: "Mark as urgent" },
               labels: {
                 type: "array",
@@ -671,9 +679,31 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
     .get()?.c;
   if (failed !== 0) fail(`deliveries: ${failed} still failed`);
 
+  // A server of mcp.json that does not start: said on the Overview, and tried again once its cause is gone.
+  await page.goto(`${base}/ui#/overview`);
+  await settle(page);
+  await page.getByText("MCP server notebook could not start").waitFor({ timeout: 8_000 });
+  await page.goto(`${base}/ui#/mcp`);
+  await settle(page);
+  const local = page.getByRole("region", { name: "On this machine" });
+  await local.getByText("Error: no notebook at").waitFor({ timeout: 8_000 });
+  await shot(page, "action-mcp-local", true);
+  writeFileSync(notebookOf(runtime.config.dataDir), "");
+  await local.getByRole("button", { name: "Try again" }).click();
+  await toast("notebook runs with 1 tool");
+  await local.getByText("running", { exact: true }).waitFor({ timeout: 8_000 });
+
   // Fill in an MCP server's question, choosing several of one field. No run waits here for the answer.
   await page.goto(`${base}/ui#/mcp`);
   await settle(page);
+  if ((await page.getByLabel("Project").inputValue()) !== "Platform") fail("mcp: the default is not filled in");
+  const hours = page.getByLabel("Estimate");
+  if ((await hours.inputValue()) !== "4") fail("mcp: the default number is not filled in");
+  await page.getByText("Hours of work, as a <b>rough</b> guess.").waitFor({ timeout: 4_000 });
+  await page.getByText("A whole number, 1 to 40.").waitFor({ timeout: 4_000 });
+  await hours.fill("90");
+  if ((await page.locator('input[type="number"]:invalid').count()) !== 1) fail("mcp: 90 of 40 is allowed");
+  await hours.fill("6");
   await page.getByLabel("Project").selectOption("Billing");
   await page.getByLabel("Bug").check();
   await page.getByLabel("Operations").check();
@@ -1025,6 +1055,22 @@ async function findUpdate(page: Page, base: string): Promise<void> {
 }
 
 /** What the agent's own browser shows: a sign-in only the operator can finish. */
+/** A server for mcp.json that starts only once its notebook, the file it is given, is there. */
+const NOTEBOOK_SERVER = `
+  const file = process.argv.at(-1);
+  if (!require("node:fs").existsSync(file)) { console.error("Error: no notebook at " + file); process.exit(1); }
+  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    const { id, method } = JSON.parse(line);
+    if (id === undefined) return;
+    const results = {
+      initialize: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "notebook", version: "1" } },
+      "tools/list": { tools: [{ name: "add_page", inputSchema: { type: "object" } }] },
+    };
+    const reply = results[method] ? { result: results[method] } : { error: { code: -32601, message: "unknown method" } };
+    console.log(JSON.stringify({ jsonrpc: "2.0", id, ...reply }));
+  });`;
+const notebookOf = (dataDir: string) => path.join(path.dirname(dataDir), "notebook");
+
 const SHOP_PAGE = `<!doctype html><meta name="viewport" content="width=device-width"><title>Corner shop</title>
 <style>body{font:18px sans-serif;margin:24px;max-width:420px}input,button{display:block;width:100%;height:48px;font-size:18px;margin:12px 0;box-sizing:border-box}</style>
 <h1>Check your phone</h1><input id="slide" type="range" value="0" style="height:40px" aria-label="Slide to unlock"><p>Enter the code we sent you.</p><input id="code" aria-label="Code">
@@ -1191,6 +1237,8 @@ async function main(): Promise<number> {
       plugins: { x: { settings: { accounts: ["example", "gone"], bearerToken: "env:SMOKE_X_TOKEN" } }, "my-feed": {} },
     }),
   );
+  const notebook = { command: process.execPath, args: ["-e", NOTEBOOK_SERVER, notebookOf(path.join(root, "data"))] };
+  writeFileSync(path.join(root, "data", "mcp.json"), JSON.stringify({ servers: { notebook } }));
   // Stands in for X's API: one account, nothing new.
   const xFetch = Object.assign(async () => Response.json({ data: [{ id: "1", username: "example" }] }), {
     preconnect: () => undefined,

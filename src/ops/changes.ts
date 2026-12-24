@@ -51,10 +51,13 @@ export class ChangeWatcher {
   private last = new Map<ChangeTopic, number>();
   private readonly db: Db;
   private readonly config: Config;
+  private readonly localMcp: () => number;
 
-  constructor(db: Db, config: Config) {
+  /** `localMcp` counts the changes of the servers in mcp.json, whose state is only in memory. */
+  constructor(db: Db, config: Config, localMcp: () => number = () => 0) {
     this.db = db;
     this.config = config;
+    this.localMcp = localMcp;
   }
 
   subscribe(listener: Listener): () => void {
@@ -106,6 +109,7 @@ export class ChangeWatcher {
       .all()) {
       if (isTopic(topic)) versions.set(topic, version);
     }
+    versions.set("mcp", (versions.get("mcp") ?? 0) + this.localMcp());
     const { config } = this;
     versions.set("control", fileMtime(config.stopPath));
     versions.set("goals", newestMtime(path.join(config.memoryDir, "goals")));

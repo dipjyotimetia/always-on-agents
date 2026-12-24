@@ -125,6 +125,79 @@ describe("stdio servers", () => {
     expect(await manager.listTools()).toEqual([]);
     expect(manager.problemOf("gone")).toBeTruthy();
   });
+
+  it("says what a server wrote before it stopped, without its secrets, and tries it again when asked", async () => {
+    const ready = path.join(dir, "ready");
+    const file = path.join(dir, "picky.js");
+    writeFileSync(
+      file,
+      `if (!require("node:fs").existsSync(${JSON.stringify(ready)})) {
+         console.error("x".repeat(20000) + "\\nloading");
+         console.error("\\x1b[31mError: key " + process.env.API_KEY + " and known-secret refused, password=hunter2hunter2\\x1b[0m\\n    at start (picky.js:1:1)");
+         process.exit(1);
+       }
+       require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+         const { id, method } = JSON.parse(line);
+         if (id === undefined) return;
+         const reply = method === "initialize"
+           ? { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "p", version: "1" } } }
+           : method === "tools/list" ? { result: { tools: [{ name: "one", inputSchema: { type: "object" } }] } }
+           : { error: { code: -32601, message: "no" } };
+         console.log(JSON.stringify({ jsonrpc: "2.0", id, ...reply }));
+       });`,
+    );
+    const servers = {
+      picky: { command: process.execPath, args: [file], env: { API_KEY: "a-key-of-its-own" } },
+      plugins: { command: "of-a-plugin" },
+    };
+    const redact = (text: string) => text.replaceAll("known-secret", "[hidden]");
+    manager = new McpManager({ servers }, { redact, listed: ["picky"] });
+    expect(manager.status()).toEqual([
+      { name: "picky", command: process.execPath, state: "idle", toolCount: null, problem: null },
+    ]);
+    const before = manager.revision;
+    const starting = manager.start("picky");
+    await Bun.sleep(0);
+    expect(manager.status()).toMatchObject([{ state: "starting", problem: null }]);
+    const failed = await starting;
+    expect(failed).toMatchObject({ state: "failed", toolCount: null });
+    expect(failed?.problem).toBe(
+      "it stopped before it answered. It wrote: Error: key [API_KEY] and [hidden] refused, password=[credential]",
+    );
+    expect(manager.revision).toBeGreaterThan(before);
+
+    writeFileSync(ready, "");
+    expect(await manager.start("picky")).toMatchObject({ state: "running", toolCount: 1, problem: null });
+    expect(await manager.start("plugins")).toBeUndefined();
+  });
+
+  it("is not held up by a server that writes much", async () => {
+    const loud = script(`
+      if (method === "initialize") {
+        for (let i = 0; i < 40; i++) require("node:fs").writeSync(2, "y".repeat(8000) + "\\n");
+        return { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "loud", version: "1" } } };
+      }
+      if (method === "tools/list") return { result: { tools: [] } };
+      return { error: { code: -32601, message: "no" } };`);
+    expect(await loud.start("t")).toMatchObject({ state: "running", toolCount: 0 });
+    await loud.close();
+  });
+
+  it("says when a server gives no answer, and leaves none behind that does not stop when asked", async () => {
+    const pid = path.join(dir, "pid");
+    const code = `process.on("SIGTERM", () => {});
+      require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(process.pid)); setInterval(() => {}, 1000)`;
+    const quiet = { command: process.execPath, args: ["-e", code] };
+    manager = new McpManager({ servers: { quiet } });
+    expect(await manager.start("quiet", 500)).toMatchObject({
+      state: "starting",
+      problem: "no answer within 0.5 seconds",
+    });
+    const started = Number(readFileSync(pid, "utf8"));
+    expect(started).toBeGreaterThan(0);
+    await manager.close();
+    expect(() => process.kill(started, 0)).toThrow();
+  });
 });
 
 describe("servers at an address", () => {

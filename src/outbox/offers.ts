@@ -1,11 +1,22 @@
 import type { Config, HourRange } from "../core/config.js";
 import { withTransaction, type Db } from "../core/db.js";
-import type { Offer, OfferStatus, OutreachState } from "../http/ui/types.js";
+import type { OfferStatus, OutreachState } from "../http/ui/types.js";
 import { OPERATOR_SOURCES } from "../inbox/store.js";
 import { enqueueOutbox } from "./store.js";
 import { InputError } from "../util/errors.js";
 
-export type { Offer, OfferStatus, OutreachState };
+export type { OfferStatus, OutreachState };
+
+/** A row of the offers table; the UI reads OfferView. */
+export type Offer = {
+  id: number;
+  inbox_id: string;
+  topic: string;
+  message: string;
+  status: OfferStatus;
+  created_at: string;
+  resolved_at: string | null;
+};
 
 /**
  * The outreach budget. offer_help is the only way the agent sends an

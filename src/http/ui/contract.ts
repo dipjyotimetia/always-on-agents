@@ -49,6 +49,7 @@ import {
   type GoalStatusResponse,
   type GoalsResponse,
   type LiveSnapshot,
+  type LocalMcpStartResponse,
   type McpElicitationResponse,
   type McpOauthStartResponse,
   type McpServerResponse,
@@ -783,6 +784,13 @@ export const controlRoutes = {
     path: "/api/mcp/servers/test",
     body: mcpId,
     returns: returns<McpTestResponse>(),
+  }),
+  /** Try a server of mcp.json again. It answers how that went, also when it failed. */
+  startLocalMcpServer: route({
+    method: "POST",
+    path: "/api/mcp/local/:name/start",
+    params: name,
+    returns: returns<LocalMcpStartResponse>(),
   }),
   startMcpOauth: route({
     method: "POST",

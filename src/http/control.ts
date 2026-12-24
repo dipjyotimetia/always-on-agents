@@ -86,6 +86,7 @@ import { testMcpServer } from "../mcp/bridge.js";
 import { submitElicitation } from "../mcp/operator-requests.js";
 import { beginOauth } from "../mcp/sign-in.js";
 import type { BrowserManager } from "../tools/browser.js";
+import type { McpManager } from "../tools/mcp.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
 import { inUse, type ModelSignIns } from "../agent/brains/sign-ins.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
@@ -115,6 +116,7 @@ export type ControlDeps = {
   onEvent?: (() => void) | undefined;
   secrets?: SecretBroker | undefined;
   plugins?: PluginHost | undefined;
+  localMcp?: McpManager | undefined;
   browser?: BrowserManager | undefined;
   activeRuns?: ActiveRuns | undefined;
   signIns?: ModelSignIns | undefined;
@@ -135,7 +137,11 @@ type Handler<R extends Route> = (input: HandlerInput<R>, ctx: Ctx) => ResponseOf
 /** One handler per contract route; a missing route or a wrong response shape fails to compile. */
 const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
   dashboard: (_, { db, config, deps }) =>
-    getDashboardSnapshot(db, config, { plugins: deps.plugins?.notWorking(), updates: deps.releases?.view() }),
+    getDashboardSnapshot(db, config, {
+      plugins: deps.plugins?.notWorking(),
+      updates: deps.releases?.view(),
+      localMcp: deps.localMcp?.status(),
+    }),
   sessions: ({ query }, { db }) => {
     const { rows, nextCursor } = listSessions(db, query.limit, query.cursor, query.q);
     return { sessions: rows, nextCursor };
@@ -578,6 +584,13 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
       ok: true,
       discovered: await testMcpServer(db, body.id, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)),
     })),
+  startLocalMcpServer: async ({ params }, { config, deps }) => {
+    if (config.engine === "claude-agent-sdk")
+      throw new HttpError(409, "the Claude Agent SDK starts these servers itself for each run");
+    const server = await deps.localMcp?.start(params.name, MCP_CALL_TIMEOUT_MS);
+    if (!server) throw new HttpError(404, "no such server in mcp.json");
+    return { ok: true, server };
+  },
   startMcpOauth: ({ body }, { db, actor, origin }) =>
     mcp(async () => {
       const redirectUri = `${origin()}/mcp/oauth/callback`;
@@ -694,6 +707,7 @@ const AUDITED: Changes = {
       .filter(Boolean)
       .join(", "),
   }),
+  startLocalMcpServer: ({ params }) => ({ action: "mcp.start", target: params.name }),
   answerMcpElicitation: ({ body }) => ({ action: "mcp.answer", target: body.id }),
 };
 

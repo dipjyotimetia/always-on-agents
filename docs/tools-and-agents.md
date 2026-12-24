@@ -81,7 +81,7 @@ You see the page as pictures, about one every 1.5 seconds, and your taps and tex
 
 ## MCP servers
 
-List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjson)). They start with the service, their tools appear as `mcp__<server>__<tool>`, and every call defaults to `ask`. A run waits up to 20 seconds for a server that has not started yet, or that does not answer, and goes on without its tools after that. Their output is untrusted and taints the session. A policy rule such as `{ "tool": "mcp__github__*", "decision": "ask" }` can be narrowed or widened per server. For a server that offers resources or prompts, the agent also gets `nightporter_read_resource` and `nightporter_get_prompt`. [Supported standards](standards.md) says which parts of the protocol work.
+List servers in `DATA_DIR/mcp.json` (format in [mcp.json](configuration.md#mcpjson)). They start with the service, their tools appear as `mcp__<server>__<tool>`, and every call defaults to `ask`. A run waits up to 20 seconds for a server that has not started yet, or that does not answer, and goes on without its tools after that. Their output is untrusted and taints the session. A policy rule such as `{ "tool": "mcp__github__*", "decision": "ask" }` can be narrowed or widened per server. For a server that offers resources or prompts, the agent also gets `nightporter_read_resource` and `nightporter_get_prompt`. A server that cannot start is named on the Overview, and the **MCP servers** screen says why. [Supported standards](standards.md) says which parts of the protocol work.
 
 ## Custom agents and fan-out
 
@@ -129,7 +129,7 @@ Add a server under **MCP servers** in the control UI: a name, its address, how t
 
 A run waits up to 20 seconds for a server to list its tools and goes on without them after that. A tool name that is longer than 64 characters with the `mcp_<server>__` prefix, or has a dot or slash in it, is offered under a rewritten name that ends in a short hash; use that name, as the tool-call log shows it, in rules. Of an answer over 16,000 characters the run gets the first 16,000 and a line that says how long it was, also after you approved the call. An answer over 16 MB fails the call.
 
-A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer. When the run ends first, the question goes away.
+A server may also ask you something during a call, if you allow that under **More options**. The question appears on the same page and on the Overview, and the run waits for the answer. The form shows what the server says about each field and the limits it sets, and starts with its defaults; nothing is sent until you press **Send answer**. The words are the server's own, so they are shown as plain text. When the run ends first, the question goes away.
 
 Tokens, client secrets and private keys are encrypted in `runtime.db` with the [vault key](configuration.md#budgets-and-limits) (`VAULT_KEY` or `DATA_DIR/secrets/vault.key`) and are never sent back to the browser. If the key changes, enter them again.
 

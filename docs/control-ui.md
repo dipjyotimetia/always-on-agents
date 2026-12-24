@@ -26,7 +26,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 ### Overview
 
-What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins or webhooks that do not work. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
+What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, and plugins, MCP servers or webhooks that do not work. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
 In the terminal: `nightporter metrics`.
 
@@ -100,7 +100,7 @@ What the agent remembers, file by file. **Edit** corrects a file and **Delete** 
 
 ### MCP servers
 
-Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions.
+Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions. The servers of [`mcp.json`](configuration.md#mcpjson) are listed above them with their state and why one does not run; you can try one again here, and change them in the file.
 
 <img src="assets/mcp-dark.webp" alt="The settings of an MCP server" width="100%">
 

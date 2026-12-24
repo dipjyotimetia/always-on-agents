@@ -70,6 +70,8 @@ export interface Runtime {
   secrets: SecretBroker;
   /** Plugins from DATA_DIR/plugins.json. */
   plugins: PluginHost;
+  /** The servers of DATA_DIR/mcp.json and of plugins, when there are any. */
+  mcp: McpManager | undefined;
   /** Loop heartbeats behind GET /ready. */
   health: Health;
   services(): RunServices;
@@ -141,14 +143,18 @@ export function createRuntime(
   const webhook = config.deliveryWebhookUrl ? createWebhookDelivery(config.deliveryWebhookUrl) : undefined;
   const deliver =
     opts.deliver ?? routeDelivery({ chat: adapters[0], webhook, connectors: [...connectors, ...plugins.connectors()] });
-  const servers = plugins.bundles.withServers(loadMcpConfig(config.mcpConfigPath).servers);
-  const mcp = Object.keys(servers).length > 0 ? new McpManager({ servers }) : undefined;
+  const listed = loadMcpConfig(config.mcpConfigPath).servers;
+  const servers = plugins.bundles.withServers(listed);
+  const mcp =
+    Object.keys(servers).length > 0
+      ? new McpManager({ servers }, { redact: (text) => secrets.redact(text), listed: Object.keys(listed) })
+      : undefined;
   if (mcp) plugins.bundles.serverProblem = (name) => mcp.problemOf(name);
   const browser = config.browser
     ? new BrowserManager(config, { keepOpen: (key) => hasPendingHandover(db, key) })
     : undefined;
   const live = new LiveBus();
-  const changes = new ChangeWatcher(db, config);
+  const changes = new ChangeWatcher(db, config, () => mcp?.revision ?? 0);
   const usesTailscale =
     config.tailscaleUsers.length > 0 ||
     Boolean(config.tailscaleHostname) ||
@@ -175,6 +181,7 @@ export function createRuntime(
       signIns,
       push,
       releases,
+      ...(mcp ? { localMcp: mcp } : {}),
       ...(browser ? { browser } : {}),
       ...(tailscale ? { tailscale } : {}),
     });
@@ -203,6 +210,7 @@ export function createRuntime(
     tailscale,
     secrets,
     plugins,
+    mcp,
     health,
     services,
     startHttp() {

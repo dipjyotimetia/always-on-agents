@@ -754,17 +754,6 @@ export type GoalStatusResponse = { ok: true; goal: Goal };
 
 export type OfferStatus = "sent" | "accepted" | "declined" | "reopened";
 
-/** A row of the offers table (server side); the wire shape is OfferView. */
-export type Offer = {
-  id: number;
-  inbox_id: string;
-  topic: string;
-  message: string;
-  status: OfferStatus;
-  created_at: string;
-  resolved_at: string | null;
-};
-
 /** An offer as the UI reads it. */
 export type OfferView = {
   id: number;
@@ -809,21 +798,13 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 export const JWT_ALGS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"] as const;
 export type JwtAlg = (typeof JWT_ALGS)[number];
 
-export type McpFeatures = {
-  tools: boolean;
-  resources: boolean;
-  prompts: boolean;
-  /** Skills the server offers through the MCP skills extension. */
-  skills: boolean;
-};
+/** Skills are those the server offers through the MCP skills extension. */
+export type McpFeatures = Record<"tools" | "resources" | "prompts" | "skills", boolean>;
 
-export type McpCapabilityConfig = {
-  elicitationForm: boolean;
-  elicitationUrl: boolean;
-  roots: boolean;
-  sampling: boolean;
-  samplingTools: boolean;
-};
+export type McpCapabilityConfig = Record<
+  "elicitationForm" | "elicitationUrl" | "roots" | "sampling" | "samplingTools",
+  boolean
+>;
 
 export type McpRoot = { uri: string; name?: string };
 
@@ -866,11 +847,32 @@ export type PublicMcpServer = {
   lastCheckedAt: string | null;
 };
 
-export type ElicitationField = {
+/** A server that DATA_DIR/mcp.json names and this machine runs. */
+export type LocalMcpServer = {
+  name: string;
+  command: string;
+  /** idle: not started yet, or it exited and starts again when it is next used. */
+  state: "running" | "starting" | "failed" | "idle";
+  toolCount: number | null;
+  /** Why it failed the last time, with the last lines it wrote. It stays while the next try runs. */
+  problem: string | null;
+};
+export type LocalMcpServers = { configPath: string; servers: LocalMcpServer[] };
+export type LocalMcpStartResponse = { ok: true; server: LocalMcpServer };
+
+type Limit = "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems";
+/** What a server allows as an answer. Lengths count characters, `minItems` and `maxItems` the choices made. */
+export type ElicitationLimits = { [K in Limit]?: number } & { format?: "email" | "uri" | "date" | "date-time" };
+
+export type ElicitationField = ElicitationLimits & {
   name: string;
   type: string;
   required: boolean;
   title?: string;
+  /** The server's own words: shown as text only. */
+  description?: string;
+  /** Filled in for the operator to keep or change. An allowed answer; nothing sends it by itself. */
+  default?: string | number | boolean | string[];
   enumValues?: string[];
   /** What to show for each of `enumValues`, when the server named them. */
   enumTitles?: string[];
@@ -960,7 +962,7 @@ export type DashboardSnapshot = {
   /** The newest calls that wait for a decision; metrics.deferredPending counts them all. */
   approvals: ApprovalRow[];
   usage: Pick<UsageResponse, "days" | "totals">;
-  mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[] };
+  mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[]; local: LocalMcpServers };
   goals: { active: number; total: number };
   offers: { open: number };
   /** Skills the agent proposed that wait for a decision. */

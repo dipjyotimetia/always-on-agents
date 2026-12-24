@@ -1269,6 +1269,7 @@ mark {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .grid:has(> .split[data-detail="true"]) > #local-mcp,
   .split[data-detail="true"] > .split-list,
   .split[data-detail="false"] > .split-detail,
   .goals-page[data-detail="true"] > .goals-aside {

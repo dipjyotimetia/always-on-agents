@@ -108,8 +108,10 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `serve` | Start HTTP, worker, scheduler, dispatcher and any chat adapters and connectors. |
 | `once` | Fire due timers, process one worker batch, drain the outbox. |
 | `ingest <json>` | Insert an inbox event. Fields: `source` (default `cli`), `sourceId` (or `id`), `sessionKey`, `payload`. |
-| `followup <secs> [note]` | Create a one-shot follow-up timer. |
+| `followup <secs> [note]` | Create a one-shot follow-up timer. A time under a minute is raised to one minute, and the output says so. |
 | `schedule <secs>` | Create a recurring timer every `<secs>` seconds. |
+| `timer list` | Timers that still have to fire: those of `followup` and `schedule`, and the agent's own follow-ups. Routines are in `routine list`. |
+| `timer cancel <id>` | Cancel one. A routine's timer is refused: pause or delete the routine. |
 | `routine save [--agent <name>] [--skill <skill>] <name> <secs\|cron:EXPR\|@daily> [instruction]` | Create or update a named routine. With `--on <source> [--where <field=value\|field~value>]... [--max-per-hour <n>]` in place of the schedule, it [starts on an event](#start-on-an-event). With `--skill`, the approved skill's instructions go in the run prompt and the instruction is optional. The name `heartbeat` is reserved: use `heartbeat enable`. |
 | `routine list` | List routines. |
 | `routine pause\|resume\|test\|history <name>` | Pause, resume, queue a run now, or show recent runs. |
@@ -152,7 +154,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `wallet transfer <from> <to> <usd> <idempotencyKey> [note]` | Move credits. A `session:` account can hold a purse for later; runs spend `inbox:<id>`. |
 | `secrets check` | Fetch every secret once and report errors, never values. |
 | `secrets audit [limit]` | Show the secret access log (default 50 entries). |
-| `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
+| `doctor [--probe] [--json]` | Check that everything works and say how to fix what does not. Exits 1 on a problem, 0 with warnings only. It starts each server of [`mcp.json`](configuration.md#mcpjson) once, waits up to 15 seconds for it, and ends it again. `--probe` also asks the model provider and each telemetry destination. `--json` prints the checks and the full report. |
 | `service install\|uninstall\|start\|stop\|restart\|status\|logs` | Run the agent as a systemd user service. See [In the background](#in-the-background). |
 | `update [--check] [--rollback]` | Install the newest release, or go back. See [Updates](#updates). |
 | `chatgpt login\|status\|logout` | Use your ChatGPT plan for OpenAI models. See [API key or subscription](configuration.md#api-key-or-subscription). |
@@ -334,7 +336,7 @@ nightporter offers
 nightporter offers reopen tidy-downloads
 ```
 
-The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one.
+The agent can schedule its own one-shot follow-ups with `set_followup`, at least a minute ahead and at most 20 at a time. **Schedules** in the control UI lists them and can cancel one, as do `nightporter timer list` and `nightporter timer cancel <id>`.
 
 ### Start on an event
 

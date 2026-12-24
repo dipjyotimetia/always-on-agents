@@ -13,6 +13,7 @@ import type { PluginHost } from "../plugins/host.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import type { ActiveRuns } from "../core/active-runs.js";
 import type { BrowserManager } from "../tools/browser.js";
+import type { McpManager } from "../tools/mcp.js";
 
 /** What the HTTP server needs from the runtime. */
 export type HandlerDeps = {
@@ -31,6 +32,8 @@ export type HandlerDeps = {
   secrets?: SecretBroker;
   /** Plugins from plugins.json, for the Plugins view. */
   plugins?: PluginHost;
+  /** The servers of mcp.json, for the MCP servers view. */
+  localMcp?: McpManager;
   /** The runs the operator can stop one at a time. */
   activeRuns?: ActiveRuns;
   /** The agent's browser, for the Browser view. */
