@@ -13,6 +13,14 @@ import { revoke, setPassword, verifier } from "../operator/sessions.js";
 import * as z from "zod/mini";
 import { api, issueText, routeUrl, type CallArgs, type Route } from "../http/ui/contract.js";
 
+/** Ctrl-C or Ctrl-D at a hidden question. */
+export class PromptCancelled extends Error {
+  constructor() {
+    super("cancelled");
+    this.name = "PromptCancelled";
+  }
+}
+
 export async function prompt(label: string): Promise<string> {
   if (!process.stdin.isTTY) throw new Error("Use --password-stdin for non-interactive input.");
   const output = new Writable({
@@ -27,6 +35,8 @@ export async function prompt(label: string): Promise<string> {
   process.stderr.write(label);
   try {
     return await rl.question("", { signal: abort.signal });
+  } catch {
+    throw new PromptCancelled();
   } finally {
     rl.close();
     process.stderr.write("\n");
@@ -63,6 +73,7 @@ export async function authCommand(action: AuthAction, options: { passwordStdin?:
     if (action === "revoke-all") {
       revoke(db);
       recordAudit(db, { actor: "cli", action: "operator.sign_out_all" });
+      console.log("Every browser and command line is signed out.");
       return;
     }
     const { current, password } = await passwords(options.passwordStdin === true, action);

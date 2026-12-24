@@ -6,7 +6,7 @@ import { openDb } from "../core/db.js";
 import { buildInfo } from "../core/build-info.js";
 import { chatGptAccount } from "../agent/brains/chatgpt-auth.js";
 import { checkProvider } from "../ops/provider-check.js";
-import { passwords, prompt } from "./remote.js";
+import { passwords, prompt, PromptCancelled } from "./remote.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
@@ -313,8 +313,7 @@ async function createPassword(config: Config): Promise<void> {
   try {
     while (!saved) {
       const { password } = await passwords(false, "setup").catch((error: unknown) => {
-        if (error instanceof Error && error.name === "AbortError")
-          throw new Error("cancelled; run `nightporter init` again to finish");
+        if (error instanceof PromptCancelled) throw new Error("cancelled; run `nightporter init` again to finish");
         console.error(errorMessage(error));
         return { password: undefined };
       });

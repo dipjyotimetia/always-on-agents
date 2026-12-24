@@ -132,7 +132,10 @@ export async function authRoute(
     );
   if (path === "/api/auth/logout") {
     const { token, cli } = credential(req);
-    if (token) revoke(db, token);
+    if (token) {
+      revoke(db, token);
+      log.info("operator_logout");
+    }
     if (!cli) cookie("", 0);
     return reply(200, { ok: true });
   }

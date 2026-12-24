@@ -142,6 +142,21 @@ describe("a home set up with init", () => {
       `${path.join(data(), "policy.json")} is not valid JSON`,
     );
   }, 30_000);
+
+  it("answers auth commands in words, without log lines", async () => {
+    await init("mock");
+    const password = "correct horse battery staple\n";
+    expect(await run(["auth", "setup", "--password-stdin"], password)).toEqual({
+      code: 0,
+      stdout: "Password configured. Previous login sessions revoked.\n",
+      stderr: "",
+    });
+    expect(await run(["auth", "revoke-all"])).toEqual({
+      code: 0,
+      stdout: "Every browser and command line is signed out.\n",
+      stderr: "",
+    });
+  }, 30_000);
 });
 
 describe("update", () => {
