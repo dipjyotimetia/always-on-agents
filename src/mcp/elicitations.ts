@@ -350,6 +350,8 @@ function limitsOf(property: JsonObject): ElicitationLimits {
 /** Whether a server's default is one the operator could have given, and one that a form shows as it is. */
 function isAnswer(field: ElicitationField, value: unknown): value is NonNullable<ElicitationField["default"]> {
   const numeric = field.type === "number" || field.type === "integer";
+  // Without choices, the form has no place for a list.
+  if (field.multiple && !field.enumValues) return false;
   if (
     typeof value !== (numeric ? "number" : field.type === "boolean" ? "boolean" : field.multiple ? "object" : "string")
   )

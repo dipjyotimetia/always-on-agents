@@ -56,7 +56,7 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 Discord repeats what was missed only after a short interruption. After a restart or a longer one, the agent reads the history of the channels it listens in and of its DMs with the allowed users, and queues what you wrote meanwhile, oldest first. A new message waits until that is done.
 
 - The same people and channels count as for a live message. The limit of 20 a minute does not apply, so a long list of missed messages is not cut.
-- It goes back one day and at most 200 messages in a channel, whoever wrote them. When it leaves older ones out, it tells you once.
+- It goes back one day and at most 200 messages in a channel, whoever wrote them. When there is more than that, it tells you once.
 - The first start reads nothing, and neither does a channel that you have just added.
 - **Old commands do nothing.** You may have paused, resumed or decided in the control UI since, so a missed `!stop`, `!resume` or `!untaint` is not carried out; the agent tells you, and you can send it again. A missed `!stop` or `!cancel` still takes back what you wrote before it: those messages are not queued. To pause an agent that Discord cannot reach, use the control UI or `nightporter stop`.
 - Without **Read Message History** in a server channel, the messages missed there are lost. The log says so once (`discord.history_empty` or `discord.history_refused`), and everything else works.

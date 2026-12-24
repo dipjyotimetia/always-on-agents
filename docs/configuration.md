@@ -88,7 +88,7 @@ With systemd, use [a credential sealed to the machine](setup/linux-systemd.md#en
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DATA_DIR` | `data` in [the folder of the installation](#where-files-are-kept), or `./data` when that already holds a database | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
+| `DATA_DIR` | `data` in [the folder of the installation](#where-files-are-kept), or `./data` when that is already in use (it holds a database, a `policy.json` or the vault key) | Runtime state: database, memory, transcripts, operator files. The agent can never read or write it. |
 | `WORKSPACE_DIR` | `workspace` next to `DATA_DIR` | The only folder the agent may write to. It must not contain `DATA_DIR` or sit inside it, also through a link, or lie in a hidden folder. |
 | `FS_READ_ROOTS` | empty | Extra folders the agent may read. The workspace is always readable. An entry that contains `DATA_DIR`, also through a link, stops startup. |
 

@@ -230,8 +230,9 @@ async function ensureStore(config: Config): Promise<boolean> {
     await git(config, ["config", "core.excludesFile", "/dev/null"]);
     mkdirSync(info, { recursive: true });
     writeFileSync(path.join(info, "exclude"), ".git/\nnode_modules/\n");
+    // Only from the start: what was saved under other rules must be restored under them.
+    writeFileSync(path.join(info, "attributes"), AS_THEY_ARE);
   }
-  if (!existsSync(path.join(info, "attributes"))) writeFileSync(path.join(info, "attributes"), AS_THEY_ARE);
   return true;
 }
 

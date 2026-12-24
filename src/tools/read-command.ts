@@ -42,8 +42,11 @@ const OPTIONS: Readonly<Record<string, { letters: string; names: string }>> = {
   },
 };
 
-/** The policy refuses git options that write or run something. This leaves the one that reads any file. */
-const gitOption = (option: string) => !/^-[a-zA-Z0-9]*O/.test(option) && !option.includes("/");
+/**
+ * The policy refuses git options that write or run something. This leaves the one that reads any file, and those,
+ * which git also takes shortened, that make it work in a repository inside this one.
+ */
+const gitOption = (option: string) => !/^-[a-zA-Z0-9]*O|^--(?:su|rec)/.test(option) && !option.includes("/");
 
 function plainOption(program: string, option: string): boolean {
   if (program === "git") return gitOption(option);

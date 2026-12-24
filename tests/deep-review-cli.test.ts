@@ -170,6 +170,22 @@ describe("a home set up with init", () => {
     expect(doctor.stdout).toContain(`Fix: correct broken in ${path.join(data(), "mcp.json")}, then restart the agent`);
   }, 30_000);
 
+  it("ends doctor although what an MCP server started keeps running", async () => {
+    await init("mock");
+    const pid = path.join(root, "helper.pid");
+    const helper = `(sleep 60 & echo $! > ${pid}); exit 1`;
+    writeFileSync(
+      path.join(data(), "mcp.json"),
+      JSON.stringify({ servers: { launcher: { command: "/bin/sh", args: ["-c", helper] } } }),
+    );
+    const begun = Date.now();
+    const doctor = await run(["doctor"]);
+    process.kill(Number(readFileSync(pid, "utf8")));
+    expect(doctor).toMatchObject({ code: 1, stderr: "" });
+    expect(doctor.stdout).toContain("launcher does not start");
+    expect(Date.now() - begun).toBeLessThan(40_000);
+  }, 60_000);
+
   it("answers auth commands in words, without log lines", async () => {
     await init("mock");
     const password = "correct horse battery staple\n";

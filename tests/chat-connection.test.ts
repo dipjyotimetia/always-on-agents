@@ -183,7 +183,7 @@ describe("what was written while the agent was not connected to Discord", () => 
     discord.write("5", "an hour old", { ageMs: HOUR });
     await (await online()).stop();
     expect(texts()).toEqual(["an hour old"]);
-    expect(notices()).toEqual([expect.stringContaining("left out the older ones")]);
+    expect(notices()).toEqual([expect.stringContaining("did not read all")]);
     await online();
     expect(notices()).toHaveLength(1);
   });
@@ -270,6 +270,22 @@ describe("what was written while the agent was not connected to Discord", () => 
     discord.answer = () => undefined;
     await online();
     expect(texts()).toEqual(["live", "missed"]);
+  });
+
+  it("does not report a command as missed that was obeyed while its channel could not be read", async () => {
+    await (await online()).stop();
+    discord.answer = (method, route) =>
+      method === "GET" && route.startsWith("/channels/") ? new Response("down", { status: 500 }) : undefined;
+    const broken = await online();
+    discord.write("5", "!stop", { guild: "g" });
+    await until(() => (whyBlocked(db, config) ?? "").includes("paused"));
+    await settle();
+    await broken.stop();
+    discord.answer = () => undefined;
+    discord.write("5", "missed");
+    await online();
+    expect(texts()).toEqual(["missed"]);
+    expect(notices()).toEqual([]);
   });
 
   it("does not read a channel taken off the list, also while it cannot look up its direct messages", async () => {

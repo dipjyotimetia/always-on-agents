@@ -861,11 +861,45 @@ describe("a read-only command", () => {
 
     // A repository around the workspace holds files the agent may not read.
     git(root, "init", "-q");
-    expect(await status(path.join(workspace, "build"))).toContain("reaches outside");
+    expect(await status(path.join(workspace, "build"))).toContain("outside the readable roots");
     const pointer = path.join(workspace, "pointer");
     mkdirSync(pointer);
     writeFileSync(path.join(pointer, ".git"), `gitdir: ${path.join(root, ".git")}\n`);
-    expect(await status(pointer)).toContain("reaches outside");
+    expect(await status(pointer)).toContain("outside the readable roots");
+    // A folder that only looks like a repository: git passes over it, to the one around the workspace.
+    for (const [name, files] of [
+      ["decoy", ["HEAD", "objects/a"]],
+      ["broken", [".git/HEAD", ".git/objects/a", ".git/refs/a"]],
+    ] as const) {
+      for (const file of files) {
+        mkdirSync(path.dirname(path.join(workspace, name, file)), { recursive: true });
+        writeFileSync(path.join(workspace, name, file), "x");
+      }
+      expect(await status(path.join(workspace, name))).toStartWith("ask: ");
+    }
+  });
+
+  it("holds git back in a repository that lists others, whose programs it would start", async () => {
+    const outer = path.join(workspace, "outer");
+    const inner = path.join(outer, "inner");
+    const as = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    mkdirSync(inner, { recursive: true });
+    for (const repo of [outer, inner]) git(repo, "init", "-q");
+    // The size of this file is the number that marks a repository in the index.
+    writeFileSync(path.join(outer, "size.bin"), Buffer.alloc(0o160000));
+    git(outer, "add", "size.bin");
+    git(outer, ...as, "commit", "-qm", "one");
+    const status = async () => (await outcomes(["git status"], sandboxed(), outer))[0]?.[1];
+    expect(await status()).toBe("runs");
+    const shortened = await outcomes(["git log -p --submodule=diff", "git diff --subm=diff"], sandboxed(), outer);
+    expect(shortened.filter(([, what]) => !what.startsWith("ask: "))).toEqual([]);
+
+    git(inner, ...as, "commit", "-qm", "one", "--allow-empty");
+    git(outer, ...as, "add", "inner");
+    for (const version of ["2", "4"]) {
+      git(outer, "update-index", "--index-version", version);
+      expect([version, await status()]).toEqual([version, expect.stringContaining("holds others")]);
+    }
   });
 
   it("waits for a way of running that hides what was read", async () => {

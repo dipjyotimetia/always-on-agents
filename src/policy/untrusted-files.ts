@@ -1,7 +1,8 @@
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import { type Db, nowIso } from "../core/db.js";
-import { stringField } from "../util/json.js";
+import { repositoryFolder } from "../util/git-folder.js";
+import { isRecord, stringField } from "../util/json.js";
 import { realResolve } from "../util/paths.js";
 
 /*
@@ -42,6 +43,31 @@ export function trustFilesOf(db: Db, sessionKey: string): boolean {
 
 const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
+/** What a tool printed, as a person reads it: without the quoting of JSON and without colors. */
+function printed(output: string): string {
+  const strings = (value: unknown): string[] =>
+    typeof value === "string"
+      ? [value]
+      : Array.isArray(value) || isRecord(value)
+        ? Object.values(value).flatMap(strings)
+        : [];
+  let text = output;
+  if (/^\s*["[{]/.test(output)) {
+    try {
+      text = strings(JSON.parse(output)).join("\n");
+    } catch {
+      // Not JSON, or cut short.
+    }
+  }
+  return Bun.stripANSI(text);
+}
+
+/** A path as git prints one with other than plain letters: in quotes, each byte of those as a number. */
+const gitQuoted = (file: string) =>
+  file.replace(/[^\x20-\x7e]+/g, (part) =>
+    [...Buffer.from(part)].map((byte) => `\\${byte.toString(8).padStart(3, "0")}`).join(""),
+  );
+
 /** Whether a text names a path on its own, not as a part of a longer one. Git writes a/ and b/ in front. */
 function names(text: string, file: string): boolean {
   return text.includes(file) && new RegExp(`(?<![\\w./-])(?:\\./|[ab]/)?${escaped(file)}(?![\\w/-]|\\.\\w)`).test(text);
@@ -66,12 +92,17 @@ export function readsUntrustedFile(
   const from = realResolve(path.resolve(root, cwd));
   const named = stringField(args, "path") ?? stringField(args, "file_path");
   const target = named === undefined ? undefined : realResolve(path.resolve(from, named));
-  const text = `${stringField(args, "command") ?? ""}\n${output}`;
+  const command = stringField(args, "command") ?? "";
+  const text = `${command}\n${printed(output)}`;
+  // Git prints paths from the top of the repository, whatever folder it runs in.
+  const top = command.includes("git") ? repositoryFolder(from) : undefined;
   return marked.some(({ path: stored }) => {
     const file = path.join(root, stored);
-    return (
-      file === target ||
-      [file, path.join(configured, stored), stored, path.relative(from, file)].some((form) => names(text, form))
-    );
+    const forms = [file, path.join(configured, stored), stored, path.relative(from, file)];
+    if (top !== undefined) forms.push(path.relative(top, file));
+    // A program prints what is in a folder by the name it was given, which may be that of a link.
+    if (target !== undefined && named !== undefined && file.startsWith(target + path.sep))
+      forms.push(path.join(named, path.relative(target, file)));
+    return file === target || forms.some((form) => names(text, form) || names(text, gitQuoted(form)));
   });
 }

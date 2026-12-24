@@ -21,12 +21,14 @@ const MAX_AGE_MS = 24 * 60 * 60_000;
 /** Pages of 100 messages read in one channel, the newest first. */
 const MAX_PAGES = 2;
 const TRIES = 4;
-const REQUEST_MS = 15_000;
-/** The longest wait Discord may ask for before a channel is left for later. */
-const LONGEST_WAIT_MS = 60_000;
+export const REQUEST_MS = 15_000;
+/** The longest wait Discord may ask for before a channel is left for later: new messages wait too. */
+const LONGEST_WAIT_MS = 10_000;
 /** When channels that could not be read are tried again. */
 const AGAIN_MS = 5 * 60_000;
 const PREFIX = "discord_seen:";
+const ANSWERED = "discord_answered";
+const MAX_ANSWERED = 200;
 
 /** Commands that change how the agent works, so the operator must know that they did nothing. */
 const TOLD = new Set(["stop", "resume", "untaint"]);
@@ -48,6 +50,7 @@ export type CatchUpOptions = {
 /** After a restore: what was seen since the backup is not in this inbox, and must not be done twice. */
 export function forgetDiscordPlaces(db: Db): void {
   forgetUnder(db, PREFIX);
+  forget(db, ANSWERED);
 }
 
 type History = { messages: DiscordMessage[]; last: string; leftOut: boolean };
@@ -60,8 +63,11 @@ export class CatchUp {
   private readonly followed: Set<string>;
   /** Channels that could not be read yet. Their place stays, so that the next try starts there. */
   private readonly behind = new Set<string>();
-  /** Live messages that were answered at once and are no events, so that the history does not bring them back. */
-  private readonly answeredIds = new Set<string>();
+  /**
+   * Live messages that were answered at once and are no events, so that the history does not bring them back.
+   * Kept over a restart while a channel's place stays behind them.
+   */
+  private readonly answeredIds: Set<string>;
   /** The last live message of each channel: they can be done with in another order than they came. */
   private readonly live = new Map<string, string>();
   private retrying = false;
@@ -71,6 +77,7 @@ export class CatchUp {
   constructor(opts: CatchUpOptions) {
     this.opts = opts;
     this.followed = new Set(opts.channels);
+    this.answeredIds = new Set(readKept(opts.db, ANSWERED)?.split(",") ?? []);
   }
 
   /** At a new connection. What arrives on it waits in `caughtUp` until the older messages are queued. */
@@ -93,7 +100,12 @@ export class CatchUp {
   /** A live message that is answered at once: a command, or a file without text. */
   answered(message: DiscordMessage): Promise<void> {
     this.answeredIds.add(message.id);
+    if (this.behind.size > 0) this.keepAnswered();
     return this.seen(message, true);
+  }
+
+  private keepAnswered(): void {
+    keep(this.opts.db, ANSWERED, [...this.answeredIds].slice(-MAX_ANSWERED).join(","));
   }
 
   /** Remember a live message as the last one seen. OURS is one from an allowed person, whose DMs are followed too. */
@@ -142,8 +154,13 @@ export class CatchUp {
       this.followed.add(channel);
       keep(db, `${PREFIX}${channel}`, id);
     }
-    if (this.behind.size === 0) this.answeredIds.clear();
-    else this.again(signal);
+    if (this.behind.size === 0) {
+      this.answeredIds.clear();
+      forget(db, ANSWERED);
+    } else {
+      this.keepAnswered();
+      this.again(signal);
+    }
   }
 
   private again(signal: AbortSignal): void {
@@ -244,8 +261,8 @@ export class CatchUp {
       ...(words.length > wanted.length ? ["I left out what you wrote before !stop or !cancel."] : []),
       ...(leftOut
         ? [
-            "I was away for some of your messages on Discord and left out the older ones: " +
-              "those from more than a day ago, or before the last 200 in a channel. Send again what still matters.",
+            "I was away from Discord and did not read all that was written there since: I go back one day, " +
+              "and 200 messages in a channel. If you wrote to me before that and it still matters, send it again.",
           ]
         : []),
     ];

@@ -579,7 +579,9 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.keyboard.type("Keep the log until Friday.");
   await shot(page, "action-deny-reason", false);
   await refused.getByRole("button", { name: "Deny and tell the agent" }).click();
-  await page.getByText("Keep the log until Friday.").first().waitFor({ timeout: 8_000 });
+  await refused.waitFor({ state: "detached", timeout: 8_000 });
+  await page.locator("tr", { hasText: "ui:disk" }).first().locator("summary").click();
+  await page.getByText("You said: Keep the log until Friday.").waitFor({ timeout: 8_000 });
   await page.goto(`${base}/ui#/sessions/ui%3Adisk`);
   await page
     .locator(".msg-user", { hasText: "You denied the pending action: Keep the log until Friday." })
@@ -607,7 +609,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByText("Acme bills on the 3rd.").waitFor({ timeout: 4_000 });
   writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
   await page.goto(`${base}/ui#/memory/notes/old.md`);
-  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await toast("Deleted notes/old.md");
   if (existsSync(path.join(runtime.config.memoryDir, "notes/old.md"))) fail("memory: the file is still there");
@@ -683,7 +685,8 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // A server of mcp.json that does not start: said on the Overview, and tried again once its cause is gone.
   await page.goto(`${base}/ui#/overview`);
   await settle(page);
-  await page.getByText("MCP server notebook could not start").waitFor({ timeout: 8_000 });
+  await page.getByRole("button", { name: /^Show all/ }).click();
+  await page.locator(".notice", { hasText: "MCP server notebook could not start" }).waitFor({ timeout: 8_000 });
   await page.goto(`${base}/ui#/mcp`);
   await settle(page);
   const local = page.getByRole("region", { name: "On this machine" });
@@ -1051,7 +1054,9 @@ async function findUpdate(page: Page, base: string): Promise<void> {
   await panel.getByText("Start in half the time").waitFor({ timeout: 4_000 });
   if (await panel.getByText("hidden smoke text").count()) fail("updates: shows the download table");
   await page.goto(`${base}/ui#/overview`);
-  await page.getByText("Version 99.1.0 is available").waitFor({ timeout: 8_000 });
+  // The notice, not the message that the check just showed. It is the last one, and only the first few show.
+  await page.getByRole("button", { name: /^Show all/ }).click();
+  await page.locator(".notice", { hasText: "Version 99.1.0 is available" }).waitFor({ timeout: 8_000 });
   await page.locator(".sidebar").getByText("Update available").waitFor({ timeout: 4_000 });
 }
 
@@ -1415,6 +1420,9 @@ async function main(): Promise<number> {
       }
       if (size.name === "desktop") {
         await page.reload();
+        // A request that is still on its way when the session ends would log its 401.
+        await page.locator(".pill", { hasText: "Live feed" }).waitFor({ timeout: 8_000 });
+        await settle(page);
         await page.getByRole("button", { name: "Sign out" }).click();
         await page.getByLabel("Password").waitFor();
         await page.reload();

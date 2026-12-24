@@ -8,7 +8,7 @@ import { DeliveryRejected, DeliveryUnreachable, throwIfUnreachable, type Deliver
 import { z } from "zod";
 import { Link } from "../links.js";
 import { approvalCard } from "./approval-card.js";
-import { CatchUp } from "./catch-up.js";
+import { CatchUp, REQUEST_MS } from "./catch-up.js";
 import { definitelyRefused, DiscordClient, DiscordHttpError, MESSAGE_LENGTH } from "./client.js";
 import { handleCommand } from "./commands.js";
 import { runGateway } from "./gateway.js";
@@ -150,7 +150,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     // Discord also turns a long paste into a file. Without an answer it would look as if the agent had read it.
     if (isBareFile(message)) {
       const answer = "I cannot open files sent here. Send me what matters in it as text.";
-      await client.send(message.channel_id, answer, {}, stop);
+      // Newer messages may wait for this.
+      const limit = AbortSignal.timeout(REQUEST_MS);
+      await client.send(message.channel_id, answer, {}, stop ? AbortSignal.any([stop, limit]) : limit);
       return;
     }
     insertEvent(opts.db, {

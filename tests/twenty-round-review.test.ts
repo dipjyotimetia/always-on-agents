@@ -495,9 +495,10 @@ describe("MCP servers", () => {
         e: { type: "boolean", default: "true" },
         f: { type: "string", format: "date", default: "soon" },
         g: { type: "boolean", default: true },
+        h: { type: "array", items: { type: "string" }, default: ["not shown"] },
       }),
     )[0]?.fields?.map((field) => field.default);
-    expect(defaults).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, true]);
+    expect(defaults).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, true, undefined]);
   });
 
   it("may be on this machine's IPv6 address", () => {

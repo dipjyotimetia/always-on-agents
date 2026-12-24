@@ -366,9 +366,9 @@ function fileTrustHook({ opts: { db, config, sessionKey }, taint }: SdkRun): Hoo
     }
     if (input.tool_name !== "Bash" && !READ_TOOLS.has(input.tool_name)) return {};
     const output = input.hook_event_name === "PostToolUse" ? JSON.stringify(input.tool_response ?? null) : input.error;
+    const command = stringField(args, "command") ?? "";
     // A command may name a file in a way that its text does not show, such as through a link.
-    const named =
-      input.tool_name === "Bash" ? namedPaths(stringField(args, "command") ?? "").map((file) => ({ path: file })) : [];
+    const named = input.tool_name === "Bash" ? namedPaths(command).map((file) => ({ path: file, command })) : [];
     if (
       [args, ...named].some(
         (reads) =>

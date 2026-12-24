@@ -76,12 +76,13 @@ export function homeDir(): string {
 }
 
 /**
- * The data without DATA_DIR: that of the native installation, where `init` puts it too. A ./data that already
- * holds a database comes first, because it was the default once.
+ * The data without DATA_DIR: that of the native installation, where `init` puts it too. A ./data that is in use comes
+ * first, because it was the default once: also when only its database was removed.
  */
 export function defaultDataDir(): string {
   const here = path.resolve("data");
-  return existsSync(path.join(here, "runtime.db")) ? here : path.join(homeDir(), "data");
+  const used = ["runtime.db", "policy.json", path.join("secrets", "vault.key")];
+  return used.some((name) => existsSync(path.join(here, name))) ? here : path.join(homeDir(), "data");
 }
 
 /** The workspace without WORKSPACE_DIR. */

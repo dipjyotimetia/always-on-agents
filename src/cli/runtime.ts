@@ -12,6 +12,7 @@ import { trustsServeHeaders } from "../http/auth.js";
 import { vaultKeyPath } from "../core/sealed-file.js";
 import { listVault } from "../vault/store.js";
 import { inboxAccount, walletView } from "../wallet/ledger.js";
+import { abortable } from "../util/abort.js";
 import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
 import { databaseSummary } from "./data.js";
@@ -32,7 +33,7 @@ type Runtime = ReturnType<typeof createRuntime>;
 async function withRuntime(fn: (runtime: Runtime, signal: AbortSignal) => Promise<void> | void): Promise<void> {
   const runtime = createRuntime();
   const ac = new AbortController();
-  const shutdown = () => ac.abort();
+  const shutdown = () => ac.abort(new Error("stopped"));
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   try {
@@ -132,11 +133,18 @@ function reportNoStart(json: boolean): boolean {
 }
 
 export const doctor = async (options: { probe?: boolean; json?: boolean }) => {
-  if (!reportNoStart(options.json === true)) await fullDoctor(options);
+  try {
+    if (!reportNoStart(options.json === true)) await fullDoctor(options);
+  } catch (error) {
+    console.error(`error: ${errorMessage(error)}`);
+    process.exitCode = 1;
+  }
+  // What an MCP server started may still hold its pipes, which would keep this command from ending.
+  process.stdout.write("", () => process.exit());
 };
 
 const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
-  withRuntime(async (runtime) => {
+  withRuntime(async (runtime, signal) => {
     const probeExporters = options.probe === true;
     const sandbox = resolveSandbox(runtime.config);
     let probe = "skipped";
@@ -186,7 +194,7 @@ const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
       pluginProblems: runtime.plugins.problems,
       skillProblems: skills.problems.map((item) => `${item.name}: ${item.problem}`),
       webhookProblems: await webhookProblems(runtime),
-      mcpServers: await startMcpServers(runtime),
+      mcpServers: await startMcpServers(runtime, signal),
     });
     const ok = !checks.some((check) => check.status === "fail");
     if (!ok) process.exitCode = 1;
@@ -269,10 +277,12 @@ export const system = () =>
   });
 
 /** Closing the runtime ends them again. */
-async function startMcpServers({ mcp }: Runtime) {
+async function startMcpServers({ mcp }: Runtime, signal: AbortSignal) {
   if (!mcp) return [];
   mcp.quiet = true;
-  const started = await Promise.all(mcp.status().map(({ name }) => mcp.start(name, MCP_START_MS)));
+  const started = await abortable(signal, () =>
+    Promise.all(mcp.status().map(({ name }) => mcp.start(name, MCP_START_MS))),
+  );
   return started.filter((server) => server !== undefined);
 }
 

@@ -147,7 +147,7 @@ describe("stdio servers", () => {
        });`,
     );
     const servers = {
-      picky: { command: process.execPath, args: [file], env: { API_KEY: "a-key-of-its-own" } },
+      picky: { command: process.execPath, args: [file], env: { PART: "a-key-of", API_KEY: "a-key-of-its-own" } },
       plugins: { command: "of-a-plugin" },
     };
     const redact = (text: string) => text.replaceAll("known-secret", "[hidden]");

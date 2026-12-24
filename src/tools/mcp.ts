@@ -351,7 +351,8 @@ export class McpManager {
   /** Without the secrets this program knows, those the server was given, and what looks like one. */
   private safe(text: string, env: Record<string, string>): string {
     let out = this.#redact(withoutHidden(Bun.stripANSI(text)));
-    for (const [key, value] of Object.entries(env))
+    // The longest first: a value may start with another.
+    for (const [key, value] of Object.entries(env).sort((a, b) => b[1].length - a[1].length))
       if (key !== "PATH" && value.length >= MIN_HIDDEN) out = out.replaceAll(value, `[${key}]`);
     return applyRules(out, CREDENTIALS);
   }

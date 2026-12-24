@@ -166,6 +166,12 @@ describe("commands before init", () => {
     expect(pending("b")).toEqual({ stopPath: path.join(here, "a", "data", "STOP"), pending: 1 });
   });
 
+  it("keep to a ./data whose database was removed, with the policy in it", () => {
+    mkdirSync(path.join(dir, "a", "data"), { recursive: true });
+    writeFileSync(path.join(dir, "a", "data", "policy.json"), "{}");
+    expect(pending("a").stopPath).toBe(path.join(realpathSync(dir), "a", "data", "STOP"));
+  });
+
   it("say which folder cannot be written and what to set", () => {
     writeFileSync(path.join(dir, "home"), "a file");
     for (const args of [["metrics"], init]) {
