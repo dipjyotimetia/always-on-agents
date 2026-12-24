@@ -104,7 +104,8 @@ export function finishOutboxAttempt(
   const now = nowIso();
   const status =
     result.type === "uncertain" ? "failed" : result.type === "failed" && result.retry ? "pending" : result.type;
-  const meta = recordOrEmpty(tryParseJson(row.meta));
+  // What went wrong at an earlier try is over.
+  const { error: _error, refusals: _refusals, ...meta } = recordOrEmpty(tryParseJson(row.meta));
   if (result.type === "uncertain") Object.assign(meta, { uncertain: true, uncertainAt: now });
   if (result.type === "failed" && result.refusals > 0) Object.assign(meta, { refusals: result.refusals });
   const updated = db
@@ -116,7 +117,7 @@ export function finishOutboxAttempt(
       status,
       now,
       result.type === "sent" ? now : null,
-      result.type === "sent" ? row.meta : JSON.stringify({ ...meta, error: result.reason }),
+      JSON.stringify(result.type === "sent" ? meta : { ...meta, error: result.reason }),
       row.id,
       row.attempts,
       row.updated_at,

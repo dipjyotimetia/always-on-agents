@@ -358,6 +358,10 @@ describe("what the agent sends while Discord has trouble", () => {
     notify("three");
     await dispatch();
     expect(discord.posted.map((item) => item.content)).toEqual(["elsewhere", "one", "two", "three"]);
+    // The failure that is over does not stay on a message that arrived.
+    expect(db.query("SELECT DISTINCT json_extract(meta, '$.error') AS error FROM outbox").all()).toEqual([
+      { error: null },
+    ]);
   });
 
   it("does not wait behind a message that Discord refuses", async () => {
