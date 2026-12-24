@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { shellOnlySettings } from "../src/cli/settings.js";
-import { renderUnits } from "../src/cli/service.js";
+import { renderUnits } from "../src/cli/service-systemd.js";
 import { assertProxy, describeProxy, networkEnv, proxyFor, applyProxy, webSocketProxy } from "../src/core/proxy.js";
 import { startEgressProxy } from "../src/tools/egress.js";
 import { fetchChecked } from "../src/tools/web.js";

@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { expireDeferredCalls } from "../permissions/defer.js";
+import { trimServiceLog } from "../ops/service-log.js";
 import { pruneHistory } from "../ops/retention.js";
 import path from "node:path";
 import { sweepAbandonedJobs } from "../tools/workspace.js";
@@ -43,6 +44,11 @@ export async function keepHouse(db: Db, config: Config, signal: AbortSignal): Pr
         log.warn("retention.failed", { error: errorMessage(error) });
       }
       reportAbandonedJobs(db, config);
+      try {
+        trimServiceLog();
+      } catch (error) {
+        log.warn("service_log.trim_failed", { error: errorMessage(error) });
+      }
     }
     await delay(Math.max(config.schedulerIntervalMs, 5_000), undefined, { signal }).catch((error: unknown) => {
       if (!signal.aborted) throw error;

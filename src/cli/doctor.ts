@@ -341,7 +341,9 @@ function sandboxChecks({ config, installation, sandbox, sandboxProbe }: DoctorFa
         ? "allow it user namespaces, or keep approving commands: docs/setup/sandboxes.md"
         : config.sandbox === "none"
           ? "set SANDBOX=auto"
-          : "install bubblewrap (sudo apt install bubblewrap)",
+          : installation.platform === "linux"
+            ? "install bubblewrap (sudo apt install bubblewrap)"
+            : "keep approving commands, or run the agent in Docker with SANDBOX=bwrap: docs/setup/macos.md",
     });
   } else {
     const works = /hidden|succeeded/.test(sandboxProbe);

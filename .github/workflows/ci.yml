@@ -111,6 +111,173 @@ jobs:
             echo "compose.langfuse.yaml accepted missing secrets"; exit 1
           fi
 
+  service:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux service (systemd)
+            runner: ubuntu-latest
+          - name: macOS tests and service (launchd)
+            runner: macos-15
+    env:
+      BRAIN: mock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Build the executable
+        run: bun run build:native --outfile dist/native/nightporter
+      - name: Run tests
+        if: runner.os == 'macOS'
+        run: |
+          brew install ripgrep
+          bun run test
+      - name: Setup script with the Bash of macOS
+        if: runner.os == 'macOS'
+        run: |
+          dir="$(mktemp -d)"
+          /bin/bash scripts/setup.sh --no-start --yes --provider mock --dir "$dir" </dev/null
+          test "$(stat -f %Lp "$dir/.env")" = 600
+      - name: Install, crash, restart, refresh, stop and remove the background service
+        env:
+          BRAIN: ""
+        run: |
+          # A runner job is no login session; give its user the systemd one that a login has.
+          if [ "$(uname)" = Linux ]; then
+            sudo loginctl enable-linger "$USER"
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          fi
+          bun scripts/service-smoke.ts dist/native/nightporter
+
+  distributions:
+    name: Executable on other Linux distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Build the executable and lay it out like a release
+        run: |
+          bun run build:ui
+          bun scripts/build-native.ts --target bun-linux-x64-baseline --version 9.9.9 --outfile release/download/v9.9.9/nightporter-9.9.9-linux-amd64
+          cd release/download/v9.9.9 && sha256sum nightporter-* > SHA256SUMS
+      - name: install.sh and first setup as a normal user
+        run: |
+          set -euo pipefail
+          for image in ubuntu:20.04 debian:11 debian:13 fedora:latest archlinux:latest opensuse/leap:latest; do
+            echo "::group::$image"
+            docker run --rm -v "$PWD:/repo:ro" "$image" sh -euc '
+              if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -qq -y curl ca-certificates >/dev/null
+              elif ! command -v curl >/dev/null; then echo "no curl here"; exit 1; fi
+              echo "me:x:1234:1234::/home/me:/bin/sh" >> /etc/passwd
+              mkdir -p /home/me && chown 1234:1234 /home/me
+              command -v setpriv >/dev/null
+              setpriv --reuid 1234 --regid 1234 --clear-groups env HOME=/home/me \
+                NIGHTPORTER_RELEASE_BASE=file:///repo/release NIGHTPORTER_VERSION=9.9.9 NIGHTPORTER_NO_INIT=1 \
+                sh -euc "bash /repo/scripts/install.sh
+                  cd /home/me
+                  .local/bin/nightporter init --non-interactive --provider mock
+                  .local/bin/nightporter doctor"'
+            echo "::endgroup::"
+          done
+      - name: Alpine is told to use Docker
+        run: |
+          out="$(docker run --rm -v "$PWD:/repo:ro" alpine:3.22 sh -c 'apk add -q bash curl && adduser -D me && su me -c "bash /repo/scripts/install.sh"' 2>&1 || true)"
+          echo "$out"
+          grep -q "no glibc" <<<"$out"
+
+  windows:
+    name: Windows (WSL 2)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Scripts keep Unix line endings in a Windows checkout
+        shell: bash
+        run: if git ls-files --eol | grep 'w/crlf'; then exit 1; fi
+      - name: Directly on Windows, the agent refuses and the remote commands work
+        shell: bash
+        run: |
+          bun src/cli.ts version
+          if bun src/cli.ts serve 2>serve.txt; then exit 1; fi
+          grep 'WSL 2' serve.txt
+          bun src/cli.ts whoami --server http://127.0.0.1:9 2>&1 | tee whoami.txt || true
+          if grep -q 'WSL 2' whoami.txt; then exit 1; fi
+      - name: The installer says what is missing before there is a distribution
+        run: |
+          $said = try { & ./scripts/install.ps1 *>&1 | Out-String } catch { "$_" }
+          $said
+          if ($said -notmatch 'wsl --install') { exit 1 }
+          exit 0
+      - name: Ubuntu in WSL 2, as wsl --install leaves it
+        run: |
+          wsl --update
+          wsl --version
+          wsl --install -d Ubuntu --no-launch --web-download
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ubuntu.exe install --root 2>$null
+          wsl -d Ubuntu -u root --exec useradd -m -s /bin/bash -G sudo me
+          wsl --manage Ubuntu --set-default-user me
+          wsl --shutdown
+          wsl -l -v
+          wsl -d Ubuntu --exec id
+          wsl -d Ubuntu --exec cat /etc/wsl.conf
+      - name: Build the executable and lay it out like a release
+        shell: bash
+        run: |
+          bun run build:ui
+          bun scripts/build-native.ts --target bun-linux-x64-baseline --version 9.9.9 --outfile release/download/v9.9.9/nightporter-9.9.9-linux-amd64
+          cd release/download/v9.9.9 && sha256sum nightporter-* > SHA256SUMS
+      - name: Install with install.ps1, run in the background and reach it from Windows
+        run: |
+          $repo = "$(wsl -d Ubuntu --exec wslpath ($PWD.Path -replace '\\', '/'))".Trim()
+          $env:NIGHTPORTER_INSTALL_URL = "file://$repo/scripts/install.sh"
+          $env:NIGHTPORTER_RELEASE_BASE = "file://$repo/release"
+          $env:NIGHTPORTER_VERSION = '9.9.9'
+          $env:NIGHTPORTER_NO_INIT = '1'
+          & ./scripts/install.ps1
+          wsl -d Ubuntu --cd '~' --exec .local/bin/nightporter init --non-interactive --provider mock
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          wsl -d Ubuntu --cd '~' --exec .local/bin/nightporter service install
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & ./scripts/install.ps1
+          Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run | Select-Object Nightporter
+          # Longer than an idle distribution and an idle WSL last, with no terminal open.
+          Start-Sleep 120
+          curl.exe -fsS http://localhost:8787/ready
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          wsl -d Ubuntu --cd '~' --exec .local/bin/nightporter doctor
+      - name: Show the logs of the agent
+        if: failure()
+        run: wsl -d Ubuntu --cd '~' --exec .local/bin/nightporter service logs
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest

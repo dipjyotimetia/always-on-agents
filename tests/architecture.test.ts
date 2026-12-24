@@ -213,7 +213,7 @@ const RESERVED: readonly { module: RegExp; files: readonly string[]; instead: st
     module: /^node:child_process$/,
     files: [
       "src/tools/{checkpoint,docker,fs,process,sandbox}.ts",
-      "src/cli/{service,service-state}.ts",
+      "src/cli/{service,service-manager}.ts",
       "src/ops/{auto-backup,update}.ts",
     ],
     instead: "run commands through runCommand in src/tools/sandbox.ts",
