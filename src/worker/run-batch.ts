@@ -14,7 +14,7 @@ import { genAiProvider } from "../ops/telemetry/genai.js";
 import { recordRunMetric } from "../ops/telemetry/metrics.js";
 import { span, type SpanHandle } from "../ops/telemetry/spans.js";
 import { errorMessage } from "../util/errors.js";
-import { type FailureKind, failureKind } from "../util/failures.js";
+import { type FailureKind, failureKind, ranOutOfTime } from "../util/failures.js";
 import { stringField } from "../util/json.js";
 import {
   costMicros,
@@ -259,7 +259,10 @@ async function runEngine(run: BatchRun, runSpan: SpanHandle, tally: Tally): Prom
         tally.committed = outcome;
         if (outcome.type === "error") {
           tally.failed = true;
-          settleFailure(run, tally, outcome.error, failureKind(outcome.error));
+          const kind = failureKind(outcome.error);
+          // A model that did not answer until the time was up may do so later.
+          const silent = tally.tokensIn + tally.tokensOut === 0 && ranOutOfTime(outcome.error);
+          settleFailure(run, tally, outcome.error, silent ? "error" : kind);
         } else {
           markEventsDone(db, ids);
         }

@@ -128,6 +128,40 @@ describe("runtime reliability", () => {
     );
   });
 
+  it("does not start over after a run used up its time, and keeps what it did in the conversation", async () => {
+    let calls = 0;
+    const brain: Brain = {
+      async complete({ messages }) {
+        calls += 1;
+        if (calls === 1)
+          return {
+            type: "tool_calls",
+            toolCalls: [{ id: "w", name: "write_file", arguments: { path: "a.md", content: "x" } }],
+            usage: { inputTokens: 10, outputTokens: 5 },
+          };
+        if (calls === 2) return await new Promise(() => {});
+        return { type: "message", content: JSON.stringify(messages.slice(1)) };
+      },
+    };
+    runtime = createRuntime({ config: { ...config(), maxWallMsPerRun: 1_000 }, brain });
+    const say = (text: string) =>
+      insertEvent(runtime.db, { source: "operator", sourceId: text, sessionKey: "ui:a", payload: { text } });
+    say("long work");
+    await runtime.runOnce();
+    const [event] = runtime.db
+      .query<{ status: string; attempts: number; last_error: string }, []>("SELECT * FROM events")
+      .all();
+    expect(event).toMatchObject({ status: "dead", attempts: 1 });
+    expect(event?.last_error).toBe("the run did not finish within 1 s, the limit in MAX_WALL_MS_PER_RUN");
+    expect(runtime.db.query<{ body: string }, []>("SELECT body FROM outbox").get()?.body).toContain("within 1 s");
+    say("go on");
+    await runtime.runOnce();
+    const next = runtime.db.query<{ transcript_json: string }, []>("SELECT transcript_json FROM sessions").get();
+    expect(next?.transcript_json).toContain("long work");
+    expect(next?.transcript_json).toContain("a.md");
+    expect(next?.transcript_json).toContain("This run reached its time limit before it finished.");
+  });
+
   it("preserves editable routines, pause state and per-routine history", async () => {
     const calls: string[] = [];
     const brain: Brain = {
