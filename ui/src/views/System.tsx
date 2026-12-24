@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { ExposureReport, ExposureSeverity, SystemStatus } from "../../../src/http/ui/types.js";
 import { DataTable } from "../components/DataTable.js";
 import { loadTone, Meter } from "../components/Meter.js";
+import { Updates } from "../components/Updates.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Badge, Hint, KeyValue, Panel, Skeleton, Stat, Stats, StatusBadge } from "../components/primitives.js";
 import { ago, bytes, count, dur, plural, tokens, type Tone } from "../lib/format.js";
@@ -296,7 +297,7 @@ function RemoteAccess({ report }: { report: ExposureReport }) {
 export function System({ route }: ViewProps) {
   const system = useSystem();
   const ready = system.data !== undefined;
-  // The Remote access figure links to its panel; hash routes leave no room for a plain anchor.
+  // Links lead to one panel, such as Remote access; hash routes leave no room for a plain anchor.
   useEffect(() => {
     if (ready && route.param) document.getElementById(route.param)?.scrollIntoView({ block: "start" });
   }, [ready, route.param]);
@@ -305,6 +306,7 @@ export function System({ route }: ViewProps) {
       {(s) => (
         <div className="grid">
           <Overview s={s} />
+          <Updates />
           <div className="grid cols-even">
             <Host s={s} />
             <Agent s={s} />

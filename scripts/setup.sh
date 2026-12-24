@@ -20,7 +20,8 @@ set -euo pipefail
 
 NIGHTPORTER_REPO="${NIGHTPORTER_REPO:-dipjyotimetia/nightporter}"
 # Set explicitly to pin the downloaded files; otherwise a versioned image
-# (X.Y.Z or X.Y.Z-nobrowser) selects the matching vX.Y.Z files, else main.
+# (X.Y.Z or X.Y.Z-nobrowser) selects the matching vX.Y.Z files, latest those of
+# the newest release, and anything else main.
 NIGHTPORTER_REF_EXPLICIT="${NIGHTPORTER_REF:-}"
 NIGHTPORTER_REF="${NIGHTPORTER_REF:-main}"
 NIGHTPORTER_DEFAULT_IMAGE_REPO="ghcr.io/dipjyotimetia/nightporter"
@@ -670,12 +671,24 @@ image_release() {
   if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf '%s' "$tag"; fi
 }
 
+# The release that `latest` images belong to; nothing before the first one, or offline.
+latest_release() {
+  local url
+  have curl || return 0
+  url="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$NIGHTPORTER_REPO/releases/latest" </dev/null 2>/dev/null)" || return 0
+  if [[ "$url" =~ /tag/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+
 # Download the compose files of the selected release rather than main, so a
-# pinned runtime never runs with unreviewed files from the development branch.
+# released runtime never runs with unreviewed files from the development branch.
 select_files_ref() {
-  local release
+  local release image
   [ -z "$NIGHTPORTER_REF_EXPLICIT" ] || return 0
-  release="$(image_release "$(current_image)")"
+  image="$(current_image)"
+  release="$(image_release "$image")"
+  if [ -z "$release" ] && [ "$MODE" = download ] && [ "$OPT_BUILD" = false ] && is_stable_alias "$image"; then
+    release="$(latest_release)"
+  fi
   if [ -n "$release" ]; then NIGHTPORTER_REF="v$release"; fi
 }
 

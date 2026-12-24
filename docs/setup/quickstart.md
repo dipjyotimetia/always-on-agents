@@ -92,7 +92,7 @@ By default the published `ghcr.io/dipjyotimetia/nightporter:latest` (or `latest-
 | `--build` | Builds `nightporter:local` and records `NIGHTPORTER_BUILD_REVISION` (the source commit, with `-dirty` for local changes) and `INSTALL_BROWSER` in `.env`. Outside a clone the build uses the GitHub repository at `NIGHTPORTER_REF`, which needs Git access from the Docker daemon. |
 | The saved image is `edge` | Keeps following `edge` and prints the command that moves to stable releases (`update --image ghcr.io/dipjyotimetia/nightporter:latest`). |
 
-With a versioned `--image` such as `:0.1.0`, the files the script downloads (compose files and the script itself) come from the matching `v0.1.0` tag instead of `main`, unless `NIGHTPORTER_REF` is set. On later `update` runs outside a clone after a local build, the script switches back to the published image once it can be pulled. See [Published image](docker.md#published-image).
+The files the script downloads (compose files and the script itself) match the image: the `v0.1.0` tag for a versioned `--image` such as `:0.1.0`, the newest release for `latest`, and `main` for anything else or when there is no release. `NIGHTPORTER_REF` overrides that. On later `update` runs outside a clone after a local build, the script switches back to the published image once it can be pulled. See [Published image](docker.md#published-image).
 
 ## Day to day
 

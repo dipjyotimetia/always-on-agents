@@ -136,6 +136,8 @@ const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   removeAlertDevice: { params: { id: "0123456789abcdef" } },
   testAlert: { params: { id: "0123456789abcdef" } },
   tasks: {},
+  updates: {},
+  checkUpdates: {},
   stopTask: { params: { id: "missing" } },
   retryEvent: { params: { id: "999999" } },
   resolveDelivery: { params: { id: "999999" }, body: { decision: "retry" } },

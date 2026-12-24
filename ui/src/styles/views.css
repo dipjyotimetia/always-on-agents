@@ -182,6 +182,30 @@
   color: var(--soft);
 }
 
+.version {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s2);
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.version:hover {
+  color: var(--ink);
+}
+
+.version-new {
+  color: var(--info);
+}
+
+.sheet .version {
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+}
+
 .identity .btn {
   justify-self: start;
   margin-left: -11px;
@@ -1165,6 +1189,13 @@ mark {
   .sidebar .identity {
     justify-items: center;
     padding: var(--s2) 0 0;
+  }
+
+  .sidebar .version {
+    justify-content: center;
+    padding: 0 2px;
+    font-size: 11px;
+    text-align: center;
   }
 
   .sidebar .sign-out {

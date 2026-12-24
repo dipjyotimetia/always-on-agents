@@ -124,7 +124,7 @@ Every run, model call and tool call becomes an OpenTelemetry trace, and the cont
 ### Keeps going
 
 - **Durable by design.** A SQLite inbox, timers, outbox and run log. Events are deduplicated, retried with backoff and dead-lettered; a leased worker can crash mid-run and its successor picks up the work.
-- **Looks after itself.** A verified backup every day, with an optional copy on another disk. Updates that back up first, check the release's checksum, wait for work to finish and undo themselves when the new version does not start.
+- **Looks after itself.** A verified backup every day, with an optional copy on another disk. Updates that back up first, check the release's checksum, wait for work to finish and undo themselves when the new version does not start. The control UI shows your version, what is new in the next one and how to get it.
 - **Bounded runs.** Per-run limits on turns, tokens and wall time, and daily run and token budgets.
 - **Routines and follow-ups.** Routines on an interval, a cron schedule or an incoming event such as an email from one sender, each with its own session and history, routines that run an approved skill, and agent-scheduled follow-ups. The agent can propose a routine; you approve it.
 - **Goals, heartbeat and an outreach budget.** Long-horizon goals the agent advances on a code-provisioned heartbeat, and unsolicited suggestions limited in code by a daily cap, quiet hours, declined topics and a backoff. See [Persistent-agent patterns](docs/architecture.md#persistent-agent-patterns).

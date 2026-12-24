@@ -31,6 +31,7 @@ export const keys = {
   goals: ["goals"],
   outreach: ["outreach"],
   system: ["system"],
+  updates: ["updates"],
   models: ["models"],
   offeredModels: (id: string, access: string) => ["models", "offered", id, access],
   plugins: ["plugins"],

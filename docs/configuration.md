@@ -410,12 +410,13 @@ Traces and metrics over OTLP/HTTP, and Langfuse as a second trace destination. E
 
 Captured content always passes through secret redaction first, then personal-data masking. `LANGFUSE_*` keys and OTLP headers are never passed to sandboxed commands, MCP servers or the Claude Agent SDK. [Observability: content and privacy](observability.md#content-and-privacy) has the full rules and recommended settings.
 
-### Backup and schema
+### Backup, updates and schema
 
 Read by `nightporter backup`, `backup verify`, `restore` and on start. See [Backup and restore](backup-and-restore.md).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `UPDATE_CHECK` | `true` | The running agent asks GitHub every six hours whether there is a newer release, shows it in the control UI and sends you one message a day after it came out. It installs nothing. GitHub sees your address and nothing about you. `false` stops it; *Check now* on the System screen still works. |
 | `BACKUP_KEEP` | `7` | The running agent makes one verified backup a day in `DATA_DIR/backups` and keeps this many. `0` turns the daily backup off. |
 | `BACKUP_COPY_DIR` | unset | A second place for each daily backup, such as another disk. The folder must exist (an unmounted disk is reported, not filled in) and lie outside `DATA_DIR` and the workspace. Copies go to `nightporter-<instance>/` inside it, and the agent cannot read them. |
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |

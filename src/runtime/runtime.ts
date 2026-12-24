@@ -40,6 +40,8 @@ import { configureTelemetry } from "../ops/telemetry/state.js";
 import { Health } from "../ops/health.js";
 import { SystemMonitor } from "../ops/system.js";
 import { PushAlerts } from "../ops/push.js";
+import { ReleaseWatcher } from "../ops/releases.js";
+import type { Fetch } from "../ops/update.js";
 import { runBackups } from "../ops/auto-backup.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
 import { NoteMeanings } from "../tools/embeddings.js";
@@ -94,6 +96,8 @@ export function createRuntime(
     resolveSecret?: SecretResolver;
     /** Reaches the push services of browsers, in place of the network. */
     pushFetch?: typeof fetch;
+    /** Asks GitHub about new releases, in place of the network. */
+    releaseFetch?: Fetch;
   } = {},
 ): Runtime {
   const config = loadConfig(opts.config ?? {});
@@ -151,6 +155,7 @@ export function createRuntime(
   const system = new SystemMonitor();
   const signIns = new ModelSignIns(config);
   const push = new PushAlerts(config, opts.pushFetch);
+  const releases = new ReleaseWatcher(db, config, opts.releaseFetch);
   const ingress = (serveListener = false) =>
     createIngressServer({
       db,
@@ -165,6 +170,7 @@ export function createRuntime(
       plugins,
       signIns,
       push,
+      releases,
       ...(browser ? { browser } : {}),
       ...(tailscale ? { tailscale } : {}),
     });
@@ -253,6 +259,7 @@ export function createRuntime(
         runDispatcher({ db, config, deliver, signal: serviceSignal, health }),
         keepHouse(db, config, serviceSignal),
         push.watch(db, serviceSignal),
+        releases.watch(serviceSignal),
         runBackups({ db, config, signal: serviceSignal }),
       ];
       try {

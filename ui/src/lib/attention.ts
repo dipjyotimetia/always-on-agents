@@ -7,7 +7,7 @@ import { formatRoute, type Route } from "./route.js";
 
 export type Notice = {
   id: string;
-  tone: "warn" | "bad";
+  tone: "info" | "warn" | "bad";
   title: string;
   detail: string;
   href?: string;
@@ -28,6 +28,7 @@ export type AttentionSource = {
   plugins: readonly PluginProblem[];
   webhookProblems: readonly string[];
   signInTo: string | null;
+  update: { latest: string | null; newDatabase: boolean } | null;
   brain: string;
 };
 
@@ -175,6 +176,19 @@ export function attention(d: AttentionSource): Notice[] {
         action: "Open",
       });
     }
+  }
+  // Last: nothing is broken.
+  if (d.update) {
+    out.push({
+      id: "update",
+      tone: "info",
+      title: `Version ${d.update.latest ?? ""} is available`,
+      detail: d.update.newDatabase
+        ? "It cannot open your current data. Read its notes before you move."
+        : "See what changed and how to install it.",
+      href: link("system", "updates"),
+      action: "See what's new",
+    });
   }
   return out;
 }

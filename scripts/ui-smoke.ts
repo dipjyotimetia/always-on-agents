@@ -36,6 +36,8 @@ import { saveWebhook } from "../src/webhooks/manage.js";
 import { loadAgents } from "../src/agent/custom-agents.js";
 import { mapWithConcurrency } from "../src/util/concurrency.js";
 import { fundAccount, inboxAccount } from "../src/wallet/ledger.js";
+import { appVersion } from "../src/core/version.js";
+import { NOTES_END } from "../src/ops/releases.js";
 import { VIEWS } from "../ui/src/lib/route.js";
 
 const repo = path.resolve(import.meta.dir, "..");
@@ -891,6 +893,44 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.keyboard.press("Escape");
 }
 
+/** Stands in for GitHub: the version that runs and a newer one. */
+function releaseFetch(url: string): Promise<Response> {
+  const release = (version: string, days: number, body: string) => ({
+    tag_name: `v${version}`,
+    draft: false,
+    prerelease: false,
+    published_at: new Date(Date.now() - days * 86_400_000).toISOString(),
+    body: `${body}\n\n${NOTES_END}\n\n## Downloads\n\nhidden smoke text`,
+  });
+  return Promise.resolve(
+    Response.json(
+      url.endsWith("/latest")
+        ? { tag_name: "v99.1.0" }
+        : [
+            release(
+              "99.1.0",
+              2,
+              "Faster starts, and routines that explain themselves.\n\n### What changed\n\n- Start in half the time ([#91](https://github.com/dipjyotimetia/nightporter/pull/91))\n- Say why a routine was skipped ([#92](https://github.com/dipjyotimetia/nightporter/pull/92))",
+            ),
+            release(appVersion(), 30, "The first release of Nightporter."),
+          ],
+    ),
+  );
+}
+
+/** Ask for a newer release by hand; the pages after this all show the notice. */
+async function findUpdate(page: Page, base: string): Promise<void> {
+  await page.goto(`${base}/ui#/system/updates`);
+  const panel = page.locator("#updates");
+  await panel.getByRole("button", { name: "Check now" }).click();
+  await panel.getByText("99.1.0 available").waitFor({ timeout: 8_000 });
+  await panel.getByText("Start in half the time").waitFor({ timeout: 4_000 });
+  if (await panel.getByText("hidden smoke text").count()) fail("updates: shows the download table");
+  await page.goto(`${base}/ui#/overview`);
+  await page.getByText("Version 99.1.0 is available").waitFor({ timeout: 8_000 });
+  await page.locator(".sidebar").getByText("Update available").waitFor({ timeout: 4_000 });
+}
+
 /** What the agent's own browser shows: a sign-in only the operator can finish. */
 const SHOP_PAGE = `<!doctype html><meta name="viewport" content="width=device-width"><title>Corner shop</title>
 <style>body{font:18px sans-serif;margin:24px;max-width:420px}input,button{display:block;width:100%;height:48px;font-size:18px;margin:12px 0;box-sizing:border-box}</style>
@@ -1092,6 +1132,7 @@ async function main(): Promise<number> {
       outreachHours: { start: 0, end: 24 },
     },
     plugins: [createXPlugin({ fetchImpl: xFetch })],
+    releaseFetch,
   });
   await setPassword(runtime.db, runtime.config, "setup", PASSWORD);
   const ids = await seed(runtime);
@@ -1154,6 +1195,7 @@ async function main(): Promise<number> {
       } else {
         await signIn(page, base);
       }
+      if (theme === "dark" && size.name === "desktop") await findUpdate(page, base);
       if (size.name === "phone") shared ??= await context.storageState();
       const extra = [
         "sessions/ui%3Avendor",
@@ -1161,6 +1203,7 @@ async function main(): Promise<number> {
         `goals/${ids.goalSlug}`,
         "memory/notes/vendors.md",
         "logs/outbox",
+        "system/updates",
         "mcp/new",
         "schedules/new%20routine",
         "schedules/invoice-triage",

@@ -106,6 +106,18 @@ function NavLink({
   );
 }
 
+/** What runs, and whether there is something newer. */
+function Version({ onNavigate }: { onNavigate?: () => void }) {
+  const data = useDashboard().data;
+  if (!data) return null;
+  return (
+    <a className="version" href={formatRoute({ view: "system", param: "updates" })} onClick={onNavigate}>
+      <span className="mono">v{data.version}</span>
+      {data.update ? <span className="version-new">Update available</span> : null}
+    </a>
+  );
+}
+
 /** What waits in each view, shown as a count beside it. */
 type Waiting = Partial<Record<ViewId, number>>;
 
@@ -130,6 +142,7 @@ function Sidebar({ view, waiting, name }: { view: ViewId; waiting: Waiting; name
         ))}
       </nav>
       <Identity />
+      <Version />
     </aside>
   );
 }
@@ -300,6 +313,7 @@ function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
             );
           })}
           <Identity />
+          <Version onNavigate={close} />
           <Button className="sheet-close" onClick={close}>
             Close
           </Button>
@@ -462,6 +476,7 @@ export function Shell({
         plugins: data.plugins.length,
         webhooks: data.webhookProblems.length,
         models: data.signInTo ? 1 : 0,
+        system: data.update ? 1 : 0,
       }
     : {};
   const stream = streamNotice(status, dashboard.dataUpdatedAt);
