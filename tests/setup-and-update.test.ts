@@ -167,6 +167,34 @@ describe("config command", () => {
     await secret.catch((error: unknown) => expect(String(error)).not.toContain("sk-visible"));
   });
 
+  it("saves a path that means the same folder from everywhere", async () => {
+    await configSetCommand(
+      ["BACKUP_PASSPHRASE_FILE=pass, 1.txt", "FS_READ_ROOTS=docs:/srv,more", "AGENT_NAME=a/b"],
+      {},
+    );
+    const here = process.cwd();
+    expect(file()).toContain(`BACKUP_PASSPHRASE_FILE=${here}/pass, 1.txt\n`);
+    expect(file()).toContain(`FS_READ_ROOTS=${here}/docs:/srv,${here}/more\n`);
+    expect(file()).toContain("AGENT_NAME=a/b\n");
+    await expect(configSetCommand(["WORKSPACE_DIR=~/work"], {})).rejects.toThrow("~ is not expanded");
+  });
+
+  it("says what a new DATA_DIR leaves behind, and nothing when it finds data there", async () => {
+    openDb(loadConfig().dbPath).close();
+    const said: string[] = [];
+    const print = spyOn(console, "error").mockImplementation((line: string) => void said.push(line));
+    try {
+      await configSetCommand([`DATA_DIR=${path.join(root, "new")}`], {});
+      expect(said.join()).toContain(`other data stay in ${loadConfig().dataDir}`);
+      said.length = 0;
+      openDb(path.join(root, "new", "runtime.db")).close();
+      await configSetCommand([`DATA_DIR=${path.join(root, "new")}`], {});
+      expect(said).toEqual([]);
+    } finally {
+      print.mockRestore();
+    }
+  });
+
   it("lets one mistake be fixed while another remains", async () => {
     writeFileSync(path.join(root, "agent.env"), "PORT=abc\n");
     process.env["PORT"] = "abc";
