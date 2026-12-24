@@ -341,7 +341,7 @@ EMBEDDINGS_MODEL=all-minilm
 - **What is sent:** the text of your notes, goals and progress files, your messages, and what the agent searches for. Values of secrets the agent has used since it started are masked, and notes written from untrusted content are left out. With a service outside your machine, that text leaves it.
 - **When:** each fact once after a start and again when it changes, and each message. The vectors are kept in memory alone.
 - **Cost:** a service that charges bills you directly; its use is not part of the agent's budgets. More messages also get the full 4,000 characters of notes, about 1,000 tokens.
-- **When it fails:** a message waits at most 3 seconds, then notes are found by word. The log says `memory.embeddings_failed`, and the service is tried again after a minute.
+- **When it fails:** a message waits at most 3 seconds, then notes are found by word. A message longer than the model takes is looked up by its first 500 characters. The log says `memory.embeddings_failed`, and the service is tried again after a minute.
 
 ### Delivery and identity
 

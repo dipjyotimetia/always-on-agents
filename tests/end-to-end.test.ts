@@ -383,3 +383,27 @@ describe("the installed agent", () => {
     }
   }, 90_000);
 });
+
+describe("memory", () => {
+  it("carries a fact to another conversation over a crash and an edit by the operator", async () => {
+    const note = (said: string) =>
+      JSON.stringify({ path: "notes/health.md", content: `# Health\nDoctors.\n\n- ${said}\n` });
+    await send("home", `CALL write_memory ${note("Dentist: Dr Singh")}\nSAY Noted.`);
+    const file = "memory/file?path=notes/health.md";
+    const saved = await until("note", () => api(file).catch(() => undefined));
+    service?.kill("SIGKILL");
+    await service?.exited;
+    await serve();
+    await api("memory/file", {
+      path: "notes/health.md",
+      version: saved["version"],
+      content: String(saved["content"]).replace("Singh", "Rao"),
+    });
+    // The other conversation is given the corrected fact, and may not replace a note it has not read.
+    await send("work", `CALL write_memory ${note("Dentist: Dr Singh")}\nSAY The dentist question is done.`);
+    const refused = await until("answer", () => model.toolResults().find((result) => result.startsWith("not written")));
+    expect(refused).toContain("Read it first");
+    expect(JSON.stringify(model.requests.at(-1))).toContain("- Dentist: Dr Rao");
+    expect((await api(file))["content"]).toContain("Dr Rao");
+  }, 120_000);
+});

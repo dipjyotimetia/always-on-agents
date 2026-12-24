@@ -174,6 +174,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | --- | --- |
 | `architecture.test.ts` | The [structure rules](#structure-rules): layers, reserved packages, table owners, dead code, documentation |
 | `end-to-end.test.ts` | The program as an operator runs it: the command line and `serve` in processes of their own, with a scripted model provider ([`helpers/scripted-model.ts`](../tests/helpers/scripted-model.ts)) and a delivery receiver. Setup, approvals, a signed webhook, a crash, provider errors, background tasks, backup and restore, and the sign-in to an MCP server made with the official SDK ([`helpers/oauth-mcp.ts`](../tests/helpers/oauth-mcp.ts)) |
+| `claude-code.test.ts` | The Agent SDK engine with the real Claude Code program from the SDK package and a stand-in for the Anthropic API: what it keeps from one run of a conversation to the next |
 | `runtime-core.test.ts` | Inbox deduplication and retries, timers, batching, leases, approvals, outbox claims, compaction, silence, STOP, HMAC ingest, injection screening, progress verification, the UI routes |
 | `runtime-reliability.test.ts` | Lease renewal and takeover, STOP during a call, provider timeouts, credential scoping, routines, connector delivery retries |
 | `web-access.test.ts` | Browser control in real Chromium (skipped when none is installed; `CHROMIUM_PATH` names one), the browser's egress proxy, which addresses an untrusted run may open, web search, website sign-in |

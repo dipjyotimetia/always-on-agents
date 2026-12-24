@@ -1,14 +1,19 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Db } from "../core/db.js";
 import { withoutFences } from "../policy/untrusted.js";
+import { localDay } from "../util/local-time.js";
+import { isBufferLine, pendingNotes } from "./buffer.js";
 import {
   BUFFER_FILE,
   GOALS_DIR,
   loadMemorySnapshot,
+  memoryFileExists,
+  memoryVersion,
   PREFERENCES_FILE,
   PROFILE_FILE,
   PROFILE_LIMIT,
+  readMemoryFile,
   readProvenance,
 } from "./store.js";
 
@@ -31,27 +36,36 @@ type Note = {
 };
 
 /** Files with a job of their own, and those every run is given anyway. */
-const NOT_NOTES: ReadonlySet<string> = new Set(["instructions.md", "index.md", "reported.md", BUFFER_FILE]);
+const NOT_NOTES: ReadonlySet<string> = new Set(["instructions.md", "index.md", "reported.md"]);
 const ALWAYS_SHOWN: ReadonlySet<string> = new Set([PREFERENCES_FILE, PROFILE_FILE]);
 const MAX_FILES = 1_000;
 const MAX_FILE_CHARS = 100_000;
 const MAX_LISTED = 60;
 const PART_CHARS = 600;
 
-type NoteFile = { path: string; full: string; mtimeMs: number; size: number };
+type NoteFile = { path: string; full: string; mtimeMs: number; ctimeMs: number };
+
+function entriesOf(dir: string): Dirent[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch {
+    // A folder of another user: its notes are out of reach, the others are not.
+    return [];
+  }
+}
 
 function noteFiles(memoryDir: string): NoteFile[] {
   const root = path.resolve(memoryDir);
   const files: NoteFile[] = [];
   const walk = (dir: string, depth: number): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of entriesOf(dir)) {
       if (files.length >= MAX_FILES || entry.name.startsWith(".")) continue;
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).split(path.sep).join("/");
       if (entry.isDirectory() && depth < 4) walk(full, depth + 1);
       if (!entry.isFile() || !entry.name.endsWith(".md") || NOT_NOTES.has(rel)) continue;
-      const { mtimeMs, size } = statSync(full);
-      files.push({ path: rel, full, mtimeMs, size });
+      const stat = statSync(full, { throwIfNoEntry: false });
+      if (stat) files.push({ path: rel, full, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
     }
   };
   walk(root, 0);
@@ -67,8 +81,24 @@ function bodyOf(text: string): string {
     .trim();
 }
 
+/** One file that cannot be read, such as one of another user, must not stop every run: the list of notes says so. */
+function textOfNote(file: NoteFile): string {
+  try {
+    return readFileSync(file.full, "utf8").slice(0, MAX_FILE_CHARS);
+  } catch {
+    return "This file cannot be read. Its owner or permissions are wrong.";
+  }
+}
+
+const dayOf = (file: NoteFile) => localDay(new Date(file.mtimeMs));
+
 function readNote(file: NoteFile): Note {
-  const text = readFileSync(file.full, "utf8").slice(0, MAX_FILE_CHARS);
+  const text = textOfNote(file);
+  if (file.path === BUFFER_FILE) {
+    // Each run is shown the newest of these alone, so the others have to be found like any fact.
+    const body = text.split("\n").filter(isBufferLine).join("\n");
+    return { path: file.path, title: "Not yet filed", about: "", updated: dayOf(file), trusted: true, body };
+  }
   const body = bodyOf(text);
   const lines = body.split("\n").map((line) => line.trim());
   const heading = lines.find((line) => /^#\s/.test(line));
@@ -76,7 +106,7 @@ function readNote(file: NoteFile): Note {
     path: file.path,
     title: heading?.replace(/^#\s+/, "") ?? path.basename(file.path, ".md"),
     about: lines.find((line) => line && !line.startsWith("#")) ?? "",
-    updated: new Date(file.mtimeMs).toISOString().slice(0, 10),
+    updated: dayOf(file),
     trusted: readProvenance(text) !== "inferred_untrusted",
     body,
   };
@@ -115,6 +145,13 @@ export function memoryPrefix(memoryDir: string): string {
     .join("\n\n---\n\n");
 }
 
+/** The files that memoryPrefix shows whole, each with its version: a run need not read them to change them. */
+export function shownWhole(memoryDir: string): Map<string, string> {
+  if (!memoryFileExists(memoryDir, PROFILE_FILE)) return new Map();
+  const text = readMemoryFile(memoryDir, PROFILE_FILE);
+  return new Map(bodyOf(text).length > PROFILE_LIMIT ? [] : [[PROFILE_FILE, memoryVersion(text)]]);
+}
+
 /** Words too common to tell one note from another. */
 const COMMON = new Set(
   (
@@ -127,7 +164,7 @@ const COMMON = new Set(
 );
 
 function searchWords(query: string): string[] {
-  const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = query.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
   return [...new Set(words)].filter((word) => word.length > 1 && !COMMON.has(word)).slice(0, 32);
 }
 
@@ -190,7 +227,7 @@ function refreshIndex(db: Db, memoryDir: string): void {
     path UNINDEXED, updated UNINDEXED, trusted UNINDEXED, heading, content, tokenize = 'porter unicode61')`);
   db.run("CREATE TABLE IF NOT EXISTS temp.note_files (state TEXT NOT NULL)");
   const files = noteFiles(memoryDir);
-  const state = JSON.stringify([memoryDir, files.map((file) => [file.path, file.mtimeMs, file.size])]);
+  const state = JSON.stringify([memoryDir, files.map((file) => [file.path, file.ctimeMs])]);
   if (db.query<{ state: string }, []>("SELECT state FROM temp.note_files").get()?.state === state) return;
   db.run("DELETE FROM temp.note_parts");
   db.run("DELETE FROM temp.note_files");
@@ -346,10 +383,11 @@ export function recallNotes(
   seen: readonly string[],
   meaning?: Meaning,
 ): string {
+  const pending = pendingNotes(memoryDir, []);
   const hits = searchNotes(db, memoryDir, said, RECALL_PARTS, meaning)
     .hits.filter((hit) => !ALWAYS_SHOWN.has(hit.path) && !hit.path.startsWith(`${GOALS_DIR}/`))
     .map((hit) => ({ ...hit, heading: withoutFences(hit.heading), text: withoutFences(hit.text) }))
-    .filter((hit) => !seen.some((item) => item.includes(hit.text)));
+    .filter((hit) => !pending.includes(hit.text) && !seen.some((item) => item.includes(hit.text)));
   const shown = shownHits(hits, RECALL_CHARS);
   if (!shown) return "";
   return [

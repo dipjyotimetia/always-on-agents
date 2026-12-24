@@ -7,7 +7,7 @@ import { abortable } from "../util/abort.js";
 import { type InboxEvent, findTaskEvent } from "../inbox/store.js";
 import { pendingNotes } from "../memory/buffer.js";
 import { activeGoals } from "../memory/goals.js";
-import { type Meaning, memoryPrefix } from "../memory/notes.js";
+import { type Meaning, memoryPrefix, shownWhole } from "../memory/notes.js";
 import { denialReason, getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
@@ -235,6 +235,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     browser: services.browser,
     ...(services.secrets ? { secrets: services.secrets } : {}),
     meanings: services.meanings,
+    memoryRead: shownWhole(config.memoryDir),
     agents,
     brainFor,
     depth: 0,

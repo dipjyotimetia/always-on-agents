@@ -53,7 +53,13 @@ export type Header = {
   cipher?: CipherParams;
 };
 
-export type ManifestFile = { path: string; size: number; sha256: string };
+export type ManifestFile = {
+  path: string;
+  size: number;
+  sha256: string;
+  /** When the file was last changed, in ms: recalled notes carry that date. Archives before 0.2.2 have none. */
+  modified?: number;
+};
 
 export type BackupCounts = {
   pendingEvents: number;
@@ -196,7 +202,8 @@ export function parseManifest(text: string): Manifest {
       throw new BackupError("archive manifest lists a bad file");
     }
     assertSafeEntryPath(filePath);
-    return { path: filePath, size, sha256 };
+    const modified = numberField(item, "modified");
+    return { path: filePath, size, sha256, ...(modified !== undefined ? { modified } : {}) };
   });
   const vault = vaultKey === "included" || vaultKey === "excluded" || vaultKey === "env" ? vaultKey : "none";
   const countRecord = isRecord(counts) ? counts : {};

@@ -1,4 +1,5 @@
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -140,6 +141,8 @@ export function approveSkill(skillsDir: string, pendingDir: string, name: string
   mkdirSync(skillsDir, { recursive: true });
   rmSync(path.join(from, UNTRUSTED_MARK), { force: true });
   const to = path.join(skillsDir, name);
+  // A proposal is a SKILL.md alone: the files that the installed version brought stay with the new one.
+  if (existsSync(to)) cpSync(to, from, { recursive: true, force: false, verbatimSymlinks: true });
   rmSync(to, { recursive: true, force: true });
   renameSync(from, to);
 }
