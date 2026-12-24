@@ -1,6 +1,6 @@
 {
   "name": "nightporter",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Always-on agent runtime: durable inbox, timers, memory, permissions, outbox",
   "type": "module",
   "license": "MIT",
