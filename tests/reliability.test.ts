@@ -5,8 +5,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +27,7 @@ import { createDeferredCall, expireDeferredCalls, getDeferredCall, submitApprova
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
-import { checkpoint, rollback } from "../src/tools/checkpoint.js";
+import { checkpoint, describeCheckpoint, listCheckpoints, rollback } from "../src/tools/checkpoint.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { runCommand } from "../src/tools/sandbox.js";
 import { fetchChecked } from "../src/tools/web.js";
@@ -255,6 +258,19 @@ describe("workspace copies", () => {
 
 describe("a workspace with files the agent cannot use", () => {
   const file = (name: string) => path.join(workspace, name);
+  // Without the developer's own settings.
+  const gitIn = (folder: string, ...args: string[]) => {
+    const settings = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    const result = Bun.spawnSync(["git", "-C", file(folder), ...settings, ...args], {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
+    });
+    expect(result.stderr.toString() + result.exitCode).toEndWith("0");
+    return result.stdout.toString();
+  };
+  const repository = (folder: string) => {
+    mkdirSync(file(folder));
+    gitIn(folder, "init", "-q");
+  };
   /** What the model gets back from these calls, made one a turn. */
   async function results(...steps: ToolCall[]): Promise<string[]> {
     let seen: string[] = [];
@@ -353,11 +369,112 @@ describe("a workspace with files the agent cannot use", () => {
     const id = (await checkpoint(runtime.config, "with it")) ?? "none";
     rmSync(file("project"), { recursive: true });
     await checkpoint(runtime.config, "without it");
-    // Files in a repository of their own are not saved.
-    expect(Bun.spawnSync(["git", "init", "-q", file("project")]).exitCode).toBe(0);
+    // More than a checkpoint takes in from a repository. The size is only claimed, not written.
+    repository("project");
     writeFileSync(file("project/plan.md"), "v2");
+    writeFileSync(file("project/data.bin"), "");
+    truncateSync(file("project/data.bin"), 300 * 1024 * 1024);
+    const [written] = await results(call("write_file", { path: "note.md", content: "x" }));
+    expect(written).toContain(", without new files in project (too large))");
+    expect((await listCheckpoints(runtime.config, 1))[0]?.label).toContain("without new files in project (too large)");
     await expect(rollback(runtime.config, id)).rejects.toThrow("not in a checkpoint: project/plan.md");
     expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v2");
+
+    // What its .gitignore names does not count.
+    writeFileSync(file("project/.gitignore"), "*.bin\n");
+    expect((await rollback(runtime.config, id)).savedAs).toBeString();
+    expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v1");
+  });
+
+  it("keeps saving the files of a repository that has become too large for more", async () => {
+    repository("project");
+    writeFileSync(file("project/plan.md"), "v1");
+    const id = (await checkpoint(runtime.config, "small")) ?? "none";
+    writeFileSync(file("project/data.bin"), "");
+    truncateSync(file("project/data.bin"), 300 * 1024 * 1024);
+    writeFileSync(file("project/plan.md"), "v2");
+    const { savedAs } = await rollback(runtime.config, id);
+    expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v1");
+    await rollback(runtime.config, savedAs ?? "none");
+    expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v2");
+  });
+
+  it("brings back what was in repositories inside the workspace, and leaves their .git alone", async () => {
+    repository("clone");
+    mkdirSync(file("clone/src"));
+    writeFileSync(file("clone/src/a.ts"), "one\r\ntwo\r\n");
+    writeFileSync(file('clone/odd "é\n name'), "odd");
+    writeFileSync(file("clone/run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync("/etc/hostname", file("clone/link"));
+    writeFileSync(file("clone/.gitignore"), "build/\n");
+    mkdirSync(file("clone/build"));
+    writeFileSync(file("clone/build/out.js"), "built");
+    mkdirSync(file("clone/node_modules/dep"), { recursive: true });
+    writeFileSync(file("clone/node_modules/dep/index.js"), "x");
+    gitIn("clone", "add", "-A");
+    gitIn("clone", "commit", "-qm", "one");
+    // Settings that would save another text than the file has, or keep git from saving anything.
+    writeFileSync(file("clone/.gitattributes"), "* text=auto\n*.sh working-tree-encoding=UTF-16\n");
+    // A worktree has a .git file, as a submodule does.
+    gitIn("clone", "worktree", "add", "-q", file("tree"));
+    repository("clone/inner");
+    writeFileSync(file("clone/inner/deep.txt"), "deep");
+    const gitDir = () => gitIn("clone", "rev-parse", "HEAD", "--git-dir");
+    const before = { git: gitDir(), pointer: readFileSync(file("tree/.git"), "utf8") };
+
+    const [written = ""] = await results(call("write_file", { path: "clone/src/a.ts", content: "changed" }));
+    const id = /\(checkpoint ([0-9a-f]+)\)/.exec(written)?.[1] ?? "none";
+    const store = `--git-dir=${path.join(runtime.config.checkpointsDir, "store.git")}`;
+    const saved = Bun.spawnSync(["git", store, "ls-tree", "-r", "--name-only", "-z", id]);
+    const names = saved.stdout.toString().split("\0");
+    expect(names).toContain("clone/.gitignore");
+    expect(names.filter((name) => /build|node_modules|\.git\/|\.git$|nightporter/.test(name))).toEqual([]);
+
+    rmSync(file('clone/odd "é\n name'));
+    rmSync(file("clone/run.sh"));
+    rmSync(file("clone/link"));
+    rmSync(file("clone/inner/deep.txt"));
+    writeFileSync(file("tree/src/a.ts"), "changed");
+    const { files } = await describeCheckpoint(runtime.config, id);
+    const changes = files.map((entry) => `${entry.change} ${entry.path}`).toSorted();
+    expect(changes).toEqual(
+      [
+        "changed clone/src/a.ts",
+        "changed tree/src/a.ts",
+        "deleted clone/inner/deep.txt",
+        "deleted clone/link",
+        'deleted clone/odd "é\n name',
+        "deleted clone/run.sh",
+      ].toSorted(),
+    );
+
+    await rollback(runtime.config, id, "clone/inner/deep.txt");
+    expect(readFileSync(file("clone/inner/deep.txt"), "utf8")).toBe("deep");
+    expect(readFileSync(file("clone/src/a.ts"), "utf8")).toBe("changed");
+    await rollback(runtime.config, id);
+    expect(readFileSync(file("clone/src/a.ts"), "utf8")).toBe("one\r\ntwo\r\n");
+    expect(readFileSync(file("tree/src/a.ts"), "utf8")).toBe("one\r\ntwo\r\n");
+    expect(readFileSync(file('clone/odd "é\n name'), "utf8")).toBe("odd");
+    expect(statSync(file("clone/run.sh")).mode & 0o111).toBe(0o111);
+    expect(readlinkSync(file("clone/link"))).toBe("/etc/hostname");
+    expect({ git: gitDir(), pointer: readFileSync(file("tree/.git"), "utf8") }).toEqual(before);
+    expect(gitIn("clone", "status", "--porcelain", "src", "run.sh")).toBe("");
+  });
+
+  it.each([false, true])("saves a repository that took the place of a file (with a commit: %p)", async (committed) => {
+    writeFileSync(file("project"), "a file");
+    await checkpoint(runtime.config, "a file");
+    rmSync(file("project"));
+    repository("project");
+    writeFileSync(file("project/plan.md"), "v1");
+    if (committed) {
+      gitIn("project", "add", "-A");
+      gitIn("project", "commit", "-qm", "one");
+    }
+    const id = (await checkpoint(runtime.config, "a repository")) ?? "none";
+    rmSync(file("project/plan.md"));
+    await rollback(runtime.config, id);
+    expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v1");
   });
 
   it("says that a folder to search does not exist, instead of that nothing matches", async () => {

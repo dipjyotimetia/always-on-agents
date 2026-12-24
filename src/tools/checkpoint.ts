@@ -73,42 +73,123 @@ function exclusive<T>(config: Config, run: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** The listing has a line for every file in the workspace. */
+/** These two have a line for every file in the workspace. */
 const LIST = ["ls-files", "--stage", "-z"];
-const bufferFor = (args: string[]) => (args === LIST || args.includes("--name-only") ? 256_000_000 : undefined);
+const NEW_FILES = ["ls-files", "--others", "--exclude-standard", "-z"];
+const bufferFor = (args: string[]) =>
+  args === LIST || args === NEW_FILES || args.includes("--name-only") ? 256_000_000 : undefined;
 
-type Staged = "whole" | "partial";
+/** What one checkpoint takes in from repositories in the workspace: more could outlast the time a git call gets. */
+const MAX_NEW = { files: 20_000, bytes: 256 * 1024 * 1024 };
+const MAX_NESTING = 10;
+/** Never a file: while the index has it, git takes the folder for an ordinary one, and `git add` drops it again. */
+const FOLDER_ENTRY = ".nightporter-checkpoint";
+
+/** Repositories whose new files are not saved, and why. */
+type LeftOut = ReadonlyMap<string, string>;
+type Step<T> = Generator<[args: string[], input?: string], T | undefined, GitResult>;
+
+const fields = (out: string) => out.split("\0").filter(Boolean);
+const lines = (items: Iterable<string>) => [...items].map((item) => `${item}\0`).join("");
 
 /**
  * Bring the store's index up to date with the workspace, one git call at a time.
  *
- * These git calls run outside the command sandbox. A repository inside the workspace
- * would be recorded as a submodule, and git runs `git status` in a recorded submodule
- * whenever it looks for changes: that reads the nested repository's own settings and
- * starts the programs they name, which a sandboxed command can write. So such entries
- * are dropped from the index before anything compares it with the workspace.
+ * These git calls run outside the command sandbox. git would record a repository inside the workspace
+ * as a submodule, and it runs `git status` in a recorded submodule whenever it looks for changes: that
+ * reads the nested repository's own settings and starts the programs they name, which a sandboxed command
+ * can write. So such an entry is dropped from the index before anything compares it with the workspace,
+ * and the files are saved as those of an ordinary folder: git then looks at nothing in .git but whether
+ * it is a repository.
  *
- * A file that git may not read, or a new repository without a commit, is left out: without
- * the rest there would be no checkpoint at all. "partial" says that this happened.
+ * A file that git may not read is left out: without the rest there would be no checkpoint at all.
  */
-function* updateIndex(): Generator<[args: string[], input?: string], Staged | undefined, GitResult> {
-  let staged: Staged = "whole";
-  for (const step of ["before", "after"] as const) {
-    const listed = yield [LIST];
-    if (!listed.ok) return undefined;
-    const nested = listed.out.split("\0").flatMap((line) => /^160000 \S+ \d\t([\s\S]+)$/.exec(line)?.[1] ?? []);
-    if (
-      nested.length > 0 &&
-      !(yield [["update-index", "-z", "--force-remove", "--stdin"], `${nested.join("\0")}\0`]).ok
-    )
-      return undefined;
-    if (step === "after") break;
-    const added = yield [["add", "--all", "--ignore-errors", "--", "."]];
-    // 1 is what git exits with when it added everything else.
-    if (added.code === 1) staged = "partial";
-    else if (!added.ok) return undefined;
+function* updateIndex(config: Config): Step<LeftOut> {
+  if ((yield* dropSubmodules()) === undefined) return undefined;
+  // Twice at most: a repository that has taken the place of a saved file only shows after the first.
+  for (let pass = 1; ; pass++) {
+    const files = yield* newFiles();
+    if (!files) return undefined;
+    const leftOut = new Map([...files.unsaved, ...tooLarge(config, files.names)]);
+    const paths = lines([".", ...[...leftOut.keys()].map((repo) => `:(exclude,literal)${repo}`)]);
+    const from = ["--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    const steps: [args: string[], input: string][] = [[["add", "--all", ...from], paths]];
+    // What is already saved of a repository that is left out stays up to date.
+    if (leftOut.size > 0) steps.push([["add", "--update", ...from], lines(["."])]);
+    let settled = true;
+    for (const step of steps) {
+      const added = yield step;
+      const dropped = yield* dropSubmodules();
+      // 1 is what `git add` exits with when it added everything else.
+      if ((!added.ok && added.code !== 1) || dropped === undefined) return undefined;
+      settled &&= added.ok && dropped === 0;
+    }
+    if (settled || pass === 2) return leftOut;
   }
-  return staged;
+}
+
+function* dropSubmodules(): Step<number> {
+  const listed = yield [LIST];
+  if (!listed.ok) return undefined;
+  const found = fields(listed.stdout).flatMap((line) => /^160000 \S+ \d\t([\s\S]+)$/.exec(line)?.[1] ?? []);
+  if (found.length === 0) return 0;
+  const dropped = yield [["update-index", "-z", "--force-remove", "--stdin"], lines(found)];
+  return dropped.ok ? found.length : undefined;
+}
+
+/** Files that are not in the index yet. git lists a repository as one name with a slash until the index has a file in it. */
+function* newFiles(): Step<{ names: string[]; unsaved: LeftOut }> {
+  const opened = new Set<string>();
+  for (let depth = 0; ; depth++) {
+    const listed = yield [NEW_FILES];
+    if (!listed.ok) return undefined;
+    const names = fields(listed.stdout);
+    const closed = names.filter((name) => name.endsWith("/"));
+    const next = depth < MAX_NESTING ? closed.filter((repo) => !opened.has(repo)) : [];
+    if (next.length === 0) {
+      const why = (repo: string) => (opened.has(repo) ? "git does not accept its name" : "nested too deeply");
+      return { names, unsaved: new Map(closed.map((repo) => [repo.slice(0, -1), why(repo)])) };
+    }
+    const empty = yield [["hash-object", "-w", "--stdin"]];
+    const entries = next.map((repo) => `100644 ${empty.stdout.trim()}\t${repo}${FOLDER_ENTRY}`);
+    if (!empty.ok || !(yield [["update-index", "-z", "--index-info"], lines(entries)]).ok) return undefined;
+    for (const repo of next) opened.add(repo);
+  }
+}
+
+/** The repositories whose new files do not fit in what one checkpoint takes in. */
+function tooLarge(config: Config, names: string[]): LeftOut {
+  const repos = new Map<string, string | undefined>();
+  const stat = (name: string) => {
+    try {
+      return lstatSync(path.join(config.workspaceDir, name), { throwIfNoEntry: false });
+    } catch {
+      return undefined; // git leaves it out as well
+    }
+  };
+  const repoOf = (name: string): string | undefined => {
+    const folder = path.posix.dirname(name);
+    if (folder === ".") return undefined;
+    if (!repos.has(folder)) repos.set(folder, stat(`${folder}/.git`) ? folder : repoOf(folder));
+    return repos.get(folder);
+  };
+  const full = new Map<string, string>();
+  const used = new Map<string, { files: number; bytes: number }>();
+  const total = { files: 0, bytes: 0 };
+  for (const name of names) {
+    const repo = name.endsWith("/") ? undefined : repoOf(name);
+    if (repo === undefined || full.has(repo)) continue;
+    const own = used.get(repo) ?? { files: 0, bytes: 0 };
+    const size = stat(name)?.size ?? 0;
+    used.set(repo, { files: own.files + 1, bytes: own.bytes + size });
+    total.files += 1;
+    total.bytes += size;
+    if (total.files <= MAX_NEW.files && total.bytes <= MAX_NEW.bytes) continue;
+    full.set(repo, "too large");
+    total.files -= own.files + 1;
+    total.bytes -= own.bytes + size;
+  }
+  return full;
 }
 
 /** Longer than any git call here may take (see gitOptions). */
@@ -126,9 +207,9 @@ function clearStaleLocks(config: Config): void {
   }
 }
 
-async function stage(config: Config): Promise<Staged | undefined> {
+async function stage(config: Config): Promise<LeftOut | undefined> {
   clearStaleLocks(config);
-  const steps = updateIndex();
+  const steps = updateIndex(config);
   let next = steps.next();
   while (!next.done) next = steps.next(await git(config, ...next.value));
   return next.value;
@@ -137,31 +218,55 @@ async function stage(config: Config): Promise<Staged | undefined> {
 /** Changes with every checkpoint; the control UI watches it. */
 export const checkpointRefs = (config: Config) => path.join(storeDir(config), "refs", "heads");
 
+/** Over any .gitattributes, which could have a file saved with other line endings, or make every `git add` fail. */
+const AS_THEY_ARE = "* -text -ident -filter !working-tree-encoding\n";
+
 async function ensureStore(config: Config): Promise<boolean> {
   mkdirSync(config.checkpointsDir, { recursive: true });
-  if ((await git(config, ["rev-parse", "--git-dir"])).ok) return true;
-  if (!(await runGit(config, ["init", "--bare", "--quiet", storeDir(config)], [])).ok) return false;
-  // Never descend into the workspace's own repositories or huge build folders.
-  await git(config, ["config", "core.excludesFile", "/dev/null"]);
-  mkdirSync(path.join(storeDir(config), "info"), { recursive: true });
-  writeFileSync(path.join(storeDir(config), "info", "exclude"), ".git/\nnode_modules/\n");
+  const info = path.join(storeDir(config), "info");
+  if (!(await git(config, ["rev-parse", "--git-dir"])).ok) {
+    if (!(await runGit(config, ["init", "--bare", "--quiet", storeDir(config)], [])).ok) return false;
+    // Never descend into .git or huge build folders.
+    await git(config, ["config", "core.excludesFile", "/dev/null"]);
+    mkdirSync(info, { recursive: true });
+    writeFileSync(path.join(info, "exclude"), ".git/\nnode_modules/\n");
+  }
+  if (!existsSync(path.join(info, "attributes"))) writeFileSync(path.join(info, "attributes"), AS_THEY_ARE);
   return true;
 }
 
+type Checkpoint = { id: string; leftOut: LeftOut };
+
 /** Snapshot the workspace. Returns the commit id, or undefined when checkpoints are off or git fails. */
-export function checkpoint(config: Config, label: string): Promise<string | undefined> {
-  return config.checkpoints
-    ? exclusive(config, async () => (await snapshot(config, label))?.id)
-    : Promise.resolve(undefined);
+export async function checkpoint(config: Config, label: string): Promise<string | undefined> {
+  return (await take(config, label))?.id;
 }
 
-async function snapshot(config: Config, label: string): Promise<{ id: string; staged: Staged } | undefined> {
-  const staged = (await ensureStore(config)) ? await stage(config) : undefined;
-  if (!staged) return undefined;
-  const commit = await git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
+/** Snapshot the workspace, and say so after a tool's result. */
+export async function checkpointNote(config: Config, label: string): Promise<string> {
+  const taken = await take(config, label);
+  return taken ? `(checkpoint ${taken.id}${without(taken.leftOut)})` : "";
+}
+
+async function take(config: Config, label: string): Promise<Checkpoint | undefined> {
+  return config.checkpoints ? exclusive(config, () => snapshot(config, label)) : undefined;
+}
+
+function without(leftOut: LeftOut): string {
+  if (leftOut.size === 0) return "";
+  const named = [...leftOut].slice(0, 3).map(([repo, why]) => `${repo.replace(/\s+/g, " ").slice(0, 80)} (${why})`);
+  return `, without new files in ${named.join(", ")}${leftOut.size > 3 ? ` and ${leftOut.size - 3} more` : ""}`;
+}
+
+async function snapshot(config: Config, label: string): Promise<Checkpoint | undefined> {
+  const leftOut = (await ensureStore(config)) ? await stage(config) : undefined;
+  if (!leftOut) return undefined;
+  // One line, so that a list of checkpoints shows what is not in one.
+  const message = `${label.slice(0, 200).replace(/\s+/g, " ")}${without(leftOut)}`;
+  const commit = await git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", message]);
   if (!commit.ok) return undefined;
   const head = await git(config, ["rev-parse", "--short", "HEAD"]);
-  return head.ok ? { id: head.out, staged } : undefined;
+  return head.ok ? { id: head.out, leftOut } : undefined;
 }
 
 const FORMAT = "--format=%h%x09%cI%x09%s";
@@ -193,7 +298,7 @@ async function findCheckpoint(config: Config, id: string): Promise<CheckpointRow
 
 /**
  * Files that a restore would replace although the checkpoint just taken does not hold them as they are: git may
- * not read them, or they are in a repository of their own. That copy is the only one.
+ * not read them, or they are in a repository that was left out. That copy is the only one.
  */
 async function unsavedFiles(config: Config, id: string, file: string | undefined): Promise<string[]> {
   const only = file === undefined ? [] : ["--", file];
@@ -202,9 +307,8 @@ async function unsavedFiles(config: Config, id: string, file: string | undefined
   const listed = await git(config, LIST);
   if (!changed.ok || !restored.ok || !listed.ok) throw new InputError("the workspace could not be compared", 409);
   const saved = new Set(listed.stdout.split("\0").map((line) => line.slice(line.indexOf("\t") + 1)));
-  const names = (out: string) => out.split("\0").filter(Boolean);
   // A deleted file counts as modified, and there is nothing of it to lose.
-  return [...names(changed.stdout), ...names(restored.stdout).filter((name) => !saved.has(name))].filter((name) =>
+  return [...fields(changed.stdout), ...fields(restored.stdout).filter((name) => !saved.has(name))].filter((name) =>
     inTheWay(config, name, saved),
   );
 }
@@ -279,7 +383,7 @@ export function describeCheckpoint(config: Config, id: string): Promise<Checkpoi
 
 /** `git diff -z`: "3\t1\tpath" per file, and the letter and the path as fields of their own. */
 function readChanges(numstat: string, nameStatus: string): CheckpointFile[] {
-  const lines = new Map(
+  const counts = new Map(
     numstat.split("\0").flatMap((entry) => {
       const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry);
       if (!match) return [];
@@ -288,12 +392,12 @@ function readChanges(numstat: string, nameStatus: string): CheckpointFile[] {
       return [[file, { added: count(added), removed: count(removed) }] as const];
     }),
   );
-  const fields = nameStatus.split("\0");
+  const entries = nameStatus.split("\0");
   const files: CheckpointFile[] = [];
-  for (let at = 0; at + 1 < fields.length; at += 2) {
-    const [letter = "", file = ""] = fields.slice(at, at + 2);
+  for (let at = 0; at + 1 < entries.length; at += 2) {
+    const [letter = "", file = ""] = entries.slice(at, at + 2);
     const change = letter === "A" ? "added" : letter === "D" ? "deleted" : "changed";
-    files.push({ path: file, change, ...(lines.get(file) ?? { added: null, removed: null }) });
+    files.push({ path: file, change, ...(counts.get(file) ?? { added: null, removed: null }) });
   }
   return files;
 }

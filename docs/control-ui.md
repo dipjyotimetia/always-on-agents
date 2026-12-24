@@ -174,7 +174,7 @@ A search box looks through all events and messages, not only the ones on the pag
 
 ### Checkpoints
 
-What the agent changed in its [workspace](tools-and-agents.md#memory-skills-and-checkpoints) since each checkpoint. Restore one file or all of it. The workspace is saved first, so a restore can be undone. It does not undo commands, messages or anything outside the workspace.
+What the agent changed in its [workspace](tools-and-agents.md#memory-skills-and-checkpoints) since each checkpoint. Restore one file or all of it. The workspace is saved first, so a restore can be undone. It does not undo commands, messages, git commits or anything outside the workspace. A label that ends in `without new files in <folder>` names a git repository that was [too large to save](tools-and-agents.md#memory-skills-and-checkpoints).
 
 In the terminal: `nightporter checkpoint list`, `diff` and `rollback`.
 
