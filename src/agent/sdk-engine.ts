@@ -19,6 +19,7 @@ import { loadMcpConfig } from "../tools/mcp.js";
 import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { usesClaudeSubscription } from "./brains/label.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
@@ -478,8 +479,14 @@ function saveAbortedUsage({ opts, guard }: SdkRun, conversation: SdkConversation
   );
 }
 
+/** What the operator does about a plan's token that ran out, was revoked or was pasted wrong. The event waits for it. */
+const NEW_TOKEN =
+  "sign-in needed: Claude does not accept the token of your plan. Make a new one with `claude setup-token` and enter it on the Models screen";
+
 function outcomeOf({ effects, isTask, opts }: SdkRun, { error, apiFailure, finalText }: SdkConversation): RunOutcome {
   if (effects.deferredId) return { type: "deferred", deferredId: effects.deferredId, summary: "approval required" };
+  if (error && apiFailure === "authentication_failed" && usesClaudeSubscription(opts.config))
+    return { type: "error", error: `claude-agent-sdk: ${NEW_TOKEN} (${error})` };
   if (error) return { type: "error", error: `claude-agent-sdk: ${apiFailure ? `${apiFailure}: ` : ""}${error}` };
   if (effects.notified) return { type: "notified", body: effects.notified };
   if (effects.silenceReason === undefined && finalText.trim() && readsReply(opts.events)) return { type: "answered" };

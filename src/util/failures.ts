@@ -79,7 +79,7 @@ export function neverConnected(error: unknown): boolean {
 }
 
 const OUTAGE_TEXT =
-  /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|overloaded(_error)?|rate.?limit(ed|_error)?|server_error|service unavailable|connection error|fetch failed|unable to connect)\b|\b(API Error|status|HTTP):? (429|5\d\d)\b/i;
+  /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|overloaded(_error)?|rate.?limit(ed|_error)?|server_error|service unavailable|connection error|fetch failed|unable to connect|sign-in needed)\b|\b(API Error|status|HTTP):? (429|5\d\d)\b/i;
 const OUT_OF_TIME = /the limit in MAX_WALL_MS_PER_RUN/;
 const TERMINAL_TEXT = new RegExp(`token budget exceeded|error_max_turns|error_max_budget_usd|${OUT_OF_TIME.source}`);
 
