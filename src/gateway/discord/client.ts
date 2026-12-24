@@ -54,6 +54,8 @@ export class DiscordClient {
     content: string,
     extra: Record<string, unknown> = {},
     signal?: AbortSignal,
+    /** Wait as long as Discord asks: for what follows a part that is posted already, and cannot be tried again whole. */
+    patient = false,
   ): Promise<void> {
     const body = {
       content: content.slice(0, MESSAGE_LENGTH),
@@ -70,7 +72,7 @@ export class DiscordClient {
       } catch (error) {
         // A channel takes about five messages in five seconds, fewer than a long answer has parts.
         const pauseMs = error instanceof DiscordHttpError ? (error.retryAfter ?? Infinity) * 1000 : Infinity;
-        if (pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw error;
+        if (!patient || pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw error;
         await delay(pauseMs, undefined, signal ? { signal } : {}).catch(() => {
           throw error;
         });

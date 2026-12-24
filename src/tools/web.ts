@@ -293,7 +293,11 @@ function charsetOf(contentType: string, bytes: Uint8Array): string | undefined {
   const named = /charset\s*=\s*["']?([\w:.-]+)/i;
   const start = /html|xml/i.test(contentType) ? Buffer.from(bytes.subarray(0, 1024)).toString("latin1") : "";
   const tag = /<(?:meta|\?xml)\b[^>]*?(?:charset|encoding)\s*=\s*["']?([\w:.-]+)/i;
-  return (named.exec(contentType) ?? tag.exec(start))?.[1];
+  const header = named.exec(contentType)?.[1];
+  if (header) return header;
+  const own = tag.exec(start)?.[1];
+  // Bytes in which this could be read are not UTF-16, whatever the page says of itself.
+  return own && /^utf-?16/i.test(own) ? undefined : own;
 }
 
 /** What a page says, as text. */

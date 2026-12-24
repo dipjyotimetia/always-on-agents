@@ -137,7 +137,12 @@ export function refreshCronTimes(db: Db, now = new Date()): void {
       )
       .all(now.toISOString());
     for (const { id, cron, due_at: stored } of timers) {
-      const next = nextCronTime(cron, now).toISOString();
+      let next: string;
+      try {
+        next = nextCronTime(cron, now).toISOString();
+      } catch {
+        continue; // fireDueTimers ends a schedule that cannot be read
+      }
       if (next !== stored)
         db.query("UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?").run(next, nowIso(), id);
     }

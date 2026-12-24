@@ -274,8 +274,10 @@ describe("web_fetch", () => {
       "/meta": page([...meta, 0xe9, 0x20, 0x80], "text/html"),
       "/japanese": page([0x93, 0xfa, 0x96, 0x7b], "text/plain; charset=Shift_JIS"),
       "/unknown": page([0x68, 0x69], "text/plain; charset=klingon"),
+      "/claims": page([...Buffer.from('<?xml version="1.0" encoding="utf-16"?><a>olé</a>')], "text/xml"),
     });
-    const seen = await read(base, ["/header", "/meta", "/japanese", "/unknown"]);
+    const seen = await read(base, ["/header", "/meta", "/japanese", "/unknown", "/claims"]);
+    expect(seen[4]).toContain("<a>olé</a>");
     expect(seen[0]).toContain('"text":"café"');
     expect(seen[1]).toContain('"text":"café €"');
     expect(seen[2]).toContain('"text":"日本"');

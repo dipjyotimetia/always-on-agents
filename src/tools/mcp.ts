@@ -155,6 +155,8 @@ const PROBE_TIMEOUT_MS = 10_000;
 
 /** How long a run waits for its servers' lists, as for the remote ones. One that starts later is there for the next run. */
 const LIST_WAIT_MS = 20_000;
+/** For one that runs already: it may be busy with another run's call, and its last list will do. */
+const REFRESH_WAIT_MS = 1_500;
 
 function transportFor(spec: McpServerSpec) {
   if ("command" in spec) {
@@ -178,6 +180,8 @@ export class McpManager {
   readonly #config: McpConfig;
   readonly #problems = new Map<string, string>();
   readonly #closed = new AbortController();
+  /** Of the servers that have not finished starting. */
+  readonly #starting = new Set<ReturnType<typeof transportFor>>();
 
   constructor(config: McpConfig) {
     this.#config = config;
@@ -233,7 +237,13 @@ export class McpManager {
       },
     );
     const { signal } = this.#closed;
-    await client.connect(transportFor(spec), { signal });
+    const transport = transportFor(spec);
+    this.#starting.add(transport);
+    try {
+      await client.connect(transport, { signal });
+    } finally {
+      this.#starting.delete(transport);
+    }
     try {
       return { client, ...(await this.offered(name, client, { signal })) };
     } catch (error) {
@@ -285,7 +295,8 @@ export class McpManager {
     const connected = await abortable(wait, () => this.connect(name)).catch(() => undefined);
     if (!connected || !running) return connected;
     // A server may add and drop tools while it runs.
-    const now = await this.offered(name, connected.client, { signal: wait }).catch(() => undefined);
+    const signal = AbortSignal.any([wait, AbortSignal.timeout(REFRESH_WAIT_MS)]);
+    const now = await this.offered(name, connected.client, { signal }).catch(() => undefined);
     return Object.assign(connected, now);
   }
 
@@ -319,7 +330,8 @@ export class McpManager {
 
   async close(): Promise<void> {
     this.#closed.abort(new Error("the agent is stopping"));
-    // One that is still starting may never answer: the shutdown does not wait for it.
+    // One that is still starting may never answer: the shutdown ends it and does not wait.
+    await Promise.allSettled([...this.#starting].map((transport) => transport.close()));
     const started = [...this.connected.values()].map((item) => abortable(AbortSignal.timeout(1_000), () => item));
     const all = await Promise.allSettled(started);
     this.connected.clear();

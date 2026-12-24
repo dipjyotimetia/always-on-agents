@@ -382,12 +382,14 @@ describe("a call whose arguments are no JSON", () => {
       const text = [
         'CALL set_followup {"inSeconds": 86400, "note": "renew the passport}',
         "CALL list_goals",
+        "CALL list_goals null",
         "SAY done",
       ].join("\n");
       insertEvent(runtime.db, { source: "cli", sourceId: "1", sessionKey: "s", payload: { text } });
       await runtime.runOnce();
       expect(model.toolResults()).toEqual([
         "not run: the arguments are not a valid JSON object. Send the call again.",
+        "no goals",
         "no goals",
       ]);
       expect(runtime.db.query("SELECT id FROM timers WHERE kind = 'followup'").all()).toEqual([]);

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { CheckpointDetail, CheckpointFile, CheckpointRow } from "../http/ui/types.js";
@@ -75,7 +75,7 @@ function exclusive<T>(config: Config, run: () => Promise<T>): Promise<T> {
 
 /** The listing has a line for every file in the workspace. */
 const LIST = ["ls-files", "--stage", "-z"];
-const bufferFor = (args: string[]) => (args === LIST ? 256_000_000 : undefined);
+const bufferFor = (args: string[]) => (args === LIST || args.includes("--name-only") ? 256_000_000 : undefined);
 
 type Staged = "whole" | "partial";
 
@@ -192,6 +192,40 @@ async function findCheckpoint(config: Config, id: string): Promise<CheckpointRow
 }
 
 /**
+ * Files that a restore would replace although the checkpoint just taken does not hold them as they are: git may
+ * not read them, or they are in a repository of their own. That copy is the only one.
+ */
+async function unsavedFiles(config: Config, id: string, file: string | undefined): Promise<string[]> {
+  const only = file === undefined ? [] : ["--", file];
+  const changed = await git(config, ["--literal-pathspecs", "ls-files", "--modified", "-z", ...only]);
+  const restored = await git(config, ["ls-tree", "-r", "--name-only", "-z", id, ...only]);
+  const listed = await git(config, LIST);
+  if (!changed.ok || !restored.ok || !listed.ok) throw new InputError("the workspace could not be compared", 409);
+  const saved = new Set(listed.stdout.split("\0").map((line) => line.slice(line.indexOf("\t") + 1)));
+  const names = (out: string) => out.split("\0").filter(Boolean);
+  // A deleted file counts as modified, and there is nothing of it to lose.
+  return [...names(changed.stdout), ...names(restored.stdout).filter((name) => !saved.has(name))].filter((name) =>
+    inTheWay(config, name, saved),
+  );
+}
+
+/** Whether something is at a path, or in place of a folder on the way to it, that is not saved. */
+function inTheWay(config: Config, name: string, saved: ReadonlySet<string>): boolean {
+  const parts = name.split("/");
+  for (let depth = 1; depth <= parts.length; depth++) {
+    const at = parts.slice(0, depth).join("/");
+    try {
+      const stat = lstatSync(path.join(config.workspaceDir, at), { throwIfNoEntry: false });
+      if (!stat) return false;
+      if (depth < parts.length && !stat.isDirectory()) return !saved.has(at);
+    } catch {
+      return true; // a folder that may not be opened
+    }
+  }
+  return true;
+}
+
+/**
  * Restore the workspace (or one file) to a checkpoint. A new checkpoint is taken first,
  * and without it nothing is changed. Files created since the checkpoint stay.
  */
@@ -199,11 +233,10 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
     const saved = config.checkpoints ? await snapshot(config, `before rollback to ${id}`) : null;
-    // Files that were saved before and cannot be now: a restore would replace the only copy.
-    const unsaved = saved?.staged === "partial" ? await git(config, ["ls-files", "--modified"]) : undefined;
-    if (saved === undefined || (unsaved && (!unsaved.ok || unsaved.stdout)))
+    const unsaved = saved ? await unsavedFiles(config, id, file) : [];
+    if (saved === undefined || unsaved.length > 0)
       throw new InputError(
-        `the workspace as it is now could not be saved first, so nothing was restored${unsaved?.stdout ? ` (not readable: ${unsaved.stdout.trim().slice(0, 300)})` : ""}`,
+        `the workspace as it is now could not be saved first, so nothing was restored${unsaved.length > 0 ? ` (not in a checkpoint: ${unsaved.join(", ").slice(0, 300)})` : ""}`,
         409,
       );
     const result = await git(config, ["--literal-pathspecs", "checkout", id, "--", file ?? "."]);

@@ -24,7 +24,7 @@ import { createDeferredCall, expireDeferredCalls, getDeferredCall, submitApprova
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
-import { rollback } from "../src/tools/checkpoint.js";
+import { checkpoint, rollback } from "../src/tools/checkpoint.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { runCommand } from "../src/tools/sandbox.js";
 import { fetchChecked } from "../src/tools/web.js";
@@ -341,10 +341,28 @@ describe("a workspace with files the agent cannot use", () => {
       expect((await rollback(runtime.config, id)).savedAs).toBeString();
       // The only copy of what cannot be saved must not be replaced by an older one.
       chmodSync(file("later.txt"), 0);
-      await expect(rollback(runtime.config, id)).rejects.toThrow("not readable: later.txt");
+      await expect(rollback(runtime.config, id)).rejects.toThrow("not in a checkpoint: later.txt");
     } finally {
       chmodSync(file("private"), 0o700);
     }
+  });
+
+  it("does not replace a file that no checkpoint holds as it is", async () => {
+    mkdirSync(file("project"));
+    writeFileSync(file("project/plan.md"), "v1");
+    const id = (await checkpoint(runtime.config, "with it")) ?? "none";
+    rmSync(file("project"), { recursive: true });
+    await checkpoint(runtime.config, "without it");
+    // Files in a repository of their own are not saved.
+    expect(Bun.spawnSync(["git", "init", "-q", file("project")]).exitCode).toBe(0);
+    writeFileSync(file("project/plan.md"), "v2");
+    await expect(rollback(runtime.config, id)).rejects.toThrow("not in a checkpoint: project/plan.md");
+    expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v2");
+  });
+
+  it("says that a folder to search does not exist, instead of that nothing matches", async () => {
+    const [found] = await results(call("search_files", { pattern: "x", path: "srcc" }));
+    expect(found).toContain("there is no file or folder srcc");
   });
 });
 

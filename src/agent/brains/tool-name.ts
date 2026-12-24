@@ -11,9 +11,9 @@ export function calledToolName(tools: readonly ToolDef[], name: string | undefin
   return name?.replaceAll(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "unknown_tool";
 }
 
-/** The arguments of a call as the model wrote them. Some models write nothing for a tool that takes none. */
+/** The arguments of a call as the model wrote them. Some models write nothing, or null, for a tool that takes none. */
 export function calledArguments(text: string): Pick<ToolCall, "arguments" | "unreadable"> {
-  if (!text.trim()) return { arguments: {} };
+  if (!text.trim() || text.trim() === "null") return { arguments: {} };
   const parsed = tryParseJson(text);
   return isRecord(parsed) ? { arguments: parsed } : { arguments: {}, unreadable: true };
 }

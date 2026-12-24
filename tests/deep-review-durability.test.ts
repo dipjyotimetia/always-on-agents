@@ -184,6 +184,9 @@ describe("cron across clock changes", () => {
     // What came due while the service was down still runs.
     db.run("UPDATE timers SET due_at = '2026-01-01T09:00:00.000Z' WHERE id = 1");
     expect(await runScheduler({ db, config, once: true })).toBe(1);
+    // One schedule that cannot be read must not keep the service from starting.
+    db.run("UPDATE timers SET cron = 'nonsense', due_at = '2999-01-01T00:00:00.000Z' WHERE id = 1");
+    expect(await runScheduler({ db, config, once: true })).toBe(0);
   });
 
   it("runs a set hour that is skipped right after the gap, once", () => {

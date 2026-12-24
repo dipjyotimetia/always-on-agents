@@ -292,8 +292,8 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       message.channel === "external"
         ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n"
         : "";
-    for (const part of splitText(`${prefix}${message.body}`)) {
-      await client.send(channelId, part, {}, signal);
+    for (const [index, part] of splitText(`${prefix}${message.body}`).entries()) {
+      await client.send(channelId, part, {}, signal, index > 0);
       onPosted();
     }
   }

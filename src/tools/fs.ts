@@ -175,6 +175,7 @@ export async function searchFilesTool(
 ): Promise<string> {
   const dir = resolveForRead(config, requested);
   if (!pattern) throw new Error("pattern is required");
+  if (!existsSync(dir)) throw new Error(`there is no file or folder ${requested}`);
   const hidden = [config.dataDir, ...config.sandboxHidePaths].flatMap((item) => ["--glob", `!${item}/**`]);
   // Asynchronous, so a slow search does not stall lease renewal and HTTP.
   const rg = await new Promise<{ status: number | string | null; stdout: string; stderr: string }>((resolve) => {

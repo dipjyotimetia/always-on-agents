@@ -96,6 +96,20 @@ describe("stdio servers", () => {
     expect(await local.callTool("mcp__t__files", {})).toMatchObject({ ok: true, content: "files" });
   });
 
+  it("uses the last list of a server that is busy with another call", async () => {
+    const local = script(`
+      if (method === "server/discover") return { error: { code: -32601, message: "no" } };
+      if (method === "initialize") return { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "busy", version: "1" } } };
+      if (method === "tools/list") return { result: { tools: [{ name: "slow", inputSchema: { type: "object" } }] } };
+      if (method === "tools/call") { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000); return { result: text("done") }; }`);
+    await local.listTools();
+    const busy = local.callTool("mcp__t__slow", {});
+    const started = Date.now();
+    expect((await local.listTools()).map((tool) => tool.name)).toEqual(["mcp__t__slow"]);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(await busy).toMatchObject({ ok: true });
+  }, 15_000);
+
   it("goes on without a server that never answers, and does not wait for it to stop", async () => {
     const quiet = { command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] };
     manager = new McpManager({ servers: { quiet } });
