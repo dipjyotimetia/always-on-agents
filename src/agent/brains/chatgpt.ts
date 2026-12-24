@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
-import { parseJsonObject } from "../../util/json.js";
 import { CHATGPT_API, chatGptToken, type ChatGptStore, type Fetcher } from "./chatgpt-auth.js";
-import { calledToolName } from "./tool-name.js";
+import { calledArguments, calledToolName } from "./tool-name.js";
 
 type InputItem = OpenAI.Responses.ResponseInputItem;
 type OutputItem = OpenAI.Responses.ResponseOutputItem;
@@ -146,7 +145,7 @@ function toOutput(
           {
             id: item.call_id || randomUUID(),
             name: calledToolName(input.tools, item.name),
-            arguments: parseJsonObject(item.arguments),
+            ...calledArguments(item.arguments),
           },
         ]
       : [],

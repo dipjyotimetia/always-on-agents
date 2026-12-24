@@ -7,8 +7,24 @@ import {
   type GenerateContentResponse,
 } from "@google/genai";
 import type { AgentMessage, Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
+import { RequestDeclined } from "../../util/failures.js";
 import { recordOrEmpty } from "../../util/json.js";
 import { calledToolName } from "./tool-name.js";
+
+/** The model finished, whatever it wrote. */
+const FINISHED: ReadonlySet<string> = new Set([
+  FinishReason.STOP,
+  FinishReason.MAX_TOKENS,
+  FinishReason.FINISH_REASON_UNSPECIFIED,
+]);
+const DECLINED: ReadonlySet<string> = new Set([
+  FinishReason.SAFETY,
+  FinishReason.RECITATION,
+  FinishReason.LANGUAGE,
+  FinishReason.BLOCKLIST,
+  FinishReason.PROHIBITED_CONTENT,
+  FinishReason.SPII,
+]);
 
 /** Google's documented value for a call that has no signature because Gemini did not make it. */
 const NO_SIGNATURE = "skip_thought_signature_validator";
@@ -24,7 +40,7 @@ export type GeminiBrainOptions = {
 export interface GeminiGenerateClient {
   models: {
     generateContent: (params: GenerateContentParameters) => Promise<
-      Pick<GenerateContentResponse, "text" | "functionCalls" | "usageMetadata" | "candidates"> & {
+      Pick<GenerateContentResponse, "text" | "functionCalls" | "usageMetadata" | "candidates" | "promptFeedback"> & {
         modelVersion?: string;
       }
     >;
@@ -99,9 +115,20 @@ export function createGeminiBrain(opts: GeminiBrainOptions): Brain {
           ...truncated,
         };
       }
+      if (!content) refuseEmpty(response, opts.model);
       return { type: "message", content, usage, ...served, ...truncated };
     },
   };
+}
+
+/** Gemini answers with nothing when it declines, or trips over a call. The run must not end as if it had nothing to say. */
+function refuseEmpty(response: Pick<GenerateContentResponse, "candidates" | "promptFeedback">, model: string): void {
+  const blocked = response.promptFeedback?.blockReason;
+  const reason = blocked ?? response.candidates?.[0]?.finishReason;
+  if (!reason || (!blocked && FINISHED.has(reason))) return;
+  if (blocked || DECLINED.has(reason)) throw new RequestDeclined(`${model} declined this request (${reason})`);
+  // Such as MALFORMED_FUNCTION_CALL, which another try can get past.
+  throw new Error(`${model} gave no usable answer (${reason})`);
 }
 
 function createOfficialClient(opts: GeminiBrainOptions): GeminiGenerateClient {

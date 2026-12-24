@@ -58,6 +58,9 @@ export function createAnthropicBrain(opts: AnthropicBrainOptions): Brain {
         input.signal ? { signal: input.signal } : undefined,
       );
 
+      if (!Array.isArray(recordOrEmpty(response)["content"]))
+        throw new Error(`the server for ${opts.model} did not answer with a message; check ANTHROPIC_BASE_URL`);
+
       // What came before the stop is incomplete, its tool calls included, so none of it is used.
       if (response.stop_reason === "refusal") {
         const category = response.stop_details?.category;

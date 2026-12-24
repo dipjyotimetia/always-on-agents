@@ -34,7 +34,7 @@ function gitOptions(config: Config, maxBuffer = 16_000_000) {
   };
 }
 
-type GitResult = { ok: boolean; out: string; stdout: string };
+type GitResult = { ok: boolean; code: number | string | null; out: string; stdout: string };
 
 /** Never synchronous: a large workspace can take seconds, and a blocked event loop would miss lease renewals. */
 function git(config: Config, args: string[], input = ""): Promise<GitResult> {
@@ -44,7 +44,12 @@ function git(config: Config, args: string[], input = ""): Promise<GitResult> {
 function runGit(config: Config, argv: string[], args: string[], input = ""): Promise<GitResult> {
   return new Promise((resolve) => {
     const child = execFile("git", argv, gitOptions(config, bufferFor(args)), (error, stdout, stderr) => {
-      resolve({ ok: !error, stdout, out: `${stdout}${stderr}`.trim() || (error ? error.message : "") });
+      resolve({
+        ok: !error,
+        code: error?.code ?? null,
+        stdout,
+        out: `${stdout}${stderr}`.trim() || (error ? error.message : ""),
+      });
     });
     child.stdin?.on("error", () => undefined); // git may exit before it reads; its status says why
     child.stdin?.end(input);
@@ -72,6 +77,8 @@ function exclusive<T>(config: Config, run: () => Promise<T>): Promise<T> {
 const LIST = ["ls-files", "--stage", "-z"];
 const bufferFor = (args: string[]) => (args === LIST ? 256_000_000 : undefined);
 
+type Staged = "whole" | "partial";
+
 /**
  * Bring the store's index up to date with the workspace, one git call at a time.
  *
@@ -80,20 +87,28 @@ const bufferFor = (args: string[]) => (args === LIST ? 256_000_000 : undefined);
  * whenever it looks for changes: that reads the nested repository's own settings and
  * starts the programs they name, which a sandboxed command can write. So such entries
  * are dropped from the index before anything compares it with the workspace.
+ *
+ * A file that git may not read, or a new repository without a commit, is left out: without
+ * the rest there would be no checkpoint at all. "partial" says that this happened.
  */
-function* updateIndex(): Generator<[args: string[], input?: string], boolean, GitResult> {
+function* updateIndex(): Generator<[args: string[], input?: string], Staged | undefined, GitResult> {
+  let staged: Staged = "whole";
   for (const step of ["before", "after"] as const) {
     const listed = yield [LIST];
-    if (!listed.ok) return false;
+    if (!listed.ok) return undefined;
     const nested = listed.out.split("\0").flatMap((line) => /^160000 \S+ \d\t([\s\S]+)$/.exec(line)?.[1] ?? []);
     if (
       nested.length > 0 &&
       !(yield [["update-index", "-z", "--force-remove", "--stdin"], `${nested.join("\0")}\0`]).ok
     )
-      return false;
-    if (step === "before" && !(yield [["add", "--all", "--", "."]]).ok) return false;
+      return undefined;
+    if (step === "after") break;
+    const added = yield [["add", "--all", "--ignore-errors", "--", "."]];
+    // 1 is what git exits with when it added everything else.
+    if (added.code === 1) staged = "partial";
+    else if (!added.ok) return undefined;
   }
-  return true;
+  return staged;
 }
 
 /** Longer than any git call here may take (see gitOptions). */
@@ -111,7 +126,7 @@ function clearStaleLocks(config: Config): void {
   }
 }
 
-async function stage(config: Config): Promise<boolean> {
+async function stage(config: Config): Promise<Staged | undefined> {
   clearStaleLocks(config);
   const steps = updateIndex();
   let next = steps.next();
@@ -135,15 +150,18 @@ async function ensureStore(config: Config): Promise<boolean> {
 
 /** Snapshot the workspace. Returns the commit id, or undefined when checkpoints are off or git fails. */
 export function checkpoint(config: Config, label: string): Promise<string | undefined> {
-  return config.checkpoints ? exclusive(config, () => snapshot(config, label)) : Promise.resolve(undefined);
+  return config.checkpoints
+    ? exclusive(config, async () => (await snapshot(config, label))?.id)
+    : Promise.resolve(undefined);
 }
 
-async function snapshot(config: Config, label: string): Promise<string | undefined> {
-  if (!(await ensureStore(config)) || !(await stage(config))) return undefined;
+async function snapshot(config: Config, label: string): Promise<{ id: string; staged: Staged } | undefined> {
+  const staged = (await ensureStore(config)) ? await stage(config) : undefined;
+  if (!staged) return undefined;
   const commit = await git(config, ["commit", "--quiet", "--allow-empty", "--no-verify", "-m", label.slice(0, 200)]);
   if (!commit.ok) return undefined;
   const head = await git(config, ["rev-parse", "--short", "HEAD"]);
-  return head.ok ? head.out : undefined;
+  return head.ok ? { id: head.out, staged } : undefined;
 }
 
 const FORMAT = "--format=%h%x09%cI%x09%s";
@@ -180,12 +198,17 @@ async function findCheckpoint(config: Config, id: string): Promise<CheckpointRow
 export function rollback(config: Config, id: string, file?: string): Promise<{ savedAs: string | null }> {
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
-    const savedAs = config.checkpoints ? await snapshot(config, `before rollback to ${id}`) : null;
-    if (savedAs === undefined)
-      throw new InputError("the workspace as it is now could not be saved first, so nothing was restored", 409);
+    const saved = config.checkpoints ? await snapshot(config, `before rollback to ${id}`) : null;
+    // Files that were saved before and cannot be now: a restore would replace the only copy.
+    const unsaved = saved?.staged === "partial" ? await git(config, ["ls-files", "--modified"]) : undefined;
+    if (saved === undefined || (unsaved && (!unsaved.ok || unsaved.stdout)))
+      throw new InputError(
+        `the workspace as it is now could not be saved first, so nothing was restored${unsaved?.stdout ? ` (not readable: ${unsaved.stdout.trim().slice(0, 300)})` : ""}`,
+        409,
+      );
     const result = await git(config, ["--literal-pathspecs", "checkout", id, "--", file ?? "."]);
     if (!result.ok) throw new InputError(result.out || "the checkpoint could not be restored", 409);
-    return { savedAs };
+    return { savedAs: saved?.id ?? null };
   });
 }
 

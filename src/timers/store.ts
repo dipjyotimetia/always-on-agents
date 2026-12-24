@@ -125,6 +125,26 @@ export function cancelTimer(db: Db, id: number): void {
 }
 
 /**
+ * Work out again when cron schedules run next, because the time zone may have changed since that was stored:
+ * "at nine" is nine o'clock where the service is now. In the same zone the answer is the same. What is due
+ * already stays due.
+ */
+export function refreshCronTimes(db: Db, now = new Date()): void {
+  withTransaction(db, () => {
+    const timers = db
+      .query<{ id: number; cron: string; due_at: string }, [string]>(
+        "SELECT id, cron, due_at FROM timers WHERE status = 'active' AND cron IS NOT NULL AND due_at > ?",
+      )
+      .all(now.toISOString());
+    for (const { id, cron, due_at: stored } of timers) {
+      const next = nextCronTime(cron, now).toISOString();
+      if (next !== stored)
+        db.query("UPDATE timers SET due_at = ?, updated_at = ? WHERE id = ?").run(next, nowIso(), id);
+    }
+  });
+}
+
+/**
  * Fire due timers into the inbox inside one IMMEDIATE transaction per timer.
  * Schedule misfire policy: skip to next slot after now (no backlog storms).
  */

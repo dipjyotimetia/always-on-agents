@@ -23,7 +23,14 @@ import { eventLinks, eventsTainted, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { contextNote, withPromptHooks } from "./plugin-hooks.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
-import { finishWithoutModel, logRun, type RunAgentOptions, type RunResult, type RunServices } from "./run.js";
+import {
+  finishWithoutModel,
+  logRun,
+  outOfTime,
+  type RunAgentOptions,
+  type RunResult,
+  type RunServices,
+} from "./run.js";
 import { readDecisions, type Decisions } from "./sdk/approvals.js";
 import { SdkConversation, type QueryImpl, type SavedSession } from "./sdk/conversation.js";
 import { createPermissionGate, createPolicyHook, readsUntrusted } from "./sdk/gate.js";
@@ -174,7 +181,11 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
 
   const onAbort = () => abort.abort();
   opts.signal?.addEventListener("abort", onAbort, { once: true });
-  const wall = setTimeout(onAbort, config.maxWallMsPerRun);
+  let late: Error | undefined;
+  const wall = setTimeout(() => {
+    late = outOfTime(config);
+    abort.abort(late);
+  }, config.maxWallMsPerRun);
   try {
     await conversation.run();
   } catch (caught) {
@@ -182,7 +193,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
       saveAbortedUsage(run, conversation);
       throw caught;
     }
-    if (run.effects.deferredId === undefined) conversation.error = errorMessage(caught);
+    if (run.effects.deferredId === undefined) conversation.error = errorMessage(late ?? caught);
   } finally {
     calls.close();
     clearTimeout(wall);

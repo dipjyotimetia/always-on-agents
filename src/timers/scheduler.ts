@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { isStopped } from "../core/stop.js";
-import { fireDueTimers } from "./store.js";
+import { fireDueTimers, refreshCronTimes } from "./store.js";
 import type { Health } from "../ops/health.js";
 
 export async function runScheduler(opts: {
@@ -23,6 +23,7 @@ export async function runScheduler(opts: {
     return n;
   };
 
+  refreshCronTimes(opts.db);
   if (opts.once) {
     return tick();
   }

@@ -24,7 +24,9 @@ import { createDeferredCall, expireDeferredCalls, getDeferredCall, submitApprova
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
+import { rollback } from "../src/tools/checkpoint.js";
 import { McpManager } from "../src/tools/mcp.js";
+import { runCommand } from "../src/tools/sandbox.js";
 import { fetchChecked } from "../src/tools/web.js";
 import { stageWorkspace } from "../src/tools/workspace.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
@@ -213,6 +215,19 @@ describe("workspace copies", () => {
     }
   });
 
+  it("tells the session that a task's workspace is too large, and what fits", async () => {
+    writeFileSync(path.join(workspace, "data.bin"), Buffer.alloc(17 * 1024 * 1024));
+    insertEvent(runtime.db, {
+      source: "task",
+      sourceId: "t1",
+      sessionKey: "task:t1",
+      payload: { taskId: "t1", goal: "x", parentSessionKey: "main" },
+    });
+    for (let attempt = 0; attempt < 3; attempt++) await runDue();
+    const report = events().find((event) => event.source === "task_result")?.payload;
+    expect(report).toContain("may hold 16 MiB in 8192 files and folders");
+  });
+
   it("runs a background task in a workspace with a nested repository", async () => {
     mkdirSync(path.join(workspace, "repo", ".git"), { recursive: true });
     let system = "";
@@ -235,6 +250,129 @@ describe("workspace copies", () => {
     expect(events()[0]?.status).toBe("done");
     expect(readFileSync(path.join(workspace, "repo", "out.txt"), "utf8")).toBe("hi");
     expect(system).toContain("not in the copy, and cannot be changed here: repo/.git");
+  });
+});
+
+describe("a workspace with files the agent cannot use", () => {
+  const file = (name: string) => path.join(workspace, name);
+  /** What the model gets back from these calls, made one a turn. */
+  async function results(...steps: ToolCall[]): Promise<string[]> {
+    let seen: string[] = [];
+    await restart(
+      {},
+      brainOf(({ messages }) => {
+        seen = messages.flatMap((message) => (message.role === "tool" ? [message.content] : []));
+        const step = steps[seen.length];
+        return step ? { type: "tool_calls", toolCalls: [step] } : { type: "message", content: "" };
+      }),
+    );
+    insertEvent(runtime.db, { source: "cli", sourceId: `c${++seq}`, sessionKey: "s", payload: { text: "go" } });
+    await runtime.runOnce();
+    return seen;
+  }
+
+  it("does not damage a file in another character set, and says what is binary", async () => {
+    const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x20, 0x6f, 0x6e, 0x65]);
+    writeFileSync(file("latin.txt"), latin);
+    writeFileSync(file("windows.txt"), Buffer.from("\ufeffhi", "utf16le"));
+    writeFileSync(file("photo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]));
+    const seen = await results(
+      call("edit_file", { path: "latin.txt", old_text: "one", new_text: "two" }),
+      call("read_file", { path: "windows.txt" }),
+      call("read_file", { path: "photo.png" }),
+      call("read_file", { path: "windows.txt", offset: 9 }),
+    );
+    expect(seen[0]).toContain("not UTF-8 text");
+    expect(readFileSync(file("latin.txt")).equals(latin)).toBe(true);
+    expect(seen[1]).toBe("1\thi");
+    expect(seen[2]).toContain("binary file (6 bytes)");
+    expect(seen[3]).toContain("past the end");
+  });
+
+  it("names a missing folder instead of blaming the sandbox", async () => {
+    await expect(runCommand(runtime.config, { command: "ls", cwd: "nosuch" })).rejects.toThrow(
+      "cwd is not a folder in the workspace: nosuch",
+    );
+  });
+
+  it("keeps the first matches when a search finds more than it can hold", async () => {
+    const line = `needle ${"x".repeat(250)}\n`;
+    mkdirSync(file("many"));
+    for (let index = 0; index < 900; index++) writeFileSync(file(`many/${index}`), line.repeat(20));
+    const [found = ""] = await results(call("search_files", { pattern: "needle", path: "many" }));
+    expect(found).toContain(":1:needle");
+    expect(found).toContain("[truncated");
+  });
+
+  it("takes checkpoints beside a new repository that has no commit yet", async () => {
+    writeFileSync(file("plan.md"), "first");
+    expect(Bun.spawnSync(["git", "init", "-q", file("project")]).exitCode).toBe(0);
+    const [written = ""] = await results(call("write_file", { path: "plan.md", content: "second" }));
+    const id = /checkpoint ([0-9a-f]+)/.exec(written)?.[1] ?? "none";
+    expect((await rollback(runtime.config, id)).savedAs).toBeString();
+    expect(readFileSync(file("plan.md"), "utf8")).toBe("first");
+  });
+
+  // Root can read every file.
+  it.skipIf(process.getuid?.() === 0)("works around a file it may not read", async () => {
+    writeFileSync(file("open.txt"), "needle");
+    writeFileSync(file("closed.txt"), "needle");
+    writeFileSync(file("later.txt"), "v1");
+    chmodSync(file("closed.txt"), 0);
+    mkdirSync(file("private"), { mode: 0 });
+    try {
+      const [found = "", written = ""] = await results(
+        call("search_files", { pattern: "needle" }),
+        call("write_file", { path: "new.txt", content: "x" }),
+      );
+      expect(found).toContain("open.txt:1:needle");
+      expect(found).toContain("some files could not be read");
+      const id = /checkpoint ([0-9a-f]+)/.exec(written)?.[1] ?? "none";
+
+      insertEvent(runtime.db, {
+        source: "task",
+        sourceId: "t1",
+        sessionKey: "task:t1",
+        payload: { taskId: "t1", goal: "x", parentSessionKey: "main" },
+      });
+      await runtime.runOnce();
+      expect(events().find((event) => event.source === "task")?.status).toBe("done");
+
+      expect((await rollback(runtime.config, id)).savedAs).toBeString();
+      // The only copy of what cannot be saved must not be replaced by an older one.
+      chmodSync(file("later.txt"), 0);
+      await expect(rollback(runtime.config, id)).rejects.toThrow("not readable: later.txt");
+    } finally {
+      chmodSync(file("private"), 0o700);
+    }
+  });
+});
+
+describe("an approved command", () => {
+  it("shows the run the end of a long output, where the error is", async () => {
+    let told = "";
+    await restart(
+      {},
+      brainOf(({ messages }) => {
+        const last = messages.at(-1)?.content ?? "";
+        if (!last.includes("approval_result"))
+          return {
+            type: "tool_calls",
+            toolCalls: [call("run_command", { command: "seq 1 9000; echo 'BUILD FAILED: no input' >&2; exit 3" })],
+          };
+        told = last;
+        return { type: "message", content: "" };
+      }),
+    );
+    insertEvent(runtime.db, { source: "cli", sourceId: "long", sessionKey: "s", payload: { text: "build it" } });
+    await runtime.runOnce();
+    const asked = runtime.db.query<{ id: string }, []>("SELECT id FROM deferred_calls").get();
+    submitApproval(runtime.db, asked?.id ?? "", "approved");
+    await runtime.runOnce();
+    expect(told).toContain("exit: 3");
+    expect(told).toMatch(/\[\d+ characters left out here\]/);
+    expect(told).toContain("BUILD FAILED: no input");
+    expect(told).not.toContain("[cut:");
   });
 });
 

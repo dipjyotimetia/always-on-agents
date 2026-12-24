@@ -67,7 +67,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
     "write_memory",
     `Write a memory file (not instructions.md), replacing what it held. Start a note with a # title and one line that says what it covers. ${PROFILE_FILE} holds what you know about the operator and is part of every prompt (max ${PROFILE_LIMIT} characters).`,
     {
-      path: { type: "string", description: "Path relative to the memory directory." },
+      path: { type: "string", description: "Path relative to the memory directory, ending in .md." },
       content: { type: "string", description: "Full file contents to write." },
       provenance: {
         type: "string",
@@ -79,6 +79,9 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
     (ctx, call) => {
       const rel = argText(call.arguments, "path");
       const content = argText(call.arguments, "content");
+      // Only these are listed, recalled and searched.
+      if (!rel.endsWith(".md"))
+        return fail(call.id, "not written: the path must end in .md, or the note is never found again");
       // After untrusted content, whatever the model writes may be attacker-shaped.
       const { provenance: claimed } = call.arguments;
       const requested = ctx.taint?.value ? "inferred_untrusted" : (claimed ?? "agent");

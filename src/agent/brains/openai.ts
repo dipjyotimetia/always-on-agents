@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import type { PromptCacheTtl } from "../../core/config.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../types.js";
-import { parseJsonObject, recordOrEmpty } from "../../util/json.js";
+import { RequestDeclined } from "../../util/failures.js";
+import { recordOrEmpty, stringField } from "../../util/json.js";
 import { cacheControl } from "./anthropic.js";
-import { calledToolName } from "./tool-name.js";
+import { calledArguments, calledToolName } from "./tool-name.js";
 
 export type OpenAiBrainOptions = {
   apiKey?: string | undefined;
@@ -89,7 +90,7 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           {
             id: call.id || randomUUID(),
             name: calledToolName(input.tools, call.function.name),
-            arguments: parseJsonObject(call.function.arguments),
+            ...calledArguments(call.function.arguments),
           },
         ];
       });
@@ -105,9 +106,29 @@ export function createOpenAiBrain(opts: OpenAiBrainOptions): Brain {
           ...truncated,
         };
       }
+      if (!content) refuseFiltered(response, opts.model);
       return { type: "message", content, usage, ...served, ...truncated };
     },
   };
+}
+
+/** Without this a filtered run would end as if the model had nothing to say. */
+function refuseFiltered({ choices: [first] }: OpenAI.Chat.ChatCompletion, model: string): void {
+  if (first?.finish_reason === "content_filter")
+    throw new RequestDeclined(`${model} declined this request (content filter)`);
+}
+
+/** Some servers send an error with status 200, and an address that is no API answers with a web page. */
+function assertCompletion(response: unknown, model: string): void {
+  const reply = recordOrEmpty(response);
+  const { choices } = reply;
+  if (Array.isArray(choices) && choices.length > 0) return;
+  const { message, code } = recordOrEmpty(reply["error"]);
+  const said = typeof message === "string" ? message : stringField(reply, "error");
+  if (said === undefined)
+    throw new Error(`the server for ${model} did not answer with a chat completion; check OPENAI_BASE_URL`);
+  // With the status it stands for, so that an outage is told apart from a request that cannot work.
+  throw Object.assign(new Error(said.slice(0, 500)), Number.isInteger(code) ? { status: code } : {});
 }
 
 function createOfficialClient(opts: OpenAiBrainOptions): OpenAiChatClient {
@@ -121,7 +142,11 @@ function createOfficialClient(opts: OpenAiBrainOptions): OpenAiChatClient {
   return {
     chat: {
       completions: {
-        create: (body, options) => sdk.chat.completions.create(body, options),
+        async create(body, options) {
+          const reply = await sdk.chat.completions.create(body, options);
+          assertCompletion(reply, body.model);
+          return reply;
+        },
       },
     },
   };

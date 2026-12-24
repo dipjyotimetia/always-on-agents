@@ -182,6 +182,14 @@ describe("goals", () => {
     expect(readGoal(dir, "isp-move")?.provenance).toBe("inferred_untrusted");
   });
 
+  it("keeps a field whole that has a section's heading in it", () => {
+    const dir = start().config.memoryDir;
+    const goal = { slug: "isp", outcome: "Move ISP", doneWhen: "Contract", state: "Two quotes\n## Next step\nnot yet" };
+    saveGoal(dir, { ...goal, nextStep: "Call" }, { provenance: "agent" });
+    saveGoal(dir, { slug: "isp", status: "paused" }, { provenance: "agent" });
+    expect(readGoal(dir, "isp")).toMatchObject({ state: "Two quotes\n### Next step\nnot yet", nextStep: "Call" });
+  });
+
   it("caps active goals", () => {
     const rt = start();
     const dir = rt.config.memoryDir;
@@ -237,6 +245,17 @@ describe("goals", () => {
     expect(listed.content).toContain("## Done when");
     expect(listed.content).toContain("old [completed]");
     expect(executeTool(toolCtx(rt), call("set_goal", { slug: "tidy", status: "nope" })).ok).toBe(false);
+  });
+
+  it("write_memory refuses a name under which the note would never be found", () => {
+    const rt = start();
+    const write = (name: string) =>
+      executeTool(toolCtx(rt), call("write_memory", { path: name, content: "# Boat\nShe is called Marlin." }));
+    const search = () => executeTool(toolCtx(rt), call("search_memory", { query: "Marlin" })).content;
+    expect(write("notes/boat")).toMatchObject({ ok: false, content: expect.stringContaining("must end in .md") });
+    expect(search()).toBe("no matches");
+    expect(write("notes/boat.md").ok).toBe(true);
+    expect(search()).toContain("Marlin");
   });
 
   it("write_memory refuses goals/ and buffer.md; read_memory reads the buffer", () => {
