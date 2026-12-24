@@ -186,7 +186,7 @@ jobs:
               elif ! command -v curl >/dev/null; then echo "no curl here"; exit 1; fi
               echo "me:x:1234:1234::/home/me:/bin/sh" >> /etc/passwd
               mkdir -p /home/me && chown 1234:1234 /home/me
-              command -v setpriv >/dev/null
+              command -v setpriv >/dev/null || dnf install -q -y util-linux >/dev/null
               setpriv --reuid 1234 --regid 1234 --clear-groups env HOME=/home/me \
                 NIGHTPORTER_RELEASE_BASE=file:///repo/release NIGHTPORTER_VERSION=9.9.9 NIGHTPORTER_NO_INIT=1 \
                 sh -euc "bash /repo/scripts/install.sh
