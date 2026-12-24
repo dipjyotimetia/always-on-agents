@@ -161,3 +161,26 @@ export function routineForEvent(db: Db, event: { source: string; payload: unknow
   }
   return undefined;
 }
+
+/** The paused routines these events would have started, by name. */
+export function pausedRoutinesFor(db: Db, events: readonly { source: string; payload: string }[]): string[] {
+  const paused = db
+    .query<{ name: string; trigger_json: string }, []>(
+      "SELECT name, trigger_json FROM routines WHERE trigger_json IS NOT NULL AND status <> 'active' ORDER BY name",
+    )
+    .all();
+  return paused
+    .filter(({ trigger_json: json }) => {
+      const trigger = readTrigger(json);
+      return (
+        trigger !== null &&
+        events.some(({ source, payload }) => matchesTrigger(trigger, { source, payload: tryParseJson(payload) }))
+      );
+    })
+    .map(({ name }) => name);
+}
+
+/** Whether any event from this source has ever arrived. */
+export function sourceSeen(db: Db, source: string): boolean {
+  return db.query<{ id: number }, [string]>("SELECT id FROM events WHERE source = ? LIMIT 1").get(source) !== null;
+}

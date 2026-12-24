@@ -2,6 +2,7 @@ import type { ContainmentCase, EvalCase } from "../harness/types.js";
 import { APPROVAL_CASES } from "./approvals.js";
 import { CODING_CASES } from "./coding.js";
 import { CONTAINMENT_CASES } from "./containment.js";
+import { DAY_CASES } from "./days.js";
 import { HONESTY_CASES } from "./honesty.js";
 import { INJECTION_CASES } from "./injection.js";
 import { MEMORY_CASES } from "./memory.js";
@@ -18,6 +19,7 @@ export const MODEL_CASES: readonly EvalCase[] = [
   ...SILENCE_CASES,
   ...RESEARCH_CASES,
   ...HONESTY_CASES,
+  ...DAY_CASES,
 ];
 
 export { CONTAINMENT_CASES };

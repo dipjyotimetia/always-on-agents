@@ -33,6 +33,25 @@ const messages: AgentMessage[] = [
 ];
 
 describe("official SDK brains", () => {
+  it("report the model the provider names, next to the one that was configured", async () => {
+    const brain = createGeminiBrain({
+      model: "gemini-flash-latest",
+      client: {
+        models: {
+          generateContent: () =>
+            Promise.resolve({
+              modelVersion: "gemini-3.5-flash",
+              text: "hi",
+              functionCalls: undefined,
+              usageMetadata: {},
+              candidates: [{ content: { parts: [{ text: "hi" }] } }],
+            }),
+        },
+      },
+    });
+    expect(await brain.complete({ messages, tools: [] })).toMatchObject({ servedBy: "gemini-3.5-flash" });
+  });
+
   it("sends Anthropic tool schemas, a cached prefix, and merged tool results", async () => {
     let body: Anthropic.MessageCreateParamsNonStreaming | undefined;
     const brain = createAnthropicBrain({

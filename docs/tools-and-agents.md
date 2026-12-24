@@ -32,6 +32,7 @@ These are the native engine's tools. The Claude Agent SDK engine uses Claude Cod
 | `notify_user`, `record_silence`, `set_followup`, `request_approval` | Message you, finish quietly, schedule a follow-up, or ask for approval of a high-risk action such as an external send | allow |
 | `save_routine`, `list_routines` | Propose a [routine](operations.md#routines-and-timers) on a schedule or an incoming event, and list the ones you have. The approval shows when it runs, its instruction and whether it replaces one of yours. `heartbeat` and `dream` cannot be changed this way. Not for subagents | `save_routine` always asks, whatever the policy says; `list_routines` allow |
 | `set_goal`, `list_goals` | Create, update and list long-horizon goals; see [Goals and the heartbeat](#goals-and-the-heartbeat) | allow (`set_goal` asks in untrusted sessions) |
+| `pause_routine` | Stop one of your routines; only you can resume it. The approval names the routine. Not for subagents | allow when you ask for it in a trusted conversation; asks in untrusted sessions and in runs you did not start |
 | `offer_help`, `resolve_offer` | Send you an unsolicited suggestion within the [outreach budget](#outreach-budget), and record your answer | allow; `offer_help` is refused in untrusted sessions |
 | `buffer_note`, `drop_buffer_notes` | Append a durable fact to the [dreaming buffer](#dreaming-buffer), and remove notes once the dream routine has merged them | allow; in untrusted sessions `buffer_note` writes to `notes/inferred.md` instead and dropping is refused |
 
@@ -174,7 +175,9 @@ Recurring work, such as a daily brief, is a routine, not a goal. Goals have no t
 
 On each heartbeat the runtime reads, outside the cached prompt prefix, every active goal file (labelled as notes, not instructions or authorization) and whether an offer is allowed right now. The fixed instruction tells the agent to take each goal's next step within existing approvals and follow-up timing, update the goal with `set_goal`, mark it completed only when the done-when criteria are verifiably met, report only meaningful progress, completion or a blocker with `notify_user`, make suggestions only through `offer_help`, and otherwise finish with `record_silence`. When there are no active goals and no offer is allowed, the heartbeat finishes without calling the model. This check runs in both engines.
 
-**Security.** The heartbeat runs as a trusted routine and reads goals, so a goal written from an untrusted session could carry injected instructions into every later heartbeat. `set_goal` is therefore raised to `ask` in untrusted sessions, and a goal written from one is stamped `provenance: inferred_untrusted` for good (later trusted updates do not clear it).
+Every other conversation, in both engines, is shown a short form of the active goals next to its request, so that an event which completes one is recognised. The list is repeated only when it changed. Goals marked `inferred_untrusted` are left out of it, and so are background tasks and memory routines.
+
+**Security.** The heartbeat runs as a trusted routine and reads goals, so a goal written from an untrusted session could carry injected instructions into every later heartbeat. `set_goal` is therefore raised to `ask` in untrusted sessions, and a goal written from one is stamped `provenance: inferred_untrusted` for good (later trusted updates do not clear it). In a run that only outside events started, a call that would just note progress (no outcome or done-when) is refused instead, so that bookkeeping never sends you an approval request; a rule of your own for `set_goal` still decides first.
 
 ## Outreach budget
 

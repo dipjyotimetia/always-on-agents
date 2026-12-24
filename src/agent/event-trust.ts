@@ -1,4 +1,5 @@
-import type { InboxEvent } from "../inbox/store.js";
+import { OPERATOR_SOURCES, type InboxEvent } from "../inbox/store.js";
+import type { RunStarter } from "../policy/policy.js";
 import { recordOrEmpty, tryParseJson } from "../util/json.js";
 import { SeenLinks } from "./seen-links.js";
 
@@ -14,6 +15,15 @@ export function eventsTainted(events: readonly InboxEvent[]): boolean {
     }
     return !TRUSTED_SOURCES.has(event.source);
   });
+}
+
+/** Who a run works for: the operator when any event is theirs, and outside when nothing else started it. */
+export function startedBy(events: readonly InboxEvent[]): RunStarter {
+  if (events.some(({ source }) => OPERATOR_SOURCES.some((own) => own === source))) return "operator";
+  const outside = events.every(
+    ({ source }) => !TRUSTED_SOURCES.has(source) && source !== "task" && source !== "task_result",
+  );
+  return outside && events.length > 0 ? "outside" : "runtime";
 }
 
 /** Sources whose text the model may have written itself, such as its own follow-up note. */

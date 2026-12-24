@@ -1,14 +1,14 @@
 import { recordAudit } from "../../ops/audit.js";
 import { saveRoutineTool } from "../../timers/routine-request.js";
-import { listRoutines } from "../../timers/routines.js";
+import { listRoutines, setRoutinePaused } from "../../timers/routines.js";
 import { createFollowup } from "../../timers/store.js";
-import { describeTrigger, readTrigger } from "../../timers/triggers.js";
+import { describeTrigger, readTrigger, sourceSeen } from "../../timers/triggers.js";
 import { type CatalogEntry, argText, defineTool, ok } from "./define.js";
 
 export const SCHEDULE_TOOLS: readonly CatalogEntry[] = [
   defineTool(
     "save_routine",
-    "Propose a routine: an instruction that runs again and again, on a schedule or whenever a matching event arrives. The operator always decides, so call it only when they asked for recurring work or clearly want it. Write the instruction so that it stands on its own: each run starts fresh. An existing routine with the same name is replaced.",
+    "Propose a routine: an instruction that runs again and again, on a schedule or whenever a matching event arrives. The operator always decides, so call it only when they asked for recurring work or clearly want it. Write the instruction so that it stands on its own: each run starts fresh. An existing routine with the same name is replaced. It only covers the events it names, so record the request itself with buffer_note first: then it also holds for an event that arrives another way. To stop a routine, use pause_routine.",
     {
       name: { type: "string", description: "Short id: letters, digits, hyphens, such as invoice-triage." },
       instruction: { type: "string", description: "What each run does, and when it should stay silent." },
@@ -55,7 +55,35 @@ export const SCHEDULE_TOOLS: readonly CatalogEntry[] = [
         target: routine.name,
         detail: `approved in ${ctx.sessionKey}${trigger ? `; ${describeTrigger(trigger)}` : ""}`,
       });
-      return ok(call.id, `saved routine ${routine.name}`);
+      const notes = [
+        `saved routine ${routine.name}`,
+        routine.status === "active"
+          ? ""
+          : `It is still paused: the operator resumes it with nightporter routine resume ${routine.name} or in the control UI.`,
+        trigger && !sourceSeen(ctx.db, trigger.source)
+          ? `No event from the source "${trigger.source}" has ever arrived, so this may be the wrong source. Keep the request itself with buffer_note, unless you have, so that it holds however the events come.`
+          : "",
+      ];
+      return ok(call.id, notes.filter(Boolean).join(". "));
+    },
+  ),
+  defineTool(
+    "pause_routine",
+    "Pause one of the operator's routines, as soon as they want its work or its messages to stop. Do this instead of replacing the routine with one that does nothing. Its events are then handled like any other. Only the operator can resume it.",
+    { name: { type: "string", description: "The routine's name, as list_routines shows it." } },
+    ["name"],
+    (ctx, call) => {
+      const routine = setRoutinePaused(ctx.db, argText(call.arguments, "name").trim(), true);
+      recordAudit(ctx.db, {
+        actor: "agent",
+        action: "routine.pause",
+        target: routine.name,
+        detail: `in ${ctx.sessionKey}`,
+      });
+      return ok(
+        call.id,
+        `paused routine ${routine.name}; the operator can resume it with nightporter routine resume ${routine.name}`,
+      );
     },
   ),
   defineTool(

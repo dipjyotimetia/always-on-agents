@@ -1,5 +1,5 @@
 import type { LiveRun } from "../ops/live.js";
-import type { Policy, PolicyVerdict } from "../policy/policy.js";
+import type { Policy, PolicyVerdict, RunStarter } from "../policy/policy.js";
 import { wrapUntrusted } from "../policy/untrusted.js";
 import type { AttachmentReader } from "../tools/attachments.js";
 import type { BrowserManager } from "../tools/browser.js";
@@ -31,6 +31,7 @@ export interface DispatchContext extends ToolContext {
   /** True once the run's token budget is spent; subagents check it before every turn. */
   budgetExceeded?: () => boolean;
   taint: { value: boolean };
+  startedBy?: RunStarter;
   /** Addresses this run was given or read, which it may open even when untrusted. */
   links?: SeenLinks;
   /** Fetches email attachments; read_email_attachment is offered only when it is set. */

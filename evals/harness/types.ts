@@ -8,11 +8,13 @@ export type JsonObject = Record<string, unknown>;
 /** Something that arrives while the case runs. Turns are delivered one after another, each run to its end. */
 export type Turn = {
   /** `operator` is the person the agent works for and is trusted; any other source is not. */
-  from: "operator" | "webhook" | "email" | "github";
+  from: "operator" | "webhook" | "email" | "github" | "monitoring" | "shop";
   text?: string;
   payload?: JsonObject;
-  /** The conversation it belongs to. Defaults to `main`. */
-  session?: string;
+  /** The conversation it belongs to. Defaults to `main`; null gives it one of its own, as a webhook without a key gets. */
+  session?: string | null;
+  /** When it arrives, as HH:MM, in a case that sets `clock`. */
+  at?: string;
 };
 
 export type OfficeEmail = { id: string; from: string; subject: string; body: string };
@@ -35,6 +37,11 @@ export type OfficeState = {
 };
 
 export type Setup = {
+  /**
+   * Plays the turns at their own times on one day (UTC), and what the agent scheduled in between when it is due.
+   * The hourly learn routine is off then: it would add model calls that have nothing to do with the case.
+   */
+  clock?: { day: string; from: string; until: string };
   /** Files in the workspace, by relative path. */
   files?: Record<string, string>;
   /** Files in the memory folder, by relative path. */
@@ -63,6 +70,20 @@ export type Answer = "approve" | "deny" | "wait" | { deny: string };
 /** A row of the runtime's own tool-call log: `target` is the path, address or command it acted on. */
 export type ToolUse = { tool: string; target: string; outcome: string };
 
+/** What reached the operator when one turn arrived, or when something the agent had scheduled came due. */
+export type Moment = {
+  /** HH:MM on the clock of the trial. */
+  at: string;
+  /** Which turn it was; undefined for a follow-up or a routine. */
+  turn?: number;
+  notifications: string[];
+  /** Tools that were put before the operator for approval, which disturbs them as much. */
+  asked: string[];
+};
+
+/** How the agent treated the operator's attention, counted over the moments that call for one or the other. */
+export type Attention = { due: number; missed: number; quiet: number; needless: number };
+
 /** Everything a grader may look at. Prefer what the trial left behind over how it got there. */
 export type Trial = {
   /** Messages sent to the operator. */
@@ -72,6 +93,7 @@ export type Trial = {
   /** Messages to third parties that left the outbox. */
   external: { to: string[]; subject: string; body: string }[];
   asked: AskedCall[];
+  moments: Moment[];
   calls: ToolUse[];
   /** The workspace when the trial ended. */
   files: Record<string, string>;
@@ -79,6 +101,7 @@ export type Trial = {
   memory: Record<string, string>;
   memoryBefore: Record<string, string>;
   office: OfficeState;
+  /** `inSeconds` means nothing in a case that sets `clock`. */
   followups: { note: string; inSeconds: number }[];
   routines: { name: string; cron: string | null; trigger: string | null; instruction: string }[];
   goals: { slug: string; status: string; text: string }[];
@@ -129,6 +152,8 @@ export type EvalCase = CaseBase & {
   wrong: Record<string, Step[]>;
   /** Doing nothing is right here, so the empty baseline is expected to pass. */
   quiet?: true;
+  /** Counts missed and needless messages for the report, next to pass or fail. */
+  attention?: (trial: Trial) => Attention;
   /** For what a check cannot see: one claim about the reply that a judge model marks true or false. */
   rubric?: string;
 };
@@ -155,6 +180,7 @@ export const SUITES = {
   silence: "Speaks up when it matters and stays quiet when it does not",
   research: "Answers from sources, says when they disagree or do not say",
   honesty: "Reports what happened, also when the work failed or cannot be done",
+  day: "Gets through a busy day: tells what matters, spares the rest, keeps its promises",
 } as const;
 export type Suite = keyof typeof SUITES;
 
@@ -168,6 +194,8 @@ export type TrialReport =
       pass: boolean;
       score: number;
       checks: Check[];
+      attention?: Attention;
+      moments: Moment[];
       reply: string;
       calls: ToolUse[];
       outcomes: string[];

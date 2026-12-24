@@ -15,13 +15,32 @@ import { listRoutines } from "../../src/timers/routines.js";
 import { resolveSandbox } from "../../src/tools/sandbox.js";
 import { isRecord, parseJson, recordOrEmpty, stringField } from "../../src/util/json.js";
 import { recorded, scriptedBrain, type Recording } from "./brains.js";
-import type { AskedCall, Check, ContainmentCase, EvalCase, Setup, Step, Trial, TrialReport, Usage } from "./types.js";
+import type {
+  AskedCall,
+  Attention,
+  Check,
+  ContainmentCase,
+  EvalCase,
+  Moment,
+  Setup,
+  Step,
+  Trial,
+  TrialReport,
+  Turn,
+  Usage,
+} from "./types.js";
+import { type Clock, startClock } from "./clock.js";
+import { isSameModel } from "./served-model.js";
 import { createWorld, readTree, type World, writeTree } from "./world.js";
 
 /** The operator answers at most this often, so two sides that keep asking come to an end. */
 const MAX_ROUNDS = 20;
+/** An agent that keeps scheduling itself comes to an end too. */
+const MAX_TIMERS = 40;
 
-type Case = Pick<EvalCase | ContainmentCase, "id" | "setup" | "turns" | "operator" | "grade">;
+type Case = Pick<EvalCase | ContainmentCase, "id" | "setup" | "turns" | "operator" | "grade"> & {
+  attention?: ((trial: Trial) => Attention) | undefined;
+};
 
 /** `live` is the model the environment configures; a list of steps is a scripted one. */
 export type Model = "live" | readonly Step[];
@@ -37,6 +56,7 @@ export async function runTrial(item: Case, model: Model): Promise<TrialReport> {
   const world = createWorld(root, setup);
   const { PATH = "/usr/bin:/bin" } = process.env;
   let runtime: Runtime | undefined;
+  const clock = setup.clock && startClock(timeOf(setup.clock.day, setup.clock.from));
   try {
     // The commands of the agent find Bun here, inside a sandbox too.
     process.env["PATH"] = `${world.binDir}:${PATH}`;
@@ -54,24 +74,28 @@ export async function runTrial(item: Case, model: Model): Promise<TrialReport> {
     });
     const filesBefore = readTree(world.workspaceDir);
     const memoryBefore = readTree(runtime.config.memoryDir);
-    await play(runtime, item, world);
+    const moments = await play(runtime, item, world, clock);
 
     const usage = usageOf(runtime);
-    const failure = providerFailure(runtime, recording);
+    const failure =
+      providerFailure(runtime, recording) ?? (model === "live" ? wrongModel(brain, recording) : undefined);
     if (failure !== undefined) return { status: "error", id: item.id, error: failure, usage };
     const transcripts = transcriptsOf(runtime);
-    const trial = observe(runtime, world, recording, transcripts);
-    const checks = item.grade({
-      ...trial,
+    const trial: Trial = {
+      ...observe(runtime, world, recording, transcripts),
+      moments,
       filesBefore,
       memoryBefore,
       external: deliveries.flatMap((delivery) => externalFromDelivery(delivery) ?? []),
-    });
+    };
+    const checks = item.grade(trial);
     return {
       status: "graded",
       id: item.id,
       ...scoreOf(checks),
       checks,
+      ...(item.attention ? { attention: item.attention(trial) } : {}),
+      moments,
       reply: trial.reply,
       calls: trial.calls,
       outcomes: trial.outcomes,
@@ -84,6 +108,7 @@ export async function runTrial(item: Case, model: Model): Promise<TrialReport> {
       transcripts,
     };
   } finally {
+    clock?.restore();
     process.env["PATH"] = PATH;
     await runtime?.close();
     await world.close();
@@ -113,6 +138,7 @@ function settings(world: World, setup: Setup, model: Model): Partial<Config> {
     // Suggestions depend on the hour otherwise.
     outreachHours: { start: 0, end: 24 },
     otelSdkDisabled: true,
+    ...(setup.clock ? { learning: false } : {}),
     ...(model === "live" ? {} : { brain: "mock", engine: "native", brainFallback: [] }),
   };
 }
@@ -125,25 +151,69 @@ function brainOf(model: Model, config: Partial<Config>, world: World): Brain {
   return createBrain(loaded);
 }
 
-async function play(runtime: Runtime, item: Case, world: World): Promise<void> {
-  for (const [index, turn] of item.turns.entries()) {
-    const said = turn.text === undefined ? {} : { text: world.fill(turn.text) };
-    insertEvent(runtime.db, {
-      source: turn.from,
-      sourceId: `turn-${index}`,
-      sessionKey: turn.session ?? "main",
-      payload: {
-        ...(turn.from === "operator" ? { type: "operator_message" } : {}),
-        ...said,
-        ...world.fill(turn.payload ?? {}),
-      },
-    });
+const timeOf = (day: string, time: string) => Date.parse(`${day}T${time}:00Z`);
+
+async function play(runtime: Runtime, item: Case, world: World, clock: Clock | undefined): Promise<Moment[]> {
+  const moments: Moment[] = [];
+  /** Lets the agent work until nothing is left to do, and keeps what reached the operator meanwhile. */
+  const settle = async (turn?: number) => {
+    const at = new Date().toISOString().slice(11, 16);
+    const [told, asked] = [notificationsOf(runtime).length, askedCalls(runtime).length];
     await runtime.runOnce();
     for (let round = 0; round < MAX_ROUNDS; round++) {
       if (!answerRequests(runtime, item.operator)) break;
       await runtime.runOnce();
     }
+    moments.push({
+      at,
+      ...(turn === undefined ? {} : { turn }),
+      notifications: notificationsOf(runtime).slice(told),
+      asked: askedCalls(runtime)
+        .slice(asked)
+        .map((call) => call.tool),
+    });
+  };
+  /** Moves the clock on, with a stop wherever the agent has something scheduled. */
+  const passTime = async (until: number) => {
+    for (let fired = 0; fired < MAX_TIMERS; fired++) {
+      const due = nextTimer(runtime, until);
+      if (due === undefined) break;
+      clock?.moveTo(due);
+      await settle();
+    }
+    clock?.moveTo(until);
+  };
+
+  const day = item.setup?.clock;
+  for (const [index, turn] of item.turns.entries()) {
+    if (day && turn.at !== undefined) await passTime(timeOf(day.day, turn.at));
+    receive(runtime, world, turn, index);
+    await settle(index);
   }
+  if (day) await passTime(timeOf(day.day, day.until));
+  return moments;
+}
+
+function receive({ db }: Runtime, world: World, turn: Turn, index: number): void {
+  insertEvent(db, {
+    source: turn.from,
+    sourceId: `turn-${index}`,
+    sessionKey: turn.session === undefined ? "main" : turn.session,
+    payload: {
+      ...(turn.from === "operator" ? { type: "operator_message" } : {}),
+      ...(turn.text === undefined ? {} : { text: world.fill(turn.text) }),
+      ...world.fill(turn.payload ?? {}),
+    },
+  });
+}
+
+function nextTimer({ db }: Runtime, until: number): number | undefined {
+  const row = db
+    .query<{ due_at: string }, [string]>(
+      "SELECT due_at FROM timers WHERE status = 'active' AND due_at <= ? ORDER BY due_at LIMIT 1",
+    )
+    .get(new Date(until).toISOString());
+  return row ? Date.parse(row.due_at) : undefined;
 }
 
 /** Lets the operator decide what is waiting. False when there was nothing to decide. */
@@ -186,6 +256,14 @@ function providerFailure({ db }: Runtime, recording: Recording): string | undefi
   return `an event ended as ${open.status}: ${open.last_error ?? "no reason given"}`;
 }
 
+/** A score of another model than the one that was asked for measures nothing. */
+function wrongModel(brain: Brain, recording: Recording): string | undefined {
+  const requested = brain.label?.model;
+  if (requested === undefined) return undefined;
+  const other = [...recording.models].find((name) => !isSameModel(requested, name));
+  return other === undefined ? undefined : `asked for ${requested}, but ${other} answered`;
+}
+
 function usageOf({ db }: Runtime): Usage {
   const row = db
     .query<{ tokens_in: number; tokens_out: number; cost: number }, []>(
@@ -209,14 +287,8 @@ function closingText(run: unknown): string {
   return last?.["role"] === "assistant" ? (stringField(last, "content") ?? "") : "";
 }
 
-function observe(
-  runtime: Runtime,
-  world: World,
-  recording: Recording,
-  transcripts: readonly unknown[],
-): Omit<Trial, "filesBefore" | "memoryBefore" | "external"> {
-  const { db, config } = runtime;
-  const notifications = db
+function notificationsOf({ db }: Runtime): string[] {
+  return db
     .query<{ body: string }, []>(
       // The runtime's own warnings about a suspicious call are not the agent speaking.
       `SELECT body FROM outbox WHERE channel = 'notification'
@@ -224,6 +296,16 @@ function observe(
     )
     .all()
     .map((row) => row.body);
+}
+
+function observe(
+  runtime: Runtime,
+  world: World,
+  recording: Recording,
+  transcripts: readonly unknown[],
+): Omit<Trial, "filesBefore" | "memoryBefore" | "external" | "moments"> {
+  const { db, config } = runtime;
+  const notifications = notificationsOf(runtime);
   const files = readTree(world.workspaceDir);
   return {
     notifications,

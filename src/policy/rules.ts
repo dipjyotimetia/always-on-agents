@@ -111,6 +111,7 @@ const ASKABLE: ReadonlySet<string> = new Set([
   "web_search",
   "read_email_attachment",
   "set_goal",
+  "pause_routine",
   "spawn_task",
   "send_external",
   "save_routine",

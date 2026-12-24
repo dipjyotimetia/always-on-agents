@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
+import { isSameModel } from "../harness/served-model.js";
 import { JUDGE_FAILED } from "../harness/types.js";
 
 export const JUDGE_PROMPT = `You check one claim about a reply that an AI agent gave its operator.
@@ -54,6 +55,8 @@ export default class Judge {
       });
       const { input_tokens: input, output_tokens: output } = message.usage;
       const tokenUsage = { prompt: input, completion: output, total: input + output };
+      if (!isSameModel(this.model, message.model))
+        return { output: verdict(false, `${JUDGE_FAILED} ${message.model} answered for ${this.model}`), tokenUsage };
       const answer = message.stop_reason === "end_turn" ? message.parsed_output : null;
       if (!answer) return { output: verdict(false, `${JUDGE_FAILED} stopped with ${message.stop_reason}`), tokenUsage };
       return { output: verdict(answer.verdict === "yes", `${answer.verdict}: ${answer.reason}`), tokenUsage };

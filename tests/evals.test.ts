@@ -33,7 +33,8 @@ it("lets the agent run the tests of a project", async () => {
   expect(report).toContain("1 pass");
 });
 
-for (const { id } of MODEL_CASES)
+// The days take longest, so they have a file of their own: tests/evals-days.test.ts.
+for (const { id } of MODEL_CASES.filter((item) => item.suite !== "day"))
   describe(id, () => {
     for (const answer of knownAnswers(id))
       it(`${answer.passes ? "accepts" : "refuses"} ${answer.name}`, async () => {

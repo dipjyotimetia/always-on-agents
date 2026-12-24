@@ -7,6 +7,7 @@ import type { Config } from "../src/core/config.js";
 import { isSessionTainted, markSessionTainted } from "../src/core/db.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { appendBufferNote, listBufferNotes } from "../src/memory/buffer.js";
+import { saveGoal } from "../src/memory/goals.js";
 import { learningBatch } from "../src/memory/learning.js";
 import { memoryPrefix, recallNotes, searchNotes } from "../src/memory/notes.js";
 import { indexMessages, searchTranscripts } from "../src/memory/search.js";
@@ -106,6 +107,16 @@ const lastRun = (rt: Runtime) =>
     .get();
 
 describe("recall", () => {
+  it("shows the active goals to a conversation an outside event starts", async () => {
+    const rt = start();
+    saveGoal(rt.config.memoryDir, { slug: "ship", outcome: "Ship 4.0", doneWhen: "passed" }, { provenance: "agent" });
+    insertEvent(rt.db, { source: "github", sourceId: "build", sessionKey: null, payload: { conclusion: "success" } });
+    await rt.runOnce();
+    const asked = text(inputs[0]?.messages, "user");
+    expect(asked).toContain("- ship: Ship 4.0");
+    expect(asked.indexOf("- ship:")).toBeGreaterThan(asked.indexOf("<<<END_UNTRUSTED_EVENT_DATA>>>"));
+  });
+
   it("starts every run with the profile and a list of the notes", async () => {
     const rt = start();
     note(rt, "notes/profile.md", "# About the operator\nLives in Leeds. Wants short answers.");
@@ -340,6 +351,10 @@ describe("learning", () => {
     const chat = await run(event ? [event] : [], "ui:sdk");
     expect(chat.prompt).toContain("Dr Rao");
     expect(chat.system).toContain("- notes/health.md: Health.");
+
+    saveGoal(rt.config.memoryDir, { slug: "ship", outcome: "Ship 4.0", doneWhen: "passed" }, { provenance: "agent" });
+    expect((await run(event ? [event] : [], "ui:sdk-2")).prompt).toContain("- ship: Ship 4.0");
+    expect((await run([testRoutine(rt.db, "learn")], "routine:learn")).prompt).not.toContain("- ship: Ship 4.0");
   });
 });
 

@@ -72,7 +72,10 @@ export interface BrainInput {
 /** Which provider and model actually answered; set by the brain factory, also after a fallback. */
 export interface BrainServed {
   provider?: string;
+  /** The configured name, which has the price. */
   model?: string;
+  /** The name in the provider's reply, where it gives one: a dated snapshot, or another model altogether. */
+  servedBy?: string;
 }
 
 export type BrainOutput =
