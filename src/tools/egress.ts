@@ -107,7 +107,7 @@ export async function startEgressProxy(allowPrivate: boolean, gate?: EgressGate)
         response.on("close", () => outgoing.destroy());
         request.pipe(outgoing);
       })
-      .catch((error: unknown) => refuse(Number.parseInt(refusal(error)), errorMessage(error)));
+      .catch((error: unknown) => refuse(Number.parseInt(refusal(error), 10), errorMessage(error)));
   });
 
   server.on("connect", (request: http.IncomingMessage, client: Duplex, head: Buffer): void => {
