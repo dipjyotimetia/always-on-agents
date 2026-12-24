@@ -633,6 +633,23 @@ describe("rules hold on every path to a tool", () => {
     });
   });
 
+  it("is not asked for on a call that cannot run whatever the operator says", async () => {
+    const asking = (tool: string) => context(withRules({ tool, decision: "ask" }));
+    for (const [tool, args, why] of [
+      ["write_file", { path: "/etc/x", content: "" }, "writes are limited to the workspace"],
+      ["edit_file", { path: "../x", old_text: "a", new_text: "b" }, "writes are limited to the workspace"],
+      ["run_command", { command: "ls", cwd: "/etc" }, "cwd must be inside the workspace"],
+      ["web_fetch", { url: "ftp://example.com/x" }, "only http and https URLs"],
+    ] as const) {
+      const result = await dispatchTool(asking(tool), call(tool, args));
+      expect(result).toMatchObject({ ok: false, content: why });
+      expect(result.deferred).toBeUndefined();
+    }
+    expect(await dispatchTool(asking("write_file"), call("write_file", { path: "x", content: "" }))).toMatchObject({
+      deferred: true,
+    });
+  });
+
   it("lets policy.json refuse request_approval", async () => {
     const send = call("request_approval", { args: { to: "a@b.example", subject: "s", body: "b" }, reason: "r" });
     expect(await dispatchTool(context(withRules({ tool: "request_approval", decision: "deny" })), send)).toMatchObject({
