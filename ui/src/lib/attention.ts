@@ -1,5 +1,11 @@
-import type { BacklogMetrics, PluginProblem, PublicElicitation, PublicMcpServer } from "../../../src/http/ui/types.js";
-import { clock, plural } from "./format.js";
+import type {
+  BacklogMetrics,
+  ConnectionStatus,
+  PluginProblem,
+  PublicElicitation,
+  PublicMcpServer,
+} from "../../../src/http/ui/types.js";
+import { clock, dateTime, plural } from "./format.js";
 import type { LiveStatus } from "./live-reducer.js";
 import { formatRoute, type Route } from "./route.js";
 
@@ -35,6 +41,7 @@ export type AttentionSource = {
   pendingSkills: number;
   plugins: readonly PluginProblem[];
   webhookProblems: readonly string[];
+  connectionProblems: readonly Pick<ConnectionStatus, "id" | "name" | "since" | "reason" | "refused">[];
   signInTo: string | null;
   update: { latest: string | null; newDatabase: boolean } | null;
   brain: string;
@@ -108,6 +115,18 @@ export function attention(d: AttentionSource): Notice[] {
       detail: "A run waits for your answer.",
       href: link("mcp", item.serverId),
       action: "Answer",
+    });
+  }
+  for (const lost of d.connectionProblems) {
+    out.push({
+      id: `connection-${lost.id}`,
+      tone: lost.refused ? "bad" : "warn",
+      title: `${lost.name} is not connected`,
+      detail: lost.refused
+        ? (lost.reason ?? "").slice(0, 200)
+        : `Down since ${dateTime(lost.since)}, and I keep trying. ${lost.reason ?? ""}`.trim().slice(0, 200),
+      href: link("system", "connections"),
+      action: "See details",
     });
   }
   if (d.metrics.suspiciousCalls) {

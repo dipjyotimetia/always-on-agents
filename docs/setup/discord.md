@@ -62,6 +62,10 @@ Discord repeats what was missed only after a short interruption. After a restart
 - Without **Read Message History** in a server channel, the messages missed there are lost. The log says so once (`discord.history_empty` or `discord.history_refused`), and everything else works.
 - After you [restore a backup](../backup-and-restore.md), it starts from now: what you wrote since the backup may have been done already.
 
+## When it does not connect
+
+The control UI says on **Overview** when Discord has been gone for more than two minutes, or at once when it refuses the bot: a wrong token, or the Message Content intent switched off. **System** shows since when, and the reason; so does `nightporter doctor` while the agent runs. After you change the token or the intent, restart the agent. `GET /ready` does not fail for this, because a restart would not help.
+
 ## Other chat platforms
 
 Other platforms plug in through the `ChatAdapter` interface in [`src/gateway/types.ts`](../../src/gateway/types.ts), registered in [`src/gateway/index.ts`](../../src/gateway/index.ts). See [Development](../development.md#add-a-chat-adapter-or-connector).

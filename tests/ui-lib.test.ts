@@ -555,6 +555,7 @@ describe("notices", () => {
     pendingSkills: 0,
     plugins: [],
     webhookProblems: [],
+    connectionProblems: [],
     signInTo: null,
     update: null,
     brain: "anthropic",
@@ -587,6 +588,18 @@ describe("notices", () => {
     // One notice is enough: the day is over for background work, whatever the hour says.
     expect(ids({ hourlyLimitReached: true, backgroundPaused: true })).not.toContain("background-hour");
     expect(attention(snapshot({ suspiciousCalls: 2 }))[0]).toMatchObject({ id: "suspicious", href: "#/audit/flagged" });
+  });
+
+  it("says that a chat connection is lost, and whether it comes back by itself", () => {
+    const lost = { id: "discord", name: "Discord", since: "2026-01-02T03:04:05Z", reason: "HTTP 503", refused: false };
+    const shown = (over: Partial<typeof lost>) =>
+      attention({ ...snapshot(), connectionProblems: [{ ...lost, ...over }] })[0];
+    expect(shown({})).toMatchObject({ tone: "warn", detail: expect.stringMatching(/keep trying.*HTTP 503/) });
+    expect(shown({ refused: true, reason: "Set DISCORD_BOT_TOKEN." })).toMatchObject({
+      tone: "bad",
+      detail: "Set DISCORD_BOT_TOKEN.",
+      href: "#/system/connections",
+    });
   });
 
   it("names skills, plugins and webhooks that need a look", () => {

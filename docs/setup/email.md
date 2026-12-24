@@ -23,6 +23,8 @@ Restart the service. `nightporter doctor --json` shows the inbox, whether the we
 
 The connector checks the inbox every minute and subscribes to AgentMail's websocket so new mail is picked up within seconds. Both are outbound connections, so no public endpoint is needed. Set `AGENTMAIL_WEBSOCKET_URL` empty to poll only. Mail that arrived before the first start is not replayed.
 
+When the inbox cannot be checked for more than two minutes, or AgentMail refuses the key, **Overview** in the control UI says so, and **System** and `nightporter doctor` show since when and why.
+
 ## Mail that does not reach the agent
 
 AgentMail sorts out spam, blocked senders and mail that fails sender authentication, and its Agent Armor scan can hold a message for a person to check. None of that mail is given to the agent. The runtime looks for it every 10 minutes and sends you one notice a day at most, with how many messages there were, why, and up to five claimed senders. Open the AgentMail console to read them. With `AGENTMAIL_ALLOWED_SENDERS` set, only mail claiming to be from those senders is counted.

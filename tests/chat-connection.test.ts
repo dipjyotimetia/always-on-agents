@@ -4,11 +4,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FakeDiscord } from "./helpers/fake-discord.js";
 import { whyBlocked } from "../src/cli/chat.js";
+import { databaseSummary } from "../src/cli/data.js";
+import { healthChecks } from "../src/cli/doctor.js";
+import { installationDoctor } from "../src/cli/installation.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb, type Db } from "../src/core/db.js";
+import { createAgentMailConnector } from "../src/gateway/agentmail/connector.js";
 import { createDiscordAdapter, type DiscordOptions } from "../src/gateway/discord/adapter.js";
+import { brokenLinks, linkStates } from "../src/gateway/links.js";
+import { getDashboardSnapshot } from "../src/http/ui/snapshot.js";
+import { ChangeWatcher } from "../src/ops/changes.js";
+import { assessExposure } from "../src/ops/exposure.js";
+import { Health } from "../src/ops/health.js";
+import { pricingDoctor } from "../src/ops/pricing-report.js";
+import { acquireLease } from "../src/worker/lease.js";
+import { attention } from "../ui/src/lib/attention.js";
+import { topicKeys } from "../ui/src/lib/query-keys.js";
 
-/** What happens around a lost connection to Discord: what the operator wrote meanwhile. */
+/** What happens around a lost connection to Discord: what the operator sees, and what they wrote meanwhile. */
 
 let root: string;
 let config: Config;
@@ -283,5 +296,148 @@ describe("what was written while the agent was not connected to Discord", () => 
     await until(() => texts().length === 2);
     expect(texts()).toEqual(["missed in a direct message", "live"]);
     expect(discord.requests.filter((item) => item === "GET /channels/5/messages")).toHaveLength(1);
+  });
+});
+
+describe("the state of a chat connection", () => {
+  const shown = () => attention({ ...getDashboardSnapshot(db, config), brain: "anthropic" });
+  const age = (ms: number) =>
+    db.run("UPDATE schema_meta SET value = json_set(value, '$.since', ?) WHERE key LIKE 'link:%'", [
+      new Date(Date.now() - ms).toISOString(),
+    ]);
+
+  it("is kept from the start on, and a short reconnect is no problem", async () => {
+    await online();
+    expect(linkStates(db)).toEqual([
+      { id: "discord", name: "Discord", connected: true, since: expect.any(String), reason: null, refused: false },
+    ]);
+    discord.answer = (_method, route) =>
+      route === "/gateway/bot" ? new Response(`no ${TOKEN}`, { status: 503 }) : undefined;
+    // The address for resuming is dead, so that it asks the REST API for a new one.
+    discord.refuseWith = 1006;
+    discord.hangUp();
+    await until(() => (linkStates(db)[0]?.reason ?? "").includes("503"));
+    const [down] = linkStates(db);
+    expect(down?.connected).toBe(false);
+    expect(down?.reason).not.toContain(TOKEN);
+    expect(shown()).toEqual([]);
+
+    // Later tries do not start the outage again.
+    await settle();
+    expect(linkStates(db)[0]?.since).toBe(down?.since ?? "");
+    const later = Date.now() + 3 * 60_000;
+    expect(brokenLinks(db, later).map((link) => link.id)).toEqual(["discord"]);
+  });
+
+  it("reaches the overview when it has been down for a while, without failing /ready", async () => {
+    discord.answer = () => new Response("down", { status: 503 });
+    const changes = new ChangeWatcher(db, config);
+    start();
+    await until(() => (linkStates(db)[0]?.reason ?? "").includes("503"));
+    changes.check();
+    expect(changes.check()).toEqual([]);
+    age(3 * 60_000);
+    expect(changes.check()).toEqual(["connections"]);
+    expect(topicKeys(["connections"])).toEqual([["dashboard"], ["system"]]);
+    expect(shown()).toEqual([
+      expect.objectContaining({
+        id: "connection-discord",
+        tone: "warn",
+        title: "Discord is not connected",
+        detail: expect.stringContaining("503"),
+        href: "#/system/connections",
+      }),
+    ]);
+    expect(Object.keys(new Health().report(db, config).checks)).not.toContain("discord");
+  });
+
+  it.each([
+    [4004, "bot token"],
+    [4014, "Message Content"],
+    [4013, "code 4013"],
+  ])("says at once what to do when Discord refuses for good (%i)", async (code, says) => {
+    discord.refuseWith = code;
+    await start().done;
+    expect(shown()).toEqual([
+      expect.objectContaining({ id: "connection-discord", tone: "bad", detail: expect.stringContaining(says) }),
+    ]);
+  });
+
+  it("calls a token that the REST API refuses a bad token", async () => {
+    discord.answer = () => Response.json({ message: "401: Unauthorized" }, { status: 401 });
+    start();
+    await until(() => linkStates(db)[0]?.refused === true);
+    expect(shown()[0]?.detail).toContain("DISCORD_BOT_TOKEN");
+    // Discord may have been wrong about it: the next good answer connects.
+    discord.answer = () => undefined;
+    await until(() => linkStates(db)[0]?.connected === true);
+    expect(shown()).toEqual([]);
+  });
+
+  it("is in doctor while the agent runs", async () => {
+    const installation = await installationDoctor(config);
+    const discordCheck = async () => {
+      const checks = await healthChecks({
+        config,
+        db,
+        installation,
+        database: databaseSummary(config),
+        exposure: assessExposure(config),
+        pricing: pricingDoctor(config),
+        sandbox: "none",
+        sandboxProbe: "refused",
+        probe: false,
+      });
+      return checks.filter((check) => check.name === "Discord");
+    };
+    const service = await online();
+    // Without a running agent it is only what the last one saw.
+    expect(await discordCheck()).toEqual([]);
+    acquireLease(db, "default", { ttlMs: 60_000 });
+    expect(await discordCheck()).toEqual([expect.objectContaining({ status: "ok" })]);
+    discord.answer = () => new Response("down", { status: 503 });
+    discord.hangUp();
+    await until(() => linkStates(db)[0]?.connected === false);
+    expect(await discordCheck()).toEqual([expect.objectContaining({ status: "ok", detail: "connecting" })]);
+    age(3 * 60_000);
+    expect(await discordCheck()).toEqual([
+      expect.objectContaining({ status: "warn", detail: expect.stringContaining("not connected for 3 minutes") }),
+    ]);
+    await service.stop();
+    discord.answer = () => Response.json({}, { status: 401 });
+    start();
+    await until(() => linkStates(db)[0]?.refused === true);
+    expect(await discordCheck()).toEqual([
+      expect.objectContaining({ status: "fail", detail: expect.stringContaining("DISCORD_BOT_TOKEN") }),
+    ]);
+  });
+
+  it("covers the email connector", async () => {
+    let status = 401;
+    const connector = createAgentMailConnector({
+      db,
+      config: { ...config, agentmailWebsocketUrl: "", agentmailPollSeconds: 0.005 },
+      apiKey: "k-secret",
+      inboxId: "me@agentmail.to",
+      fetchImpl: Object.assign(
+        async () => (status === 200 ? Response.json({ messages: [] }) : new Response("k-secret", { status })),
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    const ended = new AbortController();
+    const done = connector.start(ended.signal);
+    running.push({
+      stop: async () => {
+        ended.abort();
+        await done;
+      },
+    });
+    await until(() => linkStates(db)[0]?.refused === true);
+    expect(shown()[0]).toMatchObject({ id: "connection-agentmail", title: "Email is not connected" });
+    status = 503;
+    await until(() => linkStates(db)[0]?.refused === false);
+    expect(JSON.stringify(linkStates(db))).not.toContain("k-secret");
+    status = 200;
+    await until(() => linkStates(db)[0]?.connected === true);
   });
 });

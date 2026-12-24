@@ -8,6 +8,7 @@ import type { Db } from "../core/db.js";
 import { checkSealedFiles, vaultKeyPath } from "../core/sealed-file.js";
 import { describeProxy, proxyHasPassword } from "../core/proxy.js";
 import { isStopped } from "../core/stop.js";
+import { brokenLinks, linkStates } from "../gateway/links.js";
 import type { ExposureReport } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
 import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
@@ -240,6 +241,25 @@ function runningCheck(config: Config): Check {
   };
 }
 
+/** Chat and email connections, which only the running agent knows. */
+function connectionChecks({ config, db }: DoctorFacts): Check[] {
+  if (liveLeases(config.dbPath).length === 0) return [];
+  const broken = new Set(brokenLinks(db).map((link) => link.id));
+  return linkStates(db).map(({ id, name, connected, since, reason, refused }) => {
+    const lasted = duration(Date.now() - Date.parse(since));
+    if (connected) return { status: "ok", name, detail: `connected for ${lasted}` };
+    if (!broken.has(id)) return { status: "ok", name, detail: "connecting" };
+    return refused
+      ? { status: "fail", name, detail: reason ?? "refused" }
+      : {
+          status: "warn",
+          name,
+          detail: `not connected for ${lasted}${reason === null ? "" : `: ${reason}`}`,
+          fix: "check this machine's network; the agent keeps trying",
+        };
+  });
+}
+
 function backupCheck({ config, db }: DoctorFacts): Check {
   const name = "Backup";
   if (config.backupKeep === 0)
@@ -311,6 +331,7 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
       ? [{ status: "fail", name: "Setup", detail: facts.setupProblem } as const]
       : []),
     databaseCheck(facts.database),
+    ...connectionChecks(facts),
     backupCheck(facts),
     ...diskChecks(config),
     ...sandboxChecks(facts),

@@ -6,6 +6,7 @@ import { insertEvent } from "../../inbox/store.js";
 import { ApprovalConflict, submitApproval } from "../../permissions/defer.js";
 import { DeliveryRejected, DeliveryUnreachable, throwIfUnreachable, type Delivery } from "../../outbox/dispatcher.js";
 import { z } from "zod";
+import { Link } from "../links.js";
 import { approvalCard } from "./approval-card.js";
 import { CatchUp } from "./catch-up.js";
 import { definitelyRefused, DiscordClient, DiscordHttpError, MESSAGE_LENGTH } from "./client.js";
@@ -103,6 +104,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   ]);
   const approvals: DiscordApprovalMode = opts.approvals ?? "on";
   const perMinute = opts.rateLimitPerMinute ?? 20;
+  const link = new Link(opts.db, { id: "discord", name: "Discord", secret: opts.token });
   const catchUp = new CatchUp({
     db: opts.db,
     client,
@@ -268,12 +270,14 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     handleDispatch,
     async start(signal) {
       stop = signal;
+      link.down();
       await runGateway(
         {
           token: opts.token,
           guilds: channels.size > 0,
           gatewayUrl: (until) => client.gatewayUrl(until),
           onDispatch: handleDispatch,
+          link,
           webSocketImpl: opts.webSocketImpl,
           retryMs: opts.retryMs,
         },

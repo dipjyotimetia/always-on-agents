@@ -1,5 +1,6 @@
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
+import { linkStates } from "../gateway/links.js";
 import { latestBackupAge } from "../ops/auto-backup.js";
 import { gatherExposure } from "../ops/exposure.js";
 import type { Health } from "../ops/health.js";
@@ -41,6 +42,7 @@ export async function systemStatus(deps: StatusDeps): Promise<SystemStatus> {
     database: databaseSize(config),
     backup: backupStatus(config),
     loops: loopStatus(deps.health, db, config),
+    connections: linkStates(db),
     queue: queueStatus(db, config, deps.live?.active().length ?? 0),
     exposure: await gatherExposure(config, deps.tailscale),
   };

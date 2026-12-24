@@ -24,6 +24,7 @@ import {
   type ChatAdapter,
   type Connector,
 } from "../gateway/index.js";
+import { forgetLinks } from "../gateway/links.js";
 import { loadMcpConfig, McpManager } from "../tools/mcp.js";
 import { BrowserManager } from "../tools/browser.js";
 import { PluginHost } from "../plugins/host.js";
@@ -257,6 +258,7 @@ export function createRuntime(
 
       const shutdown = new AbortController();
       const serviceSignal = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal;
+      forgetLinks(db);
       health.expect("worker", "scheduler", "dispatcher");
       const jobs = [
         runWorker({ db, config, brain, signal: serviceSignal, wake, services, health, runner, activeRuns }),

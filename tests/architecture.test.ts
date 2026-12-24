@@ -55,7 +55,7 @@ const LAYERS: readonly { name: string; about: string; files: readonly string[] }
   {
     name: "shared",
     about: "helpers and types that know nothing about the agent",
-    files: ["src/util/*", "src/agent/types.ts", "src/http/ui/types.ts", "src/http/ui/text.ts"],
+    files: ["src/util/*", "src/agent/types.ts", "src/http/ui/{types,system-types,text}.ts"],
   },
   {
     name: "foundation",
@@ -140,7 +140,12 @@ describe("layers", () => {
 });
 
 describe("control UI", () => {
-  const SHARED_WITH_SERVER = ["src/http/ui/contract.ts", "src/http/ui/text.ts", "src/http/ui/types.ts"];
+  const SHARED_WITH_SERVER = [
+    "src/http/ui/contract.ts",
+    "src/http/ui/system-types.ts",
+    "src/http/ui/text.ts",
+    "src/http/ui/types.ts",
+  ];
 
   it("shares only the contract, types and text rules with the server", () => {
     const wrong = UI.flatMap(importsOf)
@@ -154,7 +159,9 @@ describe("control UI", () => {
       .filter(({ target }) => target !== "zod/mini" && !SHARED_WITH_SERVER.includes(target))
       .map(({ from, target }) => `${from} imports ${target}`);
     expect(wrong).toEqual([]);
-    expect(importsOf("src/http/ui/types.ts"), "types.ts imports nothing").toEqual([]);
+    expect(importsOf("src/http/ui/system-types.ts"), "system-types.ts imports nothing").toEqual([]);
+    const other = importsOf("src/http/ui/types.ts").filter(({ target }) => target !== "src/http/ui/system-types.ts");
+    expect(other, "types.ts imports only system-types.ts").toEqual([]);
   });
 
   it("builds views from components, and components from lib", () => {
