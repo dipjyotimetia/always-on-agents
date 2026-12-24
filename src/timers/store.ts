@@ -55,6 +55,7 @@ export function createFollowup(
   const inboxId = opts.inboxId ?? "default";
   const earliest = Date.now() + opts.minFollowupSeconds * 1000;
   const dueMs = Math.max(opts.dueAt.getTime(), earliest);
+  if (Number.isNaN(new Date(dueMs).getTime())) throw new InputError("that is too far ahead for a follow-up");
   if (countActiveFollowups(db, inboxId) >= opts.maxActiveFollowups) {
     throw new Error(`follow-up cap reached (${opts.maxActiveFollowups})`);
   }

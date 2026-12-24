@@ -1,6 +1,6 @@
 /** Round 5: the command line, the settings file, the systemd unit and the secret broker, as a new operator meets them. */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-async function cli(args: string[], env: Record<string, string> = {}, stdin = "") {
+async function cli(args: string[], env: Record<string, string | undefined> = {}, stdin = "") {
   const { PATH = "" } = process.env;
   const proc = Bun.spawn([process.execPath, path.join(REPO, "src/cli.ts"), ...args], {
     cwd: root,
@@ -98,6 +98,102 @@ describe("commands", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("missing required argument 'label'");
   });
+});
+
+describe("a home set up with init", () => {
+  const data = () => path.join(root, ".nightporter", "data");
+  /** The provider comes from the settings file here, not from the environment. */
+  const run = (args: string[], stdin = "") => cli(args, { BRAIN: undefined }, stdin);
+  const init = (provider: string) =>
+    run(["init", "--non-interactive", "--provider", provider, "--port", "18787"]).then((result) => {
+      expect(result.code).toBe(0);
+    });
+
+  it("does not save a provider whose key is missing, and saves it once the key is there", async () => {
+    await init("mock");
+    const refused = await run(["config", "set", "BRAIN=openai", "OPENAI_MODEL=x"]);
+    expect(refused).toMatchObject({ code: 1, stdout: "" });
+    expect(refused.stderr).toContain("not saved: OPENAI_API_KEY is required when BRAIN=openai");
+    expect((await run(["config", "get", "BRAIN"])).stdout).toBe("mock\n");
+    expect((await run(["config", "set", "OPENAI_API_KEY", "--stdin"], "sk-x\n")).code).toBe(0);
+    expect((await run(["config", "set", "BRAIN=openai", "OPENAI_MODEL=x"])).code).toBe(0);
+    expect((await run(["config", "unset", "OPENAI_API_KEY"])).stderr).toContain("not saved: OPENAI_API_KEY");
+  }, 30_000);
+
+  it("explains in doctor what stops the agent from starting", async () => {
+    await init("openai");
+    writeFileSync(path.join(data(), "mcp.json"), "{oops");
+    const stuck = await run(["doctor"]);
+    expect(stuck).toMatchObject({ code: 1, stderr: "" });
+    expect(stuck.stdout).toContain("OPENAI_API_KEY is required when BRAIN=openai");
+    expect(stuck.stdout).toContain(`Fix: edit ${path.join(data(), "mcp.json")}`);
+    expect(stuck.stdout).toContain("2 problems to fix");
+
+    await run(["config", "set", "BRAIN=mock"]);
+    const report = await run(["doctor", "--json"]);
+    expect(JSON.parse(report.stdout)).toMatchObject({ ok: false, checks: [{ status: "fail", name: "MCP" }] });
+
+    rmSync(path.join(data(), "mcp.json"));
+    writeFileSync(path.join(data(), "policy.json"), "{oops");
+    const policy = await run(["doctor"]);
+    expect(policy.code).toBe(1);
+    expect(policy.stdout).toContain("the agent does not start until policy.json loads");
+    expect((await run(["policy", "check", "write_file"])).stderr).toContain(
+      `${path.join(data(), "policy.json")} is not valid JSON`,
+    );
+  }, 30_000);
+
+  it("answers auth commands in words, without log lines", async () => {
+    await init("mock");
+    const password = "correct horse battery staple\n";
+    expect(await run(["auth", "setup", "--password-stdin"], password)).toEqual({
+      code: 0,
+      stdout: "Password configured. Previous login sessions revoked.\n",
+      stderr: "",
+    });
+    expect(await run(["auth", "revoke-all"])).toEqual({
+      code: 0,
+      stdout: "Every browser and command line is signed out.\n",
+      stderr: "",
+    });
+  }, 30_000);
+
+  it("signs in to the agent on this machine at the port it was given", async () => {
+    await init("mock");
+    const login = await run(["login", "--password-stdin"], "correct horse battery staple\n");
+    expect(login.stderr).toContain("Cannot reach http://localhost:18787");
+  }, 30_000);
+
+  it("does not claim to have rejected or scheduled a skill that is not there", async () => {
+    await init("mock");
+    expect(await run(["skill", "reject", "nope"])).toMatchObject({ code: 1, stdout: "" });
+    const missing = await run(["skill", "schedule", "nope", "0 9 * * *"]);
+    expect(missing.stderr).toContain("no approved skill named nope");
+    expect((await run(["routine", "list"])).stdout).not.toContain("nope");
+  }, 30_000);
+
+  it("keeps a skill named like a routine of the runtime from replacing it", async () => {
+    await init("mock");
+    const folder = path.join(data(), "skills", "dream");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "SKILL.md"), "---\nname: dream\ndescription: Dreams\n---\n\nDream.\n");
+    expect((await run(["dream", "enable"])).code).toBe(0);
+    expect((await run(["skill", "schedule", "dream", "0 1 * * *"])).stderr).toContain("set up by the runtime");
+    expect((await run(["routine", "list"])).stdout).toContain("Memory maintenance");
+  }, 30_000);
+
+  it("lists a webhook whose secret is gone as not in use", async () => {
+    await init("mock");
+    await run(["webhook", "add", "gh", "--type", "github", "--secret", "vault:nope"]);
+    const list = await run(["webhook", "list"]);
+    expect(list.code).toBe(1);
+    expect(list.stderr).toBe("Not in use: gh: vault:nope is not in the vault\n");
+  }, 30_000);
+
+  it("refuses a follow-up beyond any date in words", async () => {
+    await init("mock");
+    expect((await run(["followup", "99999999999999"])).stderr).toContain("too far ahead");
+  }, 30_000);
 });
 
 describe("update", () => {

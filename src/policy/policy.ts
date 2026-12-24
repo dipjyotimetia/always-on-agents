@@ -1,7 +1,7 @@
 import type { WebReadMode } from "../core/config.js";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { parseJson, problemsOf } from "../util/json.js";
+import { parseJsonFile, problemsOf } from "../util/json.js";
 
 /**
  * Operator-owned tool policy. Every tool call is checked here before it runs:
@@ -284,7 +284,7 @@ export const DEFAULT_POLICY: Policy = {
 
 export function loadPolicy(policyPath: string): Policy {
   if (!existsSync(policyPath)) return DEFAULT_POLICY;
-  const parsed = policySchema.safeParse(parseJson(readFileSync(policyPath, "utf8")));
+  const parsed = policySchema.safeParse(parseJsonFile(policyPath, readFileSync(policyPath, "utf8")));
   if (!parsed.success) throw new Error(`invalid ${policyPath}: ${problemsOf(parsed.error)}`);
   const { rules, defaults, escalateWhenTainted } = parsed.data;
   return {

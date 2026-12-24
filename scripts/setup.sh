@@ -472,13 +472,19 @@ choose_provider() {
   PROVIDER="$p"
 }
 
+# An explicit choice sets BRAIN; otherwise an existing value (auto, say) stays.
+save_provider() {
+  if [ "$PROVIDER_EXPLICIT" = true ]; then env_set BRAIN "$PROVIDER"; else env_default BRAIN "$PROVIDER"; fi
+}
+
+# BRAIN is saved last: without its key the agent would not start, and a refused choice must leave a working setup alone.
 configure_provider() {
   local var key
-  # An explicit choice sets BRAIN; otherwise an existing value (auto, say) stays.
-  if [ "$PROVIDER_EXPLICIT" = true ]; then env_set BRAIN "$PROVIDER"; else env_default BRAIN "$PROVIDER"; fi
-  [ "$PROVIDER" = mock ] && return 0
   var="$(provider_key_var "$PROVIDER")"
-  if [ -n "$(env_get "$var")" ]; then return 0; fi
+  if [ "$PROVIDER" = mock ] || [ -n "$(env_get "$var")" ]; then
+    save_provider
+    return 0
+  fi
   key="$(provider_key_from_env "$PROVIDER")"
   if [ -z "$key" ] && tty_ok; then
     key="$(ask_secret "Paste your $var (input hidden): ")"
@@ -488,11 +494,13 @@ configure_provider() {
   key="${key%"${key##*[![:space:]]}"}"
   if [ -z "$key" ] && [ "$PROVIDER" = openrouter ]; then
     say "No key given. Sign in to OpenRouter on the dashboard's Models screen once the agent is up."
+    save_provider
     return 0
   fi
   [ -n "$key" ] || die "$var is not set. Export it before running this script, or run it in a terminal to be asked."
   case "$key" in *[[:space:]]*) die "$var contains whitespace; check the value." ;; esac
   env_write "$var" "$key"
+  save_provider
 }
 
 configure() {

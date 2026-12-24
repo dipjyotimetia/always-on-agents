@@ -5,7 +5,7 @@ import path from "node:path";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
 import { tracedComplete } from "../src/agent/traced.js";
 import { chatGptToken } from "../src/agent/brains/chatgpt-auth.js";
-import { waitForReply, whyBlocked } from "../src/cli/chat.js";
+import { waitForReply, whyBlocked, whyGone } from "../src/cli/chat.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb, type Db } from "../src/core/db.js";
 import { writeSealedFile } from "../src/core/sealed-file.js";
@@ -327,6 +327,14 @@ describe("nightporter chat", () => {
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toContain("MAX_RUNS_PER_DAY");
     expect(whyBlocked(db, config)).toBeUndefined();
+  });
+
+  it("says when the agent is gone while a message waits", () => {
+    expect(whyGone(config)).toContain("no longer running");
+    db.run("INSERT INTO leases (inbox_id, owner, heartbeat_at, expires_at) VALUES ('default', 'w', '', ?)", [
+      new Date(Date.now() + 30_000).toISOString(),
+    ]);
+    expect(whyGone(config)).toBeUndefined();
   });
 });
 

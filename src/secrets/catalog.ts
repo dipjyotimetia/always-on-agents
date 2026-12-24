@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { errorMessage } from "../util/errors.js";
-import { isRecord, parseJson } from "../util/json.js";
+import { isRecord, parseJsonFile } from "../util/json.js";
 
 /**
  * The operator's list of secrets the agent may use. It lives in DATA_DIR/secrets.json,
@@ -76,7 +76,7 @@ export function loadSecretCatalog(file: string): { catalog: SecretCatalog; probl
   const catalog: SecretCatalog = new Map();
   const problems: string[] = [];
   if (!existsSync(file)) return { catalog, problems };
-  const raw = parseJson(readFileSync(file, "utf8"));
+  const raw = parseJsonFile(file, readFileSync(file, "utf8"));
   const { secrets: entries } = isRecord(raw) ? raw : {};
   if (!isRecord(entries)) {
     throw new Error(`${file} must have a "secrets" object`);

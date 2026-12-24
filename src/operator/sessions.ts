@@ -4,7 +4,6 @@ import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { makeSecretsDir } from "../core/sealed-file.js";
-import { log } from "../ops/log.js";
 import { secretsEqual } from "../util/secrets-equal.js";
 
 export const PASSWORD_FILE = "operator.argon2";
@@ -47,7 +46,6 @@ export async function setPassword(
     renameSync(temp, file);
     db.run("DELETE FROM operator_sessions");
   }).immediate();
-  log.info("operator_password_updated", { action });
 }
 
 // Bind sessions to the exact verifier so even a crash between rename and commit invalidates old logins.
@@ -89,5 +87,4 @@ export function session(db: Db, config: Config, token: string, cli: boolean) {
 export function revoke(db: Db, token?: string): void {
   if (token) db.run("DELETE FROM operator_sessions WHERE digest = ?", [digest(token)]);
   else db.run("DELETE FROM operator_sessions");
-  log.info(token ? "operator_logout" : "operator_revoke_all");
 }

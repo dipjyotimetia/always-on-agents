@@ -146,5 +146,7 @@ export function approveSkill(skillsDir: string, pendingDir: string, name: string
 
 export function rejectSkill(pendingDir: string, name: string): void {
   if (!isSkillName(name)) throw new InputError("invalid skill name");
-  rmSync(path.join(pendingDir, name), { recursive: true, force: true });
+  const dir = path.join(pendingDir, name);
+  if (!existsSync(dir)) throw new InputError(`no pending skill named ${name}`);
+  rmSync(dir, { recursive: true, force: true });
 }

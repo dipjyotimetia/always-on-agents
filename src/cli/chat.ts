@@ -171,6 +171,13 @@ export function whyBlocked(db: Db, config: Config): string | undefined {
   return undefined;
 }
 
+/** It ran when the message was sent, and has crashed, was stopped or is being updated since. */
+export function whyGone(config: Config): string | undefined {
+  return liveLeases(config.dbPath).length > 0
+    ? undefined
+    : "the agent is no longer running; work goes on once it is started again (`nightporter service start`, or `nightporter serve`)";
+}
+
 function show(turn: ChatTurn): void {
   for (const reply of turn.replies) console.log(printable(reply));
   if (turn.error) console.error(`The agent gave up on this message: ${printable(turn.error)}`);
@@ -191,7 +198,7 @@ export async function chatCommand(message: string, options: { session: string })
   const hooks: ChatHooks = {
     signal: abort.signal,
     onRetry: (reason) => console.error(`Trying again after: ${printable(reason)}`),
-    blocked: () => whyBlocked(db, config),
+    blocked: () => whyBlocked(db, config) ?? whyGone(config),
     onBlocked: (reason) =>
       console.error(`Your message is queued, but ${reason}. Ctrl-C leaves; the message stays queued.`),
   };

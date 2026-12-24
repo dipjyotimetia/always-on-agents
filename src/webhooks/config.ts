@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { WEBHOOK_ENCODINGS, WEBHOOK_TYPES } from "../http/ui/types.js";
 import { isSecretRef } from "../secrets/catalog.js";
-import { isRecord, parseJson, problemsOf } from "../util/json.js";
+import { isRecord, parseJsonFile, problemsOf } from "../util/json.js";
 
 /**
  * DATA_DIR/webhooks.json: the outside services that may send events to
@@ -84,7 +84,7 @@ export function parseWebhook(name: string, value: unknown): Webhook {
 /** The entries as written, for reading and for editing one without touching the others. */
 export function readEntries(file: string): Record<string, unknown> {
   if (!existsSync(file)) return {};
-  const raw = parseJson(readFileSync(file, "utf8"));
+  const raw = parseJsonFile(file, readFileSync(file, "utf8"));
   const { webhooks } = isRecord(raw) ? raw : {};
   if (!isRecord(webhooks)) throw new Error(`${file} must have a "webhooks" object`);
   return webhooks;

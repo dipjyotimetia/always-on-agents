@@ -1,4 +1,5 @@
 import { loadConfig } from "../core/config.js";
+import { loadPolicy } from "../policy/policy.js";
 import { createRuntime } from "../runtime/runtime.js";
 import { scanSkills } from "../memory/skills.js";
 import { loadAgents } from "../agent/custom-agents.js";
@@ -15,7 +16,7 @@ import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
 import { databaseSummary } from "./data.js";
 import { installationDoctor } from "./installation.js";
-import { databaseCheck, describeChecks, healthChecks } from "./doctor.js";
+import { databaseCheck, describeChecks, healthChecks, startProblems } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/system-status.js";
 import { SystemMonitor } from "../ops/system.js";
@@ -119,18 +120,19 @@ function attempt(work: () => unknown): string | undefined {
   }
 }
 
-/** Without a readable database there is no runtime to ask, and this is the one thing to fix. */
-function reportDamage(json: boolean): boolean {
-  const database = databaseSummary(loadConfig());
-  if (database.schema.state !== "unreadable") return false;
-  const checks = [databaseCheck(database)];
+/** What leaves no runtime to ask, a damaged database first, is the one thing to fix. */
+function reportNoStart(json: boolean): boolean {
+  const config = loadConfig();
+  const database = databaseSummary(config);
+  const checks = database.schema.state === "unreadable" ? [databaseCheck(database)] : startProblems(config);
+  if (checks.length === 0) return false;
   console.log(json ? JSON.stringify({ ok: false, checks, database }, null, 2) : describeChecks(checks));
   process.exitCode = 1;
   return true;
 }
 
 export const doctor = async (options: { probe?: boolean; json?: boolean }) => {
-  if (!reportDamage(options.json === true)) await fullDoctor(options);
+  if (!reportNoStart(options.json === true)) await fullDoctor(options);
 };
 
 const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
@@ -159,6 +161,7 @@ const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
     const database = databaseSummary(runtime.config);
     const exposure = await gatherExposure(runtime.config, runtime.tailscale, { sandbox });
     const pricing = pricingDoctor(runtime.config);
+    const policyProblem = attempt(() => loadPolicy(runtime.config.policyPath));
     const agentProblems: string[] = [];
     const agents = loadAgents(runtime.config.agentsDir, (file, error) => {
       agentProblems.push(`${file}: ${errorMessage(error)}`);
@@ -177,6 +180,7 @@ const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
       ...(setupProblem ? { setupProblem } : {}),
       ...(telemetryProbe ? { telemetryProbe } : {}),
       probe: probeExporters,
+      ...(policyProblem ? { policyProblem } : {}),
       agentProblems,
       secretProblems: runtime.secrets.problems,
       pluginProblems: runtime.plugins.problems,
