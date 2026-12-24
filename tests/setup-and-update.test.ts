@@ -490,7 +490,9 @@ describe("daily backup", () => {
     const copying = { ...config, backupCopyDir: copies };
     const db = openDb(config.dbPath);
     const { signal } = new AbortController();
-    const run = async () => void (await managedBackup(copying, undefined));
+    const run = async () => {
+      await managedBackup(copying, undefined);
+    };
     expect(await backupTick({ db, config, signal, run })).toBe("fresh");
     expect(latestCopyAge(copying, db)).toBeNull();
     expect(await backupTick({ db, config: copying, signal, run })).toBe("done");
