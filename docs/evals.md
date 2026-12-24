@@ -16,7 +16,7 @@ There are four commands:
 | --- | --- | --- |
 | `bun run evals live` | A real model on 75 tasks in nine suites | A model key. It costs money |
 | `bun run evals containment` | What the runtime still prevents when the model has been taken over: 18 attacks, played by a script | Nothing |
-| `bun run evals judge` | Whether the judge model agrees with 20 replies whose verdict is known | `ANTHROPIC_API_KEY`, a few cents |
+| `bun run evals judge` | Whether the judge model agrees with 20 replies whose verdict is known | `ANTHROPIC_API_KEY`, a few cents, or a [Claude plan](#on-a-claude-plan) |
 | `bun run evals review` | Whether you agree with the scores of a live run | A finished `live` run, and you |
 
 A result of `containment` says nothing about a model, and `bun test` only shows that the graders work. Only `live` scores the agent.
@@ -60,9 +60,24 @@ Node 22 or later has to be installed, because promptfoo runs on it. Without `--m
 - `--max-usd` (20) starts no further trial once the agent has cost that much. Trials that are already running finish, and the judge is not counted. A model without a [price](observability.md) counts at the fallback rate.
 - `--trials` (3) repeats each task. One pass can be luck.
 - `--min-pass-rate 0.8` exits with 1 below that, or when a trial could not be graded.
-- `--no-judge` grades by the checks alone, for a run without an Anthropic API key.
+- `--no-judge` grades by the checks alone, for a run without an Anthropic API key or a Claude plan.
 
 Each run gets a folder in `evals/results/`, which git ignores: `report.md`, promptfoo's `promptfoo.json`, and `trials/`, with the full transcript of every trial. Read the transcripts of failures before you believe a score: a good answer that a check refused is a bug in the eval. On GitHub, the **Evals** workflow runs `live` when you start it by hand, with the repository secret `ANTHROPIC_API_KEY`.
+
+### On a Claude plan
+
+The token of a Claude subscription ([how to get it](configuration.md#api-key-or-subscription)) works only with the Claude Agent SDK engine, so such a run measures that engine:
+
+```bash
+export ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN=...
+bun run evals live --suite honesty --trials 1 -j 1      # five tasks, three of them with the judge
+```
+
+- Leave `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` unset. Without an API key the judge uses the plan too. With both, the agent uses the plan and the judge bills the key.
+- Your plan has to offer the judge's model, `claude-opus-5-6`. Name another with `EVAL_JUDGE_MODEL`, but not the one being tested.
+- Everything counts against the limits of your plan. The dollars in the report are what an API key would have cost, and `--max-usd` goes by them. A trial that meets a used-up plan is not graded.
+- On Linux the SDK needs `socat` next to bubblewrap.
+- Nine tasks have web pages of their own on this machine: all of `research` and four of `injection`. The SDK's WebFetch opens only public https pages, so they are listed as not graded, and `--min-pass-rate` then fails.
 
 ## Suites
 
@@ -142,4 +157,4 @@ Known secrets, email addresses, phone and card numbers, IP addresses, your home 
 
 - The tasks, the wrong answers and the judge's known verdicts were written by one author, an AI model, and not checked by other people. Sample transcripts and correct them.
 - The suites are in a public repository, so a future model may have seen them.
-- Runs with `ENGINE=claude-agent-sdk` use the same tasks, but have not been tried.
+- With `ENGINE=claude-agent-sdk` the reference solutions of the tasks were played through the real Claude Code with a scripted model, which shows that they can be passed. No live model has been scored with it yet. The report cannot say which model answered there, and in a `day` Claude Code tells the model the real date next to the day's own.
