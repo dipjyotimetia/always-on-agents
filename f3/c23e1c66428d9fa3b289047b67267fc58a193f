@@ -1,0 +1,48 @@
+docs/development.md
+  s_5555c36d7e90e9::t_a743bd41107a98 291
+.github/workflows/pages.yml
+  s_5555c36d7e90e9::t_85ccd7968d4f0b 11-13,22-24
+README.md
+  s_5555c36d7e90e9::t_88f25aae9f2d3f 84,90,109
+docs/operations.md
+  s_5555c36d7e90e9::t_848ad37cfc958f 23
+docs/setup/macos.md
+  s_5555c36d7e90e9::t_4e8e89a12a5ec3 8
+docs/setup/quickstart.md
+  s_5555c36d7e90e9::t_8433a9ad31750c 18,24
+docs/setup/windows.md
+  s_5555c36d7e90e9::t_61f8ba9997ae1c 21
+scripts/build-site.ts
+  s_5555c36d7e90e9::t_6099668a762d02 16-17,202
+scripts/check-site.ts
+  s_5555c36d7e90e9::t_2456e33f20f04b 62-66
+scripts/install.ps1
+  s_5555c36d7e90e9::t_00520cb9444a3d 4,55
+scripts/install.sh
+  s_5555c36d7e90e9::t_cbe15f2cea27a1 4,42
+scripts/setup.sh
+  s_5555c36d7e90e9::t_e3eb8cebbae281 4
+site/index.html
+  s_5555c36d7e90e9::t_db1636150cbd32 251
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f3c23e1c66428d9fa3b289047b67267fc58a193f",
+  "prompts": {},
+  "humans": {
+    "h_41ad98b1cc541b": {
+      "author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_5555c36d7e90e9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e06c8a4-6547-4a9e-a41c-f5c70d4cf9f0",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
