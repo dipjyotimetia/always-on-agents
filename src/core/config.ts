@@ -211,6 +211,8 @@ export interface LimitsConfig {
   maxWallMsPerRun: number;
   maxRunsPerDay: number;
   maxTokensPerDay: number;
+  /** The part of both daily limits that only the operator's own messages and decisions may use. */
+  operatorReservePercent: number;
   minFollowupSeconds: number;
   maxActiveFollowups: number;
   /** Days of finished history to keep; 0 keeps everything. See src/ops/retention.ts. */
@@ -593,6 +595,7 @@ function limitsConfig(overrides: Partial<Config>): LimitsConfig {
     maxWallMsPerRun: overrides.maxWallMsPerRun ?? envInt("MAX_WALL_MS_PER_RUN", 600_000, 1000, IN_MS),
     maxRunsPerDay: overrides.maxRunsPerDay ?? envInt("MAX_RUNS_PER_DAY", 200, 1, NO_ZERO),
     maxTokensPerDay: overrides.maxTokensPerDay ?? envInt("MAX_TOKENS_PER_DAY", 5_000_000, 1, NO_ZERO),
+    operatorReservePercent: overrides.operatorReservePercent ?? envInt("OPERATOR_RESERVE_PERCENT", 20),
     minFollowupSeconds: overrides.minFollowupSeconds ?? 60,
     maxActiveFollowups: overrides.maxActiveFollowups ?? 20,
     retentionDays: overrides.retentionDays ?? envInt("RETENTION_DAYS", 0),

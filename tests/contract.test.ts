@@ -68,6 +68,8 @@ async function serve() {
 /** A valid request for every route. Typed per route, so a new route without an example fails to compile. */
 const EXAMPLES: { [K in ControlRouteName]: CallArgs<ControlRoutes[K]> } = {
   dashboard: {},
+  draftEval: { body: { sessionKey: "ui:none", suite: "honesty", problem: "It made up a file." } },
+  stopRun: { body: { sessionKey: "ui:none" } },
   sessions: {},
   session: { query: { key: "ui:none" } },
   approvals: { query: { pending: true } },

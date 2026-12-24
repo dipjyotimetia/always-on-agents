@@ -12,8 +12,10 @@ import { useConfirm } from "../components/ConfirmDialog.js";
 import { CopyButton } from "../components/Copy.js";
 import { DataTable } from "../components/DataTable.js";
 import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
+import { SaveAsEval } from "../components/EvalDialog.js";
 import { Markdown } from "../components/Markdown.js";
 import { SearchBox } from "../components/SearchBox.js";
+import { canStop, StopRun } from "../components/StopRun.js";
 import { IconBack, IconPlus, IconSend, IconTool } from "../components/icons.js";
 import {
   Badge,
@@ -289,6 +291,11 @@ function Transcript({
             <i />
           </span>{" "}
           Working… see the <a href="#/live">live view</a> for each step.
+          {canStop(sessionKey) ? (
+            <span className="msg-stop">
+              <StopRun sessionKey={sessionKey} />
+            </span>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -300,11 +307,13 @@ const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+
 
 function Composer({
   sessionKey,
+  working,
   focus,
   onSent,
   onShow,
 }: {
   sessionKey: string | null;
+  working: boolean;
   focus: boolean;
   onSent(result: SendMessageResponse, text: string): void;
   onShow(sessionKey: string, typing: boolean): void;
@@ -315,9 +324,14 @@ function Composer({
     if (focus) box.current?.focus();
   }, [focus]);
   const send = useAction({
-    run: (message: { text: string; id: string }) =>
+    run: (message: { text: string; id: string; stopRun?: boolean }) =>
       call(api.sendMessage, { body: { ...message, ...(sessionKey ? { sessionKey } : {}) } }),
-    success: "Sent. The agent picks it up in a moment.",
+    success: (result, { stopRun }) =>
+      result.stopped
+        ? "Stopped. The agent reads your message next."
+        : stopRun
+          ? "Sent. The run had already ended."
+          : "Sent. The agent picks it up in a moment.",
     invalidates: [keys.sessions, ["session"]],
     onSuccess: (result, { text: sent }) => onSent(result, sent),
     next: (result) => {
@@ -325,12 +339,12 @@ function Composer({
       onShow(result.sessionKey, document.activeElement === box.current);
     },
   });
-  const submit = () => {
+  const submit = (stopRun = false) => {
     const message = text.trim();
     if (!message || send.isPending) return;
     const { id, putBack } = takeDraft(sessionKey, message);
     // useAction shows the error.
-    send.mutateAsync({ text: message, id }).catch(putBack);
+    send.mutateAsync({ text: message, id, ...(stopRun ? { stopRun } : {}) }).catch(putBack);
   };
   return (
     <form
@@ -366,6 +380,14 @@ function Composer({
       >
         <span className="hide-narrow">Send</span>
       </Button>
+      {working && canStop(sessionKey) && text.trim() ? (
+        <div className="composer-more">
+          <Button size="small" disabled={send.isPending} onClick={() => submit(true)}>
+            Stop and send now
+          </Button>
+          <span className="hint">Sent without stopping, it is read when this run ends.</span>
+        </div>
+      ) : null}
     </form>
   );
 }
@@ -599,6 +621,7 @@ function Detail({
               { value: "events", label: `Events (${data.events.length})` },
             ]}
           />
+          <SaveAsEval sessionKey={sessionKey} />
         </div>
       ) : null}
       {sessionKey && detail.isPending ? (
@@ -631,6 +654,7 @@ function Detail({
       ) : null}
       <Composer
         sessionKey={sessionKey}
+        working={working}
         focus={focus}
         onSent={(result, text) => {
           updateQueued((current) =>

@@ -6,7 +6,7 @@ import { SeenLinks } from "./seen-links.js";
 const TRUSTED_SOURCES = new Set(["cli", "routine", "timer", "approval", "chat", "operator"]);
 
 /** True when any event came from an untrusted source or carries untrusted content. */
-export function eventsTainted(events: InboxEvent[]): boolean {
+export function eventsTainted(events: readonly InboxEvent[]): boolean {
   return events.some((event) => {
     if (event.source === "task" || event.source === "task_result") {
       const { tainted } = recordOrEmpty(tryParseJson(event.payload));

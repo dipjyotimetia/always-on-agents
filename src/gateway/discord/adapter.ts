@@ -1,5 +1,6 @@
 import { clearTaint, setStopped } from "../../operator/control.js";
 import { recordAudit } from "../../ops/audit.js";
+import type { ActiveRuns } from "../../core/active-runs.js";
 import type { Config, DiscordApprovalMode } from "../../core/config.js";
 import { checkRateLimit } from "../../core/ratelimit.js";
 import type { Db } from "../../core/db.js";
@@ -71,6 +72,8 @@ export type DiscordOptions = {
   /** Messages and button presses per user per minute. Default 20. */
   rateLimitPerMinute?: number;
   onEvent?: () => void;
+  /** The runs `!cancel` can stop. */
+  activeRuns?: ActiveRuns;
   /** Overrides for tests. */
   apiBase?: string;
   fetchImpl?: typeof fetch;
@@ -83,6 +86,24 @@ export type DiscordOptions = {
 function targetChannel(message: Delivery): string | undefined {
   const sessionKey = stringField(message.meta, "sessionKey") ?? "";
   return sessionKey.match(/^chat:discord:(\d+)$/)?.[1];
+}
+
+function statusText({ db, config }: DiscordOptions): string {
+  const metrics = getBacklogMetrics(db, config);
+  return [
+    metrics.stopped ? "State: stopped" : "State: running",
+    `Events: ${JSON.stringify(metrics.events)}`,
+    `Pending approvals: ${metrics.deferredPending}`,
+    `Runs today: ${metrics.runsToday}, tokens today: ${metrics.tokensToday}`,
+  ].join("\n");
+}
+
+/** Stop the run of one conversation, and say what came of it. */
+function cancelRun({ activeRuns }: DiscordOptions, sessionKey: string, onStop: () => void): string {
+  if (activeRuns?.stop(sessionKey) !== true)
+    return "Nothing is running in this conversation. Send !stop to pause everything.";
+  onStop();
+  return "Stopped what I was doing here. Background tasks and what you sent since go on.";
 }
 
 export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
@@ -130,6 +151,12 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         audit("agent.stop");
         await client.send(channelId, "Stopped. Send !resume to continue.");
         return true;
+      case "cancel":
+        await client.send(
+          channelId,
+          cancelRun(opts, `chat:discord:${channelId}`, () => audit("run.stop", `chat:discord:${channelId}`)),
+        );
+        return true;
       case "resume":
         setStopped(opts.config, false, "discord");
         audit("agent.resume");
@@ -150,19 +177,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         audit("session.untaint", `chat:discord:${channelId}`);
         await client.send(channelId, "Cleared the untrusted-content mark for this conversation.");
         return true;
-      case "status": {
-        const metrics = getBacklogMetrics(opts.db, opts.config);
-        await client.send(
-          channelId,
-          [
-            metrics.stopped ? "State: stopped" : "State: running",
-            `Events: ${JSON.stringify(metrics.events)}`,
-            `Pending approvals: ${metrics.deferredPending}`,
-            `Runs today: ${metrics.runsToday}, tokens today: ${metrics.tokensToday}`,
-          ].join("\n"),
-        );
+      case "status":
+        await client.send(channelId, statusText(opts));
         return true;
-      }
       default:
         return false;
     }
@@ -174,9 +191,9 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const text = message.content ?? "";
     if (!text.trim()) return;
     // Stopping the agent always works, above all when it is flooded.
-    if (!withinRate(message.author.id) && !/^[!/]stop\b/i.test(text.trim())) return;
+    if (!withinRate(message.author.id) && !/^[!/](stop|cancel)\b/i.test(text.trim())) return;
     if (
-      /^[!/](stop|resume|status|untaint)\b/i.test(text.trim()) &&
+      /^[!/](stop|cancel|resume|status|untaint)\b/i.test(text.trim()) &&
       (await handleCommand(message.channel_id, text, message.author.id))
     )
       return;

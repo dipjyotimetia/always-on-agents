@@ -35,7 +35,7 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 
 - The bot always accepts DMs from allowed users and `DISCORD_CHANNEL_ID`. Other server channels are ignored unless listed in `DISCORD_ALLOWED_CHANNEL_IDS`, so an allowed user cannot reach the agent from a busy public server by accident.
 - A Discord approval rests on one factor, your Discord account. With `deny-only`, approval requests carry only **Deny** and you approve in the control UI (over Tailscale) or the CLI. `off` removes the buttons. Both also turn off `!untaint`, which lifts approval escalation. Old **Approve** buttons still in the channel are refused.
-- Each allowed user gets 20 messages and button presses a minute; extra ones are dropped and logged. `!stop` always works.
+- Each allowed user gets 20 messages and button presses a minute; extra ones are dropped and logged. `!stop` and `!cancel` always work.
 - Every command and button press is logged with the Discord user ID (`discord.command`, `discord.approval`).
 - If the bot token leaks, the holder can read what the bot sees and post as it, but cannot speak or press buttons as you. Reset the token in the Developer Portal. If your Discord account is taken over, the holder can chat with the agent; `deny-only` keeps them from approving anything.
 
@@ -46,6 +46,7 @@ Only users in `DISCORD_ALLOWED_USER_IDS` can talk to the agent, run commands or 
 - Approval requests arrive with **Approve** and **Deny** buttons and include the full stored arguments. Keep the bot in a DM or a private channel for that reason. When the arguments are too long for one Discord message, only **Deny** is offered; approve with `nightporter approval show <id>` and `nightporter approval approve <id>`, or from the control UI.
 - Commands (with a `!` or `/` prefix):
   - `!status`: running or stopped, event counts, pending approvals, and today's runs and tokens.
+  - `!cancel`: stop what the agent is doing in this channel. Everything else goes on.
   - `!stop` and `!resume`: create or remove the STOP file.
   - `!untaint`: clear the untrusted-content mark on this channel's session, once you have checked it.
 

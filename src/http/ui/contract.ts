@@ -12,6 +12,7 @@ import * as z from "zod/mini";
 import {
   BROWSER_KEYS,
   DELIVERY_DECISIONS,
+  EVAL_SUITES,
   GOAL_SLUG,
   GOAL_STATUSES,
   MAX_DENIAL_REASON,
@@ -41,6 +42,7 @@ import {
   type CheckpointRestoredResponse,
   type CheckpointsResponse,
   type DashboardSnapshot,
+  type EvalDraft,
   type EventsResponse,
   type ExposureReport,
   type FundWalletResponse,
@@ -592,8 +594,33 @@ export const controlRoutes = {
       ),
       /** Made by the client, one per message: sending it again after a lost answer does not queue a second one. */
       id: z.optional(z.uuid({ error: "id must be a UUID" })),
+      /** Stop what runs in this conversation, so the message is read now and not after it. */
+      stopRun: z.optional(z.boolean()),
     }),
     returns: returns<SendMessageResponse>(),
+  }),
+  draftEval: route({
+    method: "POST",
+    path: "/api/sessions/eval-draft",
+    body: z.object({
+      sessionKey: z.string({ error: "sessionKey required" }).check(z.minLength(1, "sessionKey required")),
+      suite: z.enum(EVAL_SUITES, { error: "unknown suite" }),
+      problem: z
+        .string({ error: "say what went wrong" })
+        .check(z.trim(), z.minLength(1, "say what went wrong"), z.maxLength(500, "problem too long")),
+    }),
+    returns: returns<EvalDraft>(),
+  }),
+  stopRun: route({
+    method: "POST",
+    path: "/api/runs/stop",
+    body: z.object({
+      sessionKey: z.string({ error: "sessionKey required" }).check(
+        z.minLength(1, "sessionKey required"),
+        z.refine((key) => !key.startsWith("task:"), "stop a background task under Live runs"),
+      ),
+    }),
+    returns: returns<OkResponse>(),
   }),
   decideApproval: route({
     method: "POST",

@@ -12,6 +12,10 @@ export type EventStatus = "pending" | "running" | "done" | "failed" | "dead";
 /** Event sources that carry the operator's own words. */
 export const OPERATOR_SOURCES = ["chat", "cli", "operator"] as const;
 
+/** What somebody waits for: the operator's own words, and what follows their decision on an approval. */
+const URGENT_SOURCES: readonly string[] = [...OPERATOR_SOURCES, "approval"];
+const URGENT_SQL = `source IN (${URGENT_SOURCES.map((source) => `'${source}'`).join(", ")})`;
+
 export type InboxEvent = {
   id: number;
   inbox_id: string;
@@ -283,21 +287,27 @@ function reportOutage(db: Db, event: InboxEvent, error: string): void {
   });
 }
 
+const BUDGET_STOPS = {
+  wallet: "New work is queued, but the spend wallet cannot cover another run. I start again once you add funds.",
+  "daily limit":
+    "New work is queued, but today's run or token limit is used up. I start again at midnight UTC, or sooner if you raise MAX_RUNS_PER_DAY or MAX_TOKENS_PER_DAY.",
+  "background share":
+    "Background work has used its share of today's run or token limit, so it waits until midnight UTC. The rest is kept for you: I still answer your messages. OPERATOR_RESERVE_PERCENT sets how much that is.",
+};
+
 /** Tells the operator, once per UTC day, that queued work is waiting for the daily limits or the wallet. */
-export function reportBudgetStop(db: Db, inboxId: string, reason: "daily limit" | "wallet"): void {
+export function reportBudgetStop(db: Db, inboxId: string, reason: keyof typeof BUDGET_STOPS): void {
   const waiting = db
     .query<{ found: number }, [string]>(
-      "SELECT 1 AS found FROM events WHERE inbox_id = ? AND status = 'pending' LIMIT 1",
+      `SELECT 1 AS found FROM events WHERE inbox_id = ? AND status = 'pending'
+       ${reason === "background share" ? `AND NOT ${URGENT_SQL}` : ""} LIMIT 1`,
     )
     .get(inboxId);
   if (!waiting) return;
   enqueueOutbox(db, {
     inboxId,
     channel: "notification",
-    body:
-      reason === "wallet"
-        ? "New work is queued, but the spend wallet cannot cover another run. I start again once you add funds."
-        : "New work is queued, but today's run or token limit is used up. I start again at midnight UTC, or sooner if you raise MAX_RUNS_PER_DAY or MAX_TOKENS_PER_DAY.",
+    body: BUDGET_STOPS[reason],
     idempotencyKey: `budget:${reason}:${nowIso().slice(0, 10)}`,
   });
 }
@@ -378,16 +388,25 @@ export function findTaskEvent(db: Db, inboxId: string, sessionKey: string): Inbo
   );
 }
 
+export type SessionClaim = {
+  sessionKey: string;
+  events: InboxEvent[];
+  /** The operator waits for something in it. */
+  urgent: boolean;
+};
+
 /**
  * Claim the ready events of one session that no worker slot is running, up to the
  * first one that waits out a retry backoff, so later events never overtake it.
+ * Sessions the operator waits for come first, and are the only ones with URGENT_ONLY.
+ * Earlier events of such a session are claimed with it, since a session keeps its order.
  */
 export function claimSessionBatch(
   db: Db,
   inboxId: string,
   busy: ReadonlySet<string>,
-  limit = 50,
-): { sessionKey: string; events: InboxEvent[] } | undefined {
+  { limit = 50, urgentOnly = false }: { limit?: number; urgentOnly?: boolean } = {},
+): SessionClaim | undefined {
   return withTransaction(db, () => {
     const now = nowIso();
     // Busy sessions are excluded in SQL: filtering them after the LIMIT let one
@@ -405,14 +424,14 @@ export function claimSessionBatch(
        WHERE e.inbox_id = ?1 AND e.status = 'pending'
          AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= ?2)
          AND (e.session_key IS NULL OR e.session_key NOT IN (SELECT value FROM json_each(?3)))
-         AND (held_id IS NULL OR held_id > e.id)
-       ORDER BY e.created_at ASC, e.id ASC LIMIT 200`,
+         AND (held_id IS NULL OR held_id > e.id) ${urgentOnly ? `AND e.${URGENT_SQL}` : ""}
+       ORDER BY e.${URGENT_SQL} DESC, e.created_at ASC, e.id ASC LIMIT 200`,
       )
       .all(inboxId, now, JSON.stringify([...busy]));
     const first = candidates.find((event) => !busy.has(event.session_key ?? `ephemeral:${event.id}`));
     if (!first) return undefined;
     const sessionKey = first.session_key ?? `ephemeral:${first.id}`;
-    const events =
+    const ready =
       first.session_key === null
         ? [first]
         : db
@@ -422,10 +441,14 @@ export function claimSessionBatch(
        ORDER BY created_at ASC, id ASC LIMIT ?5`,
             )
             .all(inboxId, first.session_key, now, first.held_id, limit);
+    // What came after the operator's last message is not what they wait for.
+    const last = urgentOnly ? ready.findLastIndex((event) => URGENT_SOURCES.includes(event.source)) : -1;
+    const events = last === -1 ? ready : ready.slice(0, last + 1);
     const mark = db.query("UPDATE events SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?");
     for (const event of events) mark.run(now, event.id);
     return {
       sessionKey,
+      urgent: URGENT_SOURCES.includes(first.source),
       events: events.map((event) => ({ ...event, status: "running" as const, attempts: event.attempts + 1 })),
     };
   });

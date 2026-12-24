@@ -18,7 +18,14 @@ export type Notice = {
 export type AttentionSource = {
   metrics: Pick<
     BacklogMetrics,
-    "stopped" | "budgetReached" | "walletOpen" | "walletAvailableUsd" | "events" | "outboxFailed" | "suspiciousCalls"
+    | "stopped"
+    | "budgetReached"
+    | "backgroundPaused"
+    | "walletOpen"
+    | "walletAvailableUsd"
+    | "events"
+    | "outboxFailed"
+    | "suspiciousCalls"
   >;
   mcp: {
     servers: readonly Pick<PublicMcpServer, "id" | "name" | "enabled" | "lastError">[];
@@ -130,6 +137,16 @@ export function attention(d: AttentionSource): Notice[] {
       detail: "Send again, or say whether it arrived.",
       href: link("logs", "outbox"),
       action: "Review",
+    });
+  }
+  if (d.metrics.backgroundPaused && !d.metrics.budgetReached) {
+    out.push({
+      id: "background",
+      tone: "warn",
+      title: "Background work is done for today",
+      detail: "The rest of today's limit is kept for your own messages. Routines and events wait until midnight UTC.",
+      href: link("usage"),
+      action: "See usage",
     });
   }
   if (d.pendingSkills) {

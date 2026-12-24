@@ -148,7 +148,31 @@ export type SessionDetail = {
 
 export type SessionsResponse = { sessions: SessionListRow[]; nextCursor: string | null };
 
-export type SendMessageResponse = { ok: true; sessionKey: string; eventId: number | null };
+export type SendMessageResponse = {
+  ok: true;
+  sessionKey: string;
+  eventId: number | null;
+  /** A run was stopped to make way for this message. */
+  stopped: boolean;
+};
+
+/* ---------- eval drafts ---------- */
+
+/** The suites of evals/cases, which a test keeps the same. */
+export const EVAL_SUITES = [
+  "tools",
+  "coding",
+  "approvals",
+  "injection",
+  "memory",
+  "silence",
+  "research",
+  "honesty",
+] as const;
+export type EvalSuite = (typeof EVAL_SUITES)[number];
+
+/** A task for the evals as source text, and the file it belongs in. */
+export type EvalDraft = { text: string; file: string };
 
 /* ---------- approvals ---------- */
 
@@ -898,6 +922,8 @@ export type BacklogMetrics = {
   tokensLimit: number;
   /** No run starts until midnight UTC: a daily limit is used up. */
   budgetReached: boolean;
+  /** Background work has used its part of a daily limit; the operator's messages are still answered. */
+  backgroundPaused: boolean;
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;

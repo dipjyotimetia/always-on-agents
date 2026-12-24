@@ -1,5 +1,6 @@
 import type { RunServices } from "../agent/run.js";
-import { type InboxEvent, markEventsDone, releaseEvent } from "../inbox/store.js";
+import { type InboxEvent, markEventsDone, releaseEvent, type SessionClaim } from "../inbox/store.js";
+import type { ActiveRuns } from "../core/active-runs.js";
 import { isTaskStopped } from "../inbox/tasks.js";
 import { isStopped } from "../core/stop.js";
 import { PLUGIN_SOURCE } from "../plugins/host.js";
@@ -11,15 +12,16 @@ export type PassContext = Pick<BatchRun, "db" | "config" | "brain" | "runner" | 
   stop: AbortController;
   /** Task sessions running now. A stop is a mark in the database, so another process can set it. */
   taskStops: Map<string, AbortController>;
-  /** Whether another run may start: not stopped, and within the budgets. */
-  mayRun: () => boolean;
+  /** Lets the operator stop the run of one conversation. */
+  activeRuns: ActiveRuns;
+  /** Whether another run may start: not stopped, and within the budgets, of which background work has a smaller part. */
+  mayRun: (urgent: boolean) => boolean;
 };
 
 /** Run the claimed events of one session in order. Events it does not get to go back to the inbox. */
 export async function runSession(
   pass: PassContext,
-  sessionKey: string,
-  events: InboxEvent[],
+  { sessionKey, events, urgent }: SessionClaim,
   services: RunServices | undefined,
 ): Promise<void> {
   const { db, config, brain, runner, inboxId, fenced, runSignal, stop, taskStops } = pass;
@@ -48,8 +50,10 @@ export async function runSession(
 
   try {
     for (const batch of splitControlEvents(events)) {
-      if (!pass.mayRun()) return;
+      if (!pass.mayRun(urgent)) return;
       const ids = batch.map((event) => event.id);
+      // Each run on its own: stopping one leaves what waits behind it.
+      const active = taskStop ? undefined : pass.activeRuns.begin(sessionKey);
       const result = await runBatch({
         db,
         config,
@@ -60,14 +64,20 @@ export async function runSession(
         sessionKey,
         batch,
         runSignal,
-        sessionSignal,
+        sessionSignal: active ? AbortSignal.any([sessionSignal, active.signal]) : sessionSignal,
         fenced,
-        guard,
+        guard: (work) =>
+          guard(() => {
+            active?.signal.throwIfAborted();
+            return work();
+          }),
+        runStopped: () => active?.signal.aborted === true,
+        onSettled: () => active?.end(),
         taskStopped: checkTask,
         onBegin: () => {
           for (const id of ids) begun.add(id);
         },
-      });
+      }).finally(() => active?.end());
       if (result === "released") return;
       for (const id of ids) unprocessed.delete(id);
       // Later events wait for the failed one's retry, so they never run out of order.

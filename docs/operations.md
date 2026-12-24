@@ -197,7 +197,9 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `POST /api/auth/logout` | current session | Revoke the current session and clear the browser cookie. |
 | `GET /api/whoami` | none | Who is signed in, if anyone. |
 | `/api/*` | operator | Control API used by the UI. |
-| `POST /api/messages` | operator | Send the agent a message. JSON body: `text`, `sessionKey` (left out: a new conversation), `id` (a UUID you make; the same one again does not queue the message twice). |
+| `POST /api/messages` | operator | Send the agent a message. JSON body: `text`, `sessionKey` (left out: a new conversation), `id` (a UUID you make; the same one again does not queue the message twice), `stopRun` (true: stop what runs in this conversation first; `stopped` in the answer says whether something was). |
+| `POST /api/runs/stop` | operator | Stop the run of one conversation. JSON body: `sessionKey`. 409 when nothing runs there. Background tasks have their own route, `/api/tasks/<id>/stop`. |
+| `POST /api/sessions/eval-draft` | operator | Draft an [eval task](evals.md#start-from-a-real-conversation) from a conversation. JSON body: `sessionKey`, `suite`, `problem`. Nothing is stored. |
 | `POST /api/skills/<name>/approve` | operator | Install a proposed skill. JSON body: `version` from `GET /api/catalog`; 409 when another version is waiting by now. |
 | `GET /api/wallet` | operator | Wallet balance and recent ledger entries. |
 | `POST /api/wallet/fund` | operator | Add credits. JSON body: `amount`, `note`, `idempotencyKey`, `account`. |
@@ -381,6 +383,8 @@ nightporter usage 7
 ```
 
 `stop` and `resume` are also available as `!stop` and `!resume` in Discord and as the switch in the control UI. The agent's own tools can never create or remove the STOP file.
+
+To stop one conversation and leave the rest running, press **Stop** in it or on its card under **Live runs**, or send `!cancel` in its Discord channel. The run is not retried. Its conversation keeps what was done, and says which call was cut off. Files, commands and messages that already took effect stay as they are, and so do follow-ups and background tasks that the run created. Messages you have sent since are read next.
 
 `nightporter doctor` lists each check with ✓, ! (works, but look at it) or ✗ (fix it) and the command that fixes it: whether the agent runs, the model and key, misspelled settings, database, last backup, disk space, sandbox, browser, dashboard password and what is reachable from outside. `--json` adds the full report: engine, sandbox probe, workspace and read roots, secrets, chat adapters and connectors, custom agents and skills, Tailscale and telemetry settings.
 

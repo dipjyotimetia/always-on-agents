@@ -3,12 +3,13 @@ import { HttpError } from "./errors.js";
 import { mcp } from "./mcp-errors.js";
 import type { Reply } from "./respond.js";
 import { alertsOf, releasesOf, signInsOf } from "./deps.js";
+import { currentChoice, fieldOf, runnable, withAccess, wrongKey } from "./model-settings.js";
 import { systemStatus } from "./system-status.js";
 import { randomUUID } from "node:crypto";
 import { clearTaint, setStopped } from "../operator/control.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ActiveRuns } from "../core/active-runs.js";
 import type { Config } from "../core/config.js";
-import { assertRunnable } from "../core/config-checks.js";
 import { isSessionTainted, withTransaction, type Db } from "../core/db.js";
 import { insertEvent, reopenDead } from "../inbox/store.js";
 import { listTasks, stopTask } from "../inbox/tasks.js";
@@ -19,6 +20,7 @@ import { editMemoryFile, removeMemoryFile } from "../memory/store.js";
 import { deleteRoutine, findRoutine, parseRoutineSchedule, setRoutinePaused, testRoutine } from "../timers/routines.js";
 import { assertNotManaged, saveRequestedRoutine } from "../timers/routine-request.js";
 import { recordAudit } from "../ops/audit.js";
+import { draftEval } from "../ops/eval-draft.js";
 import { verifyLogs } from "../ops/tool-log.js";
 import { addStandingRule, listStandingRules, removeStandingRule, ruleTools } from "../policy/rules.js";
 import {
@@ -57,7 +59,7 @@ import type { TailscaleClient } from "../ops/tailscale.js";
 import type { Health } from "../ops/health.js";
 import type { SystemMonitor } from "../ops/system.js";
 import { gatherExposure } from "../ops/exposure.js";
-import type { ModelAccess, ModelKeyKind, ModelProviderId, StreamChanged } from "./ui/types.js";
+import type { StreamChanged } from "./ui/types.js";
 import { ChangeWatcher } from "../ops/changes.js";
 import type { PushAlerts } from "../ops/push.js";
 import type { ReleaseWatcher } from "../ops/releases.js";
@@ -87,9 +89,6 @@ import type { BrowserManager } from "../tools/browser.js";
 import { act, frame, listTabs, openPage, takeOver } from "../tools/browser-operator.js";
 import { inUse, type ModelSignIns } from "../agent/brains/sign-ins.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
-import { sdkSandboxProblem } from "../agent/sdk/process.js";
-import { resolveSandbox } from "../tools/sandbox.js";
-import { defaultModel } from "../agent/brains/label.js";
 import {
   chooseModel,
   dropModelChoice,
@@ -98,7 +97,7 @@ import {
   withoutChoice,
   type ModelChoice,
 } from "../core/model-choice.js";
-import { dropKey, keyField, keySource, storeKey, withoutStoredKey, type KeyField } from "../core/stored-keys.js";
+import { dropKey, keySource, storeKey, withoutStoredKey } from "../core/stored-keys.js";
 import { checkProvider, listModels } from "../ops/provider-check.js";
 import { failureKind, SignInNeeded } from "../util/failures.js";
 import type { PluginHost } from "../plugins/host.js";
@@ -117,6 +116,7 @@ export type ControlDeps = {
   secrets?: SecretBroker | undefined;
   plugins?: PluginHost | undefined;
   browser?: BrowserManager | undefined;
+  activeRuns?: ActiveRuns | undefined;
   signIns?: ModelSignIns | undefined;
   push?: PushAlerts | undefined;
   releases?: ReleaseWatcher | undefined;
@@ -440,9 +440,23 @@ const handlers: { [K in ControlRouteName]: Handler<ControlRoutes[K]> } = {
       payload: { type: "operator_message", text: body.text, from: actor },
       maxAttempts: config.eventMaxAttempts,
     });
+    // Sent again after a lost answer, it must not stop the run that is answering it.
+    const stopped = body.stopRun === true && result.inserted && deps.activeRuns?.stop(sessionKey) === true;
+    if (stopped) recordAudit(db, { actor, action: "run.stop", target: sessionKey });
     deps.onEvent?.();
     // A message sent again is in the conversation the first one started.
-    return { ok: true, sessionKey: result.event?.session_key ?? sessionKey, eventId: result.event?.id ?? null };
+    return {
+      ok: true,
+      sessionKey: result.event?.session_key ?? sessionKey,
+      eventId: result.event?.id ?? null,
+      stopped,
+    };
+  },
+  draftEval: ({ body }, { db, config, deps }) =>
+    draftEval(db, config, body, (text) => deps.secrets?.redact(text) ?? text),
+  stopRun: ({ body }, { deps }) => {
+    if (!deps.activeRuns?.stop(body.sessionKey)) throw new HttpError(409, "nothing is running in this conversation");
+    return { ok: true };
   },
   decideApproval: ({ params, body }, { db, config, deps, actor }) => {
     let result: ReturnType<typeof submitApproval>;
@@ -613,6 +627,7 @@ const AUDITED: Changes = {
   startModelSignIn: null,
   startMcpOauth: null, // These write their own entry.
   sendMessage: null,
+  draftEval: null,
   checkPlugin: null,
   checkUpdates: null,
   testAlert: null,
@@ -656,6 +671,7 @@ const AUDITED: Changes = {
   rejectSkill: ({ params }) => ({ action: "skill.reject", target: params.name }),
   editMemory: ({ body }) => ({ action: "memory.edit", target: body.path }),
   removeMemory: ({ body }) => ({ action: "memory.remove", target: body.path }),
+  stopRun: ({ body }) => ({ action: "run.stop", target: body.sessionKey }),
   stopTask: ({ params }) => ({ action: "task.stop", target: params.id }),
   retryEvent: ({ params }) => ({ action: "event.retry", target: `event ${params.id}` }),
   resolveDelivery: ({ params, body }) => ({ action: `delivery.${body.decision}`, target: `message ${params.id}` }),
@@ -703,43 +719,6 @@ async function provider<T>(run: () => Promise<T>): Promise<T> {
       errorMessage(error),
     );
   }
-}
-
-/** CONFIG as if the agent paid that way, whatever it uses now. */
-const withAccess = (config: Config, id: ModelProviderId, access: ModelAccess): Config =>
-  withChoice(config, { provider: id, access, engine: "native", model: defaultModel(config, id) });
-
-/** The main provider as it is used now, in the form of a choice. */
-function currentChoice(config: Config, id: ModelProviderId, signIns: ModelSignIns): ModelChoice | undefined {
-  const access = signIns.list().find((row) => row.id === id)?.access;
-  if (!access || access === "none") return undefined;
-  return { provider: id, access, engine: config.engine, model: defaultModel(config, id) };
-}
-
-/** Refuse settings the agent could not run with, as it would at its start. */
-function runnable(config: Config): void {
-  try {
-    assertRunnable(config);
-    const problem = sdkSandboxProblem(config, resolveSandbox(config));
-    if (problem) throw new Error(problem);
-  } catch (error) {
-    throw new HttpError(409, errorMessage(error));
-  }
-}
-
-function fieldOf(id: ModelProviderId, kind: ModelKeyKind): KeyField {
-  const field = keyField(id, kind);
-  if (!field) throw new HttpError(400, "only Claude has a subscription token to enter");
-  return field;
-}
-
-/** Claude's two kinds of key look alike and are not interchangeable. */
-function wrongKey(id: ModelProviderId, kind: ModelKeyKind, key: string): string | undefined {
-  if (id !== "anthropic") return undefined;
-  if (kind === "api-key" && key.startsWith("sk-ant-oat")) return "this is a subscription token, not an API key";
-  if (kind === "plan" && key.startsWith("sk-ant-api"))
-    return "this is an API key, not a subscription token; run `claude setup-token` to get one";
-  return undefined;
 }
 
 function browserOf(deps: ControlDeps): BrowserManager {

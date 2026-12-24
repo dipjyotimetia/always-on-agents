@@ -30,6 +30,8 @@ export type RunOutcome =
   | { type: "silence"; reason: string }
   | { type: "deferred"; deferredId: string; summary: string }
   | { type: "executed_approval" | "failed_approval"; deferredId: string; result: unknown }
+  /** The operator cut this run off; what waits in the conversation runs next. */
+  | { type: "stopped" }
   | { type: "error"; error: string };
 
 /**

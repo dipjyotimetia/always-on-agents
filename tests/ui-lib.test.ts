@@ -512,6 +512,7 @@ describe("notices", () => {
     events: { dead: 2 },
     outboxFailed: 1,
     suspiciousCalls: 0,
+    backgroundPaused: false,
   };
   const snapshot = (
     over: Partial<AttentionSource["metrics"]> = {},
@@ -546,6 +547,10 @@ describe("notices", () => {
       ["outbox", "#/logs/outbox"],
       ["mcp-s1", "#/mcp/s1"],
     ]);
+    const ids = (over: Partial<AttentionSource["metrics"]>) => attention(snapshot(over)).map((item) => item.id);
+    expect(ids({ backgroundPaused: true })).toContain("background");
+    // The whole limit is used up: the notice above every view says so.
+    expect(ids({ backgroundPaused: true, budgetReached: true })).not.toContain("background");
     expect(attention(snapshot({ suspiciousCalls: 2 }))[0]).toMatchObject({ id: "suspicious", href: "#/audit/flagged" });
   });
 

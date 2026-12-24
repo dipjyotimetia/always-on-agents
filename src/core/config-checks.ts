@@ -225,6 +225,9 @@ function assertLimits(config: Config): void {
       throw new Error("Concurrency settings must be from 1 to 64");
     }
   }
+  const reserve = config.operatorReservePercent;
+  if (!Number.isSafeInteger(reserve) || reserve < 0 || reserve > 90)
+    throw new Error("OPERATOR_RESERVE_PERCENT must be from 0 to 90");
   if (
     !Number.isSafeInteger(config.verifyRepairRounds) ||
     config.verifyRepairRounds < 0 ||

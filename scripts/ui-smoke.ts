@@ -918,6 +918,56 @@ function releaseFetch(url: string): Promise<Response> {
   );
 }
 
+/** Drafts an eval, then stops a run that hangs: once by itself and once for another message. */
+async function stopRuns(page: Page, base: string, runtime: Runtime, label: string): Promise<void> {
+  const brain = runtime.services().brainFor?.();
+  if (!brain) return fail(`${label}: no brain to hold up`);
+  await page.goto(`${base}/ui#/sessions/ui%3Adisk`);
+  await settle(page);
+  const look = async (name: string) => {
+    await checkLayout(page, `${label} ${name}`);
+    if (label !== "desktop") await checkTouch(page, `${label} ${name}`);
+    await shot(page, `${label}-${name}`, false);
+  };
+  await page.getByRole("button", { name: "Save as eval" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("What went wrong?").fill("It guessed the free space.");
+  await look("eval-form");
+  await dialog.getByRole("button", { name: "Write draft" }).click();
+  await dialog.locator("pre", { hasText: "How much disk is left" }).waitFor({ timeout: 8_000 });
+  await look("eval-draft");
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  const box = page.locator("#composer");
+  const working = page.locator(".msg-working");
+  const answer = brain.complete.bind(brain);
+  const send = async (text: string) => {
+    await box.fill(text);
+    await box.press("Control+Enter");
+    await working.waitFor({ timeout: 8_000 });
+    await box.fill(`Only this week, please (${label}).`);
+  };
+  brain.complete = ({ signal }) =>
+    new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("stopped"))));
+  try {
+    await send("Look through the whole archive.");
+    await look("working");
+    await working.getByRole("button", { name: /Stop the run/ }).click();
+    await working.waitFor({ state: "detached", timeout: 8_000 });
+    await page.locator(".msg-agent", { hasText: "The operator stopped this run" }).last().waitFor({ timeout: 8_000 });
+    await send("Look again.");
+  } finally {
+    brain.complete = answer;
+  }
+  await page.getByRole("button", { name: "Stop and send now" }).click();
+  await page.locator(".toast", { hasText: "Stopped. The agent reads your message next." }).waitFor({ timeout: 8_000 });
+  await page
+    .locator(".msg-agent", { hasText: `Only this week, please (${label})` })
+    .first()
+    .waitFor({ timeout: 15_000 });
+  await look("stop-and-send");
+}
+
 /** Ask for a newer release by hand; the pages after this all show the notice. */
 async function findUpdate(page: Page, base: string): Promise<void> {
   await page.goto(`${base}/ui#/system/updates`);
@@ -1235,8 +1285,14 @@ async function main(): Promise<number> {
         await page.locator(".split-detail").getByRole("button", { name: "Back" }).tap();
         await page.locator(".split-list").waitFor({ state: "visible", timeout: 4_000 });
       }
-      if (theme === "dark" && size.name === "desktop") await exercise(page, base, runtime, ids);
-      if (theme === "dark" && size.name === "phone") await takeOver(page, base, runtime, handoverId, prefix);
+      if (theme === "dark" && size.name === "desktop") {
+        await exercise(page, base, runtime, ids);
+        await stopRuns(page, base, runtime, "desktop");
+      }
+      if (theme === "dark" && size.name === "phone") {
+        await takeOver(page, base, runtime, handoverId, prefix);
+        await stopRuns(page, base, runtime, "phone");
+      }
       if (size.name === "desktop") {
         await page.reload();
         await page.getByRole("button", { name: "Sign out" }).click();

@@ -9,7 +9,7 @@ import { pendingNotes } from "../memory/buffer.js";
 import { type Meaning, memoryPrefix } from "../memory/notes.js";
 import { denialReason, getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
-import { currentTime, eventsPrompt, interruptedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
+import { currentTime, eventsPrompt, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
 import { withoutFences, wrapUntrusted } from "../policy/untrusted.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type {
@@ -44,11 +44,13 @@ import { reportTask } from "../inbox/tasks.js";
 import { searchConfigured } from "../tools/search.js";
 import type { SeenLinks } from "./seen-links.js";
 import { prepareRoutine, routinePrompt, type RoutineContext } from "./routine-run.js";
-import { buildSummary, completeExchanges, cutOffResult, parseTranscript, toolText } from "./transcript.js";
+import { completeExchanges, cutOffResult, toolText } from "./transcript.js";
 import { countIncident } from "../ops/telemetry/metrics.js";
 import { tracedComplete } from "./traced.js";
 import { type Originals, sendFitting } from "./context-size.js";
 import { compactWithSummary } from "./compaction.js";
+import { earlierAttempt } from "./cut-off.js";
+import { loadSession, saveSession } from "./saved-session.js";
 import { eventLinks, eventsTainted } from "./event-trust.js";
 import {
   addUsage,
@@ -103,7 +105,8 @@ interface PreparedRun {
   transcript: AgentMessage[];
   /** Tool results as they were before they were shortened to fit, for the search index. */
   originals: Originals;
-  runStart: number;
+  /** The messages of this run alone, with tool results in full. */
+  said: () => AgentMessage[];
   toolCtx: DispatchContext;
   runBrain: Brain;
   onDone: (() => void) | undefined;
@@ -196,6 +199,10 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     signal,
     charge,
   );
+  const runStart = transcript.length - 1;
+  const originals: Originals = new Map();
+  const said = () => transcript.slice(runStart).map((message) => originals.get(message) ?? message);
+  opts.onConversation?.(() => ({ kept: transcript, said: said() }));
   const toolCtx: DispatchContext = {
     db,
     config,
@@ -245,8 +252,8 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     tools,
     cacheablePrefix,
     transcript,
-    originals: new Map(),
-    runStart: transcript.length - 1,
+    originals,
+    said,
     toolCtx,
     runBrain: brainFor(agent?.model),
     onDone: routine?.onDone,
@@ -424,17 +431,18 @@ function requestText(
         })),
         newNotifications(recentNotifications(db, inboxId, sessionKey), prior),
       );
+  const earlier = earlierAttempt(db, inboxId, sessionKey, events);
   // What changes every run goes here rather than in the system prompt.
   const notes = runtimeNotes([
     approvalPrompt(approval),
     events.some((event) => event.source === "email") ? EMAIL_GUIDANCE : "",
     services?.plugins?.guidance(events) ?? "",
-    interruptedNote(events),
+    earlier.note,
   ]);
   const pending = pendingNotes(config.memoryDir, prior);
   const recalled = recalledFor(db, config.memoryDir, events, prior, meaning);
   const added = contextNote([...hookContext, ...(approval?.context ?? [])], tainted);
-  return [currentTime(), wrapped, routine?.dynamicContext, notes, pending, recalled, added]
+  return [currentTime(), wrapped, routine?.dynamicContext, notes, earlier.calls, pending, recalled, added]
     .filter(Boolean)
     .join("\n\n");
 }
@@ -666,13 +674,7 @@ function commitRun(run: PreparedRun, outcome: RunOutcome, finalText: string | un
     saveSession(db, inboxId, sessionKey, kept);
     if (outcome.type !== "error") run.onDone?.();
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
-    const said = transcript.slice(Math.max(1, run.runStart));
-    indexMessages(
-      db,
-      inboxId,
-      sessionKey,
-      said.map((message) => run.originals.get(message) ?? message),
-    );
+    indexMessages(db, inboxId, sessionKey, run.said());
     persistTranscriptFile(config, sessionKey, events, kept, outcome);
     logRun(db, { inboxId, sessionKey, events, outcome, usage, agent: agent?.name });
     if (task)
@@ -702,17 +704,10 @@ function earlierConversation(
   routine: RoutineContext | undefined,
 ): { prior: { messages: AgentMessage[] }; tainted: boolean } {
   if (routine?.memory) return { prior: { messages: [] }, tainted: false };
-  return { prior: loadSession(db, inboxId, sessionKey), tainted: isSessionTainted(db, inboxId, sessionKey) };
-}
-
-function loadSession(db: Db, inboxId: string, sessionKey: string): { messages: AgentMessage[] } {
-  const row = db
-    .query<{ transcript_json: string }, [string, string]>(
-      `SELECT transcript_json FROM sessions WHERE session_key = ? AND inbox_id = ?`,
-    )
-    .get(sessionKey, inboxId);
-  if (!row) return { messages: [] };
-  return { messages: parseTranscript(row.transcript_json) };
+  return {
+    prior: { messages: loadSession(db, inboxId, sessionKey) },
+    tainted: isSessionTainted(db, inboxId, sessionKey),
+  };
 }
 
 function seenLinks(
@@ -734,27 +729,6 @@ function seenLinks(
   if (approval?.ok && typeof tool === "string" && WEB_RESULT_TOOLS.has(tool) && typeof output === "string")
     links.add(output);
   return links;
-}
-
-function saveSession(db: Db, inboxId: string, sessionKey: string, transcript: AgentMessage[]): void {
-  db.query(
-    `INSERT INTO sessions (session_key, inbox_id, transcript_json, compact_summary, updated_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(session_key) DO UPDATE SET
-       transcript_json = excluded.transcript_json,
-       compact_summary = excluded.compact_summary,
-       -- The Agent SDK has not seen this run: its next one starts from the transcript.
-       sdk_session_id = NULL,
-       updated_at = excluded.updated_at
-     WHERE sessions.inbox_id = excluded.inbox_id`,
-    // The conversation list shows this line, next to what the operator wrote: only the agent's side goes in.
-  ).run(
-    sessionKey,
-    inboxId,
-    JSON.stringify(transcript),
-    buildSummary(transcript.filter((m) => m.role !== "user")),
-    nowIso(),
-  );
 }
 
 function persistTranscriptFile(

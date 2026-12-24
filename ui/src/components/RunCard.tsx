@@ -4,6 +4,7 @@ import { Ago } from "./Ago.js";
 import { plural, tokens } from "../lib/format.js";
 import { sessionHref } from "../lib/route.js";
 import { EmptyState, Badge } from "./primitives.js";
+import { canStop, StopRun } from "./StopRun.js";
 
 const RunCard = memo(function Card({ run }: { run: ActiveRun }) {
   return (
@@ -13,6 +14,7 @@ const RunCard = memo(function Card({ run }: { run: ActiveRun }) {
           {run.sessionKey}
         </a>
         <Badge tone="info">{run.agent || "main"}</Badge>
+        {canStop(run.sessionKey) ? <StopRun sessionKey={run.sessionKey} /> : null}
       </div>
       <p className="run-now">
         <span className="pulse-dot" aria-hidden="true" />
