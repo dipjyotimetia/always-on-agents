@@ -15,7 +15,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 - **Pause agent** in the top bar stops new runs and tells active ones to stop, until you resume (the STOP file).
 - The theme is light, dark or the system's.
-- **Jump to** (the magnifier in the top bar, or `Ctrl`/`Cmd` and `K`) opens a screen, a conversation, a routine, a goal, a memory file or an agent by a few letters of its name.
+- **Jump to** (the magnifier in the top bar, or `Ctrl`/`Cmd` and `K`) opens a screen, a conversation, a routine, a goal, a memory file, an MCP server or an agent by a few letters of its name.
 - Keyboard: `?` lists the shortcuts. `g` then a letter jumps to a screen, `1` to `0` to the first ten, and `/` focuses search.
 - Lists update by themselves while the page is open.
 - An unsent message and the edits in a form that is not saved are kept while the page is open, so you can look something up elsewhere. A secret you typed is not kept. The browser asks before a reload or a closed tab would drop them.

@@ -601,6 +601,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.keyboard.press("Enter");
   await page.waitForURL(/#\/memory\/notes\/vendors\.md$/, { timeout: 4_000 });
 
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: /^Jump to/ }).fill(ids.goalSlug);
+  await page.getByRole("option", { name: new RegExp(`^${ids.goalSlug}.*Goal$`) }).click();
+  await page.waitForURL(new RegExp(`#/goals/${ids.goalSlug}$`), { timeout: 4_000 });
+  await page.goto(`${base}/ui#/memory/notes/vendors.md`);
+
   // Correct what the agent remembers, then make it forget a file.
   await page.getByRole("button", { name: "Edit" }).click();
   if (!(await page.locator(".split-detail textarea:focus").count())) fail("memory: Edit left the focus nowhere");
