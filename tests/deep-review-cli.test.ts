@@ -163,6 +163,24 @@ describe("a home set up with init", () => {
     const login = await run(["login", "--password-stdin"], "correct horse battery staple\n");
     expect(login.stderr).toContain("Cannot reach http://localhost:18787");
   }, 30_000);
+
+  it("does not claim to have rejected or scheduled a skill that is not there", async () => {
+    await init("mock");
+    expect(await run(["skill", "reject", "nope"])).toMatchObject({ code: 1, stdout: "" });
+    const missing = await run(["skill", "schedule", "nope", "0 9 * * *"]);
+    expect(missing.stderr).toContain("no approved skill named nope");
+    expect((await run(["routine", "list"])).stdout).not.toContain("nope");
+  }, 30_000);
+
+  it("keeps a skill named like a routine of the runtime from replacing it", async () => {
+    await init("mock");
+    const folder = path.join(data(), "skills", "dream");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "SKILL.md"), "---\nname: dream\ndescription: Dreams\n---\n\nDream.\n");
+    expect((await run(["dream", "enable"])).code).toBe(0);
+    expect((await run(["skill", "schedule", "dream", "0 1 * * *"])).stderr).toContain("set up by the runtime");
+    expect((await run(["routine", "list"])).stdout).toContain("Memory maintenance");
+  }, 30_000);
 });
 
 describe("update", () => {

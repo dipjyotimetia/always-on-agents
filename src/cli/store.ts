@@ -12,7 +12,6 @@ import {
   listRoutineHistory,
   listRoutines,
   parseRoutineSchedule,
-  saveRoutine,
   setRoutinePaused,
   testRoutine,
   type Routine,
@@ -330,10 +329,9 @@ export const skillReject = (name: string) =>
 
 export const skillScheduleRoutine = (name: string, given: string) =>
   withStore((store) => {
-    if (name === HEARTBEAT_ROUTINE) throw new Error("heartbeat is a reserved routine name");
     const cron = given.replace(/^cron:/, "").trim() || skillSchedule(store.config.skillsDir, name);
     if (!cron) throw new Error(`give a cron expression, or add schedule: to the frontmatter of skill ${name}`);
-    print(saveRoutine(store.db, { name, cron, skill: name, instruction: "" }));
+    print(saveRequestedRoutine(store.db, store.config, { name, cron, skill: name, instruction: "" }));
     audit(store, "routine.save", name, cron);
   });
 
