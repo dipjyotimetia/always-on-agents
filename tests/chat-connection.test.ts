@@ -349,11 +349,16 @@ describe("an approval card, when a button is pressed while the agent is not conn
     discord.press("Approve");
     submitApproval(db, decided.id, "denied", "cli");
     discord.requests.length = 0;
+    let refusals = 1;
+    discord.answer = (method) =>
+      method === "PATCH" && refusals-- > 0
+        ? Response.json({ message: "You are being rate limited.", retry_after: 0.01 }, { status: 429 })
+        : undefined;
     await online();
     expect(getDeferredCall(db, id)?.status).toBe("pending");
     expect(card.content).toContain("press it again");
     expect(JSON.stringify(card.components)).toContain(`a:${id}`);
-    expect(discord.requests.filter((item) => item.startsWith("PATCH"))).toHaveLength(1);
+    expect(discord.requests.filter((item) => item.startsWith("PATCH"))).toHaveLength(2);
 
     discord.shown.delete([...discord.shown.keys()].at(-1) ?? "");
     discord.press("Approve");

@@ -109,7 +109,17 @@ export class DiscordClient {
 
   /** Change a message the bot has posted. */
   async edit(channelId: string, messageId: string, body: Record<string, unknown>, signal: AbortSignal): Promise<void> {
-    await this.call("PATCH", `/channels/${channelId}/messages/${messageId}`, body, signal);
+    for (let pauses = 0; ; pauses++) {
+      try {
+        await this.call("PATCH", `/channels/${channelId}/messages/${messageId}`, body, signal);
+        return;
+      } catch (error) {
+        // Several at once are more than a channel takes.
+        const pauseMs = error instanceof DiscordHttpError ? (error.retryAfter ?? Infinity) * 1000 : Infinity;
+        if (pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw error;
+        await delay(pauseMs, undefined, { signal });
+      }
+    }
   }
 
   /** The channel for direct messages with one user. */
