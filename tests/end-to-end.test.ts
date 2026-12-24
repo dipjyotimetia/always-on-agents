@@ -272,8 +272,15 @@ describe("the installed agent", () => {
     mkdirSync(workspace("sub"));
     await nightporter(["checkpoint", "rollback", id, "../a.md"], "", workspace("sub"));
     expect(seen()).toMatchObject({ "a.md": "alpha\n", "b.md": "gone" });
-    await nightporter(["checkpoint", "rollback", id], "", workspace("sub"));
+    // Made anew since then, and nothing the agent takes a checkpoint of: a restore saves it first all the same.
+    writeFileSync(workspace(".gitignore"), "old\n");
+    mkdirSync(workspace("old"));
+    writeFileSync(workspace("old/one.md"), "built again\n");
+    const said = await nightporter(["checkpoint", "rollback", id], "", workspace("sub"));
     expect(seen()).toEqual(files);
+    const savedAs = /saved as ([0-9a-f]{7,})/.exec(said)?.[1] ?? said;
+    await nightporter(["checkpoint", "rollback", savedAs, "old/one.md"]);
+    expect(seen()).toMatchObject({ "old/one.md": "built again\n", "a.md": "alpha\n" });
   }, 60_000);
 
   it("finishes what a crash cut off, once", async () => {
