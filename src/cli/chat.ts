@@ -106,7 +106,8 @@ export async function waitForReply(
     .get(since.eventId);
   if (event?.status === "dead") return { replies, approvals, error: event.last_error ?? "the run failed" };
   // A plain final answer stays in the session; notify_user text goes to the outbox.
-  if (replies.length === 0 && approvals.length === 0) {
+  // An approval can wait from an earlier message, and does not mean that this one has no answer.
+  if (replies.length === 0) {
     const text = lastAssistantText(db, sessionKey);
     if (text) replies.push(text);
   }

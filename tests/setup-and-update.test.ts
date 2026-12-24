@@ -27,6 +27,7 @@ import { applySettings, configSetCommand, settingNames, unknownSettings } from "
 import { updateCommand, type UpdateDeps } from "../src/cli/update.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb } from "../src/core/db.js";
+import { createDeferredCall } from "../src/permissions/defer.js";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { appVersion } from "../src/core/version.js";
 import { BACKUP_EVERY_MS, backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
@@ -260,7 +261,24 @@ describe("chat", () => {
       expect((await say("good morning")).replies).toEqual(["Acknowledged: good morning"]);
       const asked = await say("send external mail");
       expect(asked.approvals.map((item) => item.tool_name)).toEqual(["send_external"]);
-      expect(asked.replies).toEqual([]);
+      expect(asked.replies).toEqual(["This needs approval."]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("prints the answer while an older approval still waits", async () => {
+    const runtime = createRuntime({
+      config: loadConfig(),
+      brain: { complete: async () => ({ type: "message", content: "It is 42." }) },
+    });
+    try {
+      createDeferredCall(runtime.db, { sessionKey: "cli", toolName: "send_external", args: {} });
+      const reply = sendMessage(runtime.db, "cli", "what is it?", { pollMs: 10 });
+      await runtime.runOnce();
+      const { replies, approvals } = await reply;
+      expect(replies).toEqual(["It is 42."]);
+      expect(approvals.map((item) => item.tool_name)).toEqual(["send_external"]);
     } finally {
       await runtime.close();
     }
