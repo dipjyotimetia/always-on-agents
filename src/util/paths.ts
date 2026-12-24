@@ -41,6 +41,7 @@ function followLinks(target: string): string {
 /**
  * Resolve through symlinks, so links cannot escape a root. A link whose target does
  * not exist yet is followed too: writing through it would create that target.
+ * Where names differ only in case (macOS), it gives the one on disk, so that ~/.SSH is known as ~/.ssh.
  */
 export function realResolve(target: string): string {
   const absolute = path.resolve(target);
@@ -52,5 +53,5 @@ export function realResolve(target: string): string {
     if (parent === existing) break;
     existing = parent;
   }
-  return path.join(realpathSync(existing), ...rest);
+  return path.join(realpathSync.native(existing), ...rest);
 }

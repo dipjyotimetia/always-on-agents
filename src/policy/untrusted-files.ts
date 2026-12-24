@@ -61,12 +61,17 @@ export function readsUntrustedFile(
   const marked = db.query<{ path: string }, []>("SELECT path FROM untrusted_files").all();
   if (marked.length === 0) return false;
   const root = realResolve(config.workspaceDir);
+  // Programs print the workspace as it is configured, which may lead through a link (/tmp on macOS does).
+  const configured = path.resolve(config.workspaceDir);
   const from = realResolve(path.resolve(root, cwd));
   const named = stringField(args, "path") ?? stringField(args, "file_path");
   const target = named === undefined ? undefined : realResolve(path.resolve(from, named));
   const text = `${stringField(args, "command") ?? ""}\n${output}`;
   return marked.some(({ path: stored }) => {
     const file = path.join(root, stored);
-    return file === target || [file, stored, path.relative(from, file)].some((form) => names(text, form));
+    return (
+      file === target ||
+      [file, path.join(configured, stored), stored, path.relative(from, file)].some((form) => names(text, form))
+    );
   });
 }

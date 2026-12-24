@@ -141,6 +141,11 @@ jobs:
         run: |
           brew install ripgrep
           bun run test
+      - name: TEMPORARY probe
+        if: runner.os == 'macOS' && !cancelled()
+        run: |
+          mkdir -p /tmp/Probe && bun -e 'const fs=require("fs"),os=require("os");console.log(fs.realpathSync("/tmp/PROBE"),fs.realpathSync.native("/tmp/PROBE"));console.log("free",os.freemem()/2**30,"of",os.totalmem()/2**30)'
+          vm_stat | head -8; memory_pressure | tail -2
       - name: Setup script with the Bash of macOS
         if: runner.os == 'macOS'
         run: |
@@ -148,6 +153,7 @@ jobs:
           /bin/bash scripts/setup.sh --no-start --yes --provider mock --dir "$dir" </dev/null
           test "$(stat -f %Lp "$dir/.env")" = 600
       - name: Install, crash, restart, refresh, stop and remove the background service
+        if: ${{ !cancelled() }}
         env:
           BRAIN: ""
         run: |
@@ -254,7 +260,7 @@ jobs:
         run: |
           $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
           Get-ChildItem $lxss | Where-Object { $_.GetValue('DistributionName') -eq 'Ubuntu' } | Set-ItemProperty -Name RunOOBE -Value 0
-          wsl -d Ubuntu -u root --exec useradd -m -s /bin/bash -G sudo me
+          wsl -d Ubuntu -u root --exec /usr/sbin/useradd -m -s /bin/bash -G sudo me
           wsl --manage Ubuntu --set-default-user me
           wsl --terminate Ubuntu
           wsl -d Ubuntu --exec id
