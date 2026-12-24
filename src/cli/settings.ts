@@ -12,7 +12,7 @@ import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath, isSecretName, readSettings, saveSettings, settingsFile } from "./env-file.js";
 import { serviceActive } from "./service-state.js";
-import { ask, interactiveTerminal } from "./terminal.js";
+import { ask, interactiveTerminal, tell } from "./terminal.js";
 
 /** `nightporter config`: read and change the settings file, checking a change before it is saved. */
 
@@ -155,7 +155,7 @@ export function configListCommand(options: { all?: boolean }): void {
     );
   }
   if (problem) console.error(`\nwarning: the secrets are not listed: ${problem}`);
-  console.error(
+  tell(
     `\n${file}${options.all ? "\nEmpty means the default applies. Every setting is explained in docs/configuration.md." : ""}`,
   );
 }

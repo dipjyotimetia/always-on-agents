@@ -14,7 +14,7 @@ import { loadConfig } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath } from "./env-file.js";
 import { applySettings } from "./settings.js";
-import { ask, confirm, interactiveTerminal } from "./terminal.js";
+import { ask, confirm, interactiveTerminal, tell } from "./terminal.js";
 
 /** Sign in with OpenRouter: the operator opens an address on any device and pastes back the code it ends with. */
 export async function signInWithOpenRouter(
@@ -23,7 +23,7 @@ export async function signInWithOpenRouter(
 ): Promise<void> {
   const { url, finish } = startOpenRouterSignIn(config, options.fetcher);
   const askCode = async (address: string) => {
-    console.error(`\nOpen this address in a browser, on any device, and sign in:\n\n${address}\n`);
+    tell(`\nOpen this address in a browser, on any device, and sign in:\n\n${address}\n`);
     return await ask("Code from the last page: ");
   };
   const code = (await (options.code ?? askCode)(url)).trim();

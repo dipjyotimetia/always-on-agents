@@ -183,6 +183,21 @@ describe("commands before init", () => {
   });
 });
 
+describe("colour", () => {
+  it("is for errors, not for what a command only says", async () => {
+    const run = async (...args: string[]) => {
+      const child = Bun.spawn([process.execPath, cli, ...args], {
+        stdout: "ignore",
+        stderr: "pipe",
+        env: { PATH: process.env["PATH"] ?? "", HOME: dir, NIGHTPORTER_HOME: path.join(dir, "home"), FORCE_COLOR: "1" },
+      });
+      return child.stderr.text();
+    };
+    expect(await run("config", "list")).toStartWith("\n/");
+    expect(await run("config", "unset", "PORT")).toContain("\u001b[31merror: PORT is not");
+  });
+});
+
 describe("remote commands", () => {
   const remote = (origin: string) =>
     Bun.spawn([process.execPath, cli, "remote", "status", "--server", origin], {

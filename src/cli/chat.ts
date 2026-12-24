@@ -12,7 +12,7 @@ import { liveLeases } from "../ops/backup/restore.js";
 import { getBacklogMetrics } from "../ops/metrics.js";
 import { ApprovalConflict, getDeferredCall, submitApproval } from "../permissions/defer.js";
 import { parseJson } from "../util/json.js";
-import { interactiveTerminal } from "./terminal.js";
+import { interactiveTerminal, tell } from "./terminal.js";
 
 /**
  * `nightporter chat`: talk to the running agent through its inbox, as the
@@ -182,8 +182,7 @@ export function whyGone(config: Config): string | undefined {
 function show(turn: ChatTurn): void {
   for (const reply of turn.replies) console.log(printable(reply));
   if (turn.error) console.error(`The agent gave up on this message: ${printable(turn.error)}`);
-  else if (turn.replies.length === 0 && turn.approvals.length === 0)
-    console.error("(The agent finished without a reply.)");
+  else if (turn.replies.length === 0 && turn.approvals.length === 0) tell("(The agent finished without a reply.)");
 }
 
 export async function chatCommand(message: string, options: { session: string }): Promise<void> {
@@ -198,10 +197,9 @@ export async function chatCommand(message: string, options: { session: string })
   const abort = new AbortController();
   const hooks: ChatHooks = {
     signal: abort.signal,
-    onRetry: (reason) => console.error(`Trying again after: ${printable(reason)}`),
+    onRetry: (reason) => tell(`Trying again after: ${printable(reason)}`),
     blocked: () => whyBlocked(db, config) ?? whyGone(config),
-    onBlocked: (reason) =>
-      console.error(`Your message is queued, but ${reason}. Ctrl-C leaves; the message stays queued.`),
+    onBlocked: (reason) => tell(`Your message is queued, but ${reason}. Ctrl-C leaves; the message stays queued.`),
   };
   const interrupt = () => abort.abort();
   try {
@@ -212,7 +210,7 @@ export async function chatCommand(message: string, options: { session: string })
       const turn = await sendMessage(db, options.session, text, hooks);
       show(turn);
       for (const approval of turn.approvals) {
-        console.error(
+        tell(
           `Waiting for your approval: ${approval.tool_name} ${printable(showHidden(approval.arguments_json))}\n  nightporter approval approve ${approval.id}\n  nightporter approval deny ${approval.id}`,
         );
       }
@@ -222,7 +220,7 @@ export async function chatCommand(message: string, options: { session: string })
     await converse(db, options.session, hooks, abort);
   } catch (error) {
     if (!abort.signal.aborted) throw error;
-    console.error("\nLeft the chat. Work in progress goes on, and its answer appears in the dashboard.");
+    tell("\nLeft the chat. Work in progress goes on, and its answer appears in the dashboard.");
   } finally {
     process.off("SIGINT", interrupt);
     db.close();
@@ -234,7 +232,7 @@ async function converse(db: Db, sessionKey: string, hooks: ChatHooks, abort: Abo
   rl.on("SIGINT", () => abort.abort());
   rl.on("close", () => abort.abort());
   const signal = abort.signal;
-  console.error("Type a message. Ctrl-D leaves; the agent keeps running.");
+  tell("Type a message. Ctrl-D leaves; the agent keeps running.");
   try {
     for (;;) {
       const text = (await rl.question("\nyou> ", { signal })).trim();
