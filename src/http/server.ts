@@ -86,7 +86,9 @@ function refused({ deps, req, res }: Exchange, oauthCallback: boolean, event: bo
     json(res, 403, { error: rejection });
     return true;
   }
-  if (req.method === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+  // Some services name their own kind of JSON, such as application/cloudevents+json. A page cannot send that either without a preflight.
+  const jsonType = event ? /^application\/([\w.-]+\+)?json\b/i : /^application\/json\b/i;
+  if (req.method === "POST" && !jsonType.test(req.headers["content-type"] ?? "")) {
     json(res, 415, { error: "content-type must be application/json" });
     return true;
   }

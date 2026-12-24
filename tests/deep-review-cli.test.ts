@@ -89,6 +89,20 @@ describe("commands", () => {
     expect(existsSync(path.join(env.DATA_DIR, "STOP"))).toBe(true);
   }, 30_000);
 
+  it("takes secrets from stdin together with the settings they need", async () => {
+    const env = { DATA_DIR: path.join(root, "data"), NIGHTPORTER_ENV_FILE: path.join(root, "agent.env") };
+    writeFileSync(env.NIGHTPORTER_ENV_FILE, "");
+    const lines = (text: string, ...args: string[]) => cli(["config", "set", ...args, "--stdin"], env, text);
+    const set = (...args: string[]) => lines("am-key\n", ...args);
+    expect((await set("AGENTMAIL_API_KEY")).stderr).toContain("AGENTMAIL_INBOX_ID");
+    expect(await set("AGENTMAIL_INBOX_ID=me@agentmail.to", "AGENTMAIL_API_KEY")).toMatchObject({ code: 0, stderr: "" });
+    expect((await cli(["config", "get", "AGENTMAIL_API_KEY", "--reveal"], env)).stdout).toBe("am-key\n");
+    expect((await lines("pk\nsk\n", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")).code).toBe(0);
+    expect((await cli(["config", "get", "LANGFUSE_SECRET_KEY", "--reveal"], env)).stdout).toBe("sk\n");
+    expect((await set("AGENTMAIL_API_KEY", "OPENAI_API_KEY")).stderr).toContain("expected 2 lines");
+    expect((await set("AGENT_NAME=x")).stderr).toContain("without =VALUE");
+  }, 30_000);
+
   it("asks for a vault label before it reads the secret", async () => {
     const result = await cli(
       ["vault", "put", "token", "secret"],

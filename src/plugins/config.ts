@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
-import { isRecord, parseJson, problemsOf } from "../util/json.js";
+import { isRecord, parseJson, problemsOf, recordOrEmpty, textOf } from "../util/json.js";
 import { builtinPlugins } from "./builtin/index.js";
 import { loadBundle, type Bundle } from "./bundle/load.js";
 import { isPluginName } from "./bundle/manifest.js";
@@ -73,6 +73,21 @@ export function findBundle(config: Config, name: string): Bundle | undefined {
 
 const requireFile = createRequire(import.meta.url);
 
+/** For a file it cannot parse, Bun's message gives only the number of mistakes: say what the first one is, and where. */
+function loadCode(file: string): unknown {
+  try {
+    return requireFile(file);
+  } catch (error) {
+    const first: unknown = error instanceof AggregateError ? error.errors[0] : error;
+    const { position } = recordOrEmpty(first);
+    const { line, column, file: at } = recordOrEmpty(position);
+    if (line === undefined) throw error;
+    throw new Error(`${textOf(at) || file}:${textOf(line)}:${textOf(column)}: ${errorMessage(first)}`, {
+      cause: error,
+    });
+  }
+}
+
 /**
  * The operator's own plugin from DATA_DIR/plugins/<name>.ts, .js or <name>/index.ts, .js, or a built-in one.
  * Their own comes first, so a plugin that a later release adds never takes the place of a file with its name.
@@ -87,7 +102,7 @@ export function findPlugin(config: Config, name: string): { plugin: Plugin; buil
     );
   if (!NAME.test(name)) throw new Error(`${name} is too long for a plugin in code, or has a dot in it`);
   assertOwnFile(config, file);
-  const loaded: unknown = requireFile(file);
+  const loaded = loadCode(file);
   const exported = isRecord(loaded) && "default" in loaded ? loaded["default"] : loaded;
   // First, since a plugin for another version may have another shape.
   const version = isRecord(exported) ? exported["apiVersion"] : undefined;

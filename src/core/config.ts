@@ -626,7 +626,8 @@ function httpConfig(overrides: Partial<Config>): HttpConfig {
     webhookRequireTimestamp: overrides.webhookRequireTimestamp ?? envBool("WEBHOOK_REQUIRE_TIMESTAMP", false),
     approvalSecret: overrides.approvalSecret ?? envSecret("APPROVAL_SECRET") ?? randomBytes(32).toString("hex"),
     deliveryWebhookUrl: overrides.deliveryWebhookUrl ?? envString("DELIVERY_WEBHOOK_URL"),
-    deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? 10_000,
+    // A long answer on Discord is many messages, and Discord takes about one a second.
+    deliveryTimeoutMs: overrides.deliveryTimeoutMs ?? 30_000,
     maxBodyBytes: overrides.maxBodyBytes ?? 256_000,
     rateLimitPerMinute: overrides.rateLimitPerMinute ?? 120,
     dockerLoopback: overrides.dockerLoopback ?? envBool("DOCKER_LOOPBACK", false),

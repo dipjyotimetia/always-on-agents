@@ -43,6 +43,7 @@ const messageCreateSchema = z.object({
   guild_id: z.string().nullish(),
   content: z.string().nullish(),
   author: discordUserSchema,
+  attachments: z.array(z.object({ filename: z.string().nullish() })).nullish(),
 });
 const interactionCreateSchema = z.object({
   id: z.string(),
@@ -81,6 +82,19 @@ export type DiscordOptions = {
   /** The first wait before connecting again; it doubles up to a minute. */
   retryMs?: number;
 };
+
+/** A message as the agent sees it. */
+function chatPayload({ channel_id: channelId, author, content, attachments }: MessageCreate) {
+  const files = (attachments ?? []).map((item) => item.filename ?? "a file");
+  return {
+    type: "chat",
+    platform: "discord",
+    channelId,
+    from: author.username ?? author.id,
+    text: content ?? "",
+    ...(files.length > 0 ? { filesYouCannotOpen: files } : {}),
+  };
+}
 
 /** The chat a message answers, if it came from one. */
 function targetChannel(message: Delivery): string | undefined {
@@ -189,7 +203,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (message.author.bot || !allowed.has(message.author.id)) return;
     if (!channelAllowed(message.channel_id, message.guild_id)) return;
     const text = message.content ?? "";
-    if (!text.trim()) return;
+    if (!text.trim() && !message.attachments?.length) return;
     // Stopping the agent always works, above all when it is flooded.
     if (!withinRate(message.author.id) && !/^[!/](stop|cancel)\b/i.test(text.trim())) return;
     if (
@@ -197,17 +211,16 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       (await handleCommand(message.channel_id, text, message.author.id))
     )
       return;
+    // Discord also turns a long paste into a file. Without an answer it would look as if the agent had read it.
+    if (!text.trim()) {
+      await client.send(message.channel_id, "I cannot open files sent here. Send me what matters in it as text.");
+      return;
+    }
     insertEvent(opts.db, {
       source: "chat",
       sourceId: `discord:${message.id}`,
       sessionKey: `chat:discord:${message.channel_id}`,
-      payload: {
-        type: "chat",
-        platform: "discord",
-        channelId: message.channel_id,
-        from: message.author.username ?? message.author.id,
-        text,
-      },
+      payload: chatPayload(message),
       maxAttempts: opts.config.eventMaxAttempts,
     });
     opts.onEvent?.();
@@ -321,15 +334,42 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   };
 }
 
+const FENCE = "```";
+
+/** The line that opened the code block a text ends in, if it ends in one. */
+function openFence(text: string): string | undefined {
+  let open: string | undefined;
+  for (const line of text.split("\n")) {
+    if (open !== undefined) {
+      if (line.trimEnd().endsWith(FENCE)) open = undefined;
+      continue;
+    }
+    const fence = /^\s*```([\w+#.-]{0,30})(.*)$/.exec(line);
+    if (fence && !fence[2]?.includes(FENCE)) open = `${FENCE}${fence[1]}`;
+  }
+  return open;
+}
+
 /** A long text as several messages, with a note when its end is left out. */
 function splitText(text: string): string[] {
   const parts: string[] = [];
   let at = 0;
+  // Discord formats each message by itself, so a code block that goes on is opened again.
+  let reopen = "";
+  const closing = text.includes(FENCE) ? FENCE.length + 1 : 0;
   while (at < Math.min(text.length, MAX_POSTED)) {
-    let end = at + MESSAGE_LENGTH;
-    // Not between the two halves of an emoji.
-    if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
-    parts.push(text.slice(at, end));
+    let end = text.length;
+    if (reopen.length + end - at > MESSAGE_LENGTH) {
+      end = at + MESSAGE_LENGTH - reopen.length - closing;
+      const line = text.lastIndexOf("\n", end - 1) + 1;
+      if (line > at + MESSAGE_LENGTH / 2) end = line;
+      // Not between the two halves of an emoji.
+      else if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
+    }
+    const part = `${reopen}${text.slice(at, end)}`;
+    const open = end < text.length ? openFence(part) : undefined;
+    parts.push(open === undefined ? part : `${part.replace(/\n$/, "")}\n${FENCE}`);
+    reopen = open === undefined ? "" : `${open}\n`;
     at = end;
   }
   if (at < text.length)

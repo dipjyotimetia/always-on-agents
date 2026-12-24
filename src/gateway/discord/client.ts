@@ -1,9 +1,13 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { expectShape, parseJson } from "../../util/json.js";
+import { expectShape, numberField, parseJson, recordOrEmpty, tryParseJson } from "../../util/json.js";
 
 const API = "https://discord.com/api/v10";
 /** Discord refuses a message over 2,000 characters. */
 export const MESSAGE_LENGTH = 1990;
+/** The longest pause Discord may ask for before a message is given up, and how often it may ask. */
+const LONGEST_PAUSE_MS = 10_000;
+const MAX_PAUSES = 5;
 
 const channelSchema = z.object({ id: z.string() });
 const gatewayBotSchema = z.object({ url: z.string() });
@@ -39,6 +43,7 @@ export class DiscordClient {
       throw new DiscordHttpError(
         response.status,
         `discord ${method} ${route.replace(/\/[^/]*token[^/]*$/i, "")} returned ${response.status}: ${text.slice(0, 200)}`,
+        response.status === 429 ? numberField(recordOrEmpty(tryParseJson(text)), "retry_after") : undefined,
       );
     }
     return text ? parseJson(text) : undefined;
@@ -50,19 +55,27 @@ export class DiscordClient {
     extra: Record<string, unknown> = {},
     signal?: AbortSignal,
   ): Promise<void> {
-    await this.call(
-      "POST",
-      `/channels/${channelId}/messages`,
-      {
-        content: content.slice(0, MESSAGE_LENGTH),
-        allowed_mentions: { parse: [] },
-        // SUPPRESS_EMBEDS: Discord would otherwise fetch every link in the text for a preview,
-        // which lets an injected run send data out in a URL without anyone opening it.
-        flags: 4,
-        ...extra,
-      },
-      signal,
-    );
+    const body = {
+      content: content.slice(0, MESSAGE_LENGTH),
+      allowed_mentions: { parse: [] },
+      // SUPPRESS_EMBEDS: Discord would otherwise fetch every link in the text for a preview,
+      // which lets an injected run send data out in a URL without anyone opening it.
+      flags: 4,
+      ...extra,
+    };
+    for (let pauses = 0; ; pauses++) {
+      try {
+        await this.call("POST", `/channels/${channelId}/messages`, body, signal);
+        return;
+      } catch (error) {
+        // A channel takes about five messages in five seconds, fewer than a long answer has parts.
+        const pauseMs = error instanceof DiscordHttpError ? (error.retryAfter ?? Infinity) * 1000 : Infinity;
+        if (pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw error;
+        await delay(pauseMs, undefined, signal ? { signal } : {}).catch(() => {
+          throw error;
+        });
+      }
+    }
   }
 
   /** The channel for direct messages with one user. */
@@ -83,9 +96,12 @@ export class DiscordClient {
 /** A non-2xx answer from the Discord REST API. */
 export class DiscordHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** With a 429: the seconds Discord asks to wait. */
+  readonly retryAfter: number | undefined;
+  constructor(status: number, message: string, retryAfter?: number) {
     super(message);
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 

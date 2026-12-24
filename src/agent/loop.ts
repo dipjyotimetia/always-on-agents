@@ -329,8 +329,7 @@ async function offeredTools(
   { task, agent }: Pick<RunIdentity, "task" | "agent">,
   signal: AbortSignal,
 ): Promise<ToolDef[]> {
-  const local = services.mcp ? await services.mcp.listTools() : [];
-  const remote = await mcpToolDefinitions(db, signal);
+  const [local = [], remote] = await Promise.all([services.mcp?.listTools(signal), mcpToolDefinitions(db, signal)]);
   return agentToolDefs(agent, [...local, ...remote, ...(services.plugins?.toolDefs() ?? [])], {
     browser: Boolean(services.browser),
     secrets: Boolean(services.secrets?.size),

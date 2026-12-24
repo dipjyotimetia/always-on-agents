@@ -370,6 +370,20 @@ describe("POST /hooks/<name>", () => {
     }
   });
 
+  it("takes a service's own kind of JSON, and form data nowhere", async () => {
+    configure("grid", { type: "token", header: "x-token", secret: "vault:hook" });
+    const { post, close } = await serve();
+    const send = (route: string, type: string) => post(route, "{}", { "content-type": type, "x-token": SECRET });
+    try {
+      expect((await send("/hooks/grid", "application/cloudevents+json; charset=utf-8")).status).toBe(200);
+      for (const type of ["text/plain", "application/x-www-form-urlencoded", "text/x+json", "application/+json"])
+        expect((await send("/hooks/grid", type)).status).toBe(415);
+      expect((await send("/events/approval", "application/cloudevents+json")).status).toBe(415);
+    } finally {
+      await close();
+    }
+  });
+
   it("answers setup checks and unwanted events without storing anything", async () => {
     configure("github", { type: "github", secret: "vault:hook", events: ["issues.opened"] });
     configure("slack", { type: "slack", secret: "vault:hook" });
