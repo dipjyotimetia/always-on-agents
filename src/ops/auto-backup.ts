@@ -199,10 +199,19 @@ export function latestBackupAge(config: Pick<Config, "backupsDir">, now = Date.n
   return ageOfNewest(listArchives(config), now);
 }
 
-/** The same for the copies in BACKUP_COPY_DIR. An archive made by hand is not copied there. */
-export function latestCopyAge(config: Pick<Config, "backupCopyDir">, db: Db, now = Date.now()): number | null {
-  const dir = config.backupCopyDir && copyFolder(config.backupCopyDir, instanceIdOf(db));
-  return dir && existsSync(dir) ? ageOfNewest(archivesIn(dir), now) : null;
+/**
+ * The same for the newest archive that is in BACKUP_COPY_DIR too; one made by hand is not copied there.
+ * By the time of the archive here: the other disk may be one of a machine whose clock is wrong.
+ */
+export function latestCopyAge(
+  config: Pick<Config, "backupsDir" | "backupCopyDir">,
+  db: Db,
+  now = Date.now(),
+): number | null {
+  if (!config.backupCopyDir) return null;
+  const dir = copyFolder(config.backupCopyDir, instanceIdOf(db));
+  const copied = listArchives(config).filter((file) => existsSync(path.join(dir, path.basename(file))));
+  return ageOfNewest(copied, now);
 }
 
 function ageOfNewest(archives: string[], now: number): number | null {

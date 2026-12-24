@@ -496,6 +496,11 @@ describe("daily backup", () => {
     expect(await backupTick({ db, config, signal, run })).toBe("fresh");
     expect(latestCopyAge(copying, db)).toBeNull();
     expect(await backupTick({ db, config: copying, signal, run })).toBe("done");
+    const [folder = ""] = readdirSync(copies);
+    const [copy = ""] = readdirSync(path.join(copies, folder));
+    // A network disk whose clock is wrong must not make a new backup every hour.
+    for (const days of [-3, 3])
+      utimesSync(path.join(copies, folder, copy), new Date(), new Date(Date.now() + days * BACKUP_EVERY_MS));
     expect(latestCopyAge(copying, db)).toBeLessThan(60_000);
     expect(await backupTick({ db, config: copying, signal, run })).toBe("fresh");
     db.close();
