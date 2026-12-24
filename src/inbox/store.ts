@@ -3,6 +3,7 @@ import { enqueueOutbox } from "../outbox/store.js";
 import type { FailureKind } from "../util/failures.js";
 import { asRecord, stringField, tryParseJson, textOf } from "../util/json.js";
 import { routineForEvent, type TriggeredRun } from "../timers/triggers.js";
+import { log } from "../ops/log.js";
 import { countIncident } from "../ops/telemetry/metrics.js";
 import { currentTraceParent } from "../ops/telemetry/spans.js";
 
@@ -241,6 +242,7 @@ export function markEventsFailed(db: Db, ids: number[], error: string, kind: Fai
          WHERE id = ?`,
       ).run(error, now, id);
       reportDead(db, row, error);
+      log.error("event.dead", { event: id, source: row.source, attempts: row.attempts, error: error.slice(0, 300) });
       countIncident("nightporter.events.dead_lettered", { source: row.source });
     }
   }

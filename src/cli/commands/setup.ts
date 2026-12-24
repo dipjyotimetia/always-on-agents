@@ -99,7 +99,8 @@ export function addSetupCommands(program: Command): void {
     .option("--check", "only say whether there is a newer release")
     .option("--rollback", "go back to the version before the last update")
     .addOption(new Option("--scheduled").hideHelp())
-    .action(async (options: { check?: boolean; rollback?: boolean; scheduled?: boolean }) =>
+    .addOption(new Option("--updated-from <version>").hideHelp())
+    .action(async (options: { check?: boolean; rollback?: boolean; scheduled?: boolean; updatedFrom?: string }) =>
       (await import("../update.js")).updateCommand(options),
     );
 

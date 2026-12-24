@@ -289,7 +289,7 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
     ...(facts.setupProblem && model.status !== "fail"
       ? [{ status: "fail", name: "Setup", detail: facts.setupProblem } as const]
       : []),
-    databaseCheck(facts.database.integrity),
+    databaseCheck(facts.database),
     backupCheck(facts),
     ...diskChecks(config),
     ...sandboxChecks(facts),
@@ -300,7 +300,7 @@ export async function healthChecks(facts: DoctorFacts): Promise<Check[]> {
   ];
 }
 
-function databaseCheck(integrity: string): Check {
+export function databaseCheck({ integrity, latestBackup }: ReturnType<typeof databaseSummary>): Check {
   const healthy = integrity === "ok" || integrity === "not checked";
   return healthy
     ? { status: "ok", name: "Database", detail: "intact" }
@@ -308,7 +308,9 @@ function databaseCheck(integrity: string): Check {
         status: "fail",
         name: "Database",
         detail: integrity,
-        fix: "stop the agent, then nightporter restore <newest backup> --force",
+        fix: latestBackup
+          ? `stop the agent, then nightporter restore ${latestBackup} --force`
+          : "stop the agent, then nightporter restore <a backup you keep elsewhere> --force; there is none here",
       };
 }
 

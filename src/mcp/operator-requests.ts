@@ -60,7 +60,7 @@ export function installHandlers(client: Client, asked: Asked): void {
       const text = typeof data === "string" ? data : JSON.stringify(data ?? null);
       log.info("mcp.server_log", {
         server: name,
-        level: typeof level === "string" ? level : "",
+        serverLevel: typeof level === "string" ? level : "",
         ...(typeof logger === "string" ? { logger: logger.slice(0, 100) } : {}),
         text: text.slice(0, 1000),
       });

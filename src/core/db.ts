@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
-import { needsSchema, SCHEMA_VERSION } from "./schema-version.js";
+import { errorMessage } from "../util/errors.js";
+import { isDamaged, needsSchema, SCHEMA_VERSION } from "./schema-version.js";
 
 /** The whole schema, created once in an empty database. Raise SCHEMA_VERSION when it changes. */
 const SCHEMA = `
@@ -509,6 +510,11 @@ export function openDb(dbPath: string): Db {
     return db;
   } catch (error) {
     db.close();
+    if (isDamaged(error))
+      throw new Error(
+        `the database ${dbPath} is damaged (${errorMessage(error)}); \`nightporter doctor\` names the backup to restore`,
+        { cause: error },
+      );
     throw error;
   }
 }

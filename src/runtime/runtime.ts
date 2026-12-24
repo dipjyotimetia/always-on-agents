@@ -45,7 +45,7 @@ import type { Fetch } from "../ops/update.js";
 import { runBackups } from "../ops/auto-backup.js";
 import { readRuntimeGauges } from "../ops/metrics.js";
 import { NoteMeanings } from "../tools/embeddings.js";
-import { log } from "../ops/log.js";
+import { log, redactLogs } from "../ops/log.js";
 
 import { keepHouse } from "./housekeeping.js";
 import { provisionRoutines } from "../timers/managed.js";
@@ -117,6 +117,7 @@ export function createRuntime(
     resolveVault: (name) => revealVault(db, config, name, { kind: "secret" }),
     cacheMs: config.secretsCacheSeconds * 1000,
   });
+  redactLogs((fields) => secrets.redactValue(fields));
   // Spans carry content only after the broker redacts it; disabled telemetry is a no-op.
   const telemetry = configureTelemetry(config, { redact: (text) => secrets.redact(text) });
   let dbOpen = true;
@@ -265,8 +266,11 @@ export function createRuntime(
       try {
         await Promise.all(jobs);
       } finally {
+        // A loop that failed stops the others too; its error follows in the log.
+        log.info("runtime.stopping", { reason: signal?.aborted ? "asked to stop" : "a part of it failed" });
         shutdown.abort();
         await Promise.allSettled([...jobs, closeListeners(listeners)]);
+        log.info("runtime.stopped");
       }
     },
     async close() {

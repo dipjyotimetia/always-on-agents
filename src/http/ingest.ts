@@ -155,7 +155,7 @@ export async function ingestWebhook(
   }
   const request = { headers: req.headers, raw };
   if (!verifyWebhook(hook, secret, request)) {
-    log.warn("webhook.refused", { webhook: name, type: hook.type });
+    log.warn("webhook.refused", { webhook: name, hookType: hook.type });
     return reply(401, { error: "invalid signature" });
   }
   const content = readWebhook(hook, request, parseBody(raw));

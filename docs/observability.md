@@ -4,7 +4,7 @@ Nightporter can send a trace for every run, plus metrics, to any OpenTelemetry (
 
 - **Traces** show what a run did: each model call with its tokens, each tool call with its outcome, subagents, approvals, sandboxed commands and deliveries.
 - **Metrics** count runs, tokens, cost, tool calls and incidents, and report the backlog from SQLite.
-- **Logs** stay JSON lines on stdout and stderr. Lines written inside a traced run carry `trace_id` and `span_id`.
+- **Logs** stay [JSON lines](#logs) on stdout and stderr. Lines written inside a traced run carry `trace_id` and `span_id`.
 - **`GET /ready`** tells an orchestrator whether the worker, scheduler and dispatcher are making progress.
 
 Telemetry never delays or fails a run. Spans are exported in the background in batches; when a backend is slow or down, export errors are logged (at most once a minute per destination) and the run carries on.
@@ -225,7 +225,35 @@ Invalid lines are skipped and reported in a `telemetry.redact_pattern_invalid` l
 
 - **Keys stay out of reach.** `LANGFUSE_*` keys and `OTEL_EXPORTER_OTLP_HEADERS` (and their `_FILE` forms) are never passed to sandboxed commands, the Claude Agent SDK or MCP servers. OTLP headers go only to the OTLP endpoint, and Langfuse keys only to Langfuse. `telemetry status` and `doctor` show header names and the auth mode, never values.
 - Endpoint URLs must be `http(s)` without credentials in them.
-- **Logs** (stdout and stderr, on this machine) never contain prompts, replies or tool output. They can contain session keys (`worker.session_failed`), provider and connector error messages (`brain.fallback`, `agentmail.poll_failed`), and ids such as an ignored email's message id (`agentmail.sender_ignored`). Logs are not masked; treat them like the database.
+- **Logs** (stdout and stderr, on this machine) never contain prompts, replies or tool output. They can contain session keys (`worker.session_failed`), provider and connector error messages (`brain.fallback`, `agentmail.poll_failed`), and ids such as an ignored email's message id (`agentmail.sender_ignored`). The values of secrets the agent uses, from [`secrets.json`](configuration.md) and the like, are replaced by `[secret:<name>]`. Personal data is not masked; treat the logs like the database.
+
+## Logs
+
+`serve` writes one JSON object per line, information to stdout and warnings and errors to stderr. Each starts with `time` (UTC), `level` (`info`, `warn` or `error`) and `type`:
+
+```json
+{"time":"2026-12-24T01:49:35.101Z","level":"info","type":"run.finished","sessionKey":"demo","events":[1],"sources":["cli"],"agent":"main","outcome":"notified","ms":812,"tokensIn":950,"tokensOut":40,"costUsd":0.004}
+```
+
+| Installation | Where they are | How long |
+| --- | --- | --- |
+| Linux and WSL, `nightporter service` | The journal: `nightporter service logs [-f] [-n 500]` | journald's own limits |
+| macOS, `nightporter service` | `~/.nightporter/logs/service.log`, same command | 20 MB, and one older part |
+| systemd system unit | `journalctl -u nightporter` | journald's own limits |
+| Docker | `docker compose logs agent` | 20 MB, and two older parts |
+
+Lines to look for first:
+
+| `type` | What it says |
+| --- | --- |
+| `runtime.listening`, `runtime.stopping`, `runtime.stopped` | A start, with the version, and an orderly stop. A new start without `runtime.stopped` before it was a crash, a kill or a power cut. |
+| `process.failed`, `process.uncaught_exception` | Why the agent could not start, or ended. |
+| `run.finished`, `run.failed` | One line for each model run, with what it used. A failed run is tried again. |
+| `event.dead` | Work the agent gave up on. You also get a message. |
+| `delivery.failed`, `delivery.uncertain` | A message to you that did not arrive, or may not have. |
+| `backup.done`, `backup.failed`, `update.check_failed` | Backups, and looking for a new release. |
+
+What the agent did and who allowed it is not in these logs but in the database, where no line can be changed unnoticed: see the [audit log](operations.md#audit-log) and [tool calls](operations.md#tool-calls-and-suspicious-activity).
 
 ## Readiness: `GET /ready`
 

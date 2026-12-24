@@ -913,6 +913,8 @@ start_stack() {
     undo_update
     die "docker compose up failed (see above)."
   fi
+  # Without a version to go back to, the new files belong to what runs now.
+  if [ -z "$OLD_IMAGE_ID" ]; then REFRESHED_FILES=""; fi
   # --remove-orphans leaves services of a profile that was switched off.
   if [ "$WITH_OBSERVABILITY" = false ] && [ "$OPT_OBSERVABILITY" = off ]; then
     dc --profile observability rm --stop --force otel-lgtm </dev/null >/dev/null 2>&1 || true
@@ -925,6 +927,7 @@ start_stack() {
     undo_update
     die "The agent did not report ready in time. Check the logs above, then: cd $NIGHTPORTER_DIR && docker compose logs -f agent"
   fi
+  REFRESHED_FILES=""
   say "${C_GRN}The agent is ready.${C_OFF}"
   if [ "$WITH_OBSERVABILITY" = true ] && ! wait_http "http://127.0.0.1:$GRAFANA_UI_PORT/api/health" 90; then
     warn "Grafana is not answering yet on port $GRAFANA_UI_PORT; it may still be starting (docker compose logs otel-lgtm)."
@@ -1032,6 +1035,9 @@ cmd_update() {
   else
     select_files_ref
     step "Refreshing the compose files from $NIGHTPORTER_REPO@$NIGHTPORTER_REF"
+    # Until the new version starts, a failure such as an image that cannot be pulled
+    # must not leave the running one with files of another release.
+    trap restore_files EXIT
     install_files true
   fi
   # Re-read options from .env without changing them.
@@ -1047,7 +1053,7 @@ cmd_backup() {
   preflight_docker
   refresh_compose_env
   service_running agent || die "The agent container is not running. Start it with: cd $NIGHTPORTER_DIR && docker compose up -d"
-  out="${OPT_OUT:-$NIGHTPORTER_DIR/backups/nightporter-$(date -u +%Y%m%dT%H%M%SZ).nightporter}"
+  out="${OPT_OUT:-$NIGHTPORTER_DIR/backups/nightporter-$(date -u +%Y%m%dT%H%M%SZ).npbak}"
   [ ! -e "$out" ] || die "$out already exists"
   if [ -n "$OPT_PASSPHRASE_FILE" ]; then
     [ -r "$OPT_PASSPHRASE_FILE" ] || die "Cannot read $OPT_PASSPHRASE_FILE"

@@ -38,6 +38,12 @@ services:
     init: true
     # The runtime gives itself 30 seconds to stop; Docker's default kills it after 10.
     stop_grace_period: 45s
+    # Docker's default driver never shortens a log.
+    logging:
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "3"
     env_file:
       - path: .env
         required: false

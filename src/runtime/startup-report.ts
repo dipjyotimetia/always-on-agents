@@ -1,4 +1,5 @@
 import type { Config } from "../core/config.js";
+import { buildReport } from "../core/version.js";
 import { brainLabel } from "../agent/brains/label.js";
 import { probeBwrap } from "../tools/sandbox.js";
 import type { TailscaleClient } from "../ops/tailscale.js";
@@ -22,7 +23,11 @@ type StartFacts = {
 export function reportStart(facts: StartFacts): void {
   const { config, sandbox, tailscale } = facts;
   const label = brainLabel(config);
+  const build = buildReport();
   log.info("runtime.listening", {
+    version: build.version,
+    commit: build.commit,
+    packaging: build.packaging,
     ...(config.socketPath ? { socket: config.socketPath } : { host: config.host, port: config.port }),
     engine: config.engine,
     brain: label.brain,

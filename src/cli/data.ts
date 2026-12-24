@@ -6,6 +6,7 @@ import { restoreBackup } from "../ops/backup/restore.js";
 import { verifyBackup } from "../ops/backup/read.js";
 import { listArchives } from "../ops/backup/files.js";
 import { createBackup } from "../ops/backup/create.js";
+import { serviceActive } from "./service-state.js";
 
 /** Schema and backup state for `doctor` and `db status`. */
 export function databaseSummary(config: Config) {
@@ -100,6 +101,9 @@ export interface RestoreOptions extends PassphraseOptions {
 
 export async function restoreCommand(input: string, options: RestoreOptions): Promise<void> {
   const config = loadConfig();
+  // A damaged database cannot say who uses it, so ask the service manager.
+  if (inspectSchema(config.dbPath).state === "unreadable" && serviceActive())
+    throw new Error("the agent is running; stop it first with `nightporter service stop`");
   const result = await restoreBackup({
     config,
     input,

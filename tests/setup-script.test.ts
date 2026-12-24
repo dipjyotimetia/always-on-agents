@@ -238,6 +238,17 @@ describe("setup.sh update", () => {
     expect(readFileSync(compose, "utf8")).toBe("services: {} # old\n");
   }, 20_000);
 
+  it("keeps the files of the running version when the new image cannot be pulled", async () => {
+    await existing(`${REPO}:0.1.0`);
+    const compose = path.join(dir, "compose.yaml");
+    writeFileSync(compose, "services: {} # old\n");
+    const result = await setup(["update", "--image", `${REPO}:0.2.0`], { running: true });
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain("Could not pull");
+    expect(readFileSync(compose, "utf8")).toBe("services: {} # old\n");
+    expect(saved("NIGHTPORTER_IMAGE")).toBe(`${REPO}:0.1.0`);
+  }, 20_000);
+
   it("goes back to the previous pin, and says so when that does not start either", async () => {
     await existing(`${REPO}:0.1.0`);
     const result = await setup(["update", "--image", `${REPO}:0.2.0`], {

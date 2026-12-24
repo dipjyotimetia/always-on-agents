@@ -1,3 +1,4 @@
+import { loadConfig } from "../core/config.js";
 import { createRuntime } from "../runtime/runtime.js";
 import { scanSkills } from "../memory/skills.js";
 import { loadAgents } from "../agent/custom-agents.js";
@@ -14,7 +15,7 @@ import { errorMessage } from "../util/errors.js";
 import { print } from "./output.js";
 import { databaseSummary } from "./data.js";
 import { installationDoctor } from "./installation.js";
-import { describeChecks, healthChecks } from "./doctor.js";
+import { databaseCheck, describeChecks, healthChecks } from "./doctor.js";
 import { gatherExposure } from "../ops/exposure.js";
 import { systemStatus } from "../http/system-status.js";
 import { SystemMonitor } from "../ops/system.js";
@@ -118,7 +119,21 @@ function attempt(work: () => unknown): string | undefined {
   }
 }
 
-export const doctor = (options: { probe?: boolean; json?: boolean }) =>
+/** Without a readable database there is no runtime to ask, and this is the one thing to fix. */
+function reportDamage(json: boolean): boolean {
+  const database = databaseSummary(loadConfig());
+  if (database.schema.state !== "unreadable") return false;
+  const checks = [databaseCheck(database)];
+  console.log(json ? JSON.stringify({ ok: false, checks, database }, null, 2) : describeChecks(checks));
+  process.exitCode = 1;
+  return true;
+}
+
+export const doctor = async (options: { probe?: boolean; json?: boolean }) => {
+  if (!reportDamage(options.json === true)) await fullDoctor(options);
+};
+
+const fullDoctor = (options: { probe?: boolean; json?: boolean }) =>
   withRuntime(async (runtime) => {
     const probeExporters = options.probe === true;
     const sandbox = resolveSandbox(runtime.config);
