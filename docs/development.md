@@ -80,7 +80,7 @@ bun run smoke:native dist/native/nightporter-linux-arm64   # release checks for 
 scripts/image-smoke.sh <image> full|nobrowser [version]  # release checks for an image
 ```
 
-`scripts/build-native.ts` takes `--target bun-linux-x64-baseline|bun-linux-x64|bun-linux-arm64|bun-darwin-x64|bun-darwin-arm64` (default: this machine), `--version`, `--commit` and `--outfile`. It embeds every file in `dist/ui/assets` (source maps excepted) and fails when `index.html`, a stylesheet or a script chunk refers to an asset that is not there. It turns off `.env` and `bunfig.toml` autoloading in the executable, so a service never picks up files from its working directory. It embeds bytecode, which makes the file about 27 MB larger and lets commands start several times faster.
+`scripts/build-native.ts` takes `--target bun-linux-x64-baseline|bun-linux-x64|bun-linux-arm64|bun-darwin-x64|bun-darwin-arm64` (default: this machine), `--version`, `--commit` and `--outfile`. It embeds every file in `dist/ui/assets` (source maps excepted) and fails when `index.html`, a stylesheet or a script chunk refers to an asset that is not there. It turns off `.env` and `bunfig.toml` autoloading in the executable, so a service never picks up files from its working directory. It also puts the files Playwright reads from its own folder into the executable. It embeds bytecode, which makes the file about 27 MB larger and lets commands start several times faster.
 
 Use `bun run check`, not `bun check`: Bun runs a script of that name when there is one, so both run everything. For types alone, use `bun run typecheck`. `tsc` is still used by `build:server`, which writes `dist/`.
 
