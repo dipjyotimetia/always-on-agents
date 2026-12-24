@@ -51,7 +51,7 @@ async function git(config: Config, args: string[], input = ""): Promise<GitResul
 
 /** Another process is at work in the store, such as `nightporter checkpoint diff` beside the service: it soon ends. */
 const LOCKED = /\.lock': File exists/;
-const LOCK_WAIT_MS = 5_000;
+const LOCK_WAIT_MS = 3_000;
 
 function runGit(config: Config, argv: string[], args: string[], input = ""): Promise<GitResult> {
   return new Promise((resolve) => {
@@ -417,7 +417,7 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
     const held = await git(config, ["ls-tree", "-r", "--name-only", "-z", id, "--", file ?? "."]);
-    if (!held.stdout) throw new InputError(nothingToRestore(id, file), 404);
+    if (!held.stdout) throw new InputError(nothingToRestore(id, file), 409);
     let saved = config.checkpoints ? (await snapshot(config, `before rollback to ${id}`))?.id : null;
     let unsaved = saved ? await unsavedFiles(config, id, file) : [];
     if (unsaved.length > 0) {
