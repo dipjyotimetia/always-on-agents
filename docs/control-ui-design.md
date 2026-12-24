@@ -191,8 +191,9 @@ invalidate the affected query keys and show a toast.
 
 ## 9. Live stream
 
-`lib/stream.ts` speaks this protocol: `GET /api/stream?since=<seq>` read with
-`fetch` (so the auth header applies), `hello` events carry `epoch`, `seq` and
+`lib/stream.ts` speaks this protocol: `GET /api/stream?since=<seq>&epoch=<epoch>`
+read with `fetch` (so the auth header applies; after a restart, which is another
+epoch, the server replays its whole feed), `hello` events carry `epoch`, `seq` and
 `active`; a changed epoch resets the feed and sequence; a 45 second watchdog
 drops a silent connection; reconnect backs off from 1 to 15 seconds; 401 signs
 out. `lib/sse.ts` is the pure frame parser. `lib/live.tsx` holds a reducer:

@@ -18,7 +18,8 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 - **Jump to** (the magnifier in the top bar, or `Ctrl`/`Cmd` and `K`) opens a screen, a conversation, a routine, a goal, a memory file, an MCP server or an agent by a few letters of its name.
 - Keyboard: `?` lists the shortcuts. `g` then a letter jumps to a screen, `1` to `0` to the first ten, and `/` focuses search.
 - Lists update by themselves while the page is open.
-- An unsent message and the edits in a form that is not saved are kept while the page is open, so you can look something up elsewhere. A secret you typed is not kept. The browser asks before a reload or a closed tab would drop them.
+- An unsent message, the edits in a form that is not saved and an answer to an MCP server are kept while the page is open, so you can look something up elsewhere. A secret you typed is not kept. The browser asks before a reload or a closed tab would drop them.
+- Times are shown on this device's clock and in its time zone, except those of schedules. "5m ago" is counted by the agent's clock, so it holds when this device's is wrong.
 - A message about something that failed stays longer than one about something that worked, and any message waits while you point at it.
 - On a tablet the sidebar shrinks to a rail of icons with short labels. In portrait, lists open their detail as a separate screen with Back; in landscape the list and the detail sit side by side. On a phone, upright or on its side, the sidebar becomes a bottom tab bar (Overview, Live, Chat, Approvals and More). A table turns into stacked cards when its panel is too narrow for the columns, and controls are larger on any touch screen.
 
