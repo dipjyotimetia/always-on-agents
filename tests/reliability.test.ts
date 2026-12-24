@@ -25,6 +25,7 @@ import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
 import { McpManager } from "../src/tools/mcp.js";
+import { runCommand } from "../src/tools/sandbox.js";
 import { fetchChecked } from "../src/tools/web.js";
 import { stageWorkspace } from "../src/tools/workspace.js";
 import type { Brain, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
@@ -235,6 +236,58 @@ describe("workspace copies", () => {
     expect(events()[0]?.status).toBe("done");
     expect(readFileSync(path.join(workspace, "repo", "out.txt"), "utf8")).toBe("hi");
     expect(system).toContain("not in the copy, and cannot be changed here: repo/.git");
+  });
+});
+
+describe("a workspace with files the agent cannot use", () => {
+  const file = (name: string) => path.join(workspace, name);
+  /** What the model gets back from these calls, made one a turn. */
+  async function results(...steps: ToolCall[]): Promise<string[]> {
+    let seen: string[] = [];
+    await restart(
+      {},
+      brainOf(({ messages }) => {
+        seen = messages.flatMap((message) => (message.role === "tool" ? [message.content] : []));
+        const step = steps[seen.length];
+        return step ? { type: "tool_calls", toolCalls: [step] } : { type: "message", content: "" };
+      }),
+    );
+    insertEvent(runtime.db, { source: "cli", sourceId: `c${++seq}`, sessionKey: "s", payload: { text: "go" } });
+    await runtime.runOnce();
+    return seen;
+  }
+
+  it("does not damage a file in another character set, and says what is binary", async () => {
+    const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x20, 0x6f, 0x6e, 0x65]);
+    writeFileSync(file("latin.txt"), latin);
+    writeFileSync(file("windows.txt"), Buffer.from("\ufeffhi", "utf16le"));
+    writeFileSync(file("photo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]));
+    const seen = await results(
+      call("edit_file", { path: "latin.txt", old_text: "one", new_text: "two" }),
+      call("read_file", { path: "windows.txt" }),
+      call("read_file", { path: "photo.png" }),
+      call("read_file", { path: "windows.txt", offset: 9 }),
+    );
+    expect(seen[0]).toContain("not UTF-8 text");
+    expect(readFileSync(file("latin.txt")).equals(latin)).toBe(true);
+    expect(seen[1]).toBe("1\thi");
+    expect(seen[2]).toContain("binary file (6 bytes)");
+    expect(seen[3]).toContain("past the end");
+  });
+
+  it("names a missing folder instead of blaming the sandbox", async () => {
+    await expect(runCommand(runtime.config, { command: "ls", cwd: "nosuch" })).rejects.toThrow(
+      "cwd is not a folder in the workspace: nosuch",
+    );
+  });
+
+  it("keeps the first matches when a search finds more than it can hold", async () => {
+    const line = `needle ${"x".repeat(250)}\n`;
+    mkdirSync(file("many"));
+    for (let index = 0; index < 900; index++) writeFileSync(file(`many/${index}`), line.repeat(20));
+    const [found = ""] = await results(call("search_files", { pattern: "needle", path: "many" }));
+    expect(found).toContain(":1:needle");
+    expect(found).toContain("[truncated");
   });
 });
 
