@@ -1,0 +1,26 @@
+README.md
+  s_74c727429db173::t_9a7f7ac6c52812 157-169,290
+docs/evals.md
+  s_74c727429db173::t_9a7f7ac6c52812 24-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4225b4a74880d3c3c385cc2754bb845bed17f494",
+  "prompts": {},
+  "humans": {
+    "h_41ad98b1cc541b": {
+      "author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_74c727429db173": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0409a76c-1671-4270-8926-9ad2705c02e9",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
