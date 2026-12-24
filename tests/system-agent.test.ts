@@ -503,6 +503,28 @@ describe("discord gateway", () => {
     expect(events).toEqual([{ session_key: "chat:discord:c1", source: "chat" }]);
   });
 
+  it("says that it cannot open a file, instead of staying silent", async () => {
+    const sent: Array<{ url: string; body: unknown }> = [];
+    const discord = adapter(sent);
+    const say = (id: string, content: string, author = "111") =>
+      discord.handleDispatch("MESSAGE_CREATE", {
+        id,
+        channel_id: "c1",
+        content,
+        author: { id: author },
+        attachments: [{ filename: "message.txt" }],
+      });
+    await say("m1", "", "999");
+    expect(sent).toEqual([]);
+    await say("m2", "");
+    expect(JSON.stringify(sent)).toContain("cannot open files");
+    await say("m3", "see the file");
+    const events = runtime.db.query<{ payload: string }, []>("SELECT payload FROM events").all();
+    expect(events.map((event) => JSON.parse(event.payload))).toMatchObject([
+      { text: "see the file", filesYouCannotOpen: ["message.txt"] },
+    ]);
+  });
+
   it("splits a long answer at line ends, and keeps a code block a code block in every part", async () => {
     const sent: Array<{ url: string; body: unknown }> = [];
     const discord = adapter(sent);

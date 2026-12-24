@@ -43,6 +43,7 @@ const messageCreateSchema = z.object({
   guild_id: z.string().nullish(),
   content: z.string().nullish(),
   author: discordUserSchema,
+  attachments: z.array(z.object({ filename: z.string().nullish() })).nullish(),
 });
 const interactionCreateSchema = z.object({
   id: z.string(),
@@ -81,6 +82,19 @@ export type DiscordOptions = {
   /** The first wait before connecting again; it doubles up to a minute. */
   retryMs?: number;
 };
+
+/** A message as the agent sees it. */
+function chatPayload({ channel_id: channelId, author, content, attachments }: MessageCreate) {
+  const files = (attachments ?? []).map((item) => item.filename ?? "a file");
+  return {
+    type: "chat",
+    platform: "discord",
+    channelId,
+    from: author.username ?? author.id,
+    text: content ?? "",
+    ...(files.length > 0 ? { filesYouCannotOpen: files } : {}),
+  };
+}
 
 /** The chat a message answers, if it came from one. */
 function targetChannel(message: Delivery): string | undefined {
@@ -189,7 +203,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     if (message.author.bot || !allowed.has(message.author.id)) return;
     if (!channelAllowed(message.channel_id, message.guild_id)) return;
     const text = message.content ?? "";
-    if (!text.trim()) return;
+    if (!text.trim() && !message.attachments?.length) return;
     // Stopping the agent always works, above all when it is flooded.
     if (!withinRate(message.author.id) && !/^[!/](stop|cancel)\b/i.test(text.trim())) return;
     if (
@@ -197,17 +211,16 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
       (await handleCommand(message.channel_id, text, message.author.id))
     )
       return;
+    // Discord also turns a long paste into a file. Without an answer it would look as if the agent had read it.
+    if (!text.trim()) {
+      await client.send(message.channel_id, "I cannot open files sent here. Send me what matters in it as text.");
+      return;
+    }
     insertEvent(opts.db, {
       source: "chat",
       sourceId: `discord:${message.id}`,
       sessionKey: `chat:discord:${message.channel_id}`,
-      payload: {
-        type: "chat",
-        platform: "discord",
-        channelId: message.channel_id,
-        from: message.author.username ?? message.author.id,
-        text,
-      },
+      payload: chatPayload(message),
       maxAttempts: opts.config.eventMaxAttempts,
     });
     opts.onEvent?.();
