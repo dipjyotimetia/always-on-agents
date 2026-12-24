@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,7 +27,7 @@ import { approveSkill, proposeSkill, skillFromUntrusted } from "../src/memory/sk
 import { createDeferredCall, getDeferredCall } from "../src/permissions/defer.js";
 import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { DEFAULT_POLICY, evaluatePolicy, loadPolicy, type Policy } from "../src/policy/policy.js";
-import { checkpoint, diffCheckpoint, diffPatch, rollback } from "../src/tools/checkpoint.js";
+import { checkpoint, describeCheckpoint, diffCheckpoint, diffPatch, rollback } from "../src/tools/checkpoint.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { assertPublicUrl, isPrivateAddress } from "../src/tools/web.js";
@@ -108,34 +118,66 @@ describe("git repositories the agent can plant", () => {
 });
 
 describe("checkpoints", () => {
-  it("never run programs named by a repository inside the workspace", async () => {
-    const nested = path.join(workspace, "nested");
-    mkdirSync(nested);
+  const ran = () => path.join(root, "ran");
+
+  /** A repository with a commit, whose settings name a program for everything git can start one for. */
+  function hostileRepository(folder: string): void {
+    const nested = path.join(workspace, folder);
+    put(`${folder}/file`, "1");
     // Without the developer's own settings: a tool that follows git there looks into the repository itself.
     const git = (...args: string[]) => {
-      const result = Bun.spawnSync(
-        ["git", "-C", nested, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
-        { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } },
-      );
-      expect(result.exitCode).toBe(0);
+      const settings = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+      const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" };
+      expect(Bun.spawnSync(["git", "-C", nested, ...settings, ...args], { env }).exitCode).toBe(0);
     };
     git("init", "-q");
-    put("nested/file", "1");
     git("add", "file");
     git("commit", "-qm", "one");
-    const ran = path.join(root, "ran");
-    git("config", "core.fsmonitor", `touch ${ran}; false`);
+    put(`${folder}/.gitattributes`, "* filter=evil diff=evil merge=evil\n");
+    git("config", "core.hooksPath", path.join(nested, "hooks"));
+    for (const hook of ["pre-commit", "post-checkout", "post-commit", "reference-transaction", "post-index-change"]) {
+      put(`${folder}/hooks/${hook}`, `#!/bin/sh\ntouch ${ran()}\n`);
+      chmodSync(path.join(nested, "hooks", hook), 0o755);
+    }
+    for (const setting of ["filter.evil.clean", "filter.evil.smudge", "diff.evil.textconv", "diff.external"])
+      git("config", setting, `touch ${ran()}; cat`);
+    git("config", "core.fsmonitor", `touch ${ran()}; false`);
+    // They do start one when git is used in the repository itself.
+    git("status");
+    expect(existsSync(ran())).toBe(true);
+    rmSync(ran());
+  }
+
+  it("never run programs named by a repository inside the workspace", async () => {
+    hostileRepository("nested");
     put("plain", "before");
-    const first = await checkpoint(runtime.config, "first");
-    expect(first).toBeDefined();
+    const first = (await checkpoint(runtime.config, "first")) ?? "";
     put("nested/file", "2");
     put("plain", "after");
     expect(await checkpoint(runtime.config, "second")).toBeDefined();
-    expect(await diffPatch(runtime.config, first ?? "")).toContain("+after");
-    expect(await diffCheckpoint(runtime.config, first ?? "")).toContain("plain");
-    await rollback(runtime.config, first ?? "", "plain");
+    expect(await diffPatch(runtime.config, first)).toContain("+after");
+    expect(await diffCheckpoint(runtime.config, first)).toContain("nested/file");
+    expect((await describeCheckpoint(runtime.config, first)).patch).toContain("+2");
+    await rollback(runtime.config, first, "plain");
     expect(readFileSync(path.join(workspace, "plain"), "utf8")).toBe("before");
-    expect(existsSync(ran)).toBe(false);
+    rmSync(path.join(workspace, "nested/file"));
+    await rollback(runtime.config, first);
+    expect(readFileSync(path.join(workspace, "nested/file"), "utf8")).toBe("1");
+    expect(existsSync(ran())).toBe(false);
+  });
+
+  it("never run them for a repository that took the place of a file, beside one that is too large", async () => {
+    put("swapped", "a file");
+    const first = (await checkpoint(runtime.config, "first")) ?? "";
+    rmSync(path.join(workspace, "swapped"));
+    hostileRepository("swapped");
+    hostileRepository("large");
+    put("large/data.bin");
+    truncateSync(path.join(workspace, "large/data.bin"), 300 * 1024 * 1024);
+    const changed = await diffCheckpoint(runtime.config, first);
+    expect(await checkpoint(runtime.config, "second")).toBeDefined();
+    expect(existsSync(ran())).toBe(false);
+    expect(changed).toContain("swapped/file");
   });
 });
 

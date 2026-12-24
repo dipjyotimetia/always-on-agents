@@ -2,7 +2,7 @@ import type { Config } from "../core/config.js";
 import type { Db } from "../core/db.js";
 import { noteFileWritten, readsUntrustedFile } from "../policy/untrusted-files.js";
 import { readsAttachments } from "../tools/attachments.js";
-import { checkpoint } from "../tools/checkpoint.js";
+import { checkpointNote } from "../tools/checkpoint.js";
 import { editFileTool, listDirTool, lockWorkspace, readFileTool, searchFilesTool, writeFileTool } from "../tools/fs.js";
 import { outlineFileTool } from "../tools/outline.js";
 import { commandsReachNetwork, formatCommandResult, runCommand } from "../tools/sandbox.js";
@@ -92,19 +92,19 @@ async function runSystemTool(
         (file) => refused?.({ path: file }) !== undefined,
       );
     case "write_file": {
-      const id = await checkpoint(config, `before write_file ${str("path")}`);
-      return `${writeFileTool(config, str("path"), str("content"))}${id ? ` (checkpoint ${id})` : ""}`;
+      const saved = await checkpointNote(config, `before write_file ${str("path")}`);
+      return `${writeFileTool(config, str("path"), str("content"))}${saved && ` ${saved}`}`;
     }
     case "edit_file": {
       const { replace_all: replaceAll } = args;
-      const id = await checkpoint(config, `before edit_file ${str("path")}`);
-      return `${editFileTool(config, str("path"), str("old_text"), str("new_text"), replaceAll === true)}${id ? ` (checkpoint ${id})` : ""}`;
+      const saved = await checkpointNote(config, `before edit_file ${str("path")}`);
+      return `${editFileTool(config, str("path"), str("old_text"), str("new_text"), replaceAll === true)}${saved && ` ${saved}`}`;
     }
     case "run_command": {
       const command = str("command");
       if (!command.trim()) throw new Error("command is required");
       const writes = /(^|[;&|]\s*)(rm|mv|cp|git\s+(checkout|reset|clean|restore)|sed\s+-i)\b|>/.test(command);
-      const id = writes ? await checkpoint(config, `before run_command ${command.slice(0, 120)}`) : undefined;
+      const saved = writes ? await checkpointNote(config, `before run_command ${command.slice(0, 120)}`) : "";
       const timeoutSeconds = numberField(args, "timeout_seconds");
       const result = await runCommand(config, {
         command,
@@ -112,7 +112,7 @@ async function runSystemTool(
         ...(timeoutSeconds !== undefined ? { timeoutMs: timeoutSeconds * 1000 } : {}),
         ...(signal ? { signal } : {}),
       });
-      return `${formatCommandResult(result)}${id ? `\n(checkpoint ${id})` : ""}`;
+      return `${formatCommandResult(result)}${saved && `\n${saved}`}`;
     }
     case "web_fetch": {
       const page = await webFetch(config, str("url"), signal, numberField(args, "offset"), (url) => refused?.({ url }));
