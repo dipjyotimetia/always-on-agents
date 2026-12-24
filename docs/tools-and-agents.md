@@ -192,7 +192,7 @@ Topics are normalised to lowercase hyphenated words. The offer row and its outbo
 
 ## Learning
 
-Three steps turn a conversation into something the agent knows later. All are on by default; `LEARNING=false` turns them off.
+Three steps turn a conversation into something the agent knows later. All are on by default. With `LEARNING=false` the agent still records what it notices, `learn` does nothing, and `dream` is not created; pause a `dream` you already have under Schedules.
 
 1. **In the conversation**, the agent records facts it notices with `buffer_note`.
 2. **Every hour**, the `learn` routine reads the messages you sent since its last run, once they are five minutes old, with the agent's replies, and the reasons you gave for denying a request. It records what will matter later: who and what you mention, preferences, decisions, corrections, and what worked or failed. When a conversation shows a procedure worth keeping, or that an installed skill is wrong, it proposes a skill for your approval. It is told never to record secrets.
