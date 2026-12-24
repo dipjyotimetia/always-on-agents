@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { messageSchema, type DiscordMessage } from "./message.js";
+import { neverConnected } from "../../util/failures.js";
 import { expectShape, numberField, parseJson, recordOrEmpty, tryParseJson } from "../../util/json.js";
 
 const API = "https://discord.com/api/v10";
@@ -9,6 +10,8 @@ export const MESSAGE_LENGTH = 1990;
 /** The longest pause Discord may ask for before a message is given up, and how often it may ask. */
 const LONGEST_PAUSE_MS = 10_000;
 const MAX_PAUSES = 5;
+/** The pauses before a message is sent again whose fate is not known. Discord recognises it by its nonce. */
+const DOUBT_PAUSES_MS = [500, 1_500, 4_000];
 /** The most messages one request for history returns. */
 const HISTORY_PAGE = 100;
 
@@ -59,6 +62,8 @@ export class DiscordClient {
     signal?: AbortSignal,
     /** Wait as long as Discord asks: for what follows a part that is posted already, and cannot be tried again whole. */
     patient = false,
+    /** The same for every try of one message, so that Discord posts it once: at most 25 characters. */
+    nonce?: string,
   ): Promise<void> {
     const body = {
       content: content.slice(0, MESSAGE_LENGTH),
@@ -66,18 +71,27 @@ export class DiscordClient {
       // SUPPRESS_EMBEDS: Discord would otherwise fetch every link in the text for a preview,
       // which lets an injected run send data out in a URL without anyone opening it.
       flags: 4,
+      ...(nonce === undefined ? {} : { nonce, enforce_nonce: true }),
       ...extra,
     };
+    let doubt: unknown;
+    let doubts = 0;
     for (let pauses = 0; ; pauses++) {
       try {
         await this.call("POST", `/channels/${channelId}/messages`, body, signal);
         return;
       } catch (error) {
+        const unsure = nonce !== undefined && inDoubt(error);
+        if (unsure) doubt ??= error;
+        // What came after does not say that the first try posted nothing.
+        const failure = doubt ?? error;
         // A channel takes about five messages in five seconds, fewer than a long answer has parts.
-        const pauseMs = error instanceof DiscordHttpError ? (error.retryAfter ?? Infinity) * 1000 : Infinity;
-        if (!patient || pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw error;
+        const askedMs = error instanceof DiscordHttpError ? (error.retryAfter ?? Infinity) * 1000 : Infinity;
+        const pauseMs = unsure ? (DOUBT_PAUSES_MS[doubts++] ?? Infinity) : askedMs;
+        const again = patient || doubt !== undefined;
+        if (!again || signal?.aborted || pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw failure;
         await delay(pauseMs, undefined, signal ? { signal } : {}).catch(() => {
-          throw error;
+          throw failure;
         });
       }
     }
@@ -128,6 +142,11 @@ export class DiscordHttpError extends Error {
     this.status = status;
     this.retryAfter = retryAfter;
   }
+}
+
+/** The message may have been posted: Discord failed while it had the request, or the answer was lost. */
+function inDoubt(error: unknown): boolean {
+  return error instanceof DiscordHttpError ? error.status >= 500 : !neverConnected(error);
 }
 
 /** Discord rejected the request (4xx, including 429) and posted nothing. A 5xx may have posted. */

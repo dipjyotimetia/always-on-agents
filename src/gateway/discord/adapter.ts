@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ActiveRuns } from "../../core/active-runs.js";
 import type { Config, DiscordApprovalMode } from "../../core/config.js";
 import { checkRateLimit } from "../../core/ratelimit.js";
@@ -86,6 +87,10 @@ function chatPayload(
     ...(files.length > 0 ? { filesYouCannotOpen: files } : {}),
   };
 }
+
+/** Names one part of a message, the same at every try. */
+const nonceOf = (message: Delivery, part: number): string =>
+  createHash("sha256").update(`${message.idempotencyKey}#${part}`).digest("hex").slice(0, 24);
 
 /** The chat a message answers, if it came from one. */
 function targetChannel(message: Delivery): string | undefined {
@@ -253,7 +258,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const deferredId = stringField(message.meta, "deferredId");
     if (message.channel === "approval" && deferredId !== undefined) {
       const { content, extra } = approvalCard(opts.db, message, deferredId, approvals);
-      await client.send(channelId, content, extra, signal);
+      await client.send(channelId, content, extra, signal, false, nonceOf(message, 0));
       onPosted();
       return;
     }
@@ -262,7 +267,7 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
         ? "Approved outbound message (no external connector configured, deliver it yourself):\n\n"
         : "";
     for (const [index, part] of splitText(`${prefix}${message.body}`).entries()) {
-      await client.send(channelId, part, {}, signal, index > 0);
+      await client.send(channelId, part, {}, signal, index > 0, nonceOf(message, index));
       onPosted();
     }
   }

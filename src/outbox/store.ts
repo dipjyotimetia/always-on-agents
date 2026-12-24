@@ -45,13 +45,29 @@ export function enqueueOutbox(
   return row;
 }
 
-/** Atomically claim pending messages by moving them to `sending`. */
+/** Tried, and the receiver could not be reached; a refused message holds back no other. */
+const unreached = (row: string) => `(${row}.attempts > 0 AND json_extract(${row}.meta, '$.refusals') IS NULL)`;
+/** Goes to the same place in the same conversation. */
+const together = (row: string) =>
+  `(${row}.inbox_id = outbox.inbox_id AND (${row}.channel = 'external') = (outbox.channel = 'external')
+    AND json_extract(${row}.meta, '$.sessionKey') IS json_extract(outbox.meta, '$.sessionKey'))`;
+
+/**
+ * Atomically claim pending messages by moving them to `sending`. A conversation keeps its order: while
+ * its receiver cannot be reached, later messages wait behind the oldest one. That one is tried again
+ * when its pause is over, or once as soon as a newer message waits for it.
+ */
 export function claimPendingOutbox(db: Db, limit = 20): OutboxMessage[] {
   return withTransaction(db, () => {
     const pending = db
       .query<OutboxMessage, [number]>(
         `SELECT * FROM outbox WHERE status = 'pending'
-         AND (attempts = 0 OR julianday(updated_at) + (1 << MIN(attempts, 8)) / 86400.0 <= julianday('now'))
+         AND (attempts = 0 OR julianday(updated_at) + (1 << MIN(attempts, 8)) / 86400.0 <= julianday('now')
+           OR (${unreached("outbox")} AND EXISTS (SELECT 1 FROM outbox newer WHERE newer.status = 'pending'
+             AND newer.id > outbox.id AND julianday(newer.created_at) > julianday(outbox.updated_at)
+             AND ${together("newer")})))
+         AND NOT EXISTS (SELECT 1 FROM outbox older WHERE older.status = 'pending'
+           AND older.id < outbox.id AND ${unreached("older")} AND ${together("older")})
          ORDER BY id ASC LIMIT ?`,
       )
       .all(limit);

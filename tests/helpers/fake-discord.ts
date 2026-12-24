@@ -15,6 +15,10 @@ type Written = { by?: string; ageMs?: number; file?: string; bot?: boolean; guil
 export class FakeDiscord {
   readonly history = new Map<string, Message[]>();
   readonly posted: { channel: string; content: string }[] = [];
+  /** Nonces of posted messages: Discord posts a message with a known one no second time. */
+  private readonly nonces = new Set<string>();
+  /** Posts a message and then answers with a failure, this many times. */
+  losesAnswers = 0;
   /** Method and path of each REST request. */
   readonly requests: string[] = [];
   /** Answers a REST request instead of this class, when it returns something. */
@@ -78,8 +82,14 @@ export class FakeDiscord {
       const channel = /^\/channels\/(\w+)\/messages$/.exec(route)?.[1];
       if (channel === undefined) return Response.json({ message: "404" }, { status: 404 });
       if (method === "POST") {
-        if (body !== null && typeof body === "object" && "content" in body)
+        const nonce = body !== null && typeof body === "object" && "nonce" in body ? String(body.nonce) : undefined;
+        if (body !== null && typeof body === "object" && "content" in body && !(nonce && this.nonces.has(nonce)))
           this.posted.push({ channel, content: String(body.content) });
+        if (nonce) this.nonces.add(nonce);
+        if (this.losesAnswers > 0) {
+          this.losesAnswers--;
+          return Response.json({ message: "bad gateway" }, { status: 502 });
+        }
         return Response.json({ id: "1" });
       }
       const before = url.searchParams.get("before");

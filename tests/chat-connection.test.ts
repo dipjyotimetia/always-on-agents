@@ -17,6 +17,8 @@ import { ChangeWatcher } from "../src/ops/changes.js";
 import { assessExposure } from "../src/ops/exposure.js";
 import { Health } from "../src/ops/health.js";
 import { pricingDoctor } from "../src/ops/pricing-report.js";
+import { runDispatcher } from "../src/outbox/dispatcher.js";
+import { enqueueOutbox } from "../src/outbox/store.js";
 import { acquireLease } from "../src/worker/lease.js";
 import { attention } from "../ui/src/lib/attention.js";
 import { topicKeys } from "../ui/src/lib/query-keys.js";
@@ -312,6 +314,84 @@ describe("what was written while the agent was not connected to Discord", () => 
     await until(() => texts().length === 2);
     expect(texts()).toEqual(["missed in a direct message", "live"]);
     expect(discord.requests.filter((item) => item === "GET /channels/5/messages")).toHaveLength(1);
+  });
+});
+
+describe("what the agent sends while Discord has trouble", () => {
+  const notify = (body: string, sessionKey?: string) =>
+    enqueueOutbox(db, { channel: "notification", body, meta: sessionKey ? { sessionKey } : {} });
+  const dispatch = () => {
+    const adapter = createDiscordAdapter({
+      db,
+      config,
+      token: TOKEN,
+      allowedUserIds: ["111"],
+      defaultChannelId: "5",
+      fetchImpl: discord.fetch,
+    });
+    return runDispatcher({ db, config, once: true, deliver: adapter.deliver });
+  };
+  const refused = { message: "slow down", retry_after: 60 };
+  /** As if this many seconds had passed. */
+  const wait = (seconds: number) =>
+    db.run(
+      `UPDATE outbox SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '-${seconds} seconds'),
+         created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-${seconds} seconds')`,
+    );
+
+  it("arrives in the order it was written, also when the first could not go out", async () => {
+    discord.answer = (_method, route) =>
+      route.startsWith("/channels/5") ? Response.json(refused, { status: 429 }) : undefined;
+    notify("one");
+    await dispatch();
+    wait(1);
+    notify("two");
+    notify("elsewhere", "chat:discord:77");
+    await dispatch();
+    expect(discord.posted.map((item) => item.content)).toEqual(["elsewhere"]);
+    discord.answer = () => undefined;
+    // A pause of four seconds has begun, and nothing goes past the message that waits in it.
+    await dispatch();
+    expect(discord.posted).toHaveLength(1);
+    wait(1);
+    // A newer message brings the older ones along.
+    notify("three");
+    await dispatch();
+    expect(discord.posted.map((item) => item.content)).toEqual(["elsewhere", "one", "two", "three"]);
+  });
+
+  it("does not wait behind a message that Discord refuses", async () => {
+    discord.answer = () => Response.json({ message: "Invalid Form Body" }, { status: 400 });
+    notify("refused");
+    await dispatch();
+    discord.answer = () => undefined;
+    notify("fine");
+    await dispatch();
+    expect(discord.posted.map((item) => item.content)).toEqual(["fine"]);
+  });
+
+  it("is posted once when Discord fails for a moment, whether or not it had the message", async () => {
+    let failures = 1;
+    discord.answer = () => (failures-- > 0 ? new Response("down", { status: 503 }) : undefined);
+    notify("not posted at first");
+    await dispatch();
+    discord.losesAnswers = 1;
+    notify("posted, but the answer was lost");
+    await dispatch();
+    expect(discord.posted.map((item) => item.content)).toEqual([
+      "not posted at first",
+      "posted, but the answer was lost",
+    ]);
+    expect(db.query("SELECT DISTINCT status FROM outbox").all()).toEqual([{ status: "sent" }]);
+  });
+
+  it("is tried again when the proxy opens no connection", async () => {
+    discord.answer = () => {
+      throw Object.assign(new Error("Proxy refused to open a tunnel: 502"), { code: "ERR_PROXY_TUNNEL" });
+    };
+    notify("hello");
+    await dispatch();
+    expect(db.query("SELECT status FROM outbox").all()).toEqual([{ status: "pending" }]);
   });
 });
 
