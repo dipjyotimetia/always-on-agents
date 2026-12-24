@@ -760,6 +760,12 @@ describe("checkpoint patches", () => {
     ]);
     expect(files.get("logo.png")).toEqual([]);
   });
+
+  it("reads the names that git puts in quotes", () => {
+    const header = String.raw`diff --git "a/say \"hi\"\t\\\001é.txt" "b/say \"hi\"\t\\\001é.txt"`;
+    const files = splitPatch([header, "@@ -0,0 +1 @@", "+x"].join("\n"));
+    expect([...files.keys()]).toEqual(['say "hi"\t\\\x01é.txt']);
+  });
 });
 
 describe("MCP server form", () => {
