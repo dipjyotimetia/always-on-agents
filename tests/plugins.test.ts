@@ -265,6 +265,9 @@ describe("the operator's own plugin files", () => {
 
   it("are refused when they are wrong or others could change them, and the rest still run", () => {
     writeFileSync(path.join(dir(), "future.js"), source("future", "apiVersion: 99,"), { mode: 0o644 });
+    writeFileSync(path.join(dir(), "slip.ts"), "export default {\n  name: 'slip'\n  apiVersion: 1 };\n", {
+      mode: 0o644,
+    });
     writeFileSync(path.join(dir(), "open.js"), source("open"));
     chmodSync(path.join(dir(), "open.js"), 0o666);
     mkdirSync(path.join(root, "workspace"));
@@ -273,6 +276,7 @@ describe("the operator's own plugin files", () => {
     const rt = start(
       {
         future: {},
+        slip: {},
         open: {},
         sneaky: {},
         missing: {},
@@ -285,6 +289,7 @@ describe("the operator's own plugin files", () => {
     );
     const problems = rt.plugins.problems.join("\n");
     expect(problems).toContain("written for plugin API 99");
+    expect(problems).toContain("slip.ts:3:3: Expected");
     expect(problems).toContain("chmod go-w");
     expect(problems).toContain("agent's workspace");
     expect(problems).toContain("no plugin named missing");
