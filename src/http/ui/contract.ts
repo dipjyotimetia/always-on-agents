@@ -578,7 +578,11 @@ export const controlRoutes = {
     body: z.object({
       text: z
         .string({ error: "text required" })
-        .check(z.trim(), z.minLength(1, "text required"), z.maxLength(MAX_MESSAGE_CHARS, "text too long")),
+        .check(
+          z.trim(),
+          z.minLength(1, "text required"),
+          z.maxLength(MAX_MESSAGE_CHARS, `text too long: at most ${MAX_MESSAGE_CHARS} characters`),
+        ),
       sessionKey: z.pipe(
         z.optional(
           z

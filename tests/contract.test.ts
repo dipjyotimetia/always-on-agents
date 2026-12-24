@@ -292,7 +292,7 @@ describe("API contract", () => {
         fetch(base + url, { method: "POST", headers, body: JSON.stringify(body) });
       const cases: [string, unknown, string][] = [
         ["/api/messages", { text: "   " }, "text required"],
-        ["/api/messages", { text: "x".repeat(20_001) }, "text too long"],
+        ["/api/messages", { text: "x".repeat(20_001) }, "text too long: at most 20000 characters"],
         ["/api/messages", { text: "hi", sessionKey: "task:1" }, "invalid session key"],
         ["/api/approvals/abc", { decision: "maybe" }, "decision must be approved or denied"],
         ["/api/events/1e3/retry", {}, "invalid event id"],
