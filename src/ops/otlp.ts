@@ -4,6 +4,7 @@ import type { PushMetricExporter, ResourceMetrics } from "@opentelemetry/sdk-met
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace";
 import type { Attributes } from "@opentelemetry/api";
 import { errorMessage } from "../util/errors.js";
+import { recordOrEmpty, tryParseJson } from "../util/json.js";
 
 /**
  * OTLP/HTTP with JSON bodies over fetch.
@@ -30,6 +31,16 @@ export interface OtlpDestination {
   url: string;
   headers: Record<string, string>;
   timeoutMs: number;
+}
+
+/** A receiver may answer 200 and still take none or only some of what it was sent, for example over a quota. */
+function rejected(answer: string): string {
+  const { partialSuccess } = recordOrEmpty(tryParseJson(answer));
+  const { rejectedSpans, rejectedDataPoints, errorMessage: why } = recordOrEmpty(partialSuccess);
+  // Counts are 64-bit numbers, which OTLP writes as strings.
+  const count = Number(rejectedSpans ?? rejectedDataPoints ?? 0);
+  if (!(count > 0)) return "";
+  return `${count} rejected${typeof why === "string" && why ? `: ${why.slice(0, 200)}` : ""}`;
 }
 
 export class OtlpHttpTransport {
@@ -64,11 +75,12 @@ export class OtlpHttpTransport {
         redirect: "error",
         signal: AbortSignal.timeout(this.destination.timeoutMs),
       });
-      const detail = response.ok ? "" : (await response.text().catch(() => "")).slice(0, 200);
-      if (response.ok) await response.body?.cancel().catch(() => undefined);
-      this.last = { ok: response.ok, status: response.status, ...(detail ? { error: detail } : {}), at: at() };
-      if (!response.ok) this.onError(this.destination.name, `HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
-      return response.ok;
+      const answer = await response.text().catch(() => "");
+      const refused = response.ok ? rejected(answer) : answer.slice(0, 200);
+      const ok = response.ok && refused === "";
+      this.last = { ok, status: response.status, ...(refused ? { error: refused } : {}), at: at() };
+      if (!ok) this.onError(this.destination.name, `HTTP ${response.status}${refused ? `: ${refused}` : ""}`);
+      return ok;
     } catch (error) {
       const message = errorMessage(error);
       this.last = { ok: false, error: message, at: at() };
