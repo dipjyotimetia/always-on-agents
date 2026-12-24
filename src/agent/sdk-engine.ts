@@ -152,7 +152,13 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
     ...claudeCode(),
     abortController: abort,
     model,
-    systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(run, memoryPrefix(config.memoryDir)) },
+    systemPrompt: {
+      type: "preset",
+      preset: "claude_code",
+      append: systemPrompt(run, memoryPrefix(config.memoryDir)),
+      // Or the SDK would go on with the prompt a session began with, and so with what memory said that day.
+      snapshot: false,
+    },
   };
   const mcpServers = configuredMcpServers(config.mcpConfigPath, opts.services?.plugins);
   const meaning = await opts.services?.meanings?.of(spokenIn(opts.events), opts.signal);
@@ -402,7 +408,7 @@ function searchHits(response: unknown): string {
   return JSON.stringify(Array.isArray(results) ? results.map((item) => recordOrEmpty(item)["content"] ?? null) : []);
 }
 
-/** The SDK keeps the prompt a session began with, so what only this run should know goes in requestText. */
+/** It comes before the conversation in the provider's cache, so what only this run should know goes in requestText. */
 function systemPrompt({ opts: { config }, services, agent, routine, isTask }: SdkRun, memory: string): string {
   const skills = installedSkills(config, services.plugins)
     .map((item) => `- ${item.name}: ${item.description}`)

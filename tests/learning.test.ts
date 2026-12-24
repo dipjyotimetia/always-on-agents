@@ -385,6 +385,8 @@ describe("learning", () => {
       return { prompt, system };
     };
     const learn = await run([testRoutine(rt.db, "learn")], "routine:learn");
+    // Else Claude Code keeps the prompt a session began with: old memory, and an edited routine's old instruction.
+    expect(learn.system).toContain('"snapshot":false');
     expect(learn.prompt).toContain("operator: I moved to Leeds");
     expect(learn.system).toContain("Learn from recent conversations");
     const { event } = insertEvent(rt.db, {
