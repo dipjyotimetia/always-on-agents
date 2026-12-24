@@ -577,10 +577,12 @@ export function listEvents(
 ): Page<EventRow> {
   const statuses: readonly string[] = ["pending", "running", "done", "failed", "dead"];
   const filter = status && statuses.includes(status) ? status : undefined;
+  // Between tries an event is pending again, with the error of the last one.
+  const shown = "CASE WHEN status = 'pending' AND last_error IS NOT NULL THEN 'failed' ELSE status END";
   const before = idCursor(cursor);
   const text = q === undefined ? undefined : anywhere(q);
   const where = [
-    ...(filter ? ["status = ?"] : []),
+    ...(filter ? [`${shown} = ?`] : []),
     ...(before !== undefined ? ["id < ?"] : []),
     ...(text !== undefined
       ? [
@@ -590,7 +592,7 @@ export function listEvents(
   ];
   const rows = db
     .query<EventRow, (string | number)[]>(
-      `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, status, attempts,
+      `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, ${shown} AS status, attempts,
             max_attempts AS maxAttempts, last_error AS lastError, created_at AS createdAt,
             updated_at AS updatedAt, substr(payload, 1, 1200) AS payload
      FROM events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,
