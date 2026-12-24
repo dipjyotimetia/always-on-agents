@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readEnvFile, updateEnvFile } from "../src/cli/env-file.js";
-import { renderUnits } from "../src/cli/service.js";
+import { renderUnits } from "../src/cli/service-systemd.js";
 import { updateCommand } from "../src/cli/update.js";
 import { createTailscaleClient } from "../src/ops/tailscale.js";
 import { previousPath } from "../src/ops/update.js";

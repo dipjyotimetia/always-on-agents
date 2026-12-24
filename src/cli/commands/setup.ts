@@ -63,10 +63,12 @@ export function addSetupCommands(program: Command): void {
     .option("--json", "print the checks and the full report as JSON")
     .action(async (options: { probe?: boolean; json?: boolean }) => (await runtime()).doctor(options));
 
-  const unit = program.command("service").description("run the agent in the background (systemd user service)");
+  const unit = program
+    .command("service")
+    .description("run the agent in the background (systemd on Linux, launchd on macOS)");
   unit
     .command("install")
-    .description("start now and at every boot; run again to refresh or change it")
+    .description("start now and with this computer; run again to refresh or change it")
     .option("--auto-update", "install new releases every night, with a backup first and automatic undo")
     .option("--no-auto-update", "turn nightly updates off")
     .action(async (options: { autoUpdate?: boolean }) => (await service()).serviceInstallCommand(options));

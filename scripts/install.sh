@@ -33,10 +33,19 @@ sha256() {
 }
 
 main() {
-  local os arch version asset dir target expected existed=false
+  local os profile arch version asset dir target expected existed=false
   command -v curl >/dev/null 2>&1 || die "curl is needed"
   if [ "$(id -u)" = 0 ]; then die "do not install as root: the agent runs as the user who installs it"; fi
-  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) die "there is no release for $(uname -s); see docs/setup/quickstart.md for Docker" ;; esac
+  case "$(uname -s)" in
+    Linux) os=linux profile=.profile ;;
+    Darwin) os=darwin profile=.zprofile ;;
+    MINGW* | MSYS* | CYGWIN*) die "on Windows the agent runs in WSL 2. In PowerShell: irm https://raw.githubusercontent.com/$REPO/main/scripts/install.ps1 | iex" ;;
+    *) die "there is no release for $(uname -s); see docs/setup/quickstart.md for Docker" ;;
+  esac
+  # The executable is linked against glibc. Without it the failure would only say "not found".
+  if [ "$os" = linux ] && [ -z "$(ls /lib*/ld-linux-* /lib/*/ld-linux-* 2>/dev/null)" ]; then
+    die "this Linux has no glibc (Alpine, for example), which the executable needs. Use Docker instead: scripts/setup.sh"
+  fi
   case "$(uname -m)" in x86_64 | amd64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) die "there is no release for $(uname -m)" ;; esac
 
   version="${NIGHTPORTER_VERSION:-}"
@@ -73,7 +82,7 @@ main() {
 
   case ":$PATH:" in
     *":$dir:"*) ;;
-    *) say "Add it to your PATH, for example in ~/.profile: export PATH=\"$dir:\$PATH\"" ;;
+    *) say "Add it to your PATH, for example in ~/$profile: export PATH=\"$dir:\$PATH\"" ;;
   esac
 
   # Under `curl | bash` stdin is the script, so the questions read the terminal.

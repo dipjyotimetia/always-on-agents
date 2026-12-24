@@ -76,10 +76,18 @@ The control UI works on a phone, over [Tailscale](docs/setup/tailscale.md) with 
 
 ### On your own machine
 
-One file, for Linux or macOS, with no root, Bun or Docker. The agent works with your machine: it reads the folders you allow. On Linux it runs commands in a sandbox (install `bubblewrap`, `git` and `ripgrep` first); on macOS there is none, so every command waits for your approval.
+One file, with no root, Bun or Docker. The agent works with your machine: it reads the folders you allow. On Linux it runs commands in a sandbox (install `bubblewrap`, `git` and `ripgrep` first); on macOS there is none, so every command waits for your approval.
+
+Linux and [macOS](docs/setup/macos.md):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.sh | bash
+```
+
+[Windows](docs/setup/windows.md), in PowerShell. It installs into WSL 2, where the agent has all it has on Linux:
+
+```powershell
+irm https://raw.githubusercontent.com/dipjyotimetia/nightporter/main/scripts/install.ps1 | iex
 ```
 
 [The script](scripts/install.sh) checks the download against the release's checksums and starts `nightporter init`, which asks for a model provider, tests the key, sets your dashboard password and offers to run the agent in the background with nightly updates. Then:
@@ -238,7 +246,7 @@ To use a real model, set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`
 | --- | --- | --- |
 | Linux with a dedicated user | As above, with the agent under its own system account and a hardened systemd unit. | [Linux with systemd](docs/setup/linux-systemd.md) |
 | Docker Compose | You want an isolated container that sees only its volume and what you mount. | [Quick start](docs/setup/quickstart.md), [Docker](docs/setup/docker.md) |
-| Standalone executable | One file for Linux or macOS that runs as you, in the background if you like. The simplest for a personal machine. | [Standalone executable](docs/operations.md#standalone-executable), [Release and distribution](docs/release-and-distribution.md) |
+| Standalone executable | One file that runs as you on Linux, macOS or Windows (in WSL 2), in the background if you like. The simplest for a personal machine. | [Standalone executable](docs/operations.md#standalone-executable), [macOS](docs/setup/macos.md), [Windows](docs/setup/windows.md), [Release and distribution](docs/release-and-distribution.md) |
 
 Add-ons for either setup:
 
@@ -263,7 +271,7 @@ Add-ons for either setup:
 - [Security model and limits](docs/security.md).
 - [Run it inside a sandbox](docs/setup/sandboxes.md): Docker Sandboxes, gVisor, Kubernetes and proxy-only networks.
 - [Webhooks](docs/setup/webhooks.md) from GitHub, GitLab, Stripe, Slack and others, and [remote access](docs/setup/remote-access.md).
-- Setup: [quick start](docs/setup/quickstart.md), [systemd](docs/setup/linux-systemd.md), [Docker](docs/setup/docker.md), [Tailscale](docs/setup/tailscale.md), [1Password](docs/setup/1password.md), [Discord](docs/setup/discord.md), [Email](docs/setup/email.md).
+- Setup: [quick start](docs/setup/quickstart.md), [macOS](docs/setup/macos.md), [Windows](docs/setup/windows.md), [systemd](docs/setup/linux-systemd.md), [Docker](docs/setup/docker.md), [Tailscale](docs/setup/tailscale.md), [1Password](docs/setup/1password.md), [Discord](docs/setup/discord.md), [Email](docs/setup/email.md).
 - [Development](docs/development.md): scripts, typing and lint rules, tests, extending the runtime, CI.
 
 ## Contributing

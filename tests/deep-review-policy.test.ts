@@ -33,7 +33,7 @@ import { executeApprovedCall } from "../src/permissions/execute-approved.js";
 import { DEFAULT_POLICY, evaluatePolicy, type Policy, type PolicyRule } from "../src/policy/policy.js";
 import { addStandingRule } from "../src/policy/rules.js";
 import { saveAttachment } from "../src/tools/attachments.js";
-import { editFileTool, resolveForWrite, writeFileTool } from "../src/tools/fs.js";
+import { editFileTool, resolveForRead, resolveForWrite, writeFileTool } from "../src/tools/fs.js";
 import { realResolve } from "../src/util/paths.js";
 import { McpManager, mcpToolName } from "../src/tools/mcp.js";
 import { stageWorkspace } from "../src/tools/workspace.js";
@@ -117,6 +117,19 @@ function approve(
     }),
   };
 }
+
+describe("names that differ only in case", () => {
+  // macOS opens ~/.SSH for ~/.ssh; Linux has no such file.
+  const ignoresCase = existsSync(import.meta.path.toUpperCase());
+
+  it.if(ignoresCase)("are known by the name on disk, so protected folders and rules hold", () => {
+    mkdirSync(path.join(ws, "Private"));
+    writeFileSync(path.join(ws, "Private", "key.txt"), "secret");
+    expect(realResolve(path.join(ws, "PRIVATE", "KEY.txt"))).toBe(path.join(ws, "Private", "key.txt"));
+    const config = { ...runtime.config, sandboxHidePaths: [path.join(ws, "Private")] };
+    expect(() => resolveForRead(config, "PRIVATE/key.txt")).toThrow("protected credential location");
+  });
+});
 
 describe("links to files that do not exist yet", () => {
   it("resolve to their target, one component at a time", () => {

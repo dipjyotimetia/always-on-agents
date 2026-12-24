@@ -423,7 +423,7 @@ jobs:
 
           The macOS executables are not signed or notarized. After verifying the
           checksum, clear the download quarantine: \`xattr -d com.apple.quarantine nightporter\`.
-          Alpine/musl and Windows are not supported yet. Chromium is not bundled with
+          On Windows, use WSL 2 (docs/setup/windows.md). Alpine/musl is not supported yet; use the image. Chromium is not bundled with
           the executables; set \`BROWSER_EXECUTABLE\` or keep \`BROWSER=false\`.
 
           ### Verify

@@ -19,7 +19,10 @@ import path from "node:path";
 import { printable, sendMessage, waitForReply } from "../src/cli/chat.js";
 import { describeChecks, healthChecks } from "../src/cli/doctor.js";
 import { databaseSummary } from "../src/cli/data.js";
-import { renderUnits, systemdQuote } from "../src/cli/service.js";
+import { renderAgents } from "../src/cli/service-launchd.js";
+import { renderUnits, systemdQuote } from "../src/cli/service-systemd.js";
+import { unsupportedSystem } from "../src/cli/platform.js";
+import { serviceManager } from "../src/cli/service-state.js";
 import { applySettings, configSetCommand, settingNames, unknownSettings } from "../src/cli/settings.js";
 import { updateCommand, type UpdateDeps } from "../src/cli/update.js";
 import { loadConfig, type Config } from "../src/core/config.js";
@@ -29,6 +32,7 @@ import { appVersion } from "../src/core/version.js";
 import { BACKUP_EVERY_MS, backupTick, latestBackupAge, managedBackup } from "../src/ops/auto-backup.js";
 import { verifyBackup } from "../src/ops/backup/read.js";
 import { listArchives } from "../src/ops/backup/files.js";
+import { trimServiceLog } from "../src/ops/service-log.js";
 import { assessExposure } from "../src/ops/exposure.js";
 import { installationDoctor } from "../src/cli/installation.js";
 import { checkProvider } from "../src/ops/provider-check.js";
@@ -373,6 +377,45 @@ describe("background service", () => {
     expect(text).toContain("Restart=always");
     expect(text).not.toContain("sk-secret");
     expect(units["nightporter-update.service"]).toContain('"update" "--scheduled"');
+  });
+
+  it("describes itself to launchd, with everything escaped", () => {
+    const env = { PATH: "/opt/a&b:/usr/bin", NIGHTPORTER_ENV_FILE: "/x/<agent>.env", OPENAI_API_KEY: "sk-secret" };
+    const { service, update } = renderAgents(["/Users/me/.local/bin/nightporter"], env, 17);
+    expect(service).toContain("<string>/Users/me/.local/bin/nightporter</string>\n<string>serve</string>");
+    expect(service).toContain("<key>PATH</key>\n<string>/opt/a&amp;b:/usr/bin</string>");
+    expect(service).toContain("<string>/x/&lt;agent&gt;.env</string>");
+    expect(service).toContain("<key>KeepAlive</key>\n<true/>");
+    expect(service).not.toContain("sk-secret");
+    expect(update).toContain("<string>--scheduled</string>");
+    expect(update).toContain("<key>Hour</key>\n<integer>4</integer>\n<key>Minute</key>\n<integer>17</integer>");
+    expect(update).not.toContain("KeepAlive");
+    expect(() => renderAgents(["/a\nb"], env)).toThrow("line break");
+  });
+
+  it("knows the service manager of each system", () => {
+    expect(serviceManager("linux")?.file).toEndWith(".service");
+    expect(serviceManager("darwin")?.file).toEndWith(".plist");
+    expect(serviceManager("win32")).toBeUndefined();
+  });
+
+  it("shortens launchd's log in place and keeps one older part", () => {
+    const file = path.join(root, "service.log");
+    expect(trimServiceLog(file, 4)).toBe(false);
+    writeFileSync(file, "12345");
+    expect(trimServiceLog(file, 5)).toBe(false);
+    expect(trimServiceLog(file, 4)).toBe(true);
+    expect(readFileSync(`${file}.1`, "utf8")).toBe("12345");
+    expect(statSync(file).size).toBe(0);
+  });
+});
+
+describe("native Windows", () => {
+  it("runs only what talks to a server elsewhere", () => {
+    expect(unsupportedSystem(["serve"], "win32")).toContain("docs/setup/windows.md");
+    expect(unsupportedSystem([], "win32")).toContain("WSL 2");
+    expect(unsupportedSystem(["remote", "status"], "win32")).toBeUndefined();
+    expect(unsupportedSystem(["serve"], "darwin")).toBeUndefined();
   });
 });
 

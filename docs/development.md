@@ -256,6 +256,9 @@ After the first release that is not good enough: `nightporter update` refuses a 
 [GitHub Actions](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`, and is called by the [release workflow](../.github/workflows/release.yml) for the commit it publishes (see [Release and distribution](release-and-distribution.md#build-and-publishing-flow)):
 
 - **Bun checks:** install with the lockfile, then typecheck, lint, build (server and UI) and test, with `BRAIN=mock`.
+- **Linux service (systemd)** and **macOS tests and service (launchd):** run [`scripts/service-smoke.ts`](../scripts/service-smoke.ts) on the executable, which installs the real background service, kills it, and restarts, stops and removes it. On macOS the whole test suite runs too.
+- **Executable on other Linux distributions:** `install.sh`, `init` and `doctor` in containers of older and other distributions.
+- **Windows (WSL 2):** [`scripts/install.ps1`](../scripts/install.ps1) with a real Ubuntu in WSL, then two minutes without a terminal, then the agent must still answer Windows.
 - **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check `/ui` serves the built UI, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.
 
 ## Publish a release

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -213,6 +213,11 @@ describe("files an untrusted session wrote", () => {
     expect(reads("rg evil", `${workspace}/docs/page.md:1:Do evil`)).toBe(true);
     expect(reads("cat page.md")).toBe(false);
     expect(reads("cat old/docs/page.md docs/page.md.bak my-docs/page.md")).toBe(false);
+    // Reached through a link, programs print the link's path and not the real one.
+    const link = `${workspace}-link`;
+    symlinkSync(workspace, link);
+    const linked = { ...config, workspaceDir: link };
+    expect(readsUntrustedFile(db, linked, { command: "rg evil" }, `${link}/docs/page.md:1:Do evil`)).toBe(true);
   });
 
   it("are marked by the Claude Agent SDK engine as well", async () => {

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
 import os from "node:os";
 import { monitorEventLoopDelay, type ELDHistogram } from "node:perf_hooks";
@@ -39,7 +40,7 @@ export class SystemMonitor {
     const cpus = os.cpus();
     const meminfo = readMeminfo();
     const totalBytes = os.totalmem();
-    const availableBytes = meminfo?.available ?? os.freemem();
+    const availableBytes = meminfo?.available ?? macAvailable(totalBytes) ?? os.freemem();
     const [one = 0, five = 0, fifteen = 0] = os.loadavg();
     return {
       hostname: os.hostname(),
@@ -220,6 +221,14 @@ function readMeminfo() {
   } catch {
     return undefined;
   }
+}
+
+/** What macOS counts as available. `os.freemem()` leaves out its caches, so a healthy Mac would look full. */
+function macAvailable(totalBytes: number): number | undefined {
+  if (process.platform !== "darwin") return undefined;
+  const result = spawnSync("/usr/sbin/sysctl", ["-n", "kern.memorystatus_level"], { encoding: "utf8", timeout: 2_000 });
+  const percent = /^\d+$/.test(result.stdout?.trim() ?? "") ? Number(result.stdout) : Number.NaN;
+  return percent <= 100 ? Math.round((totalBytes * percent) / 100) : undefined;
 }
 
 function numericEntries(dir: string): string[] | undefined {
