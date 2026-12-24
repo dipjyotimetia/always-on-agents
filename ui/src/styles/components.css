@@ -650,6 +650,8 @@
     padding: 3px 0;
     border: 0;
     text-align: left;
+    /* A long tool name is wider than its column on a small phone. */
+    overflow-wrap: anywhere;
   }
 
   .table td > * {
