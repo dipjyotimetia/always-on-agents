@@ -928,6 +928,28 @@ describe("a read-only command", () => {
     const rules: PolicyRule[] = [{ tool: "Bash", command: "^node ", decision: "allow" }];
     const allowed = { ...saving, services: { ...runtime.services(), policy: { ...DEFAULT_POLICY, rules } } };
     expect(await script(allowed)).toEqual(["before Bash node tidy.js"]);
+
+    // The agent learns when it cannot count on that.
+    writeFileSync(path.join(runtime.config.checkpointsDir, "store.git", "HEAD"), "broken");
+    writeFileSync(path.join(runtime.config.checkpointsDir, "store.git", "config"), "[broken");
+    let told: unknown;
+    await run(async function* (_use, { options }) {
+      const [hook] = options.hooks?.PreToolUse?.[0]?.hooks ?? [];
+      const call = {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "node tidy.js" },
+        tool_use_id: "t",
+        session_id: "s",
+        transcript_path: "",
+        cwd: workspace,
+      } as const;
+      told = await hook?.(call, "t", { signal: new AbortController().signal });
+      yield result(0);
+    }, allowed);
+    expect(told).toMatchObject({
+      hookSpecificOutput: { additionalContext: expect.stringContaining("no checkpoint: the workspace could not be") },
+    });
   });
 
   it("waits for a way of running that hides what was read", async () => {
