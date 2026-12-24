@@ -320,6 +320,25 @@ describe("web search", () => {
     expect(out).not.toContain("my query");
   });
 
+  it("tells engines that did not answer from a search that found nothing", async () => {
+    let answer: unknown = { results: [], unresponsive_engines: [] };
+    const base = serve({
+      "/search": () => (typeof answer === "string" ? new Response(answer) : Response.json(answer)),
+    });
+    const search = () => webSearch({ ...runtime.config, searxngUrl: base }, "q");
+    expect(await search()).toBe("no results");
+    const silent = [
+      ["google", "CAPTCHA"],
+      ["bing", "timeout"],
+    ];
+    answer = { results: [], unresponsive_engines: silent };
+    await expect(search()).rejects.toThrow("got no answer from google (CAPTCHA), bing (timeout)");
+    answer = { results: [{ title: "T", url: "https://t.example/" }], unresponsive_engines: silent };
+    expect(await search()).toContain("https://t.example/");
+    answer = "<html>a login page</html>";
+    await expect(search()).rejects.toThrow("did not answer with JSON; check SEARXNG_URL");
+  });
+
   it("sends the Brave key as a header and reports a refusal", async () => {
     const real = globalThis.fetch;
     let headers = new Headers();
