@@ -198,6 +198,13 @@ describe("cron across clock changes", () => {
     expect(next("30 */2 * * *", "2026-03-08T06:00:00Z")).toBe("2026-03-08T08:30:00.000Z");
   });
 
+  it("runs a time that is skipped inside an hour, as on the Chatham Islands", () => {
+    process.env.TZ = "Pacific/Chatham";
+    // On 26 September 2027 the clock goes from 2:45 to 3:45.
+    const next = nextCronTime("0 3 * * *", new Date("2027-09-25T00:00:00Z"));
+    expect(next.toISOString()).toBe("2027-09-25T14:00:00.000Z");
+  });
+
   it("handles a gap at midnight and a half-hour change", () => {
     process.env.TZ = "America/Santiago";
     // 6 September 2026 starts at 1:00.
