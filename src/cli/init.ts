@@ -18,13 +18,13 @@ import { passwords, prompt, PromptCancelled } from "./remote.js";
 import { setPassword, verifier } from "../operator/sessions.js";
 import { errorMessage } from "../util/errors.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
-import { envFilePath, isSecretName, loadEnvFile, readSettings, saveSettings } from "./env-file.js";
+import { envFilePath, isSecretName, loadEnvFile, readSettings, saveSettings, settingsFile } from "./env-file.js";
 import { chooseChatGptModel, signInWithChatGpt } from "./chatgpt.js";
 import { openRouterSignedIn } from "../agent/brains/openrouter-auth.js";
 import { signInWithOpenRouter } from "./openrouter.js";
 import { installService, serviceUnavailable } from "./service.js";
 import { serviceInstalled } from "./service-state.js";
-import { ask, confirm, interactiveTerminal } from "./terminal.js";
+import { ask, confirm, interactiveTerminal, tell } from "./terminal.js";
 
 type StateDirs = { dataDir: string; workspaceDir: string };
 
@@ -46,8 +46,8 @@ const PROVIDER_NAMES: Record<Provider, string> = {
 };
 
 async function askProvider(): Promise<Provider> {
-  console.error("\nWhich model provider should the agent use?");
-  for (const [index, name] of PROVIDERS.entries()) console.error(`  ${index + 1}) ${PROVIDER_NAMES[name]}`);
+  tell("\nWhich model provider should the agent use?");
+  for (const [index, name] of PROVIDERS.entries()) tell(`  ${index + 1}) ${PROVIDER_NAMES[name]}`);
   for (;;) {
     const answer = (await ask(`Choose 1-${PROVIDERS.length} [1]: `)).toLowerCase() || "1";
     const chosen = PROVIDERS[Number(answer) - 1] ?? answer;
@@ -66,18 +66,18 @@ async function askProviderKey(
     if (!key) return undefined;
     const field = `${provider}ApiKey` as const;
     const result = await checkProvider(loadConfig({ ...dirs, [field]: key }), provider);
-    if (result.ok) console.error(`The key works (${result.model}).`);
+    if (result.ok) tell(`The key works (${result.model}).`);
     else if (result.reason === "key") {
       console.error(`${result.message}. Try again.`);
       continue;
-    } else console.error(`Saved without a full check: ${result.message}.`);
+    } else tell(`Saved without a full check: ${result.message}.`);
     return key;
   }
 }
 
 /** Undefined when the operator would rather use an API key, or the sign-in failed. The answer is the model to use. */
 async function offerChatGptPlan(dirs: StateDirs): Promise<string | undefined> {
-  console.error("\nOpenAI can be paid with an API key, or with your ChatGPT plan (you sign in with ChatGPT).");
+  tell("\nOpenAI can be paid with an API key, or with your ChatGPT plan (you sign in with ChatGPT).");
   if (!(await confirm("Use your ChatGPT plan?", false))) return undefined;
   const config = loadConfig(dirs);
   try {
@@ -103,7 +103,7 @@ async function offerOpenRouterSignIn(dirs: StateDirs): Promise<boolean> {
 
 /** Optional Discord chat. The token is checked first; nothing is stored when the user skips. */
 async function askDiscord(): Promise<ReadonlyMap<string, string> | undefined> {
-  console.error(
+  tell(
     "\nDiscord lets you message the agent from your phone. You need a bot token and your user id (docs/setup/discord.md).",
   );
   if (!(await confirm("Connect Discord now?", false))) return undefined;
@@ -121,13 +121,13 @@ async function askDiscord(): Promise<ReadonlyMap<string, string> | undefined> {
         continue;
       }
       const name = stringField(recordOrEmpty(tryParseJson(await response.text())), "username");
-      console.error(
+      tell(
         response.ok && name
           ? `The token works (bot ${name}).`
           : `Saved without a check: Discord answered HTTP ${response.status}.`,
       );
     } catch (error) {
-      console.error(`Saved without a check: ${errorMessage(error).slice(0, 100)}.`);
+      tell(`Saved without a check: ${errorMessage(error).slice(0, 100)}.`);
     }
     let user = "";
     while (!/^\d{15,22}$/.test(user))
@@ -142,7 +142,7 @@ async function askDiscord(): Promise<ReadonlyMap<string, string> | undefined> {
 async function offerService(): Promise<boolean> {
   const problem = serviceUnavailable();
   if (problem) {
-    console.error(`\nNot set up to run in the background: ${problem}.`);
+    tell(`\nNot set up to run in the background: ${problem}.`);
     return false;
   }
   if (!(await confirm("\nRun the agent in the background and start it with this computer?", true))) return false;
@@ -154,7 +154,7 @@ async function offerService(): Promise<boolean> {
     : false;
   try {
     const { healthy, notes } = await installService({ autoUpdate });
-    for (const note of notes) console.error(note);
+    for (const note of notes) tell(note);
     return healthy;
   } catch (error) {
     console.error(`The background service was not set up: ${errorMessage(error)}`);
@@ -316,7 +316,7 @@ async function usesChatGptPlan(draft: SettingsDraft, dirs: StateDirs, interactiv
 
 /** Asks until a password is saved. */
 async function createPassword(config: Config): Promise<void> {
-  console.error("\nCreate the operator password for the dashboard (at least 15 characters).");
+  tell("\nCreate the operator password for the dashboard (at least 15 characters).");
   const db = openDb(config.dbPath);
   let saved = false;
   try {
@@ -348,8 +348,7 @@ async function createPassword(config: Config): Promise<void> {
 export async function initCommand(options: InitOptions = {}): Promise<InitResult> {
   const flags = checkOptions(options);
   const interactive = options.interactive !== false && interactiveTerminal();
-  const file = envFilePath();
-  if (!file) throw new Error("NIGHTPORTER_ENV_FILE=none: there is no settings file to initialize.");
+  const file = settingsFile();
   const existing = existsSync(file) ? readSettings(file) : undefined;
   if (existing?.problem) throw new Error(existing.problem);
   const draft = new SettingsDraft(existing?.all);
@@ -364,11 +363,13 @@ export async function initCommand(options: InitOptions = {}): Promise<InitResult
   }
 
   const { updates } = draft;
-  if (updates.size) saveSettings(file, updates);
   // The file was already applied before this command ran, so overwrite with what
   // changed. Each update came from the environment or an explicit flag, so this
   // never replaces a value the caller set.
   for (const [key, value] of updates) process.env[key] = value;
+  // A value of this shell that does not work must not be in the file for every later start.
+  loadConfig();
+  if (updates.size) saveSettings(file, updates);
   loadEnvFile();
 
   const config = loadConfig();

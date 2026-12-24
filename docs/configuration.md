@@ -20,7 +20,7 @@ nightporter config get WEBHOOK_SECRET --reveal   # print a secret, for example t
 nightporter config seal                       # encrypt secrets that were typed into the file by hand
 ```
 
-Restart the agent to apply it (`nightporter service restart`). A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
+Restart the agent to apply it (`nightporter service restart`). A folder or file is saved as a full path. In a container these commands refuse to save: change `.env` beside `compose.yaml` and run `docker compose up -d`. A misspelled name in the file is reported by `nightporter doctor`. The defaults suit most installations: a personal agent needs a model key and little else.
 
 ## Where files are kept
 
@@ -33,7 +33,7 @@ A native installation keeps everything in one folder, `~/.nightporter` (`NIGHTPO
 | `data/secrets/` | [Every secret the app stores](#stored-secrets), encrypted or hashed. |
 | `workspace/` | The only folder the agent may write to. |
 
-Commands use these folders before `init` too, whatever the current directory, so what you do first (a `restore`, for example) is there afterwards. There is one exception: where the current directory has a `data/` with a database (`runtime.db`), the default of earlier versions, commands use that one and the `workspace/` next to it. `init` run from there keeps it and writes its full path to the settings file. A `DATA_DIR` or `WORKSPACE_DIR` that you set always wins.
+Commands use these folders before `init` too, whatever the current directory, so what you do first (a `restore`, for example) is there afterwards. There is one exception: where the current directory has a `data/` with a database (`runtime.db`), a `policy.json` or a `secrets/vault.key`, the default of earlier versions, commands use that one and the `workspace/` next to it. `init` run from there keeps it and writes its full path to the settings file. A `DATA_DIR` or `WORKSPACE_DIR` that you set always wins.
 
 Docker and the system-wide systemd unit choose their own `DATA_DIR`, and the `secrets/` folder in it works the same way.
 
@@ -214,7 +214,7 @@ nightporter openrouter logout
 - Costs are what OpenRouter reports for each call, not the price list.
 - Your prompts pass through OpenRouter to the provider it picks. Choose which providers may see them in its privacy settings.
 
-**Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year.
+**Claude plan.** Run `claude setup-token` (part of Claude Code) and sign in, then save the token it prints. It lasts a year. The standalone executable also needs Claude Code itself: it uses the `claude` on its `PATH`.
 
 ```bash
 nightporter config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN

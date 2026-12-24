@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { runSdkAgent, type SdkRunOptions } from "../src/agent/sdk-engine.js";
-import { sdkSandboxProblem } from "../src/agent/sdk/process.js";
+import { claudeCode, claudeCodeProblem, sdkSandboxProblem } from "../src/agent/sdk/process.js";
 import { healthChecks } from "../src/cli/doctor.js";
 import { databaseSummary } from "../src/cli/data.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
@@ -466,6 +466,28 @@ describe("a run cut off before its result", () => {
     ).toBe("threw");
     expect(tokens).toBe(120);
     expect(session()?.sdk_cost_total).toBeGreaterThan(1);
+  });
+});
+
+describe("the standalone executable, which has no Claude Code in it", () => {
+  it("uses the installed one, or says that it is missing", () => {
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    const before = process.env["PATH"];
+    process.env["PATH"] = bin;
+    try {
+      expect(claudeCodeProblem(runtime.config, true)).toContain("needs Claude Code");
+      expect(claudeCodeProblem({ ...runtime.config, engine: "native" }, true)).toBeUndefined();
+      expect(claudeCodeProblem(runtime.config, false)).toBeUndefined();
+      const claude = path.join(bin, "claude");
+      writeFileSync(claude, "#!/bin/sh\n");
+      chmodSync(claude, 0o755);
+      expect(claudeCodeProblem(runtime.config, true)).toBeUndefined();
+      expect(claudeCode(true)).toEqual({ pathToClaudeCodeExecutable: claude });
+      expect(claudeCode(false)).toEqual({});
+    } finally {
+      process.env["PATH"] = before;
+    }
   });
 });
 

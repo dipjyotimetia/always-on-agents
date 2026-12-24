@@ -14,7 +14,7 @@ import { loadConfig, type Config } from "../core/config.js";
 import { errorMessage } from "../util/errors.js";
 import { envFilePath } from "./env-file.js";
 import { applySettings } from "./settings.js";
-import { ask, confirm, interactiveTerminal } from "./terminal.js";
+import { ask, confirm, interactiveTerminal, tell } from "./terminal.js";
 
 export type SignInOptions = { newAccount?: boolean; port?: number; fetcher?: Fetcher; show?: (url: string) => void };
 
@@ -31,11 +31,10 @@ export async function signInWithChatGpt(config: ChatGptStore, options: SignInOpt
       ...(options.fetcher ? { fetcher: options.fetcher } : {}),
     });
     listener.expect(attempt.matches);
-    const show =
-      options.show ?? ((url: string) => console.error(`\nOpen this address in a browser and sign in:\n\n${url}\n`));
+    const show = options.show ?? ((url: string) => tell(`\nOpen this address in a browser and sign in:\n\n${url}\n`));
     show(attempt.url);
     if (interactiveTerminal()) {
-      console.error(
+      tell(
         "If the browser runs on another machine, its last page will not load. Copy that page's address and paste it here.",
       );
       return await attempt.finish(await Promise.race([listener.arrived, pasted(attempt.matches, stop.signal)]));
@@ -78,8 +77,8 @@ export async function chooseChatGptModel(
   if (!first) throw new Error("your ChatGPT plan offers no model to this app");
   if (models.some((model) => model.id === config.openaiModel)) return config.openaiModel;
   if (!interactiveTerminal() || models.length === 1) return first.id;
-  console.error("\nWhich model should the agent use?");
-  for (const [index, model] of models.entries()) console.error(`  ${index + 1}) ${model.name} (${model.id})`);
+  tell("\nWhich model should the agent use?");
+  for (const [index, model] of models.entries()) tell(`  ${index + 1}) ${model.name} (${model.id})`);
   for (;;) {
     const chosen = models[Number((await ask(`Choose 1-${models.length} [1]: `)) || "1") - 1];
     if (chosen) return chosen.id;
@@ -136,7 +135,7 @@ export async function chatGptStatusCommand(): Promise<void> {
 async function signOut(config: Config): Promise<void> {
   const problem = await chatGptSignOut(config).catch((error: unknown) => errorMessage(error));
   if (problem) {
-    console.error(
+    tell(
       `The tokens here are gone, but OpenAI was not told (${problem}). Disconnect Nightporter in ChatGPT's settings.`,
     );
   }

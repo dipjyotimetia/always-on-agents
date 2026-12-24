@@ -7,6 +7,7 @@ import { verifyBackup } from "../ops/backup/read.js";
 import { listArchives } from "../ops/backup/files.js";
 import { createBackup } from "../ops/backup/create.js";
 import { serviceActive } from "./service-state.js";
+import { tell } from "./terminal.js";
 
 /** Schema and backup state for `doctor` and `db status`. */
 export function databaseSummary(config: Config) {
@@ -16,6 +17,8 @@ export function databaseSummary(config: Config) {
     schema: { stored: status.stored, supported: status.supported, state: status.state },
     integrity: status.integrity?.join("; ") ?? status.error ?? "not checked",
     latestBackup: archives[0] ?? null,
+    /** The database file, when it cannot be opened and is not known to be damaged. */
+    unopened: status.damaged === false ? status.path : null,
   };
 }
 
@@ -88,7 +91,7 @@ export async function backupCommand(options: BackupOptions): Promise<void> {
     2,
   );
   // With --out - the archive is on stdout, so the summary goes to stderr.
-  if (result.out === "-") console.error(summary);
+  if (result.out === "-") tell(summary);
   else console.log(summary);
   for (const warning of result.warnings) console.error(`warning: ${warning}`);
 }

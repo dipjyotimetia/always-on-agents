@@ -55,6 +55,8 @@ export type SchemaStatus = {
   state: "missing" | "unreadable" | "current" | "does not match this build";
   integrity?: string[];
   error?: string;
+  /** False when the file may be fine and only cannot be opened: another owner, a full disk. */
+  damaged?: boolean;
 };
 
 /** Read-only look at a database file: version and optional integrity check. */
@@ -80,7 +82,14 @@ export function inspectSchema(dbPath: string, opts: { integrity?: boolean } = {}
       ...(integrity ? { integrity } : {}),
     };
   } catch (error) {
-    return { ...base, exists: true, stored: null, state: "unreadable", error: errorMessage(error) };
+    return {
+      ...base,
+      exists: true,
+      stored: null,
+      state: "unreadable",
+      error: errorMessage(error),
+      damaged: isDamaged(error),
+    };
   } finally {
     db?.close();
   }

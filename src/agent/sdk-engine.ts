@@ -36,7 +36,7 @@ import { readDecisions, type Decisions } from "./sdk/approvals.js";
 import { SdkConversation, type QueryImpl, type SavedSession } from "./sdk/conversation.js";
 import { createPermissionGate, createPolicyHook, readsUntrusted } from "./sdk/gate.js";
 import { pluginHooks } from "./sdk/plugin-hooks.js";
-import { sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
+import { claudeCode, claudeCodeProblem, sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
 import { runRuntimeTool, type RunEffects } from "./sdk/run-tool.js";
 import { runtimeToolset, type RuntimeToolset } from "./sdk/runtime-tools.js";
 import { SdkToolLog } from "./sdk/tool-log.js";
@@ -128,6 +128,8 @@ async function openRun(opts: SdkRunOptions, routine: SdkRun["routine"]): Promise
 
 export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const { db, config, inboxId, sessionKey } = given;
+  const unavailable = claudeCodeProblem(config);
+  if (unavailable) throw new Error(unavailable);
   const preflight = prepareRoutine(db, config, inboxId, given.events);
   if (preflight.kind === "skip") return finishWithoutModel(given, preflight.outcome, preflight.effect);
   const { opts, refused } = await withPromptHooks(given, preflight.kind === "run" && preflight.routine.memory === true);
@@ -147,6 +149,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const calls = toolLog(run);
   const options: Options = {
     ...queryOptions(run, toolset, calls),
+    ...claudeCode(),
     abortController: abort,
     model,
     systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(run, memoryPrefix(config.memoryDir)) },

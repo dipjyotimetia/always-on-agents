@@ -267,7 +267,8 @@ export const goalList = () =>
 
 export const goalShow = (slug: string) =>
   withStore((store) => {
-    process.stdout.write(readGoalText(store.config.memoryDir, slug));
+    // Not process.stdout.write: that ends in a crash report when the reader, such as head, has gone.
+    console.log(readGoalText(store.config.memoryDir, slug).trimEnd());
   });
 
 const GOAL_STATUS = { pause: "paused", resume: "active", abandon: "abandoned", complete: "completed" } as const;
@@ -510,7 +511,7 @@ export const vaultReveal = (name: string) =>
   withStore((store) => {
     const value = revealVault(store.db, store.config, name);
     audit(store, "vault.reveal", name);
-    process.stdout.write(`${value}\n`);
+    console.log(value);
   });
 
 export const vaultPut = (name: string, kind: string, label: string) =>

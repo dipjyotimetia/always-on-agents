@@ -12,6 +12,7 @@ import { recordAudit } from "../ops/audit.js";
 import { revoke, setPassword, verifier } from "../operator/sessions.js";
 import * as z from "zod/mini";
 import { api, issueText, routeUrl, type CallArgs, type Route } from "../http/ui/contract.js";
+import { tell } from "./terminal.js";
 
 /** Ctrl-C or Ctrl-D at a hidden question. */
 export class PromptCancelled extends Error {
@@ -122,7 +123,7 @@ function credentials(origin: string) {
           () => true,
           () => false,
         ));
-      if (!keyring) console.error("Using owner-only session file.");
+      if (!keyring) tell("Using owner-only session file.");
       save(file, JSON.stringify(keyring ? { origin, keyring } : { origin, token }));
     },
     async get() {
@@ -197,7 +198,7 @@ export interface ServerOptions {
 export async function loginCommand(options: ServerOptions & { passwordStdin?: boolean }): Promise<void> {
   const { origin, store, request } = remoteClient(options.server);
   const stdin = options.passwordStdin === true;
-  if (!stdin) console.error(`Signing in to ${origin}`);
+  if (!stdin) tell(`Signing in to ${origin}`);
   const { password } = await passwords(stdin, "login");
   const result = await request(api.login, { body: { password, client: "cli" } });
   const token = result["token"];

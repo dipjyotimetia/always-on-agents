@@ -3,16 +3,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolveBrainKind } from "../agent/brains/label.js";
 import { loadConfig, resolveDirs, secretStore, type Config } from "../core/config.js";
-import { knownSettings } from "../core/env.js";
+import { fromAnyFolder, knownSettings, type Setting } from "../core/env.js";
 import { CHOICE_SETTINGS } from "../core/model-choice.js";
 import { asGiven } from "../core/proxy.js";
 import { loadVaultKey } from "../core/sealed-file.js";
 import { forgetReplacedKeys } from "../core/stored-keys.js";
+import { passphraseProblem } from "../ops/backup/crypto.js";
 import { prompt } from "./remote.js";
 import { errorMessage } from "../util/errors.js";
-import { envFilePath, isSecretName, readSettings, saveSettings } from "./env-file.js";
+import { envFilePath, isSecretName, readSettings, saveSettings, settingsFile } from "./env-file.js";
 import { serviceActive } from "./service-state.js";
-import { ask, interactiveTerminal } from "./terminal.js";
+import { ask, interactiveTerminal, tell } from "./terminal.js";
 
 /** `nightporter config`: read and change the settings file, checking a change before it is saved. */
 
@@ -34,7 +35,7 @@ function withEnv<T>(values: ReadonlyMap<string, string | undefined>, work: () =>
 }
 
 /** Every setting this build reads. Collected on defaults alone, so a mistake in the current settings hides none. */
-export function settingNames(): ReadonlyMap<string, { secret: boolean }> {
+export function settingNames(): ReadonlyMap<string, Setting> {
   const scratch = mkdtempSync(path.join(tmpdir(), "nightporter-config-"));
   try {
     const keep = new Set(["HOME", "PATH", "NIGHTPORTER_HOME", "TMPDIR"]);
@@ -109,14 +110,7 @@ export function shellOnlySettings(): string[] {
   );
 }
 
-function settingsFile(): string {
-  const file = envFilePath();
-  if (!file)
-    throw new Error("NIGHTPORTER_ENV_FILE=none: settings come from the environment alone, so change them there");
-  return file;
-}
-
-function setting(name: string): { secret: boolean } {
+function setting(name: string): Setting {
   const known = settingNames();
   const found = known.get(name);
   if (found) return found;
@@ -162,7 +156,7 @@ export function configListCommand(options: { all?: boolean }): void {
     );
   }
   if (problem) console.error(`\nwarning: the secrets are not listed: ${problem}`);
-  console.error(
+  tell(
     `\n${file}${options.all ? "\nEmpty means the default applies. Every setting is explained in docs/configuration.md." : ""}`,
   );
 }
@@ -207,6 +201,15 @@ function assertSameKey(changes: ReadonlyMap<string, string | undefined>): void {
     );
 }
 
+/** What a new DATA_DIR leaves behind. Undefined when there is nothing, or the new place has data already. */
+function leavesData(changes: ReadonlyMap<string, string | undefined>): string | undefined {
+  if (!changes.has("DATA_DIR")) return undefined;
+  const from = resolveDirs({}).dataDir;
+  const to = withEnv(changes, () => resolveDirs({}).dataDir);
+  if (!existsSync(path.join(from, "runtime.db")) || existsSync(path.join(to, "runtime.db"))) return undefined;
+  return `note: the agent starts empty in ${to}. Its conversations, memory, password and other data stay in ${from}. To take them along, set DATA_DIR back, stop the agent, move the folder, and then set DATA_DIR to its new place.`;
+}
+
 /** Save CHANGES only if the runtime can start with them, so a typo is caught here and not at the next restart. */
 export async function applySettings(changes: ReadonlyMap<string, string | undefined>): Promise<void> {
   const file = settingsFile();
@@ -214,12 +217,22 @@ export async function applySettings(changes: ReadonlyMap<string, string | undefi
   // A setting that was already wrong must not block fixing another one.
   if (problem && problem !== loadError(new Map())) throw new Error(`not saved: ${problem}`);
   assertSameKey(changes);
+  // The runtime starts with one that does not work, and then every backup fails.
+  const unusable =
+    changes.has("BACKUP_PASSPHRASE") || changes.has("BACKUP_PASSPHRASE_FILE")
+      ? withEnv(changes, passphraseProblem)
+      : undefined;
+  if (unusable) throw new Error(`not saved: ${unusable}`);
+  const moved = leavesData(changes);
   saveSettings(file, changes);
   const sealed = [...changes].filter(([name, value]) => value !== undefined && isSecretName(name)).length;
   if (sealed < changes.size) console.log(`Saved to ${file}.`);
   if (sealed > 0) console.log("Saved encrypted in DATA_DIR/secrets.");
   dropOlderChoice(changes);
-  if (problem) console.error(`warning: another setting still needs fixing: ${problem}`);
+  if (moved) console.error(moved);
+  // DATA_DIR can bring the secrets that were missing before.
+  const left = problem && loadError(new Map([...readSettings(file).secrets, ...changes]));
+  if (left) console.error(`warning: another setting still needs fixing: ${left}`);
   console.log(
     serviceActive() ? "Apply it with: nightporter service restart" : "It applies the next time the agent starts.",
   );
@@ -241,14 +254,15 @@ export async function configSetCommand(assignments: string[], options: { stdin?:
   for (const assignment of assignments) {
     const eq = assignment.indexOf("=");
     const name = eq < 0 ? assignment : assignment.slice(0, eq);
-    const { secret } = setting(name);
+    const info = setting(name);
+    const { secret } = info;
     if (eq >= 0) {
       if (secret) {
         throw new Error(
           `${name} is a secret, and a command line is visible to other programs. Run \`nightporter config set ${name}\` to be asked for it, or pipe it in with --stdin`,
         );
       }
-      changes.set(name, assignment.slice(eq + 1));
+      changes.set(name, fromAnyFolder(assignment.slice(eq + 1), info));
       continue;
     }
     let value: string;
@@ -258,7 +272,7 @@ export async function configSetCommand(assignments: string[], options: { stdin?:
     else value = secret ? await prompt(`${name} (input hidden): `) : await ask(`${name}: `);
     if (!value.trim())
       throw new Error(`${name}: no value given. Use \`nightporter config unset ${name}\` to remove it`);
-    changes.set(name, value.trim());
+    changes.set(name, fromAnyFolder(value.trim(), info));
   }
   await applySettings(changes);
 }

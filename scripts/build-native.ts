@@ -12,21 +12,21 @@
  * build rather than a request after release. The version and source revision
  * are stamped into the executable (nightporter --version, nightporter version).
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { recordOrEmpty, stringField, tryParseJson } from "../src/util/json.js";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const ALLOWED = new Set([".js", ".css", ".svg", ".png", ".webmanifest", ".woff2", ".map"]);
-const TARGETS = new Set([
+const TARGETS: readonly Bun.Build.CompileTarget[] = [
   "bun-linux-x64",
   "bun-linux-x64-baseline",
   "bun-linux-arm64",
   "bun-darwin-x64",
   "bun-darwin-x64-baseline",
   "bun-darwin-arm64",
-]);
+];
 
 function fail(message: string): never {
   console.error(`build-native: ${message}`);
@@ -104,10 +104,46 @@ export function collectUi(uiDir: string): { index: Buffer; assets: Map<string, B
   return { index, assets };
 }
 
-function main(): void {
+/**
+ * Files that a library reads from its own folder at run time. That folder is only on the machine that built
+ * the executable, so here the bundler gets to see them and puts them in.
+ */
+export function embedLibraryFiles(source: string): string {
+  return source
+    .replace(/require\([\w.]+\.join\(packageRoot, "(package|browsers)\.json"\)\)/g, 'require("../$1.json")')
+    .replace("require('path').join(__dirname, 'core_bg.wasm')", 'require("./core_bg.wasm")');
+}
+
+const libraryFiles: Bun.BunPlugin = {
+  name: "library-files",
+  setup(build) {
+    const filter = /[\\/](playwright-core[\\/]lib|@1password[\\/]sdk-core[\\/]nodejs)[\\/][^\\/]+\.js$/;
+    build.onLoad({ filter }, async ({ path: file }) => ({
+      contents: embedLibraryFiles(await Bun.file(file).text()),
+      loader: "js",
+    }));
+  },
+};
+
+/** Libraries whose folder is still named in the executable. Playwright names its own, for tools that are not used here. */
+export function librariesLeftOut(executable: Buffer): string[] {
+  const folder = `${path.join(ROOT, "node_modules")}${path.sep}`;
+  const found = new Set<string>();
+  for (let at = executable.indexOf(folder); at >= 0; at = executable.indexOf(folder, at + folder.length)) {
+    const name = /^(@[\w.-]+[\\/])?[\w.-]+/.exec(
+      executable.toString("latin1", at + folder.length, at + folder.length + 200),
+    );
+    if (name) found.add(name[0]);
+  }
+  found.delete("playwright-core");
+  return [...found];
+}
+
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const target = flag(args, "--target") ?? hostTarget();
-  if (!TARGETS.has(target)) fail(`unsupported target ${target}; use one of ${[...TARGETS].join(", ")}`);
+  const wanted = flag(args, "--target") ?? hostTarget();
+  const target = TARGETS.find((item) => item === wanted);
+  if (!target) fail(`unsupported target ${wanted}; use one of ${TARGETS.join(", ")}`);
   const version = flag(args, "--version") ?? packageVersion();
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) fail(`invalid version ${version}`);
   const commit = flag(args, "--commit") ?? gitCommit();
@@ -147,30 +183,33 @@ function main(): void {
   );
 
   mkdirSync(path.dirname(outfile), { recursive: true });
-  const build = spawnSync(
-    "bun",
-    [
-      "build",
-      entry,
-      "--compile",
-      `--target=${target}`,
-      `--outfile=${outfile}`,
+  const build = await Bun.build({
+    entrypoints: [entry],
+    compile: {
+      target,
+      outfile,
       // A service must not pick up .env or bunfig.toml from whatever directory it starts in.
-      "--no-compile-autoload-dotenv",
-      "--no-compile-autoload-bunfig",
-      "--minify-syntax",
-      "--minify-whitespace",
-      // Parsed at build time, so commands start several times faster for about 27 MB more.
-      // The entry point uses top-level await, which bytecode supports only as ESM.
-      "--bytecode",
-      "--format=esm",
-    ],
-    { cwd: ROOT, stdio: "inherit" },
-  );
-  if (build.status !== 0) fail(`bun build exited with ${build.status ?? build.signal}`);
+      autoloadDotenv: false,
+      autoloadBunfig: false,
+    },
+    plugins: [libraryFiles],
+    loader: { ".wasm": "file" },
+    minify: { syntax: true, whitespace: true },
+    // Parsed at build time, so commands start several times faster for about 27 MB more.
+    // The entry point uses top-level await, which bytecode supports only as ESM.
+    bytecode: true,
+    format: "esm",
+    throw: false,
+  });
+  for (const log of build.logs) console.error(log);
+  if (!build.success) fail("bun build failed");
+
+  const leftOut = librariesLeftOut(readFileSync(outfile));
+  if (leftOut.length)
+    fail(`${leftOut.join(", ")} would read files from ${ROOT}/node_modules at run time; add them to embedLibraryFiles`);
 
   const sizeMiB = Math.round(statSync(outfile).size / 104857.6) / 10;
   console.log(JSON.stringify({ outfile, target, version, commit, uiAssets: assets.size, sizeMiB }));
 }
 
-if (import.meta.main) main();
+if (import.meta.main) await main();

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { defaultDataDir, operatorConfigDir, secretStore } from "../core/config.js";
+import { packaging } from "../core/version.js";
 import { readSealedFile, writeSealedFile, type SecretStore } from "../core/sealed-file.js";
 import { errorMessage } from "../util/errors.js";
 import { isRecord } from "../util/json.js";
@@ -16,6 +17,19 @@ export function envFilePath(env: NodeJS.ProcessEnv = process.env): string | unde
   const raw = env["NIGHTPORTER_ENV_FILE"];
   if (raw === "none" || raw === "") return undefined;
   return raw ? path.resolve(raw) : path.join(operatorConfigDir(), "agent.env");
+}
+
+/** The file for `init` and `config`, which change it. */
+export function settingsFile(): string {
+  const file = envFilePath();
+  if (!file)
+    throw new Error("NIGHTPORTER_ENV_FILE=none: settings come from the environment alone, so change them there");
+  // The home of a container is gone when it restarts, and the change with it.
+  if (packaging() === "container" && !process.env["NIGHTPORTER_ENV_FILE"])
+    throw new Error(
+      "a container takes its settings from its environment. With Docker Compose, change .env beside compose.yaml and run `docker compose up -d`",
+    );
+  return file;
 }
 
 const KEY = /^[A-Z][A-Z0-9_]*$/;

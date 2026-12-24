@@ -10,6 +10,7 @@ import { addSecretCommands } from "./commands/secrets.js";
 import { addSetupCommands } from "./commands/setup.js";
 import { loadEnvFile, settingsProblem } from "./env-file.js";
 import { unsupportedSystem } from "./platform.js";
+import { tell } from "./terminal.js";
 
 /** The nightporter command tree (commander), one file per group of commands in ./commands. */
 export function createProgram(): Command {
@@ -81,8 +82,8 @@ export async function defaultCommand(): Promise<string[]> {
 Run \`nightporter init\` once, or set APPROVAL_SECRET, WEBHOOK_SECRET, BRAIN and DATA_DIR and run \`nightporter serve\`.`);
     process.exit(1);
   }
-  console.error("Welcome. A few questions, then your agent is ready.");
+  tell("Welcome. A few questions, then your agent is ready.");
   const result = await initCommand();
-  console.error(`\n${describeInit(result)}`);
+  tell(`\n${describeInit(result)}`);
   return result.running ? ["service", "status"] : ["serve"];
 }
