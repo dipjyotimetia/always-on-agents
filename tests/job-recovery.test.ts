@@ -90,7 +90,7 @@ it("rejects links and oversized job results before touching the original", () =>
     const file = path.join(job.config.workspaceDir, "large");
     writeFileSync(file, "");
     truncateSync(file, 17 * 1024 * 1024);
-    expect(job.promote).toThrow("limits");
+    expect(job.promote).toThrow("too large");
     expect(captureWorkspace(config)).toHaveLength(0);
     truncateSync(file, 0);
     symlinkSync(config.dataDir, path.join(job.config.workspaceDir, "link"));
