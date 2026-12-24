@@ -107,7 +107,8 @@ export function startScriptedModel(port = 0): ScriptedModel {
     const step = messages.slice(at + 1).filter((message) => message["role"] === "assistant").length;
     const turn = script.turns[step];
     if (turn?.waitMs) await Bun.sleep(turn.waitMs);
-    const once = `${asked}#${step}`;
+    // By the script and not by the prompt: that holds the time, so it is another one in the next minute.
+    const once = `${JSON.stringify(script)}#${step}`;
     if (turn?.failWith !== undefined && !failed.has(once)) {
       failed.add(once);
       return Response.json({ error: { message: `scripted failure ${turn.failWith}` } }, { status: turn.failWith });
