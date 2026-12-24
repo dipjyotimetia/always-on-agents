@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { createIngressServer } from "../src/http/server.js";
 import { testMcpServer } from "../src/mcp/bridge.js";
 import { beginOauth, finishOauth } from "../src/mcp/sign-in.js";
@@ -152,6 +152,23 @@ describe("client registration", () => {
     await approve(elsewhere, service.url);
     expect(service.tokens[0]?.form).toMatchObject({ client_id: "client-2", resource: `${service.url}/mcp` });
     expect((await callMcp(runtime.db, "mcp_demo__ping")).content).toBe("pong");
+  });
+
+  it("registers again when a sign-in with an old registration did not finish: the service may have forgotten it", async () => {
+    const service = await protectedServer();
+    const server = add(`${service.url}/mcp`, { authType: "oauth" });
+    const clientOf = async () => (await begin(server.id)).searchParams.get("client_id");
+    await approve(await begin(server.id), service.url);
+    const start = Date.now();
+    try {
+      setSystemTime(start + 30 * 86_400_000);
+      expect(await clientOf()).toBe("client-1");
+      // The service showed an error instead of coming back.
+      expect(await clientOf()).toBe("client-2");
+      expect(await clientOf()).toBe("client-2");
+    } finally {
+      setSystemTime();
+    }
   });
 
   it("prefers a metadata document as its client ID where the service reads them", async () => {
