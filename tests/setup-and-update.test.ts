@@ -319,6 +319,32 @@ describe("daily backup", () => {
     expect(existsSync(path.join(root, "unmounted"))).toBe(false);
   });
 
+  it("does not let archives pile up while the other disk is away, and copies the last one when it is back", async () => {
+    const copies = path.join(root, "disk");
+    const config = seeded({ backupCopyDir: copies, backupKeep: 2 });
+    for (let day = 0; day < 3; day++)
+      await expect(managedBackup(config, undefined)).rejects.toThrow("is saved, but not copied");
+    expect(listArchives(config)).toHaveLength(2);
+
+    const db = openDb(config.dbPath);
+    const { signal } = new AbortController();
+    const run = () => Promise.reject(new Error("no new backup is needed"));
+    expect(await backupTick({ db, config, signal, run })).toBe("failed");
+    expect(notifications(config)[0]).toContain("is the disk mounted?");
+    mkdirSync(copies);
+    expect(await backupTick({ db, config, signal, run })).toBe("done");
+    expect(await backupTick({ db, config, signal, run })).toBe("fresh");
+    db.close();
+    const [instance = ""] = readdirSync(copies);
+    expect(readdirSync(path.join(copies, instance))).toEqual([path.basename(listArchives(config)[0] ?? "")]);
+  });
+
+  it("deletes no archive made by hand when daily backups are off", async () => {
+    const config = seeded({ backupKeep: 0 });
+    for (let i = 0; i < 3; i++) await managedBackup(config, undefined);
+    expect(listArchives(config)).toHaveLength(3);
+  });
+
   it("runs once a day and tells the operator once when it fails", async () => {
     const config = seeded();
     const db = openDb(config.dbPath);
@@ -605,6 +631,27 @@ describe("update command", () => {
   it("tells the operator about a nightly update", async () => {
     await updateCommand({ scheduled: true }, deps());
     expect(notifications(loadConfig())).toEqual([`I updated from ${appVersion()} to ${next}.`]);
+  });
+
+  it("lets the new version tell about it when this one cannot open the moved data", async () => {
+    const { dbPath } = loadConfig();
+    const download = (_version: string, target: string) => {
+      writeFileSync(target, `#!/bin/sh\necho "$@" > "${root}/said"\n`, { mode: 0o755 });
+      return Promise.resolve();
+    };
+    const restart = () => {
+      const db = openDb(dbPath);
+      db.run("PRAGMA user_version = 9999");
+      db.close();
+      return Promise.resolve(true);
+    };
+    await updateCommand({ scheduled: true }, deps({ download, restart, checkCandidate: () => true }));
+    expect(readFileSync(path.join(root, "said"), "utf8").trim()).toBe(`update --updated-from ${appVersion()}`);
+  });
+
+  it("reports an update for the version before", async () => {
+    await updateCommand({ updatedFrom: "0.0.1" }, deps());
+    expect(notifications(loadConfig())).toEqual([`I updated from 0.0.1 to ${appVersion()}.`]);
   });
 
   it("only looks with --check, and does nothing without a newer release", async () => {

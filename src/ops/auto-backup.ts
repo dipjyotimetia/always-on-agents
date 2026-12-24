@@ -1,15 +1,17 @@
 import { spawn } from "node:child_process";
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statfsSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
+import { copyFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "../core/config.js";
@@ -94,7 +96,7 @@ function assertSpace(config: Config): void {
  * so an unmounted disk is an error rather than a new folder on the system disk,
  * and pruning stays inside this instance's own subfolder.
  */
-function copyArchive(root: string, instanceId: string | null, archive: string, keep: number): string {
+async function copyArchive(root: string, instanceId: string | null, archive: string, keep: number): Promise<string> {
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     throw new BackupError(`BACKUP_COPY_DIR ${root} does not exist; is the disk mounted?`);
   }
@@ -102,21 +104,58 @@ function copyArchive(root: string, instanceId: string | null, archive: string, k
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const target = path.join(dir, path.basename(archive));
   const partial = `${target}.partial`;
-  copyFileSync(archive, partial);
-  chmodSync(partial, 0o600);
-  if (statSync(partial).size !== statSync(archive).size) {
+  try {
+    await copyFile(archive, partial);
+    chmodSync(partial, 0o600);
+    if (statSync(partial).size !== statSync(archive).size) throw new BackupError(`the copy in ${dir} is incomplete`);
+    renameSync(partial, target);
+  } catch (error) {
     rmSync(partial, { force: true });
-    throw new BackupError(`the copy in ${dir} is incomplete`);
+    throw error;
   }
-  renameSync(partial, target);
   prune(archivesIn(dir), keep, target);
   return target;
 }
 
+/** Names the archive that could not be copied, so that the service tries that one again and not a new backup. */
+const pendingCopyFile = (config: Pick<Config, "backupsDir">) => path.join(config.backupsDir, ".copy-pending");
+
+async function copyOrRemember(
+  config: Config,
+  root: string,
+  instanceId: string | null,
+  archive: string,
+  keep: number,
+): Promise<string> {
+  const pending = pendingCopyFile(config);
+  try {
+    const copy = await copyArchive(root, instanceId, archive, keep);
+    rmSync(pending, { force: true });
+    return copy;
+  } catch (error) {
+    writeFileSync(pending, `${path.basename(archive)}\n`, { mode: 0o600 });
+    throw new BackupError(`${archive} is saved, but not copied: ${errorMessage(error)}`);
+  }
+}
+
+/** The archive whose copy failed, while it still exists and copies are wanted. */
+function pendingCopy(config: Config): string | undefined {
+  const pending = pendingCopyFile(config);
+  if (!config.backupCopyDir || !existsSync(pending)) return undefined;
+  const name = readFileSync(pending, "utf8").trim();
+  return listArchives(config).find((file) => path.basename(file) === name);
+}
+
+function instanceIdOf(db: Db): string | null {
+  return (
+    db.query<{ value: string }, []>("SELECT value FROM schema_meta WHERE key = 'instance_id'").get()?.value ?? null
+  );
+}
+
 /**
  * The backup the service makes every day, and `update` makes first: write an
- * archive, read it back in full, copy it to BACKUP_COPY_DIR, and only then drop
- * old ones. An archive that does not verify is deleted and never replaces a good one.
+ * archive, read it back in full, drop old ones, and copy it to BACKUP_COPY_DIR.
+ * An archive that does not verify is deleted and never replaces a good one.
  */
 export async function managedBackup(config: Config, passphrase: string | undefined): Promise<ManagedBackup> {
   sweepLeftovers(config.backupsDir);
@@ -129,16 +168,19 @@ export async function managedBackup(config: Config, passphrase: string | undefin
     rmSync(result.out, { force: true });
     throw new BackupError(`the new backup did not verify and was deleted: ${errorMessage(error)}`);
   }
-  const keep = Math.max(1, config.backupKeep);
+  // With 0 there are no daily backups, so every archive here was made by hand or for an update.
+  const keep = config.backupKeep > 0 ? config.backupKeep : Number.POSITIVE_INFINITY;
+  // Before the copy: a disk that stays away must not let the archives here pile up.
+  const pruned = prune(listArchives(config), keep, result.out);
   const copy = config.backupCopyDir
-    ? copyArchive(config.backupCopyDir, result.manifest.instanceId, result.out, keep)
+    ? await copyOrRemember(config, config.backupCopyDir, result.manifest.instanceId, result.out, keep)
     : null;
   return {
     out: result.out,
     bytes: result.bytes,
     encrypted: result.manifest.encrypted,
     copy,
-    pruned: prune(listArchives(config), keep, result.out),
+    pruned,
     warnings: result.warnings,
   };
 }
@@ -197,9 +239,12 @@ export async function backupTick(opts: {
   const { db, config, signal } = opts;
   if (config.backupKeep === 0) return "off";
   const age = latestBackupAge(config);
-  if (age !== null && age < BACKUP_EVERY_MS) return "fresh";
+  const uncopied = age !== null && age < BACKUP_EVERY_MS ? pendingCopy(config) : undefined;
+  if (age !== null && age < BACKUP_EVERY_MS && !uncopied) return "fresh";
   try {
-    await (opts.run ?? backupInChild)(signal);
+    if (uncopied && config.backupCopyDir)
+      await copyOrRemember(config, config.backupCopyDir, instanceIdOf(db), uncopied, config.backupKeep);
+    else await (opts.run ?? backupInChild)(signal);
     log.info("backup.done", { latest: listArchives(config)[0] ?? null });
     return "done";
   } catch (error) {

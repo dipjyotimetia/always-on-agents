@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb } from "../src/core/db.js";
 import { inspectSchema, SCHEMA_VERSION, SchemaMismatchError, storedSchemaVersion } from "../src/core/schema-version.js";
+import { databaseSummary } from "../src/cli/data.js";
+import { databaseCheck } from "../src/cli/doctor.js";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { claimPendingBatch, insertEvent } from "../src/inbox/store.js";
 import { readPassphrase } from "../src/ops/backup/crypto.js";
@@ -332,6 +334,20 @@ describe("backup and restore", () => {
     await restoreBackup({ config: target, input: out, force: true });
     expect(readFileSync(path.join(target.workspaceDir, "work.txt"), "utf8")).toBe("workspace file\n");
     expect(existsSync(path.join(target.workspaceDir, "old.txt"))).toBe(false);
+  });
+
+  it("replaces a damaged database, which doctor explains", async () => {
+    const { config } = await seed();
+    const { out } = await createBackup({ config });
+    for (const suffix of ["-wal", "-shm"]) rmSync(`${config.dbPath}${suffix}`, { force: true });
+    writeFileSync(config.dbPath, "this is not a database, whatever its name says".repeat(200));
+    expect(() => openDb(config.dbPath)).toThrow("is damaged");
+    const check = databaseCheck(databaseSummary(config));
+    expect(check).toMatchObject({ status: "fail", name: "Database" });
+    expect(check.fix).toContain(`nightporter restore ${out} --force`);
+    const restored = await restoreBackup({ config, input: out, force: true });
+    expect(restored.stopped).toBe(true);
+    expect(inspectSchema(config.dbPath, { integrity: true })).toMatchObject({ state: "current", integrity: ["ok"] });
   });
 
   it("rejects unsafe entry paths and writes nothing outside the target", async () => {

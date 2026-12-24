@@ -23,7 +23,7 @@ Operator login sessions are stripped from archives and cleared on restore. The d
 
 ## Daily backups
 
-`nightporter serve`, in every kind of installation, makes a backup when the newest one is a day old. It runs in its own process, and a new archive is read back and checked in full before older ones are deleted. The newest seven are kept (`BACKUP_KEEP`; `0` turns this off).
+`nightporter serve`, in every kind of installation, makes a backup when the newest one is a day old. It runs in its own process, and a new archive is read back and checked in full before older ones are deleted. The newest seven are kept (`BACKUP_KEEP`; `0` turns this off, and then nothing deletes archives but you).
 
 They are in `DATA_DIR/backups`, on the same disk as the agent. To survive a broken disk, also keep a copy elsewhere:
 
@@ -31,7 +31,7 @@ They are in `DATA_DIR/backups`, on the same disk as the agent. To survive a brok
 nightporter config set BACKUP_COPY_DIR=/mnt/backup-disk
 ```
 
-The folder must exist and be outside `DATA_DIR` and the workspace. When the disk is not mounted the backup fails with a message instead of filling the empty mount point. In Docker, mount the folder into the container first, writable for uid 10001.
+The folder must exist and be outside `DATA_DIR` and the workspace. When the disk is not mounted you get a message, and the empty mount point is not filled. The backup itself is still made and old ones still go; the agent tries the copy again every hour. In Docker, mount the folder into the container first, writable for uid 10001.
 
 Set `BACKUP_PASSPHRASE_FILE` to encrypt them. Without it, anyone who can read the archives can read the agent's memory, and the [vault key](#the-vault-key) is left out, so copy that separately if you use the vault.
 
@@ -135,6 +135,18 @@ A restore:
 | `STOP` | Created, unless `--no-stop` | Nothing runs or sends until you run `nightporter resume`. |
 
 It prints a summary: pending events, pending approvals, queued and uncertain outbox messages, active timers, whether the vault opens with the available key, where the previous data went, and what to do next.
+
+### When the database is damaged
+
+A disk fault or a power cut can leave a `runtime.db` that SQLite cannot read. The agent then does not start, and logs `the database ... is damaged`. `nightporter doctor` names the newest backup and the command to restore it. Stop the agent first, so that it does not start again halfway:
+
+```bash
+nightporter service stop
+nightporter restore ~/.nightporter/data/backups/backup-<time>.npbak --force
+nightporter service start && nightporter resume
+```
+
+The damaged file is kept in `pre-restore-<time>/`.
 
 ### Restore natively
 

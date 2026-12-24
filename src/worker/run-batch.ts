@@ -117,10 +117,30 @@ export async function runBatch(run: BatchRun): Promise<BatchResult> {
       const outcome = tally.committed?.type ?? endedAs(run, tally);
       const cost = costMicros(tally.costUsd) / 1_000_000;
       describeRun(runSpan, tally, outcome, cost);
-      recordRunMetric({ outcome, agent: tally.agent, engine }, Date.now() - started, cost);
+      const ms = Date.now() - started;
+      recordRunMetric({ outcome, agent: tally.agent, engine }, ms, cost);
+      logRun(run, tally, outcome, ms, cost);
       return tally.failed ? "failed" : "done";
     },
   );
+}
+
+/** One line for each run, without anything it read or wrote. */
+function logRun(run: BatchRun, tally: Tally, outcome: string, ms: number, cost: number): void {
+  const { committed, tokensIn, tokensOut } = tally;
+  const error = tally.error ?? (committed ? stringField(committed, "error") : undefined);
+  log[tally.failed ? "warn" : "info"](tally.failed ? "run.failed" : "run.finished", {
+    sessionKey: run.sessionKey,
+    events: run.batch.map((event) => event.id),
+    sources: [...new Set(run.batch.map((event) => event.source))],
+    agent: tally.agent,
+    outcome,
+    ms,
+    tokensIn,
+    tokensOut,
+    costUsd: cost,
+    ...(tally.failed && error ? { error: error.slice(0, 300) } : {}),
+  });
 }
 
 /** How a run that committed no outcome ended. */

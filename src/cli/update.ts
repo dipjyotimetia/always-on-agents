@@ -4,6 +4,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadConfig, type Config } from "../core/config.js";
 import { openDb } from "../core/db.js";
+import { SchemaMismatchError } from "../core/schema-version.js";
 import { appVersion, packaging } from "../core/version.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { managedBackup } from "../ops/auto-backup.js";
@@ -35,6 +36,8 @@ export interface UpdateOptions {
   rollback?: boolean;
   /** Run by the nightly timer: skip a version that failed before, and report through the agent's own messages. */
   scheduled?: boolean;
+  /** Run by the version before, only to report the update: see tellUpdated. */
+  updatedFrom?: string;
 }
 
 /** Everything that touches the network, the service or the executable, so tests can replace it. */
@@ -91,10 +94,27 @@ function tellOperator(config: Config, body: string, key: string): void {
   }
 }
 
+const updatedMessage = (from: string, to: string): [body: string, key: string] => [
+  `I updated from ${from} to ${to}.`,
+  `updated:${from}:${to}`,
+];
+
+/** This build cannot write to a database that the new one has moved to another format, so then the new one says it. */
+function tellUpdated(config: Config, executable: string, from: string, to: string): void {
+  try {
+    tellOperator(config, ...updatedMessage(from, to));
+  } catch (error) {
+    if (!(error instanceof SchemaMismatchError)) throw error;
+    const { exitCode } = Bun.spawnSync([executable, "update", "--updated-from", from], { stdout: "ignore" });
+    if (exitCode !== 0) console.error("The update went through, but the message about it could not be sent.");
+  }
+}
+
 export async function updateCommand(options: UpdateOptions, overrides: Partial<UpdateDeps> = {}): Promise<void> {
   const deps = { ...defaults, ...overrides };
   const current = appVersion();
   if (options.rollback) return rollbackCommand(deps);
+  if (options.updatedFrom) return tellOperator(loadConfig(), ...updatedMessage(options.updatedFrom, current));
 
   const latest = await deps.latest();
   if (!latest) {
@@ -138,8 +158,7 @@ export async function updateCommand(options: UpdateOptions, overrides: Partial<U
     }
     throw error;
   }
-  if (options.scheduled)
-    tellOperator(config, `I updated from ${current} to ${latest}.`, `updated:${current}:${latest}`);
+  if (options.scheduled) tellUpdated(config, executable, current, latest);
 }
 
 /** Downloads that an interrupted update left behind. Call with the update lock held. */
@@ -182,10 +201,11 @@ async function install(
     swapIn(executable, next);
     if (managed && !(await deps.restart(config))) {
       restorePrevious(executable);
-      const dataBack = copy !== undefined && putDatabaseBack(config.dbPath, copy);
+      // First, so that whatever goes wrong next, the nightly update does not try this version again.
       writeFileSync(statePath(config), `${JSON.stringify({ failed: latest, at: new Date().toISOString() })}\n`, {
         mode: 0o600,
       });
+      const dataBack = copy !== undefined && putDatabaseBack(config.dbPath, copy);
       const recovered = await deps.restart(config);
       throw new UpdateError(
         `${latest} did not start, so ${current} was put back${dataBack ? " with the data from just before the update" : ""}${recovered ? " and is running" : ", but it is not running either; see `nightporter service logs`"}`,

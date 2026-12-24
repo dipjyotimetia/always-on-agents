@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Config } from "../../core/config.js";
 import { openDb } from "../../core/db.js";
 import { replaceKeyFile, vaultKeyPath } from "../../core/sealed-file.js";
-import { SCHEMA_VERSION } from "../../core/schema-version.js";
+import { isDamaged, SCHEMA_VERSION } from "../../core/schema-version.js";
 import { reclaimStaleRunning } from "../../inbox/store.js";
 import { markSendingUncertain } from "../../outbox/store.js";
 import { expireDeferredCalls } from "../../permissions/defer.js";
@@ -80,6 +80,10 @@ export function liveLeases(dbPath: string, now = new Date()): LiveLease[] {
     return db
       .query<LiveLease, [string]>("SELECT inbox_id, owner, expires_at FROM leases WHERE expires_at > ?")
       .all(now.toISOString());
+  } catch (error) {
+    // Nothing can run on a damaged database, and a restore must be able to replace it.
+    if (isDamaged(error)) return [];
+    throw error;
   } finally {
     db.close();
   }

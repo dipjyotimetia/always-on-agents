@@ -24,6 +24,16 @@ export class SchemaMismatchError extends Error {
   }
 }
 
+/** SQLite cannot make sense of the file, so only a backup helps. */
+export function isDamaged(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^SQLITE_(NOTADB|CORRUPT)/.test(error.code)
+  );
+}
+
 export function storedSchemaVersion(db: Database): number {
   return db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
 }

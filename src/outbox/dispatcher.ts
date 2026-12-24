@@ -8,6 +8,7 @@ import { claimPendingOutbox, finishOutboxAttempt, reclaimStaleSending } from "./
 import { countIncident } from "../ops/telemetry/metrics.js";
 import { span } from "../ops/telemetry/spans.js";
 import type { Health } from "../ops/health.js";
+import { log } from "../ops/log.js";
 import { errorMessage } from "../util/errors.js";
 import { neverConnected } from "../util/failures.js";
 
@@ -147,6 +148,11 @@ export async function runDispatcher(opts: {
                 traced.set({ "nightporter.outbox.status": "uncertain" });
                 traced.fail("Delivery outcome unknown", "delivery_uncertain");
                 countIncident("nightporter.delivery.failures", { channel: row.channel });
+                log.warn("delivery.uncertain", {
+                  id: row.id,
+                  channel: row.channel,
+                  error: errorMessage(error).slice(0, 300),
+                });
                 finishOutboxAttempt(db, row, {
                   type: "uncertain",
                   reason: "No definitive acknowledgement. Check the receiver.",
@@ -162,6 +168,13 @@ export async function runDispatcher(opts: {
               traced.set({ "nightporter.outbox.status": retry ? "retry" : "failed" });
               traced.fail(reason, "delivery_failed");
               countIncident("nightporter.delivery.failures", { channel: row.channel });
+              log[retry ? "warn" : "error"]("delivery.failed", {
+                id: row.id,
+                channel: row.channel,
+                attempt: row.attempts,
+                retry,
+                error: reason.slice(0, 300),
+              });
               finishOutboxAttempt(db, row, { type: "failed", reason, retry, refusals });
               return false;
             } finally {
