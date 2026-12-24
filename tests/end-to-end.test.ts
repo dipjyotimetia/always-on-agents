@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { freePort } from "../scripts/lib/free-port.js";
 import { recordOrEmpty, stringField } from "../src/util/json.js";
+import { startOauthMcp } from "./helpers/oauth-mcp.js";
 import { type ScriptedModel, startScriptedModel } from "./helpers/scripted-model.js";
 
 const CLI = path.resolve(import.meta.dir, "..", "src/cli.ts");
@@ -337,5 +338,48 @@ describe("the installed agent", () => {
     await serve();
     await signIn(); // A restore signs everyone out.
     expect((await rows("sessions")).map((row) => row["sessionKey"])).toContain("ui:keep");
+  }, 90_000);
+
+  it("signs in to an MCP server, and keeps the sign-in through expired tokens and an outage", async () => {
+    const shelf = startOauthMcp();
+    try {
+      const settings = { name: "shelf", url: shelf.url, authType: "oauth" };
+      const { server } = await api("mcp/servers", settings);
+      const id = stringField(recordOrEmpty(server), "id") ?? "";
+      const connect = async () => {
+        const { url } = await api("mcp/oauth/start", { id });
+        return await (await fetch(String(url))).text();
+      };
+      let asked = 0;
+      const count = async () => {
+        // One request that calls the tool, and one with its result.
+        const before = model.requests.length;
+        await send(`ui:books-${++asked}`, "CALL mcp_shelf__count_books {}\nSAY Counted.");
+        return await until("answer", () => model.requests.length >= before + 2 && model.toolResults().join());
+      };
+      const problem = async () => recordOrEmpty(recordOrEmpty(await api("dashboard"))["mcp"])["servers"];
+
+      expect(await connect()).toContain("Connected shelf");
+      expect(await count()).toContain("There are 41 books.");
+
+      shelf.end();
+      expect(await count()).toContain("There are 41 books.");
+      expect(shelf.grants).toEqual(["authorization_code", "refresh_token"]);
+
+      shelf.end();
+      shelf.down = 502;
+      expect(await count()).toContain("not available");
+      expect(JSON.stringify(await problem())).toContain("you need not sign in again");
+      shelf.down = undefined;
+      expect(await count()).toContain("There are 41 books.");
+
+      shelf.end({ refresh: true });
+      expect(await count()).toContain("not available");
+      expect(JSON.stringify(await problem())).toContain("Connect this server from the control UI");
+      expect(await connect()).toContain("Connected shelf");
+      expect(await count()).toContain("There are 41 books.");
+    } finally {
+      await shelf.stop();
+    }
   }, 90_000);
 });

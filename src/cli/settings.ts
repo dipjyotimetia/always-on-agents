@@ -217,12 +217,20 @@ function leavesData(changes: ReadonlyMap<string, string | undefined>): string | 
   return `note: the agent starts empty in ${to}. Its conversations, memory, password and other data stay in ${from}. To take them along, set DATA_DIR back, stop the agent, delete ${to} if it is there and empty, move the folder to that place, and then set DATA_DIR again.`;
 }
 
+/** Two settings that need each other cannot be saved one after the other, whichever comes first. */
+function otherHalf(problem: string, changes: ReadonlyMap<string, string | undefined>): string {
+  const [, missing] = /^(?:Set )?([A-Z][A-Z0-9_]+) (?:is required when|\(or [A-Z_]+\) with) /.exec(problem) ?? [];
+  if (missing === undefined || changes.has(missing)) return "";
+  return `. Give both at once: nightporter config set ${[...changes.keys(), missing].join(" ")}`;
+}
+
 /** Save CHANGES only if the runtime can start with them, so a typo is caught here and not at the next restart. */
 export async function applySettings(changes: ReadonlyMap<string, string | undefined>): Promise<void> {
   const file = settingsFile();
   const problem = loadError(changes);
   // A setting that was already wrong must not block fixing another one.
-  if (problem && problem !== loadError(new Map())) throw new Error(`not saved: ${problem}`);
+  if (problem && problem !== loadError(new Map()))
+    throw new Error(`not saved: ${problem}${otherHalf(problem, changes)}`);
   assertSameKey(changes);
   // The runtime starts with one that does not work, and then every backup fails.
   const unusable =

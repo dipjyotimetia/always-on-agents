@@ -6,7 +6,7 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import type { Db } from "../core/db.js";
-import { InteractiveOAuthProvider } from "./auth.js";
+import { InteractiveOAuthProvider, registeredBefore } from "./auth.js";
 import { beginEnterpriseSignIn, finishEnterpriseSignIn } from "./enterprise.js";
 import { mcpFetch } from "./fetch.js";
 import { McpConfigError } from "./protocol.js";
@@ -23,6 +23,8 @@ import {
 
 /** The sign-in an operator does in the browser, from the button to the callback. */
 
+const REGISTRATION_TRUSTED_MS = 10 * 60_000;
+
 export async function beginOauth(
   db: Db,
   id: string,
@@ -37,8 +39,12 @@ export async function beginOauth(
     if (server.authType === "enterprise")
       return { url: (await beginEnterpriseSignIn(db, server, redirectUri, fetchFn)).href };
     const challenge = await challengeOf(server, fetchFn);
+    // A service that no longer knows this client says so to the browser, not here. So after a sign-in
+    // that did not finish, the next one registers again, unless that was only just done.
+    const { oauthState, client } = readPersistedAuth(db, id);
+    const forget = Boolean(oauthState) && registeredBefore(client, Date.now() - REGISTRATION_TRUSTED_MS);
     // Found again for every sign-in: the server may have moved to another service.
-    persist(db, server, { discovery: null });
+    persist(db, server, { discovery: null, ...(forget ? { client: null } : {}) });
     let url: URL | undefined;
     const provider = new InteractiveOAuthProvider(db, server, redirectUri, (address) => {
       url = address;

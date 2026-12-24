@@ -20,7 +20,7 @@ export const NEW_DATABASE = "<!-- nightporter:new-database -->";
 
 const FIRST_CHECK_MS = 60_000;
 const CHECK_EVERY_MS = 6 * 3_600_000;
-/** GitHub allows 60 requests an hour from one address without an account, and a check takes two. */
+/** GitHub's API allows 60 requests an hour from one address without an account, and a check takes one. */
 const MIN_BETWEEN_MS = 60_000;
 /** By then a nightly update has installed it, so only those who update by hand get the message. */
 const TELL_AFTER_MS = 26 * 3_600_000;
@@ -119,16 +119,25 @@ export class ReleaseWatcher {
     try {
       // "Latest" is set only after a release was downloaded and verified in public, so it decides.
       const latest = await latestVersion(this.fetcher);
-      const releases = latest === undefined ? [] : await listReleases(this.fetcher);
       this.latest = latest;
+      this.checkedAt = now;
+      const releases = latest === undefined ? [] : await this.notes();
       this.releases = releases.filter(
         (release) => latest !== undefined && compareVersions(release.version, latest) <= 0,
       );
-      this.checkedAt = now;
       this.error = null;
     } catch (error) {
       this.error = errorMessage(error).slice(0, 300);
       log.warn("update.check_failed", { error: this.error });
+    }
+  }
+
+  /** The notes come from GitHub's API, which may refuse this address while the version itself is known. */
+  private async notes(): Promise<Release[]> {
+    try {
+      return await listReleases(this.fetcher);
+    } catch (error) {
+      throw new Error(`the release notes could not be read: ${errorMessage(error)}`, { cause: error });
     }
   }
 

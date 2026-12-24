@@ -78,14 +78,14 @@ describe("release watcher", () => {
     body: `${releaseNotes({ summary: `About ${version}`, changes: "- x", first: false, newDatabase })}\n## Downloads\ntable`,
     ...rest,
   });
-  const github = (latest: string | undefined, releases: object[]) => (url: string) =>
-    Promise.resolve(
-      url.endsWith("/latest")
-        ? latest
-          ? Response.json({ tag_name: `v${latest}` })
-          : new Response("", { status: 404 })
-        : Response.json(releases),
-    );
+  const github = (latest: string | undefined, releases: object[]) => (url: string) => {
+    if (!url.endsWith("/latest")) return Promise.resolve(Response.json(releases));
+    const page = new Response(null);
+    Object.defineProperty(page, "url", {
+      value: url.replace("/latest", latest === undefined ? "" : `/tag/v${latest}`),
+    });
+    return Promise.resolve(page);
+  };
   const watcher = (version: string, fetcher: ReturnType<typeof github>, packaging: UpdateStatus["packaging"]) =>
     new ReleaseWatcher(db, config, fetcher, {
       version,
@@ -159,7 +159,16 @@ describe("release watcher", () => {
     up = false;
     const status = await flaky.check(now + DAY);
     expect(status).toMatchObject({ latest: "0.2.0", available: true, checkedAt: new Date(now).toISOString() });
-    expect(status.error).toContain("limiting requests");
+    expect(status.error).toContain("HTTP 403");
+  });
+
+  it("knows of a new release also while GitHub's API refuses this address", async () => {
+    const page = github("0.2.0", []);
+    const limited = (url: string) =>
+      url.includes("api.github.com") ? Promise.resolve(new Response("", { status: 403 })) : page(url);
+    const status = await watcher("0.1.0", limited, "executable").check(now);
+    expect(status).toMatchObject({ latest: "0.2.0", available: true, checkedAt: new Date(now).toISOString() });
+    expect(status.error).toContain("release notes could not be read: GitHub is limiting requests");
   });
 
   it("says that nothing has been released", async () => {

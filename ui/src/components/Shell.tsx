@@ -332,7 +332,13 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
     if (!open && el.open) el.close();
   }, [open]);
   return (
-    <dialog ref={dialog} className="dialog" aria-labelledby="help-title" onClose={onClose}>
+    <dialog
+      ref={dialog}
+      className="dialog"
+      aria-labelledby="help-title"
+      // The browser sends this a moment after closing, when the help may be open again.
+      onClose={(event) => (event.currentTarget.open ? undefined : onClose())}
+    >
       <div className="dialog-body">
         <h2 id="help-title">Keyboard shortcuts</h2>
         <table className="table shortcuts">

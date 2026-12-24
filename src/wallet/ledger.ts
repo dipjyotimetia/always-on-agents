@@ -78,7 +78,8 @@ export function inboxAccount(inboxId: string): string {
 }
 
 export function accountId(value: string): string {
-  if (!ACCOUNT.test(value)) throw new LedgerError("invalid", "invalid wallet account");
+  if (!ACCOUNT.test(value))
+    throw new LedgerError("invalid", "invalid wallet account; the agent's own is inbox:default");
   return value;
 }
 

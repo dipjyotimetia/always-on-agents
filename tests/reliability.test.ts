@@ -28,7 +28,7 @@ import { createDeferredCall, expireDeferredCalls, getDeferredCall, submitApprova
 import { DEFAULT_POLICY, evaluatePolicy } from "../src/policy/policy.js";
 import { policyVerdict } from "../src/agent/verdict.js";
 import { untrustedGitDir } from "../src/tools/git-safety.js";
-import { checkpoint, describeCheckpoint, listCheckpoints, rollback } from "../src/tools/checkpoint.js";
+import { checkpoint, describeCheckpoint, diffCheckpoint, listCheckpoints, rollback } from "../src/tools/checkpoint.js";
 import { executeSystemTool } from "../src/agent/system-tools.js";
 import { McpManager } from "../src/tools/mcp.js";
 import { runCommand } from "../src/tools/sandbox.js";
@@ -436,6 +436,34 @@ describe("a workspace with files the agent cannot use", () => {
     expect(readFileSync(file("project/plan.md"), "utf8")).toBe("v1");
   });
 
+  it("saves the rest of the workspace beside a huge file, and does not lose that file either", async () => {
+    // The size is only claimed, not written.
+    const grow = (name: string) => truncateSync(file(name), 1024 ** 3 + 1);
+    writeFileSync(file("plan.md"), "v1");
+    writeFileSync(file("log[1].bin"), "small");
+    const id = (await checkpoint(runtime.config, "small")) ?? "none";
+    writeFileSync(file("film.mp4"), "");
+    for (const name of ["film.mp4", "log[1].bin"]) grow(name);
+    const [written = ""] = await results(call("write_file", { path: "plan.md", content: "v2" }));
+    const later = /checkpoint ([0-9a-f]+), without/.exec(written)?.[1] ?? "none";
+    expect(written).toContain(", without film.mp4 (over 1 GB), log[1].bin (over 1 GB))");
+
+    // Not deleted, as git sees it once it is left out.
+    expect(await diffCheckpoint(runtime.config, id)).toMatch(/plan\.md[^]+log\[1\]\.bin is now over 1 GB$/);
+    const { files, patch } = await describeCheckpoint(runtime.config, id);
+    expect(files.map((item) => [item.path, item.change])).toEqual([
+      ["log[1].bin", "changed"],
+      ["plan.md", "changed"],
+    ]);
+    expect(patch).not.toContain("deleted");
+
+    await expect(rollback(runtime.config, id)).rejects.toThrow("not in a checkpoint: log[1].bin");
+    await rollback(runtime.config, id, "plan.md");
+    expect(readFileSync(file("plan.md"), "utf8")).toBe("v1");
+    expect((await rollback(runtime.config, later)).savedAs).toBeString();
+    expect(statSync(file("film.mp4")).size).toBeGreaterThan(1024 ** 3);
+  });
+
   it("keeps saving the files of a repository that has become too large for more", async () => {
     repository("project");
     writeFileSync(file("project/plan.md"), "v1");
@@ -599,6 +627,21 @@ describe("a workspace with files the agent cannot use", () => {
     await checkpoint(runtime.config, "first");
     const store = path.join(runtime.config.checkpointsDir, "store.git");
     const lock = path.join(store, "index.lock");
+    // Killed a moment ago, together with the git that took the lock; that one is gone, and another one is not.
+    const running = (pid: number) => path.join(store, `running-${pid}`);
+    const seconds = (ago: number) =>
+      utimesSync(lock, new Date(Date.now() - ago * 1000), new Date(Date.now() - ago * 1000));
+    for (const [pid, saved] of [
+      [process.pid, false],
+      [999_999_999, true],
+    ] as const) {
+      writeFileSync(lock, "");
+      seconds(5);
+      writeFileSync(running(pid), "");
+      expect((await checkpoint(runtime.config, "after a kill")) !== undefined).toBe(saved);
+      expect(existsSync(running(pid))).toBe(!saved);
+      rmSync(running(pid), { force: true });
+    }
     writeFileSync(lock, "");
     setTimeout(() => rmSync(lock), 300);
     writeFileSync(file("a.md"), "two");

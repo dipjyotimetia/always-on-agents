@@ -27,7 +27,7 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 ### Overview
 
-What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, plugins, MCP servers or webhooks that do not work, and Discord or email when the connection is lost for more than two minutes or refused. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
+What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, plugins, MCP servers or webhooks that do not work, a `policy.json` that cannot be loaded, and Discord or email when the connection is lost for more than two minutes or refused. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
 In the terminal: `nightporter metrics`.
 
@@ -139,7 +139,7 @@ Connecting a service takes a minute:
 
 ### Usage
 
-Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it.
+Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it. A run first reserves `MAX_BUDGET_USD_PER_RUN` ($2), so with less than that in the wallet no run starts, and every screen says so.
 
 In the terminal: `nightporter usage 7`.
 

@@ -58,6 +58,18 @@ describe("commands on DATA_DIR", () => {
   });
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", env: env() });
 
+  it("does not say that a plugin runs well, which only the running agent knows", () => {
+    mkdirSync(path.join(dir, "data", "plugins"), { recursive: true });
+    const parts = "poll: { everySeconds: 300, async run() { throw new Error('down'); } }";
+    writeFileSync(
+      path.join(dir, "data", "plugins", "watch.js"),
+      `export default { apiVersion: 1, name: "watch", description: "d", instruction: "i", settings: { parse: (v) => v }, setup: () => ({ ${parts} }) };`,
+    );
+    writeFileSync(path.join(dir, "data", "plugins.json"), '{"plugins":{"watch":{}}}');
+    const listed: unknown = tryParseJson(run("plugin", "list").stdout);
+    expect(Array.isArray(listed) ? listed[0] : listed).toMatchObject({ name: "watch", state: "loads", error: null });
+  });
+
   it("print JSON when piped", () => {
     expect(run("routine", "save", "daily", "3600", "say hello").status).toBe(0);
     const listed = run("routine", "list");

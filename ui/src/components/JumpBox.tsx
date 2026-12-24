@@ -162,7 +162,13 @@ export function JumpBox({ open, onClose, navigate }: { open: boolean; onClose():
     if (!open && el.open) el.close();
   }, [open]);
   return (
-    <dialog ref={dialog} className="dialog jump-dialog" aria-label="Jump to" onClose={onClose}>
+    <dialog
+      ref={dialog}
+      className="dialog jump-dialog"
+      aria-label="Jump to"
+      // The browser sends this a moment after closing, when the box may be open again.
+      onClose={(event) => (event.currentTarget.open ? undefined : onClose())}
+    >
       {open ? (
         <Search
           onClose={onClose}

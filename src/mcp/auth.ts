@@ -16,7 +16,7 @@ import { isRecord } from "../util/json.js";
 import { EnterpriseProvider } from "./enterprise.js";
 import { CLIENT_NAME, McpConfigError } from "./protocol.js";
 import { quiet } from "./sdk-options.js";
-import { persist, readTokens, rememberTokens } from "./sign-in-state.js";
+import { persist, readTokens, RENEW_LATER, rememberTokens } from "./sign-in-state.js";
 import { readPersistedAuth, type RuntimeMcpServer } from "./store.js";
 
 /** How each auth type gives the SDK its token. */
@@ -119,8 +119,13 @@ export function clientMetadataFor(redirectUri: string, withSecret: boolean) {
   };
 }
 
-/** The registration an authorization server gave, and the redirect address it holds for. */
-type RegisteredClient = StoredOAuthClientInformation & { registeredRedirect: string };
+/** The registration an authorization server gave, the redirect address it holds for, and when that was. */
+type RegisteredClient = StoredOAuthClientInformation & { registeredRedirect: string; registeredAt?: number };
+
+/** Whether a stored registration is from before a time in ms; one without a time is. */
+export function registeredBefore(client: unknown, time: number): boolean {
+  return isRegisteredClient(client) && (client.registeredAt ?? 0) < time;
+}
 
 function isRegisteredClient(value: unknown): value is RegisteredClient {
   if (!isRecord(value)) return false;
@@ -170,7 +175,8 @@ export class InteractiveOAuthProvider implements OAuthClientProvider {
 
   /** The first step of a new sign-in. A run must not take it: it would replace the state and verifier of one in progress. */
   state(): string {
-    if (!this.#onRedirect) throw new McpConfigError(CONNECT_FIRST);
+    // The SDK gets here also when the service did not answer; a refresh token that was refused is gone by then.
+    if (!this.#onRedirect) throw new McpConfigError(this.tokens()?.refresh_token ? RENEW_LATER : CONNECT_FIRST);
     const value = randomUUID();
     persist(this.#db, this.#server, { oauthState: value });
     return value;
@@ -201,7 +207,7 @@ export class InteractiveOAuthProvider implements OAuthClientProvider {
     const { client } = readPersistedAuth(this.#db, this.#server.id);
     if (!isRegisteredClient(client) || client.registeredRedirect !== this.#redirect) return undefined;
     if (issuer !== undefined && client.issuer !== issuer) return undefined;
-    const { registeredRedirect: _redirect, ...information } = client;
+    const { registeredRedirect: _redirect, registeredAt: _at, ...information } = client;
     const { client_secret_expires_at: expires } = recordOf(information);
     if (typeof expires === "number" && expires > 0 && expires * 1000 <= Date.now()) return undefined;
     return information;
@@ -209,7 +215,9 @@ export class InteractiveOAuthProvider implements OAuthClientProvider {
 
   saveClientInformation(information: StoredOAuthClientInformation): void {
     if (this.#server.clientId && !this.clientMetadataUrl) return;
-    persist(this.#db, this.#server, { client: { ...information, registeredRedirect: this.#redirect } });
+    persist(this.#db, this.#server, {
+      client: { ...information, registeredRedirect: this.#redirect, registeredAt: Date.now() },
+    });
   }
 
   tokens(): StoredOAuthTokens | undefined {

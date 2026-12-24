@@ -13,7 +13,7 @@ import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { createIngressServer } from "../src/http/server.js";
 import { insertEvent } from "../src/inbox/store.js";
 import { telemetryStatus } from "../src/ops/telemetry/status.js";
-import { flushTelemetry } from "../src/ops/telemetry/state.js";
+import { exportResults, flushTelemetry } from "../src/ops/telemetry/state.js";
 import { span } from "../src/ops/telemetry/spans.js";
 import { expandEnv } from "../src/tools/mcp.js";
 import { RUNTIME_SECRET_ENV, runCommand, scrubbedEnv } from "../src/tools/sandbox.js";
@@ -389,6 +389,22 @@ describe("telemetry", () => {
     const events = current.db.query<{ status: string }, []>("SELECT status FROM events").all();
     expect(events.map((event) => event.status)).toEqual(["done"]);
     expect(current.db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM outbox").get()?.c).toBe(1);
+  });
+
+  it("reports spans that a receiver answers 200 to and does not take", async () => {
+    const full = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => Response.json({ partialSuccess: { rejectedSpans: "3", errorMessage: "over the quota" } }),
+    });
+    try {
+      await runEvent(telemetryConfig({ otelTracesEndpoint: `${full.url.href}v1/traces` }));
+      const { otlp, langfuse } = exportResults();
+      expect(otlp).toMatchObject({ ok: false, status: 200, error: "3 rejected: over the quota" });
+      expect(langfuse).toMatchObject({ ok: true });
+    } finally {
+      await full.stop(true);
+    }
   });
 
   it("links the run to the POST /events trace that the caller started", async () => {

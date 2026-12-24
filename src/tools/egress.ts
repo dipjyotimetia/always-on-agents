@@ -7,6 +7,7 @@ import type { Duplex } from "node:stream";
 import { proxyFor } from "../core/proxy.js";
 import { assertPublicUrl } from "./web.js";
 import { errorMessage } from "../util/errors.js";
+import { neverConnected } from "../util/failures.js";
 
 /**
  * The only way out for the browser, and for commands held to a list of hosts. Chromium sends every connection through this
@@ -23,6 +24,8 @@ export type EgressProxy = {
 };
 
 const CONNECT_TIMEOUT_MS = 20_000;
+/** 403 is what may not be reached. A name that does not resolve is no reason to change the list of hosts. */
+const refusal = (error: unknown) => (neverConnected(error) ? "502 Bad Gateway" : "403 Forbidden");
 /** Headers meant for one hop, never passed on. */
 const HOP_HEADERS = ["proxy-authorization", "proxy-connection", "connection", "keep-alive", "te", "trailer"];
 
@@ -104,7 +107,7 @@ export async function startEgressProxy(allowPrivate: boolean, gate?: EgressGate)
         response.on("close", () => outgoing.destroy());
         request.pipe(outgoing);
       })
-      .catch((error: unknown) => refuse(403, errorMessage(error)));
+      .catch((error: unknown) => refuse(Number.parseInt(refusal(error), 10), errorMessage(error)));
   });
 
   server.on("connect", (request: http.IncomingMessage, client: Duplex, head: Buffer): void => {
@@ -120,7 +123,8 @@ export async function startEgressProxy(allowPrivate: boolean, gate?: EgressGate)
     }
     void (async () => {
       const url = new URL(`https://${request.url ?? ""}`);
-      const addresses = await check(url);
+      const addresses = await check(url).catch((error: unknown) => refuse(refusal(error)));
+      if (!addresses) return;
       const upstream = proxyFor(url);
       const remote = upstream ? await tunnel(upstream, url) : await connectFirst(addresses, Number(url.port || 443));
       if (client.destroyed) {
@@ -134,7 +138,7 @@ export async function startEgressProxy(allowPrivate: boolean, gate?: EgressGate)
       if (head.length) remote.write(head);
       remote.pipe(client);
       client.pipe(remote);
-    })().catch(() => refuse("403 Forbidden"));
+    })().catch(() => refuse("502 Bad Gateway"));
   });
 
   await new Promise<void>((resolve, reject) => {

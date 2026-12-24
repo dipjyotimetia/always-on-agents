@@ -73,6 +73,14 @@ describe("stdio servers", () => {
     if (method === "tools/list") return { result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } };
     if (method === "tools/call") return { result: { ...text("old"), isError: true } };`;
 
+  it("asks for progress reports, which is what lets a long call go on", async () => {
+    const local = script(`
+      if (method === "server/discover") return { error: { code: -32601, message: "no" } };
+      if (method === "tools/call") return { result: text(String(params._meta?.progressToken !== undefined)) };
+      ${older}`);
+    expect((await local.callTool("mcp__t__echo", {})).content).toBe("true");
+  });
+
   it.each([
     ["refuses the question", `if (method === "server/discover") return { error: { code: -32601, message: "no" } };`],
     ["exits on it", `if (method === "server/discover") process.exit(1);`],
