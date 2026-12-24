@@ -241,7 +241,8 @@ describe("Discord", () => {
           socket.close();
         }),
       },
-      () => {
+      (url) => {
+        if (!url.pathname.endsWith("/gateway/bot")) return Response.json([]);
         apiCalls++;
         return apiCalls === 2 ? new Response("down", { status: 503 }) : Response.json({ url: "wss://fresh" });
       },

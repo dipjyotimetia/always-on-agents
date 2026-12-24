@@ -190,6 +190,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `control-ui.test.ts` | Control API, goals and outreach routes, serving the built UI and its CSP, and Tailscale sign-in |
 | `ui-lib.test.ts` | The UI's SSE parser, live-feed reducer, hash routes, formatters, transcript builder, reconnect backoff and event batcher |
 | `screens.test.ts` | What the control UI's Webhooks, Checkpoints and Schedules screens call: saving and removing webhooks, comparing and restoring checkpoints, turning on the heartbeat, cancelling timers, and the notices on Overview |
+| `chat-connection.test.ts` | A lost connection to Discord: catching up on what was written on Discord meanwhile, against a [stand-in for Discord](../tests/helpers/fake-discord.ts) |
 | `secrets.test.ts` | Secret catalog, broker, redaction and use in runs |
 | `email.test.ts` | `send_external` arguments and the AgentMail connector |
 | `telemetry.test.ts` | Span tree, OTLP and Langfuse export, content capture, withholding of untrusted content, masking in content, names, session ids and errors, cost attributes after a fallback |
