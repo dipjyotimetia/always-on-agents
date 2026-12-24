@@ -800,6 +800,8 @@ export type BacklogMetrics = {
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;
+  /** What a run reserves from the wallet before it starts; with less than this left, none does. */
+  walletPerRunUsd: number;
   /** Tool calls in the last 24 hours that stood out as suspicious. */
   suspiciousCalls: number;
 };

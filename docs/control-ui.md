@@ -139,7 +139,7 @@ Connecting a service takes a minute:
 
 ### Usage
 
-Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it.
+Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it. A run first reserves `MAX_BUDGET_USD_PER_RUN` ($2), so with less than that in the wallet no run starts, and every screen says so.
 
 In the terminal: `nightporter usage 7`.
 

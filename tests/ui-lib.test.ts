@@ -566,6 +566,8 @@ describe("notices", () => {
     budgetReached: false,
     walletOpen: false,
     walletAvailableUsd: 0,
+    walletHeldUsd: 0,
+    walletPerRunUsd: 2,
     events: { dead: 2 },
     outboxFailed: 1,
     suspiciousCalls: 0,
@@ -705,6 +707,10 @@ describe("notices", () => {
       "budget",
     ]);
     expect(blockers(snapshot({ walletOpen: true })).map((item) => item.id)).toEqual(["wallet"]);
+    const left = snapshot({ walletOpen: true, walletAvailableUsd: 1.93 });
+    expect(blockers(left)[0]?.detail).toContain("reserves $2.00 first, and $1.93 is left");
+    // A run is on, and gives back what it does not spend.
+    expect(blockers(snapshot({ walletOpen: true, walletHeldUsd: 2 }))).toEqual([]);
   });
 });
 

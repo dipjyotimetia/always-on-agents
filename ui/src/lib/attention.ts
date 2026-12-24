@@ -6,7 +6,7 @@ import type {
   PublicElicitation,
   PublicMcpServer,
 } from "../../../src/http/ui/types.js";
-import { clock, dateTime, plural } from "./format.js";
+import { clock, dateTime, plural, usd } from "./format.js";
 import type { LiveStatus } from "./live-reducer.js";
 import { formatRoute, type Route } from "./route.js";
 
@@ -31,6 +31,8 @@ export type AttentionSource = {
     | "hourlyLimitReached"
     | "walletOpen"
     | "walletAvailableUsd"
+    | "walletHeldUsd"
+    | "walletPerRunUsd"
     | "events"
     | "outboxFailed"
     | "suspiciousCalls"
@@ -74,12 +76,13 @@ export function blockers(d: AttentionSource): Notice[] {
       href: link("usage"),
       action: "See usage",
     });
-  } else if (m.walletOpen && m.walletAvailableUsd <= 0) {
+    // What a run now holds may come back when it ends.
+  } else if (m.walletOpen && m.walletAvailableUsd + m.walletHeldUsd < m.walletPerRunUsd) {
     out.push({
       id: "wallet",
       tone: "bad",
-      title: "The spend wallet is empty.",
-      detail: "No run starts until you add funds.",
+      title: m.walletAvailableUsd > 0 ? "The spend wallet cannot cover another run." : "The spend wallet is empty.",
+      detail: `No run starts until you add funds. Each one reserves ${usd(m.walletPerRunUsd)} first, and ${usd(m.walletAvailableUsd)} is left.`,
       href: link("usage"),
       action: "Add funds",
     });

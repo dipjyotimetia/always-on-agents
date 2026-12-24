@@ -165,10 +165,13 @@ function assertRunning(config: Config): void {
 /** What keeps the agent from starting work, in words; undefined when nothing does. */
 export function whyBlocked(db: Db, config: Config): string | undefined {
   if (isStopped(config)) return "the agent is paused; `nightporter resume` lets it go on";
-  const { budgetReached, walletOpen, walletAvailableUsd } = getBacklogMetrics(db, config);
+  const metrics = getBacklogMetrics(db, config);
+  const { budgetReached, walletOpen, walletAvailableUsd, walletHeldUsd, walletPerRunUsd } = metrics;
   if (budgetReached)
     return "today's run or token limit is used up; work goes on at midnight UTC, or after you raise MAX_RUNS_PER_DAY or MAX_TOKENS_PER_DAY";
-  if (walletOpen && walletAvailableUsd <= 0) return "the spend wallet is empty; work goes on once you add funds";
+  // What a run now holds may come back when it ends.
+  if (walletOpen && walletAvailableUsd + walletHeldUsd < walletPerRunUsd)
+    return `the spend wallet has $${walletAvailableUsd.toFixed(2)} left, and each run reserves $${walletPerRunUsd.toFixed(2)} (MAX_BUDGET_USD_PER_RUN); work goes on once you add funds`;
   return undefined;
 }
 
