@@ -1,0 +1,70 @@
+name: Deep review
+
+# docs/development.md ("Claude on GitHub") explains the setup and the limits.
+on:
+  # Never pull_request_target: it would hand the secret to a fork's pull request.
+  pull_request:
+    branches: [main]
+    # Every push. It reviews only what changed since its last review.
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  deep-review:
+    name: Deep review
+    # The Claude plan is the owner's, for the owner's own work.
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20 # longer than the review's own limit of 10 minutes
+    concurrency:
+      group: deep-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write # post the comments
+    steps:
+      # Red, not green: a check that passed would look like a clean review.
+      - name: Check that the secret is there
+        env:
+          HAS_CREDENTIAL: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          if [ "$HAS_CREDENTIAL" != true ]; then
+            echo "::error::Not reviewed. Add the repository secret CLAUDE_CODE_OAUTH_TOKEN."
+            exit 1
+          fi
+      # deep-review has no release yet, and only a release contains the built action, so it is built from
+      # a pinned commit. The pull request itself is never checked out: the action reads it as git objects.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dipjyotimetia/deep-review
+          ref: 9a674046a617458bcc696ceccf129a2a563e1b51
+          path: deep-review
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - name: Build deep-review
+        working-directory: deep-review
+        run: bun install --frozen-lockfile --ignore-scripts && bun run build
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - name: Review
+        id: review
+        uses: ./deep-review
+        with:
+          github-token: ${{ github.token }}
+          provider: claude-code
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: Keep the report
+        if: ${{ !cancelled() && steps.review.outputs.report-path != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deep-review-report
+          path: ${{ steps.review.outputs.report-path }}
+          retention-days: 14
