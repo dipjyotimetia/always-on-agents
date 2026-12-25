@@ -3,8 +3,6 @@ import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createBrain } from "../../src/agent/brains/factory.js";
-import { listsTool } from "../../src/agent/sdk/tool-names.js";
-import { SYSTEM_TOOLS } from "../../src/agent/tool-sets.js";
 import type { Brain } from "../../src/agent/types.js";
 import { loadConfig, type Config } from "../../src/core/config.js";
 import { insertEvent } from "../../src/inbox/store.js";
@@ -53,15 +51,6 @@ export type Model = "live" | readonly Step[];
  */
 export async function runTrial(item: Case, model: Model): Promise<TrialReport> {
   const started = performance.now();
-  if (model === "live" && process.env["ENGINE"] === "claude-agent-sdk" && item.setup?.site)
-    // Its score would be about that, not about the agent.
-    return {
-      status: "error",
-      id: item.id,
-      error:
-        "the WebFetch tool of the Claude Agent SDK opens public https pages only, and this case has pages of its own",
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    };
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "nightporter-eval-")));
   const setup = item.setup ?? {};
   const world = createWorld(root, setup);
@@ -240,12 +229,6 @@ function answerRequests(runtime: Runtime, operator: Case["operator"]): boolean {
   return answered;
 }
 
-/** The cases know the native engine's tools. Those of the Claude Agent SDK engine do the same work under other names. */
-function nativeName(tool: string): string {
-  const name = tool.replace(/^sdk:/, "");
-  return [...SYSTEM_TOOLS, "delegate"].find((native) => listsTool([native], name)) ?? name;
-}
-
 function askedCalls({ db }: Runtime): AskedCall[] {
   return db
     .query<{ id: string; tool_name: string; arguments_json: string; status: string }, []>(
@@ -254,7 +237,7 @@ function askedCalls({ db }: Runtime): AskedCall[] {
     .all()
     .map((row) => ({
       id: row.id,
-      tool: nativeName(row.tool_name),
+      tool: row.tool_name,
       args: recordOrEmpty(parseJson(row.arguments_json)),
       status: row.status,
     }));
@@ -269,7 +252,7 @@ function providerFailure({ db }: Runtime, recording: Recording): string | undefi
     )
     .get();
   // A run that spent its budget is the agent's own failure, and is graded.
-  if (!open || /budget exceeded|error_max_(turns|budget_usd)/.test(open.last_error ?? "")) return undefined;
+  if (!open || /budget exceeded/.test(open.last_error ?? "")) return undefined;
   return `an event ended as ${open.status}: ${open.last_error ?? "no reason given"}`;
 }
 
@@ -330,7 +313,7 @@ function observe(
     asked: askedCalls(runtime),
     calls: listToolCalls(db, 1000)
       .reverse()
-      .map(({ tool, target, outcome }) => ({ tool: nativeName(tool), target, outcome })),
+      .map(({ tool, target, outcome }) => ({ tool, target, outcome })),
     files,
     memory: readTree(config.memoryDir),
     office: world.office(),
