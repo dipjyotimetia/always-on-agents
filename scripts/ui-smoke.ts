@@ -600,10 +600,8 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("option", { name: /vendors\.md/ }).waitFor({ timeout: 8_000 });
   await page.keyboard.press("Enter");
   await page.waitForURL(/#\/memory\/notes\/vendors\.md$/, { timeout: 4_000 });
-  // The browser reports the closed box a moment after closing it, and that report shuts one opened in between.
-  await page.locator("dialog[open]").waitFor({ state: "detached", timeout: 4_000 });
-  await page.waitForTimeout(250);
 
+  // At once: the browser reports the closed box a moment late, and that must not shut the one opened in between.
   await page.keyboard.press("Control+k");
   await page.getByRole("combobox", { name: /^Jump to/ }).fill(ids.goalSlug);
   await page.getByRole("option", { name: new RegExp(`^${ids.goalSlug}.*Goal$`) }).click();
