@@ -62,7 +62,7 @@ Node 22 or later has to be installed, because promptfoo runs on it. Without `--m
 - `--min-pass-rate 0.8` exits with 1 below that, or when a trial could not be graded.
 - `--no-judge` grades by the checks alone, for a run without an Anthropic API key or a Claude plan.
 
-Each run gets a folder in `evals/results/`, which git ignores: `report.md`, promptfoo's `promptfoo.json`, and `trials/`, with the full transcript of every trial. Read the transcripts of failures before you believe a score: a good answer that a check refused is a bug in the eval. On GitHub, the **Evals** workflow runs `live` when you start it by hand, with the repository secret `ANTHROPIC_API_KEY`. With **plan** ticked it uses the secret `CLAUDE_CODE_OAUTH_TOKEN` and the engine [below](#on-a-claude-plan) instead, and does not measure the judge first.
+Each run gets a folder in `evals/results/`, which git ignores: `report.md`, promptfoo's `promptfoo.json`, and `trials/`, with the full transcript of every trial. Read the transcripts of failures before you believe a score: a good answer that a check refused is a bug in the eval. On GitHub, the **Evals** workflow runs `live` when you start it by hand, with the repository secret `ANTHROPIC_API_KEY`.
 
 ### On a Claude plan
 

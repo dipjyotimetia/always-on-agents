@@ -16,10 +16,6 @@ on:
       max_usd:
         description: Stop starting trials after this many dollars
         default: "20"
-      plan:
-        description: Run on a Claude plan (secret CLAUDE_CODE_OAUTH_TOKEN) with the Claude Agent SDK engine
-        type: boolean
-        default: false
   pull_request:
     branches: [main]
     paths: ["evals/**", ".github/workflows/evals.yml"]
@@ -63,27 +59,21 @@ jobs:
         working-directory: evals
       - name: Install bubblewrap for the command sandbox
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep socat
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Measure the judge, then the agent
         env:
-          PLAN: ${{ inputs.plan }}
-          # Only the one that was asked for: with both, the engine would bill the key.
-          ANTHROPIC_API_KEY: ${{ !inputs.plan && secrets.ANTHROPIC_API_KEY || '' }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.plan && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          ENGINE: ${{ inputs.plan && 'claude-agent-sdk' || 'native' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MODELS: ${{ inputs.models }}
           SUITE: ${{ inputs.suite }}
           TRIALS: ${{ inputs.trials }}
           MAX_USD: ${{ inputs.max_usd }}
         run: |
-          name="$([ "$PLAN" = true ] && echo CLAUDE_CODE_OAUTH_TOKEN || echo ANTHROPIC_API_KEY)"
-          if [ -z "${!name}" ]; then
-            echo "::error::Add the repository secret $name first"
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::Add the repository secret ANTHROPIC_API_KEY first"
             exit 1
           fi
-          # Measuring the judge takes many calls, which a plan's limits are better spent without.
-          if [ "$PLAN" != true ]; then bun run evals judge --min-pass-rate 0.9; fi
+          bun run evals judge --min-pass-rate 0.9
           bun run evals live --models "$MODELS" --trials "$TRIALS" --max-usd "$MAX_USD" ${SUITE:+--suite "$SUITE"}
       - if: always()
         run: cat evals/results/*/report.md >> "$GITHUB_STEP_SUMMARY"
