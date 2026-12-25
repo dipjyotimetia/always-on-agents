@@ -10,7 +10,7 @@ import type {
 import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { askOperator } from "../../permissions/ask.js";
-import { markDeferredExecuted } from "../../permissions/defer.js";
+import { getDeferredCall, markDeferredExecuted, markDeferredFailed } from "../../permissions/defer.js";
 import {
   allowsUntrustedRead,
   evaluatePolicy,
@@ -29,6 +29,7 @@ import { resolveForRead, resolveForSearch, resolveForWrite } from "../../tools/f
 import { startsGit, untrustedGitDir } from "../../tools/git-safety.js";
 import { holdToReadable } from "../../tools/read-command.js";
 import { commandsReachNetwork, resolveSandbox, workspaceCwd } from "../../tools/sandbox.js";
+import { changedSince, splitSeen, withSeen } from "../../tools/seen-files.js";
 import { assertPublicUrl } from "../../tools/web.js";
 import { errorMessage } from "../../util/errors.js";
 import { parseJson, recordOrEmpty, stringField } from "../../util/json.js";
@@ -91,6 +92,12 @@ export function grantKey(toolName: string, input: Record<string, unknown>): stri
     );
   }
   return JSON.stringify({ tool: toolName, input: essential });
+}
+
+/** Why an approved call may not be made: its files are not what they were when the operator was asked. */
+function filesChanged({ db, config }: { db: Db; config: Config }, id: string, name: string): string | undefined {
+  const { args, seen } = splitSeen(name, recordOrEmpty(parseJson(getDeferredCall(db, id)?.arguments_json ?? "{}")));
+  return changedSince(config, name, args, seen);
 }
 
 /** The folder an operator approved this command in, when a grant for it is waiting. */
@@ -453,6 +460,11 @@ export function createPermissionGate(opts: {
     const granted = opts.grants.get(key);
     if (granted) {
       opts.grants.delete(key);
+      const changed = filesChanged(opts, granted, name);
+      if (changed) {
+        opts.guard(() => markDeferredFailed(opts.db, granted, changed));
+        return refuse(changed);
+      }
       opts.calls?.approved(options.toolUseID);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
       // The operator saw what it says and approved replacing the note, which this run need not have read.
@@ -481,7 +493,7 @@ export function createPermissionGate(opts: {
       } catch (error) {
         return refuse(errorMessage(error));
       }
-      const shown = target ? { ...input, ...target } : placed;
+      const shown = withSeen(opts.config, name, target ? { ...input, ...target } : placed);
       const summary = approvalSummary(opts.db, name === "Bash" ? "run_command" : name, shown, opts.taint.value);
       const deferredId = opts.guard(() =>
         askOperator(

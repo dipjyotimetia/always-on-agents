@@ -229,7 +229,7 @@ flowchart TB
     class Policy gate
 ```
 
-Events land in a durable inbox. A leased worker claims them per session and starts a bounded run. Every tool call goes through the policy, and what needs you is stored with its exact arguments and runs once, after you approve. See [Architecture](docs/architecture.md) for the lifecycle, [where things run](docs/architecture.md#where-things-run), the module map and the trust model.
+Events land in a durable inbox. A leased worker claims them per session and starts a bounded run. Every tool call goes through the policy, and what needs you is stored with its exact arguments and runs at most once, after you approve. See [Architecture](docs/architecture.md) for the lifecycle, [where things run](docs/architecture.md#where-things-run), the module map and the trust model.
 
 ## Run it from source
 
