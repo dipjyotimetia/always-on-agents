@@ -348,6 +348,18 @@ export function splitSeen(
   return files === undefined ? { args } : { args, seen: { files, ...(digest === undefined ? {} : { digest }) } };
 }
 
+/** A call's arguments as they are stored for the operator, with what its files are now. A `seen` that the model wrote is dropped. */
+export function withSeen(
+  config: Config,
+  tool: string,
+  args: Record<string, unknown>,
+  absent?: readonly string[],
+): Record<string, unknown> {
+  const { args: own } = splitSeen(tool, args);
+  const seen = seenFiles(config, tool, own, absent);
+  return seen ? { ...own, seen } : own;
+}
+
 /** How the refusal of a call begins whose files are not what the operator was asked about. */
 export const NOT_RUN = "not run: ";
 

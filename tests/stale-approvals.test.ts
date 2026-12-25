@@ -280,9 +280,7 @@ describe("the files a command names", () => {
     const job = stageWorkspace(runtime.config);
     try {
       const inCopy = (command: string) => seenFiles(job.config, "run_command", { command }, job.skipped);
-      expect(inCopy("rm drafts/*.md")).toEqual(
-        seenFiles(runtime.config, "run_command", { command: "rm drafts/*.md" })!,
-      );
+      expect(inCopy("rm drafts/*.md")).toEqual(seenFiles(runtime.config, "run_command", { command: "rm drafts/*.md" }));
       expect(inCopy("rm link.md")).toBeUndefined();
       expect(inCopy("rm -rf .")).toBeUndefined();
       expect(inCopy("rm -rf .git")).toBeUndefined();

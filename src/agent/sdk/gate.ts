@@ -29,7 +29,7 @@ import { resolveForRead, resolveForSearch, resolveForWrite } from "../../tools/f
 import { startsGit, untrustedGitDir } from "../../tools/git-safety.js";
 import { holdToReadable } from "../../tools/read-command.js";
 import { commandsReachNetwork, resolveSandbox, workspaceCwd } from "../../tools/sandbox.js";
-import { changedSince, seenFiles, splitSeen } from "../../tools/seen-files.js";
+import { changedSince, splitSeen, withSeen } from "../../tools/seen-files.js";
 import { assertPublicUrl } from "../../tools/web.js";
 import { errorMessage } from "../../util/errors.js";
 import { parseJson, recordOrEmpty, stringField } from "../../util/json.js";
@@ -493,9 +493,7 @@ export function createPermissionGate(opts: {
       } catch (error) {
         return refuse(errorMessage(error));
       }
-      const { args: own } = splitSeen(name, target ? { ...input, ...target } : placed);
-      const seen = seenFiles(opts.config, name, own);
-      const shown = seen ? { ...own, seen } : own;
+      const shown = withSeen(opts.config, name, target ? { ...input, ...target } : placed);
       const summary = approvalSummary(opts.db, name === "Bash" ? "run_command" : name, shown, opts.taint.value);
       const deferredId = opts.guard(() =>
         askOperator(
