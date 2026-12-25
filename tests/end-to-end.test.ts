@@ -402,9 +402,14 @@ describe("memory", () => {
     });
     // The other conversation is given the corrected fact, and may not replace a note it has not read.
     await send("work", `CALL write_memory ${note("Dentist: Dr Singh")}\nSAY The dentist question is done.`);
-    const refused = await until("answer", () => model.toolResults().find((result) => result.startsWith("not written")));
+    // The first conversation may be given its message again after the crash, so look at the second one's requests.
+    const refused = await until("answer", () =>
+      model.requests
+        .map((request) => JSON.stringify(request))
+        .find((request) => request.includes("The dentist question is done.") && request.includes("not written: ")),
+    );
     expect(refused).toContain("Read it first");
-    expect(JSON.stringify(model.requests.at(-1))).toContain("- Dentist: Dr Rao");
+    expect(refused).toContain("- Dentist: Dr Rao");
     expect((await api(file))["content"]).toContain("Dr Rao");
   }, 120_000);
 });
