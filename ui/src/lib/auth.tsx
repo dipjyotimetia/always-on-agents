@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { Operator, WhoamiResponse } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { ApiError, call, onUnauthorized } from "./api.js";
@@ -53,23 +54,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const lock = useCallback(
-    (error: string | null) => {
+    (error: string | null, known: WhoamiResponse | null = null) => {
       queryClient.clear();
-      setState((current) => ({ phase: "gate", whoami: current.phase === "loading" ? null : current.whoami, error }));
+      setState((current) => ({ phase: "gate", whoami: current.phase === "loading" ? known : current.whoami, error }));
     },
     [queryClient],
   );
 
+  const whoami = state.phase === "ready" ? state.whoami : null;
   const signOut = useCallback(async () => {
     clearDrafts();
+    // The shell closes first. Its live feed could ask for something just as the session ends, and the
+    // refusal would tell someone who signed out that their session had ended.
+    flushSync(() => setState({ phase: "loading" }));
+    await queryClient.cancelQueries();
     try {
       await call(api.logout, {});
-      return lock(null);
+      return lock(null, whoami);
     } catch {
       // A local lock cannot revoke an HttpOnly cookie while offline.
     }
-    lock("Sign-out could not be confirmed. Reconnect and retry or revoke sessions from the CLI.");
-  }, [lock]);
+    lock("Sign-out could not be confirmed. Reconnect and retry or revoke sessions from the CLI.", whoami);
+  }, [lock, queryClient, whoami]);
 
   const signIn = useCallback(
     async (password: string) => {

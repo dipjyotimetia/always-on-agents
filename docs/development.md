@@ -279,6 +279,8 @@ Since v0.1.0 that is not enough: people have databases with schema 6, and `night
 - **Windows (WSL 2):** [`scripts/install.ps1`](../scripts/install.ps1) with a real Ubuntu in WSL, then two minutes without a terminal, then the agent must still answer Windows.
 - **Docker image:** build the image, start it with hardened settings (read-only, all capabilities dropped, `no-new-privileges`), check `/health`, run `doctor`, check `/ui` serves the built UI, check it runs as uid 10001, launch Chromium, and run `doctor` again with the [`compose.sandbox.yaml`](../compose.sandbox.yaml) settings to prove the bubblewrap sandbox works and hides the data directory.
 
+GitHub sometimes has no Mac for a job, or a Windows machine that [freezes while WSL starts](https://github.com/actions/runner-images/issues/14938). [Rerun lost jobs](../.github/workflows/rerun-lost-jobs.yml) then runs those jobs again, at most twice. It leaves a run alone when anything else in it failed, so a failing test stays red. To see what it would do, run `GITHUB_REPOSITORY=dipjyotimetia/nightporter bun scripts/rerun-lost-jobs.ts RUN_ID --check`.
+
 ## Website
 
 [dipjyotimetia.github.io/nightporter](https://dipjyotimetia.github.io/nightporter/) is the page in [`site/`](../site) and every Markdown file in `docs/` as a page of its own. [`scripts/build-site.ts`](../scripts/build-site.ts) puts both in `dist/site`, and [`scripts/check-site.ts`](../scripts/check-site.ts) follows every link, anchor and picture in the result. The [Pages workflow](../.github/workflows/pages.yml) runs both for pull requests that touch them and publishes from `main`.
